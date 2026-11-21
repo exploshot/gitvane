@@ -156,7 +156,7 @@ fn diffed(
     let head_rows = revision::analyze(&head, &[Ecosystem::CratesIo])?;
     let base_inventory = cargo_inventory(base);
     let head_inventory = cargo_inventory(head);
-    let diff = diff_inventories(&base_inventory, &head_inventory, &base_rows, &head_rows)?;
+    let diff = diff_inventories((&base_inventory, &base_rows), (&head_inventory, &head_rows))?;
     Ok((base_inventory, head_inventory, diff))
 }
 
@@ -186,7 +186,8 @@ fn diff_pairs_a_version_that_is_not_semver_instead_of_dropping_it() {
         renamed += 1;
     }
     assert_eq!(renamed, 2);
-    let diff = diff_inventories(&base, &head, &[], &[]).expect("non-semver versions are paired");
+    let diff =
+        diff_inventories((&base, &[]), (&head, &[])).expect("non-semver versions are paired");
     assert!(!diff.changed.is_empty());
     assert_eq!(diff.changed.len(), renamed);
 }
@@ -256,4 +257,34 @@ fn npm_v1_git_version_node_keeps_its_subtree() {
         transitive(&result.nodes).iter().map(|node| node.identity.name.as_str()).collect();
     assert!(!names.is_empty());
     assert_eq!(names, BTreeSet::from(["gitdep", "leaf"]));
+    assert!(
+        transitive(&result.nodes)
+            .iter()
+            .filter(|node| node.identity.name == "gitdep")
+            .all(|node| node.identity.source == PackageSource::Git)
+    );
+}
+
+#[test]
+fn npm_v1_overlong_version_skips_the_node_and_marks_truncation() {
+    let long = "x".repeat(300);
+    let lock = format!(
+        r#"{{"lockfileVersion":1,"dependencies":{{"left":{{"version":"1.0.0","resolved":"https://registry.npmjs.org/left/-/left-1.0.0.tgz","requires":{{"far":"{long}"}}}},"far":{{"version":"{long}"}}}}}}"#
+    );
+    let documents = npm_v1_documents(r#"{"dependencies":{"left":"1.0.0"}}"#, &lock);
+    let result = inventory(documents, &[Ecosystem::Npm], OID).expect("overlong node is skipped");
+    assert!(result.truncated);
+    assert!(transitive(&result.nodes).is_empty());
+}
+
+#[test]
+fn npm_v1_tarball_url_direct_dependency_is_accepted() {
+    let url = "https://example.test/t/-/t-1.0.0.tgz";
+    let documents = npm_v1_documents(
+        &format!(r#"{{"dependencies":{{"t":"{url}"}}}}"#),
+        &format!(r#"{{"lockfileVersion":1,"dependencies":{{"t":{{"version":"{url}"}}}}}}"#),
+    );
+    let rows = revision::analyze(&documents, &[Ecosystem::Npm]).expect("tarball dependency");
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].resolved.is_none());
 }

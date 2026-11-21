@@ -117,21 +117,24 @@ pub(super) fn parse(input: CargoLockfile<'_>) -> Result<LockedPackages> {
     Ok(packages)
 }
 
-pub(crate) fn graph(input: CargoLockfile<'_>) -> Result<LockGraph> {
-    let path = input.path;
-    let packages = parse(input)?;
+pub(super) fn graph(path: &str, packages: &LockedPackages) -> Result<LockGraph> {
     let mut targets = BTreeMap::new();
+    let mut loose = Vec::new();
     let mut nodes = Vec::new();
-    for (name, candidates) in &packages {
+    for (name, candidates) in packages {
         let counts = version_counts(candidates);
         for package in candidates {
             let id: Arc<str> = node_id(name, package).into();
             let unique_version = counts.get(&package.version) == Some(&1);
-            for key in edge_keys(name, package, candidates.len() == 1, unique_version) {
+            for key in exact_edge_keys(name, package, candidates.len() == 1, unique_version) {
                 targets.insert(key, Arc::clone(&id));
             }
+            loose.extend(default_branch_key(name, package).map(|key| (key, Arc::clone(&id))));
             nodes.push((name, package, id));
         }
+    }
+    for (key, id) in loose {
+        targets.entry(key).or_insert(id);
     }
     let mut graph = LockGraph::new();
     for (name, package, id) in nodes {
@@ -166,7 +169,7 @@ fn version_counts(candidates: &[LockedPackage]) -> BTreeMap<&semver::Version, us
     counts
 }
 
-fn edge_keys(
+fn exact_edge_keys(
     name: &str,
     package: &LockedPackage,
     sole: bool,
@@ -174,16 +177,23 @@ fn edge_keys(
 ) -> impl Iterator<Item = String> {
     let versioned = format!("{name} {}", package.version);
     let unsourced = package.source.is_none();
-    let encoded = package.source.as_deref().map(without_precise);
-    let sourced = encoded.map(|source| format!("{versioned} ({source})"));
-    let default_branch = encoded
-        .and_then(|source| source.strip_suffix(MASTER_BRANCH_QUERY))
-        .map(|source| format!("{versioned} ({source})"));
+    let sourced = package
+        .source
+        .as_deref()
+        .map(|source| format!("{versioned} ({})", without_precise(source)));
     sole.then(|| name.to_owned())
         .into_iter()
         .chain((unique_version || unsourced).then_some(versioned))
         .chain(sourced)
-        .chain(default_branch)
+}
+
+fn default_branch_key(name: &str, package: &LockedPackage) -> Option<String> {
+    package
+        .source
+        .as_deref()
+        .map(without_precise)
+        .and_then(|source| source.strip_suffix(MASTER_BRANCH_QUERY))
+        .map(|source| format!("{name} {} ({source})", package.version))
 }
 
 fn without_precise(source: &str) -> &str {
@@ -263,7 +273,8 @@ pub(super) fn resolve<'a>(
         .filter(|package| {
             let unique_version = counts.get(&package.version) == Some(&1);
             requirement.matches(&package.version)
-                && edge_keys(&declaration.name, package, sole, unique_version)
+                && exact_edge_keys(&declaration.name, package, sole, unique_version)
+                    .chain(default_branch_key(&declaration.name, package))
                     .any(|key| edges.contains(key.as_str()))
         })
         .collect())

@@ -10,7 +10,8 @@ use shared_types::dependency_insights::{
 use crate::inventory::{LockGraph, LockNode};
 
 use super::{
-    NpmLockfile, RegistryContext, document::Document, exact_version, source_from_specifier,
+    DEPENDENCIES, NpmLockfile, OPTIONAL_DEPENDENCIES, RegistryContext, document::Document,
+    exact_version, source_from_specifier,
 };
 
 const PACKAGE_LOCK: &str = "package-lock.json";
@@ -23,8 +24,10 @@ const PNPM_LEGACY_MAJOR: u64 = 5;
 const UNSUPPORTED_LOCKFILE: &str = "unsupported lockfile filename or version";
 const INVALID_VERSION: &str = "lockfile dependency lacks a valid exact version";
 const INVALID_ENTRY: &str = "invalid lockfile dependency entry";
+const PACKAGES_KEY: &str = "packages";
+const SNAPSHOTS_KEY: &str = "snapshots";
 const PNPM_SNAPSHOT_MAJOR: u64 = 9;
-const NPM_EDGE_SECTIONS: [&str; 2] = ["dependencies", "optionalDependencies"];
+const NPM_EDGE_SECTIONS: [&str; 2] = [DEPENDENCIES, OPTIONAL_DEPENDENCIES];
 const NPM_LEGACY_EDGE_SECTIONS: [&str; 1] = ["requires"];
 const NPM_ALIAS_PREFIX: &str = "npm:";
 const NODE_MODULES: &str = "node_modules/";
@@ -50,9 +53,9 @@ enum PnpmDocumentRole {
     Project,
 }
 
-pub(super) struct ParsedLockfile<'a> {
-    pub document: Document<'a>,
-    pub root: &'a str,
+pub(crate) struct ParsedLockfile<'a> {
+    pub(super) document: Document<'a>,
+    pub(super) root: &'a str,
     value: Value,
     kind: Kind,
 }
@@ -69,7 +72,7 @@ pub(super) struct Locked {
 }
 
 impl<'a> ParsedLockfile<'a> {
-    pub fn parse(input: NpmLockfile<'a>) -> Result<Self> {
+    pub(super) fn parse(input: NpmLockfile<'a>) -> Result<Self> {
         let document = Document { path: input.path, lockfile: true };
         let (root, file) = match input.path.rsplit_once('/') {
             Some((root, file)) => (root, file),
@@ -114,16 +117,18 @@ impl<'a> ParsedLockfile<'a> {
     fn validate_shape(&self) -> Result<()> {
         let object = self.document.object(&self.value)?;
         let required = match self.kind {
-            Kind::Npm(NPM_LEGACY_MAJOR) => "dependencies",
-            Kind::Npm(_) => "packages",
-            Kind::Pnpm(PNPM_LEGACY_MAJOR) if !object.contains_key("importers") => return Ok(()),
-            Kind::Pnpm(_) => "importers",
+            Kind::Npm(NPM_LEGACY_MAJOR) => DEPENDENCIES,
+            Kind::Npm(_) => PACKAGES_KEY,
+            Kind::Pnpm(PNPM_LEGACY_MAJOR) if !object.contains_key(PNPM_IMPORTERS_KEY) => {
+                return Ok(());
+            }
+            Kind::Pnpm(_) => PNPM_IMPORTERS_KEY,
         };
         self.document.object(self.document.required(object, required)?)?;
         Ok(())
     }
 
-    pub fn importer(&self, manifest_path: &str) -> Result<String> {
+    pub(super) fn importer(&self, manifest_path: &str) -> Result<String> {
         let directory = match manifest_path.rsplit_once('/') {
             Some((directory, _)) => directory,
             None => "",
@@ -141,20 +146,27 @@ impl<'a> ParsedLockfile<'a> {
             .ok_or_else(|| self.document.error("manifest is outside the lockfile workspace"))
     }
 
-    pub(super) fn graph(&self, registry: &RegistryContext) -> Result<LockGraph> {
+    pub(crate) fn graph(
+        &self,
+        registry: &RegistryContext,
+        truncated: &mut bool,
+    ) -> Result<LockGraph> {
         let document = self.document;
         let object = document.object(&self.value)?;
         match self.kind {
-            Kind::Npm(NPM_LEGACY_MAJOR) => {
-                self.npm_graph(self.legacy_entries(object)?, &NPM_LEGACY_EDGE_SECTIONS, registry)
-            }
+            Kind::Npm(NPM_LEGACY_MAJOR) => self.npm_graph(
+                self.legacy_entries(object)?,
+                &NPM_LEGACY_EDGE_SECTIONS,
+                registry,
+                truncated,
+            ),
             Kind::Npm(_) => {
-                let packages = document.object(document.required(object, "packages")?)?;
+                let packages = document.object(document.required(object, PACKAGES_KEY)?)?;
                 let mut entries = Vec::with_capacity(packages.len());
                 for (key, entry) in packages {
                     entries.push((key.clone(), document.object(entry)?));
                 }
-                self.npm_graph(entries, &NPM_EDGE_SECTIONS, registry)
+                self.npm_graph(entries, &NPM_EDGE_SECTIONS, registry, truncated)
             }
             Kind::Pnpm(major) => self.pnpm_graph(object, major, registry),
         }
@@ -168,7 +180,7 @@ impl<'a> ParsedLockfile<'a> {
         let mut entries = Vec::new();
         let mut key_bytes = 0usize;
         let mut stack =
-            vec![(String::new(), document.object(document.required(object, "dependencies")?)?)];
+            vec![(String::new(), document.object(document.required(object, DEPENDENCIES)?)?)];
         while let Some((prefix, dependencies)) = stack.pop() {
             for (name, entry) in dependencies {
                 let entry = document.object(entry)?;
@@ -177,7 +189,7 @@ impl<'a> ParsedLockfile<'a> {
                 if key.len() > MAX_DEPENDENCY_PATH_BYTES || key_bytes > MAX_LEGACY_KEY_BYTES {
                     return Err(document.error(LOCK_LIMIT));
                 }
-                if let Some(nested) = entry.get("dependencies") {
+                if let Some(nested) = entry.get(DEPENDENCIES) {
                     stack.push((format!("{key}/"), document.object(nested)?));
                 }
                 entries.push((key, entry));
@@ -191,6 +203,7 @@ impl<'a> ParsedLockfile<'a> {
         entries: Vec<(String, &serde_json::Map<String, Value>)>,
         sections: &[&str],
         registry: &RegistryContext,
+        truncated: &mut bool,
     ) -> Result<LockGraph> {
         let document = self.document;
         let keys: BTreeMap<&str, Arc<str>> =
@@ -214,7 +227,10 @@ impl<'a> ParsedLockfile<'a> {
             let version = match exact_version(raw) {
                 Some(version) => version,
                 None if raw.len() <= MAX_DEPENDENCY_VERSION_BYTES => raw.to_owned(),
-                None => return Err(document.error(INVALID_VERSION)),
+                None => {
+                    *truncated = true;
+                    continue;
+                }
             };
             let name = match (document.optional_string(entry, "name")?, alias_target) {
                 (Some(name), _) | (None, Some(name)) => name,
@@ -222,7 +238,10 @@ impl<'a> ParsedLockfile<'a> {
             };
             let source = match document.optional_string(entry, "resolved")? {
                 Some(resolved) => location_source(document, resolved)?,
-                None => registry.source(name),
+                None => match source_from_specifier(raw) {
+                    Some(source) => source,
+                    None => registry.source(name),
+                },
             };
             let mut dependencies = Vec::new();
             for section in sections {
@@ -253,7 +272,7 @@ impl<'a> ParsedLockfile<'a> {
         registry: &RegistryContext,
     ) -> Result<LockGraph> {
         let document = self.document;
-        let section = if major == PNPM_SNAPSHOT_MAJOR { "snapshots" } else { "packages" };
+        let section = if major == PNPM_SNAPSHOT_MAJOR { SNAPSHOTS_KEY } else { PACKAGES_KEY };
         let mut graph = LockGraph::new();
         let Some(packages) = object.get(section) else { return Ok(graph) };
         for (key, entry) in document.object(packages)? {
@@ -279,7 +298,7 @@ impl<'a> ParsedLockfile<'a> {
         Ok(graph)
     }
 
-    pub fn resolve(
+    pub(super) fn resolve(
         &self,
         importer: &str,
         section: &str,
@@ -307,9 +326,9 @@ impl<'a> ParsedLockfile<'a> {
             if !importer.is_empty() {
                 return Ok(None);
             }
-            document.object(document.required(object, "dependencies")?)?.get(alias)
+            document.object(document.required(object, DEPENDENCIES)?)?.get(alias)
         } else {
-            let packages = document.object(document.required(object, "packages")?)?;
+            let packages = document.object(document.required(object, PACKAGES_KEY)?)?;
             hoist(importer, alias, importer_parent, |key| Ok(packages.get(&key)))?
         };
         let Some(entry) = entry else { return Ok(None) };
@@ -354,7 +373,11 @@ impl<'a> ParsedLockfile<'a> {
         let version = if matches!(source, PackageSource::Git | PackageSource::Path) {
             None
         } else {
-            Some(exact_version(raw).ok_or_else(|| document.error(INVALID_VERSION))?)
+            match (exact_version(raw), source_from_specifier(raw)) {
+                (Some(version), _) => Some(version),
+                (None, Some(_)) => None,
+                (None, None) => return Err(document.error(INVALID_VERSION)),
+            }
         };
         Ok(Some(Locked { name: actual_name.to_owned(), version, source }))
     }
@@ -370,7 +393,7 @@ impl<'a> ParsedLockfile<'a> {
     ) -> Result<Option<Locked>> {
         let document = self.document;
         let object = document.object(&self.value)?;
-        let importer_object = match object.get("importers") {
+        let importer_object = match object.get(PNPM_IMPORTERS_KEY) {
             Some(importers) => {
                 let key = if importer.is_empty() { "." } else { importer };
                 let Some(value) = document.object(importers)?.get(key) else { return Ok(None) };
@@ -404,7 +427,7 @@ impl<'a> ParsedLockfile<'a> {
             .ok_or_else(|| document.error(INVALID_VERSION))?;
         let version = exact_version(version_text).ok_or_else(|| document.error(INVALID_VERSION))?;
         let mut source = registry.source(name);
-        if let Some(packages) = object.get("packages") {
+        if let Some(packages) = object.get(PACKAGES_KEY) {
             let packages = document.object(packages)?;
             let candidates = [
                 format!("{name}@{raw}"),

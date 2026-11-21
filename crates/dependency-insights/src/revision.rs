@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{DependencyInsight, Ecosystem, MAX_DEPENDENCY_INSIGHTS};
 
+use crate::inventory::LockGraphs;
 use crate::{cargo, npm};
 use registry::{CargoConfig, Configuration, NpmConfig};
 
@@ -53,6 +54,15 @@ pub fn analyze_with_cargo_parser(
     documents: &BTreeMap<String, Vec<u8>>,
     ecosystems: &[Ecosystem],
     parser: &mut impl cargo::CargoDocumentParser,
+) -> Result<Vec<DependencyInsight>> {
+    collect(documents, ecosystems, parser, None)
+}
+
+pub(crate) fn collect(
+    documents: &BTreeMap<String, Vec<u8>>,
+    ecosystems: &[Ecosystem],
+    parser: &mut impl cargo::CargoDocumentParser,
+    mut graphs: Option<&mut LockGraphs>,
 ) -> Result<Vec<DependencyInsight>> {
     if documents.len() > MAX_REVISION_DOCUMENTS {
         return Err(invalid(INPUT_INVALID));
@@ -114,22 +124,9 @@ pub fn analyze_with_cargo_parser(
                 documents,
                 &join(root, CARGO_MANIFEST),
             ));
-            for row in &mut rows {
-                let redirected = match (&configured, &workspace_configured) {
-                    (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
-                        config.redirects(&row.identity.name)
-                            || workspace.redirects(&row.identity.name)
-                    }
-                    _ => true,
-                };
-                let reason = match (&configured, &workspace_configured) {
-                    (Configuration::Invalid(error), _) => Some(error.to_string()),
-                    (_, Configuration::Invalid(error)) => Some(error.to_string()),
-                    _ => None,
-                };
-                if redirected {
-                    registry::refuse(row, reason);
-                }
+            registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
+            if let Some(graphs) = graphs.as_deref_mut() {
+                graphs.record(&rows, |_| cargo_cache.lock_graph(&lock_path))?;
             }
             rows
         } else if name == Some(npm::NPM_MANIFEST_NAME) && ecosystems.contains(&Ecosystem::Npm) {
@@ -156,23 +153,10 @@ pub fn analyze_with_cargo_parser(
             };
             let workspace_configured =
                 Configuration::from_result(npm_configuration(documents, &workspace_path));
-            let mut rows = npm::parse_manifest(path, bytes, lock, &context)?;
-            for row in &mut rows {
-                let redirected = match (&configured, &workspace_configured) {
-                    (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
-                        config.redirects(&row.identity.name)
-                            || workspace.redirects(&row.identity.name)
-                    }
-                    _ => true,
-                };
-                let reason = match (&configured, &workspace_configured) {
-                    (Configuration::Invalid(error), _) => Some(error.to_string()),
-                    (_, Configuration::Invalid(error)) => Some(error.to_string()),
-                    _ => None,
-                };
-                if redirected {
-                    registry::refuse(row, reason);
-                }
+            let (mut rows, parsed_lock) = npm::parse_manifest_locked(path, bytes, lock, &context)?;
+            registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
+            if let (Some(graphs), Some(parsed)) = (graphs.as_deref_mut(), &parsed_lock) {
+                graphs.record(&rows, |truncated| parsed.graph(&context, truncated))?;
             }
             rows
         } else {
@@ -232,13 +216,6 @@ fn cargo_configuration(documents: &BTreeMap<String, Vec<u8>>, path: &str) -> Res
         }
     }
     Ok(config)
-}
-
-pub(crate) fn npm_registry_context(
-    documents: &BTreeMap<String, Vec<u8>>,
-    manifest_path: &str,
-) -> npm::RegistryContext {
-    registry_context(&Configuration::from_result(npm_configuration(documents, manifest_path)))
 }
 
 fn registry_context(configured: &Configuration<NpmConfig>) -> npm::RegistryContext {

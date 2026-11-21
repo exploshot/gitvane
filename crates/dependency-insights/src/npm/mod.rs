@@ -12,14 +12,7 @@ use shared_types::dependency_insights::{
 };
 
 use document::Document;
-use lockfile::ParsedLockfile;
-
-pub(crate) fn lock_graph(
-    input: NpmLockfile<'_>,
-    registry: &RegistryContext,
-) -> Result<crate::inventory::LockGraph> {
-    ParsedLockfile::parse(input)?.graph(registry)
-}
+pub(crate) use lockfile::ParsedLockfile;
 
 pub use document::{
     MAX_NPM_DOCUMENT_BYTES, MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES, MAX_NPM_STRING_BYTES,
@@ -112,6 +105,15 @@ pub fn parse_manifest(
     lockfile: Option<NpmLockfile<'_>>,
     registry: &RegistryContext,
 ) -> Result<Vec<DependencyInsight>> {
+    parse_manifest_locked(path, bytes, lockfile, registry).map(|(rows, _)| rows)
+}
+
+pub(crate) fn parse_manifest_locked<'a>(
+    path: &str,
+    bytes: &[u8],
+    lockfile: Option<NpmLockfile<'a>>,
+    registry: &RegistryContext,
+) -> Result<(Vec<DependencyInsight>, Option<ParsedLockfile<'a>>)> {
     let document = Document { path, lockfile: false };
     registry.validate(document)?;
     let value = document.json(bytes)?;
@@ -266,7 +268,7 @@ pub fn parse_manifest(
             });
         }
     }
-    Ok(insights)
+    Ok((insights, parsed_lock))
 }
 
 fn alias_identity<'a>(

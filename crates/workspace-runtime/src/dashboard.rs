@@ -740,7 +740,7 @@ struct ServiceInner {
     control: Mutex<Control>,
     next_stamp: AtomicU64,
     stamps: watch::Sender<BTreeMap<String, u64>>,
-    grants: watch::Sender<GrantIndex>,
+    grants: watch::Sender<Option<GrantIndex>>,
 }
 
 impl ServiceInner {
@@ -840,7 +840,7 @@ impl ServiceInner {
         let restoration = &restoration;
         let grants =
             GrantIndex::from_result(&retry_transient(retry, move || source.grants()).await);
-        self.grants.send_replace(grants.clone());
+        self.grants.send_replace(Some(grants.clone()));
         let grants = &grants;
         let mut evaluated = stream::iter(local)
             .map(move |(entry, report)| async move {
@@ -893,11 +893,7 @@ impl DashboardService {
                 control: Mutex::new(Control::default()),
                 next_stamp: AtomicU64::new(0),
                 stamps: watch::channel(BTreeMap::new()).0,
-                grants: watch::channel(GrantIndex::Listed {
-                    active: HashSet::new(),
-                    unreadable: false,
-                })
-                .0,
+                grants: watch::channel(None).0,
             }),
         }
     }
@@ -953,10 +949,12 @@ impl DashboardService {
             };
             (snapshot.generation, row.entry.clone(), row.state.report().cloned())
         };
+        let Some(grants) = self.inner.grants.borrow().clone() else {
+            return false;
+        };
         source.invalidate_reads();
         let stamp = self.inner.stamp();
         let restoration = source.restoration();
-        let grants = self.inner.grants.borrow().clone();
         let state = evaluate_local(source, retry, &entry, &grants, &restoration, previous).await;
         self.inner.apply_row(generation, stamp, path, state)
     }

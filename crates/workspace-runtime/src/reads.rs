@@ -50,6 +50,8 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
 const METADATA_REFRESH_RETRIES: usize = 3;
 const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
 
+pub type InProgressOperations = git_engine::InProgressOperations;
+
 pub fn retry_automatic_refresh<T>(
     mut read: impl FnMut() -> Result<T, Error>,
     validate: impl Fn() -> Result<(), Error>,

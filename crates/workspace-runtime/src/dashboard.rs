@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use futures_util::stream::{self, StreamExt};
-use git_engine::InProgressOperations;
 use shared_errors::{
     CredentialStoreUnavailableReason, Error, ErrorClass, JobCancellationCause, Result,
     is_repository_unavailable_code,
@@ -19,6 +18,7 @@ use tokio::task::JoinHandle;
 
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::operational_repository::RepositoryGrantList;
+use crate::reads::InProgressOperations;
 
 pub const DASHBOARD_REFRESH_CONCURRENCY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
 pub const DASHBOARD_RETRY_ATTEMPTS: u32 = 3;

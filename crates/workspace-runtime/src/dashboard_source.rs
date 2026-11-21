@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use git_engine::{GitEnvironmentPolicy, InProgressOperations};
+use git_engine::GitEnvironmentPolicy;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::{BranchRef, RepositoryStatus};
@@ -15,7 +15,8 @@ use crate::jobs::JobLane;
 use crate::operational_repository::{RepositoryGrantList, list_scoped_repository_grants};
 use crate::path_probe::repository_path_exists;
 use crate::reads::{
-    LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
+    InProgressOperations, LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read,
+    execute_read_in_lane,
 };
 use crate::recent_repositories::{self, LiveLocations, RemoteSessions};
 use crate::repository_scope::RepositoryScope;

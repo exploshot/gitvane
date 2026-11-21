@@ -58,7 +58,7 @@ fn every_source_file_name_is_recognised() {
 fn an_unscoped_model_never_loads() {
     let mut model = DependencyInsightsModel::default();
     assert!(model.begin(&[MANIFEST.to_owned()]).is_none());
-    assert!(model.view(MANIFEST).is_none());
+    assert!(model.changed_rows().is_empty());
 }
 
 #[test]
@@ -67,27 +67,27 @@ fn a_stale_generation_is_discarded() {
     let first = model.begin(&[MANIFEST.to_owned()]).expect("load");
     let second = model.begin(&[MANIFEST.to_owned()]).expect("load");
     assert!(!model.apply(first.generation, summary(None)));
-    assert!(model.view(MANIFEST).is_none());
+    assert!(model.changed_rows().is_empty());
     assert!(model.apply(second.generation, summary(Some(DependencyInsightStatus::Clear))));
-    assert!(model.view(MANIFEST).is_some());
+    assert!(!model.changed_rows().is_empty());
 }
 
 #[test]
-fn clearing_drops_the_banner() {
+fn clearing_drops_the_rows() {
     let mut model = scoped();
     let load = model.begin(&[MANIFEST.to_owned()]).expect("load");
     assert!(model.apply(load.generation, summary(None)));
     model.clear();
-    assert!(model.view(MANIFEST).is_none());
+    assert!(model.changed_rows().is_empty());
     assert!(!model.apply(load.generation, summary(None)));
 }
 
 #[test]
-fn a_failed_load_leaves_no_banner() {
+fn a_failed_load_leaves_no_rows() {
     let mut model = scoped();
     let load = model.begin(&[MANIFEST.to_owned()]).expect("load");
     assert!(model.fail(load.generation));
-    assert!(model.view(MANIFEST).is_none());
+    assert!(model.changed_rows().is_empty());
 }
 
 #[test]
@@ -112,10 +112,9 @@ fn every_status_has_its_own_headline() {
         let mut model = scoped();
         let load = model.begin(&[MANIFEST.to_owned()]).expect("load");
         assert!(model.apply(load.generation, summary(status)));
-        let view = model.view(MANIFEST).expect("view");
-        assert!(!view.online);
-        assert_eq!(view.rows.len(), 1);
-        headlines.push(view.rows[0].status.text);
+        let rows = model.changed_rows();
+        assert_eq!(rows.len(), 1);
+        headlines.push(rows[0].status.text);
     }
     assert_eq!(headlines.len(), count);
     headlines.sort_unstable();
@@ -131,7 +130,7 @@ fn rescoping_to_another_commit_discards_a_pending_summary() {
     let load = model.begin(&[MANIFEST.to_owned()]).expect("load");
     model.set_commit("other", &[PARENT.to_owned()]);
     assert!(!model.apply(load.generation, summary(None)));
-    assert!(model.view(MANIFEST).is_none());
+    assert!(model.changed_rows().is_empty());
 }
 
 #[test]

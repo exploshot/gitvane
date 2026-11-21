@@ -304,7 +304,7 @@ fn row_ids_are_unique_across_kinds() {
 }
 
 #[test]
-fn operation_banner_prefers_rebase_then_cherry_pick_then_merge() {
+fn operation_prefers_rebase_then_cherry_pick_then_merge() {
     let mut state = data();
     assert_eq!(state.operation(), None);
     state.merging = true;
@@ -313,7 +313,7 @@ fn operation_banner_prefers_rebase_then_cherry_pick_then_merge() {
     assert_eq!(state.operation(), Some(OperationKind::CherryPick));
     state.rebasing = true;
     assert_eq!(state.operation(), Some(OperationKind::Rebase));
-    assert_eq!(OperationKind::Rebase.banner(), copy::OPERATION_REBASE);
+    assert_eq!(OperationKind::Rebase.job_label(), copy::OPERATION_REBASE);
 }
 
 #[test]

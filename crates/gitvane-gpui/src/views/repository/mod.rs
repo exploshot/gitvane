@@ -38,14 +38,13 @@ use crate::element_ids::{
     COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID,
     HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID,
     INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE,
-    KEY_SPACE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, OPERATION_BANNER_SELECTOR,
-    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
-    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
-    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id,
+    KEY_SPACE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -77,12 +76,12 @@ use crate::model::{
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SectionStates,
     SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect, SourcePhase,
-    SplitDrag, SplitLayout, SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, reorder_block,
-    repository_display, row_scroll_offset_px, short_oid, sidebar_sections, sidebar_stops,
-    stash_label, tracker_index, unavailable_line, watch_start_effect, worktree_rows,
+    SplitDrag, SplitLayout, SplitSide, StackEntry, StackModel, StashPart, StashPreview,
+    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices,
+    reorder_block, repository_display, row_scroll_offset_px, short_oid, sidebar_sections,
+    sidebar_stops, stash_label, tracker_index, unavailable_line, watch_start_effect, worktree_rows,
     worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab};
@@ -185,7 +184,6 @@ pub enum RepositoryEvent {
     PickRepository,
     RemoveRecent(String),
     AccountsChanged,
-    OpenDependencySettings,
     OpenAccountSettings,
     PrepareAgentFlow(RunDraft),
     OpenReview(ReviewTarget),
@@ -344,6 +342,7 @@ pub struct RepositoryView {
     history_purge_focus: FocusHandle,
     release: ReleaseModel,
     stack: StackModel,
+    stack_jobs: Vec<(u64, StackEntry)>,
     stack_focus: FocusHandle,
     issues: IssuesModel,
     issues_focus: FocusHandle,
@@ -550,6 +549,7 @@ impl RepositoryView {
             history_purge_focus: cx.focus_handle(),
             release: ReleaseModel::default(),
             stack: StackModel::default(),
+            stack_jobs: Vec::new(),
             stack_focus: cx.focus_handle(),
             issues: IssuesModel::default(),
             issues_focus: cx.focus_handle(),
@@ -570,6 +570,8 @@ impl RepositoryView {
             stop: None,
         };
         view.dismiss_notices_on_release(cx);
+        view.finish_operation_job_on_release(cx);
+        view.finish_stack_jobs_on_release(cx);
         view.load_workers(cx);
         view.load_host(cx);
         view.restore_pane_layout(cx);
@@ -715,6 +717,7 @@ impl RepositoryView {
                 RepositoryState::Failed(detail)
             }
         };
+        self.sync_operation_job(cx);
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.load_subtrees(cx);
             if !self.graph.in_flight() {
@@ -4231,17 +4234,12 @@ impl RepositoryView {
                 })
             }
             _ => {
-                let banner = self.dependency_banner(cx);
                 let files =
                     (history && self.comparing() && self.diff.status() == DiffStatus::Ready)
                         .then(|| self.compare_file_selector(cx));
                 let detail_pane = self.dependency_detail_pane(cx);
                 let stash_tabs = if history { self.stash_part_tabs(cx) } else { None };
-                if banner.is_none()
-                    && files.is_none()
-                    && detail_pane.is_none()
-                    && stash_tabs.is_none()
-                {
+                if files.is_none() && detail_pane.is_none() && stash_tabs.is_none() {
                     diff
                 } else {
                     div()
@@ -4250,7 +4248,6 @@ impl RepositoryView {
                         .flex_1()
                         .min_h_0()
                         .children(stash_tabs)
-                        .children(banner)
                         .children(files)
                         .child(
                             div()
@@ -5123,24 +5120,7 @@ impl RepositoryView {
                 .into_any_element(),
             None => content,
         };
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap(px(theme::ISLAND_GAP_PX))
-            .children(data.operation().map(|operation| {
-                div()
-                    .debug_selector(|| OPERATION_BANNER_SELECTOR.to_owned())
-                    .px(px(theme::PANEL_PADDING_X_PX))
-                    .py(px(theme::OPERATION_BANNER_PADDING_Y_PX))
-                    .bg(rgb(theme::palette().surface_raised))
-                    .text_sm()
-                    .text_color(rgb(theme::palette().warning))
-                    .child(operation.banner())
-            }))
-            .children(self.workers_panel(window, cx))
-            .child(content)
+        div().flex().flex_col().flex_1().min_h_0().gap(px(theme::ISLAND_GAP_PX)).child(content)
     }
 }
 

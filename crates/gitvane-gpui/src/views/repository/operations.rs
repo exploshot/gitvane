@@ -15,7 +15,7 @@ use super::{RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, edited_text, text_input};
 use crate::copy;
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_UP};
-use crate::jobs::{is_endpoint_unsupported, track};
+use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
 use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
@@ -806,6 +806,60 @@ impl RepositoryView {
             }
         })
         .detach();
+    }
+
+    pub(super) fn finish_operation_job_on_release(&self, cx: &mut Context<Self>) {
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.on_release(move |view, cx| {
+            if let Some((id, _)) = view.operations.job
+                && let Err(error) =
+                    jobs.update(cx, |jobs, cx| jobs.finish(id, JobOutcome::Cancelled, cx))
+            {
+                messages.update(cx, |messages, cx| {
+                    messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn sync_operation_job(&mut self, cx: &mut Context<Self>) {
+        let current = match &self.state {
+            RepositoryState::Ready(data) => data.operation(),
+            _ => None,
+        };
+        let tracked = self.operations.job;
+        if tracked.map(|(_, kind)| kind) == current {
+            return;
+        }
+        if let Some((id, _)) = self.operations.job.take()
+            && let Err(error) =
+                self.jobs.update(cx, |jobs, cx| jobs.finish(id, JobOutcome::Finished, cx))
+        {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
+            });
+        }
+        let Some(kind) = current else {
+            return;
+        };
+        let actions = [
+            (copy::OPS_CONTINUE, OperationAction::Continue),
+            (copy::OPS_ABORT, OperationAction::Abort),
+        ]
+        .map(|(label, action)| {
+            let view = cx.entity();
+            JobAction {
+                label,
+                run: Rc::new(move |cx| {
+                    view.update(cx, |view, cx| view.operation_action(action, cx))
+                }),
+            }
+        });
+        let id = self
+            .jobs
+            .update(cx, |jobs, cx| jobs.start_with_actions(kind.job_label(), actions.to_vec(), cx));
+        self.operations.job = Some((id, kind));
     }
 
     pub(super) fn operations_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {

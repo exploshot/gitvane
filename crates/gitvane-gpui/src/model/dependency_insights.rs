@@ -36,7 +36,6 @@ pub enum DependencyAction {
     Refresh,
     Scan,
     SyncCorpus,
-    OpenSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,13 +68,6 @@ pub struct DependencyDetailView {
     pub comparison: Vec<String>,
     pub evidence: Vec<String>,
     pub corpus: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DependencyBannerView {
-    pub online: bool,
-    pub loading: bool,
-    pub rows: Vec<DependencyRowView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -548,20 +540,6 @@ impl DependencyInsightsModel {
 
     pub fn changed_rows(&self) -> Vec<DependencyRowView> {
         self.summary.iter().flat_map(|summary| summary.files.iter().map(row_view)).collect()
-    }
-
-    pub fn view(&self, selected: &str) -> Option<DependencyBannerView> {
-        let summary = self.summary.as_ref()?;
-        let rows: Vec<_> =
-            summary.files.iter().filter(|file| file.path == selected).map(row_view).collect();
-        if rows.is_empty() {
-            return None;
-        }
-        Some(DependencyBannerView {
-            online: summary.online,
-            loading: self.slots.get(selected).is_some_and(|slot| slot.pending),
-            rows,
-        })
     }
 
     pub fn detail_view(&self, selected: &str) -> Option<DependencyDetailView> {

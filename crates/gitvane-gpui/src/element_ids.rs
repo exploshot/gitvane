@@ -423,6 +423,7 @@ const JOB_ROW_PREFIX: &str = "job-row-";
 const SHORTCUT_ROW_PREFIX: &str = "shortcut-row-";
 const JOB_CANCEL_PREFIX: &str = "job-cancel-";
 const JOB_OPEN_PREFIX: &str = "job-open-";
+const JOB_ACTION_PREFIX: &str = "job-action-";
 const SHORTCUT_GROUP_PREFIX: &str = "shortcut-group-";
 
 pub fn job_cancel_id(id: u64) -> SharedString {
@@ -430,6 +431,13 @@ pub fn job_cancel_id(id: u64) -> SharedString {
 }
 pub fn job_cancel_selector(id: u64) -> String {
     format!("{JOB_CANCEL_PREFIX}{id}")
+}
+
+pub fn job_action_id(id: u64, index: usize) -> SharedString {
+    SharedString::from(format!("{JOB_ACTION_PREFIX}{id}-{index}"))
+}
+pub fn job_action_selector(id: u64, index: usize) -> String {
+    format!("{JOB_ACTION_PREFIX}{id}-{index}")
 }
 
 pub fn job_open_id(id: u64) -> SharedString {
@@ -504,7 +512,6 @@ pub const SOURCE_RELOAD_ID: &str = "source-reload";
 pub const INSPECTOR_SPLIT_HANDLE_ID: &str = "inspector-split-handle";
 pub const INSPECTOR_TOGGLE_ID: &str = "inspector-toggle";
 pub const INSPECTOR_SELECTOR: &str = "inspector";
-pub const OPERATION_BANNER_SELECTOR: &str = "operation-banner";
 pub const REPOSITORY_UNAVAILABLE_SELECTOR: &str = "repository-unavailable";
 pub const REPOSITORY_RECOVERY_REOPEN_SELECTOR: &str = "repository-recovery-reopen-action";
 pub const REPOSITORY_RECOVERY_LOCATE_SELECTOR: &str = "repository-recovery-locate-action";
@@ -1603,11 +1610,7 @@ pub fn insights_commit_id(section: &str, oid: &str) -> SharedString {
 pub fn insights_period_id(start_day: i64) -> SharedString {
     SharedString::from(format!("{INSIGHTS_PERIOD_PREFIX}{start_day}"))
 }
-pub const DEPENDENCY_BANNER_SELECTOR: &str = "dependency-insights-banner";
 pub const DEPENDENCY_DETAIL_SELECTOR: &str = "dependency-insights-detail";
-pub const DEPENDENCY_HISTORY_TAG_ID: &str = "dependency-insights-history-tag";
-pub const DEPENDENCY_ONLINE_PILL_ID: &str = "dependency-insights-online-pill";
-pub const DEPENDENCY_HEADER_SCAN_ID: &str = "dependency-insights-header-scan";
 pub const DEPENDENCY_DETAIL_CLOSE_ID: &str = "dependency-insights-detail-close";
 pub const DEPENDENCY_CARD_CLOSE_ID: &str = "dependency-insights-card-close";
 pub const DEPENDENCY_CARD_DETAILS_ID: &str = "dependency-insights-card-details";
@@ -1620,7 +1623,6 @@ pub const DEPENDENCY_SURFACE_PANE: &str = "pane";
 pub fn dependency_status_id(surface: &str, key: &str) -> SharedString {
     SharedString::from(format!("{DEPENDENCY_STATUS_PREFIX}{surface}-{key}"))
 }
-pub const DEPENDENCY_SETTINGS_ID: &str = "dependency-insights-settings";
 pub const DEPENDENCY_REFRESH_ID: &str = "dependency-insights-refresh";
 pub const DEPENDENCY_SCAN_ID: &str = "dependency-insights-scan";
 pub const DEPENDENCY_SYNC_ID: &str = "dependency-insights-sync";
@@ -1651,8 +1653,6 @@ pub const STACK_CENTRE_COLUMN_ID: &str = "stack-centre-column";
 pub const STACK_SIDE_COLUMN_ID: &str = "stack-side-column";
 pub const STACK_CENTRE_SELECTOR: &str = "stack-centre";
 pub const STACK_NO_SELECTION_SELECTOR: &str = "stack-no-selection";
-pub const STACK_RECOVERY_SELECTOR: &str = "stack-recovery";
-pub const STACK_RECOVERY_TOGGLE_ID: &str = "stack-recovery-toggle";
 pub const STACK_JOIN_GATE_SELECTOR: &str = "stack-join-gate";
 const STACK_MODE_PREFIX: &str = "stack-mode-";
 const STACK_TABLE_ROW_PREFIX: &str = "stack-table-row-";
@@ -1680,17 +1680,11 @@ pub const STACK_REFRESH_ID: &str = "stack-refresh";
 pub const STACK_PREVIEW_ID: &str = "stack-preview";
 pub const STACK_INSPECTOR_CHECKOUT_ID: &str = "stack-inspector-checkout";
 pub const STACK_INSPECTOR_OPEN_PR_ID: &str = "stack-inspector-open-pr";
-pub const STACK_RESTACK_BANNER_SELECTOR: &str = "stack-restack-banner";
 pub const STACK_APPLY_ID: &str = "stack-apply";
 pub const STACK_PREVIEW_SUBMISSION_ID: &str = "stack-preview-submission";
 pub const STACK_CHECK_UPSTREAM_ID: &str = "stack-check-upstream";
 pub const STACK_SUBMIT_SUBTREE_ID: &str = "stack-submit-subtree";
 pub const STACK_SUBMIT_ID: &str = "stack-submit";
-pub const STACK_REPARENT_ID: &str = "stack-reparent";
-pub const STACK_DISMISS_UPSTREAM_ID: &str = "stack-dismiss-upstream";
-pub const STACK_UPSTREAM_SELECTOR: &str = "stack-upstream";
-pub const STACK_UPSTREAM_STACK_ID: &str = "stack-upstream-stack";
-pub const STACK_CONTINUE_SCAN_ID: &str = "stack-continue-scan";
 pub const STACK_PREVIEW_SUMMARY_SELECTOR: &str = "stack-preview-summary";
 pub const STACK_PREVIEW_GRID_SELECTOR: &str = "stack-preview-grid";
 pub const STACK_PREVIEW_GRAPH_SELECTOR: &str = "stack-preview-graph";
@@ -1699,9 +1693,6 @@ pub const STACK_SUBMISSION_PROJECTION_SELECTOR: &str = "stack-submission-project
 pub const STACK_SUBMISSION_ACTIONS_SELECTOR: &str = "stack-submission-actions";
 pub const STACK_NEXT_STEPS_SELECTOR: &str = "stack-next-steps";
 pub const STACK_SUBMISSION_GRID_SELECTOR: &str = "stack-submission-grid";
-pub const STACK_MERGE_SUMMARY_SELECTOR: &str = "stack-merge-summary";
-pub const STACK_MERGE_MATCHED_SELECTOR: &str = "stack-merge-matched";
-pub const STACK_MERGE_UNMATCHED_SELECTOR: &str = "stack-merge-unmatched";
 pub const STACK_IMPORT_ID: &str = "stack-import";
 pub const STACK_TRUNK_ROW_SELECTOR: &str = "stack-trunk-row";
 pub const STACK_DISCARD_ID: &str = "stack-discard";
@@ -1753,7 +1744,6 @@ indexed_stack_ids! {
     stack_branch_id, stack_branch_action_id, STACK_BRANCH_PREFIX;
     stack_operation_id, stack_operation_action_id, STACK_OPERATION_PREFIX;
     stack_candidate_id, stack_candidate_action_id, STACK_CANDIDATE_PREFIX;
-    stack_import_id, stack_import_action_id, STACK_IMPORT_PREFIX;
     stack_import_review_id, stack_import_review_action_id, STACK_IMPORT_REVIEW_PREFIX;
     stack_rejected_id, stack_rejected_action_id, STACK_REJECTED_PREFIX;
     stack_restore_id, stack_restore_action_id, STACK_RESTORE_PREFIX;
@@ -2300,7 +2290,6 @@ pub const AGENT_RUNS_EMPTY_SELECTOR: &str = "agent-runs-empty";
 pub const AGENT_RUN_INSPECTOR_SELECTOR: &str = "agent-run-inspector";
 pub const AGENT_RUN_INSPECTOR_ID: &str = "agent-run-inspector-scroll";
 pub const AGENT_RUN_MISSING_SELECTOR: &str = "agent-run-missing";
-pub const AGENT_RUN_BANNER_SELECTOR: &str = "agent-run-banner";
 pub const AGENT_RUN_ARTIFACT_LOAD_MORE_ID: &str = "agent-run-artifact-load-more";
 const AGENT_RUN_ARTIFACT_PREFIX: &str = "agent-run-artifact-";
 

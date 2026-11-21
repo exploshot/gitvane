@@ -9,11 +9,11 @@ use crate::atoms::{ActionHandler, HoverHandler, TokenHover};
 use crate::copy;
 use crate::model::{DependencyAction, DependencyInsightsModel, TokenPointer};
 use crate::molecules::{dependency_hovercard, hovercard_host};
-use crate::organisms::{dependency_banner, dependency_detail_pane};
+use crate::organisms::dependency_detail_pane;
 use crate::runtime::DependencyDetailRequest;
 use crate::theme;
 
-use super::{DiffSlot, RepositoryEvent, RepositoryView};
+use super::{DiffSlot, RepositoryView};
 
 impl RepositoryView {
     pub(super) fn comparing(&self) -> bool {
@@ -107,14 +107,6 @@ impl RepositoryView {
         })
     }
 
-    pub(super) fn dependency_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let selected = self.dependency_path()?;
-        let slot = self.shown_slot();
-        let view = self.dependencies_in(slot).view(selected)?;
-        let history = slot == DiffSlot::History && !self.comparing();
-        Some(dependency_banner(&view, history, &self.dependency_handler(cx)))
-    }
-
     pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let selected = self.dependency_path()?;
         let view = self.dependencies_in(self.shown_slot()).detail_view(selected)?;
@@ -190,7 +182,6 @@ impl RepositoryView {
             }
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
             DependencyAction::SyncCorpus => self.sync_dependency_corpus(cx),
-            DependencyAction::OpenSettings => cx.emit(RepositoryEvent::OpenDependencySettings),
         }
         cx.notify();
     }

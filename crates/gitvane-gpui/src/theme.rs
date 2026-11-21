@@ -678,7 +678,6 @@ pub const REF_ROW_TEXT_PX: f32 = TYPE_ROW_SECONDARY_PX;
 pub const REF_ROW_COUNTER_TEXT_PX: f32 = 11.0;
 pub const REF_ROW_COUNTER_GAP_PX: f32 = 6.0;
 pub const REF_ROW_HEAD_BAR_PX: f32 = 2.0;
-pub const OPERATION_BANNER_PADDING_Y_PX: f32 = 6.0;
 pub const COMMIT_ROW_HEIGHT_PX: f32 = ROW_H_PX;
 pub const COMMIT_OVERSCAN_ROWS: usize = 8;
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;

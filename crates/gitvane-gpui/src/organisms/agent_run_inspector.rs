@@ -1,14 +1,14 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ScrollHandle, SharedString, deferred, div, px, rgb, rgba};
+use gpui::{AnyElement, Div, ScrollHandle, SharedString, deferred, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, IconSize, SurfaceVariant, action_click, badge, button,
-    icon_sized, muted_text, pressable, section_title, surface,
+    ActionHandler, ButtonKind, IconName, SurfaceVariant, action_click, badge, button, muted_text,
+    pressable, section_title, surface,
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_BANNER_SELECTOR, AGENT_RUN_CONFIRMATION,
-    AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID, AGENT_RUN_INSPECTOR_ID,
+    AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONFIRMATION, AGENT_RUN_CONSOLE_ID,
+    AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID, AGENT_RUN_INSPECTOR_ID,
     AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR, AGENT_RUNS_EMPTY_SELECTOR,
     AGENT_RUNS_OPEN_FLOWS_ID, agent_run_artifact_id, agent_run_console_tab_id,
     agent_run_toolbar_id,
@@ -90,22 +90,6 @@ fn toolbar(row: &RunRow, on_action: &Handler) -> Div {
                 action_click(on_action, AgentRunAction::Control(id, control)),
             )
         }))
-}
-
-fn banner(text: String, row: &RunRow) -> Div {
-    let color = row.tone.color();
-    div()
-        .debug_selector(|| AGENT_RUN_BANNER_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap_2()
-        .p_3()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(color))
-        .bg(rgba((color << 8) | theme::AGENT_TONE_WASH_ALPHA))
-        .child(icon_sized(IconName::TriangleAlert, IconSize::Status, color))
-        .child(div().flex_1().min_w_0().text_sm().child(SharedString::from(text)))
 }
 
 fn facts(model: &AgentRunsModel, now_seconds: i64) -> Div {
@@ -250,7 +234,6 @@ fn console(
 
 fn run_body(
     model: &AgentRunsModel,
-    row: &RunRow,
     now_seconds: i64,
     scroll: &ScrollHandle,
     on_action: &Handler,
@@ -259,7 +242,6 @@ fn run_body(
         .flex()
         .flex_col()
         .gap(px(theme::AGENT_INSPECTOR_GAP_PX))
-        .children(model.attention().map(|text| banner(text, row)))
         .child(facts(model, now_seconds))
         .children(timeline(model, now_seconds))
         .child(console(model, now_seconds, scroll, on_action))
@@ -287,7 +269,7 @@ pub fn agent_run_inspector(
             .min_h_0()
             .overflow_y_scroll()
             .p(px(theme::PANEL_PADDING_X_PX))
-            .child(run_body(model, &row, now_seconds, scroll, on_action)),
+            .child(run_body(model, now_seconds, scroll, on_action)),
     )
 }
 

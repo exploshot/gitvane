@@ -13,8 +13,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FOOTER_JOBS_ID, FOOTER_JOBS_SELECTOR, JOBS_PANEL_SELECTOR, job_cancel_id, job_cancel_selector,
-    job_open_id, job_open_selector, job_row_selector,
+    FOOTER_JOBS_ID, FOOTER_JOBS_SELECTOR, JOBS_PANEL_SELECTOR, job_action_id, job_action_selector,
+    job_cancel_id, job_cancel_selector, job_open_id, job_open_selector, job_row_selector,
 };
 use crate::jobs::{
     ActiveJob, BackgroundJobs, FinishedJob, JobCanceller, JobOpener, JobOutcome, JobStage,
@@ -100,7 +100,7 @@ fn job_row(
     bar: Option<Div>,
     status: Option<SharedString>,
     elapsed: Duration,
-    action: Option<Stateful<Div>>,
+    actions: Vec<Stateful<Div>>,
 ) -> Div {
     let selector = job_row_selector(id);
     div()
@@ -122,7 +122,7 @@ fn job_row(
                 .text_color(rgb(theme::palette().text_muted))
                 .child(copy::elapsed_label(elapsed)),
         )
-        .children(action)
+        .children(actions)
 }
 
 fn cancel_control(
@@ -139,6 +139,20 @@ fn cancel_control(
     })
 }
 
+fn action_controls(job: &ActiveJob, jobs: &BackgroundJobs) -> Vec<Stateful<Div>> {
+    let id = job.id;
+    jobs.actions_of(id)
+        .iter()
+        .enumerate()
+        .map(|(index, action)| {
+            let run = Rc::clone(&action.run);
+            let selector = job_action_selector(id, index);
+            text_action(job_action_id(id, index), action.label, true, move |_, _, cx| run(cx))
+                .debug_selector(move || selector)
+        })
+        .collect()
+}
+
 fn active_row(job: &ActiveJob, jobs: &BackgroundJobs, on_cancel: &JobCanceller) -> Div {
     let status = job
         .percent()
@@ -152,7 +166,10 @@ fn active_row(job: &ActiveJob, jobs: &BackgroundJobs, on_cancel: &JobCanceller) 
         Some(job_bar(job)),
         status,
         job.elapsed(Instant::now()),
-        cancel_control(job, jobs, on_cancel),
+        cancel_control(job, jobs, on_cancel)
+            .into_iter()
+            .chain(action_controls(job, jobs))
+            .collect(),
     )
 }
 
@@ -177,7 +194,7 @@ fn finished_row(job: &FinishedJob, on_open: &JobOpener) -> Div {
         None,
         Some(SharedString::from(text)),
         job.elapsed,
-        open_control(job, on_open),
+        open_control(job, on_open).into_iter().collect(),
     )
 }
 

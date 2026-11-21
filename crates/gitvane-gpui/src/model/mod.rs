@@ -156,9 +156,9 @@ pub use context_menu::{
 };
 pub use coupling::{Notice, coupling_notices};
 pub use dependency_insights::{
-    DependencyAction, DependencyBannerView, DependencyDetailLoad, DependencyDetailRowView,
-    DependencyDetailView, DependencyFindingView, DependencyInsightsModel, DependencyLoad,
-    DependencyRowView, DependencyStatus,
+    DependencyAction, DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView,
+    DependencyFindingView, DependencyInsightsModel, DependencyLoad, DependencyRowView,
+    DependencyStatus,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{
@@ -396,8 +396,7 @@ pub use stack::{
     StackCommitLine, StackEmpty, StackEntry, StackField, StackFold, StackFormKind, StackGraphRow,
     StackGrid, StackInspector, StackMode, StackModeTab, StackModel, StackOutcome,
     StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections,
-    StackSelect, StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice, import_issues,
-    submission_notice,
+    StackSelect, StackTableRow, StackTitle, StackTrunkRow, import_issues, submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};

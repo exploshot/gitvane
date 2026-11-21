@@ -1,17 +1,16 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use super::StackHandler;
 use super::common::{entry_rows, stack_button};
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, IconSize, SurfaceVariant, action_click, caps_title,
-    count_badge, icon_button, icon_sized, muted_text, surface, text_action,
+    BadgeTone, IconButtonKind, IconName, IconSize, action_click, caps_title, count_badge,
+    icon_button, icon_sized,
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_CREATE_ID, STACK_IMPORT_ID, STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR,
-    STACK_RECOVERY_SELECTOR, STACK_RECOVERY_TOGGLE_ID, STACK_REFRESH_ID, stack_recovery_action_id,
-    stack_recovery_id, stack_row_id,
+    STACK_CREATE_ID, STACK_IMPORT_ID, STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR, STACK_REFRESH_ID,
+    stack_recovery_action_id, stack_recovery_id, stack_row_id,
 };
 use crate::model::{StackAction, StackCard, StackSections};
 use crate::molecules::{RailRowView, flow_rail_row};
@@ -40,34 +39,6 @@ fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
             )
             .flex_1()
         }))
-}
-
-fn recovery_banner(line: &str, shown: bool, on_action: &StackHandler) -> Div {
-    let palette = theme::palette();
-    surface(SurfaceVariant::Standard)
-        .debug_selector(|| STACK_RECOVERY_SELECTOR.to_owned())
-        .flex()
-        .items_start()
-        .gap_2()
-        .p_2()
-        .child(icon_sized(IconName::Clock, IconSize::Row, palette.warning))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .text_sm()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(copy::STACK_RECOVERY_HEADING))
-                .child(muted_text(line.to_owned()))
-                .child(text_action(
-                    STACK_RECOVERY_TOGGLE_ID,
-                    if shown { copy::STACK_RECOVERY_HIDE } else { copy::STACK_RECOVERY_REVIEW },
-                    true,
-                    action_click(on_action, StackAction::ToggleRecoveries),
-                )),
-        )
 }
 
 fn rail_list(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div> {
@@ -133,12 +104,6 @@ pub fn stack_rail(sections: &StackSections, on_action: &StackHandler) -> Div {
                     IconButtonKind::Compact { enabled: true },
                     action_click(on_action, StackAction::Refresh),
                 )),
-        )
-        .children(
-            sections
-                .recovery
-                .as_deref()
-                .map(|line| recovery_banner(line, sections.show_recoveries, on_action)),
         )
         .children(entry_rows(
             &sections.recoveries,

@@ -13,12 +13,12 @@ use super::{RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
-use crate::jobs::track;
+use crate::jobs::{JobAction, JobOutcome, track};
 use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, SplitSide, StackAction, StackField, StackOutcome, StackPlan, StackRefusal,
-    import_issues, submission_notice,
+    ConflictScope, SplitSide, StackAction, StackEntry, StackField, StackOutcome, StackPlan,
+    StackRefusal, import_issues, submission_notice,
 };
 use crate::organisms::{
     DetailIntent, IntentAction, StackFormView, StackHandler, StackSide, stack_panel,
@@ -218,7 +218,67 @@ impl RepositoryView {
                 self.reveal_stack_history(index, Some(commit), cx);
             }
         }
+        self.sync_stack_jobs(cx);
         cx.notify();
+    }
+
+    pub(super) fn finish_stack_jobs_on_release(&self, cx: &mut Context<Self>) {
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.on_release(move |view, cx| {
+            for (id, _) in &view.stack_jobs {
+                if let Err(error) =
+                    jobs.update(cx, |jobs, cx| jobs.finish(*id, JobOutcome::Cancelled, cx))
+                {
+                    messages.update(cx, |messages, cx| {
+                        messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn sync_stack_jobs(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.stack.attention();
+        let (kept, ended): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stack_jobs)
+            .into_iter()
+            .partition(|(_, entry)| wanted.contains(entry));
+        for (id, _) in ended {
+            if let Err(error) =
+                self.jobs.update(cx, |jobs, cx| jobs.finish(id, JobOutcome::Finished, cx))
+            {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
+                });
+            }
+        }
+        self.stack_jobs = kept;
+        for entry in wanted {
+            if self.stack_jobs.iter().any(|(_, tracked)| *tracked == entry) {
+                continue;
+            }
+            let actions = entry
+                .actions
+                .iter()
+                .map(|&(action, label)| {
+                    let view = cx.entity();
+                    JobAction {
+                        label,
+                        run: Rc::new(move |cx| {
+                            view.update(cx, |view, cx| view.stack_action(action, cx))
+                        }),
+                    }
+                })
+                .collect();
+            let label = match entry.detail.is_empty() {
+                true => entry.label.clone(),
+                false => {
+                    [entry.label.as_str(), entry.detail.as_str()].join(copy::STACK_DETAIL_SEPARATOR)
+                }
+            };
+            let id = self.jobs.update(cx, |jobs, cx| jobs.start_with_actions(label, actions, cx));
+            self.stack_jobs.push((id, entry));
+        }
     }
 
     fn step_stack_focus(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -274,6 +334,7 @@ impl RepositoryView {
                                 view.warn(copy::STACK_IMPORT_UNSUPPORTED, Some(detail), cx);
                             }
                             view.stack.set_imports(readout.offers);
+                            view.sync_stack_jobs(cx);
                         }
                         Err(error) => {
                             view.report_operation_error(
@@ -283,6 +344,7 @@ impl RepositoryView {
                             );
                         }
                     }
+                    view.sync_stack_jobs(cx);
                     cx.notify();
                 });
             }
@@ -320,6 +382,7 @@ impl RepositoryView {
                             if available && !view.stack.imports_detected() {
                                 view.load_stack_imports(generation, cx);
                             }
+                            view.sync_stack_jobs(cx);
                         }
                         Err(error) => {
                             let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {

@@ -98,7 +98,7 @@ pub use context_menu::{
     ContextHandler, ContextMenuView, confirmation_modal, context_menu, reword_modal,
 };
 pub use dependency_detail::dependency_detail_pane;
-pub use dependency_insights::{dependency_banner, dependency_row};
+pub use dependency_insights::dependency_row;
 pub use diff_viewer::{
     AgentMarkers, CloseAction, DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction,
     LayoutAction, LineAction, diff_viewer, step_hunk,

@@ -2,7 +2,6 @@ use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px};
 
 use super::StackHandler;
-use super::banner::{import_banner, restack_banner, upstream_banner};
 use super::common::{entry_section, kind_button, pill, scroll_column, stack_button};
 use super::sections::{
     branch_section, candidate_section, lines_block, overview_section, preview_section, titled,
@@ -190,7 +189,6 @@ pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stat
     scroll_column(STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR)
         .flex_1()
         .min_w_0()
-        .children(import_banner(&sections.imports, on_action))
         .children(sections.stacks.is_empty().then(|| empty_hero(&sections.empty, on_action)))
         .children((!sections.stacks.is_empty() && sections.title.is_none()).then(|| {
             centred_empty_state(
@@ -202,8 +200,6 @@ pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stat
             .flex_1()
         }))
         .children(sections.title.as_ref().map(|title| toolbar(title, sections, on_action)))
-        .children(restack_banner(sections))
-        .children(sections.upstream.as_ref().map(|notice| upstream_banner(notice, on_action)))
         .children(
             table
                 .then(|| branch_table(&sections.table, sections.trunk.as_ref(), on_action))

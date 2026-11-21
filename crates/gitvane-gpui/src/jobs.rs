@@ -65,16 +65,29 @@ pub struct FinishedJob {
 pub type JobCanceller = Rc<dyn Fn(u64, &mut App)>;
 pub type JobOpener = Rc<dyn Fn(PathBuf, &mut App)>;
 
+#[derive(Clone)]
+pub struct JobAction {
+    pub label: &'static str,
+    pub run: Rc<dyn Fn(&mut App)>,
+}
+
 pub struct BackgroundJobs {
     active: Vec<ActiveJob>,
     finished: Vec<FinishedJob>,
     cancellers: HashMap<u64, JobCanceller>,
+    actions: HashMap<u64, Vec<JobAction>>,
     next_id: u64,
 }
 
 impl BackgroundJobs {
     pub fn new() -> Self {
-        Self { active: Vec::new(), finished: Vec::new(), cancellers: HashMap::new(), next_id: 0 }
+        Self {
+            active: Vec::new(),
+            finished: Vec::new(),
+            cancellers: HashMap::new(),
+            actions: HashMap::new(),
+            next_id: 0,
+        }
     }
 
     pub fn running(&self) -> impl Iterator<Item = &ActiveJob> {
@@ -122,6 +135,21 @@ impl BackgroundJobs {
         let id = self.start(label, cx);
         self.cancellers.insert(id, canceller);
         id
+    }
+
+    pub fn start_with_actions(
+        &mut self,
+        label: impl Into<SharedString>,
+        actions: Vec<JobAction>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.start(label, cx);
+        self.actions.insert(id, actions);
+        id
+    }
+
+    pub fn actions_of(&self, id: u64) -> &[JobAction] {
+        self.actions.get(&id).map_or(&[], Vec::as_slice)
     }
 
     pub fn cancellable(&self, id: u64) -> bool {
@@ -193,6 +221,7 @@ impl BackgroundJobs {
         let index = self.active.iter().position(|job| job.id == id).ok_or_else(Self::untracked)?;
         let job = self.active.remove(index);
         self.cancellers.remove(&job.id);
+        self.actions.remove(&job.id);
         let elapsed = job.elapsed(Instant::now());
         self.finished.push(FinishedJob {
             id: job.id,

@@ -189,7 +189,7 @@ pub enum OperationKind {
 }
 
 impl OperationKind {
-    pub fn banner(self) -> &'static str {
+    pub fn job_label(self) -> &'static str {
         match self {
             Self::Merge => copy::OPERATION_MERGE,
             Self::Rebase => copy::OPERATION_REBASE,

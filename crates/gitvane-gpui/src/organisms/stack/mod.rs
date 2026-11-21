@@ -1,4 +1,3 @@
-mod banner;
 mod centre;
 mod common;
 mod rail;

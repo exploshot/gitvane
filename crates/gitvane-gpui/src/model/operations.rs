@@ -740,6 +740,7 @@ pub struct OperationsModel {
     pub replacement: Option<RebaseDraft>,
     pub abort_confirmation: Option<usize>,
     pub build_epoch: u32,
+    pub job: Option<(u64, OperationKind)>,
 }
 
 impl OperationsModel {

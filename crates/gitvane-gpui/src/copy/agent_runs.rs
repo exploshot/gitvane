@@ -236,3 +236,5 @@ pub const AGENT_RUN_EGRESS_REDIRECT_NOT_ALLOWED: &str = "Redirect not allowed";
 pub const AGENT_RUN_EGRESS_RESOLUTION_CHANGED: &str = "Resolution changed";
 pub const AGENT_RUN_EGRESS_CREDENTIAL_UNAVAILABLE: &str = "Credential unavailable";
 pub const AGENT_RUN_EGRESS_TRANSPORT_FAILED: &str = "Transport failed";
+
+pub const AGENT_RUN_ATTENTION_GROUP: &str = "agent-run-attention";

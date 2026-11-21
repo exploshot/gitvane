@@ -23,7 +23,7 @@ use crate::element_ids::{
 };
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageKind, MessageSeverity};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
@@ -215,12 +215,28 @@ impl AgentsView {
                 view.runs.apply_page(page);
                 view.runs.apply_leases(leases);
                 view.runs.apply_stats(stats);
+                view.publish_attention(cx);
                 if let Some(run_id) = view.selected_run_id() {
                     view.load_detail(run_id, false, cx);
                 }
             },
             cx,
         );
+    }
+
+    fn publish_attention(&mut self, cx: &mut Context<Self>) {
+        let attention = self.runs.attention();
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group(copy::AGENT_RUN_ATTENTION_GROUP, cx);
+            if let Some(text) = attention {
+                let key = MessageKey {
+                    group: copy::AGENT_RUN_ATTENTION_GROUP.to_owned(),
+                    kind: MessageKind::AgentRunFailed,
+                    code: Some(text.clone()),
+                };
+                messages.push_keyed_severity(key, MessageSeverity::Warning, text, None, cx);
+            }
+        });
     }
 
     fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
@@ -231,6 +247,7 @@ impl AgentsView {
             work,
             |view, detail, cx| {
                 view.runs.apply_detail(detail);
+                view.publish_attention(cx);
                 view.load_output_if_wanted(cx);
                 view.follow_console();
             },

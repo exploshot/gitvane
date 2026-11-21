@@ -23,7 +23,6 @@ pub const STACK_CANDIDATES: &str = "Discovered local stack candidates";
 pub const STACK_OPERATIONS: &str = "Operations";
 pub const STACK_NO_SELECTION_TITLE: &str = "No stack selected";
 pub const STACK_NO_SELECTION_DETAIL: &str = "Select a stack to inspect its branches.";
-pub const STACK_RECOVERY_HEADING: &str = "Unfinished stack operations";
 pub const STACK_RECOVERY_REVIEW: &str = "Review";
 pub const STACK_RECOVERY_HIDE: &str = "Hide";
 pub const STACK_RECOVERY_UNFINISHED: &str = "Unfinished";
@@ -312,10 +311,6 @@ pub fn stack_upstream_merged(upstream: &str, child: &str, parent: &str) -> Strin
     format!("{upstream} merged upstream: reparent {child} off {parent}")
 }
 
-pub fn stack_upstream_owner(name: &str) -> String {
-    format!("Stack {name}")
-}
-
 pub fn stack_layers_on(count: usize, trunk: &str) -> String {
     match count {
         1 => format!("1 layer on {trunk}"),
@@ -323,23 +318,8 @@ pub fn stack_layers_on(count: usize, trunk: &str) -> String {
     }
 }
 
-pub fn stack_behind_detail(count: usize) -> String {
-    let pronoun = match count {
-        1 => "it",
-        _ => "them",
-    };
-    format!("Restack to rebase {pronoun}. A restore point is saved first.")
-}
-
 pub fn stack_overview_count(count: usize, label: &str) -> String {
     format!("{count} {label}")
-}
-
-pub fn stack_behind(count: usize) -> String {
-    match count {
-        1 => "1 layer is behind its parent".to_owned(),
-        _ => format!("{count} layers are behind their parent"),
-    }
 }
 
 pub fn stack_provenance_discovered(provider: &str) -> String {
@@ -736,8 +716,6 @@ pub const STACK_SUBMISSION_COLUMNS: &[&str] = &[
     "Observed remote tip",
     "PR base",
 ];
-pub const STACK_MERGE_MATCHED_COLUMNS: &[&str] = &["Branch commit", "Upstream commit"];
-pub const STACK_MERGE_UNMATCHED_COLUMNS: &[&str] = &["Unmatched commits"];
 
 pub fn stack_preview_moving(count: usize) -> String {
     match count {

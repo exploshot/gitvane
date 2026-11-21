@@ -445,18 +445,6 @@ pub struct StackTrunkRow {
     pub rail: RowRail,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StackUpstreamNotice {
-    pub line: String,
-    pub tone: BadgeTone,
-    pub reparent: bool,
-    pub stack_name: Option<String>,
-    pub merge_summary: Option<String>,
-    pub matched: StackGrid,
-    pub unmatched: StackGrid,
-    pub incomplete: bool,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackGrid {
     pub headers: &'static [&'static str],
@@ -515,7 +503,6 @@ pub struct StackSections {
     pub table: Vec<StackTableRow>,
     pub overview: Vec<StackOverviewGroup>,
     pub trunk: Option<StackTrunkRow>,
-    pub upstream: Option<StackUpstreamNotice>,
     pub submission: StackGrid,
     pub inspector: Option<StackInspector>,
     pub branches: Vec<StackBranchRow>,
@@ -533,17 +520,14 @@ pub struct StackSections {
     pub clean_up: Vec<StackEntry>,
     pub candidates: Vec<StackCandidateRow>,
     pub rejected: Vec<StackEntry>,
-    pub imports: Vec<StackEntry>,
     pub import_review: Vec<StackEntry>,
     pub restore_points: Vec<StackRestoreRow>,
     pub restore_overflow: Option<String>,
-    pub recovery: Option<String>,
     pub recoveries: Vec<StackEntry>,
     pub show_recoveries: bool,
     pub can_preview: bool,
     pub can_apply: bool,
     pub can_submit: bool,
-    pub behind: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1385,10 +1369,6 @@ fn operation_status(operation: &StackOperation) -> StackChip {
     chip(operation_state_label(&operation.state), operation_tone(&operation.state))
 }
 
-fn needs_restack(outcome: &StackNodeOutcome) -> bool {
-    matches!(outcome, StackNodeOutcome::ParentMoved { .. } | StackNodeOutcome::ParentMerged { .. })
-}
-
 fn stack_label(stack: &Stack) -> String {
     match &stack.display_name {
         Some(name) => name.clone(),
@@ -1418,64 +1398,40 @@ fn merge_kind_label(kind: StackMergeKind) -> &'static str {
     }
 }
 
-fn upstream_notice(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackUpstreamNotice {
-    match &check.banner {
+fn upstream_entry(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackEntry {
+    let mut actions = Vec::new();
+    let (label, detail) = match &check.banner {
         Some(banner) => {
-            let detail = merge_detail(&banner.plan.detection);
-            StackUpstreamNotice {
-                line: copy::stack_upstream_merged(
+            if stacks.iter().any(|stack| stack.id.as_str() == banner.plan.stack_id) {
+                actions.push((StackAction::SelectUpstreamStack, copy::STACK_ACTION_OPEN));
+            }
+            actions.push((StackAction::ReparentUpstream, copy::STACK_ACTION_REPARENT));
+            let detail = match merge_detail(&banner.plan.detection) {
+                Some((kind, matched, unmatched)) => copy::stack_merge_summary(
+                    merge_kind_label(kind),
+                    matched.len(),
+                    unmatched.len(),
+                ),
+                None => String::new(),
+            };
+            (
+                copy::stack_upstream_merged(
                     &banner.plan.upstream_branch,
                     &banner.plan.edge.child_branch,
                     &banner.plan.edge.parent_branch,
                 ),
-                tone: BadgeTone::Warning,
-                reparent: true,
-                stack_name: stacks
-                    .iter()
-                    .find(|stack| stack.id.as_str() == banner.plan.stack_id)
-                    .map(stack_label),
-                merge_summary: detail.map(|(kind, matched, unmatched)| {
-                    copy::stack_merge_summary(
-                        merge_kind_label(kind),
-                        matched.len(),
-                        unmatched.len(),
-                    )
-                }),
-                matched: StackGrid {
-                    headers: copy::STACK_MERGE_MATCHED_COLUMNS,
-                    rows: detail
-                        .into_iter()
-                        .flat_map(|(_, matched, _)| matched)
-                        .map(|pair| {
-                            vec![
-                                short_oid(&pair.branch_commit_oid),
-                                short_oid(&pair.upstream_commit_oid),
-                            ]
-                        })
-                        .collect(),
-                },
-                unmatched: StackGrid {
-                    headers: copy::STACK_MERGE_UNMATCHED_COLUMNS,
-                    rows: detail
-                        .into_iter()
-                        .flat_map(|(_, _, unmatched)| unmatched)
-                        .map(|oid| vec![short_oid(oid)])
-                        .collect(),
-                },
-                incomplete: false,
-            }
+                detail,
+            )
         }
-        None => StackUpstreamNotice {
-            line: copy::STACK_UPSTREAM_NONE.to_owned(),
-            tone: BadgeTone::Success,
-            reparent: false,
-            stack_name: None,
-            merge_summary: None,
-            matched: StackGrid::default(),
-            unmatched: StackGrid::default(),
-            incomplete: check.incomplete,
-        },
-    }
+        None => {
+            if check.incomplete {
+                actions.push((StackAction::ContinueUpstreamScan, copy::STACK_ACTION_CONTINUE_SCAN));
+            }
+            (copy::STACK_UPSTREAM_NONE.to_owned(), String::new())
+        }
+    };
+    actions.push((StackAction::DismissUpstream, copy::STACK_ACTION_DISMISS));
+    StackEntry { label, detail, actions }
 }
 
 const PREVIEW_VERDICTS: [StackNodePreviewVerdict; 6] = [
@@ -2219,6 +2175,28 @@ impl StackModel {
         self.dismissed_imports.iter().any(|(tool, _)| *tool == offer.tool)
     }
 
+    pub fn attention(&self) -> Vec<StackEntry> {
+        let Some(data) = &self.data else {
+            return Vec::new();
+        };
+        let upstream =
+            self.upstream.as_ref().map(|check| upstream_entry(check, &data.listing.stacks));
+        let count = data.operations.len() + data.recoverable_operations.len();
+        let recovery = (count > 0).then(|| StackEntry {
+            label: copy::stack_recovery_count(count),
+            detail: String::new(),
+            actions: vec![(
+                StackAction::ToggleRecoveries,
+                if self.show_recoveries {
+                    copy::STACK_RECOVERY_HIDE
+                } else {
+                    copy::STACK_RECOVERY_REVIEW
+                },
+            )],
+        });
+        self.import_entries().into_iter().chain(upstream).chain(recovery).collect()
+    }
+
     fn import_entries(&self) -> Vec<StackEntry> {
         let offers: Vec<StackEntry> = self
             .visible_imports()
@@ -2651,7 +2629,6 @@ impl StackModel {
                     actions: Vec::new(),
                 })
                 .collect(),
-            imports: self.import_entries(),
             empty: self.empty_state(data),
             import_review: self.import_review_entries(),
             restore_points: newest_restores(data)
@@ -2665,9 +2642,6 @@ impl StackModel {
                 })
                 .collect(),
             restore_overflow: self.restore_overflow(data),
-            recovery: Some(data.operations.len() + data.recoverable_operations.len())
-                .filter(|count| *count > 0)
-                .map(copy::stack_recovery_count),
             recoveries: if self.show_recoveries { recovery_entries(data) } else { Vec::new() },
             show_recoveries: self.show_recoveries,
             ..StackSections::default()
@@ -2682,14 +2656,10 @@ impl StackModel {
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
             sections.can_submit = self.submission.is_some();
-            sections.behind =
-                data.reconciliations.iter().filter(|row| needs_restack(&row.outcome)).count();
             sections.trunk = Some(StackTrunkRow {
                 branch: selected.trunk_branch.clone(),
                 rail: RowRail { style: RailStyle::Committed, node_lane: 0, segments: Vec::new() },
             });
-            sections.upstream =
-                self.upstream.as_ref().map(|check| upstream_notice(check, &data.listing.stacks));
         }
         if let (Some(preview), Some(stack)) = (&self.preview, &data.selected) {
             let scoped = scoped_preview(preview, stack);

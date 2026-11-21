@@ -31,6 +31,7 @@ use gitvane_gpui::model::{
 use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
 };
+use gitvane_gpui::molecules::DismissHandler;
 use gitvane_gpui::molecules::{
     BranchDropWiring, ColumnGestureHandler, ContextRequest, HashAction, IssueHover, IssueOpen,
     ref_menu_title,
@@ -735,11 +736,11 @@ fn an_active_query_keeps_paging_until_the_history_is_searched() {
     let rows = theme::COMMIT_PREFETCH_VIEWPORTS * VIEWPORT_ROWS + PAGE_ROWS;
     model.apply(generation, Ok(page(SNAPSHOT, 0, rows, true)));
     let far_from_the_end = 0;
-    assert!(!model.wants_more(far_from_the_end, VIEWPORT_ROWS, ""));
-    assert!(!model.wants_more(far_from_the_end, VIEWPORT_ROWS, "   "));
-    assert!(model.wants_more(far_from_the_end, VIEWPORT_ROWS, "commit 7"));
+    assert!(!model.wants_more(far_from_the_end, VIEWPORT_ROWS, "", false));
+    assert!(!model.wants_more(far_from_the_end, VIEWPORT_ROWS, "   ", false));
+    assert!(model.wants_more(far_from_the_end, VIEWPORT_ROWS, "commit 7", false));
     issue(&mut model);
-    assert!(!model.wants_more(far_from_the_end, VIEWPORT_ROWS, "commit 7"));
+    assert!(!model.wants_more(far_from_the_end, VIEWPORT_ROWS, "commit 7", false));
 }
 
 #[test]
@@ -1094,6 +1095,7 @@ impl Render for GraphHost {
                 cx.notify();
             })
         });
+        let on_card_dismiss: DismissHandler = Rc::new(|_| {});
         let reorder_model = HistoryReorder::default();
         let on_reorder: CommitReorder = Rc::new(|_, _, _| {});
         let branch_drop = BranchDropWiring {
@@ -1136,6 +1138,7 @@ impl Render for GraphHost {
                 on_context: &context,
                 on_branch: &on_branch,
                 on_card: &on_card,
+                on_card_dismiss: &on_card_dismiss,
                 on_copy: &on_copy,
                 on_issue: &on_issue,
                 on_issue_hover: &on_issue_hover,

@@ -101,6 +101,7 @@ pub const WINDOW_BOUNDS_SAVE_FAILED: &str = "Could not save the window position"
 pub const LEGACY_STATE_DISCARDED: &str = "Records from an earlier profile were discarded";
 pub const LEGACY_STATE_NOTICE_FAILED: &str =
     "Could not check for discarded earlier profile records";
+pub const DESCRIPTOR_LIMIT_RAISE_FAILED: &str = "Could not raise the open file limit";
 pub const WINDOW_BOUNDS_RESTORE_FAILED: &str = "Could not restore the window position";
 pub const WORKSPACE_TITLE: &str = "Workspace";
 pub const TAB_DASHBOARD: &str = "Dashboard";

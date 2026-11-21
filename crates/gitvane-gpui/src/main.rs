@@ -5,7 +5,8 @@ use std::sync::Arc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
-    LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
+    DESCRIPTOR_LIMIT_RAISE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
+    WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_TITLE};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
@@ -26,6 +27,7 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::open_app_sql_store;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::descriptor_limit::raise_descriptor_limit;
 use workspace_runtime::operational_settings::app_settings;
 
 const EXIT_STARTUP_FAILURE: i32 = 1;
@@ -58,6 +60,7 @@ fn main() {
     if let Err(error) = gitvane_core::feedback_log::initialize() {
         fail(STAGE_LOGGING, error);
     }
+    let descriptor_failure = raise_descriptor_limit().err();
     let tokio_runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => fail(STAGE_RUNTIME, error),
@@ -200,6 +203,11 @@ fn main() {
                 let detail = failure.to_owned();
                 messages.update(cx, |messages, cx| {
                     messages.push(REMOTE_RESOURCES_UNAVAILABLE, Some(detail), cx)
+                });
+            }
+            if let Some(failure) = descriptor_failure {
+                messages.update(cx, |messages, cx| {
+                    messages.push(DESCRIPTOR_LIMIT_RAISE_FAILED, Some(failure.to_string()), cx)
                 });
             }
             for failure in binding_failures {

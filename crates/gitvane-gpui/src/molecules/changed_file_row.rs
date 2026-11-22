@@ -3,9 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{
-    RevealPhase, RevealSide, TooltipExt, crossfade, hover_wash, pressable, status_code,
-};
+use crate::atoms::{TooltipExt, hover_wash, pressable, reveal_spring, status_code};
 use crate::copy;
 use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
@@ -50,20 +48,17 @@ fn stats_tooltip(file: &FileEntry) -> Option<SharedString> {
 }
 
 pub struct RowReveal {
-    pub phase: RevealPhase,
+    pub revealed: bool,
     pub action: Rc<dyn Fn() -> AnyElement>,
 }
 
-fn stats_cell(file: &FileEntry, reveal: Option<&RowReveal>) -> Option<Stateful<gpui::Div>> {
+fn stats_cell(file: &FileEntry) -> Option<Stateful<gpui::Div>> {
     let cells = file_stat_cells(file.stats);
-    let stats_visible = reveal.is_none_or(|reveal| reveal.phase == RevealPhase::Hidden);
     (!cells.is_empty()).then(|| {
         div()
             .id(STATS_TOOLTIP_ID)
             .debug_selector(|| CHANGED_FILE_STATS_SELECTOR.to_owned())
-            .when(stats_visible, |cell| {
-                cell.when_some(stats_tooltip(file), |cell, reason| cell.hint(reason))
-            })
+            .when_some(stats_tooltip(file), |cell, reason| cell.hint(reason))
             .flex()
             .flex_none()
             .gap(px(theme::FILE_ROW_GAP_PX))
@@ -76,34 +71,30 @@ fn trailing_slot(
     reveal: Option<RowReveal>,
     row_id: &ElementId,
 ) -> Option<gpui::Div> {
-    let stats = stats_cell(file, reveal.as_ref());
+    let stats = stats_cell(file);
     (stats.is_some() || reveal.is_some()).then(|| {
         let slot = div().relative().flex().flex_none().items_center().justify_center();
-        let Some(RowReveal { phase, action }) = reveal else {
+        let Some(RowReveal { revealed, action }) = reveal else {
             return slot.children(stats);
         };
         let shell = div().absolute().size_full().flex().items_center().justify_center();
         slot.min_w(px(theme::WORKING_ROW_ACTION_PX))
             .children(stats.map(|stats| {
-                crossfade(
+                reveal_spring(
                     stats,
                     ElementId::from((row_id.clone(), STATS_FADE_ANIMATION)),
-                    phase,
-                    RevealSide::Stats,
-                    |stats, opacity| stats.opacity(opacity),
+                    revealed,
+                    |stats, shown| stats.opacity(1.0 - shown),
                 )
             }))
-            .children((phase != RevealPhase::Hidden).then(|| {
-                crossfade(
-                    shell,
-                    ElementId::from((row_id.clone(), ACTION_REVEAL_ANIMATION)),
-                    phase,
-                    RevealSide::Action,
-                    move |shell, opacity| {
-                        shell.opacity(opacity).when(opacity > 0.0, |shell| shell.child(action()))
-                    },
-                )
-            }))
+            .child(reveal_spring(
+                shell,
+                ElementId::from((row_id.clone(), ACTION_REVEAL_ANIMATION)),
+                revealed,
+                move |shell, shown| {
+                    shell.opacity(shown).when(shown > 0.0, |shell| shell.child(action()))
+                },
+            ))
     })
 }
 

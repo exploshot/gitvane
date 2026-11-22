@@ -19,7 +19,7 @@ use crate::model::{
     OwnershipGapsModel, SECTION_COUNT, WorkingGroup, WorkingRow, WorkingSection, WorkingStatus,
     WorkingTreeModel, unavailable_line,
 };
-use crate::molecules::{changed_file_row_revealing, empty_state, ownership_panel, panel_header};
+use crate::molecules::{RowReveal, changed_file_row, empty_state, ownership_panel, panel_header};
 use crate::theme;
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
@@ -133,7 +133,10 @@ fn row_action(
             glyph,
             group.action_label(),
             IconButtonKind::Tinted { enabled, color },
-            move |_, _, cx| toggle(index, cx),
+            move |_, _, cx| {
+                cx.stop_propagation();
+                toggle(index, cx)
+            },
         )
         .into_any_element()
     })
@@ -150,7 +153,7 @@ fn file_row(
     let context = Rc::clone(&actions.context);
     let hover = Rc::clone(&actions.hover);
     let reveal = RowReveal {
-        phase: model.reveal_phase(index),
+        revealed: model.is_hovered(index) || model.is_selected(index),
         action: row_action(index, row.group, enabled, Rc::clone(&actions.toggle)),
     };
     div()

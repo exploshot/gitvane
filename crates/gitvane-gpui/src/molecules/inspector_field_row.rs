@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, Stateful, div};
 use crate::atoms::muted_text;
 use crate::theme;
 
-fn field_row(label: &'static str, value: Div) -> Div {
+pub fn field_row(label: &'static str, value: impl IntoElement) -> Div {
     div()
         .flex()
         .items_center()

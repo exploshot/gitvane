@@ -215,6 +215,9 @@ impl RepositoryView {
             DependencyAction::PickEcosystem(_)
             | DependencyAction::PickFilter(_)
             | DependencyAction::ToggleCompare
+            | DependencyAction::ToggleSidebar
+            | DependencyAction::ToggleGroupByRisk
+            | DependencyAction::ScanManifests
             | DependencyAction::SelectRow(_)
             | DependencyAction::OpenOrigin => {}
         }

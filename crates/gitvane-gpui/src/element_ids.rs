@@ -1635,6 +1635,12 @@ pub fn dependency_row_selector(path: &str) -> String {
 
 pub const DEPENDENCIES_PANEL_SELECTOR: &str = "dependencies-panel";
 pub const DEPENDENCIES_SEARCH_ID: &str = "dependencies-search";
+pub const DEPENDENCIES_SIDEBAR_SELECTOR: &str = "dependencies-sidebar";
+pub const DEPENDENCIES_SIDEBAR_TOGGLE_ID: &str = "dependencies-sidebar-toggle";
+pub const DEPENDENCIES_GROUP_SWITCH_ID: &str = "dependencies-group-switch";
+pub const DEPENDENCIES_COMPARE_SWITCH_ID: &str = "dependencies-compare-switch";
+pub const DEPENDENCIES_SCAN_MANIFESTS_ID: &str = "dependencies-scan-manifests";
+pub const DEPENDENCIES_REFRESH_ADVISORIES_ID: &str = "dependencies-refresh-advisories";
 pub const DEPENDENCIES_LIST_ID: &str = "dependencies-list";
 pub const DEPENDENCIES_EMPTY_SELECTOR: &str = "dependencies-empty";
 pub const DEPENDENCIES_BASE_ID: &str = "dependencies-compare-base";

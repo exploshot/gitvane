@@ -14,6 +14,7 @@ mod consent_dialog;
 mod context_menu;
 mod dependency_detail;
 mod dependency_insights;
+mod dependency_sidebar;
 mod diff_viewer;
 mod discard_confirmation;
 mod feedback_dialog;
@@ -101,6 +102,7 @@ pub use dependency_detail::dependency_detail_pane;
 pub use dependency_insights::{
     DependencyInventoryPanel, dependency_inventory_panel, dependency_row,
 };
+pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
     AgentMarkers, CloseAction, DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction,
     LayoutAction, LineAction, diff_viewer, step_hunk,

@@ -266,6 +266,13 @@ impl RepositoryView {
                 self.dependencies_mut(DiffSlot::History).toggle_compare();
                 self.load_dependency_compare(cx);
             }
+            DependencyAction::ToggleSidebar => {
+                self.dependencies_mut(DiffSlot::History).toggle_sidebar();
+            }
+            DependencyAction::ToggleGroupByRisk => {
+                self.dependencies_mut(DiffSlot::History).toggle_group_by_risk();
+            }
+            DependencyAction::ScanManifests => self.load_dependency_inventory(cx),
             DependencyAction::SelectRow(key) => {
                 if let Some(selection) = self.dependencies_mut(DiffSlot::History).select_row(key) {
                     self.load_dependency_selection(selection, false, cx);
@@ -343,8 +350,26 @@ impl RepositoryView {
         });
         let detail =
             model.selection_view().map(|selection| dependency_detail_pane(&selection, &handler));
+        let sidebar = model.sidebar_open().then(|| {
+            dependency_sidebar(
+                DependencySidebar {
+                    view: &view,
+                    comparing,
+                    group_by_risk: model.grouping_by_risk(),
+                },
+                &handler,
+            )
+        });
         dependency_inventory_panel(
-            DependencyInventoryPanel { view: &view, scroll, search, refs, comparing, detail },
+            DependencyInventoryPanel {
+                view: &view,
+                scroll,
+                search,
+                refs,
+                sidebar_open: model.sidebar_open(),
+                sidebar,
+                detail,
+            },
             &handler,
         )
     }

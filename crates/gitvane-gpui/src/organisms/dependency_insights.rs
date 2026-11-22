@@ -2,17 +2,17 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, action_click, count_badge, muted_text, pressable, section_title, tab_pill,
+    ActionHandler, IconButtonKind, IconName, action_click, icon_button, muted_text, section_title,
     virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID, DEPENDENCIES_PANEL_SELECTOR,
-    DEPENDENCY_SURFACE_ROW, dependencies_pill_id, dependency_row_selector,
+    DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_SURFACE_ROW, dependency_row_selector,
 };
 use crate::model::{
     DependencyAction, DependencyCompareBody, DependencyInventoryBody, DependencyInventoryView,
-    DependencyRowView, ecosystem_label,
+    DependencyRowView,
 };
 use crate::molecules::{dependency_inventory_row, dependency_status_icon, empty_state};
 use crate::theme;
@@ -34,78 +34,28 @@ pub struct DependencyInventoryPanel<'a> {
     pub scroll: &'a ScrollHandle,
     pub search: Stateful<Div>,
     pub refs: Option<(Stateful<Div>, Stateful<Div>)>,
-    pub comparing: bool,
+    pub sidebar_open: bool,
+    pub sidebar: Option<Div>,
     pub detail: Option<Stateful<Div>>,
 }
 
-fn pill(
-    slug: &str,
-    label: &'static str,
-    count: Option<usize>,
-    selected: bool,
-    action: DependencyAction,
-    on_action: &ActionHandler<DependencyAction>,
-) -> Stateful<Div> {
-    let body = tab_pill(
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(SharedString::from(label))
-            .children(count.map(|count| count_badge(count.to_string()))),
-        selected,
-    );
-    pressable(body, dependencies_pill_id(slug), true, action_click(on_action, action))
-}
-
 fn toolbar(
-    view: &DependencyInventoryView,
-    comparing: bool,
     search: Stateful<Div>,
+    sidebar_open: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     div()
         .flex()
-        .flex_wrap()
         .items_center()
         .gap_2()
-        .child(div().w(px(theme::DEPENDENCY_SEARCH_WIDTH_PX)).child(search))
-        .child(pill(
-            "all",
-            copy::DEPENDENCY_ALL_ECOSYSTEMS,
-            None,
-            view.all_ecosystems,
-            DependencyAction::PickEcosystem(None),
-            on_action,
+        .child(icon_button(
+            DEPENDENCIES_SIDEBAR_TOGGLE_ID,
+            IconName::ListFilter,
+            copy::DEPENDENCY_SIDEBAR_TOGGLE,
+            IconButtonKind::Toggle { pressed: sidebar_open },
+            action_click(on_action, DependencyAction::ToggleSidebar),
         ))
-        .children(view.ecosystems.iter().map(|&(ecosystem, selected)| {
-            pill(
-                ecosystem.name(),
-                ecosystem_label(ecosystem),
-                None,
-                selected,
-                DependencyAction::PickEcosystem(Some(ecosystem)),
-                on_action,
-            )
-        }))
-        .children(view.filters.iter().map(|entry| {
-            pill(
-                entry.filter.slug(),
-                entry.filter.label(),
-                Some(entry.count),
-                entry.selected,
-                DependencyAction::PickFilter(entry.filter),
-                on_action,
-            )
-        }))
-        .child(div().ml_auto().child(pill(
-            "compare",
-            copy::DEPENDENCY_COMPARE_TOGGLE,
-            None,
-            comparing,
-            DependencyAction::ToggleCompare,
-            on_action,
-        )))
+        .child(div().w(px(theme::DEPENDENCY_SEARCH_WIDTH_PX)).child(search))
 }
 
 fn compare_section(body: &DependencyCompareBody) -> Div {
@@ -168,8 +118,8 @@ pub fn dependency_inventory_panel(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let table = list(&props, on_action);
-    let DependencyInventoryPanel { view, search, refs, comparing, detail, .. } = props;
-    let toolbar = toolbar(view, comparing, search, on_action);
+    let DependencyInventoryPanel { view, search, refs, sidebar_open, sidebar, detail, .. } = props;
+    let toolbar = toolbar(search, sidebar_open, on_action);
     div()
         .debug_selector(|| DEPENDENCIES_PANEL_SELECTOR.to_owned())
         .flex()
@@ -191,6 +141,7 @@ pub fn dependency_inventory_panel(
                 .flex()
                 .flex_1()
                 .min_h_0()
+                .children(sidebar)
                 .child(div().flex().flex_col().flex_1().min_w_0().child(table))
                 .children(detail),
         )

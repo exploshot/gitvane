@@ -47,6 +47,9 @@ pub enum DependencyAction {
     PickEcosystem(Option<Ecosystem>),
     PickFilter(DependencyFilter),
     ToggleCompare,
+    ToggleSidebar,
+    ToggleGroupByRisk,
+    ScanManifests,
     SelectRow(usize),
     OpenOrigin,
 }
@@ -706,6 +709,8 @@ struct InventoryState {
     filter: Option<DependencyFilter>,
     query: String,
     compare: bool,
+    sidebar_hidden: bool,
+    group_by_risk: bool,
     base: String,
     head: String,
     selected: Option<TabDetail>,
@@ -885,6 +890,22 @@ impl DependencyInsightsModel {
 
     pub fn comparing_refs(&self) -> bool {
         self.inventory.compare
+    }
+
+    pub fn sidebar_open(&self) -> bool {
+        !self.inventory.sidebar_hidden
+    }
+
+    pub fn toggle_sidebar(&mut self) {
+        self.inventory.sidebar_hidden = !self.inventory.sidebar_hidden;
+    }
+
+    pub fn grouping_by_risk(&self) -> bool {
+        self.inventory.group_by_risk
+    }
+
+    pub fn toggle_group_by_risk(&mut self) {
+        self.inventory.group_by_risk = !self.inventory.group_by_risk;
     }
 
     pub fn toggle_compare(&mut self) {

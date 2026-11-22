@@ -48,7 +48,7 @@ pub fn search_field(
     if text.is_empty() {
         return placeholder_field(id, placeholder, focused);
     }
-    field(id, div().child(SharedString::from(text.to_owned())), focused)
+    field(id, shown_text().child(SharedString::from(text.to_owned())), focused)
 }
 
 pub struct FilterTrailer {
@@ -72,7 +72,7 @@ pub fn counted_search_field(
     }
     let muted = theme::palette().text_muted;
     let selector = trailer.clear_id;
-    field.child(div().flex_1()).child(div().text_color(rgb(muted)).child(trailer.count)).child(
+    field.child(div().flex_none().text_color(rgb(muted)).child(trailer.count)).child(
         pressable(
             div()
                 .debug_selector(move || selector.to_owned())
@@ -95,7 +95,11 @@ pub fn placeholder_field(
     placeholder: &'static str,
     focused: bool,
 ) -> Stateful<gpui::Div> {
-    field(id, div().text_color(rgb(theme::palette().text_muted)).child(placeholder), focused)
+    field(id, shown_text().text_color(rgb(theme::palette().text_muted)).child(placeholder), focused)
+}
+
+fn shown_text() -> gpui::Div {
+    div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap()
 }
 
 fn field(id: impl Into<ElementId>, shown: gpui::Div, focused: bool) -> Stateful<gpui::Div> {

@@ -889,10 +889,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 224] = [
     ("../crates/workspace-runtime/src/agent_tooling.rs", "use"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
-        "RepositoryScope::validate_repository_admission_after_authorization",
-    ),
-    (
-        "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::restore_authorized_repository_grant",
     ),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::prepare_entry"),

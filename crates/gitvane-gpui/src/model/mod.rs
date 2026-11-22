@@ -170,13 +170,12 @@ pub use dependency_facets::{
     PolicyExpiry, RelationFacet, StatusFacet,
 };
 pub use dependency_insights::{
-    DependencyAction, DependencyColumn, DependencyCompareLoad,
-    DependencyCompareOutcome, DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView,
-    DependencyFindingView, DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody,
-    DependencyInventoryLoad, DependencyInventoryRowView, DependencyInventoryView,
-    DependencyLineView, DependencyLoad, DependencyOriginView, DependencyRowView,
-    DependencySelection, DependencySort, DependencyStatus, DependencyStep, RiskGroup,
-    ecosystem_label,
+    DependencyAction, DependencyColumn, DependencyCompareLoad, DependencyCompareOutcome,
+    DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView, DependencyFindingView,
+    DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryLoad,
+    DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
+    DependencyOriginView, DependencyRowView, DependencySelection, DependencySort, DependencyStatus,
+    DependencyStep, RiskGroup, ecosystem_label,
 };
 pub use dependency_policy_form::{
     POLICY_DEFAULT_DAYS, POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES, PackageFactsView,

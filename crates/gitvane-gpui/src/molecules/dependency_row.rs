@@ -333,7 +333,9 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
         DependencyColumn::Latest => {
             frame.child(version_text(row.to.as_deref(), palette.text_secondary))
         }
-        DependencyColumn::Update => frame.child(div().child(badge(row.kind.label(), row.kind.tone()))),
+        DependencyColumn::Update => {
+            frame.child(div().child(badge(row.kind.label(), row.kind.tone())))
+        }
         _ => frame
             .flex()
             .items_center()
@@ -365,7 +367,8 @@ pub fn dependency_delta_row(
 }
 
 pub fn dependency_delta_header() -> Div {
-    row_frame().border_b_1().border_color(rgb(theme::palette().border)).children(
-        DELTA_COLUMNS.iter().map(|spec| column_frame(spec).child(meta_text(spec.label))),
-    )
+    row_frame()
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .children(DELTA_COLUMNS.iter().map(|spec| column_frame(spec).child(meta_text(spec.label))))
 }

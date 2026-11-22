@@ -114,7 +114,10 @@ fn ref_row(
     select_row(
         selector,
         label,
-        value.map_or_else(|| SharedString::from(copy::DEPENDENCY_REF_UNSET), |name| SharedString::from(name.to_owned())),
+        value.map_or_else(
+            || SharedString::from(copy::DEPENDENCY_REF_UNSET),
+            |name| SharedString::from(name.to_owned()),
+        ),
         SelectState { open: refs.menu == Some(side), enabled: true },
         move |open| DependencyAction::SetRefMenu(open.then_some(side)),
         choices

@@ -14,6 +14,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const STAGE_COMMAND: &str = "stage";
 const UNSTAGE_COMMAND: &str = "unstage";
 const PATH_HELP: &str = "File path relative to the current directory";
+pub const ALL_HELP: &str = "Stage the whole worktree, like . from the repository root";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
 pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore";
 pub const EXACT_HELP: &str = "Treat one path as a literal file name";
@@ -38,6 +39,7 @@ struct StageOutcome {
 
 pub async fn stage(
     args: PathsArgs,
+    all: bool,
     exact: bool,
     force: bool,
     target: &Target,
@@ -49,8 +51,11 @@ pub async fn stage(
     if exact {
         return apply_exact(&paths, target, false).await;
     }
-    let pathspecs =
-        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+    let pathspecs = if all {
+        vec![String::new()]
+    } else {
+        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?
+    };
     let outcome = stage_pathspecs(pathspecs, force, target).await?;
     let text = views::staged(&outcome.paths);
     let warning = outcome

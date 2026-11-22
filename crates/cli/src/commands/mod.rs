@@ -438,6 +438,8 @@ pub enum Command {
     Stage {
         #[command(flatten)]
         args: stage::PathsArgs,
+        #[arg(short = 'A', long, help = stage::ALL_HELP, group = "PathsArgs")]
+        all: bool,
         #[arg(long, help = stage::EXACT_HELP, requires = "paths", conflicts_with = "hunk")]
         exact: bool,
         #[arg(short = 'f', long, help = stage::FORCE_HELP, conflicts_with_all = ["hunk", "exact"])]
@@ -1045,7 +1047,9 @@ async fn dispatch(
         Command::Tag { command } => tag::run(command, target).await,
         Command::Ref { command } => refs::run(command, target).await,
         Command::Stash { command } => stash::run(command, target).await,
-        Command::Stage { args, exact, force } => stage::stage(args, exact, force, target).await,
+        Command::Stage { args, all, exact, force } => {
+            stage::stage(args, all, exact, force, target).await
+        }
         Command::Unstage { args, exact } => stage::unstage(args, exact, target).await,
         Command::Commit { args } => commit::run(args, target).await,
         Command::Reset { args } => reset::reset(args, target).await,

@@ -834,10 +834,8 @@ impl RepositoryScope {
         match self.authorization(&identity)? {
             Some(grant) => {
                 if grant.source == GrantSource::LinkedWorktree {
-                    let common =
-                        grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
                     let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
-                    registered_worktree(common, &canonical)?;
+                    listed_worktree(&canonical)?;
                 }
                 Ok(grant)
             }
@@ -1032,6 +1030,10 @@ impl RepositoryScope {
 
 fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     registered_worktree_metadata(common, canonical)?;
+    listed_worktree(canonical)
+}
+
+fn listed_worktree(canonical: &Path) -> shared_errors::Result<()> {
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
     let registered = git_engine::list_worktrees(target).map_err(|error| match error {
         shared_errors::Error::Git { .. } => {
@@ -1058,10 +1060,6 @@ fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_error
             REPOSITORY_SCOPE_METADATA_OPERATION,
         )
     })?;
-    let repository_metadata = git_engine::repository_metadata(target)?;
-    if repository_metadata.common() != common {
-        return Err(refuse_repository(canonical));
-    }
     if metadata.is_dir() {
         let directory = git_metadata.canonicalize().map_err(|error| {
             classify_authorized_repository_path_error(
@@ -1341,12 +1339,26 @@ impl RepositoryScope {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let metadata =
-            git_engine::repository_metadata(text).map_err(|error| unavailable_at(error, path))?;
-        metadata_checkpoint();
         #[cfg(unix)]
         let (directory_identity, directory_pin) =
             pin_authorized_directory(path, &canonical, &grant)?;
+        #[cfg(not(unix))]
+        let (directory_identity, directory_pin) = RepositoryIdentity::open_directory(&canonical)
+            .map_err(map_repository_identity_error)?;
+        let metadata = match grant.granted_metadata.as_ref() {
+            Some(pinned) if directory_identity == grant.identity => {
+                if !pinned
+                    .unchanged_on_disk(&canonical)
+                    .map_err(|error| unavailable_at(error, path))?
+                {
+                    return Err(self.changed_grant_error(&grant, path));
+                }
+                pinned.clone()
+            }
+            _ => git_engine::repository_metadata(text)
+                .map_err(|error| unavailable_at(error, path))?,
+        };
+        metadata_checkpoint();
         #[cfg(unix)]
         if let Some(common_pin) = grant.common_pin.as_deref()
             && !metadata.matches_common_directory(common_pin)?
@@ -1383,23 +1395,9 @@ impl RepositoryScope {
             }
             std::sync::Arc::new(file)
         };
-        #[cfg(not(unix))]
-        let (directory_identity, directory_pin) = RepositoryIdentity::open_directory(&canonical)
-            .map_err(map_repository_identity_error)?;
         if RepositoryIdentity::from_directory(&canonical).map_err(map_repository_identity_error)?
             != directory_identity
         {
-            return Err(refuse_repository(path));
-        }
-        if directory_identity == grant.identity
-            && grant.granted_metadata.as_ref().is_some_and(|pinned| pinned != &metadata)
-        {
-            if grant.source == GrantSource::LinkedWorktree {
-                self.remove_repository_grant(grant.identity.as_str())?;
-                return Err(shared_errors::Error::RepositoryPathUnavailable {
-                    path: path.to_path_buf(),
-                });
-            }
             return Err(refuse_repository(path));
         }
         Ok(RepositoryAdmission {
@@ -1413,6 +1411,16 @@ impl RepositoryScope {
             gitdir_pin,
             authority: std::sync::Arc::clone(&self.authority),
         })
+    }
+
+    fn changed_grant_error(&self, grant: &AuthorizedGrant, path: &Path) -> shared_errors::Error {
+        if grant.source != GrantSource::LinkedWorktree {
+            return refuse_repository(path);
+        }
+        match self.remove_repository_grant(grant.identity.as_str()) {
+            Ok(_) => shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() },
+            Err(error) => error,
+        }
     }
 
     pub fn validate_repository_admission(

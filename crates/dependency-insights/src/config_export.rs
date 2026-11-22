@@ -1,4 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::path::Path;
 
 use chrono::NaiveDate;
 use serde::Serialize;
@@ -37,20 +39,45 @@ const NPMRC_KEY: &str = "min-release-age";
 const YARN_KEY: &str = "npmMinimalAgeGate";
 const OWNED_REASON_PREFIX: &str = " [gitvane until ";
 const OWNED_REASON_SUFFIX: char = ']';
+const PNPM_EXCLUDE_KEY: &str = "minimumReleaseAgeExclude";
 const YAML_SEPARATOR: char = ':';
 const NPMRC_SEPARATOR: char = '=';
+const KEY_QUOTES: [char; 2] = ['\'', '"'];
+const SECTION_OPEN: char = '[';
+const FLOW_OPEN: char = '{';
+const YAML_COMMENT_MARK: &str = " #";
+const YAML_COMMENT_LINE: char = '#';
+const LIST_ITEM_MARK: char = '-';
+const LIST_ITEM_INDENT: &str = "  - ";
+const CRLF: &str = "\r\n";
+const LF: &str = "\n";
+const TOML_EXTENSION: &str = "toml";
+const YAML_EXTENSIONS: [&str; 2] = ["yml", "yaml"];
+const UNVERIFIED_CARGO: [ConfigNote; 2] =
+    [ConfigNote::NoPerPackageDefer, ConfigNote::UnverifiedSyntax];
+const UNVERIFIED: [ConfigNote; 1] = [ConfigNote::UnverifiedSyntax];
+const DEPENDABOT_NOTES: [ConfigNote; 1] = [ConfigNote::DeferStaysInStore];
+const DENY_NOTES: [ConfigNote; 1] = [ConfigNote::ExpiryHeldByGitVane];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Unavailable {
-    Unreadable,
+    Unreadable { cause: String },
     Unmergeable,
-    Scoped,
+    Scoped { package: String },
     Invalid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum ConfigNote {
+    NoPerPackageDefer,
+    DeferStaysInStore,
+    ExpiryHeldByGitVane,
+    UnverifiedSyntax,
 }
 
 type Section<T> = std::result::Result<T, Unavailable>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ConfigTool {
     Cargo,
     Pnpm,
@@ -60,14 +87,15 @@ pub enum ConfigTool {
     Waivers,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConfigFile {
     pub path: String,
     pub content: String,
     pub preimage: Option<String>,
+    pub notes: Vec<ConfigNote>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConfigSection {
     pub tool: ConfigTool,
     pub files: Vec<ConfigFile>,
@@ -78,7 +106,22 @@ pub struct ConfigSection {
 pub struct ExportContext {
     pub ecosystems: Vec<Ecosystem>,
     pub existing: BTreeMap<String, String>,
-    pub unreadable: BTreeSet<String>,
+    pub unreadable: BTreeMap<String, String>,
+    pub advisory_packages: BTreeSet<String>,
+}
+
+fn verified(path: &str, content: &str) -> Section<()> {
+    match Path::new(path).extension().and_then(OsStr::to_str) {
+        Some(TOML_EXTENSION) => {
+            content.parse::<DocumentMut>().map(drop).map_err(|_| Unavailable::Invalid)
+        }
+        Some(extension) if YAML_EXTENSIONS.contains(&extension) => {
+            serde_yaml::from_str::<serde_yaml::Value>(content)
+                .map(drop)
+                .map_err(|_| Unavailable::Invalid)
+        }
+        _ => Ok(()),
+    }
 }
 
 impl ExportContext {
@@ -86,20 +129,30 @@ impl ExportContext {
         self.ecosystems.contains(&ecosystem)
     }
 
-    fn file(&self, path: &str, content: String) -> ConfigFile {
-        ConfigFile { path: path.to_owned(), content, preimage: self.existing.get(path).cloned() }
+    fn file(&self, path: &str, content: String, notes: &[ConfigNote]) -> Section<ConfigFile> {
+        verified(path, &content)?;
+        Ok(ConfigFile {
+            path: path.to_owned(),
+            content,
+            preimage: self.existing.get(path).cloned(),
+            notes: notes.to_vec(),
+        })
     }
 
     fn readable(&self, path: &str) -> Section<()> {
-        if self.unreadable.contains(path) { Err(Unavailable::Unreadable) } else { Ok(()) }
+        match self.unreadable.get(path) {
+            Some(cause) => Err(Unavailable::Unreadable { cause: cause.clone() }),
+            None => Ok(()),
+        }
+    }
+
+    fn text(&self, path: &str) -> &str {
+        self.existing.get(path).map_or("", String::as_str)
     }
 
     fn toml(&self, path: &str) -> Section<DocumentMut> {
         self.readable(path)?;
-        match self.existing.get(path) {
-            Some(text) => text.parse().map_err(|_| Unavailable::Unmergeable),
-            None => Ok(DocumentMut::new()),
-        }
+        self.text(path).parse().map_err(|_| Unavailable::Unmergeable)
     }
 }
 
@@ -164,37 +217,124 @@ fn ecosystem_key(ecosystem: Ecosystem) -> &'static str {
     }
 }
 
-fn upsert_line(
+fn is_header(row: &str) -> bool {
+    row.trim_start().starts_with(SECTION_OPEN)
+}
+
+fn top_level(row: &str, separator: char, key: &str) -> bool {
+    !row.starts_with(char::is_whitespace)
+        && row
+            .split_once(separator)
+            .is_some_and(|(name, _)| name.trim().trim_matches(KEY_QUOTES) == key)
+}
+
+fn continues(row: &str, list: bool) -> bool {
+    (row.starts_with(char::is_whitespace) && !row.trim().is_empty())
+        || (list && row.starts_with(LIST_ITEM_MARK))
+}
+
+fn trailing_comment(row: &str, separator: char) -> &str {
+    if separator == YAML_SEPARATOR {
+        row.find(YAML_COMMENT_MARK).map_or("", |at| &row[at..])
+    } else {
+        ""
+    }
+}
+
+fn list_item(row: &str) -> Section<String> {
+    let raw = row.trim().strip_prefix(LIST_ITEM_MARK).ok_or(Unavailable::Unmergeable)?;
+    serde_yaml::from_str::<String>(raw).map_err(|_| Unavailable::Unmergeable)
+}
+
+fn quoted_item(name: &str) -> Section<String> {
+    let quoted = serde_json::to_string(name).map_err(|_| Unavailable::Invalid)?;
+    Ok(format!("{LIST_ITEM_INDENT}{quoted}"))
+}
+
+fn upsert_text(
+    text: &str,
+    separator: char,
+    key: &str,
+    head: &str,
+    items: Option<&BTreeSet<String>>,
+) -> Section<String> {
+    let ini = separator == NPMRC_SEPARATOR;
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let scope = lines.iter().take_while(|row| !is_header(row)).count();
+    let flow = lines
+        .iter()
+        .map(|row| row.trim())
+        .find(|row| !row.is_empty() && !row.starts_with(YAML_COMMENT_LINE))
+        .is_some_and(|row| row.starts_with(FLOW_OPEN));
+    if !ini && (scope < lines.len() || flow) {
+        return Err(Unavailable::Unmergeable);
+    }
+    let found =
+        lines.iter().take(scope).position(|row| top_level(row, separator, key)).map(|index| {
+            let span = lines[index + 1..scope]
+                .iter()
+                .take_while(|row| continues(row, items.is_some()))
+                .count();
+            (index, index + 1 + span)
+        });
+    let mut entry = vec![head.to_owned()];
+    match (found, items) {
+        (Some((index, end)), Some(items)) => {
+            let mut merged = items.clone();
+            for row in &lines[index + 1..end] {
+                merged.insert(list_item(row)?);
+            }
+            for item in &merged {
+                entry.push(quoted_item(item)?);
+            }
+        }
+        (Some((index, end)), None) => {
+            if end > index + 1 {
+                return Err(Unavailable::Unmergeable);
+            }
+            entry = vec![format!("{head}{}", trailing_comment(&lines[index], separator))];
+        }
+        (None, Some(items)) => {
+            for item in items {
+                entry.push(quoted_item(item)?);
+            }
+        }
+        (None, None) => {}
+    }
+    let range = found.map_or(scope..scope, |(index, end)| index..end);
+    lines.splice(range, entry);
+    let newline = if text.contains(CRLF) { CRLF } else { LF };
+    Ok(format!("{}{newline}", lines.join(newline)))
+}
+
+fn upsert_file(
     context: &ExportContext,
     path: &str,
     separator: char,
     key: &str,
-    line: String,
+    head: &str,
+    notes: &[ConfigNote],
 ) -> Section<ConfigFile> {
     context.readable(path)?;
-    let Some(text) = context.existing.get(path) else {
-        return Ok(context.file(path, format!("{line}\n")));
+    let content = upsert_text(context.text(path), separator, key, head, None)?;
+    context.file(path, content, notes)
+}
+
+fn pnpm_config(
+    context: &ExportContext,
+    minutes: u32,
+    excluded: &BTreeSet<String>,
+) -> Section<ConfigFile> {
+    context.readable(PNPM_CONFIG_PATH)?;
+    let head = format!("{PNPM_KEY}: {minutes}");
+    let aged = upsert_text(context.text(PNPM_CONFIG_PATH), YAML_SEPARATOR, PNPM_KEY, &head, None)?;
+    let content = if excluded.is_empty() {
+        aged
+    } else {
+        let head = format!("{PNPM_EXCLUDE_KEY}:");
+        upsert_text(&aged, YAML_SEPARATOR, PNPM_EXCLUDE_KEY, &head, Some(excluded))?
     };
-    let mut lines: Vec<&str> = text.lines().collect();
-    let position = lines.iter().position(|row| {
-        !row.starts_with(char::is_whitespace)
-            && row.split_once(separator).is_some_and(|(name, _)| name.trim() == key)
-    });
-    match position {
-        Some(index) => {
-            let continued = lines.get(index + 1).is_some_and(|next| {
-                next.starts_with(char::is_whitespace) && !next.trim().is_empty()
-            });
-            if continued {
-                return Err(Unavailable::Unmergeable);
-            }
-            if let Some(row) = lines.get_mut(index) {
-                *row = line.as_str();
-            }
-        }
-        None => lines.push(line.as_str()),
-    }
-    Ok(context.file(path, format!("{}\n", lines.join("\n"))))
+    context.file(PNPM_CONFIG_PATH, content, &[])
 }
 
 fn cargo_config(context: &ExportContext, days: u32) -> Section<ConfigFile> {
@@ -205,7 +345,7 @@ fn cargo_config(context: &ExportContext, days: u32) -> Section<ConfigFile> {
         .as_table_mut()
         .ok_or(Unavailable::Unmergeable)?
         .insert("global-min-publish-age", value(format!("{days} days")));
-    Ok(context.file(CARGO_CONFIG_PATH, document.to_string()))
+    context.file(CARGO_CONFIG_PATH, document.to_string(), &UNVERIFIED_CARGO)
 }
 
 fn ignore_entry(policy: &DependencyPolicy) -> Option<DependabotIgnore> {
@@ -250,7 +390,7 @@ fn dependabot(
         .collect();
     let content = serde_yaml::to_string(&Dependabot { version: DEPENDABOT_VERSION, updates })
         .map_err(|_| Unavailable::Invalid)?;
-    Ok(context.file(DEPENDABOT_PATH, content))
+    context.file(DEPENDABOT_PATH, content, &DEPENDABOT_NOTES)
 }
 
 fn osv_config(context: &ExportContext, waivers: &[Waiver<'_>]) -> Section<ConfigFile> {
@@ -277,7 +417,7 @@ fn osv_config(context: &ExportContext, waivers: &[Waiver<'_>]) -> Section<Config
         entry.insert("ignoreUntil", value(waiver.until));
         entry.insert("reason", value(waiver.policy.reason.as_str()));
     }
-    Ok(context.file(OSV_CONFIG_PATH, document.to_string()))
+    context.file(OSV_CONFIG_PATH, document.to_string(), &[])
 }
 
 fn ignored_id(item: &Value) -> Option<&str> {
@@ -332,7 +472,7 @@ fn deny_config(context: &ExportContext, waivers: &[Waiver<'_>]) -> Section<Optio
         Some(text) => *text == content,
         None => waivers.is_empty(),
     };
-    Ok((!unchanged).then(|| context.file(DENY_CONFIG_PATH, content)))
+    (!unchanged).then(|| context.file(DENY_CONFIG_PATH, content, &DENY_NOTES)).transpose()
 }
 
 fn active_waivers(state: &DependencyPolicyState, today: i64) -> Section<Vec<Waiver<'_>>> {
@@ -340,8 +480,11 @@ fn active_waivers(state: &DependencyPolicyState, today: i64) -> Section<Vec<Waiv
         .policies
         .iter()
         .filter(|policy| policy.kind == PolicyKind::Waiver && is_active(policy, today))
-        .filter_map(|policy| Some((policy, policy.advisory.as_deref()?, policy.until_day?)))
-        .map(|(policy, advisory, until)| Ok(Waiver { policy, advisory, until: expiry(until)? }))
+        .map(|policy| {
+            let (advisory, until) =
+                policy.advisory.as_deref().zip(policy.until_day).ok_or(Unavailable::Invalid)?;
+            Ok(Waiver { policy, advisory, until: expiry(until)? })
+        })
         .collect()
 }
 
@@ -349,7 +492,7 @@ fn refuse_scoped(state: &DependencyPolicyState, today: i64) -> Section<()> {
     match state.policies.iter().find(|policy| {
         policy.manifest.is_some() && policy.kind != PolicyKind::Defer && is_active(policy, today)
     }) {
-        Some(_) => Err(Unavailable::Scoped),
+        Some(policy) => Err(Unavailable::Scoped { package: policy.package.clone() }),
         None => Ok(()),
     }
 }
@@ -398,24 +541,30 @@ pub fn export(
     }
     if context.has(Ecosystem::Npm) {
         let days = state.cooldown.days_for(Ecosystem::Npm);
-        let minutes = days.checked_mul(MINUTES_PER_DAY).ok_or(Unavailable::Invalid);
-        let pnpm = minutes.and_then(|minutes| {
-            let line = format!("{PNPM_KEY}: {minutes}");
-            upsert_line(context, PNPM_CONFIG_PATH, YAML_SEPARATOR, PNPM_KEY, line)
-        });
-        let npmrc = upsert_line(
+        let excluded = if state.cooldown.security_bypass {
+            context.advisory_packages.clone()
+        } else {
+            BTreeSet::new()
+        };
+        let pnpm = days
+            .checked_mul(MINUTES_PER_DAY)
+            .ok_or(Unavailable::Invalid)
+            .and_then(|minutes| pnpm_config(context, minutes, &excluded));
+        let npmrc = upsert_file(
             context,
             NPMRC_PATH,
             NPMRC_SEPARATOR,
             NPMRC_KEY,
-            format!("{NPMRC_KEY}={days}"),
+            &format!("{NPMRC_KEY}={days}"),
+            &UNVERIFIED,
         );
-        let yarn = upsert_line(
+        let yarn = upsert_file(
             context,
             YARN_CONFIG_PATH,
             YAML_SEPARATOR,
             YARN_KEY,
-            format!("{YARN_KEY}: {days}d"),
+            &format!("{YARN_KEY}: {days}d"),
+            &UNVERIFIED,
         );
         sections.push(section(ConfigTool::Pnpm, export_files(pnpm)));
         sections.push(section(ConfigTool::Npm, export_files(npmrc)));

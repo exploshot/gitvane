@@ -4,8 +4,8 @@ use std::time::SystemTime;
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, ClickEvent, Context, Deferred, Div, Entity,
-    EventEmitter, Global, InteractiveElement, IntoElement, KeyDownEvent, Pixels, Point, Stateful,
-    Styled, Window, deferred,
+    EventEmitter, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, Pixels,
+    Point, Stateful, Styled, Window, deferred,
 };
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
@@ -270,7 +270,9 @@ impl RepositoryView {
         self.dependency_config = Some(DependencyConfigDialog::default());
         self.dependency_config_focus_pending = true;
         let today = epoch_day(SystemTime::now());
-        let preview = self.runtime.dependency_config_preview(self.path.clone(), today);
+        let advisory_packages = self.dependencies_in(self.shown_slot()).advisory_npm_packages();
+        let preview =
+            self.runtime.dependency_config_preview(self.path.clone(), today, advisory_packages);
         self.spawn_tracked(
             copy::JOB_PREVIEWING_DEPENDENCY_CONFIG,
             preview,
@@ -340,7 +342,11 @@ impl RepositoryView {
 
     pub(super) fn dependency_config_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.dependency_config.as_ref()?;
-        let panel = dependency_config_dialog(dialog, &self.dependency_handler(cx));
+        let panel = dependency_config_dialog(dialog, &self.dependency_handler(cx))
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.dependency_config = None;
+                cx.notify();
+            }));
         Some(
             deferred(
                 modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)

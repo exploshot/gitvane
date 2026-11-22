@@ -1563,6 +1563,20 @@ impl DependencyInsightsModel {
         self.select_package(key)
     }
 
+    pub fn advisory_npm_packages(&self) -> BTreeSet<String> {
+        let InventoryLoad::Ready(data) = &self.inventory.load else {
+            return BTreeSet::new();
+        };
+        data.nodes
+            .iter()
+            .zip(&data.facts)
+            .filter(|(node, facts)| {
+                node.identity.ecosystem == Ecosystem::Npm && !facts.advisory_ids.is_empty()
+            })
+            .map(|(node, _)| node.identity.name.clone())
+            .collect()
+    }
+
     pub fn begin_policies(&mut self) -> u64 {
         self.inventory.policy_loads.begin()
     }

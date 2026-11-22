@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -2987,6 +2987,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         today: i64,
+        advisory_packages: BTreeSet<String>,
     ) -> RuntimeFuture<ConfigPreview> {
         let source = self.dependencies.clone();
         let common = self.common_directory(&path);
@@ -2995,7 +2996,7 @@ impl RepositoryRuntime {
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let common = common?;
             run_blocking(DEPENDENCY_CONFIG_OPERATION, move || {
-                dependency_config::preview(&source.store, &common, &path, today)
+                dependency_config::preview(&source.store, &common, &path, today, advisory_packages)
             })
             .await
         })

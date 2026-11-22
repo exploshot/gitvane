@@ -1,4 +1,4 @@
-use gitvane_core::dependency_config::Unavailable;
+use gitvane_core::dependency_config::{ConfigFile, ConfigTool, Unavailable};
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
@@ -11,7 +11,10 @@ use crate::element_ids::{
     DEPENDENCIES_CONFIG_BODY_ID, DEPENDENCIES_CONFIG_CANCEL_ID, DEPENDENCIES_CONFIG_EMPTY_SELECTOR,
     DEPENDENCIES_CONFIG_SELECTOR, DEPENDENCIES_CONFIG_WRITE_ID, dependencies_config_tab_id,
 };
-use crate::model::{DependencyAction, DependencyConfigDialog, config_tool_label};
+use crate::model::{
+    DependencyAction, DependencyConfigDialog, config_note_copy, config_tool_label,
+    config_tool_version,
+};
 use crate::molecules::empty_state;
 use crate::theme;
 
@@ -28,7 +31,8 @@ fn tabs(dialog: &DependencyConfigDialog, on_action: &ActionHandler<DependencyAct
     ))
 }
 
-fn file_block(dialog: &DependencyConfigDialog, path: &str, content: &str) -> Div {
+fn file_block(dialog: &DependencyConfigDialog, file: &ConfigFile) -> Div {
+    let path = file.path.as_str();
     div()
         .flex()
         .flex_col()
@@ -54,16 +58,21 @@ fn file_block(dialog: &DependencyConfigDialog, path: &str, content: &str) -> Div
                 .bg(rgb(theme::palette().surface_sunken))
                 .font_family(theme::MONO_FONT_FAMILY)
                 .whitespace_normal()
-                .child(SharedString::from(content.to_owned())),
+                .child(SharedString::from(file.content.clone())),
         )
+        .children(file.notes.iter().map(|note| muted_text(config_note_copy(*note))))
 }
 
-fn unavailable_copy(reason: Unavailable) -> &'static str {
+fn version_chip(tool: ConfigTool) -> Div {
+    div().child(badge(config_tool_version(tool), BadgeTone::Neutral))
+}
+
+fn unavailable_copy(reason: &Unavailable) -> String {
     match reason {
-        Unavailable::Unreadable => copy::DEPENDENCY_CONFIG_UNREADABLE,
-        Unavailable::Unmergeable => copy::DEPENDENCY_CONFIG_UNMERGEABLE,
-        Unavailable::Scoped => copy::DEPENDENCY_CONFIG_SCOPED,
-        Unavailable::Invalid => copy::DEPENDENCY_CONFIG_INVALID,
+        Unavailable::Unreadable { cause } => copy::dependency_config_unreadable(cause),
+        Unavailable::Unmergeable => copy::DEPENDENCY_CONFIG_UNMERGEABLE.to_owned(),
+        Unavailable::Scoped { package } => copy::dependency_config_scoped(package),
+        Unavailable::Invalid => copy::DEPENDENCY_CONFIG_INVALID.to_owned(),
     }
 }
 
@@ -86,7 +95,7 @@ fn body(dialog: &DependencyConfigDialog) -> Stateful<Div> {
         return body.child(muted_text(copy::DEPENDENCY_CONFIG_LOADING));
     };
     if let Some(reason) = &section.unavailable {
-        return body.child(muted_text(SharedString::from(unavailable_copy(*reason))));
+        return body.child(muted_text(SharedString::from(unavailable_copy(reason))));
     }
     if section.files.is_empty() {
         return body.child(empty_state(
@@ -95,14 +104,15 @@ fn body(dialog: &DependencyConfigDialog) -> Stateful<Div> {
             DEPENDENCIES_CONFIG_EMPTY_SELECTOR,
         ));
     }
-    body.children(section.files.iter().map(|file| file_block(dialog, &file.path, &file.content)))
+    body.child(version_chip(section.tool))
+        .children(section.files.iter().map(|file| file_block(dialog, file)))
 }
 
 pub fn dependency_config_dialog(
     dialog: &DependencyConfigDialog,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    let ready = !dialog.files().is_empty() && !dialog.writing();
+    let ready = dialog.has_files() && !dialog.writing();
     div()
         .debug_selector(|| DEPENDENCIES_CONFIG_SELECTOR.to_owned())
         .flex()

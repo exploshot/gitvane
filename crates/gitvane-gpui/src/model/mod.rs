@@ -164,7 +164,9 @@ pub use dependency_compare::{
     DeltaKind, DependencyCompareSummary, DependencyDeltaDetailView, DependencyDeltaRowView,
     DependencyRefsView, RefSide,
 };
-pub use dependency_config::{DependencyConfigDialog, config_tool_label};
+pub use dependency_config::{
+    DependencyConfigDialog, config_note_copy, config_tool_label, config_tool_version,
+};
 pub use dependency_facets::{
     CHIP_FACETS, DependencyPolicyView, FacetGroup, FacetGroupView, FacetRowView, FacetValue,
     PackageId, PolicyExpiry, RelationFacet, StatusFacet,

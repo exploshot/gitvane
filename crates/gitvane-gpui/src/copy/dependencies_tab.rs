@@ -147,12 +147,31 @@ pub const DEPENDENCY_CONFIG_TITLE: &str = "Write to project config";
 pub const DEPENDENCY_CONFIG_PREVIEW_PILL: &str = "preview - nothing is written until you confirm";
 pub const DEPENDENCY_CONFIG_REPLACES: &str = "merges into existing file";
 pub const DEPENDENCY_CONFIG_EMPTY: &str = "Nothing to write for this tool";
-pub const DEPENDENCY_CONFIG_UNREADABLE: &str =
-    "An existing config file could not be read safely, so it is left alone";
+pub const DEPENDENCY_CONFIG_NOTE_NO_PER_PACKAGE_DEFER: &str =
+    "This tool has no per-package defer, so GitVane keeps per-package defers in its own store";
+pub const DEPENDENCY_CONFIG_NOTE_DEFER_STAYS_IN_STORE: &str =
+    "Cooldown does not apply to security updates";
+pub const DEPENDENCY_CONFIG_NOTE_EXPIRY_HELD: &str = "cargo-deny has no expiry field, so GitVane holds the expiry and removes the entry when it lapses";
+pub const DEPENDENCY_CONFIG_NOTE_UNVERIFIED_SYNTAX: &str =
+    "Value syntax is not verified against the tool";
+pub const DEPENDENCY_CONFIG_VERSION_CARGO: &str = "Cargo 1.100 or newer";
+pub const DEPENDENCY_CONFIG_VERSION_PNPM: &str = "pnpm 10.16 or newer";
+pub const DEPENDENCY_CONFIG_VERSION_NPM: &str = "npm 11.10 or newer";
+pub const DEPENDENCY_CONFIG_VERSION_YARN: &str = "Yarn 4.10 or newer";
+pub const DEPENDENCY_CONFIG_VERSION_DEPENDABOT: &str = "Dependabot cooldown";
+pub const DEPENDENCY_CONFIG_VERSION_WAIVERS: &str = "osv-scanner and cargo-deny";
+
+pub fn dependency_config_unreadable(cause: &str) -> String {
+    format!("An existing config file could not be read safely, so it is left alone: {cause}")
+}
+
+pub fn dependency_config_scoped(package: &str) -> String {
+    format!(
+        "The policy on {package} is scoped to one manifest and cannot be exported repository-wide"
+    )
+}
 pub const DEPENDENCY_CONFIG_UNMERGEABLE: &str =
     "An existing config file cannot be merged safely; edit it by hand";
-pub const DEPENDENCY_CONFIG_SCOPED: &str =
-    "A policy is scoped to one manifest and cannot be exported repository-wide";
 pub const DEPENDENCY_CONFIG_INVALID: &str = "The policy values cannot be written as config";
 pub const DEPENDENCY_CONFIG_LOADING: &str = "Preparing preview";
 pub const DEPENDENCY_CONFIG_CANCEL: &str = "Cancel";

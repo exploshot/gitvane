@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use clap::{Subcommand, ValueEnum};
@@ -11,13 +12,14 @@ use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{
     DependencyInsight, DependencyInsightSettings, DependencyNode, DependencyOriginOutcome,
-    DependencyRelation, DependencyRevision, Ecosystem, SyncAdvisoryCorpusRequest,
+    DependencyRelation, DependencyRevision, Ecosystem, ProjectFileWrite, SyncAdvisoryCorpusRequest,
 };
 use workspace_runtime::dependency_reads::fetch_dependency_origin;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
 use crate::data_dir;
-use crate::reply::{Failure, Output};
+use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 
@@ -27,6 +29,7 @@ const DIFF_COMMAND: &str = "dependency.diff";
 const ORIGIN_COMMAND: &str = "dependency.origin";
 const STATUS_COMMAND: &str = "dependency.corpus.status";
 const SCHEDULED_COMMAND: &str = "dependency.corpus.scheduled";
+const CONFIG_COMMAND: &str = "dependency.config";
 const SYNC_COMMAND: &str = "dependency.corpus.sync";
 const INVALID_SYNC: &str = "advisory corpus sync request is invalid";
 const NETWORK_PERMISSION_REQUIRED: &str = "explicit network permission is required";
@@ -97,6 +100,11 @@ pub enum DependencyCommand {
         manifest: Option<String>,
         #[arg(long, default_value = DEFAULT_REVISION, value_parser = crate::parse_text, help = "Revision to walk back from")]
         rev: String,
+    },
+    #[command(about = "Preview or write the cooldown, defer and waiver policy as project config")]
+    Config {
+        #[arg(long, help = "Write every available file instead of only previewing")]
+        write: bool,
     },
     #[command(about = "Inspect the advisory corpus")]
     Corpus {
@@ -357,6 +365,36 @@ pub async fn run(
             }
             recheck()?;
             output(ORIGIN_COMMAND, "origin", &outcome)
+        }
+        DependencyCommand::Config { write } => {
+            let local = target.local()?;
+            let sql = store::open_peer_sql_store(&directory)?;
+            let preview = gitvane_core::dependency_config::preview(
+                &sql,
+                local.common_directory(),
+                root,
+                gitvane_core::dependency_config::today()?,
+                BTreeSet::new(),
+            )?;
+            if !write {
+                return output(CONFIG_COMMAND, "preview", &preview);
+            }
+            let files: Vec<ProjectFileWrite> = preview
+                .sections
+                .iter()
+                .flat_map(|section| &section.files)
+                .map(|file| ProjectFileWrite {
+                    path: file.path.clone(),
+                    content: file.content.clone(),
+                    preimage: file.preimage.clone(),
+                })
+                .collect();
+            let result = target.mutate(MutationOperation::WriteProjectConfig { files }).await?;
+            let MutationResult::WriteProjectConfig(written) = result else {
+                return Err(result_mismatch(CONFIG_COMMAND));
+            };
+            recheck()?;
+            output(CONFIG_COMMAND, "write", &written)
         }
         DependencyCommand::Corpus { command } => run_global(command, host_network_allowed).await,
     }

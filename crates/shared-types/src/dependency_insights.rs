@@ -617,6 +617,7 @@ pub struct DependencyVersionChange {
 pub struct DependencyInventoryDiff {
     pub comparison: DependencyComparison,
     pub changed: Vec<DependencyVersionChange>,
+    pub incomplete: Option<DependencyReadLimit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

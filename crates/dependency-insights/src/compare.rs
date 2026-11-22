@@ -177,6 +177,22 @@ fn group(rows: &[DependencyInsight]) -> DependencyRows<'_> {
     groups
 }
 
+pub fn retain_common(
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+) -> (Vec<DependencyInsight>, Vec<DependencyInsight>) {
+    let keys = |rows: &[DependencyInsight]| -> BTreeSet<IdentityKey> {
+        rows.iter().map(|row| identity_key(&row.identity)).collect()
+    };
+    let (base_keys, head_keys) = (keys(base), keys(head));
+    let keep = |rows: &[DependencyInsight],
+                other: &BTreeSet<IdentityKey>|
+     -> Vec<DependencyInsight> {
+        rows.iter().filter(|row| other.contains(&identity_key(&row.identity))).cloned().collect()
+    };
+    (keep(base, &head_keys), keep(head, &base_keys))
+}
+
 pub(crate) fn identity_key(identity: &DependencyIdentity) -> IdentityKey {
     (
         identity.ecosystem,

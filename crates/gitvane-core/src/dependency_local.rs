@@ -184,6 +184,7 @@ pub struct DependencyDetail {
     pub online: bool,
     pub insights: Vec<DependencyInsight>,
     pub comparison: DependencyComparison,
+    pub incomplete: Option<DependencyReadLimit>,
     pub corpus: shared_types::AdvisoryCorpusStatus,
 }
 
@@ -199,6 +200,7 @@ pub fn detail_from(
         online: online_scan_available(settings),
         insights: file_insights(manifest, head),
         comparison: compare_pair(base, head)?,
+        incomplete: None,
         corpus: corpus_status(directory, settings)?,
     })
 }
@@ -506,8 +508,14 @@ where
     .await;
     match (base?, head?) {
         (DependencyInventoryOutcome::Ready(base), DependencyInventoryOutcome::Ready(head)) => {
-            let diff =
-                diff_inventories((&base.inventory, &base.direct), (&head.inventory, &head.direct))?;
+            let incomplete = base.incomplete.or(head.incomplete);
+            let (base_rows, head_rows) = match incomplete {
+                Some(_) => dependency_insights::compare::retain_common(&base.direct, &head.direct),
+                None => (base.direct, head.direct),
+            };
+            let mut diff =
+                diff_inventories((&base.inventory, &base_rows), (&head.inventory, &head_rows))?;
+            diff.incomplete = incomplete;
             Ok(DependencyCompareOutcome::Ready(Box::new(diff)))
         }
         (DependencyInventoryOutcome::Unavailable { reason }, _)
@@ -532,17 +540,20 @@ where
     let settings_ref = &settings;
     let rows = move |revision: String| async move {
         match matched_with(read, directory, settings_ref, revision.clone()).await? {
-            DependencyInventoryOutcome::Ready(inventory) => Ok(inventory.direct),
+            DependencyInventoryOutcome::Ready(inventory) => {
+                Ok((inventory.direct, inventory.incomplete))
+            }
             DependencyInventoryOutcome::Unavailable { reason } => {
                 Err(unavailable(reason, repository, &revision))
             }
         }
     };
-    let head_rows = rows(head).await?;
-    let base_rows = match base {
+    let (head_rows, head_incomplete) = rows(head).await?;
+    let (base_rows, base_incomplete) = match base {
         Some(base) => rows(base).await?,
-        None => Vec::new(),
+        None => (Vec::new(), None),
     };
+    let incomplete = base_incomplete.or(head_incomplete);
     let head_rows = if scan {
         require_online(&settings)?;
         let visible = online_selectors(manifest, &base_rows, &head_rows);
@@ -553,7 +564,15 @@ where
     let manifest = manifest.to_owned();
     let directory = directory.to_path_buf();
     run_blocking(INVENTORY_OPERATION, move || {
-        detail_from(&manifest, &settings, &directory, &base_rows, &head_rows)
+        let (compared_base, compared_head) = match incomplete {
+            Some(_) => dependency_insights::compare::retain_common(&base_rows, &head_rows),
+            None => (base_rows, head_rows.clone()),
+        };
+        let mut detail =
+            detail_from(&manifest, &settings, &directory, &compared_base, &compared_head)?;
+        detail.insights = file_insights(&manifest, &head_rows);
+        detail.incomplete = incomplete;
+        Ok(detail)
     })
     .await
 }

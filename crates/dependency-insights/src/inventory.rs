@@ -119,7 +119,7 @@ pub fn diff_inventories(
             }));
         }
     }
-    Ok(DependencyInventoryDiff { comparison, changed })
+    Ok(DependencyInventoryDiff { comparison, changed, incomplete: None })
 }
 
 fn by_identity(

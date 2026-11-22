@@ -64,26 +64,27 @@ use crate::model::{
     CommandPalette, CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment,
     CommitSelection, CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
     ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
-    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
-    DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileInspection, FileLocation, FindState,
-    GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
-    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind,
-    ImageDimensions, InsightsModel, InspectionEffect, InspectionMode, IssuePill, IssuesModel,
-    LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
-    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
-    OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest,
-    PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
-    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
-    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT,
-    SectionStates, SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect,
-    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel, StashPart,
-    StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, next_hit,
-    reorder_block, row_scroll_offset_px, scroll_into_view, short_oid, sidebar_sections,
-    sidebar_stops, stash_label, tracker_index, unavailable_line, watch_start_effect, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    DependencyInsightsModel, DetailEffect, DetailModel, DetailStatus, DiffEffect, DiffLayout,
+    DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileInspection, FileLocation,
+    FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction,
+    GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder,
+    HunkAction as HunkKind, ImageDimensions, InsightsModel, InspectionEffect, InspectionMode,
+    IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
+    LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
+    MenuChoice, MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD,
+    PageEffect, PageRequest, PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView,
+    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
+    SECTION_COUNT, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
+    StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
+    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, commit_prefix, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    scroll_into_view, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
+    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab};
 use crate::molecules::{
@@ -1836,11 +1837,6 @@ impl RepositoryView {
     }
 
     fn select_compare_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.diff.status() == DiffStatus::TooLarge {
-            self.compare_file = Some(index);
-            cx.notify();
-            return;
-        }
         let Some(title) = self.diff.file_titles().nth(index).cloned() else {
             self.messages
                 .update(cx, |messages, cx| messages.push(copy::DETAIL_FILE_NOT_IN_DIFF, None, cx));
@@ -1985,7 +1981,10 @@ impl RepositoryView {
                 DiffEffect::Failed(detail) => view.messages.update(cx, |messages, cx| {
                     messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)
                 }),
-                DiffEffect::Stale | DiffEffect::Refused => {}
+                DiffEffect::Refused => view.messages.update(cx, |messages, cx| {
+                    messages.push(copy::DIFF_LOAD_FAILED, Some(copy::DIFF_TOO_LARGE.to_owned()), cx)
+                }),
+                DiffEffect::Stale => {}
             },
         );
         cx.notify();
@@ -2082,11 +2081,21 @@ impl RepositoryView {
                     messages.push(copy::DETAIL_LOAD_FAILED, Some(detail), cx)
                 })
             }
+            DetailEffect::Unavailable => {
+                if !self.comparing() {
+                    self.diff.mark_unavailable();
+                }
+                if let DetailStatus::Unavailable(reason) = self.detail.status() {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push(reason.line(), Some(reason.detail().to_owned()), cx)
+                    });
+                }
+            }
             DetailEffect::Applied if !self.comparing() => {
                 self.load_dependencies(DiffSlot::History, cx);
                 self.show_first_commit_file(cx);
             }
-            _ => {}
+            DetailEffect::Stale | DetailEffect::Applied => {}
         }
         cx.notify();
     }

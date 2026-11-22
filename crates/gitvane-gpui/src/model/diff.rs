@@ -61,6 +61,7 @@ pub enum DiffStatus {
     Idle,
     Loading,
     Failed,
+    Unavailable,
     TooLarge,
     Ready,
 }
@@ -654,6 +655,10 @@ impl DiffModel {
 
     pub fn fail(&mut self) {
         self.status = DiffStatus::Failed;
+    }
+
+    pub fn mark_unavailable(&mut self) {
+        self.status = DiffStatus::Unavailable;
     }
 
     fn clear(&mut self, status: DiffStatus) -> u64 {

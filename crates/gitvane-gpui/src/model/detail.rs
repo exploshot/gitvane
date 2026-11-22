@@ -390,7 +390,12 @@ impl DetailModel {
     }
 
     pub fn changed_paths(&self) -> Vec<String> {
-        self.paths.iter().map(|path| path.as_str().to_owned()).collect()
+        self.files
+            .iter()
+            .zip(&self.paths)
+            .filter(|(file, _)| file.status != StatusCode::Deleted)
+            .map(|(_, path)| path.as_str().to_owned())
+            .collect()
     }
 
     pub fn selected_path(&self) -> Option<&str> {

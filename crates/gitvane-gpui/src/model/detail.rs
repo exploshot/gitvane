@@ -223,7 +223,7 @@ pub enum DetailStatus {
 pub enum DetailEffect {
     Stale,
     Applied,
-    Unavailable,
+    Unavailable(Unavailable),
     Failed(String),
 }
 
@@ -345,8 +345,9 @@ impl DetailModel {
             }
             Err(error) => match unavailable_reason(&error) {
                 Some(reason) => {
-                    self.status = DetailStatus::Unavailable(Unavailable::Repository(reason));
-                    DetailEffect::Unavailable
+                    let unavailable = Unavailable::Repository(reason);
+                    self.status = DetailStatus::Unavailable(unavailable);
+                    DetailEffect::Unavailable(unavailable)
                 }
                 None => {
                     self.status = DetailStatus::Failed;

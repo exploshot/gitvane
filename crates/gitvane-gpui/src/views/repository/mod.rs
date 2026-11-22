@@ -64,27 +64,26 @@ use crate::model::{
     CommandPalette, CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment,
     CommitSelection, CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
     ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
-    DependencyInsightsModel, DetailEffect, DetailModel, DetailStatus, DiffEffect, DiffLayout,
-    DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileInspection, FileLocation,
-    FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction,
-    GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder,
-    HunkAction as HunkKind, ImageDimensions, InsightsModel, InspectionEffect, InspectionMode,
-    IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
-    LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
-    MenuChoice, MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD,
-    PageEffect, PageRequest, PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView,
-    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
-    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
-    SECTION_COUNT, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
-    StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, commit_prefix, message_notices, next_hit, reorder_block, row_scroll_offset_px,
-    scroll_into_view, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
-    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
+    DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileInspection, FileLocation, FindState,
+    GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
+    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind,
+    ImageDimensions, InsightsModel, InspectionEffect, InspectionMode, IssuePill, IssuesModel,
+    LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
+    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
+    OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest,
+    PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT,
+    SectionStates, SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel, StashPart,
+    StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, next_hit,
+    reorder_block, row_scroll_offset_px, scroll_into_view, short_oid, sidebar_sections,
+    sidebar_stops, stash_label, tracker_index, unavailable_line, watch_start_effect, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab};
 use crate::molecules::{
@@ -2081,15 +2080,11 @@ impl RepositoryView {
                     messages.push(copy::DETAIL_LOAD_FAILED, Some(detail), cx)
                 })
             }
-            DetailEffect::Unavailable => {
-                if !self.comparing() {
-                    self.diff.mark_unavailable();
-                }
-                if let DetailStatus::Unavailable(reason) = self.detail.status() {
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push(reason.line(), Some(reason.detail().to_owned()), cx)
-                    });
-                }
+            DetailEffect::Unavailable(reason) => {
+                self.settle_commit_diff(DiffModel::mark_unavailable);
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(reason.line(), Some(reason.detail().to_owned()), cx)
+                });
             }
             DetailEffect::Applied if !self.comparing() => {
                 self.load_dependencies(DiffSlot::History, cx);
@@ -2101,8 +2096,12 @@ impl RepositoryView {
     }
 
     fn settle_commit_diff_failure(&mut self) {
+        self.settle_commit_diff(DiffModel::fail);
+    }
+
+    fn settle_commit_diff(&mut self, settle: fn(&mut DiffModel)) {
         if !self.comparing() {
-            self.diff.fail();
+            settle(&mut self.diff);
         }
     }
 

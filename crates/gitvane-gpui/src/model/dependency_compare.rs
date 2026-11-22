@@ -78,7 +78,6 @@ pub struct DeltaProfile {
 #[derive(Debug)]
 pub struct ClassifiedDelta {
     pub kind: DeltaKind,
-    pub profile: Option<DeltaProfile>,
     pub delta: DependencyDelta,
 }
 
@@ -92,21 +91,17 @@ impl CompareResult {
     pub fn new(
         diff: DependencyInventoryDiff,
         grouped: bool,
-        profile: impl Fn(&DependencyIdentity) -> Option<DeltaProfile>,
+        profile: &impl Fn(&DependencyIdentity) -> Option<DeltaProfile>,
     ) -> Self {
         let mut result = Self {
             partial: diff.comparison.incomplete.is_some(),
             deltas: diff
                 .changed
                 .into_iter()
-                .map(|delta| ClassifiedDelta {
-                    kind: DeltaKind::of(&delta),
-                    profile: profile(&delta.identity),
-                    delta,
-                })
+                .map(|delta| ClassifiedDelta { kind: DeltaKind::of(&delta), delta })
                 .collect(),
         };
-        result.order(grouped);
+        result.order(grouped, profile);
         result
     }
 
@@ -118,17 +113,16 @@ impl CompareResult {
         manifests
     }
 
-    pub fn order(&mut self, grouped: bool) {
-        self.deltas.sort_by(|a, b| {
-            (grouped.then(|| a.risk_rank()), &a.delta.identity.name)
-                .cmp(&(grouped.then(|| b.risk_rank()), &b.delta.identity.name))
+    pub fn order(
+        &mut self,
+        grouped: bool,
+        profile: &impl Fn(&DependencyIdentity) -> Option<DeltaProfile>,
+    ) {
+        self.deltas.sort_by_cached_key(|entry| {
+            let identity = &entry.delta.identity;
+            let risk = profile(identity).map(|profile| profile.risk);
+            (grouped.then_some((risk.is_none(), risk)), identity.name.clone())
         });
-    }
-}
-
-impl ClassifiedDelta {
-    fn risk_rank(&self) -> (bool, Option<RiskGroup>) {
-        (self.profile.is_none(), self.profile.map(|profile| profile.risk))
     }
 }
 
@@ -169,6 +163,7 @@ pub struct DependencyRefsView {
 }
 
 pub struct DeltaFilter<'a> {
+    pub profile: &'a dyn Fn(&DependencyIdentity) -> Option<DeltaProfile>,
     pub selected: &'a [FacetValue],
     pub query: &'a str,
     pub manifests: &'a [String],
@@ -191,13 +186,14 @@ impl DeltaFilter<'_> {
             FacetValue::Manifest(index) => {
                 self.manifests.get(index) == Some(&identity.manifest_path)
             }
-            FacetValue::Status(status) => entry.profile.is_some_and(|profile| match status {
-                StatusFacet::Vulnerable => profile.vulnerable,
-                StatusFacet::Outdated => profile.outdated,
-                StatusFacet::UpToDate => profile.current && !profile.vulnerable,
-            }),
-            FacetValue::Relation(relation) => entry
-                .profile
+            FacetValue::Status(status) => {
+                (self.profile)(identity).is_some_and(|profile| match status {
+                    StatusFacet::Vulnerable => profile.vulnerable,
+                    StatusFacet::Outdated => profile.outdated,
+                    StatusFacet::UpToDate => profile.current && !profile.vulnerable,
+                })
+            }
+            FacetValue::Relation(relation) => (self.profile)(identity)
                 .is_some_and(|profile| (relation == RelationFacet::Direct) == profile.direct),
         }
     }

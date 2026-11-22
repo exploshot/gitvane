@@ -168,13 +168,11 @@ fn affecting(
     identifiers: &[AdvisoryIdentifier],
     present: Option<&Vec<&str>>,
 ) -> Vec<AdvisoryIdentifier> {
-    let present: &[&str] = match present {
-        Some(present) => present.as_slice(),
-        None => &[],
-    };
     identifiers
         .iter()
-        .filter(|identifier| present.iter().any(|primary| identifier.matches(primary)))
+        .filter(|identifier| {
+            present.into_iter().flatten().any(|primary| identifier.matches(primary))
+        })
         .cloned()
         .collect()
 }

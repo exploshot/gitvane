@@ -2941,6 +2941,7 @@ impl RepositoryView {
         match action {
             MenuAction::Toggle(menu) => {
                 self.switcher_menu = None;
+                self.views_menu_open = false;
                 self.commands.close();
                 self.management.close_branch_form();
                 self.toolbar_menu = (self.toolbar_menu != Some(menu)).then_some(menu)
@@ -2964,6 +2965,7 @@ impl RepositoryView {
 
     fn toggle_switcher(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
         self.toolbar_menu = None;
+        self.views_menu_open = false;
         self.management.close_branch_form();
         self.switcher_search.clear();
         self.switcher_menu = (self.switcher_menu != Some(menu)).then_some(menu);

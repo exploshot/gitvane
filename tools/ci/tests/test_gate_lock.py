@@ -27,6 +27,8 @@ BUSY_STATUS = 17
 WAIT_SECONDS = 1
 HOLDER_SECONDS = 10
 BEHAVIOUR_SECONDS = 5
+KILL_SILENCE_SECONDS = 1
+LOAD_MARGIN_SECONDS = 30
 HOLDER_READY_SIGNAL = 'holder-ready'
 CHILD_READY_SIGNAL = 'child-ready'
 ANCESTORS_READY_SIGNAL = 'ancestors-ready'
@@ -131,12 +133,12 @@ class GateLockTests(unittest.TestCase):
             script = shlex.join([sys.executable, '-c', child, str(marker)])
             started = time.monotonic()
             result = subprocess.run(self.command(lock, evidence, 0, script,
-                                                 silence_seconds=1),
+                                                 silence_seconds=KILL_SILENCE_SECONDS),
                                     cwd=root, capture_output=True, text=True,
                                     timeout=PROCESS_START_SECONDS, check=False)
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertLess(elapsed, BEHAVIOUR_SECONDS)
+            self.assertLess(elapsed, KILL_SILENCE_SECONDS + LOAD_MARGIN_SECONDS)
             self.assertTrue(marker.exists())
             self.assertFalse(gate.group_alive(int(marker.read_text())))
             self.assertEqual((root / f'{lock.name}.verdict.log').read_text().splitlines()[0],

@@ -1,5 +1,5 @@
 use shared_errors::Result;
-use shared_types::{DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyInventory, Ecosystem};
+use shared_types::{DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyInventoryRead, Ecosystem};
 
 use crate::engine::{DEPENDENCY_INVENTORY, Engine, RecordKey, WriteSet};
 
@@ -21,7 +21,7 @@ pub fn get_dependency_inventory(
     repository_id: &str,
     commit_oid: &str,
     ecosystems: &[Ecosystem],
-) -> Result<Option<DependencyInventory>> {
+) -> Result<Option<DependencyInventoryRead>> {
     let key = inventory_key(repository_id, commit_oid, ecosystems);
     Ok(engine.snapshot()?.get(&DEPENDENCY_INVENTORY, &key)?.map(|record| record.value))
 }
@@ -31,7 +31,7 @@ pub fn put_dependency_inventory(
     repository_id: &str,
     commit_oid: &str,
     ecosystems: &[Ecosystem],
-    inventory: &DependencyInventory,
+    read: &DependencyInventoryRead,
 ) -> Result<()> {
     let key = inventory_key(repository_id, commit_oid, ecosystems);
     let mut existing = engine
@@ -43,7 +43,7 @@ pub fn put_dependency_inventory(
     for (stale_key, _) in existing.iter().skip(MAX_INVENTORIES_PER_REPOSITORY - 1) {
         set.delete(&DEPENDENCY_INVENTORY, stale_key)?;
     }
-    set.put(&DEPENDENCY_INVENTORY, &key, inventory)?;
+    set.put(&DEPENDENCY_INVENTORY, &key, read)?;
     engine.submit(set)?.wait()?;
     Ok(())
 }

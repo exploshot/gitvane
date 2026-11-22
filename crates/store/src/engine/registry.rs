@@ -1,5 +1,5 @@
 use shared_types::{
-    DependencyInventory, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
+    DependencyInventoryRead, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
     agent_tooling::ToolApprovalScope, repository_insights::HistorySizeReport,
 };
 
@@ -60,8 +60,8 @@ pub const LEASE_LEDGER: Keyspace<LeaseLedger> =
 pub const HISTORY_SIZE_REPORT: Keyspace<HistorySizeReport> =
     Keyspace::new("cache.history_size_report", &[0x20, 0x01], 1, DurabilityClass::Relaxed);
 
-pub const DEPENDENCY_INVENTORY: Keyspace<DependencyInventory> =
-    Keyspace::new("cache.dependency_inventory", &[0x20, 0x02], 1, DurabilityClass::Relaxed);
+pub const DEPENDENCY_INVENTORY: Keyspace<DependencyInventoryRead> =
+    Keyspace::new("cache.dependency_inventory", &[0x20, 0x02], 2, DurabilityClass::Relaxed);
 
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
     Keyspace::new("durable.repository_settings", &[0x30, 0x01], 2, DurabilityClass::Synced);

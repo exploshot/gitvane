@@ -110,6 +110,12 @@ fn inventory_at(
 ) -> Result<DependencyInventoryRead> {
     let oid = resolve(path, revision)?;
     let repository_id = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
+    if let Some(engine) = cache
+        && let Some(cached) =
+            store::get_dependency_inventory(engine, &repository_id, &oid, ecosystems)?
+    {
+        return Ok(cached);
+    }
     let source = RevisionBlobSource::open(path)?;
     let reader = source.revision(&oid)?;
     let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(|name| (*name).to_owned());
@@ -122,29 +128,14 @@ fn inventory_at(
     } else {
         None
     };
-    let cached = match cache {
-        Some(engine) => store::get_dependency_inventory(engine, &repository_id, &oid, ecosystems)?,
-        None => None,
-    };
-    let (inventory, direct) = match cached {
-        Some(cached) => (cached, analyze(&documents, ecosystems)?),
-        None => {
-            let LockInventory { inventory: mut computed, direct, .. } =
-                inventory_with_direct(documents, ecosystems, &oid)?;
-            computed.truncated |= incomplete.is_some();
-            if let Some(engine) = cache {
-                store::put_dependency_inventory(
-                    engine,
-                    &repository_id,
-                    &oid,
-                    ecosystems,
-                    &computed,
-                )?;
-            }
-            (computed, direct)
-        }
-    };
-    Ok(DependencyInventoryRead { inventory, direct, incomplete })
+    let LockInventory { inventory: mut computed, direct, .. } =
+        inventory_with_direct(documents, ecosystems, &oid)?;
+    computed.truncated |= incomplete.is_some();
+    let read = DependencyInventoryRead { inventory: computed, direct, incomplete };
+    if let Some(engine) = cache {
+        store::put_dependency_inventory(engine, &repository_id, &oid, ecosystems, &read)?;
+    }
+    Ok(read)
 }
 
 fn read_documents(

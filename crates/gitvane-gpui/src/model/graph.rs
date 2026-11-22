@@ -23,6 +23,7 @@ use crate::model::{
 };
 use crate::theme;
 
+pub const NO_ROW_FILTER: &str = "";
 const SECONDS_PER_MINUTE: i32 = 60;
 const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
 const FIRST_PAGE_ROWS: u32 = 500;
@@ -758,10 +759,17 @@ impl GraphModel {
         slots
     }
 
-    pub fn is_filtered_out(&self, query: &str) -> bool {
-        !query.trim().is_empty()
-            && self.status() == GraphStatus::Complete
-            && self.match_count(query) == 0
+    pub fn find_hits(&self, query: &str) -> Vec<String> {
+        if query.trim().is_empty() {
+            return Vec::new();
+        }
+        let origin = self.rows.origin();
+        let nodes = self.rows.nodes();
+        self.matching(query)
+            .iter()
+            .filter_map(|absolute| nodes.get(absolute - origin))
+            .map(|node| node.sha.clone())
+            .collect()
     }
 
     pub fn locate(&self, sha: &str) -> Option<(usize, Vec<String>)> {

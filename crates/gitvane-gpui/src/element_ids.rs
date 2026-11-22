@@ -536,7 +536,11 @@ pub fn ref_row_id(id: &str) -> SharedString {
     SharedString::from(ref_row_selector(id))
 }
 
-pub const GRAPH_SEARCH_ID: &str = "graph-search";
+pub const GRAPH_FIND_ID: &str = "graph-find";
+pub const FIND_BAR_SELECTOR: &str = "find-bar";
+pub const FIND_PREVIOUS_ID: &str = "find-previous";
+pub const FIND_NEXT_ID: &str = "find-next";
+pub const FIND_CLOSE_ID: &str = "find-close";
 pub const CENTRE_BAR_SELECTOR: &str = "centre-bar";
 pub const STASH_PART_TRACKED_ID: &str = "stash-part-tracked";
 pub const STASH_PART_UNTRACKED_ID: &str = "stash-part-untracked";
@@ -548,7 +552,6 @@ pub const COMPARE_OLD_INPUT_ID: &str = "compare-old-input";
 pub const COMPARE_NEW_INPUT_ID: &str = "compare-new-input";
 pub const COMPARE_LOAD_ID: &str = "compare-load";
 pub const COMPARE_FORM_SELECTOR: &str = "compare-form";
-pub const GRAPH_NO_MATCHES_SELECTOR: &str = "graph-no-matches";
 pub const GRAPH_LIST_ID: &str = "graph-list";
 pub const GRAPH_LIST_SELECTOR: &str = "graph-list";
 pub const GRAPH_MENU_ID: &str = "graph-ref-menu";
@@ -948,6 +951,7 @@ pub fn command_options_id(slug: &str) -> SharedString {
 
 pub const REMOTE_HOST_SELECTOR: &str = "repository-remote-host";
 pub const SLUG_REFRESH: &str = "refresh";
+pub const SLUG_FIND: &str = "find";
 pub const SLUG_SETTINGS: &str = "settings";
 pub const SLUG_COMMIT: &str = "commit";
 pub const SLUG_BRANCH_MENU: &str = "branch-menu";

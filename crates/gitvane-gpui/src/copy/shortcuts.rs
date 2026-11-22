@@ -41,6 +41,7 @@ pub const PALETTE_ACTION_HISTORY_PURGE: &str = "Purge history";
 pub const PALETTE_ACTION_RELEASE: &str = "View release notes";
 pub const PALETTE_REASON_NO_REPOSITORY: &str = "Open a repository first";
 pub const SHORTCUT_REFRESH_LABEL: &str = "Refresh the repository";
+pub const SHORTCUT_FIND_LABEL: &str = "Find a commit in the history";
 pub const SHORTCUTS_FILTER_PLACEHOLDER: &str = "Filter shortcuts";
 pub const SHORTCUTS_NO_MATCHES: &str = "No shortcuts match your filter.";
 pub const SETTINGS_APPLY_FAILED: &str = "Changed settings could not be applied";

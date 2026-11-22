@@ -6,7 +6,7 @@ use super::RepositoryView;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     BranchCardView, CardKey, CardMove, CardTimer, CommitCard, CommitCardView, DetailRow,
-    GraphRowKey, SelectionGesture, TokenPointer, cursor_target, scroll_into_view,
+    GraphRowKey, NO_ROW_FILTER, SelectionGesture, TokenPointer, cursor_target, scroll_into_view,
 };
 use crate::theme;
 
@@ -21,7 +21,7 @@ impl RepositoryView {
     }
 
     pub fn pin_commit_card(&mut self, sha: String, cx: &mut Context<Self>) {
-        let Some(index) = self.graph.display_index(&sha, &self.graph_query) else {
+        let Some(index) = self.graph.display_index(&sha, NO_ROW_FILTER) else {
             return;
         };
         let bounds = self.graph_scroll.bounds();
@@ -175,7 +175,7 @@ impl RepositoryView {
             .cursor()
             .or(self.graph_selected.as_deref())
             .or_else(|| self.selected_worktree())?;
-        self.graph.row_display(id, &self.graph_query)
+        self.graph.row_display(id, NO_ROW_FILTER)
     }
 
     fn move_row_cursor(
@@ -184,11 +184,11 @@ impl RepositoryView {
         current: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        let total = self.graph.match_count(&self.graph_query);
+        let total = self.graph.match_count(NO_ROW_FILTER);
         let Some(target) = cursor_target(movement, current, total) else {
             return;
         };
-        let Some(key) = self.graph.row_at(target, &self.graph_query) else {
+        let Some(key) = self.graph.row_at(target, NO_ROW_FILTER) else {
             return;
         };
         self.card.dismiss();
@@ -205,7 +205,7 @@ impl RepositoryView {
             return;
         }
         let current = self.cursor_row();
-        let focused = current.and_then(|row| self.graph.row_at(row, &self.graph_query));
+        let focused = current.and_then(|row| self.graph.row_at(row, NO_ROW_FILTER));
         if CardKey::focuses_refs(&event.keystroke) {
             if let Some(GraphRowKey::Commit(sha)) = focused {
                 self.focus_refs(&sha, cx);

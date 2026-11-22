@@ -11,22 +11,22 @@ use gitvane_gpui::atoms::{tone_colors, visible_rows};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     COMMIT_CARD_PIN_SELECTOR, COMMIT_CARD_ROOT_SELECTOR, COMMIT_CARD_STATUS_SELECTOR,
-    GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR, GRAPH_NO_MATCHES_SELECTOR,
-    GRAPH_ROW_ACCENT_BAR_SELECTOR, commit_card_copy_selector, commit_card_ref_selector,
-    commit_overflow_selector, commit_ref_chip_selector, commit_row_selector,
-    graph_ref_action_selector, graph_ref_row_selector, uncommitted_count_selector,
-    uncommitted_counts_selector, uncommitted_current_selector, uncommitted_name_selector,
-    uncommitted_open_selector, uncommitted_row_selector,
+    GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR,
+    commit_card_copy_selector, commit_card_ref_selector, commit_overflow_selector,
+    commit_ref_chip_selector, commit_row_selector, graph_ref_action_selector,
+    graph_ref_row_selector, uncommitted_count_selector, uncommitted_counts_selector,
+    uncommitted_current_selector, uncommitted_name_selector, uncommitted_open_selector,
+    uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
     CardKey, CardMove, ChangeCounts, CodeSearchEffect, CodeSearchModel, CodeSearchStatus,
-    CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns, GraphHover, GraphModel,
-    GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder, PageEffect, PageRequest,
-    RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target, rail_width,
-    row_scroll_offset_px, scroll_into_view, short_ref_label, tracker_index, worktree_rows,
-    worktree_status_targets,
+    CommitCard, CommitCardView, CommitSelection, FindState, GraphColumn, GraphColumns, GraphHover,
+    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder, PageEffect,
+    PageRequest, RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target,
+    rail_width, row_scroll_offset_px, scroll_into_view, short_ref_label, tracker_index,
+    worktree_rows, worktree_status_targets,
 };
 use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
@@ -1102,9 +1102,10 @@ impl Render for GraphHost {
             can_drop: Rc::new(|_, _, _| false),
             on_drop: Rc::new(|_, _, _, _| {}),
         };
+        let found: HashSet<String> = self.model.find_hits(self.query).into_iter().collect();
         let props = CommitGraph {
             model: &self.model,
-            query: self.query,
+            found: &found,
             scroll: &self.scroll,
             selected: None,
             members: &self.members,
@@ -1233,25 +1234,30 @@ fn present(window: &mut VisualTestContext, selector: &str) -> bool {
     support::bounds(window, selector.to_owned()).is_some()
 }
 #[test]
-fn a_completed_search_without_matches_shows_the_empty_state_with_no_rows() {
+fn a_find_without_matches_keeps_every_row_in_the_list() {
     let mut cx = TestAppContext::single();
     let window = mount_graph(&mut cx, loaded(PAGE_ROWS), "no-such-commit");
-    assert!(present(window, GRAPH_NO_MATCHES_SELECTOR));
-    assert!(!present(window, GRAPH_LIST_SELECTOR));
+    assert!(present(window, GRAPH_LIST_SELECTOR));
 }
+
 #[test]
-fn a_partial_search_keeps_the_list_and_a_matching_one_hides_the_empty_state() {
-    let mut partial = GraphModel::default();
-    let generation = partial.begin_reload();
-    issue(&mut partial);
-    partial.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
-    let mut cx = TestAppContext::single();
-    let window = mount_graph(&mut cx, partial, "no-such-commit");
-    assert!(!present(window, GRAPH_NO_MATCHES_SELECTOR));
-    let mut other = TestAppContext::single();
-    let matching = mount_graph(&mut other, loaded(PAGE_ROWS), "commit 7");
-    assert!(!present(matching, GRAPH_NO_MATCHES_SELECTOR));
-    assert!(present(matching, GRAPH_LIST_SELECTOR));
+fn find_hits_follow_the_matcher_in_row_order_and_ignore_a_blank_query() {
+    let model = loaded(PAGE_ROWS);
+    let hits = model.find_hits("commit 4");
+    assert_eq!(hits.len(), 11);
+    assert_eq!(hits.first(), Some(&sha(4)));
+    assert!(model.find_hits("  ").is_empty());
+}
+
+#[test]
+fn find_steps_wrap_around_in_both_directions() {
+    let hits = vec![sha(1), sha(2), sha(3)];
+    let mut find = FindState::default();
+    assert_eq!(find.step(&hits, true), Some(sha(1).as_str()));
+    assert_eq!(find.position(&hits), Some(0));
+    assert_eq!(find.step(&hits, false), Some(sha(3).as_str()));
+    assert_eq!(find.step(&hits, true), Some(sha(1).as_str()));
+    assert_eq!(find.step(&[], true), None);
 }
 
 fn ref_of(name: &str, kind: RefKind, is_head: bool, upstream: bool, target: usize) -> BranchRef {

@@ -699,7 +699,8 @@ pub const CENTRE_TAB_RADIUS_PX: f32 = RADIUS_MD_PX;
 pub const CENTRE_TAB_TEXT_PX: f32 = 11.0;
 pub const CENTRE_BAR_GAP_PX: f32 = 8.0;
 pub const CENTRE_BAR_PADDING_PX: f32 = 8.0;
-pub const CENTRE_SEARCH_WIDTH_PX: f32 = 180.0;
+pub const FIND_INPUT_WIDTH_PX: f32 = 180.0;
+pub const FIND_BAR_OFFSET_PX: f32 = 8.0;
 pub const HISTORY_MENU_WIDTH_PX: f32 = 210.0;
 
 pub const ICON_BUTTON_PADDING_PX: f32 = 4.0;

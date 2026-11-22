@@ -124,6 +124,7 @@ pub struct CommitRowState<'a> {
     pub now: i64,
     pub issue_binding: ReferenceBinding<'a>,
     pub reorder: Option<ReorderReason>,
+    pub found: bool,
 }
 
 pub fn commit_row(
@@ -134,7 +135,8 @@ pub fn commit_row(
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
-    let CommitRowState { hover, selected, member, cursor, now, issue_binding, reorder } = state;
+    let CommitRowState { hover, selected, member, cursor, now, issue_binding, reorder, found } =
+        state;
     let selector = commit_row_selector(&view.sha);
     let shown = view
         .refs
@@ -217,6 +219,7 @@ pub fn commit_row(
         cursor,
     )
     .h_full()
+    .when(found && !selected, |row| row.bg(theme::palette().accent_bg.rgba()))
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
     .on_mouse_move(move |event, window, cx| moved(event, window, cx))
     .on_drag(CommitDrag { sha: view.sha.clone() }, move |_, _, _, cx| {

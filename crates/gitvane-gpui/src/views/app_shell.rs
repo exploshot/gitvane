@@ -41,11 +41,11 @@ use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, is_remote_path};
 use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
-    MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight, NewTab, OPEN_COMMAND_PALETTE_ID,
-    OpenCommandPalette, OpenSettings, OpenShortcuts, Platform, PullRepository, PushRepository,
-    RefreshRepositories, ReviewNextFile, ReviewPreviousFile, ShortcutRegistry, ShowAgents,
-    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn,
-    ZoomOut, ZoomReset,
+    FindInHistory, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight, NewTab,
+    OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
+    PullRepository, PushRepository, RefreshRepositories, ReviewNextFile, ReviewPreviousFile,
+    ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository, StageSelected,
+    TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -1929,6 +1929,9 @@ impl Render for AppShell {
                     this.dashboard.read(cx).refresh()
                 }),
             )
+            .on_action(cx.listener(|this, _: &FindInHistory, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Find, cx)
+            }))
             .on_action(cx.listener(|this, _: &FetchRepository, _, cx| {
                 this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Fetch), cx)
             }))

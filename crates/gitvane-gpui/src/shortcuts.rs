@@ -13,6 +13,7 @@ actions!(
         OpenShortcuts,
         OpenCommandPalette,
         RefreshRepositories,
+        FindInHistory,
         FetchRepository,
         PullRepository,
         PushRepository,
@@ -46,6 +47,7 @@ actions!(
 pub const OPEN_SHORTCUTS_ID: &str = "workspace-open-shortcuts";
 pub const OPEN_COMMAND_PALETTE_ID: &str = "navigation-open-command-palette";
 pub const REFRESH_REPOSITORY_ID: &str = "repo-refresh";
+pub const FIND_IN_HISTORY_ID: &str = "repo-find";
 pub const FETCH_REPOSITORY_ID: &str = "repo-fetch";
 pub const PULL_REPOSITORY_ID: &str = "repo-pull";
 pub const PUSH_REPOSITORY_ID: &str = "repo-push";
@@ -445,6 +447,15 @@ static SPECS: [ShortcutSpec; 28] = [
         &NO_ALIASES,
         None,
         action_of::<PushRepository>,
+    ),
+    spec(
+        FIND_IN_HISTORY_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_FIND_LABEL,
+        Chord::fixed(true, false, false, "f"),
+        &NO_ALIASES,
+        None,
+        action_of::<FindInHistory>,
     ),
     spec(
         REFRESH_REPOSITORY_ID,

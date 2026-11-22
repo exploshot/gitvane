@@ -94,8 +94,18 @@ pub const COMPARE_FORM_ACTION: &str = "Compare revisions…";
 pub const COMPARE_LOAD: &str = "Load";
 pub const COMPARE_OLD_PLACEHOLDER: &str = "Old SHA or ref";
 pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
-pub const HISTORY_NO_MATCHES: &str = "No matches";
-pub const HISTORY_SEARCH_PLACEHOLDER: &str = "Search commits";
+pub const HISTORY_FIND_PLACEHOLDER: &str = "find commit";
+pub const FIND_PREVIOUS: &str = "Previous match";
+pub const FIND_NEXT: &str = "Next match";
+pub const FIND_CLOSE: &str = "Close find";
+pub const FIND_NO_RESULTS: &str = "0 results";
+
+pub fn find_counter(position: Option<usize>, total: usize) -> String {
+    match position {
+        Some(at) => format!("{} of {total}", at + 1),
+        None => format!("{total} results"),
+    }
+}
 pub const HISTORY_EMPTY: &str = "No commits yet";
 pub const HISTORY_SEARCH_LOADED_ONLY: &str =
     "Searches the loaded history. Commits outside this history are not included.";

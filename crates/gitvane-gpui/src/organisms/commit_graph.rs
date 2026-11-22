@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gitvane_core::issue_references::ReferenceBinding;
@@ -9,21 +10,20 @@ use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{ClickHandler, HoverHandler};
 use crate::atoms::{scrolled_rows, virtual_list};
-use crate::copy;
 use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
-    GRAPH_NO_MATCHES_SELECTOR,
 };
 use crate::model::{
     BranchCardView, CardView, CommitCardView, CommitRowView, CommitSelection, GraphColumns,
-    GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
+    GraphHover, GraphModel, GraphRefView, GraphRow, NO_ROW_FILTER, ReorderGate, SelectionGesture,
+    WorktreeRowView,
 };
 use crate::molecules::{
     BranchDropWiring, ColumnGestureHandler, CommitHovercard, CommitRowHandlers, CommitRowState,
     ContextRequest, DismissHandler, HashAction, InsightsToggle, IssueHover, IssueOpen,
     UncommittedRowHandlers, UncommittedRowState, branch_hovercard, commit_hovercard, commit_row,
     empty_state, graph_column_header, hovercard_host, issue_hovercard, issue_hovercard_loading,
-    ref_menu_row, searched_empty_state, uncommitted_row,
+    ref_menu_row, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -49,7 +49,7 @@ pub struct GraphIssueCard<'a> {
 
 pub struct CommitGraph<'a> {
     pub model: &'a GraphModel,
-    pub query: &'a str,
+    pub found: &'a HashSet<String>,
     pub scroll: &'a ScrollHandle,
     pub selected: Option<&'a str>,
     pub members: &'a CommitSelection,
@@ -189,6 +189,7 @@ fn commit_item(
             now: props.now,
             issue_binding: props.issue_binding,
             reorder: props.reorder.refusal(&view.sha),
+            found: props.found.contains(&view.sha),
         },
         props.columns,
         menu,
@@ -261,11 +262,11 @@ fn wip_item(
 }
 
 fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
-    let total = props.model.match_count(props.query);
+    let total = props.model.match_count(NO_ROW_FILTER);
     let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
     let rows = props
         .model
-        .rows(window.clone(), props.query)
+        .rows(window.clone(), NO_ROW_FILTER)
         .into_iter()
         .map(|row| match row {
             GraphRow::Commit(view, rail) => commit_item(props, handlers, view, rail),
@@ -279,9 +280,7 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
 }
 
 pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div {
-    let body = if props.model.is_filtered_out(props.query) {
-        searched_empty_state(copy::HISTORY_NO_MATCHES, GRAPH_NO_MATCHES_SELECTOR).into_any_element()
-    } else if props.model.is_empty() {
+    let body = if props.model.is_empty() {
         match props.model.status().line() {
             Some(line) => empty_state(line, None, GRAPH_EMPTY_SELECTOR).p_3().into_any_element(),
             None => div().flex_1().into_any_element(),

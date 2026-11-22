@@ -112,6 +112,20 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
     }
 }
 
+fn footer(view: &DependencyInventoryView) -> Div {
+    let shown = match &view.body {
+        DependencyInventoryBody::Rows { total, .. } => *total,
+        DependencyInventoryBody::Loading
+        | DependencyInventoryBody::Unavailable(_)
+        | DependencyInventoryBody::NoManifests
+        | DependencyInventoryBody::NoMatches => 0,
+    };
+    div()
+        .flex()
+        .items_center()
+        .child(muted_text(copy::dependency_footer_count(shown, view.packages)))
+}
+
 pub fn dependency_inventory_panel(
     props: DependencyInventoryPanel,
     on_action: &ActionHandler<DependencyAction>,
@@ -132,9 +146,6 @@ pub fn dependency_inventory_panel(
         .children(refs.map(|(base, head)| div().flex().gap_2().child(base).child(head)))
         .children(view.compare.as_ref().map(compare_section))
         .when(view.truncated, |panel| panel.child(muted_text(copy::DEPENDENCY_INVENTORY_TRUNCATED)))
-        .when(view.releases_offline, |panel| {
-            panel.child(muted_text(copy::DEPENDENCY_RELEASES_OFFLINE))
-        })
         .child(
             div()
                 .flex()
@@ -144,4 +155,5 @@ pub fn dependency_inventory_panel(
                 .child(div().flex().flex_col().flex_1().min_w_0().child(table))
                 .children(detail),
         )
+        .when(view.packages > 0, |panel| panel.child(footer(view)))
 }

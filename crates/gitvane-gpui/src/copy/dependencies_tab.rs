@@ -5,8 +5,6 @@ pub const JOB_COMPARING_DEPENDENCIES: &str = "Comparing dependency lockfiles";
 pub const JOB_LOADING_DEPENDENCY_ORIGIN: &str = "Finding where the dependency entered";
 pub const DEPENDENCY_INVENTORY_FAILED: &str = "Dependency inventory could not be loaded";
 pub const DEPENDENCY_RELEASES_FAILED: &str = "Dependency releases could not be fetched";
-pub const DEPENDENCY_RELEASES_OFFLINE: &str =
-    "Release data is unavailable while online scanning is off";
 pub const DEPENDENCY_COMPARE_FAILED: &str = "Lockfile comparison failed";
 pub const DEPENDENCY_ORIGIN_FAILED: &str = "Dependency origin could not be found";
 pub const DEPENDENCY_REVISION_HEAD: &str = "HEAD";
@@ -25,6 +23,7 @@ pub const DEPENDENCY_SECTION_DATA: &str = "Data";
 pub const DEPENDENCY_GROUP_BY_RISK: &str = "Group by risk";
 pub const DEPENDENCY_COMPARE_REFS: &str = "Compare refs";
 pub const DEPENDENCY_DATA_SCANNING: &str = "scanning";
+pub const DEPENDENCY_DATA_OFFLINE: &str = "offline";
 pub const DEPENDENCY_DATA_MANIFESTS: &str = "Manifests";
 pub const DEPENDENCY_DATA_ADVISORIES: &str = "Advisories";
 pub const DEPENDENCY_DATA_SCAN_MANIFESTS: &str = "Scan manifests";
@@ -75,6 +74,10 @@ pub fn dependency_origin_found(oid: &str, summary: &str, truncated: bool) -> Str
     }
 }
 
-pub fn dependency_data_packages(total: usize) -> String {
-    format!("{total} packages")
+pub fn dependency_data_manifests(count: usize) -> String {
+    format!("{count} manifests")
+}
+
+pub fn dependency_footer_count(shown: usize, total: usize) -> String {
+    format!("{shown} of {total} packages")
 }

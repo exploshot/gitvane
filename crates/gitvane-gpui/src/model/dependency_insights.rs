@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -783,6 +783,8 @@ pub struct DependencyInventoryView {
     pub compare: Option<DependencyCompareBody>,
     pub truncated: bool,
     pub releases_offline: bool,
+    pub manifests: usize,
+    pub packages: usize,
 }
 
 fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts {
@@ -1181,6 +1183,8 @@ impl DependencyInsightsModel {
             compare,
             truncated: false,
             releases_offline: false,
+            manifests: 0,
+            packages: 0,
         };
         let mut counts = [0; DEPENDENCY_FILTERS.len()];
         match &state.load {
@@ -1237,6 +1241,13 @@ impl DependencyInsightsModel {
                     .collect();
                 view.truncated = data.truncated;
                 view.releases_offline = data.releases_offline;
+                view.packages = data.nodes.len();
+                view.manifests = data
+                    .nodes
+                    .iter()
+                    .map(|node| node.manifest.as_str())
+                    .collect::<HashSet<_>>()
+                    .len();
                 view.body = if data.nodes.is_empty() {
                     DependencyInventoryBody::NoManifests
                 } else if shown.is_empty() {

@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, caps_title, count_badge, icon_button,
-    muted_text, pressable, tab_pill, toggle,
+    ActionHandler, IconButtonKind, IconName, action_click, count_badge, icon_button, muted_text,
+    pressable, tab_pill, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,7 +14,7 @@ use crate::element_ids::{
 use crate::model::{
     DependencyAction, DependencyInventoryBody, DependencyInventoryView, ecosystem_label,
 };
-use crate::molecules::labelled_row;
+use crate::molecules::{labelled_row, settings_group};
 use crate::theme;
 
 pub struct DependencySidebar<'a> {
@@ -24,7 +24,7 @@ pub struct DependencySidebar<'a> {
 }
 
 fn section(title: &'static str, rows: impl IntoIterator<Item = Div>) -> Div {
-    div().flex().flex_col().gap_2().child(caps_title(title)).children(rows)
+    settings_group(title, None, None, rows.into_iter().map(IntoElement::into_any_element))
 }
 
 fn switch(
@@ -42,6 +42,7 @@ fn data_row(
     id: &'static str,
     tooltip: &'static str,
     status: Option<String>,
+    enabled: bool,
     action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
@@ -51,17 +52,19 @@ fn data_row(
             id,
             IconName::RefreshCw,
             tooltip,
-            IconButtonKind::Compact { enabled: true },
+            IconButtonKind::Compact { enabled },
             action_click(on_action, action),
         )),
     )
 }
 
-fn manifests_status(body: &DependencyInventoryBody) -> Option<String> {
-    match body {
-        DependencyInventoryBody::Loading => Some(copy::DEPENDENCY_DATA_SCANNING.to_owned()),
-        DependencyInventoryBody::Rows { total, .. } => Some(copy::dependency_data_packages(*total)),
-        _ => None,
+fn manifests_status(view: &DependencyInventoryView) -> String {
+    match view.body {
+        DependencyInventoryBody::Loading => copy::DEPENDENCY_DATA_SCANNING.to_owned(),
+        DependencyInventoryBody::Unavailable(_)
+        | DependencyInventoryBody::NoManifests
+        | DependencyInventoryBody::NoMatches
+        | DependencyInventoryBody::Rows { .. } => copy::dependency_data_manifests(view.manifests),
     }
 }
 
@@ -152,7 +155,8 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                 copy::DEPENDENCY_DATA_MANIFESTS,
                 DEPENDENCIES_SCAN_MANIFESTS_ID,
                 copy::DEPENDENCY_DATA_SCAN_MANIFESTS,
-                manifests_status(&props.view.body),
+                Some(manifests_status(props.view)),
+                true,
                 DependencyAction::ScanManifests,
                 on_action,
             ),
@@ -160,7 +164,8 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                 copy::DEPENDENCY_DATA_ADVISORIES,
                 DEPENDENCIES_REFRESH_ADVISORIES_ID,
                 copy::DEPENDENCY_DATA_REFRESH_ADVISORIES,
-                None,
+                props.view.releases_offline.then(|| copy::DEPENDENCY_DATA_OFFLINE.to_owned()),
+                !props.view.releases_offline,
                 DependencyAction::SyncCorpus,
                 on_action,
             ),

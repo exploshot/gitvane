@@ -11,6 +11,7 @@ use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{ClickHandler, HoverHandler};
 use crate::atoms::{scrolled_rows, virtual_list};
+use crate::copy;
 use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
 };

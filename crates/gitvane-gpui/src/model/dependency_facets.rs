@@ -1,10 +1,32 @@
+use std::collections::hash_map::DefaultHasher;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+
 use shared_types::{
-    DependencyNode, DependencyPolicy, DependencyRelation, Ecosystem, PolicyKind, PolicyScope,
+    DependencyIdentity, DependencyNode, DependencyPolicy, DependencyRelation, Ecosystem,
+    PolicyKind, PolicyScope,
 };
 
 use super::dependency_compare::DeltaKind;
 use super::dependency_insights::{NodeFacts, ecosystem_label};
 use crate::copy;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PackageId(u64);
+
+impl PackageId {
+    pub fn of(identity: &DependencyIdentity) -> Self {
+        let mut hasher = DefaultHasher::new();
+        (identity.ecosystem, &identity.manifest_path, &identity.name).hash(&mut hasher);
+        Self(hasher.finish())
+    }
+}
+
+impl fmt::Display for PackageId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{:016x}", self.0)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FacetGroup {
@@ -223,7 +245,7 @@ pub struct DependencyPolicyView {
     pub kind: PolicyKind,
     pub label: String,
     pub expiry: PolicyExpiry,
-    pub key: Option<usize>,
+    pub key: Option<PackageId>,
 }
 
 pub fn policy_views(
@@ -239,7 +261,10 @@ pub fn policy_views(
             kind: policy.kind,
             label: copy::dependency_policy_label(&policy.package, &policy.version),
             expiry: PolicyExpiry::of(policy.until_day, today),
-            key: nodes.iter().position(|node| policy_applies(policy, node)),
+            key: nodes
+                .iter()
+                .find(|node| policy_applies(policy, node))
+                .map(|node| PackageId::of(&node.identity)),
         })
         .collect()
 }

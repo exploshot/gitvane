@@ -170,10 +170,12 @@ pub const DEPENDENCY_COLUMN_MANIFEST: &str = "Manifest";
 pub const DEPENDENCY_COLUMN_CURRENT: &str = "Current";
 pub const DEPENDENCY_COLUMN_WANTED: &str = "Wanted";
 pub const DEPENDENCY_COLUMN_LATEST: &str = "Latest";
+pub const DEPENDENCY_COLUMN_AGE: &str = "Age";
 pub const DEPENDENCY_COLUMN_UPDATE: &str = "Update";
 pub const DEPENDENCY_COLUMN_ADVISORIES: &str = "Advisories";
 pub const DEPENDENCY_COLUMN_STATUS: &str = "Status";
 pub const DEPENDENCY_STATUS_WAIVED: &str = "Waived";
+pub const DEPENDENCY_STATUS_POLICY_FAILED: &str = "Policy check failed";
 pub const DEPENDENCY_STATUS_COOLING: &str = "Cooling";
 pub const DEPENDENCY_STATUS_DEFERRED: &str = "Deferred";
 pub const DEPENDENCY_STATUS_SKIPPED: &str = "Skipped";
@@ -193,6 +195,21 @@ pub const DEPENDENCY_ROW_MENU_LABEL: &str = "Package actions";
 pub const DEPENDENCY_ROW_MENU_OPEN: &str = "Open in sidebar";
 pub const DEPENDENCY_ROW_MENU_COPY_URL: &str = "Copy package URL";
 pub const DEPENDENCY_KEYBOARD_HINT: &str = "Up and Down move the selection";
+
+pub const DEPENDENCY_SEVERITY_LOW: &str = "Low";
+pub const DEPENDENCY_SEVERITY_MEDIUM: &str = "Medium";
+pub const DEPENDENCY_SEVERITY_HIGH: &str = "High";
+pub const DEPENDENCY_SEVERITY_CRITICAL: &str = "Critical";
+pub const DEPENDENCY_AGE_MONTH_DAYS: i64 = 30;
+pub const DEPENDENCY_AGE_MONTHS_FROM_DAYS: i64 = 60;
+
+pub fn dependency_age(days: i64) -> String {
+    if days < DEPENDENCY_AGE_MONTHS_FROM_DAYS {
+        format!("{days} d")
+    } else {
+        format!("{} mo", (days + DEPENDENCY_AGE_MONTH_DAYS / 2) / DEPENDENCY_AGE_MONTH_DAYS)
+    }
+}
 
 pub fn dependency_status_days_left(days: i64) -> String {
     format!("{days} d left")

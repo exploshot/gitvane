@@ -7,8 +7,8 @@ use shared_types::{
 };
 
 use super::dependency_facets::{
-    FacetGroup, FacetGroupView, FacetRowView, FacetValue, RELATION_FACETS, RelationFacet,
-    STATUS_FACETS, StatusFacet,
+    FacetGroup, FacetGroupView, FacetRowView, FacetValue, PackageId, RELATION_FACETS,
+    RelationFacet, STATUS_FACETS, StatusFacet,
 };
 use super::dependency_insights::{DependencyInventoryBody, ecosystem_label, ecosystem_tag};
 use crate::atoms::BadgeTone;
@@ -128,7 +128,7 @@ impl CompareResult {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDeltaRowView {
-    pub key: usize,
+    pub key: PackageId,
     pub name: String,
     pub ecosystem: &'static str,
     pub manifest: String,
@@ -344,7 +344,7 @@ pub fn delta_body(
         .skip(range.start)
         .take(range.len())
         .map(|&(key, entry)| DependencyDeltaRowView {
-            key,
+            key: PackageId::of(&entry.delta.identity),
             name: entry.delta.identity.name.clone(),
             ecosystem: ecosystem_tag(entry.delta.identity.ecosystem),
             manifest: entry.delta.identity.manifest_path.clone(),

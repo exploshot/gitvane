@@ -167,7 +167,7 @@ pub use dependency_compare::{
 pub use dependency_config::{DependencyConfigDialog, config_tool_label};
 pub use dependency_facets::{
     CHIP_FACETS, DependencyPolicyView, FacetGroup, FacetGroupView, FacetRowView, FacetValue,
-    PolicyExpiry, RelationFacet, StatusFacet,
+    PackageId, PolicyExpiry, RelationFacet, StatusFacet,
 };
 pub use dependency_insights::{
     DependencyAction, DependencyColumn, DependencyCompareLoad, DependencyCompareOutcome,
@@ -175,7 +175,7 @@ pub use dependency_insights::{
     DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryLoad,
     DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
     DependencyOriginView, DependencyRowView, DependencySelection, DependencySort, DependencyStatus,
-    DependencyStep, RiskGroup, ecosystem_label,
+    DependencyStep, RiskGroup, SeverityBand, ecosystem_label,
 };
 pub use dependency_policy_form::{
     POLICY_DEFAULT_DAYS, POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES, PackageFactsView,

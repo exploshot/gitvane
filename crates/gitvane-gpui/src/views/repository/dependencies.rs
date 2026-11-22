@@ -248,6 +248,7 @@ impl RepositoryView {
             | DependencyAction::OpenRowMenu(_)
             | DependencyAction::CloseRowMenu
             | DependencyAction::CopyPackageUrl(_)
+            | DependencyAction::RowPolicy(..)
             | DependencyAction::OpenPolicyForm(_)
             | DependencyAction::CancelPolicyForm
             | DependencyAction::SetPolicyScope(_)

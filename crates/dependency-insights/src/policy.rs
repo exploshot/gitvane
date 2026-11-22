@@ -52,6 +52,7 @@ pub enum RiskGroup {
     MinorBehind,
     Cooling,
     DeferredOrSkipped,
+    EvaluationFailed,
     UpToDate,
 }
 

@@ -2,6 +2,7 @@ use std::path::Path;
 
 pub use dependency_insights::policy::{RiskGroup, UpdateKind, UpdateStatus, compare_versions};
 use dependency_insights::policy::{extended_until, validate_policy};
+pub use dependency_insights::severity::{SeverityBand, band as severity_band};
 use shared_errors::{Error, Result};
 use shared_types::{
     DependencyCooldown, DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState,

@@ -21,6 +21,7 @@ impl ReleaseTransport for RecordingTransport {
                 latest_stable_overall: Some("1.2.0".to_owned()),
                 major_upgrade: false,
                 state: ReleaseState::Known,
+                latest_release_day: None,
             })
         })
     }

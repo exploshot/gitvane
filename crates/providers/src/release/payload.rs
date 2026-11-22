@@ -14,6 +14,7 @@ pub const MAX_RELEASE_JSON_DEPTH: usize = 32;
 pub const MAX_RELEASE_JSON_NODES: usize = 500_000;
 pub const MAX_RELEASE_RECORDS: usize = 20_000;
 const INITIAL_SEMVER_COMPONENT: u64 = 0;
+const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_RELEASE_STRING_BYTES: usize = 1024 * 1024;
 const RELEASE_JSON_BUDGETS: Budgets = Budgets {
     depth: MAX_RELEASE_JSON_DEPTH,
@@ -38,12 +39,15 @@ struct CrateIdentity {
 struct CrateVersion {
     num: String,
     yanked: bool,
+    created_at: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct NpmPayload {
     name: String,
     versions: UniqueVersions,
+    #[serde(default)]
+    time: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -92,6 +96,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
     check_value(&value, RELEASE_JSON_BUDGETS)
         .map_err(|violation| bounds_error(ecosystem, violation))?;
     let mut versions = Vec::new();
+    let mut release_days: BTreeMap<semver::Version, i64> = BTreeMap::new();
     match ecosystem {
         Ecosystem::CratesIo => {
             let payload: CratePayload = serde_json::from_slice(bytes)
@@ -109,6 +114,9 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                     return Err(invalid(ecosystem, "duplicate release"));
                 }
                 if !record.yanked && version.pre.is_empty() {
+                    if let Some(created) = &record.created_at {
+                        release_days.insert(version.clone(), release_day(ecosystem, created)?);
+                    }
                     versions.push(version);
                 }
             }
@@ -125,6 +133,9 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                 }
                 let version = parse_version(ecosystem, &record.version)?;
                 if version.pre.is_empty() {
+                    if let Some(published) = payload.time.get(&key) {
+                        release_days.insert(version.clone(), release_day(ecosystem, published)?);
+                    }
                     versions.push(version);
                 }
             }
@@ -152,9 +163,16 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                             && version.minor == installed.minor
                             && version.patch > installed.patch))),
             state: ReleaseState::Known,
+            latest_release_day: release_days.get(version).copied(),
         }),
         None => Ok(ReleaseAvailability::default()),
     }
+}
+
+fn release_day(ecosystem: Ecosystem, timestamp: &str) -> Result<i64> {
+    chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map(|instant| instant.timestamp().div_euclid(SECONDS_PER_DAY))
+        .map_err(|_| invalid(ecosystem, "invalid release timestamp"))
 }
 
 pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver::Version> {

@@ -183,6 +183,15 @@ pub const DEPENDENCY_POLICY_CARDS_NONE: &str = "No update policy applies to this
 pub const DEPENDENCY_POLICY_SET: &str = "Set policy";
 pub const DEPENDENCY_POLICY_SET_UNAVAILABLE: &str =
     "A policy needs a known latest version for this package";
+pub fn dependency_policy_kind_label(kind: shared_types::PolicyKind) -> &'static str {
+    match kind {
+        shared_types::PolicyKind::Defer => DEPENDENCY_POLICY_KIND_DEFER,
+        shared_types::PolicyKind::Skip => DEPENDENCY_POLICY_KIND_SKIP,
+        shared_types::PolicyKind::Stay => DEPENDENCY_POLICY_KIND_STAY,
+        shared_types::PolicyKind::Waiver => DEPENDENCY_POLICY_KIND_WAIVER,
+    }
+}
+
 pub const DEPENDENCY_POLICY_KIND_DEFER: &str = "Defer";
 pub const DEPENDENCY_POLICY_KIND_SKIP: &str = "Skip";
 pub const DEPENDENCY_POLICY_KIND_STAY: &str = "Stay on major";

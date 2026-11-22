@@ -8,3 +8,4 @@ pub mod npm;
 pub mod policy;
 pub mod revision;
 pub mod selection;
+pub mod severity;

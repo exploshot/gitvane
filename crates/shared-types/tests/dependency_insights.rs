@@ -110,6 +110,7 @@ fn sample_insight() -> DependencyInsight {
             latest_stable_overall: Some("2.0.1".to_owned()),
             major_upgrade: true,
             state: ReleaseState::Known,
+            latest_release_day: None,
         },
         provenance: AdvisoryProvenance {
             source: AdvisorySourceKind::OsvBulkExport,

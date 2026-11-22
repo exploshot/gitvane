@@ -348,6 +348,18 @@ impl RepositoryView {
                     self.load_dependency_selection(selection, false, cx);
                 }
             }
+            DependencyAction::RowPolicy(key, kind) => {
+                let model = self.dependencies_mut(DiffSlot::History);
+                model.close_menu();
+                let selection = model.select_row(key);
+                let opened = model.open_policy_form(kind);
+                if let Some(selection) = selection {
+                    self.load_dependency_selection(selection, false, cx);
+                }
+                if let Err(error) = opened {
+                    self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
+                }
+            }
             DependencyAction::CloseDetail => {
                 self.dependencies_mut(DiffSlot::History).dismiss_selection()
             }
@@ -540,7 +552,13 @@ impl RepositoryView {
                 let action = match event.keystroke.key.as_str() {
                     KEY_UP => DependencyAction::MoveSelection(DependencyStep::Previous),
                     KEY_DOWN => DependencyAction::MoveSelection(DependencyStep::Next),
-                    KEY_ESCAPE => DependencyAction::CloseRowMenu,
+                    KEY_ESCAPE => {
+                        if this.dependencies_mut(DiffSlot::History).clear_transient() {
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        return;
+                    }
                     _ => return,
                 };
                 cx.stop_propagation();

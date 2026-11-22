@@ -23,15 +23,6 @@ pub struct PolicyHost {
     pub focused: bool,
 }
 
-fn kind_label(kind: PolicyKind) -> &'static str {
-    match kind {
-        PolicyKind::Defer => copy::DEPENDENCY_POLICY_KIND_DEFER,
-        PolicyKind::Skip => copy::DEPENDENCY_POLICY_KIND_SKIP,
-        PolicyKind::Stay => copy::DEPENDENCY_POLICY_KIND_STAY,
-        PolicyKind::Waiver => copy::DEPENDENCY_POLICY_KIND_WAIVER,
-    }
-}
-
 fn scope_label(scope: PolicyScope) -> &'static str {
     match scope {
         PolicyScope::Repository => copy::DEPENDENCY_POLICY_SCOPE_REPOSITORY,
@@ -68,7 +59,7 @@ pub(super) fn kind_segments(
             let enabled = *kind != PolicyKind::Stay || stay_enabled;
             segment(
                 dependency_policy_kind_id(index),
-                kind_label(*kind),
+                copy::dependency_policy_kind_label(*kind),
                 (selected == Some(*kind), enabled),
                 DependencyAction::OpenPolicyForm(*kind),
                 on_action,

@@ -827,12 +827,13 @@ pub struct DependencyReleaseRow {
     pub wanted: Option<String>,
     pub update: Option<UpdateKind>,
     pub status: ReleaseStatus,
+    pub latest_release_day: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReleaseStatus {
     Evaluated { status: UpdateStatus, risk: RiskGroup },
-    Failed,
+    PolicyEvaluationFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -969,7 +970,7 @@ where
             manifest: Some(&row.identity.manifest_path),
             current: &resolved.version,
             latest: target,
-            release_day: None,
+            release_day: availability.latest_release_day,
             advisories: &advisories,
         };
         let status = match evaluate(&input, policies, fetch.today) {
@@ -977,10 +978,7 @@ where
                 let risk = risk_group(&status, update);
                 ReleaseStatus::Evaluated { status, risk }
             }
-            Err(_) => {
-                *fetch.failed.entry(ecosystem).or_insert(0) += 1;
-                ReleaseStatus::Failed
-            }
+            Err(_) => ReleaseStatus::PolicyEvaluationFailed,
         };
         fetch.rows.push(DependencyReleaseRow {
             identity: row.identity.clone(),
@@ -989,6 +987,7 @@ where
             wanted: availability.latest_within_constraint.clone(),
             update,
             status,
+            latest_release_day: availability.latest_release_day,
         });
     }
     Ok(ReleaseFetch::Fetched(fetch))

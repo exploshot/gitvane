@@ -1,6 +1,6 @@
 use crate::messages::MessageSeverity;
 use crate::model::{
-    ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, RunControl,
+    ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, PackageId, RunControl,
     StashRowAction,
 };
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
@@ -1718,7 +1718,7 @@ pub fn dependencies_config_tab_id(index: usize) -> SharedString {
     SharedString::from(format!("{DEPENDENCIES_CONFIG_TAB_PREFIX}{index}"))
 }
 
-pub fn dependencies_row_id(key: usize) -> SharedString {
+pub fn dependencies_row_id(key: PackageId) -> SharedString {
     SharedString::from(format!("{DEPENDENCIES_ROW_PREFIX}{key}"))
 }
 
@@ -1728,8 +1728,9 @@ pub const DEPENDENCIES_PART_GROUP: &str = "group";
 pub const DEPENDENCIES_PART_MENU: &str = "menu";
 pub const DEPENDENCIES_PART_MENU_OPEN: &str = "menu-open";
 pub const DEPENDENCIES_PART_MENU_COPY: &str = "menu-copy";
+pub const DEPENDENCIES_PART_MENU_POLICY: &str = "menu-policy";
 
-pub fn dependencies_part_id(part: &str, index: usize) -> SharedString {
+pub fn dependencies_part_id(part: &str, index: impl std::fmt::Display) -> SharedString {
     SharedString::from(format!("dependencies-{part}-{index}"))
 }
 

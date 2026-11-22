@@ -3,6 +3,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, MouseButton, SharedString, Stateful, div, px, rgb};
 
+use shared_types::PolicyKind;
+
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, badge, count_badge,
     icon_button, icon_sized, meta_text, pressable, status_dot,
@@ -10,12 +12,12 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_PART_GROUP, DEPENDENCIES_PART_HEADER, DEPENDENCIES_PART_MENU,
-    DEPENDENCIES_PART_MENU_COPY, DEPENDENCIES_PART_MENU_OPEN, dependencies_part_id,
-    dependencies_row_id,
+    DEPENDENCIES_PART_MENU_COPY, DEPENDENCIES_PART_MENU_OPEN, DEPENDENCIES_PART_MENU_POLICY,
+    dependencies_part_id, dependencies_row_id,
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
-    DependencyInventoryRowView, DependencySort,
+    DependencyInventoryRowView, DependencySort, POLICY_KINDS, SeverityBand,
 };
 use crate::molecules::{
     DropdownAlign, dropdown_host, fixed_column, graph_row_states, menu_row, name_column,
@@ -28,7 +30,7 @@ struct ColumnSpec {
     width: Option<f32>,
 }
 
-const COLUMNS: [ColumnSpec; 9] = [
+const COLUMNS: [ColumnSpec; 10] = [
     ColumnSpec {
         column: DependencyColumn::Package,
         label: copy::DEPENDENCY_COLUMN_PACKAGE,
@@ -58,6 +60,11 @@ const COLUMNS: [ColumnSpec; 9] = [
         column: DependencyColumn::Latest,
         label: copy::DEPENDENCY_COLUMN_LATEST,
         width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Age,
+        label: copy::DEPENDENCY_COLUMN_AGE,
+        width: Some(theme::DEPENDENCY_COLUMN_AGE_PX),
     },
     ColumnSpec {
         column: DependencyColumn::Update,
@@ -103,6 +110,17 @@ fn version_text(text: Option<&str>, color: u32) -> Div {
     div().text_xs().text_color(rgb(color)).child(label)
 }
 
+fn severity_badge(band: SeverityBand) -> Option<Div> {
+    let (label, tone) = match band {
+        SeverityBand::None => return None,
+        SeverityBand::Low => (copy::DEPENDENCY_SEVERITY_LOW, BadgeTone::Neutral),
+        SeverityBand::Medium => (copy::DEPENDENCY_SEVERITY_MEDIUM, BadgeTone::Warning),
+        SeverityBand::High => (copy::DEPENDENCY_SEVERITY_HIGH, BadgeTone::Danger),
+        SeverityBand::Critical => (copy::DEPENDENCY_SEVERITY_CRITICAL, BadgeTone::Danger),
+    };
+    Some(div().child(badge(label, tone)))
+}
+
 fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
     let palette = theme::palette();
     let frame = column_frame(spec);
@@ -135,13 +153,20 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
             let color = if row.update.is_some() { palette.warning } else { palette.text_secondary };
             frame.child(version_text(row.latest.as_deref(), color))
         }
+        DependencyColumn::Age => frame.child(version_text(
+            row.age_days.map(copy::dependency_age).as_deref(),
+            palette.text_secondary,
+        )),
         DependencyColumn::Update => frame.child(row.update.map_or_else(
             || div().child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
             |(label, tone)| div().child(badge(label, tone)),
         )),
-        DependencyColumn::Advisories => {
-            frame.child(div().child(count_badge(row.advisories.to_string())))
-        }
+        DependencyColumn::Advisories => frame
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(count_badge(row.advisories.to_string()))
+            .children(row.severity.and_then(severity_badge)),
         DependencyColumn::Status => frame
             .flex()
             .items_center()
@@ -193,6 +218,15 @@ fn menu_control(
                 false,
                 action_click(on_action, DependencyAction::CopyPackageUrl(key)),
             ))
+            .children(POLICY_KINDS.into_iter().map(|kind| {
+                menu_row(
+                    dependencies_part_id(DEPENDENCIES_PART_MENU_POLICY, format!("{key}-{kind:?}")),
+                    copy::dependency_policy_kind_label(kind),
+                    kind != PolicyKind::Stay || row.stay_allowed,
+                    false,
+                    action_click(on_action, DependencyAction::RowPolicy(key, kind)),
+                )
+            }))
             .into_any_element()
     });
     let dismiss = Rc::clone(on_action);

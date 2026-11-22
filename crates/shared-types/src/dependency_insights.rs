@@ -378,6 +378,7 @@ pub struct ReleaseAvailability {
     pub latest_stable_overall: Option<String>,
     pub major_upgrade: bool,
     pub state: ReleaseState,
+    pub latest_release_day: Option<i64>,
 }
 
 impl Default for ReleaseAvailability {
@@ -387,6 +388,7 @@ impl Default for ReleaseAvailability {
             latest_stable_overall: None,
             major_upgrade: false,
             state: ReleaseState::Unknown,
+            latest_release_day: None,
         }
     }
 }

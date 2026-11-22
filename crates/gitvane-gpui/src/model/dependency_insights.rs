@@ -2,7 +2,7 @@ use std::cmp::Ordering as Compare;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::time::SystemTime;
 
 use gitvane_core::dependency_config;
@@ -990,7 +990,6 @@ struct InventoryState {
     compares: LoadGate,
     details: LoadGate,
     origins: LoadGate,
-    release_epoch: Arc<AtomicU64>,
     loaded_head: String,
     load: InventoryLoad,
     compare_load: CompareLoad,
@@ -1602,7 +1601,6 @@ impl DependencyInsightsModel {
     pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
         let head = self.head_ref().to_owned();
         let state = &mut self.inventory;
-        state.release_epoch.fetch_add(1, Ordering::SeqCst);
         state.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
         state.load = InventoryLoad::Loading;
         state.details.begin();
@@ -1615,8 +1613,8 @@ impl DependencyInsightsModel {
         DependencyInventoryLoad { generation: state.loads.begin(), head }
     }
 
-    pub fn release_epoch(&self) -> Arc<AtomicU64> {
-        Arc::clone(&self.inventory.release_epoch)
+    pub fn inventory_latest(&self) -> Arc<AtomicU64> {
+        self.inventory.loads.latest_handle()
     }
 
     pub fn apply_inventory(

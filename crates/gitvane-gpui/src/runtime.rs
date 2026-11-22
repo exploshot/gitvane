@@ -2853,12 +2853,12 @@ impl RepositoryRuntime {
         &self,
         path: &Path,
         direct: Vec<DependencyInsight>,
-        epoch: Arc<AtomicU64>,
+        latest: Arc<AtomicU64>,
+        generation: u64,
     ) -> RuntimeFuture<ReleaseFetch> {
         let source = self.dependencies.clone();
         let providers = self.providers();
         let common = self.common_directory(path);
-        let current = epoch.fetch_add(1, Ordering::SeqCst) + 1;
         run_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
@@ -2886,7 +2886,7 @@ impl RepositoryRuntime {
                     }
                 },
                 || {
-                    if epoch.load(Ordering::SeqCst) == current {
+                    if latest.load(Ordering::SeqCst) == generation {
                         Ok(())
                     } else {
                         Err(Error::JobCancelled {

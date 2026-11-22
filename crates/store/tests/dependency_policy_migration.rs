@@ -147,7 +147,7 @@ fn a_group_key_without_a_separator_fails_with_a_typed_error() {
         None,
     )]);
 
-    assert!(matches!(outcome, Err(Error::Store { .. })));
+    assert!(matches!(outcome, Err(Error::Store { operation: "migrate", .. })));
 }
 
 #[test]
@@ -161,5 +161,5 @@ fn a_group_key_disagreeing_with_its_record_fails_with_a_typed_error() {
         None,
     )]);
 
-    assert!(matches!(outcome, Err(Error::Store { .. })));
+    assert!(matches!(outcome, Err(Error::Store { operation: "migrate", .. })));
 }

@@ -13,12 +13,8 @@ use crate::error::{store_err, store_failure};
 
 const LEGACY_VALUE_FORMAT: u8 = 1;
 const LEGACY_GROUP_SEPARATOR: char = ':';
-const LEGACY_KIND_LABELS: [(&str, PolicyKind); 4] = [
-    ("defer", PolicyKind::Defer),
-    ("skip", PolicyKind::Skip),
-    ("stay", PolicyKind::Stay),
-    ("waiver", PolicyKind::Waiver),
-];
+const LEGACY_KIND_LABELS: [(&str, PolicyKind); 3] =
+    [("defer", PolicyKind::Defer), ("skip", PolicyKind::Skip), ("stay", PolicyKind::Stay)];
 
 #[derive(Deserialize)]
 struct LegacyPolicy {
@@ -53,26 +49,21 @@ fn malformed_group() -> Error {
 }
 
 fn head_kind(legacy: &LegacyPolicy) -> Result<PolicyKind, Error> {
-    let (label, tail) =
-        legacy.group.split_once(LEGACY_GROUP_SEPARATOR).ok_or_else(malformed_group)?;
-    let kind = LEGACY_KIND_LABELS
-        .iter()
-        .find(|(known, _)| *known == label)
-        .map(|(_, kind)| *kind)
-        .ok_or_else(|| {
-            store_failure("migrate", DEPENDENCY_POLICIES.name(), "legacy policy group kind unknown")
-        })?;
     let separator = LEGACY_GROUP_SEPARATOR;
     let ecosystem = legacy.ecosystem.name();
     let package = &legacy.package;
-    let expected = match &legacy.manifest {
+    let target = match &legacy.manifest {
         Some(manifest) => format!("{ecosystem}{separator}{package}{separator}{manifest}"),
         None => format!("{ecosystem}{separator}{package}"),
     };
-    if tail != expected {
-        return Err(malformed_group());
-    }
-    Ok(kind)
+    LEGACY_KIND_LABELS
+        .into_iter()
+        .find(|(label, kind)| {
+            legacy.group == format!("{label}{separator}{target}")
+                && (legacy.kind == PolicyKind::Waiver || legacy.kind == *kind)
+        })
+        .map(|(_, kind)| kind)
+        .ok_or_else(malformed_group)
 }
 
 fn upgraded_policy(legacy: LegacyPolicy) -> Result<DependencyPolicy, Error> {

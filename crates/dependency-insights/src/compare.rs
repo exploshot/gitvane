@@ -45,6 +45,7 @@ pub fn compare_dependencies_with(
     let head_provenance = bundle_provenance(head)?;
     let base_groups = group(base);
     let head_groups = group(head);
+    let partial = incomplete.is_some();
     let mut result = DependencyComparison {
         base_provenance,
         head_provenance,

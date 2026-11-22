@@ -49,6 +49,7 @@ const YAML_COMMENT_MARK: &str = " #";
 const YAML_COMMENT_LINE: char = '#';
 const LIST_ITEM_MARK: char = '-';
 const LIST_ITEM_INDENT: &str = "  - ";
+const OWNED_ITEM_MARK: &str = " # gitvane";
 const CRLF: &str = "\r\n";
 const LF: &str = "\n";
 const TOML_EXTENSION: &str = "toml";
@@ -253,12 +254,19 @@ fn quoted_item(name: &str) -> Section<String> {
     Ok(format!("{LIST_ITEM_INDENT}{quoted}"))
 }
 
-fn owned_list(head: &str, items: &BTreeSet<String>) -> Section<Vec<String>> {
-    if items.is_empty() {
+fn merged_list(head: &str, existing: &[String], items: &BTreeSet<String>) -> Section<Vec<String>> {
+    let (head_row, rows) =
+        existing.split_first().map_or((head, &[][..]), |(row, rest)| (row.as_str(), rest));
+    let kept = rows.iter().filter(|row| !row.trim_end().ends_with(OWNED_ITEM_MARK));
+    let owned = items
+        .iter()
+        .map(|item| quoted_item(item).map(|row| format!("{row}{OWNED_ITEM_MARK}")))
+        .collect::<Section<Vec<_>>>()?;
+    let rows = kept.cloned().chain(owned).collect::<Vec<_>>();
+    if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let rows = items.iter().map(|item| quoted_item(item)).collect::<Section<Vec<_>>>()?;
-    Ok([vec![head.to_owned()], rows].concat())
+    Ok([vec![head_row.to_owned()], rows].concat())
 }
 
 fn upsert_text(
@@ -290,7 +298,11 @@ fn upsert_text(
     let inline = found.is_some_and(|(index, _)| inline_value(&lines[index], separator));
     let entry = match (items, found) {
         (Some(items), _) if inline && !items.is_empty() => return Err(Unavailable::Unmergeable),
-        (Some(items), _) => owned_list(head, items)?,
+        (Some(_), Some((index, end))) if inline => lines[index..end].to_vec(),
+        (Some(items), found) => {
+            let existing = found.map_or(&[][..], |(index, end)| &lines[index..end]);
+            merged_list(head, existing, items)?
+        }
         (None, Some((index, end))) => {
             if end > index + 1 {
                 return Err(Unavailable::Unmergeable);

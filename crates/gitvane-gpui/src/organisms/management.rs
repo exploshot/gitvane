@@ -21,7 +21,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     ConsequenceView, HealthTableRow, ManagementAction, ManagementBody, ManagementConfirmation,
-    ManagementInput, ManagementRow, ManagementTab, PRIMARY_FIELD, WorktreeRow,
+    ManagementInput, ManagementRow, ManagementTab, WorktreeRow,
 };
 use crate::molecules::{
     DropdownAlign, action_cells, action_row, dropdown_host, empty_state, field_row, menu_row,

@@ -651,6 +651,10 @@ impl DiffModel {
         self.clear(DiffStatus::Idle);
     }
 
+    pub fn fail(&mut self) {
+        self.status = DiffStatus::Failed;
+    }
+
     fn clear(&mut self, status: DiffStatus) -> u64 {
         self.status = status;
         self.subject = None;
@@ -894,7 +898,7 @@ impl DiffModel {
             .position(|row| matches!(row, DiffRow::File(header) if header.title.as_ref() == title));
         match (row, self.status) {
             (Some(row), _) => FileLocation::Row(row),
-            (None, DiffStatus::Loading) => FileLocation::Pending,
+            (None, DiffStatus::Loading | DiffStatus::TooLarge) => FileLocation::Pending,
             (None, _) => FileLocation::Missing,
         }
     }

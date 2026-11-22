@@ -389,6 +389,10 @@ impl DetailModel {
         self.gate.admits(generation) && self.status == DetailStatus::Ready
     }
 
+    pub fn changed_paths(&self) -> Vec<String> {
+        self.paths.iter().map(|path| path.as_str().to_owned()).collect()
+    }
+
     pub fn selected_path(&self) -> Option<&str> {
         self.paths.get(self.selected?).map(TreePath::as_str)
     }

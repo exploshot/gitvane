@@ -55,9 +55,17 @@ impl RepositoryView {
         self.focus_dependency_tokens(slot);
     }
 
+    pub(super) fn detail_sources_dependencies(&self, slot: DiffSlot) -> bool {
+        slot == DiffSlot::History && !self.comparing() && !self.detail.is_empty()
+    }
+
     pub(super) fn load_dependencies(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
         self.start_dependency_refresh(cx);
-        let changed = self.slot_diff(slot).new_paths();
+        let changed = if self.detail_sources_dependencies(slot) {
+            self.detail.changed_paths()
+        } else {
+            self.slot_diff(slot).new_paths()
+        };
         let Some(load) = self.dependencies_mut(slot).begin(&changed) else {
             return;
         };

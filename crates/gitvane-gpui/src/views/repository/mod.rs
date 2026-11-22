@@ -1773,6 +1773,11 @@ impl RepositoryView {
     }
 
     fn select_compare_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.diff.status() == DiffStatus::TooLarge {
+            self.compare_file = Some(index);
+            cx.notify();
+            return;
+        }
         let Some(title) = self.diff.file_titles().nth(index).cloned() else {
             self.messages
                 .update(cx, |messages, cx| messages.push(copy::DETAIL_FILE_NOT_IN_DIFF, None, cx));
@@ -1808,6 +1813,7 @@ impl RepositoryView {
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
         let Some((node, _)) = self.graph.detail(sha) else {
             self.detail.mark_commit_missing(sha);
+            self.settle_commit_diff_failure();
             return;
         };
         let parents = node.parents.clone();
@@ -1815,6 +1821,7 @@ impl RepositoryView {
             Ok(now) => now,
             Err(error) => {
                 self.detail.mark_clock_failed();
+                self.settle_commit_diff_failure();
                 self.messages.update(cx, |messages, cx| {
                     messages.push(copy::DETAIL_LOAD_FAILED, Some(error.to_string()), cx)
                 });
@@ -2006,13 +2013,25 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match self.detail.apply(generation, outcome) {
-            DetailEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::DETAIL_LOAD_FAILED, Some(detail), cx)
-            }),
-            DetailEffect::Applied if !self.comparing() => self.show_first_commit_file(cx),
+            DetailEffect::Failed(detail) => {
+                self.settle_commit_diff_failure();
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::DETAIL_LOAD_FAILED, Some(detail), cx)
+                })
+            }
+            DetailEffect::Applied if !self.comparing() => {
+                self.load_dependencies(DiffSlot::History, cx);
+                self.show_first_commit_file(cx);
+            }
             _ => {}
         }
         cx.notify();
+    }
+
+    fn settle_commit_diff_failure(&mut self) {
+        if !self.comparing() {
+            self.diff.fail();
+        }
     }
 
     fn show_first_commit_file(&mut self, cx: &mut Context<Self>) {
@@ -2021,20 +2040,23 @@ impl RepositoryView {
             self.diff.apply(generation, Ok(Vec::new()));
             return;
         };
-        let (title, path) = (file.title.clone(), file.path.to_string());
-        self.load_commit_file(&title, path, cx);
+        let path = file.path.to_string();
+        self.load_commit_file(path, cx);
     }
 
-    fn load_commit_file(&mut self, title: &str, path: String, cx: &mut Context<Self>) {
+    fn load_commit_file(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(sha) = self.graph_selected.clone() else {
+            self.diff.fail();
             return;
         };
         let Some((node, _)) = self.graph.detail(&sha) else {
+            self.diff.fail();
             return;
         };
         let parents = node.parents.clone();
+        let short = short_oid(&sha);
         let loading = self.runtime.commit_file_diff(self.path.clone(), sha, parents, path);
-        self.load_diff_with(title, loading, DiffSlot::History, cx);
+        self.load_diff_with(&short, loading, DiffSlot::History, cx);
     }
 
     fn select_file(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -2046,7 +2068,7 @@ impl RepositoryView {
         if self.comparing() {
             self.scroll_to_file(&title, cx);
         } else {
-            self.load_commit_file(&title, path, cx);
+            self.load_commit_file(path, cx);
         }
         self.select_dependency_file();
         cx.notify();
@@ -2086,7 +2108,9 @@ impl RepositoryView {
                     self.show_untracked_when_tracked_empty(cx);
                     self.scroll_to_pending_file(cx);
                 }
-                self.load_dependencies(slot, cx);
+                if !self.detail_sources_dependencies(slot) {
+                    self.load_dependencies(slot, cx);
+                }
                 self.load_images(generation, slot, cx);
                 if slot != DiffSlot::History {
                     self.refresh_review_coupling(cx);
@@ -2095,7 +2119,10 @@ impl RepositoryView {
             DiffEffect::Failed(detail) => self
                 .messages
                 .update(cx, |messages, cx| messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)),
-            DiffEffect::Stale | DiffEffect::Refused => {}
+            DiffEffect::Refused => self.messages.update(cx, |messages, cx| {
+                messages.push(copy::DIFF_LOAD_FAILED, Some(copy::DIFF_TOO_LARGE.to_owned()), cx)
+            }),
+            DiffEffect::Stale => {}
         }
         cx.notify();
     }

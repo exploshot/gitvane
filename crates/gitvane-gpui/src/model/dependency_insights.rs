@@ -644,7 +644,7 @@ enum CompareLoad {
     #[default]
     Idle,
     Loading,
-    Ready(DependencyInventoryDiff),
+    Ready(Box<DependencyInventoryDiff>),
     Unavailable(DependencyUnavailable),
 }
 
@@ -935,7 +935,7 @@ impl DependencyInsightsModel {
 
     pub fn apply_compare(&mut self, generation: u64, outcome: DependencyCompareOutcome) {
         let load = match outcome {
-            DependencyCompareOutcome::Ready(diff) => CompareLoad::Ready(*diff),
+            DependencyCompareOutcome::Ready(diff) => CompareLoad::Ready(diff),
             DependencyCompareOutcome::Unavailable(reason) => CompareLoad::Unavailable(reason),
         };
         let state = &mut self.inventory;

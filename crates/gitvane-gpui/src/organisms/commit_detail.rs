@@ -137,6 +137,7 @@ fn detail_row(
                         depth,
                         file,
                         model.selected() == Some(index),
+                        None,
                         move |_, _, cx| action(index, cx),
                     )
                     .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {

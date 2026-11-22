@@ -412,8 +412,8 @@ pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabModel};
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{
-    ChangeCounts, HunkAction, RevealPhase, SECTION_COUNT, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
+    ChangeCounts, HunkAction, SECTION_COUNT, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};

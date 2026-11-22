@@ -426,6 +426,7 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
             *depth,
             entry,
             props.selected == Some(*index),
+            None,
             action_click(on_action, ReviewAction::SelectFile(*index)),
         )
         .children(hotspot.map(|count| badge(copy::review_hotspot_badge(count), BadgeTone::Warning)))

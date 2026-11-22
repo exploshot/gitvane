@@ -236,6 +236,7 @@ impl Render for RowHost {
             0,
             &self.entry,
             self.selected,
+            None,
             |_, _, _| {},
         ))
     }

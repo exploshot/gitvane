@@ -92,9 +92,7 @@ pub use attention_row::attention_row;
 pub use branch_chip::{branch_chip, identified_branch_chip};
 pub use branch_hovercard::branch_hovercard;
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
-pub use changed_file_row::{
-    changed_file_row, changed_file_row_revealing, file_row_fill, file_stat_cells,
-};
+pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_rows, ci_check_table, ci_slow_rows, ci_slow_table};
 pub use code_search_hit::code_search_hit;
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};

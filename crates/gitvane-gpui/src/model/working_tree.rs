@@ -12,43 +12,9 @@ use super::composer::{CommitMoment, ComposerModel, ComposerRefusal};
 use super::detail::{FileEntry, FileStats, StatusCode, stats_by_path};
 use super::diff::path_title;
 use super::repository::{LoadGate, matches_query, unavailable_reason};
+use crate::atoms::RevealPhase;
 use crate::copy;
 use crate::jobs::is_superseded;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RevealPhase {
-    #[default]
-    Hidden,
-    In,
-    Out,
-    Shown,
-}
-
-impl RevealPhase {
-    pub fn stats_opacity(self, progress: f32) -> f32 {
-        match self {
-            Self::Hidden => 1.0,
-            Self::In => 1.0 - progress,
-            Self::Out => progress,
-            Self::Shown => 0.0,
-        }
-    }
-
-    pub fn action_opacity(self, progress: f32) -> f32 {
-        1.0 - self.stats_opacity(progress)
-    }
-
-    pub fn animates(self) -> bool {
-        matches!(self, Self::In | Self::Out)
-    }
-
-    pub fn animation_name(self) -> &'static str {
-        match self {
-            Self::Out => "out",
-            Self::Hidden | Self::In | Self::Shown => "in",
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum WorkingGroup {
@@ -264,7 +230,7 @@ pub struct WorkingTreeModel {
     head_sha: Option<String>,
     selected: Option<WorkingSelection>,
     hovered: Option<usize>,
-    departed: Option<usize>,
+    leaving: BTreeSet<usize>,
     mutating: bool,
     committing: bool,
 }
@@ -459,15 +425,19 @@ impl WorkingTreeModel {
     }
 
     pub fn set_hover(&mut self, index: usize, entered: bool) -> bool {
-        let before = (self.hovered, self.departed);
+        let before = (self.hovered, self.leaving.clone());
         if entered {
-            self.hovered = Some(index);
-            self.departed = None;
-        } else if self.hovered == Some(index) {
-            self.hovered = None;
-            self.departed = Some(index);
+            if let Some(previous) = self.hovered.replace(index).filter(|row| *row != index) {
+                self.leaving.insert(previous);
+            }
+            self.leaving.remove(&index);
+        } else {
+            if self.hovered == Some(index) {
+                self.hovered = None;
+            }
+            self.leaving.insert(index);
         }
-        before != (self.hovered, self.departed)
+        before != (self.hovered, self.leaving.clone())
     }
 
     pub fn is_hovered(&self, index: usize) -> bool {
@@ -479,7 +449,7 @@ impl WorkingTreeModel {
             RevealPhase::Shown
         } else if self.is_hovered(index) {
             RevealPhase::In
-        } else if self.departed == Some(index) {
+        } else if self.leaving.contains(&index) {
             RevealPhase::Out
         } else {
             RevealPhase::Hidden
@@ -508,7 +478,7 @@ impl WorkingTreeModel {
         self.head_sha = None;
         self.selected = None;
         self.hovered = None;
-        self.departed = None;
+        self.leaving.clear();
     }
 
     fn rebuild(&mut self) {
@@ -521,7 +491,7 @@ impl WorkingTreeModel {
             .collect();
         self.sections = sections_of(&self.rows, filtered, &self.collapsed);
         self.hovered = self.hovered.filter(|index| *index < self.rows.len());
-        self.departed = self.departed.filter(|index| *index < self.rows.len());
+        self.leaving.retain(|index| *index < self.rows.len());
     }
 
     pub fn toggle_group(&mut self, group: WorkingGroup) {

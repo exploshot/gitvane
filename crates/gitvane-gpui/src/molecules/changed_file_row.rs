@@ -1,17 +1,17 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use std::time::Duration;
+use gpui::{AnyElement, App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
-use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, ElementId, SharedString, Stateful,
-    Window, div, px, rgb,
+use crate::atoms::{
+    RevealPhase, RevealSide, TooltipExt, crossfade, hover_wash, pressable, status_code,
 };
-
-use crate::atoms::{TooltipExt, hover_wash, pressable, status_code};
 use crate::copy;
 use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
-use crate::model::{FileEntry, FileStats, RevealPhase};
+use crate::model::{FileEntry, FileStats};
 use crate::theme::{self, Tint};
 
+const ACTION_REVEAL_ANIMATION: &str = "changed-file-action-reveal";
 const STATS_FADE_ANIMATION: &str = "changed-file-stats-fade";
 const STATS_TOOLTIP_ID: &str = "changed-file-stats-tooltip";
 
@@ -49,27 +49,61 @@ fn stats_tooltip(file: &FileEntry) -> Option<SharedString> {
     }
 }
 
-fn stats_cell(file: &FileEntry, phase: RevealPhase, row_id: ElementId) -> Option<AnyElement> {
+pub struct RowReveal {
+    pub phase: RevealPhase,
+    pub action: Rc<dyn Fn() -> AnyElement>,
+}
+
+fn stats_cell(file: &FileEntry, reveal: Option<&RowReveal>) -> Option<Stateful<gpui::Div>> {
     let cells = file_stat_cells(file.stats);
+    let stats_visible = reveal.is_none_or(|reveal| reveal.phase == RevealPhase::Hidden);
     (!cells.is_empty()).then(|| {
-        let cell = div()
+        div()
             .id(STATS_TOOLTIP_ID)
             .debug_selector(|| CHANGED_FILE_STATS_SELECTOR.to_owned())
-            .when_some(stats_tooltip(file), |cell, reason| cell.hint(reason))
+            .when(stats_visible, |cell| {
+                cell.when_some(stats_tooltip(file), |cell, reason| cell.hint(reason))
+            })
             .flex()
             .flex_none()
             .gap(px(theme::FILE_ROW_GAP_PX))
-            .children(cells.into_iter().map(|(text, color)| meta(text, color)));
-        if phase.animates() {
-            cell.with_animation(
-                (ElementId::from((row_id, STATS_FADE_ANIMATION)), phase.animation_name()),
-                Animation::new(Duration::from_millis(theme::WORKING_ACTION_REVEAL_MS)),
-                move |cell, progress| cell.opacity(phase.stats_opacity(progress)),
-            )
-            .into_any_element()
-        } else {
-            cell.opacity(phase.stats_opacity(0.0)).into_any_element()
-        }
+            .children(cells.into_iter().map(|(text, color)| meta(text, color)))
+    })
+}
+
+fn trailing_slot(
+    file: &FileEntry,
+    reveal: Option<RowReveal>,
+    row_id: &ElementId,
+) -> Option<gpui::Div> {
+    let stats = stats_cell(file, reveal.as_ref());
+    (stats.is_some() || reveal.is_some()).then(|| {
+        let slot = div().relative().flex().flex_none().items_center().justify_center();
+        let Some(RowReveal { phase, action }) = reveal else {
+            return slot.children(stats);
+        };
+        let shell = div().absolute().size_full().flex().items_center().justify_center();
+        slot.min_w(px(theme::WORKING_ROW_ACTION_PX))
+            .children(stats.map(|stats| {
+                crossfade(
+                    stats,
+                    ElementId::from((row_id.clone(), STATS_FADE_ANIMATION)),
+                    phase,
+                    RevealSide::Stats,
+                    |stats, opacity| stats.opacity(opacity),
+                )
+            }))
+            .children((phase != RevealPhase::Hidden).then(|| {
+                crossfade(
+                    shell,
+                    ElementId::from((row_id.clone(), ACTION_REVEAL_ANIMATION)),
+                    phase,
+                    RevealSide::Action,
+                    move |shell, opacity| {
+                        shell.opacity(opacity).when(opacity > 0.0, |shell| shell.child(action()))
+                    },
+                )
+            }))
     })
 }
 
@@ -79,18 +113,7 @@ pub fn changed_file_row(
     depth: usize,
     file: &FileEntry,
     selected: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<gpui::Div> {
-    changed_file_row_revealing(id, label, depth, file, selected, RevealPhase::Hidden, on_click)
-}
-
-pub fn changed_file_row_revealing(
-    id: impl Into<ElementId>,
-    label: SharedString,
-    depth: usize,
-    file: &FileEntry,
-    selected: bool,
-    phase: RevealPhase,
+    reveal: Option<RowReveal>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<gpui::Div> {
     let row_id = id.into();
@@ -112,8 +135,8 @@ pub fn changed_file_row_revealing(
                     .child(status_code(file.status)),
             )
             .child(div().flex_1().min_w_0().truncate().child(label))
-            .children(stats_cell(file, phase, row_id)),
-        row_id.clone(),
+            .children(trailing_slot(file, reveal, &row_id)),
+        row_id,
         true,
         on_click,
     );

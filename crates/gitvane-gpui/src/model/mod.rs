@@ -164,11 +164,13 @@ pub use dependency_facets::{
     PolicyExpiry, RelationFacet, StatusFacet,
 };
 pub use dependency_insights::{
-    DependencyAction, DependencyCompareBody, DependencyCompareLoad, DependencyCompareOutcome,
-    DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView, DependencyFindingView,
-    DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryLoad,
-    DependencyInventoryRowView, DependencyInventoryView, DependencyLoad, DependencyOriginView,
-    DependencyRowView, DependencySelection, DependencyStatus, ecosystem_label,
+    DEPENDENCY_COLUMNS, DependencyAction, DependencyColumn, DependencyCompareBody,
+    DependencyCompareLoad, DependencyCompareOutcome, DependencyDetailLoad, DependencyDetailRowView,
+    DependencyDetailView, DependencyFindingView, DependencyGroupView, DependencyInsightsModel,
+    DependencyInventoryBody, DependencyInventoryLoad, DependencyInventoryRowView,
+    DependencyInventoryView, DependencyLineView, DependencyLoad, DependencyOriginView,
+    DependencyRowView, DependencySelection, DependencySort, DependencyStatus, DependencyStep,
+    RiskGroup, ecosystem_label,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{

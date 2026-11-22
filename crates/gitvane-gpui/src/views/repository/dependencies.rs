@@ -239,6 +239,13 @@ impl RepositoryView {
             | DependencyAction::ToggleGroupByRisk
             | DependencyAction::ScanManifests
             | DependencyAction::SelectRow(_)
+            | DependencyAction::SortBy(_)
+            | DependencyAction::ToggleGroup(_)
+            | DependencyAction::MoveSelection(_)
+            | DependencyAction::OpenSelected
+            | DependencyAction::OpenRowMenu(_)
+            | DependencyAction::CloseRowMenu
+            | DependencyAction::CopyPackageUrl(_)
             | DependencyAction::OpenOrigin => {}
         }
         cx.notify();

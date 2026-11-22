@@ -1682,6 +1682,33 @@ pub fn dependencies_row_id(key: usize) -> SharedString {
     SharedString::from(format!("{DEPENDENCIES_ROW_PREFIX}{key}"))
 }
 
+const DEPENDENCIES_HEADER_PREFIX: &str = "dependencies-header-";
+const DEPENDENCIES_GROUP_PREFIX: &str = "dependencies-group-";
+const DEPENDENCIES_MENU_PREFIX: &str = "dependencies-row-menu-";
+const DEPENDENCIES_MENU_OPEN_PREFIX: &str = "dependencies-row-menu-open-";
+const DEPENDENCIES_MENU_COPY_PREFIX: &str = "dependencies-row-menu-copy-";
+pub const DEPENDENCIES_TABLE_ID: &str = "dependencies-table";
+
+pub fn dependencies_header_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_HEADER_PREFIX}{slug}"))
+}
+
+pub fn dependencies_group_id(index: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_GROUP_PREFIX}{index}"))
+}
+
+pub fn dependencies_menu_id(key: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_MENU_PREFIX}{key}"))
+}
+
+pub fn dependencies_menu_open_id(key: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_MENU_OPEN_PREFIX}{key}"))
+}
+
+pub fn dependencies_menu_copy_id(key: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_MENU_COPY_PREFIX}{key}"))
+}
+
 pub const STACK_TOGGLE_ID: &str = "stack-toggle";
 pub const STACK_PANEL_SELECTOR: &str = "stack-panel";
 pub const STACK_EMPTY_SELECTOR: &str = "stack-empty";

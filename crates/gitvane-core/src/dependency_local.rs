@@ -822,7 +822,16 @@ where
 pub struct DependencyReleaseRow {
     pub identity: DependencyIdentity,
     pub resolved_version: String,
-    pub outdated: bool,
+    pub latest: Option<String>,
+    pub wanted: Option<String>,
+    pub update: Option<ReleaseUpdate>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReleaseUpdate {
+    Patch,
+    Minor,
+    Major,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -862,15 +871,28 @@ impl FetchedReleases {
     }
 }
 
-fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bool> {
+fn release_update(releases: &ReleaseAvailability, resolved: &str) -> Result<Option<ReleaseUpdate>> {
     let Some(latest) =
         releases.latest_stable_overall.as_deref().filter(|_| releases.state == ReleaseState::Known)
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let latest = semver::Version::parse(latest).map_err(|error| invalid(&error.to_string()))?;
     let resolved = semver::Version::parse(resolved).map_err(|error| invalid(&error.to_string()))?;
-    Ok(latest > resolved)
+    if latest <= resolved {
+        return Ok(None);
+    }
+    Ok(Some(if latest.major != resolved.major {
+        ReleaseUpdate::Major
+    } else if latest.minor != resolved.minor {
+        ReleaseUpdate::Minor
+    } else {
+        ReleaseUpdate::Patch
+    }))
+}
+
+fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bool> {
+    Ok(release_update(releases, resolved)?.is_some())
 }
 
 pub async fn fetch_release_rows<F, Fut, C, E>(
@@ -927,14 +949,16 @@ where
                 availability
             }
         };
-        let Ok(outdated) = release_is_newer(&availability, &resolved.version) else {
+        let Ok(update) = release_update(&availability, &resolved.version) else {
             *fetch.failed.entry(ecosystem).or_insert(0) += 1;
             continue;
         };
         fetch.rows.push(DependencyReleaseRow {
             identity: row.identity.clone(),
             resolved_version: resolved.version.clone(),
-            outdated,
+            latest: availability.latest_stable_overall.clone(),
+            wanted: availability.latest_within_constraint.clone(),
+            update,
         });
     }
     Ok(ReleaseFetch::Fetched(fetch))

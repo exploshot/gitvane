@@ -1,5 +1,6 @@
 use std::path::Path;
 
+pub use dependency_insights::policy::{RiskGroup, StatusInput, UpdateStatus, evaluate, risk_group};
 use dependency_insights::policy::{extended_until, validate_policy};
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -8,9 +9,25 @@ use shared_types::{
 use store::{SqlStore, get_dependency_policy_state, update_dependency_policy_state};
 use workspace_runtime::repository_settings::identity;
 
+use crate::dependency_local::now_millis;
+
 const UNKNOWN_POLICY: &str = "no dependency policy with that id";
 const WAIVER_DRAFT_REQUIRED: &str = "advisory waivers are saved through their policy";
 const GROUP_SEPARATOR: &str = ":";
+const MILLIS_PER_DAY: i64 = 86_400_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicySnapshot {
+    pub state: DependencyPolicyState,
+    pub today: i64,
+}
+
+pub fn snapshot(store: &SqlStore, common_directory: &Path) -> Result<PolicySnapshot> {
+    Ok(PolicySnapshot {
+        state: read(store, common_directory)?,
+        today: now_millis()?.div_euclid(MILLIS_PER_DAY),
+    })
+}
 
 fn head_of(draft: &DependencyPolicyDraft, group: &str, today: i64) -> DependencyPolicy {
     DependencyPolicy {

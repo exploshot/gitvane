@@ -13,9 +13,12 @@ use crate::element_ids::{
 };
 use crate::model::{
     DependencyAction, DependencyCompareBody, DependencyInventoryBody, DependencyInventoryView,
-    DependencyRowView,
+    DependencyLineView, DependencyRowView,
 };
-use crate::molecules::{dependency_inventory_row, dependency_status_icon, empty_state};
+use crate::molecules::{
+    dependency_group_row, dependency_inventory_row, dependency_status_icon,
+    dependency_table_header, empty_state,
+};
 use crate::organisms::dependency_chips;
 use crate::theme;
 
@@ -34,6 +37,7 @@ pub fn dependency_row(row: &DependencyRowView) -> Div {
 pub struct DependencyInventoryPanel<'a> {
     pub view: &'a DependencyInventoryView,
     pub scroll: &'a ScrollHandle,
+    pub table: Stateful<Div>,
     pub search: Stateful<Div>,
     pub refs: Option<(Stateful<Div>, Stateful<Div>)>,
     pub sidebar: Option<Stateful<Div>>,
@@ -108,24 +112,36 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
                 action_click(on_action, DependencyAction::ClearFilters),
             ))
         }),
-        DependencyInventoryBody::Rows { rows, total, first } => {
-            div().flex().flex_col().flex_1().min_h_0().child(virtual_list(
+        DependencyInventoryBody::Rows { lines, total, first, .. } => div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(dependency_table_header(props.view.sort, on_action))
+            .child(virtual_list(
                 DEPENDENCIES_LIST_ID,
                 props.scroll,
                 *total,
-                *first..*first + rows.len(),
+                *first..*first + lines.len(),
                 theme::DEPENDENCY_ROW_HEIGHT_PX,
-                rows.iter()
-                    .map(|row| dependency_inventory_row(row, on_action).into_any_element())
+                lines
+                    .iter()
+                    .map(|line| match line {
+                        DependencyLineView::Group(group) => {
+                            dependency_group_row(group, on_action).into_any_element()
+                        }
+                        DependencyLineView::Row(row) => {
+                            dependency_inventory_row(row, on_action).into_any_element()
+                        }
+                    })
                     .collect(),
-            ))
-        }
+            )),
     }
 }
 
 fn footer(view: &DependencyInventoryView) -> Div {
     let shown = match &view.body {
-        DependencyInventoryBody::Rows { total, .. } => *total,
+        DependencyInventoryBody::Rows { shown, .. } => *shown,
         DependencyInventoryBody::Loading
         | DependencyInventoryBody::Unavailable(_)
         | DependencyInventoryBody::NoManifests
@@ -134,15 +150,18 @@ fn footer(view: &DependencyInventoryView) -> Div {
     div()
         .flex()
         .items_center()
+        .gap_4()
         .child(muted_text(copy::dependency_footer_count(shown, view.packages)))
+        .child(muted_text(copy::DEPENDENCY_KEYBOARD_HINT))
 }
 
 pub fn dependency_inventory_panel(
     props: DependencyInventoryPanel,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    let table = list(&props, on_action);
-    let DependencyInventoryPanel { view, search, refs, sidebar, detail, .. } = props;
+    let rows = list(&props, on_action);
+    let DependencyInventoryPanel { view, table, search, refs, sidebar, detail, .. } = props;
+    let table = table.flex().flex_col().flex_1().min_h_0().child(rows);
     let toolbar = toolbar(search, sidebar.is_some(), on_action);
     div()
         .debug_selector(|| DEPENDENCIES_PANEL_SELECTOR.to_owned())

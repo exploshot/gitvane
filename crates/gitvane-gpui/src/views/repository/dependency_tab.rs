@@ -1,20 +1,25 @@
 use std::time::SystemTime;
 
 use gitvane_core::dependency_local::ReleaseFetch;
-use gpui::{Context, Div, FocusHandle, Stateful, Window, point, px};
+use gpui::{
+    ClipboardItem, Context, Div, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, Stateful, Window, div, point, px,
+};
 use shared_errors::Result;
 use shared_types::DependencyInsight;
 
 use super::insights::draft_field;
 use super::{DiffSlot, RepositoryView};
-use crate::atoms::{edited_query, scrolled_rows};
+use crate::atoms::{edited_query, scrolled_rows, scrolled_top, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCIES_BASE_ID, DEPENDENCIES_HEAD_ID, DEPENDENCIES_SEARCH_ID, KEY_ENTER,
+    DEPENDENCIES_BASE_ID, DEPENDENCIES_HEAD_ID, DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID,
+    KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP,
 };
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
-    DependencyAction, DependencyInsightsModel, DependencySelection, RepositorySubview, epoch_day,
+    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep,
+    RepositorySubview, epoch_day,
 };
 use crate::organisms::{
     DependencyInventoryPanel, DependencySidebar, dependency_detail_pane,
@@ -303,7 +308,40 @@ impl RepositoryView {
                 self.dependencies_mut(DiffSlot::History).toggle_group_by_risk();
             }
             DependencyAction::ScanManifests => self.load_dependency_inventory(cx),
+            DependencyAction::SortBy(column) => {
+                self.dependencies_mut(DiffSlot::History).sort_by(column);
+                self.reset_dependency_scroll();
+            }
+            DependencyAction::ToggleGroup(group) => {
+                self.dependencies_mut(DiffSlot::History).toggle_group(group);
+                self.reset_dependency_scroll();
+            }
+            DependencyAction::MoveSelection(step) => {
+                let line = self.dependencies_mut(DiffSlot::History).move_cursor(step);
+                if let Some(line) = line {
+                    self.scroll_dependency_line_into_view(line);
+                }
+            }
+            DependencyAction::OpenSelected => {
+                if let Some(selection) = self.dependencies_mut(DiffSlot::History).select_cursor() {
+                    self.load_dependency_selection(selection, false, cx);
+                }
+            }
+            DependencyAction::OpenRowMenu(key) => {
+                self.dependencies_mut(DiffSlot::History).open_menu(key);
+            }
+            DependencyAction::CloseRowMenu => {
+                self.dependencies_mut(DiffSlot::History).close_menu();
+            }
+            DependencyAction::CopyPackageUrl(key) => {
+                let model = self.dependencies_mut(DiffSlot::History);
+                model.close_menu();
+                if let Some(url) = model.package_url(key) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url));
+                }
+            }
             DependencyAction::SelectRow(key) => {
+                self.dependencies_mut(DiffSlot::History).close_menu();
                 if let Some(selection) = self.dependencies_mut(DiffSlot::History).select_row(key) {
                     self.load_dependency_selection(selection, false, cx);
                 }
@@ -339,6 +377,45 @@ impl RepositoryView {
 
     fn reset_dependency_scroll(&self) {
         self.dependency_scroll.set_offset(point(px(0.0), px(0.0)));
+    }
+
+    fn scroll_dependency_line_into_view(&self, line: usize) {
+        let row_px = theme::DEPENDENCY_ROW_HEIGHT_PX;
+        let top = scrolled_top(&self.dependency_scroll, row_px);
+        let last_visible = top + viewport_rows(&self.dependency_scroll, row_px).saturating_sub(1);
+        let target = if line < top {
+            line
+        } else if line > last_visible {
+            line + 1 - (last_visible - top + 1)
+        } else {
+            return;
+        };
+        let offset = self.dependency_scroll.offset();
+        self.dependency_scroll.set_offset(point(offset.x, px(-(target as f32 * row_px))));
+    }
+
+    fn dependency_table_frame(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let focus = self.dependency_table_focus.clone();
+        let target = focus.clone();
+        div()
+            .id(DEPENDENCIES_TABLE_ID)
+            .track_focus(&focus)
+            .tab_index(0)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let action = match event.keystroke.key.as_str() {
+                    KEY_UP => DependencyAction::MoveSelection(DependencyStep::Previous),
+                    KEY_DOWN => DependencyAction::MoveSelection(DependencyStep::Next),
+                    KEY_ENTER => DependencyAction::OpenSelected,
+                    KEY_ESCAPE => DependencyAction::CloseRowMenu,
+                    _ => return,
+                };
+                this.dependency_tab_action(action, cx);
+                cx.notify();
+            }))
     }
 
     fn dependency_field(
@@ -395,8 +472,9 @@ impl RepositoryView {
                 &handler,
             )
         });
+        let table = self.dependency_table_frame(cx);
         dependency_inventory_panel(
-            DependencyInventoryPanel { view: &view, scroll, search, refs, sidebar, detail },
+            DependencyInventoryPanel { view: &view, scroll, table, search, refs, sidebar, detail },
             &handler,
         )
     }

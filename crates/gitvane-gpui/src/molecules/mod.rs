@@ -117,7 +117,7 @@ pub use dashboard_panel::{
 pub use dependency_facet_row::dependency_facet_row;
 pub use dependency_hovercard::{dependency_entry, dependency_hovercard, dependency_status_icon};
 pub use dependency_policy_row::dependency_policy_row;
-pub use dependency_row::dependency_inventory_row;
+pub use dependency_row::{dependency_group_row, dependency_inventory_row, dependency_table_header};
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;

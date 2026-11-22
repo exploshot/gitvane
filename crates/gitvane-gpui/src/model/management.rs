@@ -5,14 +5,14 @@ use gpui::{Pixels, Point};
 use shared_errors::Error;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
-    BranchDeleteRequest, BranchHealthReason, BranchHealthRow, BranchHygieneEntry,
-    BranchHygieneReport, BranchHygieneVerdict, BranchRef, BranchRemovalRequest,
-    DestructiveOperation, RefKind, RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry,
-    StashPopRequest, StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
-    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
-    SubmodulePin, SubmodulePresence, SubmoduleUrlScheme, SubtreeAddRequest, SubtreeEntry,
-    SubtreeListing, SubtreePullRequest, SubtreePushRequest, Worktree,
-    WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
+    BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
+    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, DestructiveOperation, RefKind,
+    RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
+    StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
+    SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
+    SubmodulePresence, SubmoduleUrlScheme, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
+    SubtreePullRequest, SubtreePushRequest, Worktree, WorktreeRemoveWithBranchRequest,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -36,7 +36,7 @@ pub const HEAD_START_POINT: &str = "HEAD";
 const SUBTREE_DEFAULT_REF: &str = "HEAD";
 const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
 const MANAGEMENT_FIELD_COUNT: usize = 3;
-const PRIMARY_FIELD: usize = 0;
+pub const PRIMARY_FIELD: usize = 0;
 const SECONDARY_FIELD: usize = 1;
 const TERTIARY_FIELD: usize = 2;
 
@@ -105,7 +105,7 @@ impl ManagementTab {
             }
             Self::Submodules => return None,
         };
-        Some(ManagementInput { fields, option_label: option, hint: None, submit_label, submit })
+        Some(ManagementInput { fields, option_label: option, submit_label, submit })
     }
 }
 
@@ -117,14 +117,10 @@ const WORKTREE_FIELDS: &[ManagementField] =
     &[field(copy::FIELD_NAME, copy::WORKTREE_NAME_PLACEHOLDER)];
 const STASH_FIELDS: &[ManagementField] =
     &[field(copy::FIELD_MESSAGE, copy::STASH_MESSAGE_PLACEHOLDER)];
-const BRANCH_FIELDS: &[ManagementField] = &[
-    field(copy::FIELD_NAME, copy::BRANCH_NAME_PLACEHOLDER),
-    field(copy::FIELD_START_POINT, copy::BRANCH_START_PLACEHOLDER),
-];
+const BRANCH_FIELDS: &[ManagementField] = &[field(copy::FIELD_NAME, copy::BRANCH_NAME_PLACEHOLDER)];
 pub const BRANCH_INPUT: ManagementInput = ManagementInput {
     fields: BRANCH_FIELDS,
     option_label: None,
-    hint: Some(copy::BRANCH_CREATE_HINT),
     submit_label: copy::BRANCH_CREATE,
     submit: ManagementAction::CreateBranch,
 };
@@ -150,7 +146,6 @@ pub struct ManagementField {
 pub struct ManagementInput {
     pub fields: &'static [ManagementField],
     pub option_label: Option<&'static str>,
-    pub hint: Option<&'static str>,
     pub submit_label: &'static str,
     pub submit: ManagementAction,
 }
@@ -164,9 +159,7 @@ pub enum ManagementAction {
     AddWorktree,
     SaveStash,
     CreateBranch,
-    ChooseDeleteBranch(usize),
-    ToggleDeleteConfirm,
-    DeleteBranch,
+    DismissBranchForm,
     AddRemote,
     RenameRemote(usize),
     RemoveRemote(usize),
@@ -273,7 +266,6 @@ pub enum SubtreeDraft {
 pub enum ManagementRefusal {
     EmptyName,
     InvalidName,
-    InvalidStartPoint,
     NoParent,
     NoSubtreeRemote,
     SubtreeIndex,
@@ -284,8 +276,6 @@ pub enum ManagementRefusal {
     RemoteName,
     StaleDays,
     NoRemovableSelection,
-    NoDeleteTarget,
-    DeleteUnconfirmed,
 }
 
 impl ManagementRefusal {
@@ -293,7 +283,6 @@ impl ManagementRefusal {
         match self {
             Self::EmptyName => copy::REFUSAL_NAME_EMPTY,
             Self::InvalidName => copy::REFUSAL_NAME_INVALID,
-            Self::InvalidStartPoint => copy::REFUSAL_START_POINT_INVALID,
             Self::NoParent => copy::REFUSAL_NO_PARENT,
             Self::NoSubtreeRemote => copy::REFUSAL_NO_SUBTREE_REMOTE,
             Self::SubtreeIndex => copy::REFUSAL_SUBTREE_INDEX,
@@ -304,8 +293,6 @@ impl ManagementRefusal {
             Self::RemoteName => copy::REFUSAL_REMOTE_NAME,
             Self::StaleDays => copy::REFUSAL_STALE_DAYS,
             Self::NoRemovableSelection => copy::REFUSAL_NO_REMOVABLE_SELECTION,
-            Self::NoDeleteTarget => copy::REFUSAL_DELETE_NO_BRANCH,
-            Self::DeleteUnconfirmed => copy::REFUSAL_DELETE_UNCONFIRMED,
         }
     }
 }
@@ -454,8 +441,6 @@ pub struct ManagementModel {
     focus: FieldFocus<usize>,
     option_enabled: bool,
     branch_form: bool,
-    delete_target: Option<String>,
-    delete_confirmed: bool,
     subtree_draft: Option<SubtreeDraft>,
     worktrees: Option<Listing<Vec<Worktree>>>,
     leases: Option<Listing<Vec<AgentWorktreeLease>>>,
@@ -545,59 +530,12 @@ impl ManagementModel {
         self.focus = FieldFocus::on(PRIMARY_FIELD);
         self.option_enabled = false;
         self.branch_form = false;
-        self.delete_target = None;
-        self.delete_confirmed = false;
         self.subtree_draft = None;
     }
 
-    pub fn open_branch_form(&mut self, start: Option<String>) {
+    pub fn open_branch_form(&mut self) {
         self.clear_drafts();
-        if let Some(start) = start {
-            self.drafts[SECONDARY_FIELD] = start;
-        }
         self.branch_form = true;
-    }
-
-    pub fn delete_target(&self) -> Option<&str> {
-        self.delete_target.as_deref()
-    }
-
-    pub fn delete_confirmed(&self) -> bool {
-        self.delete_confirmed
-    }
-
-    pub fn choose_delete_target(&mut self, branch: String) {
-        self.delete_target = Some(branch);
-        self.delete_confirmed = false;
-    }
-
-    pub fn toggle_delete_confirmed(&mut self) {
-        self.delete_confirmed = !self.delete_confirmed;
-    }
-
-    pub fn delete_branch(
-        &self,
-        deletable: &[&BranchRef],
-    ) -> Result<ManagementPlan, ManagementRefusal> {
-        let target = self.delete_target.as_deref().ok_or(ManagementRefusal::NoDeleteTarget)?;
-        let branch = deletable
-            .iter()
-            .find(|branch| branch.name == target)
-            .ok_or(ManagementRefusal::NoDeleteTarget)?;
-        if !self.delete_confirmed {
-            return Err(ManagementRefusal::DeleteUnconfirmed);
-        }
-        Ok(ManagementPlan {
-            operation: MutationOperation::DeleteBranch {
-                request: BranchDeleteRequest {
-                    branch_name: branch.name.clone(),
-                    force: false,
-                    expected_tip_oid: Some(branch.target_sha.clone()),
-                },
-            },
-            job: copy::JOB_CONTEXT_DELETE,
-            failure: copy::DELETE_FAILED,
-        })
     }
 
     pub fn close_branch_form(&mut self) {
@@ -1171,13 +1109,12 @@ impl ManagementModel {
             return Err(ManagementRefusal::EmptyName);
         }
         let name = single_word(name).ok_or(ManagementRefusal::InvalidName)?;
-        let start_point = match self.drafts[SECONDARY_FIELD].trim() {
-            "" => start.render(),
-            typed => single_word(typed).ok_or(ManagementRefusal::InvalidStartPoint)?.to_owned(),
-        };
         Ok(ManagementPlan {
             operation: MutationOperation::CreateBranch {
-                request: BranchCreateRequest { branch_name: name.to_owned(), start_point },
+                request: BranchCreateRequest {
+                    branch_name: name.to_owned(),
+                    start_point: start.render(),
+                },
             },
             job: copy::JOB_CREATING_BRANCH,
             failure: copy::BRANCH_CREATE_FAILED,
@@ -1272,9 +1209,7 @@ impl ManagementModel {
             | ManagementAction::AddWorktree
             | ManagementAction::SaveStash
             | ManagementAction::CreateBranch
-            | ManagementAction::ChooseDeleteBranch(_)
-            | ManagementAction::ToggleDeleteConfirm
-            | ManagementAction::DeleteBranch
+            | ManagementAction::DismissBranchForm
             | ManagementAction::AddRemote
             | ManagementAction::RenameRemote(_)
             | ManagementAction::RemoveRemote(_)

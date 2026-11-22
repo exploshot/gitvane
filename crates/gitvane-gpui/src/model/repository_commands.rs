@@ -165,7 +165,6 @@ pub enum MenuChoice {
     Operation(OperationAction),
     Command(CommandAction),
     BranchForm,
-    DeleteBranch,
     CompareWithCurrent,
 }
 
@@ -238,14 +237,6 @@ impl ToolbarMenu {
                     copy::MENU_COMPARE_WITH_CURRENT,
                     MenuChoice::CompareWithCurrent,
                 ),
-                MenuItem {
-                    destructive: true,
-                    ..MenuItem::new(
-                        element_ids::SLUG_MENU_DELETE_BRANCH,
-                        copy::MENU_DELETE_BRANCH,
-                        MenuChoice::DeleteBranch,
-                    )
-                },
             ],
             Self::Network => {
                 let runs = [CommandKind::Pull, CommandKind::Push].map(|kind| {

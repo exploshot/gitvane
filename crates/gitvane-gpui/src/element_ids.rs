@@ -959,7 +959,6 @@ pub const SLUG_BRANCH_MENU: &str = "branch-menu";
 pub const SLUG_NETWORK_MENU: &str = "overflow";
 pub const SLUG_MENU_NEW_BRANCH: &str = "new-branch";
 pub const SLUG_MENU_COMPARE: &str = "compare-with-current";
-pub const SLUG_MENU_DELETE_BRANCH: &str = "delete-branch";
 const MENU_RUN_PREFIX: &str = "run-";
 const MENU_OPTIONS_PREFIX: &str = "options-";
 const TOOLBAR_MENU_ITEM_PREFIX: &str = "repository-toolbar-menu-";
@@ -1254,13 +1253,8 @@ pub fn submodule_inspector_action_id(slug: &str) -> SharedString {
 }
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_OPTION_ID: &str = "management-option";
-pub const MANAGEMENT_DELETE_ROWS_ID: &str = "management-delete-rows";
-pub const MANAGEMENT_DELETE_CONFIRM_ID: &str = "management-delete-confirm";
-pub const MANAGEMENT_DELETE_SUBMIT_ID: &str = "management-delete-submit";
-const MANAGEMENT_DELETE_CHOICE_PREFIX: &str = "management-delete-choice-";
-pub fn management_delete_choice_id(index: usize) -> SharedString {
-    SharedString::from(format!("{MANAGEMENT_DELETE_CHOICE_PREFIX}{index}"))
-}
+pub const MANAGEMENT_CANCEL_ID: &str = "management-cancel";
+pub const MANAGEMENT_FROM_ID: &str = "management-from";
 pub const MANAGEMENT_HEALTH_BASE_ID: &str = "management-health-base";
 pub const MANAGEMENT_HEALTH_BASE_ROWS_ID: &str = "management-health-base-rows";
 pub const MANAGEMENT_HEALTH_HEADER_SELECTOR: &str = "management-health-header";

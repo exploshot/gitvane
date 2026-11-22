@@ -11,14 +11,8 @@ pub const MANAGE_CLOSE: &str = "Close";
 
 pub const BRANCH_CREATE: &str = "Create branch";
 pub const BRANCH_NAME_PLACEHOLDER: &str = "New branch name";
-pub const BRANCH_START_PLACEHOLDER: &str = "Selected commit, or HEAD";
-pub const BRANCH_CREATE_HINT: &str = "Creates a reference; your current checkout stays active.";
-pub const BRANCH_DELETE: &str = "Delete branch";
-pub const BRANCH_DELETE_WARNING: &str = "Delete this local branch reference. The current branch and branches used by worktrees cannot be deleted.";
-pub const BRANCH_DELETE_CONFIRM: &str = "I want to delete this branch";
-pub const BRANCH_DELETE_EMPTY: &str = "No branch can be deleted";
-pub const REFUSAL_DELETE_NO_BRANCH: &str = "Choose the branch to delete first";
-pub const REFUSAL_DELETE_UNCONFIRMED: &str = "Confirm the deletion first";
+pub const BRANCH_CREATE_HINT: &str = "Your current checkout stays active.";
+pub const BRANCH_FROM_LABEL: &str = "From";
 pub const JOB_CREATING_BRANCH: &str = "Creating branch";
 pub const BRANCH_CREATE_FAILED: &str = "Could not create the branch";
 
@@ -223,7 +217,6 @@ pub const WORKTREES_PRUNE_UNRECOVERED: &str =
     "Pruning left staged changes that could not be recovered";
 pub const WORKTREE_REMOVE_WITH_BRANCH_FAILED: &str = "Could not remove the worktree and branch";
 pub const LEASE_BREAK_FAILED: &str = "Could not stop the agent";
-pub const REFUSAL_START_POINT_INVALID: &str = "The start point must be a single revision";
 pub const REFUSAL_WORKTREE_MISSING: &str = "That worktree is no longer listed";
 pub const WORKTREE_ROW_CHANGED: &str = "The worktree list changed; select the worktree again";
 pub const WORKTREE_LEASE_REFUSAL: &str =
@@ -274,7 +267,6 @@ pub const HEALTH_CONTROLS: &str = "Cleanup";
 pub const HEALTH_DAYS_PLACEHOLDER: &str = "1 to 3650";
 pub const FIELD_NAME: &str = "Name";
 pub const FIELD_MESSAGE: &str = "Message";
-pub const FIELD_START_POINT: &str = "Start point";
 pub const FIELD_URL: &str = "URL";
 pub const FIELD_PREFIX: &str = "Prefix";
 pub const FIELD_REPOSITORY: &str = "Repository";

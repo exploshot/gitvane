@@ -2,7 +2,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClipboardItem, Context, Div, KeyDownEvent, Window, div, px};
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, Div, FocusHandle, KeyDownEvent, Window, div, px,
+};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::MutationResult;
@@ -14,10 +16,11 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction,
     ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, RepositorySettingsTab, RepositorySubview, SubtreeMode, branch_busy_blocker,
+    ManagementTab, MenuAction, PRIMARY_FIELD, RepositorySettingsTab, RepositorySubview,
+    SubtreeMode, branch_busy_blocker,
 };
 use crate::organisms::{
-    BranchDeleteForm, ManagementForm, ManagementHandler, branch_delete_form, health_base_picker,
+    BranchCreateForm, ManagementForm, ManagementHandler, branch_create_form, health_base_picker,
     management_form, management_panel, management_toolbar, submodule_inspector,
 };
 use crate::runtime::RuntimeFuture;
@@ -46,21 +49,7 @@ impl RepositoryView {
             ManagementAction::CreateBranch => {
                 self.spawn_or_refuse(self.management.create_branch(self.branch_start()), cx)
             }
-            ManagementAction::ChooseDeleteBranch(index) => {
-                if let Some(name) = self.deletable_branch_names().into_iter().nth(index) {
-                    self.management.choose_delete_target(name);
-                }
-            }
-            ManagementAction::ToggleDeleteConfirm => self.management.toggle_delete_confirmed(),
-            ManagementAction::DeleteBranch => {
-                let plan = match &self.state {
-                    RepositoryState::Ready(data) => {
-                        self.management.delete_branch(&data.deletable_branches())
-                    }
-                    _ => return self.refuse_management(copy::REPOSITORY_UNAVAILABLE, cx),
-                };
-                self.spawn_or_refuse(plan, cx)
-            }
+            ManagementAction::DismissBranchForm => self.menu_action(MenuAction::Dismiss, cx),
             ManagementAction::AddRemote => self.spawn_or_refuse(self.management.add_remote(), cx),
             ManagementAction::RenameRemote(index) => {
                 self.spawn_or_refuse(self.management.rename_remote(index), cx)
@@ -277,44 +266,41 @@ impl RepositoryView {
         })
     }
 
-    pub(super) fn has_deletable_branch(&self) -> bool {
-        !self.deletable_branch_names().is_empty()
-    }
-
-    fn deletable_branch_names(&self) -> Vec<String> {
-        match &self.state {
-            RepositoryState::Ready(data) => {
-                data.deletable_branches().into_iter().map(|branch| branch.name.clone()).collect()
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    pub(super) fn branch_popover(
+    fn management_shell(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let create = self.management_form(window, cx)?;
-        let choices = self.deletable_branch_names();
-        let delete = branch_delete_form(
-            BranchDeleteForm {
-                choices: &choices,
-                selected: self.management.delete_target(),
-                confirmed: self.management.delete_confirmed(),
-            },
-            &self.management_handler(cx),
+    ) -> (FocusHandle, Option<usize>, Div) {
+        let focus = self.management_focus.clone();
+        let focused = self.management.focused_field().filter(|_| focus.is_focused(window));
+        let shell = div().track_focus(&focus).key_context(TEXT_FIELD_CONTEXT).on_key_down(
+            cx.listener(|this, event: &KeyDownEvent, _, cx| this.management_key(event, cx)),
         );
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .p(px(theme::MENU_PADDING_PX))
-                .child(create)
-                .child(delete)
-                .into_any_element(),
-        )
+        (focus, focused, shell)
+    }
+
+    pub(super) fn branch_popover(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let from_sha = self.branch_form_start();
+        let from_name = match (&self.state, &from_sha) {
+            (RepositoryState::Ready(data), Some(sha)) => data
+                .branches
+                .iter()
+                .find(|branch| branch.is_head && &branch.target_sha == sha)
+                .map(|branch| branch.name.clone()),
+            _ => None,
+        };
+        let (focus, focused, shell) = self.management_shell(window, cx);
+        let form = BranchCreateForm {
+            name: &self.management.drafts()[PRIMARY_FIELD],
+            focused: focused.is_some(),
+            focus,
+            from_name,
+            from_sha,
+        };
+        div()
+            .p(px(theme::MENU_PADDING_PX))
+            .child(branch_create_form(form, shell, &self.management_handler(cx)))
+            .into_any_element()
     }
 
     fn branch_start(&self) -> BranchStart {
@@ -574,11 +560,7 @@ impl RepositoryView {
 
     pub(super) fn management_form(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let spec = self.form_spec()?;
-        let focus = self.management_focus.clone();
-        let focused = self.management.focused_field().filter(|_| focus.is_focused(window));
-        let shell = div().track_focus(&focus).key_context(TEXT_FIELD_CONTEXT).on_key_down(
-            cx.listener(|this, event: &KeyDownEvent, _, cx| this.management_key(event, cx)),
-        );
+        let (focus, focused, shell) = self.management_shell(window, cx);
         let form = ManagementForm {
             spec,
             drafts: self.management.drafts(),

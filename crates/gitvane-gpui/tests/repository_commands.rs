@@ -373,7 +373,7 @@ fn toolbar_menus_list_unique_actions_and_the_network_menu_holds_pull_push_and_op
         assert_eq!(slugs.len(), items.len());
         assert!(items.iter().all(|item| !item.label.is_empty()));
     }
-    assert_eq!(branch.iter().filter(|item| item.destructive).count(), 1);
+    assert!(branch.iter().all(|item| !item.destructive));
     let runs: Vec<CommandKind> = network
         .iter()
         .filter_map(|item| match item.choice {
@@ -420,13 +420,10 @@ fn toolbar_enablement_follows_readiness_and_the_running_command() {
 }
 
 #[test]
-fn toolbar_delete_branch_choice_opens_the_branch_form_not_the_head_refusal() {
+fn toolbar_branch_menu_has_one_branch_form_item_and_no_delete_item() {
     let items = ToolbarMenu::Branch.items();
-    let delete: Vec<_> =
-        items.iter().filter(|item| item.slug == element_ids::SLUG_MENU_DELETE_BRANCH).collect();
-    assert_eq!(delete.len(), 1);
-    assert_eq!(delete[0].choice, MenuChoice::DeleteBranch);
-    assert!(delete[0].destructive);
+    assert!(!items.is_empty());
+    assert!(items.iter().all(|item| item.slug != "delete-branch"));
     let forms = items.iter().filter(|item| item.choice == MenuChoice::BranchForm).count();
     assert_eq!(forms, 1);
 }

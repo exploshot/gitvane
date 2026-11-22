@@ -2849,7 +2849,7 @@ impl RepositoryView {
         } else {
             self.close_panels();
             self.switcher_menu = None;
-            self.management.open_branch_form(self.branch_form_start());
+            self.management.open_branch_form();
         }
         cx.notify();
     }
@@ -2881,9 +2881,7 @@ impl RepositoryView {
                 match choice {
                     MenuChoice::Operation(action) => self.operation_action(action, cx),
                     MenuChoice::Command(action) => self.command_action(action, cx),
-                    MenuChoice::BranchForm | MenuChoice::DeleteBranch => {
-                        self.toggle_branch_form(cx)
-                    }
+                    MenuChoice::BranchForm => self.toggle_branch_form(cx),
                     MenuChoice::CompareWithCurrent => self.compare_with_current(cx),
                 }
             }
@@ -3200,7 +3198,6 @@ impl RepositoryView {
                 compact,
                 remote_host: self.remote_host.clone(),
                 open_menu: self.toolbar_menu,
-                branch_deletable: self.has_deletable_branch(),
                 command_panel: self.commands.open().and_then(|kind| match &self.state {
                     RepositoryState::Ready(data) => Some(CommandPanelState {
                         kind,
@@ -3217,7 +3214,7 @@ impl RepositoryView {
             },
             &ToolbarHandlers { toolbar: &toolbar, command: &command, remote: &remote, menu: &menu },
             remotes,
-            branch_form.flatten(),
+            branch_form,
         )
     }
 

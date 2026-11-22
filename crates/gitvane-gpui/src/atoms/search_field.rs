@@ -1,5 +1,7 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, ElementId, Keystroke, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{
+    App, ClickEvent, Div, ElementId, Keystroke, SharedString, Stateful, Window, div, px, rgb,
+};
 
 use crate::atoms::{IconName, IconSize, TooltipExt, icon, icon_sized, pressable};
 use crate::element_ids::KEY_ESCAPE;
@@ -72,7 +74,10 @@ pub struct FilterTrailer {
     pub count: SharedString,
     pub clear_id: &'static str,
     pub clear_tooltip: &'static str,
-    pub always_shown: bool,
+}
+
+pub fn search_counter(count: SharedString) -> Div {
+    div().flex_none().text_color(rgb(theme::palette().text_muted)).child(count)
 }
 
 pub fn counted_search_field(
@@ -84,12 +89,12 @@ pub fn counted_search_field(
     on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<gpui::Div> {
     let field = search_field(id, text, placeholder, focused);
-    if text.is_empty() && !trailer.always_shown {
+    if text.is_empty() {
         return field;
     }
     let muted = theme::palette().text_muted;
     let selector = trailer.clear_id;
-    field.child(div().flex_none().text_color(rgb(muted)).child(trailer.count)).child(
+    field.child(search_counter(trailer.count)).child(
         pressable(
             div()
                 .debug_selector(move || selector.to_owned())

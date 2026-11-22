@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, SharedString, Stateful, div, px};
 
-use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button};
+use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button, search_counter};
 use crate::copy;
 use crate::element_ids::{FIND_BAR_SELECTOR, FIND_CLOSE_ID, FIND_NEXT_ID, FIND_PREVIOUS_ID};
 use crate::theme;
@@ -22,14 +22,15 @@ pub fn find_bar(
     div()
         .debug_selector(|| FIND_BAR_SELECTOR.to_owned())
         .flex()
-        .flex_none()
+        .flex_1()
+        .min_w_0()
         .items_center()
         .gap_1()
         .px_1()
         .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
         .bg(palette.accent_bg.rgba())
         .child(input)
-        .child(div().flex_none().text_color(rgb(palette.text_muted)).child(counter))
+        .child(search_counter(counter))
         .child(icon_button(
             FIND_PREVIOUS_ID,
             IconName::ChevronUp,

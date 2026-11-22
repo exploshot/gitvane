@@ -3665,7 +3665,6 @@ impl RepositoryView {
                 )),
                 clear_id: WORKING_FILTER_CLEAR_ID,
                 clear_tooltip: copy::SAVED_CLEAR_FILTER,
-                always_shown: false,
             },
             move |_, _, cx| {
                 clear.update(cx, |view, cx| {
@@ -4714,7 +4713,8 @@ impl RepositoryView {
             copy::HISTORY_FIND_PLACEHOLDER,
             self.find_focus.is_focused(window),
         )
-        .w(px(theme::FIND_INPUT_WIDTH_PX))
+        .flex_1()
+        .min_w_0()
         .track_focus(&self.find_focus)
         .on_mouse_down(
             MouseButton::Left,

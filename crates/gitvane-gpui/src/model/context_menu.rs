@@ -1,9 +1,8 @@
 use shared_types::{
-    BranchCreateRequest, BranchDeleteRequest, BranchRef, BranchRenameRequest,
-    BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, ContextTargetState,
-    DeleteRemoteBranchRequest, HistoryEdit, PatchApplyRequest, RebaseAvailability, ResetMode,
-    ResetRequest, RevertRequest, StashEntry, TagAnnotation, TagCreateRequest, Worktree,
-    WorktreeLockRequest,
+    BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutRequest,
+    CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, HistoryEdit,
+    PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest, StashEntry,
+    TagAnnotation, TagCreateRequest, Worktree, WorktreeLockRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -31,7 +30,6 @@ const MERGE_PARENT_COUNT: usize = 1;
 const SINGLE_PARENT_COUNT: usize = 1;
 const MESSAGE_BODY_SEPARATOR: &str = "\n\n";
 const NAME_STAGES: &[&str] = &[];
-const BRANCH_STAGES: &[&str] = &[copy::PROMPT_CREATE_BRANCH];
 const TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG];
 const ANNOTATED_TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TAG_ANNOTATION];
 const WORKTREE_STAGES: &[&str] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORKTREE_PATH];
@@ -554,7 +552,6 @@ impl ContextCommand {
     fn prompt_stages(self) -> &'static [&'static str] {
         match self {
             Self::Rename => RENAME_STAGES,
-            Self::CreateBranch => BRANCH_STAGES,
             Self::CreateTag => TAG_STAGES,
             Self::CreateAnnotatedTag => ANNOTATED_TAG_STAGES,
             Self::CreateWorktree => WORKTREE_STAGES,
@@ -581,7 +578,6 @@ impl ContextCommand {
             Self::EditMessage | Self::DropCommit | Self::MoveDown => {
                 Some((copy::JOB_CONTEXT_HISTORY_EDIT, copy::HISTORY_EDIT_FAILED))
             }
-            Self::CreateBranch => Some((copy::JOB_CONTEXT_BRANCH, copy::BRANCH_FAILED)),
             Self::Revert => Some((copy::JOB_CONTEXT_REVERT, copy::REVERT_FAILED)),
             Self::ResetSoft | Self::ResetMixed | Self::ResetHard => {
                 Some((copy::JOB_CONTEXT_RESET, copy::RESET_FAILED))
@@ -625,6 +621,7 @@ pub enum ContextEffect {
     OpenFile(usize),
     Rebase { upstream: String, head: String },
     SelectCommit(String),
+    CreateBranchAt(String),
     DeleteLocalBranches(Vec<BranchDeleteRequest>),
     DeleteRemoteBranches(Vec<DeleteRemoteBranchRequest>),
     SetFolders { keys: Vec<String>, collapsed: bool },
@@ -1223,6 +1220,10 @@ fn effect_on_mainline(
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
             plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })
         }
+        (_, C::CreateBranch) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::CreateBranchAt(oid.to_owned()))
+        }
         (_, C::CopySha) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
             Ok(ContextEffect::Copy(oid.to_owned()))
@@ -1437,15 +1438,6 @@ pub fn submit(
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
             MutationOperation::HistoryEdit {
                 edit: HistoryEdit::Reword { commit_oid: oid.to_owned(), message: name.to_owned() },
-            }
-        }
-        (_, C::CreateBranch) => {
-            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            MutationOperation::CreateBranch {
-                request: BranchCreateRequest {
-                    branch_name: name.to_owned(),
-                    start_point: oid.to_owned(),
-                },
             }
         }
         _ => return Err(OperationRefusal::ActionUnsupported),

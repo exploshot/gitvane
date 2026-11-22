@@ -448,13 +448,9 @@ fn commit_menu_checks_out_branches_tags_and_copies_the_sha() {
     ));
     let mut menu = ContextMenu::default();
     menu.open(commit(SINGLE_PARENT));
-    menu.activate(ContextCommand::CreateBranch, head).expect("prompt");
-    menu.set_prompt_text("topic".to_owned());
-    let created = submitted(&mut menu);
     assert!(matches!(
-        &created.operations[..],
-        [MutationOperation::CreateBranch { request }]
-            if request.branch_name == "topic" && request.start_point == FEATURE_OID
+        menu.activate(ContextCommand::CreateBranch, head),
+        Ok(Some(ContextEffect::CreateBranchAt(sha))) if sha == FEATURE_OID
     ));
     menu.open(commit(SINGLE_PARENT));
     menu.activate(ContextCommand::CreateTag, head).expect("prompt");

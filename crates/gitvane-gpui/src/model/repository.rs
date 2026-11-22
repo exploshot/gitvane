@@ -564,6 +564,18 @@ impl RepositoryData {
             .collect()
     }
 
+    pub fn head_oid(&self, repository: &Path) -> Option<String> {
+        self.head_branch().map(|branch| branch.target_sha.clone()).or_else(|| {
+            match &self.worktrees {
+                Listing::Listed(worktrees) => worktrees
+                    .iter()
+                    .find(|tree| Path::new(&tree.path) == repository)
+                    .and_then(|tree| tree.head_oid.clone()),
+                _ => None,
+            }
+        })
+    }
+
     pub fn head_branch(&self) -> Option<&BranchRef> {
         self.branches
             .iter()

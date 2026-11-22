@@ -256,9 +256,7 @@ impl RepositoryView {
 
     pub(super) fn branch_form_start(&self) -> Option<String> {
         self.graph_selected.clone().or_else(|| match &self.state {
-            RepositoryState::Ready(data) => {
-                data.head_branch().map(|branch| branch.target_sha.clone())
-            }
+            RepositoryState::Ready(data) => data.head_oid(&self.path),
             _ => None,
         })
     }

@@ -682,6 +682,10 @@ impl RepositoryView {
                 }
                 self.spawn_rebase_build(upstream, head, cx)
             }
+            ContextEffect::CreateBranchAt(sha) => {
+                self.detail_intent(DetailIntent::Navigate(sha), cx);
+                self.open_branch_form(cx);
+            }
             ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
             ContextEffect::DeleteLocalBranches(requests) => {
                 self.delete_local_branches(requests, cx)

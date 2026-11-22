@@ -9,6 +9,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
+GUARDED_GIT_SECONDS = 'GIT_SECONDS = 5'
+LOADED_GIT_SECONDS = 'GIT_SECONDS = 120'
+LOADED_PROBE_SECONDS = '120'
 ALLOW_OVERRIDES = frozenset({
     'DAGGER_ENGINE', 'DAGGER_DOCKER_HOST', 'DAGGER_CACHE_SLOT', 'DOCKER_HOST',
     '_EXPERIMENTAL_DAGGER_RUNNER_HOST', 'GATE_SILENCE_SECONDS',
@@ -496,9 +499,14 @@ endif
             root = Path(temporary)
             shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
             (root / 'tools/ci').mkdir(parents=True)
-            for name in ('gate.py', 'read_dagger_var.py'):
-                shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+            shutil.copyfile(ROOT / 'tools/ci/gate.py', root / 'tools/ci/gate.py')
+            reader = (ROOT / 'tools/ci/read_dagger_var.py').read_text()
+            self.assertIn(GUARDED_GIT_SECONDS, reader)
+            (root / 'tools/ci/read_dagger_var.py').write_text(
+                reader.replace(GUARDED_GIT_SECONDS, LOADED_GIT_SECONDS))
             subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            environment = os.environ.copy()
+            environment['GATE_PROBE_SECONDS'] = LOADED_PROBE_SECONDS
             variables = (
                 'DAGGER_ENGINE', 'DAGGER_DOCKER_HOST', 'DOCKER_HOST',
                 '_EXPERIMENTAL_DAGGER_RUNNER_HOST',
@@ -518,7 +526,7 @@ endif
                                             '_EXPERIMENTAL_DAGGER_RUNNER_HOST'):
                             arguments.append('DAGGER_ENGINE=tcp://fixture.invalid:1234')
                         result = subprocess.run(
-                            arguments, cwd=root, env=os.environ.copy(),
+                            arguments, cwd=root, env=environment,
                             capture_output=True, text=True, check=False)
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertFalse((root / 'injected').exists())

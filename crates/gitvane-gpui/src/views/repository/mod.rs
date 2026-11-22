@@ -36,16 +36,16 @@ use crate::element_ids::{
     CODE_SEARCH_TOGGLE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
     COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
     COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
-    FIND_CLOSE_ID, GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
-    HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
-    ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, KEY_UP,
-    MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR,
-    REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID,
-    REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
-    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
-    SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
+    HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN,
+    KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID,
+    REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID,
+    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -89,8 +89,8 @@ use crate::molecules::{
     CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DismissHandler,
     DropdownAlign, FindBarHandlers, GapAction, HashAction, InsightsToggleAction, IssueHover,
     IssueOpen, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar,
-    centre_tab, choice_row, dropdown_host, file_selector, find_bar, hunk_actions, menu_row,
-    segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
+    centre_tab, choice_row, dropdown_host, file_selector, find_bar, hunk_actions, labelled_action,
+    menu_row, segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
@@ -3808,7 +3808,12 @@ impl RepositoryView {
             .children(composer_available.then_some(docked))
     }
 
-    fn centre_bar(&self, code_toggle: Stateful<Div>, cx: &mut Context<Self>) -> Div {
+    fn centre_bar(
+        &self,
+        code_toggle: Stateful<Div>,
+        find_panel: Option<Div>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let purge = menu_row(
             HISTORY_PURGE_MENU_ID,
             copy::HISTORY_PURGE_ACTION,
@@ -3852,8 +3857,13 @@ impl RepositoryView {
             )
             .into_any_element()
         });
-        let actions = [code_toggle.into_any_element(), menu.into_any_element()]
+        let actions = find_panel
+            .map(IntoElement::into_any_element)
             .into_iter()
+            .chain([
+                labelled_action(code_toggle, copy::CODE_SEARCH_LABEL).into_any_element(),
+                labelled_action(menu, copy::HISTORY_ACTIONS_LABEL).into_any_element(),
+            ])
             .chain(compare)
             .collect();
         centre_bar(Vec::new(), actions)
@@ -4693,22 +4703,16 @@ impl RepositoryView {
             })),
         );
         let found = self.graph.find_hits(self.find.query());
-        let find_input = counted_search_field(
+        let find_counter: SharedString = if self.find.query().is_empty() {
+            SharedString::default()
+        } else {
+            copy::find_counter(self.find_position(&found), found.len()).into()
+        };
+        let find_input = search_field(
             GRAPH_FIND_ID,
             self.find.query(),
             copy::HISTORY_FIND_PLACEHOLDER,
             self.find_focus.is_focused(window),
-            FilterTrailer {
-                count: if self.find.query().is_empty() {
-                    SharedString::default()
-                } else {
-                    copy::find_counter(self.find_position(&found), found.len()).into()
-                },
-                clear_id: FIND_CLOSE_ID,
-                clear_tooltip: copy::FIND_CLOSE,
-                always_shown: true,
-            },
-            cx.listener(|this, _: &ClickEvent, window, cx| this.close_find(window, cx)),
         )
         .w(px(theme::FIND_INPUT_WIDTH_PX))
         .track_focus(&self.find_focus)
@@ -4735,6 +4739,7 @@ impl RepositoryView {
         let find_panel = self.find.is_open().then(|| {
             find_bar(
                 find_input,
+                find_counter,
                 !found.is_empty(),
                 FindBarHandlers {
                     previous: Box::new(
@@ -4742,6 +4747,9 @@ impl RepositoryView {
                     ),
                     next: Box::new(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.step_find(true, cx)),
+                    ),
+                    close: Box::new(
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.close_find(window, cx)),
                     ),
                 },
             )
@@ -5042,8 +5050,8 @@ impl RepositoryView {
             .min_h_0()
             .children(code_panel)
             .children(compare_panel)
-            .child(rows.children(find_panel));
-        let bar = self.centre_bar(toggle, cx);
+            .child(rows);
+        let bar = self.centre_bar(toggle, find_panel, cx);
         let on_file: FileAction = {
             let entity = entity.clone();
             Rc::new(move |index: usize, cx: &mut App| {

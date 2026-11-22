@@ -1,30 +1,35 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, px};
+use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{
-    ClickHandler, IconButtonKind, IconName, SurfaceVariant, icon_button, opaque_surface,
-};
+use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button};
 use crate::copy;
-use crate::element_ids::{FIND_BAR_SELECTOR, FIND_NEXT_ID, FIND_PREVIOUS_ID};
+use crate::element_ids::{FIND_BAR_SELECTOR, FIND_CLOSE_ID, FIND_NEXT_ID, FIND_PREVIOUS_ID};
 use crate::theme;
 
 pub struct FindBarHandlers {
     pub previous: ClickHandler,
     pub next: ClickHandler,
+    pub close: ClickHandler,
 }
 
-pub fn find_bar(input: Stateful<Div>, stepping: bool, handlers: FindBarHandlers) -> Div {
-    opaque_surface(SurfaceVariant::Island)
+pub fn find_bar(
+    input: Stateful<Div>,
+    counter: SharedString,
+    stepping: bool,
+    handlers: FindBarHandlers,
+) -> Div {
+    let palette = theme::palette();
+    div()
         .debug_selector(|| FIND_BAR_SELECTOR.to_owned())
-        .absolute()
-        .top(px(theme::FIND_BAR_OFFSET_PX))
-        .right(px(theme::FIND_BAR_OFFSET_PX))
         .flex()
+        .flex_none()
         .items_center()
         .gap_1()
-        .p_1()
-        .occlude()
+        .px_1()
+        .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
+        .bg(palette.accent_bg.rgba())
         .child(input)
+        .child(div().flex_none().text_color(rgb(palette.text_muted)).child(counter))
         .child(icon_button(
             FIND_PREVIOUS_ID,
             IconName::ChevronUp,
@@ -38,5 +43,12 @@ pub fn find_bar(input: Stateful<Div>, stepping: bool, handlers: FindBarHandlers)
             copy::FIND_NEXT,
             IconButtonKind::Compact { enabled: stepping },
             handlers.next,
+        ))
+        .child(icon_button(
+            FIND_CLOSE_ID,
+            IconName::X,
+            copy::FIND_CLOSE,
+            IconButtonKind::Compact { enabled: true },
+            handlers.close,
         ))
 }

@@ -71,3 +71,12 @@ pub fn centre_bar(tabs: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
                 .children(actions),
         )
 }
+
+pub fn labelled_action(control: impl IntoElement, label: &'static str) -> Div {
+    div().flex().flex_col().flex_none().items_center().child(control).child(
+        div()
+            .text_size(px(theme::ACTION_LABEL_TEXT_PX))
+            .text_color(rgb(theme::palette().text_muted))
+            .child(label),
+    )
+}

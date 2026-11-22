@@ -30,57 +30,59 @@ struct ColumnSpec {
     width: Option<f32>,
 }
 
+impl ColumnSpec {
+    const fn new(column: DependencyColumn, label: &'static str, width: Option<f32>) -> Self {
+        Self { column, label, width }
+    }
+}
+
 const COLUMNS: [ColumnSpec; 10] = [
-    ColumnSpec {
-        column: DependencyColumn::Package,
-        label: copy::DEPENDENCY_COLUMN_PACKAGE,
-        width: None,
-    },
-    ColumnSpec {
-        column: DependencyColumn::Ecosystem,
-        label: copy::DEPENDENCY_COLUMN_ECOSYSTEM,
-        width: Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Manifest,
-        label: copy::DEPENDENCY_COLUMN_MANIFEST,
-        width: Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Current,
-        label: copy::DEPENDENCY_COLUMN_CURRENT,
-        width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Wanted,
-        label: copy::DEPENDENCY_COLUMN_WANTED,
-        width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Latest,
-        label: copy::DEPENDENCY_COLUMN_LATEST,
-        width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Age,
-        label: copy::DEPENDENCY_COLUMN_AGE,
-        width: Some(theme::DEPENDENCY_COLUMN_AGE_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Update,
-        label: copy::DEPENDENCY_COLUMN_UPDATE,
-        width: Some(theme::DEPENDENCY_COLUMN_UPDATE_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Advisories,
-        label: copy::DEPENDENCY_COLUMN_ADVISORIES,
-        width: Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Status,
-        label: copy::DEPENDENCY_COLUMN_STATUS,
-        width: Some(theme::DEPENDENCY_COLUMN_STATUS_PX),
-    },
+    ColumnSpec::new(DependencyColumn::Package, copy::DEPENDENCY_COLUMN_PACKAGE, None),
+    ColumnSpec::new(
+        DependencyColumn::Ecosystem,
+        copy::DEPENDENCY_COLUMN_ECOSYSTEM,
+        Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Manifest,
+        copy::DEPENDENCY_COLUMN_MANIFEST,
+        Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Current,
+        copy::DEPENDENCY_COLUMN_CURRENT,
+        Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Wanted,
+        copy::DEPENDENCY_COLUMN_WANTED,
+        Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Latest,
+        copy::DEPENDENCY_COLUMN_LATEST,
+        Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Age,
+        copy::DEPENDENCY_COLUMN_AGE,
+        Some(theme::DEPENDENCY_COLUMN_AGE_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Update,
+        copy::DEPENDENCY_COLUMN_UPDATE,
+        Some(theme::DEPENDENCY_COLUMN_UPDATE_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Advisories,
+        copy::DEPENDENCY_COLUMN_ADVISORIES,
+        Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Status,
+        copy::DEPENDENCY_COLUMN_STATUS,
+        Some(theme::DEPENDENCY_COLUMN_STATUS_PX),
+    ),
 ];
 
 fn column_frame(spec: &ColumnSpec) -> Div {
@@ -313,36 +315,32 @@ pub fn dependency_group_row(
 }
 
 const DELTA_COLUMNS: [ColumnSpec; 6] = [
-    ColumnSpec {
-        column: DependencyColumn::Package,
-        label: copy::DEPENDENCY_COLUMN_PACKAGE,
-        width: None,
-    },
-    ColumnSpec {
-        column: DependencyColumn::Ecosystem,
-        label: copy::DEPENDENCY_COLUMN_ECOSYSTEM,
-        width: Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Manifest,
-        label: copy::DEPENDENCY_COLUMN_MANIFEST,
-        width: Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Update,
-        label: copy::DEPENDENCY_COLUMN_CHANGE,
-        width: Some(theme::DEPENDENCY_COLUMN_UPDATE_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Current,
-        label: copy::DEPENDENCY_COLUMN_VERSIONS,
-        width: Some(theme::DEPENDENCY_COLUMN_VERSIONS_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Advisories,
-        label: copy::DEPENDENCY_COLUMN_ADVISORIES,
-        width: Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX),
-    },
+    ColumnSpec::new(DependencyColumn::Package, copy::DEPENDENCY_COLUMN_PACKAGE, None),
+    ColumnSpec::new(
+        DependencyColumn::Ecosystem,
+        copy::DEPENDENCY_COLUMN_ECOSYSTEM,
+        Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Manifest,
+        copy::DEPENDENCY_COLUMN_MANIFEST,
+        Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Update,
+        copy::DEPENDENCY_COLUMN_CHANGE,
+        Some(theme::DEPENDENCY_COLUMN_UPDATE_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Current,
+        copy::DEPENDENCY_COLUMN_VERSIONS,
+        Some(theme::DEPENDENCY_COLUMN_VERSIONS_PX),
+    ),
+    ColumnSpec::new(
+        DependencyColumn::Advisories,
+        copy::DEPENDENCY_COLUMN_ADVISORIES,
+        Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX),
+    ),
 ];
 
 pub fn advisory_chips(introduced: Vec<String>, fixed: Vec<String>) -> Div {

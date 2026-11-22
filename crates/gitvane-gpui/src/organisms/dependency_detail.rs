@@ -48,6 +48,16 @@ fn online_pill(online: bool) -> impl IntoElement {
         .child(badge(label, tone))
 }
 
+fn close_button(on_action: &ActionHandler<DependencyAction>) -> impl IntoElement {
+    icon_button(
+        DEPENDENCY_DETAIL_CLOSE_ID,
+        IconName::X,
+        copy::DEPENDENCY_DETAIL_CLOSE,
+        IconButtonKind::Compact { enabled: true },
+        action_click(on_action, DependencyAction::CloseDetail),
+    )
+}
+
 fn pane_frame() -> Stateful<Div> {
     div()
         .debug_selector(|| DEPENDENCY_DETAIL_SELECTOR.to_owned())
@@ -75,13 +85,7 @@ pub fn dependency_delta_pane(
         .gap_2()
         .child(div().min_w_0().truncate().child(SharedString::from(view.name.clone())))
         .child(badge(view.kind.label(), view.kind.tone()))
-        .child(div().ml_auto().child(icon_button(
-            DEPENDENCY_DETAIL_CLOSE_ID,
-            IconName::X,
-            copy::DEPENDENCY_DETAIL_CLOSE,
-            IconButtonKind::Compact { enabled: true },
-            action_click(on_action, DependencyAction::CloseDetail),
-        )));
+        .child(div().ml_auto().child(close_button(on_action)));
     pane_frame()
         .child(heading)
         .children(view.blocks.iter().map(|(title, entries)| lines(title, entries)))
@@ -112,13 +116,7 @@ pub fn dependency_detail_pane(
                     IconButtonKind::Compact { enabled: true },
                     action_click(on_action, DependencyAction::OpenSettings),
                 ))
-                .child(icon_button(
-                    DEPENDENCY_DETAIL_CLOSE_ID,
-                    IconName::X,
-                    copy::DEPENDENCY_DETAIL_CLOSE,
-                    IconButtonKind::Compact { enabled: true },
-                    action_click(on_action, DependencyAction::CloseDetail),
-                )),
+                .child(close_button(on_action)),
         );
     let actions = div()
         .flex()

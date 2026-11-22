@@ -7,7 +7,7 @@ use crate::atoms::{BadgeTone, badge, muted_text, named, pressable, search_field,
 use crate::copy;
 use crate::element_ids::{
     PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR, PALETTE_LIST_ID,
-    PALETTE_SELECTOR, palette_row_selector,
+    PALETTE_SECTION_ID, PALETTE_SELECTOR, palette_row_selector,
 };
 use crate::model::{CommandPalette, PaletteEntry, PaletteTarget};
 use crate::molecules::{disabled_reason, empty_state};
@@ -70,16 +70,28 @@ fn palette_rows(
     active: Option<usize>,
     on_pick: &PickHandler,
 ) -> Vec<AnyElement> {
-    let mut rows = Vec::with_capacity(entries.len());
-    let mut section = None;
+    let mut groups: Vec<(&'static str, Vec<AnyElement>)> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
-        if section != Some(entry.section) {
-            section = Some(entry.section);
-            rows.push(section_title(entry.section).into_any_element());
+        if groups.last().is_none_or(|(section, _)| *section != entry.section) {
+            groups.push((entry.section, vec![section_title(entry.section).into_any_element()]));
         }
-        rows.push(palette_row(entry, active == Some(index), on_pick).into_any_element());
+        if let Some((_, rows)) = groups.last_mut() {
+            rows.push(palette_row(entry, active == Some(index), on_pick).into_any_element());
+        }
     }
-    rows
+    groups
+        .into_iter()
+        .enumerate()
+        .map(|(position, (section, rows))| {
+            named(
+                div().id((PALETTE_SECTION_ID, position)).flex().flex_col().gap_2(),
+                Role::Group,
+                section,
+            )
+            .children(rows)
+            .into_any_element()
+        })
+        .collect()
 }
 
 pub fn command_palette(

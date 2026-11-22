@@ -859,7 +859,7 @@ impl FetchedReleases {
     }
 }
 
-pub fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bool> {
+fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bool> {
     let Some(latest) =
         releases.latest_stable_overall.as_deref().filter(|_| releases.state == ReleaseState::Known)
     else {

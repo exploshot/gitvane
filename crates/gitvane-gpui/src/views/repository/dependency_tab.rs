@@ -70,7 +70,7 @@ impl RepositoryView {
                 view.settle_dependency_load(
                     outcome,
                     copy::DEPENDENCY_INVENTORY_FAILED,
-                    move |model, outcome| {
+                    |model, outcome| {
                         direct = model.apply_inventory(generation, outcome);
                         None
                     },
@@ -94,7 +94,8 @@ impl RepositoryView {
         if !self.dependencies_mut(DiffSlot::History).inventory_admits(generation) {
             return;
         }
-        let fetching = self.runtime.dependency_releases(direct);
+        let epoch = self.dependencies_mut(DiffSlot::History).release_epoch();
+        let fetching = self.runtime.dependency_releases(direct, epoch);
         self.spawn_tracked(
             copy::JOB_FETCHING_DEPENDENCY_RELEASES,
             fetching,

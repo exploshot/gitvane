@@ -55,7 +55,7 @@ use providers::advisory::FirstRequestAnnouncer;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::ContextTargetState;
 use shared_types::WorktreeStateRead;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
@@ -97,8 +97,8 @@ use shared_types::{
     RepositoryTrackerBinding, TrackerIssueOutcome,
 };
 use shared_types::{
-    DependencyIdentity, DependencyInsight, DependencyInsightsRejection, DependencyInventoryOutcome,
-    DependencyOriginOutcome, DependencyRevision,
+    DependencyIdentity, DependencyInsight, DependencyInventoryOutcome, DependencyOriginOutcome,
+    DependencyRevision,
 };
 use shared_types::{SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
@@ -160,6 +160,7 @@ const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const DEPENDENCY_DETAIL_OPERATION: &str = "dependency_detail";
 const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
+const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
@@ -706,7 +707,6 @@ pub struct RepositoryRuntime {
     dependencies: Option<Arc<DependencySource>>,
     preview: Option<Arc<PreviewHost>>,
     run_services: Arc<OnceLock<Arc<RunServices>>>,
-    release_epoch: Arc<AtomicU64>,
 }
 
 pub enum CorpusRefreshEvent {
@@ -795,7 +795,6 @@ impl RepositoryRuntime {
             dependencies: None,
             preview: None,
             run_services: Arc::new(OnceLock::new()),
-            release_epoch: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -2793,10 +2792,10 @@ impl RepositoryRuntime {
     pub fn dependency_releases(
         &self,
         direct: Vec<DependencyInsight>,
+        epoch: Arc<AtomicU64>,
     ) -> RuntimeFuture<ReleaseFetch> {
         let source = self.dependencies.clone();
         let providers = self.providers();
-        let epoch = Arc::clone(&self.release_epoch);
         let current = epoch.fetch_add(1, Ordering::SeqCst) + 1;
         run_on(&self.handle, async move {
             let source = source
@@ -2821,10 +2820,11 @@ impl RepositoryRuntime {
                     if epoch.load(Ordering::SeqCst) == current {
                         Ok(())
                     } else {
-                        Err(Error::DependencyInsights {
-                            reason: DependencyInsightsRejection::RequestSuperseded {
-                                request: DEPENDENCY_RELEASE_OPERATION.to_owned(),
-                            },
+                        Err(Error::JobCancelled {
+                            query_key: DEPENDENCY_RELEASE_OPERATION.to_owned(),
+                            sequence: 0,
+                            reason: DEPENDENCY_RELEASE_SUPERSEDED.to_owned(),
+                            cause: JobCancellationCause::SupersededByNewerRequest,
                         })
                     }
                 },

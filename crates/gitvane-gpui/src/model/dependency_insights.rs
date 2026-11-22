@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
@@ -695,6 +697,7 @@ struct InventoryState {
     compares: LoadGate,
     details: LoadGate,
     origins: LoadGate,
+    release_epoch: Arc<AtomicU64>,
     loaded_head: String,
     load: InventoryLoad,
     compare_load: CompareLoad,
@@ -901,6 +904,7 @@ impl DependencyInsightsModel {
     pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
         let head = self.head_ref().to_owned();
         let state = &mut self.inventory;
+        state.release_epoch.fetch_add(1, Ordering::SeqCst);
         state.load = InventoryLoad::Loading;
         state.details.begin();
         state.origins.begin();
@@ -908,6 +912,10 @@ impl DependencyInsightsModel {
         state.origin = OriginLoad::Idle;
         state.loaded_head = head.clone();
         DependencyInventoryLoad { generation: state.loads.begin(), head }
+    }
+
+    pub fn release_epoch(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.inventory.release_epoch)
     }
 
     pub fn apply_inventory(

@@ -12,6 +12,8 @@ pub const MANAGE_CLOSE: &str = "Close";
 pub const BRANCH_CREATE: &str = "Create branch";
 pub const BRANCH_NAME_PLACEHOLDER: &str = "New branch name";
 pub const BRANCH_INLINE_PLACEHOLDER: &str = "enter branch name";
+pub const BRANCH_TARGET_UNAVAILABLE: &str =
+    "The commit to branch from is not in the loaded history";
 pub const JOB_CREATING_BRANCH: &str = "Creating branch";
 pub const BRANCH_CREATE_FAILED: &str = "Could not create the branch";
 

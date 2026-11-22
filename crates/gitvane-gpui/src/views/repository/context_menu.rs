@@ -683,8 +683,12 @@ impl RepositoryView {
                 self.spawn_rebase_build(upstream, head, cx)
             }
             ContextEffect::CreateBranchAt(sha) => {
-                self.detail_intent(DetailIntent::Navigate(sha), cx);
-                self.open_branch_form(cx);
+                self.detail_intent(DetailIntent::Navigate(sha.clone()), cx);
+                if self.graph_selected.as_deref() == Some(sha.as_str()) {
+                    self.open_branch_form_at(Some(sha), cx);
+                } else {
+                    self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx);
+                }
             }
             ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
             ContextEffect::DeleteLocalBranches(requests) => {

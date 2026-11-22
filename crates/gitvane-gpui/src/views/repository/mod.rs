@@ -2839,20 +2839,45 @@ impl RepositoryView {
     }
 
     pub fn open_branch_form(&mut self, cx: &mut Context<Self>) {
-        if !self.management.branch_form_open() {
-            self.toggle_branch_form(cx);
+        let target = self.graph_selected.clone().or_else(|| match &self.state {
+            RepositoryState::Ready(data) => data.head_oid(&self.path),
+            _ => None,
+        });
+        self.open_branch_form_at(target, cx);
+    }
+
+    fn open_branch_form_at(&mut self, target: Option<String>, cx: &mut Context<Self>) {
+        let Some(sha) = target.filter(|sha| self.graph.display_index(sha).is_some()) else {
+            self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx);
+            return;
+        };
+        self.close_panels();
+        self.switcher_menu = None;
+        self.show_subview(RepositorySubview::History, cx);
+        self.reveal_graph_row(&sha);
+        self.management.open_branch_form(sha);
+        cx.notify();
+    }
+
+    fn reveal_graph_row(&mut self, sha: &str) {
+        let Some(row) = self.graph.display_index(sha) else {
+            return;
+        };
+        let top = row_scroll_offset_px(row);
+        let scrolled = -f32::from(self.graph_scroll.offset().y);
+        let height = f32::from(self.graph_scroll.bounds().size.height);
+        if top < scrolled || top + theme::COMMIT_ROW_HEIGHT_PX > scrolled + height {
+            self.scroll_graph_to_sha(sha);
         }
     }
 
     fn toggle_branch_form(&mut self, cx: &mut Context<Self>) {
         if self.management.branch_form_open() {
             self.management.close_branch_form();
-        } else if self.branch_form_start().is_some() {
-            self.close_panels();
-            self.switcher_menu = None;
-            self.management.open_branch_form();
+            cx.notify();
+        } else {
+            self.open_branch_form(cx);
         }
-        cx.notify();
     }
 
     fn focus_commit(&mut self, cx: &mut Context<Self>) {
@@ -4985,7 +5010,7 @@ impl RepositoryView {
             on_clear: &on_insight_clear,
         });
         let branch_drop = self.branch_drop_wiring(&entity);
-        let branch_target = self.branch_form_start().filter(|_| self.management.branch_form_open());
+        let branch_target = self.management.branch_form_sha();
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,
@@ -5015,7 +5040,7 @@ impl RepositoryView {
                 issue_binding: self.settings.issue_binding(),
                 insights,
                 reorder: self.history_reorder.gate(reorder_block(&self.operations)),
-                branch_draft: branch_target.as_deref().map(|sha| {
+                branch_draft: branch_target.map(|sha| {
                     let draft = BranchNameDraft {
                         name: &self.management.drafts()[PRIMARY_FIELD],
                         focus: &self.management_focus,
@@ -5487,17 +5512,21 @@ impl Render for RepositoryView {
                     }));
             } else {
                 self.branch_blur = None;
-                window.focus(&self.root_focus, cx);
+                if self.management_focus.is_focused(window) {
+                    window.focus(&self.root_focus, cx);
+                }
             }
         }
         let view = div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
             .key_context(self.key_context())
             .track_focus(&self.root_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let handled = if event.keystroke.key == KEY_ESCAPE {
                     this.close_topmost_surface(cx)
-                } else if this.management.branch_form_open() {
+                } else if this.management.branch_form_open()
+                    && this.management_focus.is_focused(window)
+                {
                     this.management_key(event, cx);
                     true
                 } else {

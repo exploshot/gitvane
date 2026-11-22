@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Context, Div, FocusHandle, KeyDownEvent, Window, div};
+use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent, Window, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::MutationResult;
@@ -43,9 +43,13 @@ impl RepositoryView {
             ManagementAction::AddWorktree => {
                 self.spawn_or_refuse(self.management.add_worktree(&self.path), cx)
             }
-            ManagementAction::CreateBranch => {
-                self.spawn_or_refuse(self.management.create_branch(self.branch_start()), cx)
-            }
+            ManagementAction::CreateBranch => match self.management.branch_form_sha() {
+                Some(sha) => {
+                    let start = BranchStart::Commit(sha.to_owned());
+                    self.spawn_or_refuse(self.management.create_branch(start), cx)
+                }
+                None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx),
+            },
             ManagementAction::DismissBranchForm => self.menu_action(MenuAction::Dismiss, cx),
             ManagementAction::AddRemote => self.spawn_or_refuse(self.management.add_remote(), cx),
             ManagementAction::RenameRemote(index) => {
@@ -251,33 +255,6 @@ impl RepositoryView {
             && let Some(plan) = plan(&data.stashes, index)
         {
             self.spawn_management_plan(plan, cx);
-        }
-    }
-
-    pub(super) fn branch_form_start(&self) -> Option<String> {
-        self.graph_selected.clone().or_else(|| match &self.state {
-            RepositoryState::Ready(data) => data.head_oid(&self.path),
-            _ => None,
-        })
-    }
-
-    fn management_shell(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> (FocusHandle, Option<usize>, Div) {
-        let focus = self.management_focus.clone();
-        let focused = self.management.focused_field().filter(|_| focus.is_focused(window));
-        let shell = div().track_focus(&focus).key_context(TEXT_FIELD_CONTEXT).on_key_down(
-            cx.listener(|this, event: &KeyDownEvent, _, cx| this.management_key(event, cx)),
-        );
-        (focus, focused, shell)
-    }
-
-    fn branch_start(&self) -> BranchStart {
-        match &self.graph_selected {
-            Some(oid) => BranchStart::Commit(oid.clone()),
-            None => BranchStart::Head,
         }
     }
 
@@ -531,7 +508,11 @@ impl RepositoryView {
 
     pub(super) fn management_form(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let spec = self.form_spec()?;
-        let (focus, focused, shell) = self.management_shell(window, cx);
+        let focus = self.management_focus.clone();
+        let focused = self.management.focused_field().filter(|_| focus.is_focused(window));
+        let shell = div().track_focus(&focus).key_context(TEXT_FIELD_CONTEXT).on_key_down(
+            cx.listener(|this, event: &KeyDownEvent, _, cx| this.management_key(event, cx)),
+        );
         let form = ManagementForm {
             spec,
             drafts: self.management.drafts(),

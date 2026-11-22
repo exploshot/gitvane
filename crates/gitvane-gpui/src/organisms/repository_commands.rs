@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, MouseButton, SharedString, Stateful, Window, div, px,
+};
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
@@ -268,7 +270,8 @@ pub fn repository_toolbar_actions(
         .child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))
         .child(menu_split(
             ToolbarMenu::Branch,
-            toolbar_button(ToolbarAction::Branch, state, handlers.toolbar),
+            toolbar_button(ToolbarAction::Branch, state, handlers.toolbar)
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),
             state,
             handlers.menu,
         ))

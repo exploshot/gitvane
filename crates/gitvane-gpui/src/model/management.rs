@@ -440,7 +440,7 @@ pub struct ManagementModel {
     drafts: [String; MANAGEMENT_FIELD_COUNT],
     focus: FieldFocus<usize>,
     option_enabled: bool,
-    branch_form: bool,
+    branch_form: Option<String>,
     subtree_draft: Option<SubtreeDraft>,
     worktrees: Option<Listing<Vec<Worktree>>>,
     leases: Option<Listing<Vec<AgentWorktreeLease>>>,
@@ -529,21 +529,25 @@ impl ManagementModel {
         self.drafts = Default::default();
         self.focus = FieldFocus::on(PRIMARY_FIELD);
         self.option_enabled = false;
-        self.branch_form = false;
+        self.branch_form = None;
         self.subtree_draft = None;
     }
 
-    pub fn open_branch_form(&mut self) {
+    pub fn open_branch_form(&mut self, sha: String) {
         self.clear_drafts();
-        self.branch_form = true;
+        self.branch_form = Some(sha);
     }
 
     pub fn close_branch_form(&mut self) {
-        self.branch_form = false;
+        self.branch_form = None;
     }
 
     pub fn branch_form_open(&self) -> bool {
-        self.branch_form
+        self.branch_form.is_some()
+    }
+
+    pub fn branch_form_sha(&self) -> Option<&str> {
+        self.branch_form.as_deref()
     }
 
     pub fn toggle_subtree_form(&mut self) {

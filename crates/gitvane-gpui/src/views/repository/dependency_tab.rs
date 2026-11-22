@@ -491,7 +491,7 @@ impl RepositoryView {
                 match key {
                     FieldKey::Edit(text) => model.write_policy_field(text),
                     FieldKey::Next if model.advance_policy_field() => {}
-                    FieldKey::Leave => window.blur(),
+                    FieldKey::Leave => window.blur(cx),
                     FieldKey::Next | FieldKey::Submit | FieldKey::Idle => return,
                 }
                 cx.stop_propagation();

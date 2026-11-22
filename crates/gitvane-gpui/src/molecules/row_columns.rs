@@ -19,6 +19,10 @@ pub fn fixed_column(width: f32) -> Div {
     div().w(px(width)).max_w_full().flex_none()
 }
 
+pub fn faded(cell: Div, dim: bool) -> Div {
+    cell.when(dim, |cell| cell.opacity(theme::GRAPH_HOVER_DIM_OPACITY))
+}
+
 pub fn graph_cell(columns: &GraphColumns, column: GraphColumn, padded: bool) -> Div {
     let width = columns.width(column);
     let cell = if columns.fills(column) {

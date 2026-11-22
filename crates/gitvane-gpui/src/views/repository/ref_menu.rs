@@ -14,25 +14,28 @@ use crate::theme;
 
 impl RepositoryView {
     pub(super) fn hover_commit(&mut self, sha: &str, entered: bool, cx: &mut Context<Self>) {
-        if !entered {
-            let tracked = self.graph_hover_target.as_deref() == Some(sha);
-            if tracked {
-                self.graph_hover_epoch += 1;
-                self.graph_hover_target = None;
-                if self.graph_hover.take().is_some() {
-                    cx.notify();
-                }
-            }
-            return;
+        if entered {
+            self.ensure_history_reorder(cx);
+            self.settle_hover(Some(sha.to_owned()), cx);
+        } else if self.graph_hover_target.as_deref() == Some(sha) {
+            self.settle_hover(None, cx);
         }
+    }
+
+    pub(super) fn refresh_graph_hover(&mut self) {
+        if self.graph_hover.is_some() {
+            self.graph_hover =
+                self.graph_hover_target.as_deref().and_then(|sha| self.graph.hover_for(sha));
+        }
+    }
+
+    fn settle_hover(&mut self, target: Option<String>, cx: &mut Context<Self>) {
         self.graph_hover_epoch += 1;
         let epoch = self.graph_hover_epoch;
-        self.graph_hover_target = Some(sha.to_owned());
-        if self.graph_hover.take().is_some() {
-            cx.notify();
+        self.graph_hover_target = target.clone();
+        if target.is_none() && self.graph_hover.is_none() {
+            return;
         }
-        self.ensure_history_reorder(cx);
-        let sha = sha.to_owned();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor()
                 .timer(Duration::from_millis(theme::GRAPH_HOVER_DELAY_MS))
@@ -40,7 +43,8 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.graph_hover_epoch == epoch {
-                        view.graph_hover = view.graph.hover_for(&sha);
+                        view.graph_hover =
+                            target.as_deref().and_then(|sha| view.graph.hover_for(sha));
                         cx.notify();
                     }
                 });

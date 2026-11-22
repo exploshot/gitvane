@@ -19,7 +19,7 @@ use crate::model::{
     ChangeCounts, GraphColumn, GraphColumns, GraphHover, WorktreeReadout, WorktreeRowView,
     worktree_tooltip,
 };
-use crate::molecules::{graph_cell, graph_row_states};
+use crate::molecules::{faded, graph_cell, graph_row_states};
 use crate::theme;
 
 const OPEN_GROUP: &str = "graph-uncommitted-group";
@@ -183,6 +183,7 @@ pub fn uncommitted_row(
     let path = worktree.path.as_str();
     let row_selector = uncommitted_row_selector(path);
     let name_selector = uncommitted_name_selector(path);
+    let dim = state.hover.zip(state.anchor).is_some_and(|(hover, anchor)| hover.dims(anchor));
     let action = if worktree.current {
         current_marker(path).into_any_element()
     } else {
@@ -196,7 +197,7 @@ pub fn uncommitted_row(
         .w_full()
         .h(px(theme::COMMIT_ROW_HEIGHT_PX))
         .child(
-            graph_cell(columns, GraphColumn::Refs, true)
+            faded(graph_cell(columns, GraphColumn::Refs, true), dim)
                 .id(REFS_TOOLTIP_ID)
                 .hint(SharedString::from(worktree.path.clone()))
                 .flex()
@@ -211,7 +212,7 @@ pub fn uncommitted_row(
             }),
         ))
         .child(
-            graph_cell(columns, GraphColumn::Message, true)
+            faded(graph_cell(columns, GraphColumn::Message, true), dim)
                 .flex()
                 .items_center()
                 .gap(px(theme::GRAPH_WIP_GAP_PX))
@@ -226,7 +227,7 @@ pub fn uncommitted_row(
                 .child(action),
         )
         .child(
-            graph_cell(columns, GraphColumn::Author, true)
+            faded(graph_cell(columns, GraphColumn::Author, true), dim)
                 .id(NAME_TOOLTIP_ID)
                 .debug_selector(move || name_selector)
                 .truncate()

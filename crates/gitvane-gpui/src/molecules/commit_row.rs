@@ -25,7 +25,7 @@ use crate::model::{
     ReorderReason, drag_line,
 };
 use crate::molecules::{
-    BranchDropWiring, DragPreview, DropHandler, IssueHover, IssueOpen, branch_drag_source,
+    BranchDropWiring, DragPreview, DropHandler, IssueHover, IssueOpen, branch_drag_source, faded,
     graph_cell, graph_row_states, issue_links, popover_host,
 };
 use crate::theme;
@@ -91,10 +91,6 @@ fn menu_trigger(sha: &str, refs: Div, on_click: ClickHandler) -> Stateful<Div> {
         cx.stop_propagation();
         on_click(event, window, cx)
     })
-}
-
-fn faded(cell: Div, dim: bool) -> Div {
-    cell.when(dim, |cell| cell.opacity(theme::GRAPH_HOVER_DIM_OPACITY))
 }
 
 fn text_cell(cell: Div, size: f32, color: u32, text: impl Into<SharedString>) -> Div {
@@ -170,8 +166,9 @@ pub fn commit_row(
     let CommitRowState { hover, selected, member, cursor, now, issue_binding, reorder, found } =
         state;
     let selector = commit_row_selector(&view.sha);
-    let hover = hover.filter(|_| !selected);
-    let dim = hover.is_some_and(|hover| hover.dims(view.index));
+    let hover =
+        hover.map(|hover| if selected { hover.exempting(view.index) } else { hover.clone() });
+    let dim = hover.as_ref().is_some_and(|hover| hover.dims(view.index));
     let shown = view
         .refs
         .iter()
@@ -199,49 +196,51 @@ pub fn commit_row(
     });
     let marker = (!editing && !view.unlinked_worktrees.is_empty())
         .then(|| worktree_marker(&view.sha, &view.unlinked_worktrees));
-    let base =
-        div()
-            .debug_selector(move || selector)
-            .flex()
-            .items_center()
-            .size_full()
-            .on_mouse_down(MouseButton::Right, handlers.context)
-            .child(
-                faded(graph_cell(columns, GraphColumn::Refs, true), dim)
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .children(refs)
-                    .children(marker)
-                    .children(name_field),
-            )
-            .child(graph_cell(columns, GraphColumn::Graph, false).overflow_hidden().child(
-                lane_canvas(rail, columns.width(GraphColumn::Graph), view.index, hover.cloned()),
-            ))
-            .child(subject_text(
-                faded(graph_cell(columns, GraphColumn::Message, true), dim),
-                issue_links(
-                    commit_issue_id(&view.sha),
-                    SharedString::from(view.summary.clone()),
-                    issue_binding,
-                    handlers.issue,
-                    handlers.issue_hover,
-                ),
-                selected,
-            ))
-            .child(author_text(
-                faded(graph_cell(columns, GraphColumn::Author, true), dim),
-                SharedString::from(view.author.clone()),
-            ))
-            .child(when_text(
-                faded(graph_cell(columns, GraphColumn::When, true), dim),
-                SharedString::from(relative_short(view.timestamp, now)),
-            ))
-            .child(sha_text(
-                faded(graph_cell(columns, GraphColumn::Sha, true), dim),
-                SharedString::from(view.short.clone()),
-                selected,
-            ));
+    let base = div()
+        .debug_selector(move || selector)
+        .flex()
+        .items_center()
+        .size_full()
+        .on_mouse_down(MouseButton::Right, handlers.context)
+        .child(
+            faded(graph_cell(columns, GraphColumn::Refs, true), dim)
+                .flex()
+                .items_center()
+                .gap_1()
+                .children(refs)
+                .children(marker)
+                .children(name_field),
+        )
+        .child(graph_cell(columns, GraphColumn::Graph, false).overflow_hidden().child(lane_canvas(
+            rail,
+            columns.width(GraphColumn::Graph),
+            view.index,
+            hover,
+        )))
+        .child(subject_text(
+            faded(graph_cell(columns, GraphColumn::Message, true), dim),
+            issue_links(
+                commit_issue_id(&view.sha),
+                SharedString::from(view.summary.clone()),
+                issue_binding,
+                handlers.issue,
+                handlers.issue_hover,
+            ),
+            selected,
+        ))
+        .child(author_text(
+            faded(graph_cell(columns, GraphColumn::Author, true), dim),
+            SharedString::from(view.author.clone()),
+        ))
+        .child(when_text(
+            faded(graph_cell(columns, GraphColumn::When, true), dim),
+            SharedString::from(relative_short(view.timestamp, now)),
+        ))
+        .child(sha_text(
+            faded(graph_cell(columns, GraphColumn::Sha, true), dim),
+            SharedString::from(view.short.clone()),
+            selected,
+        ));
     let select = handlers.select;
     let focus = handlers.focus;
     let moved = handlers.moved;

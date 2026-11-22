@@ -1430,15 +1430,6 @@ fn a_ref_menu_row_shows_the_short_ref_name() {
     assert!(titles.iter().all(|title| !title.starts_with("refs/")));
 }
 
-fn open_chain() -> GraphRows {
-    let mut chain = page(SNAPSHOT, 0, 6, false);
-    chain.nodes[5].parents = Vec::new();
-    chain.layout[5].edges = Vec::new();
-    let mut rows = GraphRows::default();
-    rows.append(chain, HUGE_HISTORY).unwrap();
-    rows
-}
-
 fn open_page(count: usize) -> GraphRows {
     let mut chain = page(SNAPSHOT, 0, count, false);
     chain.nodes[count - 1].parents = Vec::new();
@@ -1450,7 +1441,7 @@ fn open_page(count: usize) -> GraphRows {
 
 #[test]
 fn hovering_keeps_only_the_ancestors_and_descendants() {
-    let rows = open_chain();
+    let rows = open_page(6);
     assert_eq!(rows.lineage_rows(&sha(2)).unwrap(), HashSet::from([0, 1, 2, 3, 4, 5]));
     assert!(rows.lineage_rows(&sha(99)).is_none());
     let mut fork = page(SNAPSHOT, 0, 6, false);

@@ -182,7 +182,8 @@ pub use ref_menu_row::{ref_menu_row, ref_menu_title};
 pub use ref_row::{ref_row, ref_row_highlighted};
 pub use review_mark_toggle::review_mark_toggle;
 pub use row_columns::{
-    column_labels, fixed_column, graph_cell, graph_row_states, main_columns, name_column, row_cells,
+    column_labels, faded, fixed_column, graph_cell, graph_row_states, main_columns, name_column,
+    row_cells,
 };
 pub use section_header::{SectionAction, section_header};
 pub use selectable_tab::selectable_tab;

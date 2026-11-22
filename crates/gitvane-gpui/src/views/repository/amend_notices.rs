@@ -1,7 +1,7 @@
 use gpui::Context;
 
-use super::RepositoryView;
 use super::coupling::COUPLING_MESSAGE_GROUP;
+use super::{REPOSITORY_UNAVAILABLE_GROUP, RepositoryView};
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{AmendState, Notice};
@@ -32,6 +32,7 @@ impl RepositoryView {
             IDENTITY_NOTICE_GROUP,
             COUPLING_MESSAGE_GROUP,
             MESSAGE_INSIGHTS_NOTICE_GROUP,
+            REPOSITORY_UNAVAILABLE_GROUP,
         ]
         .map(|group| self.notice_group(group));
         cx.on_release(move |_, cx| {

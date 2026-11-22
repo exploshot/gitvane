@@ -85,7 +85,7 @@ use crate::model::{
     sidebar_stops, stash_label, tracker_index, unavailable_line, watch_start_effect, worktree_rows,
     worktree_status_targets, worktree_unavailable_line,
 };
-use crate::model::{ComposerAction, ComposerTab};
+use crate::model::{ComposerAction, ComposerTab, Unavailable};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, GapAction, HashAction, InsightsToggleAction,
@@ -128,6 +128,7 @@ const LEASES_MESSAGE_GROUP: &str = "repository-leases";
 const SUBMODULES_MESSAGE_GROUP: &str = "repository-submodules";
 const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
 const COMPARE_MESSAGE_GROUP: &str = "repository-compare";
+const REPOSITORY_UNAVAILABLE_GROUP: &str = "repository-unavailable";
 const WORKING_STATS_GROUP_SUFFIX: &str = ":working-stats";
 const SECONDS_PER_MINUTE: i32 = 60;
 
@@ -684,6 +685,8 @@ impl RepositoryView {
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(mut data) => {
+                let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
+                self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
                 if let RepositoryState::Ready(previous) = &self.state {
                     data.keep_listings(previous);
                     data.adopt_divergence(&previous.branches, &previous.uncounted);
@@ -726,11 +729,9 @@ impl RepositoryView {
                 self.open_probe.mark(REPOSITORY_REFS_LOADED_EVENT);
                 RepositoryState::Ready(data)
             }
-            LoadEffect::Unavailable(reason, detail) => {
+            LoadEffect::Unavailable(reason) => {
                 if reason == RepositoryUnavailableReason::PermissionDenied {
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push(unavailable_line(reason), Some(detail), cx)
-                    });
+                    self.push_repository_unavailable(reason, cx);
                 }
                 self.mark_unavailable(reason, cx);
                 self.sync_operation_job(cx);
@@ -1275,6 +1276,10 @@ impl RepositoryView {
     }
 
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason, cx: &mut Context<Self>) {
+        let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group_except(&group, unavailable_line(reason), cx)
+        });
         self.selection_checks.cancel();
         self.cancel_worktree_loads(cx);
         self.close_panels();
@@ -1873,7 +1878,7 @@ impl RepositoryView {
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
         let Some((node, _)) = self.graph.detail(sha) else {
             self.detail.mark_commit_missing(sha);
-            self.settle_commit_diff_failure();
+            self.settle_commit_diff(DiffModel::fail);
             return;
         };
         let parents = node.parents.clone();
@@ -1881,7 +1886,7 @@ impl RepositoryView {
             Ok(now) => now,
             Err(error) => {
                 self.detail.mark_clock_failed();
-                self.settle_commit_diff_failure();
+                self.settle_commit_diff(DiffModel::fail);
                 self.messages.update(cx, |messages, cx| {
                     messages.push(copy::DETAIL_LOAD_FAILED, Some(error.to_string()), cx)
                 });
@@ -2077,16 +2082,20 @@ impl RepositoryView {
     ) {
         match self.detail.apply(generation, outcome) {
             DetailEffect::Failed(detail) => {
-                self.settle_commit_diff_failure();
+                self.settle_commit_diff(DiffModel::fail);
                 self.messages.update(cx, |messages, cx| {
                     messages.push(copy::DETAIL_LOAD_FAILED, Some(detail), cx)
                 })
             }
             DetailEffect::Unavailable(reason) => {
                 self.settle_commit_diff(DiffModel::mark_unavailable);
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(reason.line(), Some(reason.detail().to_owned()), cx)
-                });
+                if let Unavailable::Repository(reason) = reason {
+                    self.push_repository_unavailable(reason, cx);
+                } else {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push(reason.line(), Some(reason.detail().to_owned()), cx)
+                    })
+                }
             }
             DetailEffect::Applied if !self.comparing() => {
                 self.load_dependencies(DiffSlot::History, cx);
@@ -2097,8 +2106,30 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn settle_commit_diff_failure(&mut self) {
-        self.settle_commit_diff(DiffModel::fail);
+    fn push_repository_unavailable(
+        &self,
+        reason: RepositoryUnavailableReason,
+        cx: &mut Context<Self>,
+    ) {
+        let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
+        let code = unavailable_line(reason);
+        let key = MessageKey {
+            group: group.clone(),
+            kind: MessageKind::RepositoryUnavailable,
+            code: Some(code.to_owned()),
+        };
+        let repository = Some(self.repository_label.clone());
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group_except(&group, code, cx);
+            messages.push_keyed_in(
+                key,
+                MessageSeverity::Error,
+                repository,
+                copy::REPOSITORY_UNAVAILABLE,
+                Some(code.to_owned()),
+                cx,
+            )
+        });
     }
 
     fn settle_commit_diff(&mut self, settle: fn(&mut DiffModel)) {

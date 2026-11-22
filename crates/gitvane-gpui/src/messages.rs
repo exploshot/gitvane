@@ -74,6 +74,7 @@ pub enum MessageKind {
     FlowEditRejected,
     CompareRevisionTooLong,
     AgentRunFailed,
+    RepositoryUnavailable,
 }
 
 impl MessageKind {
@@ -103,7 +104,8 @@ impl MessageKind {
             | Self::FlowLibraryFailed
             | Self::FlowEditRejected
             | Self::CompareRevisionTooLong
-            | Self::AgentRunFailed => copy::MESSAGE_SOURCE_OPERATION,
+            | Self::AgentRunFailed
+            | Self::RepositoryUnavailable => copy::MESSAGE_SOURCE_OPERATION,
             Self::ProfileWriterRefreshFailed
             | Self::ProfileWriterTransition
             | Self::CopyUnavailable
@@ -801,6 +803,7 @@ impl MessageCentre {
                     $level,
                     severity = severity.slug(),
                     summary = %summary,
+                    repository = origin.repository.as_deref(),
                     detail = detail.as_deref()
                 )
             };

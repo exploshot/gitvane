@@ -1190,7 +1190,7 @@ impl LoadGate {
             Ok(data) => LoadEffect::Ready(Box::new(data)),
             Err(error) if is_superseded(&error) => LoadEffect::Superseded(error.to_string()),
             Err(error) => match unavailable_reason(&error) {
-                Some(reason) => LoadEffect::Unavailable(reason, error.to_string()),
+                Some(reason) => LoadEffect::Unavailable(reason),
                 None => LoadEffect::Failed(error.to_string()),
             },
         }
@@ -1201,7 +1201,7 @@ impl LoadGate {
 pub enum LoadEffect {
     Stale,
     Ready(Box<RepositoryData>),
-    Unavailable(RepositoryUnavailableReason, String),
+    Unavailable(RepositoryUnavailableReason),
     Superseded(String),
     Failed(String),
 }

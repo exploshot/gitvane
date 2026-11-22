@@ -280,7 +280,11 @@ pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyS
         Some(S::Clear) => {
             status_badge(copy::DEPENDENCY_STATUS_CLEAR, BadgeTone::Accent, IconName::Check)
         }
-        Some(S::Vulnerable) => VULNERABLE_STATUS,
+        Some(S::Vulnerable) => status_badge(
+            copy::DEPENDENCY_STATUS_VULNERABLE,
+            BadgeTone::Danger,
+            IconName::TriangleAlert,
+        ),
         Some(S::Unknown) => {
             status_badge(copy::DEPENDENCY_STATUS_UNKNOWN, BadgeTone::Neutral, IconName::Search)
         }

@@ -7,7 +7,6 @@ use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 
 const BACKSPACE_KEY: &str = "backspace";
-
 const PASTE_KEY: &str = "v";
 
 pub fn edited_query(query: &str, keystroke: &Keystroke, cx: &App) -> Option<String> {
@@ -39,10 +38,6 @@ pub fn edited_filter(query: &str, keystroke: &Keystroke, cx: &App) -> Option<Str
         return (!query.is_empty()).then(String::new);
     }
     edited_query(query, keystroke, cx)
-}
-
-pub fn typed_query(keystroke: &Keystroke) -> Option<String> {
-    typed(String::new(), keystroke)
 }
 
 fn typed(mut edited: String, keystroke: &Keystroke) -> Option<String> {

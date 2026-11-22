@@ -55,7 +55,7 @@ pub use ref_chip::{ChipColors, ref_chip, ref_count_pill, ref_glyph, tone_colors}
 pub use row_state::{hover_wash, selected_row, selected_wash};
 pub use search_field::{
     FilterTrailer, counted_search_field, edited_filter, edited_query, placeholder_field,
-    search_field, typed_query,
+    search_field,
 };
 pub use skeleton::skeleton_line;
 pub use slider::{percent_slider, slider_percent, slider_state};

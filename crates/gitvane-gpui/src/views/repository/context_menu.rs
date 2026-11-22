@@ -16,7 +16,7 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::{edited_text, placeholder_field, search_field, text_input, typed_query};
+use crate::atoms::{edited_text, placeholder_field, search_field, text_input};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
@@ -818,9 +818,12 @@ impl RepositoryView {
                         if event.keystroke.key == KEY_ENTER && !multiline {
                             this.context_action(ContextAction::Submit, cx);
                         } else {
-                            let edited = this.context.prompt().and_then(|(_, text)| match text {
-                                Some(text) => edited_text(text, &event.keystroke, multiline, cx),
-                                None => typed_query(&event.keystroke),
+                            let edited = this.context.prompt().and_then(|(_, text)| {
+                                let current = match text {
+                                    Some(text) => text,
+                                    None => "",
+                                };
+                                edited_text(current, &event.keystroke, multiline, cx)
                             });
                             if let Some(edited) = edited {
                                 this.context.set_prompt_text(edited);

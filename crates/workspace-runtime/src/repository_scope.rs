@@ -1344,10 +1344,9 @@ impl RepositoryScope {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let reusable = matches!(
-            RepositoryIdentity::from_directory(&canonical),
-            Ok(current) if current == grant.identity
-        );
+        let reusable = RepositoryIdentity::from_directory(&canonical)
+            .map_err(map_repository_identity_error)?
+            == grant.identity;
         let metadata = match grant.granted_metadata.as_ref() {
             Some(pinned) if reusable => {
                 if !pinned
@@ -1370,7 +1369,7 @@ impl RepositoryScope {
         #[cfg(not(unix))]
         let (directory_identity, directory_pin) = RepositoryIdentity::open_directory(&canonical)
             .map_err(map_repository_identity_error)?;
-        if reusable && directory_identity != grant.identity {
+        if reusable != (directory_identity == grant.identity) {
             return Err(refuse_repository(path));
         }
         #[cfg(unix)]

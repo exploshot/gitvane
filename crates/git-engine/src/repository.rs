@@ -914,7 +914,6 @@ enum AdmissionFile {
 }
 
 const MAX_ADMISSION_FILE_BYTES: u64 = 4096;
-const GITDIR_FILE_PREFIX: &str = "gitdir:";
 const COMMONDIR_FILE_NAME: &str = "commondir";
 
 impl RepositoryMetadata {
@@ -1169,8 +1168,9 @@ fn workdir_git_file(workdir: &Path) -> Result<AdmissionFile, Error> {
 }
 
 fn gitdir_link(workdir: &Path, bytes: Vec<u8>) -> Result<AdmissionFile, Error> {
-    let target =
-        std::str::from_utf8(&bytes).ok().and_then(|text| text.strip_prefix(GITDIR_FILE_PREFIX));
+    let target = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| text.strip_prefix(GIT_DIRECTORY_POINTER_PREFIX));
     match target {
         Some(target) => canonical_directory(&workdir.join(target.trim())).map(AdmissionFile::Link),
         None => Ok(AdmissionFile::Bytes(bytes)),

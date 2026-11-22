@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use gpui::prelude::*;
 use gpui::{
     BorderStyle, Bounds, Canvas, Hsla, Path, Pixels, Point, Window, canvas, fill, outline, point,
@@ -134,14 +132,11 @@ pub fn lane_canvas(rail: RowRail, width: f32, row: usize, hover: Option<GraphHov
     canvas(
         |_, _, _| (),
         move |area, (), window, _| {
-            let dimming = Dimming::new(hover.clone(), row, Instant::now());
+            let dimming = Dimming::new(hover.clone(), row);
             for segment in &rail.segments {
                 paint_segment(segment, row, dimming.edge(segment), area, window);
             }
             paint_node((rail.node_lane, rail.style), dimming.node(), area, window);
-            if dimming.fading() {
-                window.request_animation_frame();
-            }
         },
     )
     .flex_none()

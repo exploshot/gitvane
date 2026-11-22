@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_gpui::atoms::{tone_colors, visible_rows};
@@ -1439,26 +1438,41 @@ fn open_chain() -> GraphRows {
     rows
 }
 
+fn open_page(count: usize) -> GraphRows {
+    let mut chain = page(SNAPSHOT, 0, count, false);
+    chain.nodes[count - 1].parents = Vec::new();
+    chain.layout[count - 1].edges = Vec::new();
+    let mut rows = GraphRows::default();
+    rows.append(chain, HUGE_HISTORY).unwrap();
+    rows
+}
+
 #[test]
-fn hovering_dims_every_row_outside_the_ancestors_and_descendants() {
+fn hovering_keeps_only_the_ancestors_and_descendants() {
     let rows = open_chain();
-    assert!(rows.dimmed_rows(&sha(2), HUGE_HISTORY).unwrap().is_empty());
-    assert!(rows.dimmed_rows(&sha(99), HUGE_HISTORY).is_none());
+    assert_eq!(rows.lineage_rows(&sha(2)).unwrap(), HashSet::from([0, 1, 2, 3, 4, 5]));
+    assert!(rows.lineage_rows(&sha(99)).is_none());
     let mut fork = page(SNAPSHOT, 0, 6, false);
     fork.nodes[1].parents = vec![sha(3)];
+    fork.layout[1].edges[0].parent_sha = sha(3);
     fork.layout[1].edges[0].parent_row = 3;
     fork.nodes[5].parents = Vec::new();
     fork.layout[5].edges = Vec::new();
     let mut rows = GraphRows::default();
     rows.append(fork, HUGE_HISTORY).unwrap();
-    assert_eq!(rows.dimmed_rows(&sha(2), HUGE_HISTORY).unwrap(), HashSet::from([0, 1]));
-    assert_eq!(rows.dimmed_rows(&sha(1), HUGE_HISTORY).unwrap(), HashSet::from([2]));
+    assert_eq!(rows.lineage_rows(&sha(2)).unwrap(), HashSet::from([2, 3, 4, 5]));
+    assert_eq!(rows.lineage_rows(&sha(1)).unwrap(), HashSet::from([0, 1, 3, 4, 5]));
 }
 
 #[test]
-fn the_hover_traversal_stops_at_the_node_limit() {
-    let rows = open_chain();
-    assert_eq!(rows.dimmed_rows(&sha(0), 3).unwrap(), HashSet::from([4, 5]));
+fn the_lineage_spans_every_loaded_row_beyond_the_old_node_limit() {
+    let count = 6000;
+    let rows = open_page(count);
+    let middle = rows.lineage_rows(&sha(3000)).unwrap();
+    assert_eq!(middle.len(), count);
+    assert!(middle.contains(&0) && middle.contains(&(count - 1)));
+    let tip = rows.lineage_rows(&sha(0)).unwrap();
+    assert_eq!(tip.len(), count);
 }
 
 #[test]
@@ -1500,32 +1514,23 @@ fn the_rail_width_is_ten_pixels_per_lane_between_the_minimum_and_the_overflow_ca
 }
 
 #[test]
-fn the_hover_dim_fades_to_the_dim_opacity_over_the_fade_duration() {
-    let start = Instant::now();
-    let hover = GraphHover::new(sha(1), HashSet::from([0, 2]), start);
+fn a_hover_dims_every_row_outside_its_lineage() {
+    let hover = GraphHover::new(sha(1), HashSet::from([1]));
     assert!(hover.dims(0) && hover.dims(2) && !hover.dims(1));
-    assert_eq!(hover.dimmed_count(), 2);
-    assert_eq!(hover.opacity(start), 1.0);
-    let middle = start + Duration::from_millis(theme::GRAPH_HOVER_FADE_MS / 2);
-    assert!(hover.fading(middle));
-    assert!(hover.opacity(middle) < 1.0 && hover.opacity(middle) > theme::GRAPH_HOVER_DIM_OPACITY);
-    let end = start + Duration::from_millis(theme::GRAPH_HOVER_FADE_MS);
-    assert!(!hover.fading(end));
-    assert_eq!(hover.opacity(end), theme::GRAPH_HOVER_DIM_OPACITY);
 }
 
 #[test]
 fn the_model_builds_a_hover_for_a_loaded_commit_only() {
     let model = loaded(6);
-    let hover = model.hover_for(&sha(2), Instant::now()).unwrap();
+    let hover = model.hover_for(&sha(2)).unwrap();
     assert_eq!(hover.sha, sha(2));
-    assert!(model.hover_for(&sha(99), Instant::now()).is_none());
+    assert!(model.hover_for(&sha(99)).is_none());
 }
 
 #[test]
 fn a_dimmed_graph_still_draws_every_visible_row() {
     let model = loaded(6);
-    let hover = Some(GraphHover::new(sha(2), HashSet::from([0, 1]), Instant::now()));
+    let hover = Some(GraphHover::new(sha(2), HashSet::from([2, 3, 4, 5])));
     let mut cx = TestAppContext::single();
     let window = mount_recording(&mut cx, model, "", None, Rc::default(), hover);
     assert!(present(window, GRAPH_LIST_SELECTOR));
@@ -1654,23 +1659,19 @@ fn nodes_past_the_visible_lanes_are_diamonds_and_visible_ones_circles() {
 }
 
 #[test]
-fn dimming_fades_edges_and_nodes_only_for_dimmed_rows() {
-    let start = Instant::now();
-    let hover = GraphHover::new(sha(0), HashSet::from([2]), start);
-    let done = start + Duration::from_millis(theme::GRAPH_HOVER_FADE_MS);
+fn dimming_applies_to_edges_and_nodes_only_for_dimmed_rows() {
+    let hover = GraphHover::new(sha(0), HashSet::from([0, 1]));
     let rails = edge_rails(0, 0);
     let touching = rails[0].segments[0];
     let across = RailSegment { child_row: 0, parent_row: 2, ..touching };
     let apart = RailSegment { child_row: 0, parent_row: 1, ..touching };
-    let dimmed_row = Dimming::new(Some(hover.clone()), 2, done);
-    let clear_row = Dimming::new(Some(hover.clone()), 0, done);
+    let dimmed_row = Dimming::new(Some(hover.clone()), 2);
+    let clear_row = Dimming::new(Some(hover.clone()), 0);
     assert_eq!(dimmed_row.node(), theme::GRAPH_HOVER_DIM_OPACITY);
     assert_eq!(clear_row.node(), 1.0);
     assert_eq!(clear_row.edge(&across), theme::GRAPH_HOVER_DIM_OPACITY);
     assert_eq!(clear_row.edge(&apart), 1.0);
-    assert!(!clear_row.fading());
-    assert!(Dimming::new(Some(hover), 2, start).fading());
-    assert_eq!(Dimming::new(None, 2, done).node(), 1.0);
+    assert_eq!(Dimming::new(None, 2).node(), 1.0);
 }
 
 const WIP_BRANCH: &str = "main";

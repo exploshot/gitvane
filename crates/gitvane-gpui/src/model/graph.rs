@@ -242,9 +242,9 @@ impl GraphModel {
         self.rows.lane_count()
     }
 
-    pub fn hover_for(&self, sha: &str, since: std::time::Instant) -> Option<GraphHover> {
-        let dimmed = self.rows.dimmed_rows(sha, theme::GRAPH_HOVER_NODE_LIMIT)?;
-        Some(GraphHover::new(sha.to_owned(), dimmed, since))
+    pub fn hover_for(&self, sha: &str) -> Option<GraphHover> {
+        let lineage = self.rows.lineage_rows(sha)?;
+        Some(GraphHover::new(sha.to_owned(), lineage))
     }
 
     pub fn len(&self) -> usize {

@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle};
 
 use crate::model::{GraphHover, HALF};
@@ -144,18 +142,17 @@ pub fn edge_spans(segment: &RailSegment, row: usize, height: f32) -> Vec<Span> {
 pub struct Dimming {
     hover: Option<GraphHover>,
     row: usize,
-    now: Instant,
 }
 
 impl Dimming {
-    pub fn new(hover: Option<GraphHover>, row: usize, now: Instant) -> Self {
-        Self { hover, row, now }
+    pub fn new(hover: Option<GraphHover>, row: usize) -> Self {
+        Self { hover, row }
     }
 
     pub fn edge(&self, segment: &RailSegment) -> f32 {
         match &self.hover {
             Some(hover) if hover.dims(segment.child_row) || hover.dims(segment.parent_row) => {
-                hover.opacity(self.now)
+                theme::GRAPH_HOVER_DIM_OPACITY
             }
             _ => UNDIMMED,
         }
@@ -163,12 +160,8 @@ impl Dimming {
 
     pub fn node(&self) -> f32 {
         match &self.hover {
-            Some(hover) if hover.dims(self.row) => hover.opacity(self.now),
+            Some(hover) if hover.dims(self.row) => theme::GRAPH_HOVER_DIM_OPACITY,
             _ => UNDIMMED,
         }
-    }
-
-    pub fn fading(&self) -> bool {
-        self.hover.as_ref().is_some_and(|hover| hover.fading(self.now))
     }
 }

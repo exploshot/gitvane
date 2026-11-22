@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
 
@@ -14,13 +14,22 @@ use crate::theme;
 
 impl RepositoryView {
     pub(super) fn hover_commit(&mut self, sha: &str, entered: bool, cx: &mut Context<Self>) {
+        if !entered {
+            let tracked = self.graph_hover_target.as_deref() == Some(sha);
+            if tracked {
+                self.graph_hover_epoch += 1;
+                self.graph_hover_target = None;
+                if self.graph_hover.take().is_some() {
+                    cx.notify();
+                }
+            }
+            return;
+        }
         self.graph_hover_epoch += 1;
         let epoch = self.graph_hover_epoch;
+        self.graph_hover_target = Some(sha.to_owned());
         if self.graph_hover.take().is_some() {
             cx.notify();
-        }
-        if !entered {
-            return;
         }
         self.ensure_history_reorder(cx);
         let sha = sha.to_owned();
@@ -31,7 +40,7 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.graph_hover_epoch == epoch {
-                        view.graph_hover = view.graph.hover_for(&sha, Instant::now());
+                        view.graph_hover = view.graph.hover_for(&sha);
                         cx.notify();
                     }
                 });

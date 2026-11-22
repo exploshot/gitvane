@@ -142,7 +142,8 @@ pub fn commit_row(
     let CommitRowState { hover, selected, member, cursor, now, issue_binding, reorder, found } =
         state;
     let selector = commit_row_selector(&view.sha);
-    let dim = !selected && hover.is_some_and(|hover| hover.dims(view.index));
+    let hover = hover.filter(|_| !selected);
+    let dim = hover.is_some_and(|hover| hover.dims(view.index));
     let shown = view
         .refs
         .iter()

@@ -147,22 +147,22 @@ impl GraphRows {
         self.scanned.take()
     }
 
-    pub fn dimmed_rows(&self, sha: &str, limit: usize) -> Option<HashSet<usize>> {
+    pub fn lineage_rows(&self, sha: &str) -> Option<HashSet<usize>> {
         let target = self.index_of(sha)?;
         let mut lineage = HashSet::from([target]);
-        for row in target..self.layout.len().min(target.saturating_add(limit)) {
+        for row in target..self.layout.len() {
             if lineage.contains(&row) {
                 lineage.extend(self.parent_rows(row));
             }
         }
         let mut descendants = HashSet::from([target]);
-        for row in (target.saturating_sub(limit)..target).rev() {
+        for row in (0..target).rev() {
             if self.parent_rows(row).any(|parent| descendants.contains(&parent)) {
                 descendants.insert(row);
             }
         }
         lineage.extend(descendants);
-        Some((0..self.nodes.len()).filter(|row| !lineage.contains(row)).collect())
+        Some(lineage)
     }
 
     fn parent_rows(&self, row: usize) -> impl Iterator<Item = usize> + '_ {

@@ -734,9 +734,7 @@ pub const GRAPH_RAIL_MIN_PX: f32 = 48.0;
 pub const GRAPH_OVERFLOW_DASH_PX: [f32; 2] = [3.0, 3.0];
 pub const GRAPH_CURVE_STEPS: usize = 12;
 pub const GRAPH_HOVER_DIM_OPACITY: f32 = 0.3;
-pub const GRAPH_HOVER_FADE_MS: u64 = MOTION_BASE_MS;
 pub const GRAPH_HOVER_DELAY_MS: u64 = 500;
-pub const GRAPH_HOVER_NODE_LIMIT: usize = 5000;
 pub const GRAPH_LANE_COLORS: [u32; 12] = [
     0x60a5fa, 0xf472b6, 0x34d399, 0xfbbf24, 0xa78bfa, 0xf87171, 0x22d3ee, 0xfb923c, 0x818cf8,
     0xa3e635, 0xe879f9, 0x2dd4bf,

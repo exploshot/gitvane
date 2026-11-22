@@ -11,6 +11,7 @@ use gitvane_core::dependency_local::{
 };
 pub use gitvane_core::dependency_policy::RiskGroup;
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions};
+use shared_errors::{Error, Result};
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
@@ -23,7 +24,7 @@ use shared_types::{
 
 use super::LoadGate;
 use super::dependency_facets::{
-    DependencyPolicyView, FacetFilter, FacetGroupView, FacetValue, policy_views,
+    DependencyPolicyView, FacetFilter, FacetGroupView, FacetValue, policy_applies, policy_views,
 };
 use super::dependency_policy_form::{
     PackageFactsView, PolicyDraft, PolicyField, PolicyTarget, VersionRowView, policy_card,
@@ -242,6 +243,10 @@ pub struct DependencyInsightsModel {
     slots: HashMap<String, DetailSlot>,
     tokens: DependencyTokens,
     inventory: InventoryState,
+}
+
+fn policy_error(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
 }
 
 pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyStatus {
@@ -1468,6 +1473,7 @@ impl DependencyInsightsModel {
         Some(PolicyTarget {
             identity: &node.identity,
             manifest: &node.manifest,
+            current: &node.resolved_version,
             latest: facts.latest()?,
             advisories: &facts.advisory_ids,
         })
@@ -1502,40 +1508,39 @@ impl DependencyInsightsModel {
             .policies
             .iter()
             .enumerate()
-            .filter(|(_, policy)| {
-                policy.ecosystem == node.identity.ecosystem
-                    && policy.package == node.identity.name
-                    && (policy.scope == PolicyScope::Repository
-                        || policy.manifest.as_deref() == Some(node.manifest.as_str()))
-            })
+            .filter(|(_, policy)| policy_applies(policy, node))
             .map(|(index, policy)| policy_card(index, policy, state.today))
             .collect();
+        let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
         Some(PackageFactsView {
             versions,
             advisories: facts.advisory_ids.clone(),
             why,
             cards,
             can_set: facts.latest().is_some(),
-            form: state.form.as_ref().map(|form| form.view(&facts.advisory_ids, state.today)),
+            stay_enabled,
+            form: state
+                .form
+                .as_ref()
+                .map(|form| form.view(&facts.advisory_ids, stay_enabled, state.today)),
         })
     }
 
-    pub fn open_policy_form(&mut self, kind: PolicyKind) {
-        if self.policy_target().is_none() {
-            return;
+    pub fn open_policy_form(&mut self, kind: PolicyKind) -> Result<()> {
+        let (_, facts) =
+            self.selected_node().ok_or_else(|| policy_error(copy::DEPENDENCY_POLICY_NO_TARGET))?;
+        if kind == PolicyKind::Stay && !matches!(facts.update(), Some(UpdateKind::Major)) {
+            return Err(policy_error(copy::DEPENDENCY_POLICY_STAY_UNAVAILABLE));
         }
         match self.inventory.form.as_mut() {
             Some(form) => form.kind = kind,
             None => self.inventory.form = Some(PolicyDraft::open(kind)),
         }
+        Ok(())
     }
 
     pub fn cancel_policy_form(&mut self) {
         self.inventory.form = None;
-    }
-
-    pub fn policy_form_open(&self) -> bool {
-        self.inventory.form.is_some()
     }
 
     pub fn set_policy_scope(&mut self, scope: PolicyScope) {
@@ -1554,9 +1559,9 @@ impl DependencyInsightsModel {
         self.inventory.form.iter_mut().for_each(|form| form.field = field);
     }
 
-    pub fn advance_policy_field(&mut self) {
+    pub fn advance_policy_field(&mut self) -> bool {
         let advisories = self.policy_target().is_some_and(|target| !target.advisories.is_empty());
-        self.inventory.form.iter_mut().for_each(|form| form.next_field(advisories));
+        self.inventory.form.as_mut().is_some_and(|form| form.next_field(advisories))
     }
 
     pub fn policy_field_text(&self) -> Option<&str> {
@@ -1570,14 +1575,23 @@ impl DependencyInsightsModel {
         }
     }
 
-    pub fn policy_draft(&self, set_by: &str, today: i64) -> Option<DependencyPolicyDraft> {
-        let form = self.inventory.form.as_ref()?;
-        let target = self.policy_target()?;
-        form.ready(!target.advisories.is_empty()).then(|| form.build(&target, today, set_by))
+    pub fn policy_draft(&self, set_by: &str, today: i64) -> Result<DependencyPolicyDraft> {
+        let (Some(form), Some(target)) = (self.inventory.form.as_ref(), self.policy_target())
+        else {
+            return Err(policy_error(copy::DEPENDENCY_POLICY_NO_TARGET));
+        };
+        if !form.missing(!target.advisories.is_empty()).is_empty() {
+            return Err(policy_error(copy::DEPENDENCY_POLICY_INCOMPLETE));
+        }
+        Ok(form.build(&target, today, set_by))
     }
 
-    pub fn policy_id(&self, index: usize) -> Option<String> {
-        self.inventory.policies.get(index).map(|policy| policy.id.clone())
+    pub fn policy_id(&self, index: usize) -> Result<String> {
+        self.inventory
+            .policies
+            .get(index)
+            .map(|policy| policy.id.clone())
+            .ok_or_else(|| policy_error(copy::DEPENDENCY_POLICY_STALE))
     }
 
     pub fn selection_scanned(&self) -> bool {
@@ -1632,9 +1646,7 @@ impl DependencyInsightsModel {
         let detail = selected.detail.as_ref()?;
         let mut view =
             detail_view(detail, &selected.identity.name, selected.identity.version.as_deref());
-        if let Some((_, facts)) = self.selected_node() {
-            view.status = facts.status;
-        }
+        view.status = self.selected_node()?.1.status;
         view.facts = self.package_facts();
         let (line, openable) = match &self.inventory.origin {
             OriginLoad::Idle => return Some(view),

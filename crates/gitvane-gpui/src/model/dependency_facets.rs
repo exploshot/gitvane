@@ -187,11 +187,28 @@ impl FacetFilter<'_> {
     }
 }
 
+pub fn policy_applies(policy: &DependencyPolicy, node: &DependencyNode) -> bool {
+    node.identity.ecosystem == policy.ecosystem
+        && node.identity.name == policy.package
+        && (policy.scope == PolicyScope::Repository
+            || policy.manifest.as_deref() == Some(node.manifest.as_str()))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyExpiry {
     DaysLeft(i64),
     Never,
     Expired,
+}
+
+impl PolicyExpiry {
+    pub fn of(until_day: Option<i64>, today: i64) -> Self {
+        match until_day {
+            None => Self::Never,
+            Some(until) if until > today => Self::DaysLeft(until - today),
+            Some(_) => Self::Expired,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,17 +231,8 @@ pub fn policy_views(
         .map(|policy| DependencyPolicyView {
             kind: policy.kind,
             label: copy::dependency_policy_label(&policy.package, &policy.version),
-            expiry: match policy.until_day {
-                None => PolicyExpiry::Never,
-                Some(until) if until > today => PolicyExpiry::DaysLeft(until - today),
-                Some(_) => PolicyExpiry::Expired,
-            },
-            key: nodes.iter().position(|node| {
-                node.identity.ecosystem == policy.ecosystem
-                    && node.identity.name == policy.package
-                    && (policy.scope == PolicyScope::Repository
-                        || policy.manifest.as_deref() == Some(node.manifest.as_str()))
-            }),
+            expiry: PolicyExpiry::of(policy.until_day, today),
+            key: nodes.iter().position(|node| policy_applies(policy, node)),
         })
         .collect()
 }

@@ -17,19 +17,23 @@ pub(super) fn kind_badge(kind: PolicyKind) -> Div {
     }
 }
 
-pub fn dependency_policy_row(
-    index: usize,
-    policy: &DependencyPolicyView,
-    on_action: &ActionHandler<DependencyAction>,
-) -> Stateful<Div> {
+pub(super) fn expiry_line(expiry: PolicyExpiry) -> (String, u32) {
     let palette = theme::palette();
-    let (expiry, colour) = match policy.expiry {
+    match expiry {
         PolicyExpiry::DaysLeft(days) => {
             (copy::dependency_policy_days_left(days), palette.text_muted)
         }
         PolicyExpiry::Never => (copy::DEPENDENCY_POLICY_NEVER.to_owned(), palette.text_muted),
         PolicyExpiry::Expired => (copy::DEPENDENCY_POLICY_EXPIRED.to_owned(), palette.warning),
-    };
+    }
+}
+
+pub fn dependency_policy_row(
+    index: usize,
+    policy: &DependencyPolicyView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Stateful<Div> {
+    let (expiry, colour) = expiry_line(policy.expiry);
     let body = div()
         .flex()
         .items_center()

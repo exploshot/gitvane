@@ -22,7 +22,7 @@ use crate::model::{
     RepositorySubview, day_label, epoch_day,
 };
 use crate::organisms::{
-    DependencyInventoryPanel, DependencySidebar, dependency_detail_pane,
+    DependencyInventoryPanel, DependencySidebar, PolicyHost, dependency_detail_pane,
     dependency_inventory_panel, dependency_sidebar,
 };
 use crate::runtime::{DependencyDetailRequest, PolicyChange, PolicyOutcome};
@@ -363,7 +363,10 @@ impl RepositoryView {
                 }
             }
             DependencyAction::OpenPolicyForm(kind) => {
-                self.dependencies_mut(DiffSlot::History).open_policy_form(kind);
+                if let Err(error) = self.dependencies_mut(DiffSlot::History).open_policy_form(kind)
+                {
+                    self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
+                }
             }
             DependencyAction::CancelPolicyForm => {
                 self.dependencies_mut(DiffSlot::History).cancel_policy_form();
@@ -382,24 +385,10 @@ impl RepositoryView {
             }
             DependencyAction::SavePolicy => self.save_dependency_policy(cx),
             DependencyAction::ExtendPolicy(index) => {
-                let id = self.dependencies_in(DiffSlot::History).policy_id(index);
-                if let Some(id) = id {
-                    self.change_dependency_policy(
-                        PolicyChange::Extend(id),
-                        copy::DEPENDENCY_POLICY_EXTEND_FAILED,
-                        cx,
-                    );
-                }
+                self.change_listed_policy(index, PolicyChange::Extend, cx);
             }
             DependencyAction::RemovePolicy(index) => {
-                let id = self.dependencies_in(DiffSlot::History).policy_id(index);
-                if let Some(id) = id {
-                    self.change_dependency_policy(
-                        PolicyChange::Remove(id),
-                        copy::DEPENDENCY_POLICY_REMOVE_FAILED,
-                        cx,
-                    );
-                }
+                self.change_listed_policy(index, PolicyChange::Remove, cx);
             }
             DependencyAction::SyncCorpus
             | DependencyAction::OpenSettings
@@ -418,56 +407,71 @@ impl RepositoryView {
             return;
         };
         let today = epoch_day(SystemTime::now());
-        let draft = self.dependencies_in(DiffSlot::History).policy_draft(&identity.name, today);
-        if let Some(draft) = draft {
-            self.change_dependency_policy(
-                PolicyChange::Save(draft),
-                copy::DEPENDENCY_POLICY_SAVE_FAILED,
-                cx,
-            );
+        match self.dependencies_in(DiffSlot::History).policy_draft(&identity.name, today) {
+            Ok(draft) => self.change_dependency_policy(PolicyChange::Save(draft), cx),
+            Err(error) => {
+                self.report_operation_error(copy::DEPENDENCY_POLICY_SAVE_FAILED, &error, cx);
+            }
         }
     }
 
-    fn change_dependency_policy(
+    fn change_listed_policy(
         &mut self,
-        change: PolicyChange,
-        failure: &'static str,
+        index: usize,
+        change: fn(String) -> PolicyChange,
         cx: &mut Context<Self>,
     ) {
-        let today = epoch_day(SystemTime::now());
-        let updating = self.runtime.dependency_policy_update(&self.path, change, today);
-        self.spawn_tracked(
-            copy::JOB_SAVING_DEPENDENCY_POLICY,
-            updating,
-            cx,
-            move |view, outcome, cx| {
-                match outcome {
-                    Ok(outcome) => {
-                        let line = match outcome {
-                            PolicyOutcome::Saved => {
-                                view.dependencies_mut(DiffSlot::History).cancel_policy_form();
-                                copy::DEPENDENCY_POLICY_SAVED.to_owned()
-                            }
-                            PolicyOutcome::Removed => copy::DEPENDENCY_POLICY_REMOVED.to_owned(),
-                            PolicyOutcome::Extended(day) => day_label(day).map_or_else(
-                                || copy::DEPENDENCY_POLICY_EXTENDED.to_owned(),
-                                |date| copy::dependency_policy_extended(&date),
-                            ),
-                        };
-                        view.announce(line, cx);
-                        view.load_dependency_policies(cx);
-                    }
-                    Err(error) => view.report_operation_error(failure, &error, cx),
-                }
-                cx.notify();
-            },
-        );
+        match self.dependencies_in(DiffSlot::History).policy_id(index) {
+            Ok(id) => self.change_dependency_policy(change(id), cx),
+            Err(error) => {
+                self.report_operation_error(copy::DEPENDENCY_POLICY_SAVE_FAILED, &error, cx);
+            }
+        }
     }
 
-    fn dependency_policy_host(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn change_dependency_policy(&mut self, change: PolicyChange, cx: &mut Context<Self>) {
+        let (job, failure) = match change {
+            PolicyChange::Save(_) => {
+                (copy::JOB_SAVING_DEPENDENCY_POLICY, copy::DEPENDENCY_POLICY_SAVE_FAILED)
+            }
+            PolicyChange::Remove(_) => {
+                (copy::JOB_REMOVING_DEPENDENCY_POLICY, copy::DEPENDENCY_POLICY_REMOVE_FAILED)
+            }
+            PolicyChange::Extend(_) => {
+                (copy::JOB_EXTENDING_DEPENDENCY_POLICY, copy::DEPENDENCY_POLICY_EXTEND_FAILED)
+            }
+        };
+        let today = epoch_day(SystemTime::now());
+        let updating = self.runtime.dependency_policy_update(&self.path, change, today);
+        self.spawn_tracked(job, updating, cx, move |view, outcome, cx| {
+            let announced = outcome.and_then(|outcome| match outcome {
+                PolicyOutcome::Saved => {
+                    view.dependencies_mut(DiffSlot::History).cancel_policy_form();
+                    Ok(copy::DEPENDENCY_POLICY_SAVED.to_owned())
+                }
+                PolicyOutcome::Removed => Ok(copy::DEPENDENCY_POLICY_REMOVED.to_owned()),
+                PolicyOutcome::Extended(day) => day_label(day)
+                    .map(|date| copy::dependency_policy_extended(&date))
+                    .ok_or_else(|| Error::Validation {
+                        reason: copy::DEPENDENCY_POLICY_DAY_UNREPRESENTABLE.to_owned(),
+                    }),
+            });
+            match announced {
+                Ok(line) => {
+                    view.announce(line, cx);
+                    view.load_dependency_policies(cx);
+                }
+                Err(error) => view.report_operation_error(failure, &error, cx),
+            }
+            cx.notify();
+        });
+    }
+
+    fn dependency_policy_host(&self, window: &Window, cx: &mut Context<Self>) -> PolicyHost {
         let focus = self.dependency_form_focus.clone();
+        let focused = focus.is_focused(window);
         let target = focus.clone();
-        div()
+        let element = div()
             .id(DEPENDENCY_POLICY_FORM_ID)
             .track_focus(&focus)
             .tab_index(0)
@@ -475,7 +479,7 @@ impl RepositoryView {
                 MouseButton::Left,
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
             )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = {
                     let Some(text) = this.dependencies_in(DiffSlot::History).policy_field_text()
                     else {
@@ -486,13 +490,14 @@ impl RepositoryView {
                 let model = this.dependencies_mut(DiffSlot::History);
                 match key {
                     FieldKey::Edit(text) => model.write_policy_field(text),
-                    FieldKey::Next => model.advance_policy_field(),
-                    FieldKey::Leave => model.cancel_policy_form(),
-                    FieldKey::Submit | FieldKey::Idle => return,
+                    FieldKey::Next if model.advance_policy_field() => {}
+                    FieldKey::Leave => window.blur(),
+                    FieldKey::Next | FieldKey::Submit | FieldKey::Idle => return,
                 }
                 cx.stop_propagation();
                 cx.notify();
-            }))
+            }));
+        PolicyHost { element, focused }
     }
 
     fn reset_dependency_scroll(&self) {
@@ -581,7 +586,7 @@ impl RepositoryView {
             )
         });
         let detail = model.selection_view().map(|selection| {
-            dependency_detail_pane(&selection, Some(self.dependency_policy_host(cx)), &handler)
+            dependency_detail_pane(&selection, Some(self.dependency_policy_host(window, cx)), &handler)
         });
         let sidebar = model.sidebar_open().then(|| {
             dependency_sidebar(

@@ -174,7 +174,7 @@ pub use dependency_insights::{
     ecosystem_label,
 };
 pub use dependency_policy_form::{
-    POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES, PackageFactsView, PolicyCardView, PolicyField,
+    POLICY_DEFAULT_DAYS, POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES, PackageFactsView, PolicyCardView, PolicyField,
     PolicyFormView, VersionRowView,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};

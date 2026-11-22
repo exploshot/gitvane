@@ -1,8 +1,8 @@
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
 
-use super::dependency_package_facts::dependency_package_facts;
-use super::dependency_package_facts::dependency_package_facts;
+use super::dependency_package_facts::{dependency_package_facts, lines};
+use super::dependency_policy_form::PolicyHost;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click,
     badge, button, icon_button, muted_text, pressable, section_title,
@@ -16,14 +16,6 @@ use crate::element_ids::{
 use crate::model::{DependencyAction, DependencyDetailView, DependencyOriginView};
 use crate::molecules::{dependency_entry, dependency_status_icon};
 use crate::theme;
-
-fn lines(title: &'static str, entries: &[String]) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .child(section_title(title))
-        .children(entries.iter().map(|entry| muted_text(SharedString::from(entry.clone()))))
-}
 
 fn origin_row(origin: &DependencyOriginView, on_action: &ActionHandler<DependencyAction>) -> Div {
     let line = SharedString::from(origin.line.clone());
@@ -56,8 +48,7 @@ fn online_pill(online: bool) -> impl IntoElement {
 
 pub fn dependency_detail_pane(
     view: &DependencyDetailView,
-    host: Option<Stateful<Div>>,
-    host: Option<Stateful<Div>>,
+    host: Option<PolicyHost>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Stateful<Div> {
     let heading = div()
@@ -132,12 +123,6 @@ pub fn dependency_detail_pane(
         .children(view.partial.map(muted_text))
         .child(actions)
         .children(view.origin.as_ref().map(|origin| origin_row(origin, on_action)))
-        .children(
-            view.facts
-                .as_ref()
-                .zip(host)
-                .map(|(facts, host)| dependency_package_facts(facts, host, on_action)),
-        )
         .children(
             view.facts
                 .as_ref()

@@ -70,7 +70,6 @@ mod ref_row;
 mod review_mark_toggle;
 mod row_columns;
 mod section_header;
-mod segmented_control;
 mod selectable_tab;
 mod settings_group;
 mod settings_row_frame;
@@ -189,7 +188,6 @@ pub use row_columns::{
     row_cells,
 };
 pub use section_header::{SectionAction, section_header};
-pub use segmented_control::{Segment, segmented_control};
 pub use selectable_tab::selectable_tab;
 pub use settings_group::{danger_group, settings_group, settings_groups, settings_rows};
 pub use settings_row_frame::{

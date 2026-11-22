@@ -196,8 +196,24 @@ pub const DEPENDENCY_POLICY_WAIVER_TITLE: &str = "Advisory waiver";
 pub const DEPENDENCY_POLICY_WAIVER_REASON_PLACEHOLDER: &str =
     "Why are these advisories acceptable for now?";
 pub const DEPENDENCY_POLICY_WAIVER_ACK: &str = "I accept the risk of these advisories";
-pub const DEPENDENCY_POLICY_HINT: &str =
-    "A policy applies to the latest version and lapses when a newer one is released";
+pub const DEPENDENCY_POLICY_HINT_READY: &str = "Ready to save.";
+pub const DEPENDENCY_POLICY_MISSING_REASON: &str = "a reason";
+pub const DEPENDENCY_POLICY_MISSING_WAIVER_REASON: &str = "a waiver reason";
+pub const DEPENDENCY_POLICY_MISSING_ACK: &str = "the exposure acknowledgement";
+pub const DEPENDENCY_POLICY_MISSING_EXPIRY_CAP: &str = "an expiry within 30 days";
+pub const DEPENDENCY_POLICY_KIND_WAIVER: &str = "Waiver";
+pub const DEPENDENCY_POLICY_WAIVER_CAP_NOTE: &str =
+    "Hard maximum 30 days. Recorded as an osv-scanner ignoreUntil entry.";
+pub const DEPENDENCY_POLICY_WAIVER_BOUND: &str =
+    "Removing the policy it belongs to also removes this waiver.";
+pub const DEPENDENCY_POLICY_NO_TARGET: &str = "Select a package with a known latest version first";
+pub const DEPENDENCY_POLICY_STAY_UNAVAILABLE: &str = "No major update is available to stay on";
+pub const DEPENDENCY_POLICY_INCOMPLETE: &str = "The policy form is incomplete";
+pub const DEPENDENCY_POLICY_STALE: &str = "The policy list changed; select the package again";
+pub const DEPENDENCY_POLICY_OPEN_FAILED: &str = "Dependency policy form could not be opened";
+pub const DEPENDENCY_POLICY_DAY_UNREPRESENTABLE: &str = "The new expiry day is out of range";
+pub const JOB_REMOVING_DEPENDENCY_POLICY: &str = "Removing dependency policy";
+pub const JOB_EXTENDING_DEPENDENCY_POLICY: &str = "Extending dependency policy";
 pub const DEPENDENCY_POLICY_CANCEL: &str = "Cancel";
 pub const DEPENDENCY_POLICY_SAVE: &str = "Save policy";
 pub const DEPENDENCY_POLICY_EXTEND: &str = "Extend";
@@ -211,6 +227,14 @@ pub const DEPENDENCY_POLICY_EXTEND_FAILED: &str = "Dependency policy could not b
 pub const DEPENDENCY_POLICY_IDENTITY_MISSING: &str =
     "Set a Git author identity before saving a dependency policy";
 pub const JOB_SAVING_DEPENDENCY_POLICY: &str = "Saving dependency policy";
+
+pub fn dependency_policy_hint(missing: &[&str]) -> String {
+    if missing.is_empty() {
+        DEPENDENCY_POLICY_HINT_READY.to_owned()
+    } else {
+        format!("Needs {}.", missing.join(", "))
+    }
+}
 
 pub fn dependency_policy_until(date: &str, days: i64) -> String {
     format!("Until {date} \u{b7} {days} d")

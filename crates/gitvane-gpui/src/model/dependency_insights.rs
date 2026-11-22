@@ -389,20 +389,16 @@ fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
 }
 
 fn detail_view(detail: &DependencyDetail, name: &str) -> DependencyDetailView {
-    let file = summarize_file(&detail.path, &detail.insights);
-    let (status, summary) = file_state(&file);
+    let own: Vec<DependencyInsight> =
+        detail.insights.iter().filter(|insight| insight.identity.name == name).cloned().collect();
+    let (status, summary) = file_state(&summarize_file(&detail.path, &own));
     DependencyDetailView {
         name: name.to_owned(),
         origin: None,
         status,
         summary,
         online: detail.online,
-        rows: detail
-            .insights
-            .iter()
-            .filter(|insight| insight.identity.name == name)
-            .map(detail_row)
-            .collect(),
+        rows: own.iter().map(detail_row).collect(),
         comparison: comparison_lines(&detail.comparison),
         evidence: evidence_lines(
             copy::DEPENDENCY_BASE_EVIDENCE,

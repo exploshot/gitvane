@@ -109,11 +109,14 @@ pub fn command_palette(
             copy::PALETTE_PLACEHOLDER,
         )))
         .children(empty)
-        .child(
+        .children((!entries.is_empty()).then(|| {
             div()
                 .id(PALETTE_LIST_ID)
                 .role(Role::ListBox)
                 .aria_label(copy::PALETTE_LABEL)
-                .children(palette_rows(entries, active, on_pick)),
-        )
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(palette_rows(entries, active, on_pick))
+        }))
 }

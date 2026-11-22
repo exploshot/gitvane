@@ -41,6 +41,12 @@ pub const OPENED_FORMAT: &str = "%b %-d, %Y";
 pub const JOB_CHECKING_STATUS: &str = "Checking repository status";
 pub const JOB_REOPENING_REMOTE: &str = "Reopening remote repository";
 
+pub const COMMIT_LIST_LABEL: &str = "Commits";
+
+pub fn commit_row_name(short: &str, summary: &str, author: &str) -> String {
+    format!("{short} {summary}, {author}")
+}
+
 pub fn changed_files(count: usize) -> String {
     match count {
         1 => "1 changed file".to_owned(),

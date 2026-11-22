@@ -4,7 +4,8 @@ use std::rc::Rc;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Deferred, Div, FocusHandle, Pixels, Point, ScrollHandle, Stateful, div, px,
+    AnyElement, App, Deferred, Div, FocusHandle, Pixels, Point, Role, ScrollHandle, Stateful, div,
+    px,
 };
 use workspace_runtime::graph_rows::RowRail;
 
@@ -275,6 +276,8 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
         })
         .collect();
     virtual_list(GRAPH_LIST_ID, props.scroll, total, window, theme::COMMIT_ROW_HEIGHT_PX, rows)
+        .role(Role::ListBox)
+        .aria_label(copy::COMMIT_LIST_LABEL)
         .debug_selector(|| GRAPH_LIST_SELECTOR.to_owned())
 }
 

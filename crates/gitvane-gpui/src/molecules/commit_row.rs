@@ -4,14 +4,14 @@ use std::rc::Rc;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Div, FontWeight, MouseButton, Pixels, Point, SharedString, Stateful,
-    div, px, rgb,
+    AnyElement, App, Bounds, Div, FontWeight, MouseButton, Pixels, Point, Role, SharedString,
+    Stateful, div, px, rgb,
 };
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
     ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, MoveHandler, TooltipExt,
-    icon_sized, lane_canvas, pressable, ref_chip, ref_count_pill,
+    icon_sized, lane_canvas, named, pressable, ref_chip, ref_count_pill,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -210,10 +210,16 @@ pub fn commit_row(
     let focus = handlers.focus;
     let moved = handlers.moved;
     let drag_label = SharedString::from(drag_line(reorder));
+    let name = copy::commit_row_name(&view.short, &view.summary, &view.author);
     graph_row_states(
-        pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
-            select(event, window, cx)
-        }),
+        named(
+            pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
+                select(event, window, cx)
+            }),
+            Role::ListBoxOption,
+            name,
+        )
+        .aria_selected(selected || member),
         selected,
         member,
         found,

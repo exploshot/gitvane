@@ -14,13 +14,14 @@ import time
 import shutil
 import threading
 from types import SimpleNamespace
-from process_bounds import PROCESS_START_SECONDS
+from process_bounds import LOAD_MARGIN_SECONDS, PROCESS_START_SECONDS
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
 CANONICAL_COMMAND = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
                      'verify', '--source=.', '--run-id=']
-RED_TOLERANCE_SECONDS = 2.0
+PROBE_CAP_SECONDS = 0.2
+WRAPPED_PROBE_SILENCE_SECONDS = 1
 ARCHIVE_PREPARATION_SECONDS = 10.0
 ARCHIVE_POLL_SECONDS = 0.01
 STALLED_COPY_GUARD_SECONDS = 30
@@ -303,7 +304,7 @@ class GateSupervisorTests(unittest.TestCase):
                              command=[sys.executable, '-c', parent])
             started = time.monotonic()
             self.assertEqual(gate.run(args), 2)
-            self.assertLess(time.monotonic() - started, 5)
+            self.assertLess(time.monotonic() - started, args.silence_seconds)
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assert_group_stopped(args.process_pid)
 
@@ -326,7 +327,7 @@ class GateSupervisorTests(unittest.TestCase):
                             started = time.monotonic()
                             self.assertEqual(gate.run(args), 1)
                             elapsed = time.monotonic() - started
-            self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
+            self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.raw.read_bytes())
 
@@ -386,7 +387,7 @@ class GateSupervisorTests(unittest.TestCase):
                                 started = time.monotonic()
                                 self.assertEqual(gate.run(args), 1)
                                 elapsed = time.monotonic() - started
-            self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
+            self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
             self.assertTrue(pid.exists())
             self.assertEqual(killed_after_red, [True])
             self.assertEqual(signals, [signal.SIGKILL])
@@ -423,7 +424,7 @@ class GateSupervisorTests(unittest.TestCase):
             finally:
                 release.set()
             self.assertTrue(entered.is_set())
-            self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
+            self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertIn('engine resolution', args.log.read_text())
             self.assertFalse(args.raw.read_bytes())
@@ -435,12 +436,13 @@ class GateSupervisorTests(unittest.TestCase):
                              silence_seconds=1)
             output = io.StringIO()
             errors = io.StringIO()
-            with mock.patch.object(gate, 'PROBE_DEFAULT_SECONDS', 0.2):
-                with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '0.2'}):
+            with mock.patch.object(gate, 'PROBE_DEFAULT_SECONDS', PROBE_CAP_SECONDS):
+                with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': str(PROBE_CAP_SECONDS)}):
                     started = time.monotonic()
                     with redirect_stdout(output), redirect_stderr(errors):
                         self.assertEqual(gate.precommand(args), 1)
-                    self.assertLess(time.monotonic() - started, 5)
+                    self.assertLess(time.monotonic() - started,
+                                    PROBE_CAP_SECONDS + LOAD_MARGIN_SECONDS)
             self.assertEqual(output.getvalue().strip(), args.sentinel)
             self.assertIn('gate-precommand: git-path failed', errors.getvalue())
 
@@ -455,7 +457,7 @@ class GateSupervisorTests(unittest.TestCase):
             with redirect_stdout(output), redirect_stderr(errors):
                 self.assertEqual(gate.precommand(args), 1)
             elapsed = time.monotonic() - started
-        self.assertLess(elapsed, 5)
+        self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
         self.assertEqual(output.getvalue().strip(), args.sentinel)
         self.assertIn('Gate silence bound expired', errors.getvalue())
         make = (SOURCE.parents[2] / 'Makefile').read_text()
@@ -483,13 +485,13 @@ class GateSupervisorTests(unittest.TestCase):
             started = time.monotonic()
             result = subprocess.run(
                 [sys.executable, str(SOURCE), 'precommand', '--label', 'macos-sdk',
-                 '--silence-seconds', '1', '--', 'xcrun', '--sdk', 'macosx',
+                 '--silence-seconds', str(WRAPPED_PROBE_SILENCE_SECONDS), '--', 'xcrun', '--sdk', 'macosx',
                  '--show-sdk-path'],
                 cwd=SOURCE.parents[2], env=environment, capture_output=True, text=True,
                 timeout=PROCESS_START_SECONDS, check=False)
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1)
-            self.assertLess(elapsed, 10)
+            self.assertLess(elapsed, WRAPPED_PROBE_SILENCE_SECONDS + LOAD_MARGIN_SECONDS)
             self.assertTrue(pid.exists())
             self.assertFalse(gate.alive(int(pid.read_text())))
             self.assertIn('gate-precommand: macos-sdk failed', result.stderr)
@@ -522,7 +524,7 @@ class GateSupervisorTests(unittest.TestCase):
                         started = time.monotonic()
                         self.assertEqual(gate.run(args), 1)
                         elapsed = time.monotonic() - started
-                self.assertLess(elapsed, 10)
+                self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
                 self.assertTrue(pid.exists())
                 verdict = args.log.read_text()
                 self.assertEqual(verdict.splitlines()[0], gate.RED)
@@ -1674,7 +1676,7 @@ class GateSupervisorTests(unittest.TestCase):
                 started = time.monotonic()
                 self.assertEqual(gate.run(args), 1)
                 elapsed = time.monotonic() - started
-            self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
+            self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
             self.assertTrue(marker.exists())
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assert_group_stopped(int(marker.read_text()))

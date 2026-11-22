@@ -15,7 +15,7 @@ import tempfile
 import time
 import unittest
 from unittest import mock
-from process_bounds import PROCESS_START_SECONDS
+from process_bounds import LOAD_MARGIN_SECONDS, PROCESS_START_SECONDS
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -28,7 +28,6 @@ WAIT_SECONDS = 1
 HOLDER_SECONDS = 10
 BEHAVIOUR_SECONDS = 5
 KILL_SILENCE_SECONDS = 1
-LOAD_MARGIN_SECONDS = 30
 HOLDER_READY_SIGNAL = 'holder-ready'
 CHILD_READY_SIGNAL = 'child-ready'
 ANCESTORS_READY_SIGNAL = 'ancestors-ready'

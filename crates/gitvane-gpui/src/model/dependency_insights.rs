@@ -6,20 +6,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
-    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, ReleaseFetch, ReleaseUpdate,
+    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, ReleaseFetch, ReleaseStatus,
     is_dependency_source, summarize_file,
 };
 pub use gitvane_core::dependency_policy::RiskGroup;
-use gitvane_core::dependency_policy::{
-    PolicySnapshot, StatusInput, UpdateStatus, evaluate, risk_group,
-};
+use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions};
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryDiff,
     DependencyInventoryOutcome, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
-    DependencyPolicyState, DependencyRelation, DependencyUnavailable, Ecosystem,
+    DependencyPolicy, DependencyPolicyState, DependencyRelation, DependencyUnavailable, Ecosystem,
     ReleaseAvailability, ReleaseState,
 };
 
@@ -69,7 +67,6 @@ pub enum DependencyAction {
     SortBy(DependencyColumn),
     ToggleGroup(RiskGroup),
     MoveSelection(DependencyStep),
-    OpenSelected,
     OpenRowMenu(usize),
     CloseRowMenu,
     CopyPackageUrl(usize),
@@ -94,47 +91,7 @@ pub enum DependencyColumn {
     Status,
 }
 
-pub const DEPENDENCY_COLUMNS: [DependencyColumn; 9] = [
-    DependencyColumn::Package,
-    DependencyColumn::Ecosystem,
-    DependencyColumn::Manifest,
-    DependencyColumn::Current,
-    DependencyColumn::Wanted,
-    DependencyColumn::Latest,
-    DependencyColumn::Update,
-    DependencyColumn::Advisories,
-    DependencyColumn::Status,
-];
-
 impl DependencyColumn {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Package => copy::DEPENDENCY_COLUMN_PACKAGE,
-            Self::Ecosystem => copy::DEPENDENCY_COLUMN_ECOSYSTEM,
-            Self::Manifest => copy::DEPENDENCY_COLUMN_MANIFEST,
-            Self::Current => copy::DEPENDENCY_COLUMN_CURRENT,
-            Self::Wanted => copy::DEPENDENCY_COLUMN_WANTED,
-            Self::Latest => copy::DEPENDENCY_COLUMN_LATEST,
-            Self::Update => copy::DEPENDENCY_COLUMN_UPDATE,
-            Self::Advisories => copy::DEPENDENCY_COLUMN_ADVISORIES,
-            Self::Status => copy::DEPENDENCY_COLUMN_STATUS,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Package => "package",
-            Self::Ecosystem => "ecosystem",
-            Self::Manifest => "manifest",
-            Self::Current => "current",
-            Self::Wanted => "wanted",
-            Self::Latest => "latest",
-            Self::Update => "update",
-            Self::Advisories => "advisories",
-            Self::Status => "status",
-        }
-    }
-
     fn compare(
         self,
         a: (&DependencyNode, &NodeFacts),
@@ -144,13 +101,13 @@ impl DependencyColumn {
         match self {
             Self::Package => a.0.identity.name.cmp(&b.0.identity.name),
             Self::Ecosystem => {
-                ecosystem_label(a.0.identity.ecosystem).cmp(ecosystem_label(b.0.identity.ecosystem))
+                ecosystem_tag(a.0.identity.ecosystem).cmp(ecosystem_tag(b.0.identity.ecosystem))
             }
             Self::Manifest => a.0.manifest.cmp(&b.0.manifest),
-            Self::Current => a.0.resolved_version.cmp(&b.0.resolved_version),
-            Self::Wanted => left.wanted().cmp(&right.wanted()),
-            Self::Latest => left.latest().cmp(&right.latest()),
-            Self::Update => left.update().cmp(&right.update()),
+            Self::Current => compare_versions(&a.0.resolved_version, &b.0.resolved_version),
+            Self::Wanted => compare_optional_versions(left.wanted(), right.wanted()),
+            Self::Latest => compare_optional_versions(left.latest(), right.latest()),
+            Self::Update => right.update().cmp(&left.update()),
             Self::Advisories => left.advisory_ids.len().cmp(&right.advisory_ids.len()),
             Self::Status => left.risk.cmp(&right.risk),
         }
@@ -173,6 +130,20 @@ impl Default for DependencySort {
 enum Line {
     Group { group: RiskGroup, count: usize, collapsed: bool },
     Row(usize),
+}
+
+fn compare_optional_versions(left: Option<&str>, right: Option<&str>) -> Compare {
+    match (left, right) {
+        (Some(left), Some(right)) => compare_versions(left, right),
+        (left, right) => left.is_some().cmp(&right.is_some()),
+    }
+}
+
+pub fn ecosystem_tag(ecosystem: Ecosystem) -> &'static str {
+    match ecosystem {
+        Ecosystem::Npm => copy::DEPENDENCY_ECOSYSTEM_NPM,
+        Ecosystem::CratesIo => copy::DEPENDENCY_TAG_CARGO,
+    }
 }
 
 pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
@@ -717,7 +688,7 @@ impl DependencyInsightsModel {
 struct ReleaseFacts {
     latest: String,
     wanted: Option<String>,
-    update: Option<ReleaseUpdate>,
+    update: Option<UpdateKind>,
 }
 
 #[derive(Debug)]
@@ -725,7 +696,6 @@ pub(super) struct NodeFacts {
     pub(super) outdated: bool,
     pub(super) current: bool,
     pub(super) vulnerable: bool,
-    advisory: DependencyStatus,
     status: DependencyStatus,
     meta: Option<String>,
     risk: RiskGroup,
@@ -733,6 +703,12 @@ pub(super) struct NodeFacts {
     advisory_ids: Vec<String>,
     pub(super) search: String,
 }
+
+const UP_TO_DATE_STATUS: DependencyStatus = DependencyStatus {
+    text: copy::DEPENDENCY_GROUP_UP_TO_DATE,
+    tone: BadgeTone::Accent,
+    icon: IconName::Check,
+};
 
 impl NodeFacts {
     fn latest(&self) -> Option<&str> {
@@ -743,105 +719,57 @@ impl NodeFacts {
         self.release.as_ref().and_then(|release| release.wanted.as_deref())
     }
 
-    fn update(&self) -> Option<ReleaseUpdate> {
+    fn update(&self) -> Option<UpdateKind> {
         self.release.as_ref().and_then(|release| release.update)
     }
 
-    fn reevaluate(&mut self, node: &DependencyNode, policies: Option<&PolicySnapshot>) {
-        self.meta = None;
-        self.status = self.advisory;
-        self.risk = if self.vulnerable { RiskGroup::Vulnerable } else { RiskGroup::UpToDate };
-        let Some(release) = &self.release else {
-            return;
-        };
-        let current = node.resolved_version.as_str();
-        let latest = match release.update {
-            Some(_) => release.latest.as_str(),
-            None => current,
-        };
-        let default_state = DependencyPolicyState::default();
-        let (state, today) = match policies {
-            Some(policies) => (&policies.state, policies.today),
-            None => (&default_state, 0),
-        };
-        let input = StatusInput {
-            ecosystem: node.identity.ecosystem,
-            package: &node.identity.name,
-            manifest: Some(&node.manifest),
-            current,
-            latest,
-            release_day: None,
-            advisories: &self.advisory_ids,
-        };
-        let evaluated = match evaluate(&input, state, today) {
-            Ok(evaluated) => evaluated,
-            Err(_) => {
-                self.status = status_copy(Some(DependencyInsightStatus::Failed));
-                self.risk = RiskGroup::Vulnerable;
-                return;
+    fn apply_status(&mut self, status: &ReleaseStatus, today: i64) {
+        match status {
+            ReleaseStatus::Failed => {
+                self.status = status_copy(Some(DependencyInsightStatus::Failed))
             }
-        };
-        if matches!(evaluated, UpdateStatus::UpToDate) && self.advisory.tone != BadgeTone::Accent {
-            return;
+            ReleaseStatus::Evaluated { status: UpdateStatus::UpToDate, .. } => {}
+            ReleaseStatus::Evaluated { status, risk } => {
+                (self.status, self.meta) = update_status_parts(status, today);
+                self.risk = *risk;
+            }
         }
-        self.risk = risk_group(&evaluated, current, latest);
-        let (text, tone, icon, meta) = update_status_parts(&evaluated, today);
-        self.status = DependencyStatus { text, tone, icon };
-        self.meta = meta;
     }
 }
 
-fn update_status_parts(
-    status: &UpdateStatus,
-    today: i64,
-) -> (&'static str, BadgeTone, IconName, Option<String>) {
+fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, Option<String>) {
     let days_left = |expires: Option<i64>| {
         expires.map(|day| copy::dependency_status_days_left(day.saturating_sub(today)))
     };
+    let view = |text, tone, icon| DependencyStatus { text, tone, icon };
     match status {
-        UpdateStatus::UpToDate => {
-            (copy::DEPENDENCY_STATUS_UP_TO_DATE, BadgeTone::Accent, IconName::Check, None)
-        }
+        UpdateStatus::UpToDate => (UP_TO_DATE_STATUS, None),
         UpdateStatus::Vulnerable { cooldown_bypassed } => (
-            copy::DEPENDENCY_FILTER_VULNERABLE,
-            BadgeTone::Danger,
-            IconName::TriangleAlert,
+            view(copy::DEPENDENCY_FILTER_VULNERABLE, BadgeTone::Danger, IconName::TriangleAlert),
             cooldown_bypassed.then(|| copy::DEPENDENCY_STATUS_COOLDOWN_BYPASSED.to_owned()),
         ),
         UpdateStatus::Waived { expires_day } => (
-            copy::DEPENDENCY_STATUS_WAIVED,
-            BadgeTone::Neutral,
-            IconName::EyeOff,
+            view(copy::DEPENDENCY_STATUS_WAIVED, BadgeTone::Neutral, IconName::EyeOff),
             days_left(*expires_day),
         ),
         UpdateStatus::Cooling { days_left } => (
-            copy::DEPENDENCY_STATUS_COOLING,
-            BadgeTone::Neutral,
-            IconName::Clock,
+            view(copy::DEPENDENCY_STATUS_COOLING, BadgeTone::Neutral, IconName::Clock),
             Some(copy::dependency_status_days_left(*days_left)),
         ),
         UpdateStatus::Deferred { days_left: remaining } => (
-            copy::DEPENDENCY_STATUS_DEFERRED,
-            BadgeTone::Neutral,
-            IconName::Clock,
+            view(copy::DEPENDENCY_STATUS_DEFERRED, BadgeTone::Neutral, IconName::Clock),
             remaining.map(copy::dependency_status_days_left),
         ),
         UpdateStatus::Skipped { version, .. } => (
-            copy::DEPENDENCY_STATUS_SKIPPED,
-            BadgeTone::Neutral,
-            IconName::EyeOff,
+            view(copy::DEPENDENCY_STATUS_SKIPPED, BadgeTone::Neutral, IconName::EyeOff),
             Some(version.clone()),
         ),
         UpdateStatus::Stayed { version, .. } => (
-            copy::DEPENDENCY_STATUS_STAYED,
-            BadgeTone::Neutral,
-            IconName::EyeOff,
+            view(copy::DEPENDENCY_STATUS_STAYED, BadgeTone::Neutral, IconName::EyeOff),
             Some(version.clone()),
         ),
         UpdateStatus::Outdated { lapsed } => (
-            copy::DEPENDENCY_FILTER_OUTDATED,
-            BadgeTone::Warning,
-            IconName::CircleDot,
+            view(copy::DEPENDENCY_FILTER_OUTDATED, BadgeTone::Warning, IconName::CircleDot),
             lapsed.map(|_| copy::DEPENDENCY_STATUS_LAPSED.to_owned()),
         ),
     }
@@ -854,7 +782,6 @@ struct InventoryData {
     manifests: Vec<String>,
     releases_offline: bool,
     truncated: bool,
-    policies: Option<PolicySnapshot>,
 }
 
 impl InventoryData {
@@ -863,32 +790,26 @@ impl InventoryData {
             ReleaseFetch::Offline => self.releases_offline = true,
             ReleaseFetch::Fetched(fetched) => {
                 for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
-                    if matches!(node.relation, DependencyRelation::Direct) {
-                        let row = fetched.rows.iter().find(|row| {
-                            row.identity == node.identity
-                                && row.resolved_version == node.resolved_version
-                        });
-                        facts.outdated = row.is_some_and(|row| row.update.is_some());
-                        facts.current = row.is_some_and(|row| row.update.is_none());
-                        facts.release = row.and_then(|row| {
-                            Some(ReleaseFacts {
-                                latest: row.latest.clone()?,
-                                wanted: row.wanted.clone(),
-                                update: row.update,
-                            })
-                        });
-                        facts.reevaluate(node, self.policies.as_ref());
+                    if !matches!(node.relation, DependencyRelation::Direct) {
+                        continue;
                     }
+                    let Some(row) = fetched.rows.iter().find(|row| {
+                        row.identity == node.identity
+                            && row.resolved_version == node.resolved_version
+                    }) else {
+                        continue;
+                    };
+                    facts.outdated = row.update.is_some();
+                    facts.current = row.update.is_none();
+                    facts.release = Some(ReleaseFacts {
+                        latest: row.latest.clone(),
+                        wanted: row.wanted.clone(),
+                        update: row.update,
+                    });
+                    facts.apply_status(&row.status, fetched.today);
                 }
             }
         }
-    }
-
-    fn apply_policies(&mut self, policies: PolicySnapshot) {
-        for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
-            facts.reevaluate(node, Some(&policies));
-        }
-        self.policies = Some(policies);
     }
 }
 
@@ -942,14 +863,14 @@ struct InventoryState {
     compare_load: CompareLoad,
     origin: OriginLoad,
     facets: Vec<FacetValue>,
-    policies: Option<PolicySnapshot>,
+    policies: Vec<DependencyPolicy>,
+    today: i64,
     query: String,
     compare: bool,
     sidebar_hidden: bool,
     flat: bool,
     sort: DependencySort,
     group_toggles: BTreeSet<RiskGroup>,
-    cursor: Option<usize>,
     menu: Option<usize>,
     base: String,
     head: String,
@@ -996,13 +917,11 @@ pub struct DependencyInventoryRowView {
     pub direct: bool,
     pub wanted: Option<String>,
     pub latest: Option<String>,
-    pub behind: bool,
     pub update: Option<(&'static str, BadgeTone)>,
     pub advisories: usize,
     pub status: DependencyStatus,
     pub status_meta: Option<String>,
     pub selected: bool,
-    pub cursor: bool,
     pub menu_open: bool,
 }
 
@@ -1062,21 +981,20 @@ fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts 
         None => DependencyInsightStatus::Unknown,
     };
     let vulnerable = status == DependencyInsightStatus::Vulnerable;
-    let advisory = if vulnerable {
-        DependencyStatus {
+    let shown = match status {
+        DependencyInsightStatus::Clear => UP_TO_DATE_STATUS,
+        DependencyInsightStatus::Vulnerable => DependencyStatus {
             text: copy::DEPENDENCY_FILTER_VULNERABLE,
             tone: BadgeTone::Danger,
             icon: IconName::TriangleAlert,
-        }
-    } else {
-        status_copy(Some(status))
+        },
+        other => status_copy(Some(other)),
     };
     NodeFacts {
         outdated: false,
         current: false,
         vulnerable,
-        advisory,
-        status: advisory,
+        status: shown,
         meta: None,
         risk: if vulnerable { RiskGroup::Vulnerable } else { RiskGroup::UpToDate },
         release: None,
@@ -1107,46 +1025,37 @@ fn inventory_row_view(
         DependencyRelation::Direct => None,
     };
     let update = facts.update().map(|update| match update {
-        ReleaseUpdate::Patch => (copy::DEPENDENCY_UPDATE_PATCH, BadgeTone::Neutral),
-        ReleaseUpdate::Minor => (copy::DEPENDENCY_UPDATE_MINOR, BadgeTone::Warning),
-        ReleaseUpdate::Major => (copy::DEPENDENCY_UPDATE_MAJOR, BadgeTone::Danger),
+        UpdateKind::Patch => (copy::DEPENDENCY_UPDATE_PATCH, BadgeTone::Neutral),
+        UpdateKind::Minor => (copy::DEPENDENCY_UPDATE_MINOR, BadgeTone::Warning),
+        UpdateKind::Major => (copy::DEPENDENCY_UPDATE_MAJOR, BadgeTone::Danger),
     });
     DependencyInventoryRowView {
         key,
         name: node.identity.name.clone(),
         version: node.resolved_version.clone(),
-        ecosystem: ecosystem_label(node.identity.ecosystem),
+        ecosystem: ecosystem_tag(node.identity.ecosystem),
         via,
         manifest: node.manifest.clone(),
         direct: matches!(node.relation, DependencyRelation::Direct),
         wanted: facts.wanted().map(str::to_owned),
         latest: facts.latest().map(str::to_owned),
-        behind: update.is_some(),
         update,
         advisories: facts.advisory_ids.len(),
         status: facts.status,
         status_meta: facts.meta.clone(),
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
-        cursor: state.cursor == Some(key),
         menu_open: state.menu == Some(key),
     }
 }
 
 fn risk_label(group: RiskGroup) -> &'static str {
     match group {
-        RiskGroup::Vulnerable => copy::DEPENDENCY_GROUP_VULNERABLE,
+        RiskGroup::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
         RiskGroup::MajorBehind => copy::DEPENDENCY_GROUP_MAJOR,
         RiskGroup::MinorBehind => copy::DEPENDENCY_GROUP_MINOR,
-        RiskGroup::Cooling => copy::DEPENDENCY_GROUP_COOLING,
+        RiskGroup::Cooling => copy::DEPENDENCY_STATUS_COOLING,
         RiskGroup::DeferredOrSkipped => copy::DEPENDENCY_GROUP_DEFERRED,
         RiskGroup::UpToDate => copy::DEPENDENCY_GROUP_UP_TO_DATE,
-    }
-}
-
-fn ecosystem_slug(ecosystem: Ecosystem) -> &'static str {
-    match ecosystem {
-        Ecosystem::Npm => copy::DEPENDENCY_PURL_NPM,
-        Ecosystem::CratesIo => copy::DEPENDENCY_PURL_CARGO,
     }
 }
 
@@ -1233,7 +1142,6 @@ impl DependencyInsightsModel {
     }
 
     pub fn open_menu(&mut self, key: usize) {
-        self.inventory.cursor = Some(key);
         self.inventory.menu = Some(key);
     }
 
@@ -1247,18 +1155,13 @@ impl DependencyInsightsModel {
         };
         let node = data.nodes.get(key)?;
         Some(copy::dependency_package_url(
-            ecosystem_slug(node.identity.ecosystem),
+            ecosystem_tag(node.identity.ecosystem),
             &node.identity.name,
             &node.resolved_version,
         ))
     }
 
-    pub fn select_cursor(&mut self) -> Option<DependencySelection> {
-        let key = self.inventory.cursor?;
-        self.select_row(key)
-    }
-
-    pub fn move_cursor(&mut self, step: DependencyStep) -> Option<usize> {
+    pub fn step_selection(&mut self, step: DependencyStep) -> Option<(usize, DependencySelection)> {
         let InventoryLoad::Ready(data) = &self.inventory.load else {
             return None;
         };
@@ -1271,18 +1174,22 @@ impl DependencyInsightsModel {
                 Line::Group { .. } => None,
             })
             .collect();
-        let position = self
+        let current = self
             .inventory
-            .cursor
-            .and_then(|cursor| rows.iter().position(|&(_, key)| key == cursor));
-        let next = match (position, step) {
+            .selected
+            .as_ref()
+            .and_then(|selected| rows.iter().position(|&(_, key)| key == selected.key));
+        let next = match (current, step) {
             (None, _) => 0,
             (Some(at), DependencyStep::Previous) => at.saturating_sub(1),
             (Some(at), DependencyStep::Next) => (at + 1).min(rows.len().saturating_sub(1)),
         };
         let (line, key) = *rows.get(next)?;
-        self.inventory.cursor = Some(key);
-        Some(line)
+        if current == Some(next) {
+            return None;
+        }
+        self.inventory.menu = None;
+        self.select_row(key).map(|selection| (line, selection))
     }
 
     fn lines(&self, data: &InventoryData) -> Vec<Line> {
@@ -1307,7 +1214,8 @@ impl DependencyInsightsModel {
         rows.sort_by(|a, b| {
             let group = if grouped { a.2.risk.cmp(&b.2.risk) } else { Compare::Equal };
             let column = state.sort.column.compare((a.1, a.2), (b.1, b.2));
-            group.then(if state.sort.ascending { column } else { column.reverse() })
+            let ordered = if state.sort.ascending { column } else { column.reverse() };
+            group.then(ordered).then_with(|| a.1.identity.name.cmp(&b.1.identity.name))
         });
         if !grouped {
             return rows.into_iter().map(|(key, ..)| Line::Row(key)).collect();
@@ -1371,11 +1279,8 @@ impl DependencyInsightsModel {
     }
 
     pub fn apply_policies(&mut self, state: DependencyPolicyState, today: i64) {
-        let snapshot = PolicySnapshot { state, today };
-        if let InventoryLoad::Ready(data) = &mut self.inventory.load {
-            data.apply_policies(snapshot.clone());
-        }
-        self.inventory.policies = Some(snapshot);
+        self.inventory.policies = state.policies;
+        self.inventory.today = today;
     }
 
     pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
@@ -1387,6 +1292,7 @@ impl DependencyInsightsModel {
         state.details.begin();
         state.origins.begin();
         state.selected = None;
+        state.menu = None;
         state.origin = OriginLoad::Idle;
         state.loaded_head = head.clone();
         DependencyInventoryLoad { generation: state.loads.begin(), head }
@@ -1431,7 +1337,6 @@ impl DependencyInsightsModel {
                     manifests,
                     releases_offline: false,
                     truncated,
-                    policies: self.inventory.policies.clone(),
                 };
                 (InventoryLoad::Ready(data), Some(read.direct))
             }
@@ -1660,10 +1565,7 @@ impl DependencyInsightsModel {
                     manifests: &data.manifests,
                 };
                 view.facets = filter.groups(&data.nodes, &data.facts);
-                if let Some(snapshot) = &state.policies {
-                    view.policies =
-                        policy_views(&snapshot.state.policies, snapshot.today, &data.nodes);
-                }
+                view.policies = policy_views(&state.policies, state.today, &data.nodes);
                 let lines = self.lines_from(data, &filter);
                 view.truncated = data.truncated;
                 view.releases_offline = data.releases_offline;

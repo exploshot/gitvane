@@ -4,41 +4,85 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, MouseButton, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, badge, icon_button,
-    icon_sized, meta_text, pressable,
+    ActionHandler, IconButtonKind, IconName, IconSize, action_click, badge, count_badge,
+    icon_button, icon_sized, meta_text, pressable, status_dot,
 };
 use crate::copy;
 use crate::element_ids::{
-    dependencies_group_id, dependencies_header_id, dependencies_menu_copy_id, dependencies_menu_id,
-    dependencies_menu_open_id, dependencies_row_id,
+    DEPENDENCIES_PART_GROUP, DEPENDENCIES_PART_HEADER, DEPENDENCIES_PART_MENU,
+    DEPENDENCIES_PART_MENU_COPY, DEPENDENCIES_PART_MENU_OPEN, dependencies_part_id,
+    dependencies_row_id,
 };
 use crate::model::{
-    DEPENDENCY_COLUMNS, DependencyAction, DependencyColumn, DependencyGroupView,
-    DependencyInventoryRowView, DependencySort,
+    DependencyAction, DependencyColumn, DependencyGroupView, DependencyInventoryRowView,
+    DependencySort,
 };
-use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
+use crate::molecules::{
+    DropdownAlign, dropdown_host, fixed_column, graph_row_states, menu_row, name_column,
+};
 use crate::theme;
 
-fn column_width(column: DependencyColumn) -> f32 {
-    match column {
-        DependencyColumn::Package => theme::DEPENDENCY_COLUMN_PACKAGE_MIN_PX,
-        DependencyColumn::Ecosystem => theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX,
-        DependencyColumn::Manifest => theme::DEPENDENCY_COLUMN_MANIFEST_PX,
-        DependencyColumn::Current | DependencyColumn::Wanted | DependencyColumn::Latest => {
-            theme::DEPENDENCY_COLUMN_VERSION_PX
-        }
-        DependencyColumn::Update => theme::DEPENDENCY_COLUMN_UPDATE_PX,
-        DependencyColumn::Advisories => theme::DEPENDENCY_COLUMN_ADVISORIES_PX,
-        DependencyColumn::Status => theme::DEPENDENCY_COLUMN_STATUS_PX,
-    }
+struct ColumnSpec {
+    column: DependencyColumn,
+    label: &'static str,
+    width: Option<f32>,
 }
 
-fn column_frame(column: DependencyColumn) -> Div {
-    let frame = div().min_w_0().truncate();
-    match column {
-        DependencyColumn::Package => frame.flex_1().min_w(px(column_width(column))),
-        _ => frame.w(px(column_width(column))).flex_none(),
+const COLUMNS: [ColumnSpec; 9] = [
+    ColumnSpec {
+        column: DependencyColumn::Package,
+        label: copy::DEPENDENCY_COLUMN_PACKAGE,
+        width: None,
+    },
+    ColumnSpec {
+        column: DependencyColumn::Ecosystem,
+        label: copy::DEPENDENCY_COLUMN_ECOSYSTEM,
+        width: Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Manifest,
+        label: copy::DEPENDENCY_COLUMN_MANIFEST,
+        width: Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Current,
+        label: copy::DEPENDENCY_COLUMN_CURRENT,
+        width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Wanted,
+        label: copy::DEPENDENCY_COLUMN_WANTED,
+        width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Latest,
+        label: copy::DEPENDENCY_COLUMN_LATEST,
+        width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Update,
+        label: copy::DEPENDENCY_COLUMN_UPDATE,
+        width: Some(theme::DEPENDENCY_COLUMN_UPDATE_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Advisories,
+        label: copy::DEPENDENCY_COLUMN_ADVISORIES,
+        width: Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Status,
+        label: copy::DEPENDENCY_COLUMN_STATUS,
+        width: Some(theme::DEPENDENCY_COLUMN_STATUS_PX),
+    },
+];
+
+fn column_frame(spec: &ColumnSpec) -> Div {
+    match spec.width {
+        Some(width) => fixed_column(width),
+        None => name_column(),
     }
+    .min_w_0()
+    .truncate()
 }
 
 fn row_frame() -> Div {
@@ -51,44 +95,62 @@ fn row_frame() -> Div {
         .gap_2()
 }
 
-fn version_cell(column: DependencyColumn, text: Option<&str>, behind: bool) -> Div {
-    let palette = theme::palette();
-    let (label, color) = match text {
-        Some(text) if behind => (text, palette.warning),
-        Some(text) => (text, palette.text_secondary),
-        None => (copy::DEPENDENCY_CELL_EMPTY, palette.text_faint),
-    };
-    column_frame(column)
-        .text_xs()
-        .text_color(rgb(color))
-        .child(SharedString::from(label.to_owned()))
+fn version_text(text: Option<&str>, color: u32) -> Div {
+    let label = text.map_or_else(
+        || SharedString::from(copy::DEPENDENCY_CELL_EMPTY),
+        |text| SharedString::from(text.to_owned()),
+    );
+    div().text_xs().text_color(rgb(color)).child(label)
 }
 
-fn package_cell(row: &DependencyInventoryRowView) -> Div {
+fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
     let palette = theme::palette();
-    let dot = div().flex_none().size(px(theme::DEPENDENCY_DOT_PX)).rounded_full().map(|dot| {
-        if row.direct {
-            dot.bg(rgb(palette.accent))
-        } else {
-            dot.border(px(theme::DEPENDENCY_DOT_BORDER_PX)).border_color(rgb(palette.text_faint))
+    let frame = column_frame(spec);
+    match spec.column {
+        DependencyColumn::Package => {
+            let dot = if row.direct { palette.accent } else { palette.text_faint };
+            frame
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(status_dot(dot))
+                .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
+                .children(row.via.iter().map(|via| meta_text(SharedString::from(via.clone()))))
         }
-    });
-    column_frame(DependencyColumn::Package)
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(dot)
-        .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
-        .children(row.via.iter().map(|via| meta_text(SharedString::from(via.clone()))))
-}
-
-fn status_cell(row: &DependencyInventoryRowView) -> Div {
-    column_frame(DependencyColumn::Status)
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(badge(row.status.text, row.status.tone))
-        .children(row.status_meta.iter().map(|meta| meta_text(SharedString::from(meta.clone()))))
+        DependencyColumn::Ecosystem => frame.child(meta_text(row.ecosystem)),
+        DependencyColumn::Manifest => {
+            frame.child(meta_text(SharedString::from(row.manifest.clone())))
+        }
+        DependencyColumn::Current => {
+            frame.child(version_text(Some(&row.version), palette.text_secondary))
+        }
+        DependencyColumn::Wanted => {
+            let color = match row.wanted.as_deref() {
+                Some(wanted) if wanted != row.version => palette.text_secondary,
+                _ => palette.text_faint,
+            };
+            frame.child(version_text(row.wanted.as_deref(), color))
+        }
+        DependencyColumn::Latest => {
+            let color = if row.update.is_some() { palette.warning } else { palette.text_secondary };
+            frame.child(version_text(row.latest.as_deref(), color))
+        }
+        DependencyColumn::Update => frame.child(row.update.map_or_else(
+            || div().child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
+            |(label, tone)| div().child(badge(label, tone)),
+        )),
+        DependencyColumn::Advisories => {
+            frame.child(div().child(count_badge(row.advisories.to_string())))
+        }
+        DependencyColumn::Status => frame
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(badge(row.status.text, row.status.tone))
+            .children(
+                row.status_meta.iter().map(|meta| meta_text(SharedString::from(meta.clone()))),
+            ),
+    }
 }
 
 fn menu_control(
@@ -99,7 +161,7 @@ fn menu_control(
     let toggle = Rc::clone(on_action);
     let open = row.menu_open;
     let trigger = icon_button(
-        dependencies_menu_id(key),
+        dependencies_part_id(DEPENDENCIES_PART_MENU, key),
         IconName::Ellipsis,
         copy::DEPENDENCY_ROW_MENU_LABEL,
         IconButtonKind::Compact { enabled: true },
@@ -118,14 +180,14 @@ fn menu_control(
             .flex()
             .flex_col()
             .child(menu_row(
-                dependencies_menu_open_id(key),
+                dependencies_part_id(DEPENDENCIES_PART_MENU_OPEN, key),
                 copy::DEPENDENCY_ROW_MENU_OPEN,
                 true,
                 false,
                 action_click(on_action, DependencyAction::SelectRow(key)),
             ))
             .child(menu_row(
-                dependencies_menu_copy_id(key),
+                dependencies_part_id(DEPENDENCIES_PART_MENU_COPY, key),
                 copy::DEPENDENCY_ROW_MENU_COPY_URL,
                 true,
                 false,
@@ -144,51 +206,26 @@ pub fn dependency_inventory_row(
     row: &DependencyInventoryRowView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Stateful<Div> {
-    let palette = theme::palette();
     let key = row.key;
     let context = Rc::clone(on_action);
-    let update = row.update.map_or_else(
-        || div().child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
-        |(label, tone)| div().child(badge(label, tone)),
-    );
-    let advisories = match row.advisories {
-        0 => div().child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
-        count => div().child(badge(count.to_string(), BadgeTone::Danger)),
-    };
     let body = row_frame()
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             context(DependencyAction::OpenRowMenu(key), cx)
         })
-        .when(row.cursor, |body| body.bg(rgb(palette.wash_hover)))
-        .when(row.selected, |body| body.bg(palette.accent_bg.rgba()))
-        .child(package_cell(row))
-        .child(column_frame(DependencyColumn::Ecosystem).child(meta_text(row.ecosystem)))
-        .child(
-            column_frame(DependencyColumn::Manifest)
-                .child(meta_text(SharedString::from(row.manifest.clone()))),
-        )
-        .child(version_cell(DependencyColumn::Current, Some(&row.version), false))
-        .child(version_cell(
-            DependencyColumn::Wanted,
-            row.wanted.as_deref().filter(|wanted| *wanted != row.version),
-            false,
-        ))
-        .child(version_cell(DependencyColumn::Latest, row.latest.as_deref(), row.behind))
-        .child(column_frame(DependencyColumn::Update).child(update))
-        .child(column_frame(DependencyColumn::Advisories).child(advisories))
-        .child(status_cell(row))
+        .children(COLUMNS.iter().map(|spec| cell(spec, row)))
         .child(
             div()
                 .w(px(theme::DEPENDENCY_COLUMN_ACTION_PX))
                 .flex_none()
                 .child(menu_control(row, on_action)),
         );
-    pressable(
+    let pressed = pressable(
         body,
-        dependencies_row_id(row.key),
+        dependencies_row_id(key),
         true,
-        action_click(on_action, DependencyAction::SelectRow(row.key)),
-    )
+        action_click(on_action, DependencyAction::SelectRow(key)),
+    );
+    graph_row_states(pressed, row.selected, false, false, false)
 }
 
 pub fn dependency_table_header(
@@ -199,22 +236,22 @@ pub fn dependency_table_header(
     row_frame()
         .border_b_1()
         .border_color(rgb(palette.border))
-        .children(DEPENDENCY_COLUMNS.into_iter().map(|column| {
-            let marker = (sort.column == column).then(|| {
+        .children(COLUMNS.iter().map(|spec| {
+            let marker = (sort.column == spec.column).then(|| {
                 let name = if sort.ascending { IconName::ChevronUp } else { IconName::ChevronDown };
                 icon_sized(name, IconSize::Chip, palette.text_muted)
             });
-            let cell = column_frame(column)
+            let cell = column_frame(spec)
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(meta_text(column.label()))
+                .child(meta_text(spec.label))
                 .children(marker);
             pressable(
                 cell,
-                dependencies_header_id(column.slug()),
+                dependencies_part_id(DEPENDENCIES_PART_HEADER, spec.column as usize),
                 true,
-                action_click(on_action, DependencyAction::SortBy(column)),
+                action_click(on_action, DependencyAction::SortBy(spec.column)),
             )
         }))
         .child(div().w(px(theme::DEPENDENCY_COLUMN_ACTION_PX)).flex_none())
@@ -235,7 +272,7 @@ pub fn dependency_group_row(
         ))));
     pressable(
         body,
-        dependencies_group_id(group.group as usize),
+        dependencies_part_id(DEPENDENCIES_PART_GROUP, group.group as usize),
         true,
         action_click(on_action, DependencyAction::ToggleGroup(group.group)),
     )

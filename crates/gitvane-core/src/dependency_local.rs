@@ -5,6 +5,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dependency_insights::inventory::diff_inventories_with;
+use dependency_insights::policy::{
+    RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, risk_group, update_kind,
+};
 use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
@@ -12,13 +15,14 @@ use shared_types::{
     DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
     DependencyInsightSelector, DependencyInsightSettings, DependencyInsightStatus,
     DependencyInventory, DependencyInventoryDiff, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyReadLimit, DependencyRevision, DependencyUnavailable,
-    Ecosystem, PackageSource, ReleaseAvailability, ReleaseState,
+    DependencyInventoryRead, DependencyPolicyState, DependencyReadLimit, DependencyRevision,
+    DependencyUnavailable, Ecosystem, PackageSource, ReleaseAvailability, ReleaseState,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::fetch_dependency_inventory;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+use crate::dependency_policy::MILLIS_PER_DAY;
 use crate::dependency_requests::{begin_request, requests};
 
 const INVALID_REPOSITORY: &str = "repository identity is not UTF-8";
@@ -822,16 +826,16 @@ where
 pub struct DependencyReleaseRow {
     pub identity: DependencyIdentity,
     pub resolved_version: String,
-    pub latest: Option<String>,
+    pub latest: String,
     pub wanted: Option<String>,
-    pub update: Option<ReleaseUpdate>,
+    pub update: Option<UpdateKind>,
+    pub status: ReleaseStatus,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ReleaseUpdate {
-    Patch,
-    Minor,
-    Major,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseStatus {
+    Evaluated { status: UpdateStatus, risk: RiskGroup },
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -839,6 +843,7 @@ pub struct FetchedReleases {
     pub rows: Vec<DependencyReleaseRow>,
     pub failed: BTreeMap<Ecosystem, usize>,
     pub beyond_cap: usize,
+    pub today: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -871,24 +876,15 @@ impl FetchedReleases {
     }
 }
 
-fn release_update(releases: &ReleaseAvailability, resolved: &str) -> Result<Option<ReleaseUpdate>> {
+fn release_update(releases: &ReleaseAvailability, resolved: &str) -> Result<Option<UpdateKind>> {
     let Some(latest) =
         releases.latest_stable_overall.as_deref().filter(|_| releases.state == ReleaseState::Known)
     else {
         return Ok(None);
     };
-    let latest = semver::Version::parse(latest).map_err(|error| invalid(&error.to_string()))?;
-    let resolved = semver::Version::parse(resolved).map_err(|error| invalid(&error.to_string()))?;
-    if latest <= resolved {
-        return Ok(None);
-    }
-    Ok(Some(if latest.major != resolved.major {
-        ReleaseUpdate::Major
-    } else if latest.minor != resolved.minor {
-        ReleaseUpdate::Minor
-    } else {
-        ReleaseUpdate::Patch
-    }))
+    let newer = semver::Version::parse(latest).map_err(|error| invalid(&error.to_string()))?
+        > semver::Version::parse(resolved).map_err(|error| invalid(&error.to_string()))?;
+    Ok(newer.then(|| update_kind(resolved, latest)))
 }
 
 fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bool> {
@@ -897,6 +893,7 @@ fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bo
 
 pub async fn fetch_release_rows<F, Fut, C, E>(
     inventory: &[DependencyInsight],
+    policies: &DependencyPolicyState,
     cache: &store::StoreHandle,
     transport: &dyn providers::release::ReleaseTransport,
     load_settings: F,
@@ -912,7 +909,8 @@ where
     if !online_scan_available(&initial) {
         return Ok(ReleaseFetch::Offline);
     }
-    let now = u64::try_from(now_millis()? / 1000).map_err(|error| invalid(&error.to_string()))?;
+    let now_ms = now_millis()?;
+    let now = u64::try_from(now_ms / 1000).map_err(|error| invalid(&error.to_string()))?;
     let candidates: Vec<_> = inventory
         .iter()
         .filter(|row| {
@@ -922,7 +920,12 @@ where
         .filter_map(|row| row.resolved.as_ref().map(|resolved| (row, resolved)))
         .collect();
     let beyond_cap = candidates.len().saturating_sub(MAX_ONLINE_SCAN_ROWS);
-    let mut fetch = FetchedReleases { rows: Vec::new(), failed: BTreeMap::new(), beyond_cap };
+    let mut fetch = FetchedReleases {
+        rows: Vec::new(),
+        failed: BTreeMap::new(),
+        beyond_cap,
+        today: now_ms.div_euclid(MILLIS_PER_DAY),
+    };
     for (row, resolved) in candidates.into_iter().take(MAX_ONLINE_SCAN_ROWS) {
         checkpoint()?;
         let ecosystem = row.identity.ecosystem;
@@ -953,12 +956,42 @@ where
             *fetch.failed.entry(ecosystem).or_insert(0) += 1;
             continue;
         };
+        let Some(latest) = availability.latest_stable_overall.clone() else {
+            continue;
+        };
+        let target = if update.is_some() { latest.as_str() } else { resolved.version.as_str() };
+        let advisories: Vec<String> = row
+            .findings
+            .iter()
+            .filter(|finding| !finding.withdrawn)
+            .map(|finding| finding.identifier.primary.clone())
+            .collect();
+        let input = StatusInput {
+            ecosystem,
+            package: &row.identity.name,
+            manifest: Some(&row.identity.manifest_path),
+            current: &resolved.version,
+            latest: target,
+            release_day: None,
+            advisories: &advisories,
+        };
+        let status = match evaluate(&input, policies, fetch.today) {
+            Ok(status) => {
+                let risk = risk_group(&status, &resolved.version, target);
+                ReleaseStatus::Evaluated { status, risk }
+            }
+            Err(_) => {
+                *fetch.failed.entry(ecosystem).or_insert(0) += 1;
+                ReleaseStatus::Failed
+            }
+        };
         fetch.rows.push(DependencyReleaseRow {
             identity: row.identity.clone(),
             resolved_version: resolved.version.clone(),
-            latest: availability.latest_stable_overall.clone(),
+            latest,
             wanted: availability.latest_within_constraint.clone(),
             update,
+            status,
         });
     }
     Ok(ReleaseFetch::Fetched(fetch))

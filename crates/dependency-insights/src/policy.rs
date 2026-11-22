@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use shared_errors::{Error, Result};
 use shared_types::{
     DependencyPolicy, DependencyPolicyState, EXTEND_DAYS, Ecosystem, MAX_POLICY_HORIZON_DAYS,
@@ -68,6 +70,40 @@ fn breaking_key(version: &str) -> Option<(u64, u64)> {
         return Some((major, 0));
     }
     Some((0, leading_number(parts.next()?)?))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UpdateKind {
+    Patch,
+    Minor,
+    Major,
+}
+
+fn minor_number(version: &str) -> Option<u64> {
+    leading_number(version.trim_start_matches('v').split('.').nth(1)?)
+}
+
+fn numeric_key(version: &str) -> Option<[u64; 3]> {
+    let mut parts = version.trim_start_matches('v').split('.');
+    Some([
+        leading_number(parts.next()?)?,
+        leading_number(parts.next()?)?,
+        leading_number(parts.next()?)?,
+    ])
+}
+
+pub fn compare_versions(left: &str, right: &str) -> Ordering {
+    numeric_key(left).cmp(&numeric_key(right)).then_with(|| left.cmp(right))
+}
+
+pub fn update_kind(current: &str, latest: &str) -> UpdateKind {
+    if is_major_update(current, latest) {
+        UpdateKind::Major
+    } else if minor_number(current) != minor_number(latest) {
+        UpdateKind::Minor
+    } else {
+        UpdateKind::Patch
+    }
 }
 
 fn is_major_update(current: &str, latest: &str) -> bool {
@@ -192,7 +228,9 @@ pub fn risk_group(status: &UpdateStatus, current: &str, latest: &str) -> RiskGro
         | UpdateStatus::Skipped { .. }
         | UpdateStatus::Stayed { .. }
         | UpdateStatus::Waived { .. } => RiskGroup::DeferredOrSkipped,
-        UpdateStatus::Outdated { .. } if is_major_update(current, latest) => RiskGroup::MajorBehind,
+        UpdateStatus::Outdated { .. } if update_kind(current, latest) == UpdateKind::Major => {
+            RiskGroup::MajorBehind
+        }
         UpdateStatus::Outdated { .. } => RiskGroup::MinorBehind,
     }
 }

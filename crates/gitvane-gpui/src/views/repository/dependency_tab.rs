@@ -125,7 +125,7 @@ impl RepositoryView {
             return;
         }
         let epoch = self.dependencies_mut(DiffSlot::History).release_epoch();
-        let fetching = self.runtime.dependency_releases(direct, epoch);
+        let fetching = self.runtime.dependency_releases(&self.path, direct, epoch);
         self.spawn_tracked(
             copy::JOB_FETCHING_DEPENDENCY_RELEASES,
             fetching,
@@ -317,13 +317,9 @@ impl RepositoryView {
                 self.reset_dependency_scroll();
             }
             DependencyAction::MoveSelection(step) => {
-                let line = self.dependencies_mut(DiffSlot::History).move_cursor(step);
-                if let Some(line) = line {
+                let moved = self.dependencies_mut(DiffSlot::History).step_selection(step);
+                if let Some((line, selection)) = moved {
                     self.scroll_dependency_line_into_view(line);
-                }
-            }
-            DependencyAction::OpenSelected => {
-                if let Some(selection) = self.dependencies_mut(DiffSlot::History).select_cursor() {
                     self.load_dependency_selection(selection, false, cx);
                 }
             }
@@ -409,10 +405,10 @@ impl RepositoryView {
                 let action = match event.keystroke.key.as_str() {
                     KEY_UP => DependencyAction::MoveSelection(DependencyStep::Previous),
                     KEY_DOWN => DependencyAction::MoveSelection(DependencyStep::Next),
-                    KEY_ENTER => DependencyAction::OpenSelected,
                     KEY_ESCAPE => DependencyAction::CloseRowMenu,
                     _ => return,
                 };
+                cx.stop_propagation();
                 this.dependency_tab_action(action, cx);
                 cx.notify();
             }))

@@ -21,7 +21,7 @@ use gitvane_core::dependency_local::{
     fetch_release_rows, inventory_detail, matched_inventory, online_selectors, require_online,
     routed_pair, scan_prepared,
 };
-use gitvane_core::dependency_policy;
+use gitvane_core::dependency_policy::read as read_policies;
 use gitvane_core::flow_start;
 use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueScope, read_tracker_bindings,
@@ -2802,27 +2802,36 @@ impl RepositoryRuntime {
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let common = common?;
             let store = Arc::clone(&source.store);
-            run_blocking(DEPENDENCY_OPERATION, move || dependency_policy::read(&store, &common))
+            run_blocking(DEPENDENCY_OPERATION, move || read_policies(&store, &common))
                 .await
         })
     }
 
     pub fn dependency_releases(
         &self,
+        path: &Path,
         direct: Vec<DependencyInsight>,
         epoch: Arc<AtomicU64>,
     ) -> RuntimeFuture<ReleaseFetch> {
         let source = self.dependencies.clone();
         let providers = self.providers();
+        let common = self.common_directory(path);
         let current = epoch.fetch_add(1, Ordering::SeqCst) + 1;
         run_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let common = common?;
             let cache = providers?.cache;
             let transport = RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?);
             let store = Arc::clone(&source.store);
+            let policies = {
+                let store = Arc::clone(&store);
+                run_blocking(DEPENDENCY_RELEASE_OPERATION, move || read_policies(&store, &common))
+                    .await?
+            };
             fetch_release_rows(
                 &direct,
+                &policies,
                 &cache,
                 &transport,
                 || {

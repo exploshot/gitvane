@@ -242,7 +242,6 @@ impl RepositoryView {
             | DependencyAction::SortBy(_)
             | DependencyAction::ToggleGroup(_)
             | DependencyAction::MoveSelection(_)
-            | DependencyAction::OpenSelected
             | DependencyAction::OpenRowMenu(_)
             | DependencyAction::CloseRowMenu
             | DependencyAction::CopyPackageUrl(_)

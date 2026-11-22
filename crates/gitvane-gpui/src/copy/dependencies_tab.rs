@@ -127,8 +127,6 @@ pub fn dependency_config_written(count: usize) -> String {
     }
 }
 
-pub const JOB_LOADING_DEPENDENCY_POLICIES: &str = "Loading dependency policies";
-pub const DEPENDENCY_POLICIES_FAILED: &str = "Dependency policies could not be loaded";
 pub const DEPENDENCY_COLUMN_PACKAGE: &str = "Package";
 pub const DEPENDENCY_COLUMN_ECOSYSTEM: &str = "Ecosystem";
 pub const DEPENDENCY_COLUMN_MANIFEST: &str = "Manifest";
@@ -138,7 +136,6 @@ pub const DEPENDENCY_COLUMN_LATEST: &str = "Latest";
 pub const DEPENDENCY_COLUMN_UPDATE: &str = "Update";
 pub const DEPENDENCY_COLUMN_ADVISORIES: &str = "Advisories";
 pub const DEPENDENCY_COLUMN_STATUS: &str = "Status";
-pub const DEPENDENCY_STATUS_UP_TO_DATE: &str = "Up to date";
 pub const DEPENDENCY_STATUS_WAIVED: &str = "Waived";
 pub const DEPENDENCY_STATUS_COOLING: &str = "Cooling";
 pub const DEPENDENCY_STATUS_DEFERRED: &str = "Deferred";
@@ -149,27 +146,25 @@ pub const DEPENDENCY_STATUS_COOLDOWN_BYPASSED: &str = "cooldown bypassed";
 pub const DEPENDENCY_UPDATE_PATCH: &str = "patch";
 pub const DEPENDENCY_UPDATE_MINOR: &str = "minor";
 pub const DEPENDENCY_UPDATE_MAJOR: &str = "major";
-pub const DEPENDENCY_GROUP_VULNERABLE: &str = "Vulnerable";
 pub const DEPENDENCY_GROUP_MAJOR: &str = "Major behind";
 pub const DEPENDENCY_GROUP_MINOR: &str = "Minor or patch behind";
-pub const DEPENDENCY_GROUP_COOLING: &str = "Cooling";
 pub const DEPENDENCY_GROUP_DEFERRED: &str = "Deferred or skipped";
 pub const DEPENDENCY_GROUP_UP_TO_DATE: &str = "Up to date";
-pub const DEPENDENCY_PURL_NPM: &str = "npm";
-pub const DEPENDENCY_PURL_CARGO: &str = "cargo";
+pub const DEPENDENCY_TAG_CARGO: &str = "cargo";
 pub const DEPENDENCY_CELL_EMPTY: &str = "\u{2013}";
 pub const DEPENDENCY_ROW_MENU_LABEL: &str = "Package actions";
-pub const DEPENDENCY_ROW_MENU_OPEN: &str = "Open details";
+pub const DEPENDENCY_ROW_MENU_OPEN: &str = "Open in sidebar";
 pub const DEPENDENCY_ROW_MENU_COPY_URL: &str = "Copy package URL";
-pub const DEPENDENCY_TABLE_LABEL: &str = "Dependencies";
-pub const DEPENDENCY_KEYBOARD_HINT: &str = "Up and Down move the selection, Enter opens details";
+pub const DEPENDENCY_KEYBOARD_HINT: &str = "Up and Down move the selection";
 
 pub fn dependency_status_days_left(days: i64) -> String {
     format!("{days} d left")
 }
 
+pub const DEPENDENCY_PURL_AT: &str = "%40";
+
 pub fn dependency_package_url(ecosystem: &str, name: &str, version: &str) -> String {
-    format!("pkg:{ecosystem}/{name}@{version}")
+    format!("pkg:{ecosystem}/{}@{version}", name.replacen('@', DEPENDENCY_PURL_AT, 1))
 }
 
 pub fn dependency_group_label(label: &str, count: usize) -> String {

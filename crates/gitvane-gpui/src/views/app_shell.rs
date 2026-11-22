@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gitvane_core::remote_reopen::offline_repository_location;
 use gitvane_core::remote_repository_events::RepositoryEvents;
 use gpui::prelude::*;
 use gpui::{
@@ -75,7 +76,7 @@ enum TabContent {
     Open(Entity<RepositoryView>),
     Deferred,
     Restoring,
-    Unavailable(Option<RepositoryUnavailableReason>),
+    Unavailable(Option<RepositoryUnavailableReason>, Option<String>),
 }
 
 struct OpenRepository {
@@ -86,19 +87,31 @@ struct OpenRepository {
     surface: String,
 }
 
-fn recovery_target(path: &Path, remote: Option<&RemoteRuntime>) -> RecoveryTarget {
-    let remote_endpoint = path.to_str().is_some_and(is_remote_endpoint);
-    match repository_display(path, remote) {
-        Ok(RepositoryDisplay { name, location: Some(location) }) => {
-            RecoveryTarget { title: name, location: Some(location), locatable: false }
+fn unavailable_content(
+    path: &Path,
+    reason: Option<RepositoryUnavailableReason>,
+    failures: &mut Vec<String>,
+) -> TabContent {
+    let located =
+        path.to_str().filter(|text| is_remote_endpoint(text)).map(offline_repository_location);
+    let location = match located {
+        Some(Ok(location)) => location,
+        Some(Err(error)) => {
+            failures.push(format!("{}: {error}", path.display()));
+            None
         }
-        Ok(_) => {
-            RecoveryTarget { title: path.display().to_string(), location: None, locatable: true }
-        }
-        Err(error) => {
-            RecoveryTarget { title: error.to_string(), location: None, locatable: !remote_endpoint }
-        }
-    }
+        None => None,
+    };
+    TabContent::Unavailable(reason, location)
+}
+
+fn recovery_target(open: &OpenRepository, location: Option<String>) -> RecoveryTarget {
+    let title = if open.path.to_str().is_some_and(is_remote_endpoint) {
+        open.label.to_string()
+    } else {
+        open.path.display().to_string()
+    };
+    RecoveryTarget { title, location }
 }
 
 fn path_text(path: &Path) -> Result<&str, Error> {
@@ -113,7 +126,7 @@ fn tab_status(
 ) -> TabStatus {
     let status = match open.content {
         TabContent::Restoring => TabStatus::Restoring,
-        TabContent::Unavailable(_) => TabStatus::Unavailable,
+        TabContent::Unavailable(..) => TabStatus::Unavailable,
         TabContent::Open(_) | TabContent::Deferred => TabStatus::for_path(&open.path, |endpoint| {
             let host = match remote {
                 Some(remote) => remote.host_name(endpoint),
@@ -149,7 +162,7 @@ impl OpenRepository {
     fn view(&self) -> Option<&Entity<RepositoryView>> {
         match &self.content {
             TabContent::Open(view) => Some(view),
-            TabContent::Deferred | TabContent::Restoring | TabContent::Unavailable(_) => None,
+            TabContent::Deferred | TabContent::Restoring | TabContent::Unavailable(..) => None,
         }
     }
 }
@@ -813,9 +826,9 @@ impl AppShell {
                 Some(Ok(_)) => TabContent::Deferred,
                 Some(Err(error)) => {
                     failures.push(format!("{}: {error}", open.path.display()));
-                    TabContent::Unavailable(unavailable_reason(&error))
+                    unavailable_content(&open.path, unavailable_reason(&error), &mut failures)
                 }
-                None => TabContent::Unavailable(None),
+                None => unavailable_content(&open.path, None, &mut failures),
             };
         }
         if !failures.is_empty() {
@@ -1692,20 +1705,16 @@ impl Render for AppShell {
                             .into_any_element(),
                         None => {
                             let path = open.path.clone();
-                            let unavailable = match open.content {
-                                TabContent::Unavailable(reason) => reason,
-                                _ => None,
+                            let (unavailable, location) = match &open.content {
+                                TabContent::Unavailable(reason, location) => {
+                                    (*reason, location.clone())
+                                }
+                                _ => (None, None),
                             };
                             let shell = cx.entity();
                             let reopen = (shell.clone(), path.clone());
                             let remove = (shell.clone(), path.clone());
-                            let target = recovery_target(
-                                &path,
-                                self.repository_runtime
-                                    .as_ref()
-                                    .and_then(|runtime| runtime.remote())
-                                    .map(|remote| &**remote),
-                            );
+                            let target = recovery_target(open, location);
                             repository_recovery(
                                 target,
                                 Some(RecoveryNotice {

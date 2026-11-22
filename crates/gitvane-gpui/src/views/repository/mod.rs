@@ -1222,18 +1222,11 @@ impl RepositoryView {
         let locate = cx.entity();
         let remove = cx.entity();
         let path = self.path.clone();
-        let target = match &self.remote_host {
-            Some(location) => RecoveryTarget {
-                title: self.repository_label.to_string(),
-                location: Some(location.clone()),
-                locatable: false,
-            },
-            None => RecoveryTarget {
-                title: self.path.display().to_string(),
-                location: None,
-                locatable: true,
-            },
+        let title = match self.remote_host {
+            Some(_) => self.repository_label.to_string(),
+            None => self.path.display().to_string(),
         };
+        let target = RecoveryTarget { title, location: self.remote_host.clone() };
         repository_recovery(
             target,
             notice,

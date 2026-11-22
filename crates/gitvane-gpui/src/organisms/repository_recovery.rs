@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
-use crate::atoms::{ButtonKind, ClickHandler, button, muted_text};
+use crate::atoms::{ButtonKind, ClickHandler, button, meta_text, section_title};
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_RECOVERY_LOCATE_SELECTOR, REPOSITORY_RECOVERY_REMOVE_SELECTOR,
@@ -18,7 +18,6 @@ pub struct RecoveryHandlers {
 pub struct RecoveryTarget {
     pub title: String,
     pub location: Option<String>,
-    pub locatable: bool,
 }
 
 pub struct RecoveryNotice {
@@ -52,8 +51,8 @@ pub fn repository_recovery(
         .justify_center()
         .gap_2()
         .p_4()
-        .child(muted_text(target.title))
-        .children(target.location.map(muted_text))
+        .child(section_title(target.title))
+        .children(target.location.as_ref().map(|location| meta_text(location.clone())))
         .child(state)
         .child(
             div()
@@ -64,7 +63,7 @@ pub fn repository_recovery(
                     copy::REOPEN,
                     handlers.reopen,
                 ))
-                .children(target.locatable.then(|| {
+                .children(target.location.is_none().then(|| {
                     recovery_button(
                         REPOSITORY_RECOVERY_LOCATE_SELECTOR,
                         copy::REPOSITORY_LOCATE,

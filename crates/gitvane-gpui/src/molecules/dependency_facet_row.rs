@@ -6,7 +6,6 @@ use crate::atoms::{
 };
 use crate::element_ids::dependencies_facet_id;
 use crate::model::{DependencyAction, FacetRowView};
-use crate::molecules::icon_label;
 use crate::theme;
 
 pub fn dependency_facet_row(
@@ -22,11 +21,10 @@ pub fn dependency_facet_row(
     let body = div()
         .flex()
         .items_center()
+        .gap_2()
         .text_sm()
-        .child(icon_label(
-            icon_sized(glyph, IconSize::Tiny, colour),
-            SharedString::from(row.label.clone()),
-        ))
+        .child(icon_sized(glyph, IconSize::Tiny, colour))
+        .child(div().min_w_0().truncate().child(SharedString::from(row.label.clone())))
         .child(div().ml_auto().child(count_badge(row.count.to_string())));
     pressable(
         body,

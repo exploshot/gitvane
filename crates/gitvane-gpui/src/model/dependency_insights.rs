@@ -29,8 +29,8 @@ use super::dependency_compare::{
     DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body, delta_detail,
 };
 use super::dependency_facets::{
-    DependencyPolicyView, FacetFilter, FacetGroupView, FacetValue, PackageId, policy_applies,
-    policy_views,
+    DependencyPolicyView, FacetFilter, FacetGroupView, FacetSubject, FacetValue, PackageId,
+    RelationFacet, StatusFacet, policy_applies, policy_views,
 };
 use super::dependency_policy_form::{
     PackageFactsView, PolicyDraft, PolicyField, PolicyTarget, VersionRowView, policy_card,
@@ -736,9 +736,7 @@ struct ReleaseFacts {
 
 #[derive(Debug)]
 pub(super) struct NodeFacts {
-    pub(super) outdated: bool,
-    pub(super) current: bool,
-    pub(super) vulnerable: bool,
+    facet: StatusFacet,
     status: DependencyStatus,
     meta: Option<String>,
     risk: RiskGroup,
@@ -799,15 +797,31 @@ impl NodeFacts {
         self.release.as_ref().and_then(|release| release.age_days)
     }
 
+    pub(super) fn subject<'a>(&self, node: &'a DependencyNode, query: &str) -> FacetSubject<'a> {
+        FacetSubject {
+            ecosystem: node.identity.ecosystem,
+            manifest: &node.identity.manifest_path,
+            status: self.facet,
+            update: self.update(),
+            relation: Some(RelationFacet::of(&node.relation)),
+            change: None,
+            in_query: query.is_empty() || self.search.contains(query),
+        }
+    }
+
     fn apply_status(&mut self, status: &ReleaseStatus, today: i64) {
         match status {
             ReleaseStatus::PolicyEvaluationFailed => {
+                self.facet = StatusFacet::Unassessed;
                 self.status = POLICY_FAILED_STATUS;
                 self.meta = None;
                 self.risk = RiskGroup::EvaluationFailed;
             }
-            ReleaseStatus::Evaluated { status: UpdateStatus::UpToDate, .. } => {}
+            ReleaseStatus::Evaluated { status: UpdateStatus::UpToDate, .. } => {
+                self.facet = StatusFacet::UpToDate;
+            }
             ReleaseStatus::Evaluated { status, risk } => {
+                self.facet = StatusFacet::of(status);
                 (self.status, self.meta) = update_status_parts(status, today);
                 self.risk = *risk;
             }
@@ -881,10 +895,9 @@ impl InventoryData {
         let (node, facts) = (self.nodes.get(key)?, self.facts.get(key)?);
         Some(DeltaProfile {
             risk: facts.risk,
-            vulnerable: facts.vulnerable,
-            outdated: facts.outdated,
-            current: facts.current,
-            direct: matches!(node.relation, DependencyRelation::Direct),
+            status: facts.facet,
+            update: facts.update(),
+            relation: RelationFacet::of(&node.relation),
         })
     }
 
@@ -910,8 +923,6 @@ impl InventoryData {
                     }) else {
                         continue;
                     };
-                    facts.outdated = row.update.is_some();
-                    facts.current = row.update.is_none();
                     facts.release = Some(ReleaseFacts {
                         latest: row.latest.clone(),
                         wanted: row.wanted.clone(),
@@ -968,6 +979,7 @@ struct TabDetail {
 #[derive(Debug, Default)]
 struct InventoryState {
     loads: LoadGate,
+    policy_loads: LoadGate,
     compares: LoadGate,
     details: LoadGate,
     origins: LoadGate,
@@ -1109,9 +1121,11 @@ fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts 
         other => status_copy(Some(other)),
     };
     NodeFacts {
-        outdated: false,
-        current: false,
-        vulnerable,
+        facet: match status {
+            DependencyInsightStatus::Vulnerable => StatusFacet::Vulnerable,
+            DependencyInsightStatus::Clear => StatusFacet::UpToDate,
+            _ => StatusFacet::Unassessed,
+        },
         status: shown,
         meta: None,
         risk: if vulnerable { RiskGroup::Vulnerable } else { RiskGroup::UpToDate },
@@ -1463,7 +1477,7 @@ impl DependencyInsightsModel {
             .iter()
             .zip(&data.facts)
             .enumerate()
-            .filter(|(_, (node, facts))| filter.passes(node, facts, None))
+            .filter(|(_, (node, facts))| filter.passes(node, facts))
             .map(|(key, (node, facts))| (key, node, facts))
             .collect();
         let grouped = !state.flat;
@@ -1541,7 +1555,7 @@ impl DependencyInsightsModel {
             .nodes
             .get(key)
             .zip(data.facts.get(key))
-            .is_some_and(|(node, facts)| filter.passes(node, facts, None));
+            .is_some_and(|(node, facts)| filter.passes(node, facts));
         if !shown {
             self.clear_filters();
         }
@@ -1549,9 +1563,19 @@ impl DependencyInsightsModel {
         self.select_package(key)
     }
 
-    pub fn apply_policies(&mut self, state: DependencyPolicyState, today: i64) {
-        self.inventory.policies = state.policies;
-        self.inventory.today = today;
+    pub fn begin_policies(&mut self) -> u64 {
+        self.inventory.policy_loads.begin()
+    }
+
+    pub fn apply_policies(&mut self, generation: u64, state: DependencyPolicyState, today: i64) {
+        if self.inventory.policy_loads.admits(generation) {
+            self.inventory.policies = state.policies;
+            self.inventory.today = today;
+        }
+    }
+
+    pub fn policies_current(&self, generation: u64) -> bool {
+        self.inventory.policy_loads.admits(generation)
     }
 
     pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {

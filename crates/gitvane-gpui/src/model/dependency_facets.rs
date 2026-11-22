@@ -2,6 +2,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus};
 use shared_types::{
     DependencyIdentity, DependencyNode, DependencyPolicy, DependencyRelation, Ecosystem,
     PolicyKind, PolicyScope,
@@ -10,6 +11,9 @@ use shared_types::{
 use super::dependency_compare::DeltaKind;
 use super::dependency_insights::{NodeFacts, ecosystem_label};
 use crate::copy;
+
+const MANIFEST_SLUG_PREFIX: &str = "manifest-";
+const SLUG_SEPARATOR: &str = "-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PackageId(u64);
@@ -39,19 +43,35 @@ impl fmt::Display for PackageId {
 pub enum FacetGroup {
     Change,
     Status,
+    Update,
     Ecosystem,
     Manifest,
     Relation,
 }
 
-pub const FACET_GROUPS: [FacetGroup; 4] =
-    [FacetGroup::Status, FacetGroup::Ecosystem, FacetGroup::Manifest, FacetGroup::Relation];
+pub const FACET_GROUPS: [FacetGroup; 5] = [
+    FacetGroup::Status,
+    FacetGroup::Update,
+    FacetGroup::Ecosystem,
+    FacetGroup::Manifest,
+    FacetGroup::Relation,
+];
+
+pub const DELTA_FACET_GROUPS: [FacetGroup; 6] = [
+    FacetGroup::Change,
+    FacetGroup::Status,
+    FacetGroup::Update,
+    FacetGroup::Ecosystem,
+    FacetGroup::Manifest,
+    FacetGroup::Relation,
+];
 
 impl FacetGroup {
     pub fn title(self) -> &'static str {
         match self {
             Self::Change => copy::DEPENDENCY_COLUMN_CHANGE,
             Self::Status => copy::DEPENDENCY_FACET_STATUS,
+            Self::Update => copy::DEPENDENCY_FACET_UPDATE_TYPE,
             Self::Ecosystem => copy::DEPENDENCY_FACET_ECOSYSTEM,
             Self::Manifest => copy::DEPENDENCY_FACET_MANIFEST,
             Self::Relation => copy::DEPENDENCY_FACET_RELATION,
@@ -63,7 +83,58 @@ impl FacetGroup {
 pub enum StatusFacet {
     Vulnerable,
     Outdated,
+    Cooling,
+    Deferred,
+    Skipped,
     UpToDate,
+    Unassessed,
+}
+
+const STATUS_FACETS: [StatusFacet; 7] = [
+    StatusFacet::Vulnerable,
+    StatusFacet::Outdated,
+    StatusFacet::Cooling,
+    StatusFacet::Deferred,
+    StatusFacet::Skipped,
+    StatusFacet::UpToDate,
+    StatusFacet::Unassessed,
+];
+
+impl StatusFacet {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
+            Self::Outdated => copy::DEPENDENCY_FILTER_OUTDATED,
+            Self::Cooling => copy::DEPENDENCY_STATUS_COOLING,
+            Self::Deferred => copy::DEPENDENCY_STATUS_DEFERRED,
+            Self::Skipped => copy::DEPENDENCY_STATUS_SKIPPED,
+            Self::UpToDate => copy::DEPENDENCY_FACET_UP_TO_DATE,
+            Self::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
+        }
+    }
+
+    pub(super) fn of(status: &UpdateStatus) -> Self {
+        match status {
+            UpdateStatus::UpToDate => Self::UpToDate,
+            UpdateStatus::Vulnerable { .. } => Self::Vulnerable,
+            UpdateStatus::Cooling { .. } => Self::Cooling,
+            UpdateStatus::Deferred { .. } => Self::Deferred,
+            UpdateStatus::Waived { .. }
+            | UpdateStatus::Skipped { .. }
+            | UpdateStatus::Stayed { .. } => Self::Skipped,
+            UpdateStatus::Outdated { .. } => Self::Outdated,
+        }
+    }
+}
+
+const UPDATE_FACETS: [UpdateKind; 3] = [UpdateKind::Patch, UpdateKind::Minor, UpdateKind::Major];
+
+fn update_label(kind: UpdateKind) -> &'static str {
+    match kind {
+        UpdateKind::Patch => copy::DEPENDENCY_FACET_UPDATE_PATCH,
+        UpdateKind::Minor => copy::DEPENDENCY_FACET_UPDATE_MINOR,
+        UpdateKind::Major => copy::DEPENDENCY_FACET_UPDATE_MAJOR,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,13 +143,41 @@ pub enum RelationFacet {
     Transitive,
 }
 
+const RELATION_FACETS: [RelationFacet; 2] = [RelationFacet::Direct, RelationFacet::Transitive];
+
+impl RelationFacet {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Direct => copy::DEPENDENCY_FILTER_DIRECT,
+            Self::Transitive => copy::DEPENDENCY_FILTER_TRANSITIVE,
+        }
+    }
+
+    pub fn of(relation: &DependencyRelation) -> Self {
+        match relation {
+            DependencyRelation::Direct => Self::Direct,
+            DependencyRelation::Transitive { .. } => Self::Transitive,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FacetValue {
     Change(DeltaKind),
     Status(StatusFacet),
+    Update(UpdateKind),
     Ecosystem(Ecosystem),
     Manifest(usize),
     Relation(RelationFacet),
+}
+
+fn slugify(label: &str) -> String {
+    label
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(SLUG_SEPARATOR)
 }
 
 impl FacetValue {
@@ -86,6 +185,7 @@ impl FacetValue {
         match self {
             Self::Change(_) => FacetGroup::Change,
             Self::Status(_) => FacetGroup::Status,
+            Self::Update(_) => FacetGroup::Update,
             Self::Ecosystem(_) => FacetGroup::Ecosystem,
             Self::Manifest(_) => FacetGroup::Manifest,
             Self::Relation(_) => FacetGroup::Relation,
@@ -93,44 +193,37 @@ impl FacetValue {
     }
 
     pub fn slug(self) -> String {
-        format!("{self:?}")
-            .chars()
-            .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
-            .collect()
+        match self {
+            Self::Change(kind) => slugify(kind.label()),
+            Self::Status(status) => slugify(status.label()),
+            Self::Update(kind) => slugify(update_label(kind)),
+            Self::Ecosystem(ecosystem) => slugify(ecosystem_label(ecosystem)),
+            Self::Manifest(index) => format!("{MANIFEST_SLUG_PREFIX}{index}"),
+            Self::Relation(relation) => slugify(relation.label()),
+        }
     }
 
-    fn matches(self, node: &DependencyNode, facts: &NodeFacts, manifests: &[String]) -> bool {
+    fn matches(self, subject: &FacetSubject, manifests: &[String]) -> bool {
         match self {
-            Self::Change(_) => false,
-            Self::Status(StatusFacet::Vulnerable) => facts.vulnerable,
-            Self::Status(StatusFacet::Outdated) => facts.outdated,
-            Self::Status(StatusFacet::UpToDate) => facts.current && !facts.vulnerable,
-            Self::Ecosystem(ecosystem) => node.identity.ecosystem == ecosystem,
-            Self::Manifest(index) => manifests.get(index) == Some(&node.manifest),
-            Self::Relation(RelationFacet::Direct) => {
-                matches!(node.relation, DependencyRelation::Direct)
+            Self::Change(kind) => subject.change == Some(kind),
+            Self::Status(status) => subject.status == status,
+            Self::Update(kind) => subject.update == Some(kind),
+            Self::Ecosystem(ecosystem) => subject.ecosystem == ecosystem,
+            Self::Manifest(index) => {
+                manifests.get(index).is_some_and(|manifest| manifest == subject.manifest)
             }
-            Self::Relation(RelationFacet::Transitive) => {
-                matches!(node.relation, DependencyRelation::Transitive { .. })
-            }
+            Self::Relation(relation) => subject.relation == Some(relation),
         }
     }
 }
 
-pub const CHIP_FACETS: [FacetValue; 3] = [
-    FacetValue::Status(StatusFacet::Vulnerable),
-    FacetValue::Status(StatusFacet::Outdated),
-    FacetValue::Relation(RelationFacet::Direct),
-];
-
-pub(super) const STATUS_FACETS: [(StatusFacet, &str); 3] = [
-    (StatusFacet::Vulnerable, copy::DEPENDENCY_FILTER_VULNERABLE),
-    (StatusFacet::Outdated, copy::DEPENDENCY_FILTER_OUTDATED),
-    (StatusFacet::UpToDate, copy::DEPENDENCY_FACET_UP_TO_DATE),
-];
-pub(super) const RELATION_FACETS: [(RelationFacet, &str); 2] = [
-    (RelationFacet::Direct, copy::DEPENDENCY_FILTER_DIRECT),
-    (RelationFacet::Transitive, copy::DEPENDENCY_FILTER_TRANSITIVE),
+pub const CHIP_FACETS: [(FacetValue, &str); 6] = [
+    (FacetValue::Status(StatusFacet::Vulnerable), copy::DEPENDENCY_FILTER_VULNERABLE),
+    (FacetValue::Status(StatusFacet::Outdated), copy::DEPENDENCY_FILTER_OUTDATED),
+    (FacetValue::Status(StatusFacet::Cooling), copy::DEPENDENCY_STATUS_COOLING),
+    (FacetValue::Status(StatusFacet::Deferred), copy::DEPENDENCY_STATUS_DEFERRED),
+    (FacetValue::Relation(RelationFacet::Direct), copy::DEPENDENCY_CHIP_DIRECT_ONLY),
+    (FacetValue::Update(UpdateKind::Major), copy::DEPENDENCY_CHIP_MAJOR_ONLY),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +240,95 @@ pub struct FacetGroupView {
     pub rows: Vec<FacetRowView>,
 }
 
+pub(super) struct FacetSubject<'a> {
+    pub(super) ecosystem: Ecosystem,
+    pub(super) manifest: &'a str,
+    pub(super) status: StatusFacet,
+    pub(super) update: Option<UpdateKind>,
+    pub(super) relation: Option<RelationFacet>,
+    pub(super) change: Option<DeltaKind>,
+    pub(super) in_query: bool,
+}
+
+pub(super) struct FacetSelection<'a> {
+    pub(super) selected: &'a [FacetValue],
+    pub(super) manifests: &'a [String],
+    pub(super) groups: &'a [FacetGroup],
+}
+
+impl FacetSelection<'_> {
+    pub(super) fn passes(&self, subject: &FacetSubject, except: Option<FacetGroup>) -> bool {
+        subject.in_query
+            && self.groups.iter().filter(|group| Some(**group) != except).all(|group| {
+                let mut chosen = self.selected.iter().filter(|value| value.group() == *group);
+                chosen.clone().next().is_none()
+                    || chosen.any(|value| value.matches(subject, self.manifests))
+            })
+    }
+
+    fn values(&self, group: FacetGroup, ecosystems: &[Ecosystem]) -> Vec<(FacetValue, String)> {
+        match group {
+            FacetGroup::Change => DeltaKind::ALL
+                .into_iter()
+                .map(|kind| (FacetValue::Change(kind), kind.label().to_owned()))
+                .collect(),
+            FacetGroup::Status => STATUS_FACETS
+                .into_iter()
+                .map(|status| (FacetValue::Status(status), status.label().to_owned()))
+                .collect(),
+            FacetGroup::Update => UPDATE_FACETS
+                .into_iter()
+                .map(|kind| (FacetValue::Update(kind), update_label(kind).to_owned()))
+                .collect(),
+            FacetGroup::Ecosystem => ecosystems
+                .iter()
+                .map(|&value| (FacetValue::Ecosystem(value), ecosystem_label(value).to_owned()))
+                .collect(),
+            FacetGroup::Manifest => self
+                .manifests
+                .iter()
+                .enumerate()
+                .map(|(index, manifest)| (FacetValue::Manifest(index), manifest.clone()))
+                .collect(),
+            FacetGroup::Relation => RELATION_FACETS
+                .into_iter()
+                .map(|relation| (FacetValue::Relation(relation), relation.label().to_owned()))
+                .collect(),
+        }
+    }
+
+    pub(super) fn views(&self, subjects: &[FacetSubject]) -> Vec<FacetGroupView> {
+        let mut ecosystems: Vec<Ecosystem> = Vec::new();
+        for subject in subjects {
+            if !ecosystems.contains(&subject.ecosystem) {
+                ecosystems.push(subject.ecosystem);
+            }
+        }
+        self.groups
+            .iter()
+            .map(|&group| FacetGroupView {
+                group,
+                rows: self
+                    .values(group, &ecosystems)
+                    .into_iter()
+                    .map(|(value, label)| FacetRowView {
+                        value,
+                        label,
+                        count: subjects
+                            .iter()
+                            .filter(|subject| {
+                                value.matches(subject, self.manifests)
+                                    && self.passes(subject, Some(group))
+                            })
+                            .count(),
+                        selected: self.selected.contains(&value),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
 pub struct FacetFilter<'a> {
     pub selected: &'a [FacetValue],
     pub query: &'a str,
@@ -154,72 +336,18 @@ pub struct FacetFilter<'a> {
 }
 
 impl FacetFilter<'_> {
-    pub fn passes(
-        &self,
-        node: &DependencyNode,
-        facts: &NodeFacts,
-        except: Option<FacetGroup>,
-    ) -> bool {
-        (self.query.is_empty() || facts.search.contains(self.query))
-            && FACET_GROUPS.iter().filter(|group| Some(**group) != except).all(|group| {
-                let mut chosen = self.selected.iter().filter(|value| value.group() == *group);
-                chosen.clone().next().is_none()
-                    || chosen.any(|value| value.matches(node, facts, self.manifests))
-            })
+    fn selection(&self) -> FacetSelection<'_> {
+        FacetSelection { selected: self.selected, manifests: self.manifests, groups: &FACET_GROUPS }
+    }
+
+    pub fn passes(&self, node: &DependencyNode, facts: &NodeFacts) -> bool {
+        self.selection().passes(&facts.subject(node, self.query), None)
     }
 
     pub fn groups(&self, nodes: &[DependencyNode], facts: &[NodeFacts]) -> Vec<FacetGroupView> {
-        let mut ecosystems: Vec<Ecosystem> = Vec::new();
-        for node in nodes {
-            if !ecosystems.contains(&node.identity.ecosystem) {
-                ecosystems.push(node.identity.ecosystem);
-            }
-        }
-        FACET_GROUPS
-            .into_iter()
-            .map(|group| {
-                let values: Vec<(FacetValue, String)> = match group {
-                    FacetGroup::Change => Vec::new(),
-                    FacetGroup::Status => STATUS_FACETS
-                        .iter()
-                        .map(|&(value, label)| (FacetValue::Status(value), label.to_owned()))
-                        .collect(),
-                    FacetGroup::Ecosystem => ecosystems
-                        .iter()
-                        .map(|&value| {
-                            (FacetValue::Ecosystem(value), ecosystem_label(value).to_owned())
-                        })
-                        .collect(),
-                    FacetGroup::Manifest => self
-                        .manifests
-                        .iter()
-                        .enumerate()
-                        .map(|(index, manifest)| (FacetValue::Manifest(index), manifest.clone()))
-                        .collect(),
-                    FacetGroup::Relation => RELATION_FACETS
-                        .iter()
-                        .map(|&(value, label)| (FacetValue::Relation(value), label.to_owned()))
-                        .collect(),
-                };
-                let rows = values
-                    .into_iter()
-                    .map(|(value, label)| FacetRowView {
-                        value,
-                        label,
-                        count: nodes
-                            .iter()
-                            .zip(facts)
-                            .filter(|(node, facts)| {
-                                value.matches(node, facts, self.manifests)
-                                    && self.passes(node, facts, Some(group))
-                            })
-                            .count(),
-                        selected: self.selected.contains(&value),
-                    })
-                    .collect();
-                FacetGroupView { group, rows }
-            })
-            .collect()
+        let subjects: Vec<FacetSubject> =
+            nodes.iter().zip(facts).map(|(node, facts)| facts.subject(node, self.query)).collect();
+        self.selection().views(&subjects)
     }
 }
 

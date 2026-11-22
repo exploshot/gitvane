@@ -64,6 +64,7 @@ impl RepositoryView {
     }
 
     fn load_dependency_policies(&mut self, cx: &mut Context<Self>) {
+        let generation = self.dependencies_mut(DiffSlot::History).begin_policies();
         let reading = self.runtime.dependency_policies(&self.path);
         self.spawn_tracked(
             copy::JOB_LOADING_DEPENDENCY_POLICIES,
@@ -74,10 +75,10 @@ impl RepositoryView {
                     outcome,
                     copy::DEPENDENCY_POLICIES_FAILED,
                     |model, state| {
-                        model.apply_policies(state, epoch_day(SystemTime::now()));
+                        model.apply_policies(generation, state, epoch_day(SystemTime::now()));
                         None
                     },
-                    |_| true,
+                    move |model| model.policies_current(generation),
                     cx,
                 );
             },

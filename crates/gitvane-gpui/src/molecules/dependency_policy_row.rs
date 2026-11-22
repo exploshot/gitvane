@@ -11,9 +11,9 @@ use crate::theme;
 pub(super) fn kind_badge(kind: PolicyKind) -> Div {
     match kind {
         PolicyKind::Defer => badge(copy::DEPENDENCY_POLICY_DEFER, BadgeTone::Info),
-        PolicyKind::Skip => badge(copy::DEPENDENCY_POLICY_SKIP, BadgeTone::Warning),
+        PolicyKind::Skip => badge(copy::DEPENDENCY_POLICY_SKIP, BadgeTone::Accent),
         PolicyKind::Stay => badge(copy::DEPENDENCY_POLICY_STAY, BadgeTone::Accent),
-        PolicyKind::Waiver => badge(copy::DEPENDENCY_POLICY_WAIVER, BadgeTone::Success),
+        PolicyKind::Waiver => badge(copy::DEPENDENCY_POLICY_WAIVER, BadgeTone::Danger),
     }
 }
 
@@ -42,11 +42,11 @@ pub fn dependency_policy_row(
         .child(kind_badge(policy.kind))
         .child(div().min_w_0().truncate().child(SharedString::from(policy.label.clone())))
         .child(div().ml_auto().flex_none().text_xs().text_color(rgb(colour)).child(expiry));
-    let action = policy.key.map_or(DependencyAction::ClearFilters, DependencyAction::RevealRow);
-    pressable(
-        body,
-        dependencies_policy_id(index),
-        policy.key.is_some(),
-        action_click(on_action, action),
-    )
+    let id = dependencies_policy_id(index);
+    match policy.key {
+        Some(key) => {
+            pressable(body, id, true, action_click(on_action, DependencyAction::RevealRow(key)))
+        }
+        None => pressable(body, id, false, |_, _, _| {}),
+    }
 }

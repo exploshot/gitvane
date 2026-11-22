@@ -2,22 +2,22 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, badge, button, icon_button,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
     muted_text, section_title, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCIES_DELTA_SUMMARY_SELECTOR, DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR,
-    DEPENDENCIES_LIST_ID, DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID,
-    DEPENDENCY_SURFACE_ROW, dependency_row_selector,
+    DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID,
+    DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_SURFACE_ROW,
+    dependency_row_selector,
 };
 use crate::model::{
-    DependencyAction, DependencyCompareSummary, DependencyInventoryBody, DependencyInventoryView,
-    DependencyLineView, DependencyRowView,
+    DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyLineView,
+    DependencyRowView,
 };
 use crate::molecules::{
-    advisory_chips, dependency_delta_header, dependency_delta_row, dependency_group_row,
-    dependency_inventory_row, dependency_status_icon, dependency_table_header, empty_state,
+    dependency_delta_header, dependency_delta_row, dependency_group_row, dependency_inventory_row,
+    dependency_status_icon, dependency_table_header, empty_state,
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
@@ -60,22 +60,6 @@ fn toolbar(
             action_click(on_action, DependencyAction::ToggleSidebar),
         ))
         .child(div().w(px(theme::DEPENDENCY_SEARCH_WIDTH_PX)).child(search))
-}
-
-fn summary_row(summary: &DependencyCompareSummary) -> Div {
-    div()
-        .debug_selector(|| DEPENDENCIES_DELTA_SUMMARY_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap_2()
-        .children(summary.kinds.iter().map(|&(kind, count)| {
-            badge(copy::dependency_delta_count(kind.label(), count), kind.tone())
-        }))
-        .child(advisory_chips(count_label(summary.introduced), count_label(summary.fixed)))
-}
-
-fn count_label(count: usize) -> Vec<String> {
-    (count > 0).then(|| count.to_string()).into_iter().collect()
 }
 
 fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAction>) -> Div {
@@ -200,7 +184,6 @@ pub fn dependency_inventory_panel(
         .child(section_title(copy::DEPENDENCY_INVENTORY_HEADING))
         .child(toolbar)
         .child(dependency_chips(view, on_action))
-        .children(view.summary.as_ref().map(summary_row))
         .when(view.truncated, |panel| panel.child(muted_text(copy::DEPENDENCY_INVENTORY_TRUNCATED)))
         .child(
             div()

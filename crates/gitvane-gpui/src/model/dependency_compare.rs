@@ -1,16 +1,16 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
-use gitvane_core::dependency_policy::{RiskGroup, compare_versions};
+use gitvane_core::dependency_policy::{RiskGroup, UpdateKind, compare_versions};
 use shared_types::{
-    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff, Ecosystem,
+    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff,
 };
 
 use super::dependency_facets::{
-    FacetGroup, FacetGroupView, FacetRowView, FacetValue, PackageId, RELATION_FACETS,
-    RelationFacet, STATUS_FACETS, StatusFacet,
+    DELTA_FACET_GROUPS, FacetGroupView, FacetSelection, FacetSubject, FacetValue, PackageId,
+    RelationFacet, StatusFacet,
 };
-use super::dependency_insights::{DependencyInventoryBody, ecosystem_label, ecosystem_tag};
+use super::dependency_insights::{DependencyInventoryBody, ecosystem_tag};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -69,10 +69,9 @@ impl DeltaKind {
 #[derive(Debug, Clone, Copy)]
 pub struct DeltaProfile {
     pub risk: RiskGroup,
-    pub vulnerable: bool,
-    pub outdated: bool,
-    pub current: bool,
-    pub direct: bool,
+    pub status: StatusFacet,
+    pub update: Option<UpdateKind>,
+    pub relation: RelationFacet,
 }
 
 #[derive(Debug)]
@@ -169,48 +168,39 @@ pub struct DeltaFilter<'a> {
     pub manifests: &'a [String],
 }
 
-const DELTA_FACET_GROUPS: [FacetGroup; 5] = [
-    FacetGroup::Change,
-    FacetGroup::Status,
-    FacetGroup::Ecosystem,
-    FacetGroup::Manifest,
-    FacetGroup::Relation,
-];
-
 impl DeltaFilter<'_> {
-    fn matches(&self, value: FacetValue, entry: &ClassifiedDelta) -> bool {
-        let identity = &entry.delta.identity;
-        match value {
-            FacetValue::Change(kind) => entry.kind == kind,
-            FacetValue::Ecosystem(ecosystem) => identity.ecosystem == ecosystem,
-            FacetValue::Manifest(index) => {
-                self.manifests.get(index) == Some(&identity.manifest_path)
-            }
-            FacetValue::Status(status) => {
-                (self.profile)(identity).is_some_and(|profile| match status {
-                    StatusFacet::Vulnerable => profile.vulnerable,
-                    StatusFacet::Outdated => profile.outdated,
-                    StatusFacet::UpToDate => profile.current && !profile.vulnerable,
-                })
-            }
-            FacetValue::Relation(relation) => (self.profile)(identity)
-                .is_some_and(|profile| (relation == RelationFacet::Direct) == profile.direct),
+    fn selection(&self) -> FacetSelection<'_> {
+        FacetSelection {
+            selected: self.selected,
+            manifests: self.manifests,
+            groups: &DELTA_FACET_GROUPS,
         }
     }
 
-    fn passes(&self, entry: &ClassifiedDelta, except: Option<FacetGroup>) -> bool {
-        (self.query.is_empty() || entry.delta.identity.name.to_lowercase().contains(self.query))
-            && DELTA_FACET_GROUPS.iter().filter(|group| Some(**group) != except).all(|group| {
-                let mut chosen = self.selected.iter().filter(|value| value.group() == *group);
-                chosen.clone().next().is_none() || chosen.any(|value| self.matches(*value, entry))
-            })
+    fn subject<'a>(&self, entry: &'a ClassifiedDelta) -> FacetSubject<'a> {
+        let identity = &entry.delta.identity;
+        let profile = (self.profile)(identity);
+        FacetSubject {
+            ecosystem: identity.ecosystem,
+            manifest: &identity.manifest_path,
+            status: profile.map_or(StatusFacet::Unassessed, |profile| profile.status),
+            update: profile.and_then(|profile| profile.update),
+            relation: profile.map(|profile| profile.relation),
+            change: Some(entry.kind),
+            in_query: self.query.is_empty() || identity.name.to_lowercase().contains(self.query),
+        }
     }
 
     fn visible<'a>(
         &'a self,
         result: &'a CompareResult,
     ) -> impl Iterator<Item = (usize, &'a ClassifiedDelta)> + 'a {
-        result.deltas.iter().enumerate().filter(move |(_, entry)| self.passes(entry, None))
+        let selection = self.selection();
+        result
+            .deltas
+            .iter()
+            .enumerate()
+            .filter(move |(_, entry)| selection.passes(&self.subject(entry), None))
     }
 
     pub fn keys(&self, result: &CompareResult) -> Vec<usize> {
@@ -218,70 +208,8 @@ impl DeltaFilter<'_> {
     }
 
     pub fn groups(&self, deltas: &[ClassifiedDelta]) -> Vec<FacetGroupView> {
-        let mut ecosystems: Vec<Ecosystem> = Vec::new();
-        for entry in deltas {
-            if !ecosystems.contains(&entry.delta.identity.ecosystem) {
-                ecosystems.push(entry.delta.identity.ecosystem);
-            }
-        }
-        let sections = [
-            (
-                FacetGroup::Change,
-                DeltaKind::ALL
-                    .into_iter()
-                    .map(|kind| (FacetValue::Change(kind), kind.label().to_owned()))
-                    .collect::<Vec<_>>(),
-            ),
-            (
-                FacetGroup::Status,
-                STATUS_FACETS
-                    .iter()
-                    .map(|&(value, label)| (FacetValue::Status(value), label.to_owned()))
-                    .collect(),
-            ),
-            (
-                FacetGroup::Ecosystem,
-                ecosystems
-                    .iter()
-                    .map(|&value| (FacetValue::Ecosystem(value), ecosystem_label(value).to_owned()))
-                    .collect(),
-            ),
-            (
-                FacetGroup::Manifest,
-                self.manifests
-                    .iter()
-                    .enumerate()
-                    .map(|(index, manifest)| (FacetValue::Manifest(index), manifest.clone()))
-                    .collect(),
-            ),
-            (
-                FacetGroup::Relation,
-                RELATION_FACETS
-                    .iter()
-                    .map(|&(value, label)| (FacetValue::Relation(value), label.to_owned()))
-                    .collect(),
-            ),
-        ];
-        sections
-            .into_iter()
-            .map(|(group, values)| {
-                let rows = values
-                    .into_iter()
-                    .map(|(value, label)| FacetRowView {
-                        value,
-                        label,
-                        count: deltas
-                            .iter()
-                            .filter(|entry| {
-                                self.matches(value, entry) && self.passes(entry, Some(group))
-                            })
-                            .count(),
-                        selected: self.selected.contains(&value),
-                    })
-                    .collect();
-                FacetGroupView { group, rows }
-            })
-            .collect()
+        let subjects: Vec<FacetSubject> = deltas.iter().map(|entry| self.subject(entry)).collect();
+        self.selection().views(&subjects)
     }
 }
 

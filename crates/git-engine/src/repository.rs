@@ -901,9 +901,28 @@ pub struct RepositoryMetadata {
     gitdir_identity: RepositoryFileIdentity,
     common_identity: RepositoryFileIdentity,
     workdir_identity: Option<RepositoryFileIdentity>,
+    git_file: Option<String>,
 }
 
 impl RepositoryMetadata {
+    pub fn unchanged_on_disk(&self, workdir: &Path) -> Result<bool, Error> {
+        let directory = |path: &Path| {
+            path.canonicalize().map_err(|error| repository_directory_error(path, error))
+        };
+        let workdir_unchanged = match self.workdir_identity {
+            Some(identity) => {
+                directory_identity(workdir)? == identity
+                    && git_file_contents(workdir)? == self.git_file
+            }
+            None => true,
+        };
+        Ok(workdir_unchanged
+            && directory(&self.gitdir)? == self.gitdir
+            && directory(&self.common)? == self.common
+            && directory_identity(&self.gitdir)? == self.gitdir_identity
+            && directory_identity(&self.common)? == self.common_identity)
+    }
+
     #[cfg(unix)]
     pub fn matches_gitdir_directory(&self, directory: &std::fs::File) -> Result<bool, Error> {
         let metadata = directory
@@ -1103,6 +1122,7 @@ fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata,
             gitdir_identity: directory_identity(&gitdir)?,
             common_identity: directory_identity(&common)?,
             workdir_identity: repository.workdir().map(directory_identity).transpose()?,
+            git_file: repository.workdir().map(git_file_contents).transpose()?.flatten(),
             gitdir,
             common,
         })
@@ -1125,10 +1145,23 @@ fn repository_directories_with_common_pin(
         gitdir_identity: file_identity(&gitdir_file)?,
         common_identity: file_identity(&common_file)?,
         workdir_identity: repository.workdir().map(directory_identity).transpose()?,
+        git_file: repository.workdir().map(git_file_contents).transpose()?.flatten(),
         gitdir,
         common,
     };
     Ok((metadata, common_file))
+}
+
+fn git_file_contents(workdir: &Path) -> Result<Option<String>, Error> {
+    let entry = workdir.join(GIT_DIRECTORY_ENTRY);
+    let kind = std::fs::symlink_metadata(&entry)
+        .map_err(|error| repository_directory_error(&entry, error))?;
+    if !kind.is_file() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(&entry)
+        .map(Some)
+        .map_err(|error| repository_directory_error(&entry, error))
 }
 
 #[cfg(unix)]

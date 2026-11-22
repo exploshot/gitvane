@@ -1444,18 +1444,17 @@ impl RepositoryScope {
             return Err(refuse_repository(&admission.local));
         }
         checkpoint();
-        let text = admission.canonical.to_str().ok_or_else(|| {
-            shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
-        })?;
         let current = admission.local.canonicalize().map_err(|error| {
             classify_registered_repository_metadata_error(&admission.local, error, true)
         })?;
-        let metadata = git_engine::repository_metadata(text)
+        let metadata_unchanged = admission
+            .metadata
+            .unchanged_on_disk(&admission.canonical)
             .map_err(|error| unavailable_at(error, &admission.local))?;
         let directory_identity = RepositoryIdentity::from_directory(&admission.canonical)
             .map_err(map_repository_identity_error)?;
         if current != admission.canonical
-            || metadata != admission.metadata
+            || !metadata_unchanged
             || directory_identity != admission.directory_identity
         {
             return Err(shared_errors::Error::RepositoryPathUnavailable {

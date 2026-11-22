@@ -180,37 +180,50 @@ pub async fn push(
     expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let (remote, branch) = match (remote, branch) {
-        (Some(remote), Some(branch)) => (remote, branch),
+    match (remote, branch) {
+        (Some(remote), Some(branch)) if delete => {
+            delete_remote_branch(target, remote, branch, expected_remote_oid, token).await
+        }
+        (Some(remote), Some(branch)) => {
+            let (source, destination) = split_push_refspec(branch)?;
+            publish(target, remote, source, destination, set_upstream, expected_remote_oid, token)
+                .await
+        }
         _ => {
             let configured = target.configured_push_target()?;
-            let refspec = format!("{}:{}", configured.source_branch, configured.destination_branch);
-            (configured.remote_name, refspec)
+            publish(
+                target,
+                configured.remote_name,
+                configured.source_branch,
+                configured.destination_branch,
+                set_upstream,
+                expected_remote_oid,
+                token,
+            )
+            .await
         }
-    };
-    match delete {
-        true => delete_remote_branch(target, remote, branch, expected_remote_oid, token).await,
-        false => publish(target, remote, branch, set_upstream, expected_remote_oid, token).await,
+    }
+}
+
+fn split_push_refspec(branch: String) -> Result<(String, String), Failure> {
+    match branch.split_once(':') {
+        Some((source, destination)) if !source.is_empty() && !destination.is_empty() => {
+            Ok((source.to_owned(), destination.to_owned()))
+        }
+        Some(_) => Err(Error::Validation { reason: INVALID_PUSH_REFSPEC.to_owned() }.into()),
+        None => Ok((branch.clone(), branch)),
     }
 }
 
 async fn publish(
     target: &Target,
     remote: String,
-    branch: String,
+    source_branch: String,
+    destination_branch: String,
     set_upstream: bool,
     expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let (source_branch, destination_branch) = match branch.split_once(':') {
-        Some((source, destination)) if !source.is_empty() && !destination.is_empty() => {
-            (source.to_owned(), destination.to_owned())
-        }
-        Some(_) => {
-            return Err(Error::Validation { reason: INVALID_PUSH_REFSPEC.to_owned() }.into());
-        }
-        None => (branch.clone(), branch),
-    };
     let operation = TransportOperation::PushRefspec {
         request: shared_types::PushRefspecRequest {
             remote_name: remote.clone(),

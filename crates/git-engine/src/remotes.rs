@@ -1568,6 +1568,18 @@ fn resolve_push_source(
     {
         return Err(Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() });
     }
+    if allow_non_branch_source && source.starts_with(LOCAL_BRANCH_REF_PREFIX) {
+        match repo.find_reference(source) {
+            Ok(reference) => {
+                let oid = reference.target().ok_or_else(|| Error::Validation {
+                    reason: BRANCH_WITHOUT_TARGET.to_owned(),
+                })?;
+                return Ok((source.to_owned(), oid, false));
+            }
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(OP_FIND_LOCAL_BRANCH, error)),
+        }
+    }
     if allow_non_branch_source && is_object_id(source) {
         let oid = Oid::from_str(source)
             .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?;

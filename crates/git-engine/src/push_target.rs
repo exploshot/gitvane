@@ -15,6 +15,9 @@ const PUSH_DEFAULT_CONFIG: &str = "push.default";
 const PUSH_DEFAULT_REMOTE_CONFIG: &str = "remote.pushDefault";
 const BRANCH_CONFIG_PREFIX: &str = "branch.";
 const PUSH_REMOTE_CONFIG_SUFFIX: &str = ".pushRemote";
+const REMOTE_CONFIG_PREFIX: &str = "remote.";
+const REMOTE_PUSH_CONFIG_SUFFIX: &str = ".push";
+const REMOTE_MIRROR_CONFIG_SUFFIX: &str = ".mirror";
 const LOCAL_REMOTE: &str = ".";
 const SIMPLE: &str = "simple";
 const UPSTREAM: &str = "upstream";
@@ -48,6 +51,14 @@ pub fn configured_push_target(
         return Err(validation(format!("branch {branch} tracks a local branch, not a remote")));
     }
     let remote_name = push_remote(&repo, branch, upstream_remote.clone(), environment)?;
+    for suffix in [REMOTE_PUSH_CONFIG_SUFFIX, REMOTE_MIRROR_CONFIG_SUFFIX] {
+        let key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{suffix}");
+        if configured_pull_value(&repo, &key, environment)?.is_some() {
+            return Err(validation(format!(
+                "remote {remote_name} configures {key}; push without an explicit refspec is not supported"
+            )));
+        }
+    }
     let triangular = remote_name != upstream_remote;
     let push_default = configured_pull_value(&repo, PUSH_DEFAULT_CONFIG, environment)?;
     let destination_branch = match push_default.as_deref() {

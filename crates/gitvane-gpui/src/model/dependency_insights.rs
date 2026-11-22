@@ -936,7 +936,7 @@ pub struct DependencyGroupView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DependencyLineView {
     Group(DependencyGroupView),
-    Row(DependencyInventoryRowView),
+    Row(Box<DependencyInventoryRowView>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1600,12 +1600,14 @@ impl DependencyInsightsModel {
                                     collapsed,
                                 }))
                             }
-                            Line::Row(key) => Some(DependencyLineView::Row(inventory_row_view(
-                                key,
-                                data.nodes.get(key)?,
-                                data.facts.get(key)?,
-                                state,
-                            ))),
+                            Line::Row(key) => {
+                                Some(DependencyLineView::Row(Box::new(inventory_row_view(
+                                    key,
+                                    data.nodes.get(key)?,
+                                    data.facts.get(key)?,
+                                    state,
+                                ))))
+                            }
                         })
                         .collect();
                     DependencyInventoryBody::Rows { lines, total, first, shown }

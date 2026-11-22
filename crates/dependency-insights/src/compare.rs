@@ -33,6 +33,14 @@ pub fn compare_dependencies(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
 ) -> Result<DependencyComparison> {
+    compare_dependencies_with(base, head, false)
+}
+
+pub fn compare_dependencies_with(
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+    partial: bool,
+) -> Result<DependencyComparison> {
     let base_provenance = bundle_provenance(base)?;
     let head_provenance = bundle_provenance(head)?;
     let base_groups = group(base);
@@ -74,13 +82,14 @@ pub fn compare_dependencies(
         let rows: Vec<_> =
             left.into_iter().flatten().chain(right.into_iter().flatten()).copied().collect();
         let first = rows.first().copied().ok_or_else(|| invalid(INVALID_COMPARISON))?;
-        if left.is_none() {
+        let one_sided = left.is_none() || right.is_none();
+        if left.is_none() && !partial {
             result.added.push(first.identity.clone());
         }
-        if right.is_none() {
+        if right.is_none() && !partial {
             result.removed.push(first.identity.clone());
         }
-        let mut valid = !mismatched.contains(&first.identity.ecosystem);
+        let mut valid = !(partial && one_sided) && !mismatched.contains(&first.identity.ecosystem);
         for row in &rows {
             valid &= comparable(row)?;
         }
@@ -106,17 +115,13 @@ pub fn compare_dependencies(
     for identifier in identifier_groups(&findings)? {
         let in_base = before.iter().any(|finding| identifier.matches(&finding.identifier.primary));
         let in_head = after.iter().any(|finding| identifier.matches(&finding.identifier.primary));
+        let unresolved =
+            incomparable_identifiers.iter().any(|candidate| identifier.matches(candidate));
         match (in_base, in_head) {
             (true, true) => result.unchanged.push(identifier),
-            (false, true) => result.introduced.push(identifier),
-            (true, false)
-                if !incomparable_identifiers
-                    .iter()
-                    .any(|candidate| identifier.matches(candidate)) =>
-            {
-                result.fixed.push(identifier)
-            }
-            (true, false) => {}
+            (false, true) if !(partial && unresolved) => result.introduced.push(identifier),
+            (true, false) if !unresolved => result.fixed.push(identifier),
+            (false, true) | (true, false) => {}
             (false, false) => return Err(invalid(INVALID_COMPARISON)),
         }
     }
@@ -175,22 +180,6 @@ fn group(rows: &[DependencyInsight]) -> DependencyRows<'_> {
         groups.entry(identity_key(&row.identity)).or_default().push(row);
     }
     groups
-}
-
-pub fn retain_common(
-    base: &[DependencyInsight],
-    head: &[DependencyInsight],
-) -> (Vec<DependencyInsight>, Vec<DependencyInsight>) {
-    let keys = |rows: &[DependencyInsight]| -> BTreeSet<IdentityKey> {
-        rows.iter().map(|row| identity_key(&row.identity)).collect()
-    };
-    let (base_keys, head_keys) = (keys(base), keys(head));
-    let keep = |rows: &[DependencyInsight],
-                other: &BTreeSet<IdentityKey>|
-     -> Vec<DependencyInsight> {
-        rows.iter().filter(|row| other.contains(&identity_key(&row.identity))).cloned().collect()
-    };
-    (keep(base, &head_keys), keep(head, &base_keys))
 }
 
 pub(crate) fn identity_key(identity: &DependencyIdentity) -> IdentityKey {

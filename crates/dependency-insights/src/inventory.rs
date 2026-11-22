@@ -5,7 +5,7 @@ use shared_errors::Result;
 use shared_types::dependency_insights::*;
 
 use crate::cargo::StandardCargoDocumentParser;
-use crate::compare::{compare_dependencies, identity_key};
+use crate::compare::{compare_dependencies_with, identity_key};
 use crate::revision::{MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, collect, invalid};
 
 pub const MAX_WALK_DEPTH: u32 = 32;
@@ -98,10 +98,18 @@ pub fn inventory_with_direct(
 }
 
 pub fn diff_inventories(
+    base: (&DependencyInventory, &[DependencyInsight]),
+    head: (&DependencyInventory, &[DependencyInsight]),
+) -> Result<DependencyInventoryDiff> {
+    diff_inventories_with(base, head, None)
+}
+
+pub fn diff_inventories_with(
     (base, base_rows): (&DependencyInventory, &[DependencyInsight]),
     (head, head_rows): (&DependencyInventory, &[DependencyInsight]),
+    incomplete: Option<DependencyReadLimit>,
 ) -> Result<DependencyInventoryDiff> {
-    let comparison = compare_dependencies(base_rows, head_rows)?;
+    let comparison = compare_dependencies_with(base_rows, head_rows, incomplete.is_some())?;
     let base_nodes = by_identity(base);
     let head_nodes = by_identity(head);
     let mut changed = Vec::new();
@@ -119,7 +127,7 @@ pub fn diff_inventories(
             }));
         }
     }
-    Ok(DependencyInventoryDiff { comparison, changed, incomplete: None })
+    Ok(DependencyInventoryDiff { comparison, changed, incomplete })
 }
 
 fn by_identity(

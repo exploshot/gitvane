@@ -8,7 +8,7 @@ use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_BASE_ID, DEPENDENCIES_HEAD_ID, DEPENDENCIES_SEARCH_ID, KEY_ENTER,
 };
-use crate::messages::MessageSeverity;
+use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     DependencyAction, DependencyInsightsModel, DependencySelection, RepositorySubview,
 };
@@ -17,6 +17,8 @@ use crate::organisms::{
 };
 use crate::runtime::DependencyDetailRequest;
 use crate::theme;
+
+const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
 
 struct DependencyField {
     id: &'static str,
@@ -97,14 +99,19 @@ impl RepositoryView {
                     move |model| model.fail_compare(generation),
                     cx,
                 );
-                if let Some(reason) = view.dependencies_mut(DiffSlot::History).take_partial_report()
+                if let Some(pair) = view.dependencies_mut(DiffSlot::History).partial_compare_pair()
                 {
+                    let key = MessageKey {
+                        group: DEPENDENCY_PARTIAL_GROUP.to_owned(),
+                        kind: MessageKind::DependencyComparePartial,
+                        code: Some(pair),
+                    };
                     view.messages.update(cx, |messages, cx| {
-                        messages.push_severity(
+                        messages.push_keyed_severity(
+                            key,
                             MessageSeverity::Warning,
                             copy::DEPENDENCY_PARTIAL_TITLE,
-                            Some(reason.to_owned()),
-                            None,
+                            Some(copy::DEPENDENCY_PARTIAL.to_owned()),
                             cx,
                         )
                     });

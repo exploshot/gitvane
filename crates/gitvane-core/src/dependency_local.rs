@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dependency_insights::inventory::diff_inventories;
+use dependency_insights::inventory::diff_inventories_with;
 use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
@@ -509,13 +509,11 @@ where
     match (base?, head?) {
         (DependencyInventoryOutcome::Ready(base), DependencyInventoryOutcome::Ready(head)) => {
             let incomplete = base.incomplete.or(head.incomplete);
-            let (base_rows, head_rows) = match incomplete {
-                Some(_) => dependency_insights::compare::retain_common(&base.direct, &head.direct),
-                None => (base.direct, head.direct),
-            };
-            let mut diff =
-                diff_inventories((&base.inventory, &base_rows), (&head.inventory, &head_rows))?;
-            diff.incomplete = incomplete;
+            let diff = diff_inventories_with(
+                (&base.inventory, &base.direct),
+                (&head.inventory, &head.direct),
+                incomplete,
+            )?;
             Ok(DependencyCompareOutcome::Ready(Box::new(diff)))
         }
         (DependencyInventoryOutcome::Unavailable { reason }, _)
@@ -549,11 +547,12 @@ where
         }
     };
     let (head_rows, head_incomplete) = rows(head).await?;
+    let base_given = base.is_some();
     let (base_rows, base_incomplete) = match base {
         Some(base) => rows(base).await?,
         None => (Vec::new(), None),
     };
-    let incomplete = base_incomplete.or(head_incomplete);
+    let incomplete = base_incomplete.or(head_incomplete).filter(|_| base_given);
     let head_rows = if scan {
         require_online(&settings)?;
         let visible = online_selectors(manifest, &base_rows, &head_rows);
@@ -564,14 +563,13 @@ where
     let manifest = manifest.to_owned();
     let directory = directory.to_path_buf();
     run_blocking(INVENTORY_OPERATION, move || {
-        let (compared_base, compared_head) = match incomplete {
-            Some(_) => dependency_insights::compare::retain_common(&base_rows, &head_rows),
-            None => (base_rows, head_rows.clone()),
-        };
-        let mut detail =
-            detail_from(&manifest, &settings, &directory, &compared_base, &compared_head)?;
-        detail.insights = file_insights(&manifest, &head_rows);
-        detail.incomplete = incomplete;
+        let mut detail = detail_from(&manifest, &settings, &directory, &base_rows, &head_rows)?;
+        if incomplete.is_some() {
+            detail.comparison = dependency_insights::compare::compare_dependencies_with(
+                &base_rows, &head_rows, true,
+            )?;
+            detail.incomplete = incomplete;
+        }
         Ok(detail)
     })
     .await

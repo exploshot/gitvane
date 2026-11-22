@@ -12,8 +12,7 @@ use shared_types::{
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryDiff,
     DependencyInventoryOutcome, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
-    DependencyReadLimit, DependencyRelation, DependencyUnavailable, Ecosystem, ReleaseAvailability,
-    ReleaseState,
+    DependencyRelation, DependencyUnavailable, Ecosystem, ReleaseAvailability, ReleaseState,
 };
 
 use super::LoadGate;
@@ -408,7 +407,7 @@ fn detail_view(detail: &DependencyDetail, name: &str) -> DependencyDetailView {
         .chain(evidence_lines(copy::DEPENDENCY_HEAD_EVIDENCE, &detail.comparison.head_provenance))
         .collect(),
         corpus: corpus_lines(&detail.corpus),
-        partial: detail.incomplete.map(partial_line),
+        partial: detail.incomplete.map(|_| copy::DEPENDENCY_PARTIAL),
     }
 }
 
@@ -679,7 +678,6 @@ struct InventoryState {
     loaded_head: String,
     load: InventoryLoad,
     compare_load: CompareLoad,
-    partial_report: Option<DependencyReadLimit>,
     origin: OriginLoad,
     ecosystem: Option<Ecosystem>,
     filter: Option<DependencyFilter>,
@@ -826,13 +824,6 @@ fn settle<T>(gate: &LoadGate, generation: u64, slot: &mut T, value: T) -> bool {
     admitted
 }
 
-fn partial_line(limit: DependencyReadLimit) -> &'static str {
-    match limit {
-        DependencyReadLimit::TreeListing => copy::DEPENDENCY_PARTIAL_TREE_LISTING,
-        DependencyReadLimit::Documents => copy::DEPENDENCY_PARTIAL_DOCUMENTS,
-    }
-}
-
 fn unavailable_line(reason: DependencyUnavailable) -> &'static str {
     match reason {
         DependencyUnavailable::Repository => copy::DEPENDENCY_UNAVAILABLE_REPOSITORY,
@@ -945,22 +936,19 @@ impl DependencyInsightsModel {
     }
 
     pub fn apply_compare(&mut self, generation: u64, outcome: DependencyCompareOutcome) {
-        let partial = match &outcome {
-            DependencyCompareOutcome::Ready(diff) => diff.incomplete,
-            DependencyCompareOutcome::Unavailable(_) => None,
-        };
         let load = match outcome {
             DependencyCompareOutcome::Ready(diff) => CompareLoad::Ready(diff),
             DependencyCompareOutcome::Unavailable(reason) => CompareLoad::Unavailable(reason),
         };
         let state = &mut self.inventory;
-        if settle(&state.compares, generation, &mut state.compare_load, load) {
-            state.partial_report = partial;
-        }
+        settle(&state.compares, generation, &mut state.compare_load, load);
     }
 
-    pub fn take_partial_report(&mut self) -> Option<&'static str> {
-        self.inventory.partial_report.take().map(partial_line)
+    pub fn partial_compare_pair(&self) -> Option<String> {
+        let CompareLoad::Ready(diff) = &self.inventory.compare_load else {
+            return None;
+        };
+        diff.incomplete.map(|_| format!("{}..{}", self.inventory.base, self.inventory.head))
     }
 
     pub fn fail_compare(&mut self, generation: u64) -> bool {
@@ -1095,7 +1083,7 @@ impl DependencyInsightsModel {
                 Some(DependencyCompareBody::Unavailable(unavailable_line(*reason)))
             }
             CompareLoad::Ready(diff) => Some(DependencyCompareBody::Ready {
-                partial: diff.incomplete.map(partial_line),
+                partial: diff.incomplete.map(|_| copy::DEPENDENCY_PARTIAL),
                 lines: comparison_lines(&diff.comparison),
                 changes: diff
                     .changed

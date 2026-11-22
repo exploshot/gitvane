@@ -62,6 +62,7 @@ pub enum MessageKind {
     MessageInsightsNotice,
     AmendNotice,
     IdentityNotice,
+    DependencyComparePartial,
     WorktreeStatusFailed,
     WorkingStatsFailed,
     RemoteRecentMalformed,

@@ -160,7 +160,7 @@ impl Dimming {
 
     pub fn node(&self) -> f32 {
         match &self.hover {
-            Some(hover) if hover.dims(self.row) => theme::GRAPH_HOVER_DIM_OPACITY,
+            Some(hover) if hover.dims_row(self.row) => theme::GRAPH_HOVER_DIM_OPACITY,
             _ => UNDIMMED,
         }
     }

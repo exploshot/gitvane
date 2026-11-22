@@ -244,7 +244,8 @@ impl GraphModel {
 
     pub fn hover_for(&self, sha: &str) -> Option<GraphHover> {
         let lineage = self.rows.lineage_rows(sha)?;
-        Some(GraphHover::new(sha.to_owned(), lineage))
+        let target = self.rows.index_of(sha)?;
+        Some(GraphHover::new(sha.to_owned(), target, lineage))
     }
 
     pub fn len(&self) -> usize {

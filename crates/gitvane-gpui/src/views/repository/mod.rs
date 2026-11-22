@@ -4045,6 +4045,7 @@ impl RepositoryView {
             Ok((sha, RevealOutcome::Window(range))) if self.release_source(cx) => {
                 let effect = self.graph.show_window(range);
                 self.drop_retired_rows(cx);
+                self.refresh_graph_hover();
                 match effect {
                     PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                         self.report_history_failure(detail, cx)

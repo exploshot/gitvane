@@ -168,7 +168,7 @@ pub fn commit_row(
     let selector = commit_row_selector(&view.sha);
     let hover =
         hover.map(|hover| if selected { hover.exempting(view.index) } else { hover.clone() });
-    let dim = hover.as_ref().is_some_and(|hover| hover.dims(view.index));
+    let dim = hover.as_ref().is_some_and(|hover| hover.dims_row(view.index));
     let shown = view
         .refs
         .iter()

@@ -4,13 +4,14 @@ use std::rc::Rc;
 #[derive(Debug, Clone)]
 pub struct GraphHover {
     pub sha: String,
+    target: usize,
     lineage: Rc<HashSet<usize>>,
     exempt: Option<usize>,
 }
 
 impl GraphHover {
-    pub fn new(sha: String, lineage: HashSet<usize>) -> Self {
-        Self { sha, lineage: Rc::new(lineage), exempt: None }
+    pub fn new(sha: String, target: usize, lineage: HashSet<usize>) -> Self {
+        Self { sha, target, lineage: Rc::new(lineage), exempt: None }
     }
 
     pub fn exempting(&self, row: usize) -> Self {
@@ -18,6 +19,14 @@ impl GraphHover {
     }
 
     pub fn dims(&self, row: usize) -> bool {
-        self.exempt != Some(row) && !self.lineage.contains(&row)
+        !self.lineage.contains(&row)
+    }
+
+    pub fn dims_row(&self, row: usize) -> bool {
+        self.exempt != Some(row) && self.dims(row)
+    }
+
+    pub fn dims_worktree(&self, head: usize) -> bool {
+        self.dims(head) || self.target < head
     }
 }

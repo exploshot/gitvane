@@ -183,7 +183,8 @@ pub fn uncommitted_row(
     let path = worktree.path.as_str();
     let row_selector = uncommitted_row_selector(path);
     let name_selector = uncommitted_name_selector(path);
-    let dim = state.hover.zip(state.anchor).is_some_and(|(hover, anchor)| hover.dims(anchor));
+    let dim =
+        state.hover.zip(state.anchor).is_some_and(|(hover, anchor)| hover.dims_worktree(anchor));
     let action = if worktree.current {
         current_marker(path).into_any_element()
     } else {

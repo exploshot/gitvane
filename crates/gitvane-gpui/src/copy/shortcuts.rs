@@ -20,6 +20,7 @@ pub const SHORTCUT_CLOSE_TAB_LABEL: &str = "Close the active tab";
 pub const SHORTCUT_MOVE_TAB_LEFT_LABEL: &str = "Move the active tab left";
 pub const SHORTCUT_MOVE_TAB_RIGHT_LABEL: &str = "Move the active tab right";
 pub const SHORTCUT_PALETTE_LABEL: &str = "Open the command palette";
+pub const PALETTE_LABEL: &str = "Command palette";
 pub const SEARCH_TRIGGER: &str = "Search";
 pub const PALETTE_PLACEHOLDER: &str = "Search commands, repositories, refs and pull requests";
 pub const COMMAND_NOT_FOUND: &str = "The command is no longer available";

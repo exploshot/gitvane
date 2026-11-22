@@ -150,8 +150,7 @@ pub const DEPENDENCY_CONFIG_REPLACES: &str = "merges into existing file";
 pub const DEPENDENCY_CONFIG_EMPTY: &str = "Nothing to write for this tool";
 pub const DEPENDENCY_CONFIG_NOTE_NO_PER_PACKAGE_DEFER: &str =
     "This tool has no per-package defer, so GitVane keeps per-package defers in its own store";
-pub const DEPENDENCY_CONFIG_NOTE_DEFER_STAYS_IN_STORE: &str =
-    "Cooldown does not apply to security updates";
+pub const DEPENDENCY_CONFIG_NOTE_DEFER_STAYS_IN_STORE: &str = "Time-bound defers stay in the GitVane store; only skip and stay on major become ignore entries";
 pub const DEPENDENCY_CONFIG_NOTE_EXPIRY_HELD: &str = "cargo-deny has no expiry field, so GitVane holds the expiry and removes the entry when it lapses";
 pub const DEPENDENCY_CONFIG_NOTE_UNVERIFIED_SYNTAX: &str =
     "Value syntax is not verified against the tool";

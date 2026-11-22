@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
+use gitvane_core::dependency_config;
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, DependencyFileSummary, ReleaseFetch, ReleaseStatus,
@@ -818,7 +819,9 @@ impl NodeFacts {
                 self.risk = RiskGroup::EvaluationFailed;
             }
             ReleaseStatus::Evaluated { status: UpdateStatus::UpToDate, .. } => {
-                self.facet = StatusFacet::UpToDate;
+                if self.facet != StatusFacet::Vulnerable {
+                    self.facet = StatusFacet::UpToDate;
+                }
             }
             ReleaseStatus::Evaluated { status, risk } => {
                 self.facet = StatusFacet::of(status);
@@ -883,6 +886,7 @@ struct InventoryData {
     releases_offline: bool,
     releases_checked_millis: Option<i64>,
     truncated: bool,
+    advisory_npm_packages: BTreeSet<String>,
 }
 
 impl InventoryData {
@@ -1311,7 +1315,7 @@ impl DependencyInsightsModel {
             .and_then(|selected| keys.iter().position(|&key| key == selected));
         let next = stepped_index(current, step, keys.len());
         let key = *keys.get(next)?;
-        if current == Some(next) {
+        if current == Some(next) && step != DependencyStep::Open {
             return None;
         }
         self.inventory.compare_selected = Some(key);
@@ -1455,7 +1459,7 @@ impl DependencyInsightsModel {
             .and_then(|selected| rows.iter().position(|&(_, key)| key == selected.key));
         let next = stepped_index(current, step, rows.len());
         let (line, key) = *rows.get(next)?;
-        if current == Some(next) {
+        if current == Some(next) && step != DependencyStep::Open {
             return None;
         }
         self.inventory.menu = None;
@@ -1564,17 +1568,10 @@ impl DependencyInsightsModel {
     }
 
     pub fn advisory_npm_packages(&self) -> BTreeSet<String> {
-        let InventoryLoad::Ready(data) = &self.inventory.load else {
-            return BTreeSet::new();
-        };
-        data.nodes
-            .iter()
-            .zip(&data.facts)
-            .filter(|(node, facts)| {
-                node.identity.ecosystem == Ecosystem::Npm && !facts.advisory_ids.is_empty()
-            })
-            .map(|(node, _)| node.identity.name.clone())
-            .collect()
+        match &self.inventory.load {
+            InventoryLoad::Ready(data) => data.advisory_npm_packages.clone(),
+            _ => BTreeSet::new(),
+        }
     }
 
     pub fn begin_policies(&mut self) -> u64 {
@@ -1646,6 +1643,7 @@ impl DependencyInsightsModel {
                     by_name.entry(node.identity.name.clone()).or_default().push(key);
                 }
                 let data = InventoryData {
+                    advisory_npm_packages: dependency_config::advisory_npm_packages(&read.direct),
                     by_name,
                     nodes: read.inventory.nodes,
                     facts,

@@ -8,12 +8,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCY_POLICY_ACK_ID, DEPENDENCY_POLICY_CANCEL_ID, DEPENDENCY_POLICY_REASON_ID,
-    DEPENDENCY_POLICY_SAVE_ID, DEPENDENCY_POLICY_WAIVER_REASON_ID, dependency_policy_days_id,
-    dependency_policy_kind_id, dependency_policy_scope_id,
+    DEPENDENCY_POLICY_ACK_ID, DEPENDENCY_POLICY_CANCEL_ID, DEPENDENCY_POLICY_DAYS_STEPPER_ID,
+    DEPENDENCY_POLICY_REASON_ID, DEPENDENCY_POLICY_SAVE_ID, DEPENDENCY_POLICY_WAIVER_REASON_ID,
+    dependency_policy_days_id, dependency_policy_kind_id, dependency_policy_scope_id,
 };
 use crate::model::{
-    DependencyAction, POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES, PolicyField, PolicyFormView,
+    DependencyAction, POLICY_DURATIONS, POLICY_KINDS, POLICY_MIN_DAYS, POLICY_SCOPES, PolicyField,
+    PolicyFormView,
 };
 use crate::molecules::{Segment, segmented_control};
 use crate::theme;
@@ -171,12 +172,12 @@ fn duration_field(
     field(
         copy::DEPENDENCY_POLICY_DURATION_LABEL,
         div().flex().flex_col().gap_1().child(segmented_control(durations)).child(stepper(
-            copy::DEPENDENCY_POLICY_DAYS_STEPPER,
+            DEPENDENCY_POLICY_DAYS_STEPPER_ID,
             until,
-            days > 1,
+            days > POLICY_MIN_DAYS,
             days < form.max_days,
-            action_click(on_action, DependencyAction::SetPolicyDays(days - 1)),
-            action_click(on_action, DependencyAction::SetPolicyDays(days + 1)),
+            action_click(on_action, DependencyAction::SetPolicyDays(days - POLICY_MIN_DAYS)),
+            action_click(on_action, DependencyAction::SetPolicyDays(days + POLICY_MIN_DAYS)),
         )),
     )
 }

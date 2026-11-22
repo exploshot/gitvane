@@ -13,6 +13,7 @@ use workspace_runtime::dashboard_view::ViewFilter;
 
 pub const DASHBOARD_ROOT_ID: &str = "dashboard";
 pub const DASHBOARD_ROWS_SELECTOR: &str = "dashboard-rows";
+pub const DEPENDENCY_POLICY_DAYS_STEPPER_ID: &str = "dependency-policy-days";
 pub const REFRESH_ACTION_ID: &str = "refresh-repositories";
 pub const REFRESH_ACTION_SELECTOR: &str = REFRESH_ACTION_ID;
 pub const TOAST_ACTION_ID: &str = "toast-action";

@@ -81,7 +81,9 @@ fn manifests_status(view: &DependencyInventoryView) -> String {
 }
 
 fn advisories_status(view: &DependencyInventoryView) -> Option<String> {
-    if view.online {
+    if matches!(view.body, DependencyInventoryBody::Loading) {
+        None
+    } else if view.online {
         view.advisories_checked.clone()
     } else {
         Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())

@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use clap::{Subcommand, ValueEnum};
@@ -369,12 +368,19 @@ pub async fn run(
         DependencyCommand::Config { write } => {
             let local = target.local()?;
             let sql = store::open_peer_sql_store(&directory)?;
+            let scope =
+                gitvane_core::dependency_local::diff_scope(DEFAULT_REVISION, None, &configured);
+            let (_, mut dependencies, _) =
+                routed_read(&read, root, &scope, &directory, &configured)
+                    .await
+                    .map_err(|error| settled(&failed, DEFAULT_REVISION, error))?;
+            distinct_rows(&mut dependencies);
             let preview = gitvane_core::dependency_config::preview(
                 &sql,
                 local.common_directory(),
                 root,
                 gitvane_core::dependency_config::today()?,
-                BTreeSet::new(),
+                gitvane_core::dependency_config::advisory_npm_packages(&dependencies),
             )?;
             if !write {
                 return output(CONFIG_COMMAND, "preview", &preview);

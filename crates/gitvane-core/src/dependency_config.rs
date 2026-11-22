@@ -8,7 +8,7 @@ pub use dependency_insights::config_export::{
     ConfigFile, ConfigNote, ConfigSection, ConfigTool, Unavailable,
 };
 use shared_errors::{Error, Result};
-use shared_types::Ecosystem;
+use shared_types::{DependencyInsight, Ecosystem};
 use store::SqlStore;
 
 use crate::dependency_policy;
@@ -43,6 +43,17 @@ pub fn today() -> Result<i64> {
         path: None,
         detail: source.to_string(),
     })
+}
+
+pub fn advisory_npm_packages(direct: &[DependencyInsight]) -> BTreeSet<String> {
+    direct
+        .iter()
+        .filter(|insight| {
+            insight.identity.ecosystem == Ecosystem::Npm
+                && insight.findings.iter().any(|finding| !finding.withdrawn)
+        })
+        .map(|insight| insight.identity.name.clone())
+        .collect()
 }
 
 fn read_existing(root: &Path, relative: &str) -> Result<Option<String>> {

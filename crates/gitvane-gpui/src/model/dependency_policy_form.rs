@@ -9,7 +9,7 @@ use crate::copy;
 
 pub const POLICY_DURATIONS: [i64; 4] = [7, 14, 30, 90];
 const POLICY_DEFAULT_DAYS: i64 = 14;
-const POLICY_MIN_DAYS: i64 = 1;
+pub const POLICY_MIN_DAYS: i64 = 1;
 pub const POLICY_KINDS: [PolicyKind; 3] = [PolicyKind::Defer, PolicyKind::Skip, PolicyKind::Stay];
 pub const POLICY_SCOPES: [PolicyScope; 2] = [PolicyScope::Repository, PolicyScope::Manifest];
 

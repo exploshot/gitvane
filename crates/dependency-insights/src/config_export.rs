@@ -241,6 +241,13 @@ fn trailing_comment(row: &str, separator: char) -> &str {
     }
 }
 
+fn inline_value(row: &str, separator: char) -> bool {
+    row.split_once(separator).is_some_and(|(_, value)| {
+        let value = value.trim();
+        !value.is_empty() && !value.starts_with(YAML_COMMENT_LINE)
+    })
+}
+
 fn list_item(row: &str) -> Section<String> {
     let raw = row.trim().strip_prefix(LIST_ITEM_MARK).ok_or(Unavailable::Unmergeable)?;
     serde_yaml::from_str::<String>(raw).map_err(|_| Unavailable::Unmergeable)
@@ -279,6 +286,9 @@ fn upsert_text(
         });
     let mut entry = vec![head.to_owned()];
     match (found, items) {
+        (Some((index, _)), Some(_)) if inline_value(&lines[index], separator) => {
+            return Err(Unavailable::Unmergeable);
+        }
         (Some((index, end)), Some(items)) => {
             let mut merged = items.clone();
             for row in &lines[index + 1..end] {

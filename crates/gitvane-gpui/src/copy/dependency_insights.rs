@@ -243,8 +243,6 @@ pub fn dependency_policy_hint(missing: &[&str]) -> String {
     }
 }
 
-pub const DEPENDENCY_POLICY_DAYS_STEPPER: &str = "dependency-policy-days";
-
 pub fn dependency_policy_advisory_summary(first: &str, more: usize) -> String {
     match more {
         0 => first.to_owned(),

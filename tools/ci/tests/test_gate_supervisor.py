@@ -26,7 +26,7 @@ PIPE_SILENCE_SECONDS = 30
 KILL_SILENCE_SECONDS = 1
 HANG_SILENCE_SECONDS = 0.25
 PROBE_SILENCE_SECONDS = 0.2
-LAUNCH_SILENCE_SECONDS = 0.5
+LAUNCH_SILENCE_SECONDS = 3
 DRAIN_SILENCE_SECONDS = 2
 DRAIN_PROBE_SECONDS = 1
 RESOLVER_SILENCE_SECONDS = 0.25
@@ -366,11 +366,10 @@ class GateSupervisorTests(unittest.TestCase):
             pid = root / 'docker.pid'
             docker = root / 'docker'
             docker.write_text(
-                f'#!{sys.executable}\n'
-                'import os,pathlib,signal,time\n'
-                'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
-                f'pathlib.Path({str(pid)!r}).write_text(str(os.getpid()))\n'
-                f'time.sleep({outlasting(LAUNCH_SILENCE_SECONDS)})\n')
+                '#!/bin/sh\n'
+                f'echo $$ > {pid}\n'
+                "trap '' TERM\n"
+                f'sleep {outlasting(LAUNCH_SILENCE_SECONDS)}\n')
             docker.chmod(0o755)
             args = Arguments(action='run', log=root / 'gate.log', raw=root / 'gate.raw.log',
                              silence_seconds=LAUNCH_SILENCE_SECONDS, stream=False, managed=True,

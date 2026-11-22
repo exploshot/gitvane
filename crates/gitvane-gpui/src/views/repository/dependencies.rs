@@ -267,10 +267,14 @@ impl RepositoryView {
         if self.dependency_config.is_some() {
             return;
         }
+        let Some(advisory_packages) =
+            self.dependencies_in(self.shown_slot()).advisory_npm_packages()
+        else {
+            return;
+        };
         self.dependency_config = Some(DependencyConfigDialog::default());
         self.dependency_config_focus_pending = true;
         let today = epoch_day(SystemTime::now());
-        let advisory_packages = self.dependencies_in(self.shown_slot()).advisory_npm_packages();
         let preview =
             self.runtime.dependency_config_preview(self.path.clone(), today, advisory_packages);
         self.spawn_tracked(

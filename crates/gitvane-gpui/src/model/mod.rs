@@ -180,8 +180,8 @@ pub use dependency_insights::{
     DependencyStep, RiskGroup, SeverityBand, ecosystem_label,
 };
 pub use dependency_policy_form::{
-    POLICY_DURATIONS, POLICY_KINDS, POLICY_MIN_DAYS, POLICY_SCOPES, PackageFactsView,
-    PolicyCardView, PolicyField, PolicyFormView, VersionRowView,
+    POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS, POLICY_MIN_DAYS, POLICY_SCOPES,
+    PackageFactsView, PolicyCardView, PolicyField, PolicyFormView, VersionRowView,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{

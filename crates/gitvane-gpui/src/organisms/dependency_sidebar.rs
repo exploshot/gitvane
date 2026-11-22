@@ -26,6 +26,7 @@ pub struct DependencySidebar<'a> {
     pub comparing: bool,
     pub group_by_risk: bool,
     pub refs: Option<DependencyRefsView>,
+    pub config_available: bool,
 }
 
 fn section<E: IntoElement>(
@@ -81,7 +82,12 @@ fn manifests_status(view: &DependencyInventoryView) -> String {
 }
 
 fn advisories_status(view: &DependencyInventoryView) -> Option<String> {
-    if matches!(view.body, DependencyInventoryBody::Loading) {
+    if matches!(
+        view.body,
+        DependencyInventoryBody::Loading
+            | DependencyInventoryBody::NoManifests
+            | DependencyInventoryBody::Unavailable(_)
+    ) {
         None
     } else if view.online {
         view.advisories_checked.clone()
@@ -225,14 +231,14 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
     )
 }
 
-fn config_section(on_action: &ActionHandler<DependencyAction>) -> Div {
+fn config_section(available: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
     section(
         copy::DEPENDENCY_SECTION_CONFIG,
         [div().child(button(
             ButtonKind::Secondary,
             DEPENDENCIES_CONFIG_OPEN_ID,
             copy::DEPENDENCY_CONFIG_OPEN,
-            true,
+            available,
             action_click(on_action, DependencyAction::OpenConfig),
         ))],
     )
@@ -260,5 +266,5 @@ pub fn dependency_sidebar(
         .children(facets_sections(props.view, on_action))
         .child(policies_section(props.view, on_action))
         .child(data_section(&props, on_action))
-        .child(config_section(on_action))
+        .child(config_section(props.config_available, on_action))
 }

@@ -1459,7 +1459,7 @@ impl DependencyInsightsModel {
             .and_then(|selected| rows.iter().position(|&(_, key)| key == selected.key));
         let next = stepped_index(current, step, rows.len());
         let (line, key) = *rows.get(next)?;
-        if current == Some(next) && step != DependencyStep::Open {
+        if current == Some(next) {
             return None;
         }
         self.inventory.menu = None;
@@ -1567,11 +1567,15 @@ impl DependencyInsightsModel {
         self.select_package(key)
     }
 
-    pub fn advisory_npm_packages(&self) -> BTreeSet<String> {
+    pub fn advisory_npm_packages(&self) -> Option<BTreeSet<String>> {
         match &self.inventory.load {
-            InventoryLoad::Ready(data) => data.advisory_npm_packages.clone(),
-            _ => BTreeSet::new(),
+            InventoryLoad::Ready(data) => Some(data.advisory_npm_packages.clone()),
+            _ => None,
         }
+    }
+
+    pub fn config_available(&self) -> bool {
+        matches!(self.inventory.load, InventoryLoad::Ready(_))
     }
 
     pub fn begin_policies(&mut self) -> u64 {

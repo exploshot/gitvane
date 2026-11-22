@@ -37,7 +37,6 @@ const OID_HEX_LENGTH: usize = 40;
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 const RELEASE_CACHE_MAX_AGE_SECONDS: u64 = 24 * 60 * 60;
-const MAX_KEPT_POLICY_FAILURES: usize = 8;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
     "package.json",
@@ -843,7 +842,7 @@ pub struct FetchedReleases {
     pub failed: BTreeMap<Ecosystem, usize>,
     pub beyond_cap: usize,
     pub no_stable_release: usize,
-    pub policy_failures: Vec<Error>,
+    pub policy_failure: Option<Error>,
     pub today: i64,
     pub fetched_at_millis: i64,
 }
@@ -927,7 +926,7 @@ where
         failed: BTreeMap::new(),
         beyond_cap,
         no_stable_release: 0,
-        policy_failures: Vec::new(),
+        policy_failure: None,
         today: now_ms.div_euclid(MILLIS_PER_DAY),
         fetched_at_millis: now_ms,
     };
@@ -962,7 +961,9 @@ where
             continue;
         };
         let Some(latest) = availability.latest_stable_overall.clone() else {
-            fetch.no_stable_release += 1;
+            if availability.state == ReleaseState::Known {
+                fetch.no_stable_release += 1;
+            }
             continue;
         };
         let target = if update.is_some() { latest.as_str() } else { resolved.version.as_str() };
@@ -987,9 +988,7 @@ where
                 ReleaseStatus::Evaluated { status, risk }
             }
             Err(error) => {
-                if fetch.policy_failures.len() < MAX_KEPT_POLICY_FAILURES {
-                    fetch.policy_failures.push(error);
-                }
+                fetch.policy_failure.get_or_insert(error);
                 ReleaseStatus::PolicyEvaluationFailed
             }
         };

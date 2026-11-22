@@ -108,7 +108,7 @@ impl RepositoryView {
                     Ok(fetch) => {
                         let (incident, policy_failure) = match &fetch {
                             ReleaseFetch::Fetched(fetched) => {
-                                (fetched.incident(), fetched.policy_failures.first().cloned())
+                                (fetched.incident(), fetched.policy_failure.clone())
                             }
                             ReleaseFetch::Offline => (None, None),
                         };
@@ -641,6 +641,7 @@ impl RepositoryView {
                     comparing,
                     group_by_risk: model.grouping_by_risk(),
                     refs: model.refs_view(),
+                    config_available: model.config_available(),
                 },
                 &handler,
             )

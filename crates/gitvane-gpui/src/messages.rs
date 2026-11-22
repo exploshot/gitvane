@@ -92,6 +92,7 @@ impl MessageKind {
             | Self::MessageInsightsNotice
             | Self::AmendNotice
             | Self::IdentityNotice
+            | Self::DependencyComparePartial
             | Self::WorktreeStatusFailed
             | Self::WorkingStatsFailed
             | Self::RemoteRecentMalformed

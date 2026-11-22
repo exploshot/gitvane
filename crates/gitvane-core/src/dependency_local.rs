@@ -192,15 +192,19 @@ pub fn detail_from(
     manifest: &str,
     settings: &DependencyInsightSettings,
     directory: &Path,
-    base: &[DependencyInsight],
-    head: &[DependencyInsight],
+    (base, head): (&[DependencyInsight], &[DependencyInsight]),
+    incomplete: Option<DependencyReadLimit>,
 ) -> Result<DependencyDetail> {
     Ok(DependencyDetail {
         path: manifest.to_owned(),
         online: online_scan_available(settings),
         insights: file_insights(manifest, head),
-        comparison: compare_pair(base, head)?,
-        incomplete: None,
+        comparison: dependency_insights::compare::compare_dependencies_with(
+            base,
+            head,
+            incomplete.is_some(),
+        )?,
+        incomplete,
         corpus: corpus_status(directory, settings)?,
     })
 }
@@ -547,12 +551,13 @@ where
         }
     };
     let (head_rows, head_incomplete) = rows(head).await?;
-    let base_given = base.is_some();
-    let (base_rows, base_incomplete) = match base {
-        Some(base) => rows(base).await?,
+    let (base_rows, incomplete) = match base {
+        Some(base) => {
+            let (base_rows, base_incomplete) = rows(base).await?;
+            (base_rows, base_incomplete.or(head_incomplete))
+        }
         None => (Vec::new(), None),
     };
-    let incomplete = base_incomplete.or(head_incomplete).filter(|_| base_given);
     let head_rows = if scan {
         require_online(&settings)?;
         let visible = online_selectors(manifest, &base_rows, &head_rows);
@@ -563,14 +568,7 @@ where
     let manifest = manifest.to_owned();
     let directory = directory.to_path_buf();
     run_blocking(INVENTORY_OPERATION, move || {
-        let mut detail = detail_from(&manifest, &settings, &directory, &base_rows, &head_rows)?;
-        if incomplete.is_some() {
-            detail.comparison = dependency_insights::compare::compare_dependencies_with(
-                &base_rows, &head_rows, true,
-            )?;
-            detail.incomplete = incomplete;
-        }
-        Ok(detail)
+        detail_from(&manifest, &settings, &directory, (&base_rows, &head_rows), incomplete)
     })
     .await
 }

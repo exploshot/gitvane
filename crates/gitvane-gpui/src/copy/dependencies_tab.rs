@@ -37,7 +37,7 @@ pub const DEPENDENCY_ORIGIN_TRUNCATED: &str = "Older than the searched history w
 pub const DEPENDENCY_ORIGIN_ABSENT: &str = "No origin commit found";
 pub const DEPENDENCY_ORIGIN_UNAVAILABLE: &str = "Origin unavailable";
 pub const DEPENDENCY_PARTIAL_TITLE: &str = "Dependency comparison is partial";
-pub const DEPENDENCY_PARTIAL: &str = "Partial comparison: the tree listing hit its limit";
+pub const DEPENDENCY_PARTIAL: &str = "Partial comparison: a read limit was reached";
 pub const DEPENDENCY_LOADING: &str = "Loading dependencies";
 pub const DEPENDENCY_VERSION_ARROW: &str = " \u{2192} ";
 

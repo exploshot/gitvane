@@ -2738,7 +2738,7 @@ impl RepositoryRuntime {
                 head
             };
             run_blocking(DEPENDENCY_DETAIL_OPERATION, move || {
-                detail_from(&request.manifest, &settings, &source.directory, &base, &head)
+                detail_from(&request.manifest, &settings, &source.directory, (&base, &head), None)
             })
             .await
         })

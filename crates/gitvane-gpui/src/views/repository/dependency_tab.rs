@@ -19,6 +19,7 @@ use crate::runtime::DependencyDetailRequest;
 use crate::theme;
 
 const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
+const COMPARED_REVISIONS_SEPARATOR: &str = "..";
 
 struct DependencyField {
     id: &'static str,
@@ -82,6 +83,7 @@ impl RepositoryView {
         let Some(load) = self.dependencies_mut(DiffSlot::History).begin_compare() else {
             return;
         };
+        let compared = format!("{}{COMPARED_REVISIONS_SEPARATOR}{}", load.base, load.head);
         let comparing = self.runtime.dependency_compare(self.path.clone(), load.base, load.head);
         let generation = load.generation;
         self.spawn_tracked(
@@ -99,17 +101,18 @@ impl RepositoryView {
                     move |model| model.fail_compare(generation),
                     cx,
                 );
-                if let Some(pair) = view.dependencies_mut(DiffSlot::History).partial_compare_pair()
-                {
+                if view.dependencies_mut(DiffSlot::History).compare_is_partial() {
                     let key = MessageKey {
-                        group: DEPENDENCY_PARTIAL_GROUP.to_owned(),
+                        group: view.notice_group(DEPENDENCY_PARTIAL_GROUP),
                         kind: MessageKind::DependencyComparePartial,
-                        code: Some(pair),
+                        code: Some(compared),
                     };
+                    let repository = Some(view.repository_label.clone());
                     view.messages.update(cx, |messages, cx| {
-                        messages.push_keyed_severity(
+                        messages.push_keyed_in(
                             key,
                             MessageSeverity::Warning,
+                            repository,
                             copy::DEPENDENCY_PARTIAL_TITLE,
                             Some(copy::DEPENDENCY_PARTIAL.to_owned()),
                             cx,

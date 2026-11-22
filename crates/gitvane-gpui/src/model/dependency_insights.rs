@@ -944,11 +944,8 @@ impl DependencyInsightsModel {
         settle(&state.compares, generation, &mut state.compare_load, load);
     }
 
-    pub fn partial_compare_pair(&self) -> Option<String> {
-        let CompareLoad::Ready(diff) = &self.inventory.compare_load else {
-            return None;
-        };
-        diff.incomplete.map(|_| format!("{}..{}", self.inventory.base, self.inventory.head))
+    pub fn compare_is_partial(&self) -> bool {
+        matches!(&self.inventory.compare_load, CompareLoad::Ready(diff) if diff.incomplete.is_some())
     }
 
     pub fn fail_compare(&mut self, generation: u64) -> bool {

@@ -1,4 +1,5 @@
-use gitvane_core::dependency_config::{ConfigFile, ConfigPreview, ConfigSection, ConfigTool};
+use gitvane_core::dependency_config::{ConfigPreview, ConfigSection, ConfigTool};
+use shared_types::ProjectFileWrite;
 
 use crate::copy;
 
@@ -42,11 +43,24 @@ impl DependencyConfigDialog {
     }
 
     pub fn replaces(&self, path: &str) -> bool {
-        self.preview.as_ref().is_some_and(|preview| preview.existing.iter().any(|p| p == path))
+        self.sections()
+            .iter()
+            .flat_map(|section| &section.files)
+            .any(|file| file.path == path && file.preimage.is_some())
     }
 
-    pub fn files(&self) -> Vec<ConfigFile> {
-        self.sections().iter().flat_map(|section| section.files.iter().cloned()).collect()
+    pub fn files(&self) -> Vec<ProjectFileWrite> {
+        self.sections().get(self.tab).map_or_else(Vec::new, |section| {
+            section
+                .files
+                .iter()
+                .map(|file| ProjectFileWrite {
+                    path: file.path.clone(),
+                    content: file.content.clone(),
+                    preimage: file.preimage.clone(),
+                })
+                .collect()
+        })
     }
 
     pub fn writing(&self) -> bool {

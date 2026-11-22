@@ -66,6 +66,13 @@ fn body(dialog: &DependencyConfigDialog) -> Stateful<Div> {
         .max_h(px(theme::DEPENDENCY_CONFIG_BODY_MAX_HEIGHT_PX))
         .overflow_y_scroll();
     let Some(section) = dialog.sections().get(dialog.tab()) else {
+        if dialog.loaded() {
+            return body.child(empty_state(
+                copy::DEPENDENCY_CONFIG_EMPTY,
+                None,
+                DEPENDENCIES_CONFIG_EMPTY_SELECTOR,
+            ));
+        }
         return body.child(muted_text(copy::DEPENDENCY_CONFIG_LOADING));
     };
     if section.files.is_empty() {
@@ -82,7 +89,7 @@ pub fn dependency_config_dialog(
     dialog: &DependencyConfigDialog,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    let ready = dialog.loaded() && !dialog.writing();
+    let ready = !dialog.files().is_empty() && !dialog.writing();
     div()
         .debug_selector(|| DEPENDENCIES_CONFIG_SELECTOR.to_owned())
         .flex()

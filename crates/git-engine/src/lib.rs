@@ -59,6 +59,7 @@ mod path_identity;
 mod pre_push_hook;
 mod preview_configuration_export;
 mod preview_snapshot;
+mod project_config;
 mod pull;
 mod rebase;
 mod ref_prefixes;
@@ -259,6 +260,7 @@ pub use preview_snapshot::{
     PREVIEW_SNAPSHOT_ROOT, PreviewSnapshot, materialize_preview_revision,
     materialize_preview_revision_with_record, recover_preview_snapshot,
 };
+pub use project_config::write_project_files;
 pub use pull::{
     PullCheckpoint, configured_pull_policy, pull_branch, pull_branch_aborting_conflicts,
     pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint, pull_remote_name,

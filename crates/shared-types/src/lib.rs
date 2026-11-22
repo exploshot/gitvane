@@ -741,6 +741,14 @@ pub struct WorkingFileSaveRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectFileWrite {
+    pub path: String,
+    pub content: String,
+    pub preimage: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkingFileSave {
     pub path: String,

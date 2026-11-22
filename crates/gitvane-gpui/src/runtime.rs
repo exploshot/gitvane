@@ -13,7 +13,7 @@ use crate::instrumentation::{
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
-use gitvane_core::dependency_config::{self, ConfigFile, ConfigPreview};
+use gitvane_core::dependency_config::{self, ConfigPreview};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
@@ -89,11 +89,12 @@ use shared_types::{
     DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage, GraphSeedFilter,
     HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JiraTransition, JobId, JobProgress,
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
-    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
-    RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
-    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress,
-    StackListing, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceReview,
+    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
+    ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
+    RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
+    ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SubmoduleInspection,
+    SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -2952,13 +2953,15 @@ impl RepositoryRuntime {
     pub fn dependency_config_write(
         &self,
         path: PathBuf,
-        files: Vec<ConfigFile>,
+        files: Vec<ProjectFileWrite>,
     ) -> RuntimeFuture<usize> {
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            run_blocking(DEPENDENCY_CONFIG_OPERATION, move || {
-                dependency_config::write(&path, &files)
-            })
-            .await
+            local_path(&path)?;
+            session
+                .mutate(path, MutationOperation::WriteProjectConfig { files })
+                .await?
+                .into_write_project_config()
         })
     }
 

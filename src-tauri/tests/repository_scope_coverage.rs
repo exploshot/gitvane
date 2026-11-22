@@ -390,10 +390,11 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 50;
-const MUTATION_REGISTRY_VARIANTS: usize = 82;
+const MUTATION_REGISTRY_VARIANTS: usize = 83;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
+    "WriteProjectConfig",
     "DiscardHunk",
     "ApplyPatch",
     "ExecuteRebase",
@@ -475,7 +476,8 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "AbortBranchIntegrationRebase",
     "UndoBranchIntegration",
 ];
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 30] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 31] = [
+    "WriteProjectConfig",
     "StartMerge",
     "PushSubtree",
     "ContinueMerge",

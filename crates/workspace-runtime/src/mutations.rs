@@ -3,6 +3,7 @@ use crate::local_review_quality::corruption_cause;
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
 };
+use dependency_insights::config_export::CONFIG_PATHS;
 pub use git_engine::WorktreePlacement;
 use git_engine::{GitEnvironmentPolicy, StagePathspecOutcome, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
@@ -16,8 +17,8 @@ use shared_types::{
 };
 use shared_types::{BranchIntegrationOutcome, BranchIntegrationRequest};
 use shared_types::{
-    ConflictResolution, PatchApplyOutcome, PatchApplyRequest, RebasePause, RebasePlan,
-    RebaseRecovery, WorkingFileSave, WorkingFileSaveRequest,
+    ConflictResolution, PatchApplyOutcome, PatchApplyRequest, ProjectFileWrite, RebasePause,
+    RebasePlan, RebaseRecovery, WorkingFileSave, WorkingFileSaveRequest,
 };
 use shared_types::{
     HistoryEdit, RebaseExecution, RefDeleteRequest, RefSetRequest, RefWriteOutcome, ResetRequest,
@@ -59,6 +60,9 @@ pub enum MutationOperation {
     },
     IgnoreFile {
         file: String,
+    },
+    WriteProjectConfig {
+        files: Vec<ProjectFileWrite>,
     },
     DiscardHunk {
         selection: HunkSelection,
@@ -346,6 +350,7 @@ pub enum MutationOperation {
 pub enum MutationResult {
     SaveWorkingFile(WorkingFileSave),
     IgnoreFile(()),
+    WriteProjectConfig(usize),
     DiscardHunk(()),
     ApplyPatch(PatchApplyOutcome),
     ExecuteRebase(RebaseExecution),
@@ -452,6 +457,7 @@ impl MutationOperation {
         match self {
             Self::SaveWorkingFile { .. } => "save_working_file",
             Self::IgnoreFile { .. } => "ignore_file",
+            Self::WriteProjectConfig { .. } => "write_project_config",
             Self::DiscardHunk { .. } => "discard_hunk",
             Self::ApplyPatch { .. } => "apply_patch",
             Self::ExecuteRebase { .. } => "execute_rebase_plan",
@@ -542,6 +548,7 @@ impl MutationResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
         into_save_working_file => SaveWorkingFile: WorkingFileSave,
         into_ignore_file => IgnoreFile: (),
+        into_write_project_config => WriteProjectConfig: usize,
         into_discard_hunk => DiscardHunk: (),
         into_apply_patch => ApplyPatch: PatchApplyOutcome,
         into_execute_rebase_plan => ExecuteRebase: RebaseExecution,
@@ -622,6 +629,7 @@ impl MutationResult {
             (self, operation),
             (Self::SaveWorkingFile(_), MutationOperation::SaveWorkingFile { .. })
                 | (Self::IgnoreFile(_), MutationOperation::IgnoreFile { .. })
+                | (Self::WriteProjectConfig(_), MutationOperation::WriteProjectConfig { .. })
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
                 | (Self::ApplyPatch(_), MutationOperation::ApplyPatch { .. })
                 | (Self::ExecuteRebase(_), MutationOperation::ExecuteRebase { .. })
@@ -891,6 +899,15 @@ where
         .await
 }
 
+fn allowed_project_config(files: &[ProjectFileWrite]) -> Result<(), Error> {
+    match files.iter().find(|file| !CONFIG_PATHS.contains(&file.path.as_str())) {
+        Some(file) => {
+            Err(Error::Validation { reason: format!("{} is not a project config path", file.path) })
+        }
+        None => Ok(()),
+    }
+}
+
 fn dispatch_mutation(
     path: &str,
     operation: MutationOperation,
@@ -907,6 +924,10 @@ fn dispatch_mutation(
         }
         MutationOperation::IgnoreFile { file } => {
             git_engine::ignore_file(path, &file).map(MutationResult::IgnoreFile)
+        }
+        MutationOperation::WriteProjectConfig { files } => {
+            allowed_project_config(&files)?;
+            git_engine::write_project_files(path, &files).map(MutationResult::WriteProjectConfig)
         }
         MutationOperation::DiscardHunk { selection } => {
             git_engine::discard_hunk(path, &selection).map(MutationResult::DiscardHunk)

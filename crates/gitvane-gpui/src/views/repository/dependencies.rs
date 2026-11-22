@@ -245,6 +245,9 @@ impl RepositoryView {
     }
 
     fn open_dependency_config(&mut self, cx: &mut Context<Self>) {
+        if self.dependency_config.is_some() {
+            return;
+        }
         self.dependency_config = Some(DependencyConfigDialog::default());
         self.dependency_config_focus_pending = true;
         let today = epoch_day(SystemTime::now());

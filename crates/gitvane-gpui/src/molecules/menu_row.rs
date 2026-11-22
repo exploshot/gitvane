@@ -2,11 +2,11 @@ use gpui::prelude::*;
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, Pixels, Point, SharedString, Stateful, Svg, Window, div, px,
-    rgb,
+    App, ClickEvent, Div, ElementId, Pixels, Point, Role, SharedString, Stateful, Svg, Window, div,
+    px, rgb,
 };
 
-use crate::atoms::{TooltipExt, pressable};
+use crate::atoms::{TooltipExt, named, pressable};
 use crate::theme;
 
 pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
@@ -33,6 +33,10 @@ fn menu_body(label: impl IntoElement, shortcut: Option<SharedString>, destructiv
         }))
 }
 
+fn menu_item(row: Stateful<Div>, label: SharedString) -> Stateful<Div> {
+    named(row, Role::MenuItem, label)
+}
+
 pub fn menu_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -40,7 +44,8 @@ pub fn menu_row(
     destructive: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    pressable(menu_body(label.into(), None, destructive), id, enabled, on_click)
+    let label = label.into();
+    menu_item(pressable(menu_body(label.clone(), None, destructive), id, enabled, on_click), label)
 }
 
 pub fn icon_label(glyph: Svg, label: impl Into<SharedString>) -> Div {
@@ -55,7 +60,16 @@ pub fn icon_menu_row(
     destructive: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    pressable(menu_body(icon_label(glyph, label), None, destructive), id, enabled, on_click)
+    let label = label.into();
+    menu_item(
+        pressable(
+            menu_body(icon_label(glyph, label.clone()), None, destructive),
+            id,
+            enabled,
+            on_click,
+        ),
+        label,
+    )
 }
 
 pub fn disabled_reason(reason: impl Into<SharedString>) -> Div {
@@ -71,8 +85,12 @@ pub fn reason_menu_row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let enabled = reason.is_none();
-    pressable(menu_body(label.into(), shortcut, destructive), id, enabled, on_click)
-        .when_some(reason, |row, reason| row.hint(reason))
+    let label = label.into();
+    menu_item(
+        pressable(menu_body(label.clone(), shortcut, destructive), id, enabled, on_click),
+        label,
+    )
+    .when_some(reason, |row, reason| row.aria_description(reason.clone()).hint(reason))
 }
 
 pub fn menu_highlight(row: Stateful<Div>, highlighted: bool) -> Stateful<Div> {

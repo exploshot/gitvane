@@ -371,6 +371,7 @@ fn reports_preserve_mixed_bundle_evidence_and_empty_reports_have_no_provenance()
                 name: "example".to_owned(),
                 alias_of: None,
                 source: PackageSource::Registry,
+                version: None,
                 manifest_path: ecosystem.manifest_file_name().to_owned(),
                 workspace_root: String::new(),
             },

@@ -165,3 +165,77 @@ pub fn dependency_policy_label(package: &str, version: &str) -> String {
 pub fn dependency_policy_days_left(days: i64) -> String {
     format!("{days} d left")
 }
+
+pub const DEPENDENCY_VERSION_CURRENT: &str = "current";
+pub const DEPENDENCY_VERSION_WANTED: &str = "wanted";
+pub const DEPENDENCY_VERSION_LATEST: &str = "latest";
+pub const DEPENDENCY_VERSIONS_TITLE: &str = "Versions";
+pub const DEPENDENCY_TIMELINE_TITLE: &str = "Release timeline";
+pub const DEPENDENCY_TIMELINE_UNAVAILABLE: &str =
+    "Release dates are not available for this package";
+pub const DEPENDENCY_ADVISORIES_TITLE: &str = "Advisories";
+pub const DEPENDENCY_ADVISORIES_NONE: &str = "No known advisories";
+pub const DEPENDENCY_CHANGELOG_TITLE: &str = "Changelog";
+pub const DEPENDENCY_CHANGELOG_UNAVAILABLE: &str = "No changelog is available for this package";
+pub const DEPENDENCY_WHY_TITLE: &str = "Why it is here";
+pub const DEPENDENCY_POLICY_CARDS_TITLE: &str = "Update policy";
+pub const DEPENDENCY_POLICY_CARDS_NONE: &str = "No update policy applies to this package";
+pub const DEPENDENCY_POLICY_SET: &str = "Set policy";
+pub const DEPENDENCY_POLICY_SET_UNAVAILABLE: &str =
+    "A policy needs a known latest version for this package";
+pub const DEPENDENCY_POLICY_KIND_DEFER: &str = "Defer";
+pub const DEPENDENCY_POLICY_KIND_SKIP: &str = "Skip";
+pub const DEPENDENCY_POLICY_KIND_STAY: &str = "Stay on major";
+pub const DEPENDENCY_POLICY_REASON_LABEL: &str = "Reason";
+pub const DEPENDENCY_POLICY_REASON_PLACEHOLDER: &str = "Why is this update held back?";
+pub const DEPENDENCY_POLICY_SCOPE_LABEL: &str = "Scope";
+pub const DEPENDENCY_POLICY_SCOPE_REPOSITORY: &str = "Whole repository";
+pub const DEPENDENCY_POLICY_SCOPE_MANIFEST: &str = "This manifest only";
+pub const DEPENDENCY_POLICY_DURATION_LABEL: &str = "Duration";
+pub const DEPENDENCY_POLICY_WAIVER_TITLE: &str = "Advisory waiver";
+pub const DEPENDENCY_POLICY_WAIVER_REASON_PLACEHOLDER: &str =
+    "Why are these advisories acceptable for now?";
+pub const DEPENDENCY_POLICY_WAIVER_ACK: &str = "I accept the risk of these advisories";
+pub const DEPENDENCY_POLICY_HINT: &str =
+    "A policy applies to the latest version and lapses when a newer one is released";
+pub const DEPENDENCY_POLICY_CANCEL: &str = "Cancel";
+pub const DEPENDENCY_POLICY_SAVE: &str = "Save policy";
+pub const DEPENDENCY_POLICY_EXTEND: &str = "Extend";
+pub const DEPENDENCY_POLICY_REMOVE: &str = "Remove";
+pub const DEPENDENCY_POLICY_SAVED: &str = "Dependency policy saved";
+pub const DEPENDENCY_POLICY_EXTENDED: &str = "Dependency policy extended";
+pub const DEPENDENCY_POLICY_REMOVED: &str = "Dependency policy removed";
+pub const DEPENDENCY_POLICY_SAVE_FAILED: &str = "Dependency policy could not be saved";
+pub const DEPENDENCY_POLICY_REMOVE_FAILED: &str = "Dependency policy could not be removed";
+pub const DEPENDENCY_POLICY_EXTEND_FAILED: &str = "Dependency policy could not be extended";
+pub const DEPENDENCY_POLICY_IDENTITY_MISSING: &str =
+    "Set a Git author identity before saving a dependency policy";
+pub const JOB_SAVING_DEPENDENCY_POLICY: &str = "Saving dependency policy";
+
+pub fn dependency_policy_until(date: &str, days: i64) -> String {
+    format!("Until {date} \u{b7} {days} d")
+}
+
+pub fn dependency_policy_extended(day: &str) -> String {
+    format!("Dependency policy extended to {day}")
+}
+
+pub fn dependency_policy_waiver_headline(advisory: &str) -> String {
+    format!("Waiver for {advisory}")
+}
+
+pub fn dependency_policy_meta(set_by: &str, scope: &str) -> String {
+    format!("{set_by} \u{b7} {scope}")
+}
+
+pub fn dependency_why_direct(manifest: &str) -> String {
+    format!("Declared directly in {manifest}")
+}
+
+pub fn dependency_why_transitive(parent: &str, manifest: &str) -> String {
+    format!("Required by {parent} in {manifest}")
+}
+
+pub fn dependency_policy_duration(days: i64) -> String {
+    format!("{days} d")
+}

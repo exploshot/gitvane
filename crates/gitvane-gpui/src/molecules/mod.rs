@@ -20,6 +20,7 @@ mod context_gap;
 mod dashboard_panel;
 mod dependency_facet_row;
 mod dependency_hovercard;
+mod dependency_policy_card;
 mod dependency_policy_row;
 mod dependency_row;
 mod derivation_editor;
@@ -69,6 +70,7 @@ mod ref_row;
 mod review_mark_toggle;
 mod row_columns;
 mod section_header;
+mod segmented_control;
 mod selectable_tab;
 mod settings_group;
 mod settings_row_frame;
@@ -116,6 +118,7 @@ pub use dashboard_panel::{
 };
 pub use dependency_facet_row::dependency_facet_row;
 pub use dependency_hovercard::{dependency_entry, dependency_hovercard, dependency_status_icon};
+pub use dependency_policy_card::dependency_policy_card;
 pub use dependency_policy_row::dependency_policy_row;
 pub use dependency_row::{dependency_group_row, dependency_inventory_row, dependency_table_header};
 pub use derivation_editor::derivation_editor;
@@ -186,6 +189,7 @@ pub use row_columns::{
     row_cells,
 };
 pub use section_header::{SectionAction, section_header};
+pub use segmented_control::{Segment, segmented_control};
 pub use selectable_tab::selectable_tab;
 pub use settings_group::{danger_group, settings_group, settings_groups, settings_rows};
 pub use settings_row_frame::{

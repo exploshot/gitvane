@@ -17,13 +17,16 @@ use shared_types::{
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryDiff,
     DependencyInventoryOutcome, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
-    DependencyPolicy, DependencyPolicyState, DependencyRelation, DependencyUnavailable, Ecosystem,
-    ReleaseAvailability, ReleaseState,
+    DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, DependencyRelation,
+    DependencyUnavailable, Ecosystem, PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState,
 };
 
 use super::LoadGate;
 use super::dependency_facets::{
     DependencyPolicyView, FacetFilter, FacetGroupView, FacetValue, policy_views,
+};
+use super::dependency_policy_form::{
+    PackageFactsView, PolicyDraft, PolicyField, PolicyTarget, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use crate::atoms::{BadgeTone, IconName};
@@ -70,6 +73,15 @@ pub enum DependencyAction {
     OpenRowMenu(usize),
     CloseRowMenu,
     CopyPackageUrl(usize),
+    OpenPolicyForm(PolicyKind),
+    CancelPolicyForm,
+    SetPolicyScope(PolicyScope),
+    SetPolicyDays(i64),
+    TogglePolicyAcknowledged,
+    FocusPolicyField(PolicyField),
+    SavePolicy,
+    ExtendPolicy(usize),
+    RemovePolicy(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +203,7 @@ pub struct DependencyDetailView {
     pub evidence: Vec<String>,
     pub corpus: Vec<String>,
     pub partial: Option<&'static str>,
+    pub facts: Option<PackageFactsView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -476,6 +489,7 @@ fn detail_view(
         .collect(),
         corpus: corpus_lines(&detail.corpus),
         partial: detail.incomplete.map(|_| copy::DEPENDENCY_PARTIAL),
+        facts: None,
     }
 }
 
@@ -875,6 +889,7 @@ struct InventoryState {
     base: String,
     head: String,
     selected: Option<TabDetail>,
+    form: Option<PolicyDraft>,
 }
 
 impl InventoryState {
@@ -1292,6 +1307,7 @@ impl DependencyInsightsModel {
         state.details.begin();
         state.origins.begin();
         state.selected = None;
+        state.form = None;
         state.menu = None;
         state.origin = OriginLoad::Idle;
         state.loaded_head = head.clone();
@@ -1406,6 +1422,9 @@ impl DependencyInsightsModel {
         let head = self.inventory.loaded_head.clone();
         let base = self.compare_base().map(str::to_owned);
         let state = &mut self.inventory;
+        if state.selected.as_ref().is_none_or(|selected| selected.key != key) {
+            state.form = None;
+        }
         let generation = state.details.begin();
         let origin_generation = state.origins.begin();
         state.origin = OriginLoad::Loading;
@@ -1432,7 +1451,133 @@ impl DependencyInsightsModel {
         self.inventory.details.begin();
         self.inventory.origins.begin();
         self.inventory.selected = None;
+        self.inventory.form = None;
         self.inventory.origin = OriginLoad::Idle;
+    }
+
+    fn selected_node(&self) -> Option<(&DependencyNode, &NodeFacts)> {
+        let key = self.inventory.selected.as_ref()?.key;
+        let InventoryLoad::Ready(data) = &self.inventory.load else {
+            return None;
+        };
+        Some((data.nodes.get(key)?, data.facts.get(key)?))
+    }
+
+    fn policy_target(&self) -> Option<PolicyTarget<'_>> {
+        let (node, facts) = self.selected_node()?;
+        Some(PolicyTarget {
+            identity: &node.identity,
+            manifest: &node.manifest,
+            latest: facts.latest()?,
+            advisories: &facts.advisory_ids,
+        })
+    }
+
+    fn package_facts(&self) -> Option<PackageFactsView> {
+        let (node, facts) = self.selected_node()?;
+        let state = &self.inventory;
+        let mut versions: Vec<VersionRowView> = Vec::new();
+        let tagged = [
+            (Some(node.resolved_version.as_str()), copy::DEPENDENCY_VERSION_CURRENT),
+            (facts.wanted(), copy::DEPENDENCY_VERSION_WANTED),
+            (facts.latest(), copy::DEPENDENCY_VERSION_LATEST),
+        ];
+        for (version, tag) in tagged {
+            let Some(version) = version else { continue };
+            match versions.iter_mut().find(|row| row.version == version) {
+                Some(row) => row.tags.push(tag),
+                None => {
+                    versions.push(VersionRowView { version: version.to_owned(), tags: vec![tag] })
+                }
+            }
+        }
+        let why = match &node.relation {
+            DependencyRelation::Direct => vec![copy::dependency_why_direct(&node.manifest)],
+            DependencyRelation::Transitive { parents, .. } => parents
+                .iter()
+                .map(|parent| copy::dependency_why_transitive(&parent.name, &node.manifest))
+                .collect(),
+        };
+        let cards = state
+            .policies
+            .iter()
+            .enumerate()
+            .filter(|(_, policy)| {
+                policy.ecosystem == node.identity.ecosystem
+                    && policy.package == node.identity.name
+                    && (policy.scope == PolicyScope::Repository
+                        || policy.manifest.as_deref() == Some(node.manifest.as_str()))
+            })
+            .map(|(index, policy)| policy_card(index, policy, state.today))
+            .collect();
+        Some(PackageFactsView {
+            versions,
+            advisories: facts.advisory_ids.clone(),
+            why,
+            cards,
+            can_set: facts.latest().is_some(),
+            form: state.form.as_ref().map(|form| form.view(&facts.advisory_ids, state.today)),
+        })
+    }
+
+    pub fn open_policy_form(&mut self, kind: PolicyKind) {
+        if self.policy_target().is_none() {
+            return;
+        }
+        match self.inventory.form.as_mut() {
+            Some(form) => form.kind = kind,
+            None => self.inventory.form = Some(PolicyDraft::open(kind)),
+        }
+    }
+
+    pub fn cancel_policy_form(&mut self) {
+        self.inventory.form = None;
+    }
+
+    pub fn policy_form_open(&self) -> bool {
+        self.inventory.form.is_some()
+    }
+
+    pub fn set_policy_scope(&mut self, scope: PolicyScope) {
+        self.inventory.form.iter_mut().for_each(|form| form.scope = scope);
+    }
+
+    pub fn set_policy_days(&mut self, days: i64) {
+        self.inventory.form.iter_mut().for_each(|form| form.days = days);
+    }
+
+    pub fn toggle_policy_acknowledged(&mut self) {
+        self.inventory.form.iter_mut().for_each(|form| form.accepted = !form.accepted);
+    }
+
+    pub fn focus_policy_field(&mut self, field: PolicyField) {
+        self.inventory.form.iter_mut().for_each(|form| form.field = field);
+    }
+
+    pub fn advance_policy_field(&mut self) {
+        let advisories = self.policy_target().is_some_and(|target| !target.advisories.is_empty());
+        self.inventory.form.iter_mut().for_each(|form| form.next_field(advisories));
+    }
+
+    pub fn policy_field_text(&self) -> Option<&str> {
+        let form = self.inventory.form.as_ref()?;
+        Some(form.text(form.field))
+    }
+
+    pub fn write_policy_field(&mut self, text: String) {
+        if let Some(form) = self.inventory.form.as_mut() {
+            form.write(form.field, text);
+        }
+    }
+
+    pub fn policy_draft(&self, set_by: &str, today: i64) -> Option<DependencyPolicyDraft> {
+        let form = self.inventory.form.as_ref()?;
+        let target = self.policy_target()?;
+        form.ready(!target.advisories.is_empty()).then(|| form.build(&target, today, set_by))
+    }
+
+    pub fn policy_id(&self, index: usize) -> Option<String> {
+        self.inventory.policies.get(index).map(|policy| policy.id.clone())
     }
 
     pub fn selection_scanned(&self) -> bool {
@@ -1487,6 +1632,10 @@ impl DependencyInsightsModel {
         let detail = selected.detail.as_ref()?;
         let mut view =
             detail_view(detail, &selected.identity.name, selected.identity.version.as_deref());
+        if let Some((_, facts)) = self.selected_node() {
+            view.status = facts.status;
+        }
+        view.facts = self.package_facts();
         let (line, openable) = match &self.inventory.origin {
             OriginLoad::Idle => return Some(view),
             OriginLoad::Loading => (copy::DEPENDENCY_LOADING.to_owned(), false),

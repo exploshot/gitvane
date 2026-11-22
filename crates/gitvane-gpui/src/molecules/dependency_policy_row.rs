@@ -8,7 +8,7 @@ use crate::element_ids::dependencies_policy_id;
 use crate::model::{DependencyAction, DependencyPolicyView, PolicyExpiry};
 use crate::theme;
 
-fn kind_badge(kind: PolicyKind) -> Div {
+pub(super) fn kind_badge(kind: PolicyKind) -> Div {
     match kind {
         PolicyKind::Defer => badge(copy::DEPENDENCY_POLICY_DEFER, BadgeTone::Info),
         PolicyKind::Skip => badge(copy::DEPENDENCY_POLICY_SKIP, BadgeTone::Warning),

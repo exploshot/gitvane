@@ -16,6 +16,7 @@ mod coupling;
 mod dependency_config;
 mod dependency_facets;
 mod dependency_insights;
+mod dependency_policy_form;
 mod dependency_tokens;
 mod detail;
 mod diff;
@@ -171,6 +172,10 @@ pub use dependency_insights::{
     DependencyLineView, DependencyLoad, DependencyOriginView, DependencyRowView,
     DependencySelection, DependencySort, DependencyStatus, DependencyStep, RiskGroup,
     ecosystem_label,
+};
+pub use dependency_policy_form::{
+    POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES, PackageFactsView, PolicyCardView, PolicyField,
+    PolicyFormView, VersionRowView,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{

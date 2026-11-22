@@ -21,7 +21,7 @@ use gitvane_core::dependency_local::{
     fetch_release_rows, inventory_detail, matched_inventory, online_selectors, require_online,
     routed_pair, scan_prepared,
 };
-use gitvane_core::dependency_policy::read as read_policies;
+use gitvane_core::dependency_policy::{self, read as read_policies};
 use gitvane_core::flow_start;
 use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueScope, read_tracker_bindings,
@@ -60,7 +60,7 @@ use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::ContextTargetState;
 use shared_types::WorktreeStateRead;
-use shared_types::dependency_policy::DependencyPolicyState;
+use shared_types::dependency_policy::{DependencyPolicyDraft, DependencyPolicyState};
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
@@ -737,6 +737,20 @@ pub struct DependencyDetailRequest {
     pub base: Option<String>,
     pub manifest: String,
     pub scan: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum PolicyChange {
+    Save(DependencyPolicyDraft),
+    Remove(String),
+    Extend(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyOutcome {
+    Saved,
+    Removed,
+    Extended(i64),
 }
 
 pub enum WatchMessage {
@@ -2803,6 +2817,34 @@ impl RepositoryRuntime {
             let common = common?;
             let store = Arc::clone(&source.store);
             run_blocking(DEPENDENCY_OPERATION, move || read_policies(&store, &common)).await
+        })
+    }
+
+    pub fn dependency_policy_update(
+        &self,
+        path: &Path,
+        change: PolicyChange,
+        today: i64,
+    ) -> RuntimeFuture<PolicyOutcome> {
+        let source = self.dependencies.clone();
+        let common = self.common_directory(path);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let common = common?;
+            let store = Arc::clone(&source.store);
+            run_blocking(DEPENDENCY_OPERATION, move || match change {
+                PolicyChange::Save(draft) => {
+                    dependency_policy::save(&store, &common, &draft, today)
+                        .map(|()| PolicyOutcome::Saved)
+                }
+                PolicyChange::Remove(id) => {
+                    dependency_policy::remove(&store, &common, &id).map(|()| PolicyOutcome::Removed)
+                }
+                PolicyChange::Extend(id) => dependency_policy::extend(&store, &common, &id, today)
+                    .map(PolicyOutcome::Extended),
+            })
+            .await
         })
     }
 

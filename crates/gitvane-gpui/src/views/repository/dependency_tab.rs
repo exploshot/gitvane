@@ -5,27 +5,27 @@ use gpui::{
     ClipboardItem, Context, Div, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton,
     MouseDownEvent, Stateful, Window, div, point, px,
 };
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::DependencyInsight;
 
 use super::insights::draft_field;
 use super::{DiffSlot, RepositoryView};
-use crate::atoms::{edited_query, scrolled_rows, scrolled_top, viewport_rows};
+use crate::atoms::{FieldKey, edited_query, field_key, scrolled_rows, scrolled_top, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_BASE_ID, DEPENDENCIES_HEAD_ID, DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID,
-    KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP,
+    DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP,
 };
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep,
-    RepositorySubview, epoch_day,
+    RepositorySubview, day_label, epoch_day,
 };
 use crate::organisms::{
     DependencyInventoryPanel, DependencySidebar, dependency_detail_pane,
     dependency_inventory_panel, dependency_sidebar,
 };
-use crate::runtime::DependencyDetailRequest;
+use crate::runtime::{DependencyDetailRequest, PolicyChange, PolicyOutcome};
 use crate::theme;
 
 const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
@@ -362,6 +362,45 @@ impl RepositoryView {
                     self.reveal_commit(&commit, cx);
                 }
             }
+            DependencyAction::OpenPolicyForm(kind) => {
+                self.dependencies_mut(DiffSlot::History).open_policy_form(kind);
+            }
+            DependencyAction::CancelPolicyForm => {
+                self.dependencies_mut(DiffSlot::History).cancel_policy_form();
+            }
+            DependencyAction::SetPolicyScope(scope) => {
+                self.dependencies_mut(DiffSlot::History).set_policy_scope(scope);
+            }
+            DependencyAction::SetPolicyDays(days) => {
+                self.dependencies_mut(DiffSlot::History).set_policy_days(days);
+            }
+            DependencyAction::TogglePolicyAcknowledged => {
+                self.dependencies_mut(DiffSlot::History).toggle_policy_acknowledged();
+            }
+            DependencyAction::FocusPolicyField(field) => {
+                self.dependencies_mut(DiffSlot::History).focus_policy_field(field);
+            }
+            DependencyAction::SavePolicy => self.save_dependency_policy(cx),
+            DependencyAction::ExtendPolicy(index) => {
+                let id = self.dependencies_in(DiffSlot::History).policy_id(index);
+                if let Some(id) = id {
+                    self.change_dependency_policy(
+                        PolicyChange::Extend(id),
+                        copy::DEPENDENCY_POLICY_EXTEND_FAILED,
+                        cx,
+                    );
+                }
+            }
+            DependencyAction::RemovePolicy(index) => {
+                let id = self.dependencies_in(DiffSlot::History).policy_id(index);
+                if let Some(id) = id {
+                    self.change_dependency_policy(
+                        PolicyChange::Remove(id),
+                        copy::DEPENDENCY_POLICY_REMOVE_FAILED,
+                        cx,
+                    );
+                }
+            }
             DependencyAction::SyncCorpus
             | DependencyAction::OpenSettings
             | DependencyAction::OpenConfig
@@ -369,6 +408,91 @@ impl RepositoryView {
             | DependencyAction::PickConfigTab(_)
             | DependencyAction::WriteConfig => {}
         }
+    }
+
+    fn save_dependency_policy(&mut self, cx: &mut Context<Self>) {
+        let Some(identity) = self.identity.as_ref() else {
+            let missing =
+                Error::Validation { reason: copy::DEPENDENCY_POLICY_IDENTITY_MISSING.to_owned() };
+            self.report_operation_error(copy::DEPENDENCY_POLICY_SAVE_FAILED, &missing, cx);
+            return;
+        };
+        let today = epoch_day(SystemTime::now());
+        let draft = self.dependencies_in(DiffSlot::History).policy_draft(&identity.name, today);
+        if let Some(draft) = draft {
+            self.change_dependency_policy(
+                PolicyChange::Save(draft),
+                copy::DEPENDENCY_POLICY_SAVE_FAILED,
+                cx,
+            );
+        }
+    }
+
+    fn change_dependency_policy(
+        &mut self,
+        change: PolicyChange,
+        failure: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let today = epoch_day(SystemTime::now());
+        let updating = self.runtime.dependency_policy_update(&self.path, change, today);
+        self.spawn_tracked(
+            copy::JOB_SAVING_DEPENDENCY_POLICY,
+            updating,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(outcome) => {
+                        let line = match outcome {
+                            PolicyOutcome::Saved => {
+                                view.dependencies_mut(DiffSlot::History).cancel_policy_form();
+                                copy::DEPENDENCY_POLICY_SAVED.to_owned()
+                            }
+                            PolicyOutcome::Removed => copy::DEPENDENCY_POLICY_REMOVED.to_owned(),
+                            PolicyOutcome::Extended(day) => day_label(day).map_or_else(
+                                || copy::DEPENDENCY_POLICY_EXTENDED.to_owned(),
+                                |date| copy::dependency_policy_extended(&date),
+                            ),
+                        };
+                        view.announce(line, cx);
+                        view.load_dependency_policies(cx);
+                    }
+                    Err(error) => view.report_operation_error(failure, &error, cx),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn dependency_policy_host(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let focus = self.dependency_form_focus.clone();
+        let target = focus.clone();
+        div()
+            .id(DEPENDENCY_POLICY_FORM_ID)
+            .track_focus(&focus)
+            .tab_index(0)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let key = {
+                    let Some(text) = this.dependencies_in(DiffSlot::History).policy_field_text()
+                    else {
+                        return;
+                    };
+                    field_key(text, &event.keystroke, true, cx)
+                };
+                let model = this.dependencies_mut(DiffSlot::History);
+                match key {
+                    FieldKey::Edit(text) => model.write_policy_field(text),
+                    FieldKey::Next => model.advance_policy_field(),
+                    FieldKey::Leave => model.cancel_policy_form(),
+                    FieldKey::Submit | FieldKey::Idle => return,
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
     }
 
     fn reset_dependency_scroll(&self) {
@@ -456,8 +580,9 @@ impl RepositoryView {
                 self.dependency_field(&HEAD_FIELD, &self.dependency_head_focus, window, cx),
             )
         });
-        let detail =
-            model.selection_view().map(|selection| dependency_detail_pane(&selection, &handler));
+        let detail = model.selection_view().map(|selection| {
+            dependency_detail_pane(&selection, Some(self.dependency_policy_host(cx)), &handler)
+        });
         let sidebar = model.sidebar_open().then(|| {
             dependency_sidebar(
                 DependencySidebar {

@@ -137,7 +137,7 @@ impl RepositoryView {
     pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let selected = self.dependency_path()?;
         let view = self.dependencies_in(self.shown_slot()).detail_view(selected)?;
-        Some(dependency_detail_pane(&view, &self.dependency_handler(cx)))
+        Some(dependency_detail_pane(&view, None, &self.dependency_handler(cx)))
     }
 
     fn open_dependency_detail(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -245,6 +245,15 @@ impl RepositoryView {
             | DependencyAction::OpenRowMenu(_)
             | DependencyAction::CloseRowMenu
             | DependencyAction::CopyPackageUrl(_)
+            | DependencyAction::OpenPolicyForm(_)
+            | DependencyAction::CancelPolicyForm
+            | DependencyAction::SetPolicyScope(_)
+            | DependencyAction::SetPolicyDays(_)
+            | DependencyAction::TogglePolicyAcknowledged
+            | DependencyAction::FocusPolicyField(_)
+            | DependencyAction::SavePolicy
+            | DependencyAction::ExtendPolicy(_)
+            | DependencyAction::RemovePolicy(_)
             | DependencyAction::OpenOrigin => {}
         }
         cx.notify();

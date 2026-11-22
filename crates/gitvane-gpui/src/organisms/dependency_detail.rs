@@ -1,6 +1,8 @@
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
 
+use super::dependency_package_facts::dependency_package_facts;
+use super::dependency_package_facts::dependency_package_facts;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click,
     badge, button, icon_button, muted_text, pressable, section_title,
@@ -54,6 +56,8 @@ fn online_pill(online: bool) -> impl IntoElement {
 
 pub fn dependency_detail_pane(
     view: &DependencyDetailView,
+    host: Option<Stateful<Div>>,
+    host: Option<Stateful<Div>>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Stateful<Div> {
     let heading = div()
@@ -128,6 +132,18 @@ pub fn dependency_detail_pane(
         .children(view.partial.map(muted_text))
         .child(actions)
         .children(view.origin.as_ref().map(|origin| origin_row(origin, on_action)))
+        .children(
+            view.facts
+                .as_ref()
+                .zip(host)
+                .map(|(facts, host)| dependency_package_facts(facts, host, on_action)),
+        )
+        .children(
+            view.facts
+                .as_ref()
+                .zip(host)
+                .map(|(facts, host)| dependency_package_facts(facts, host, on_action)),
+        )
         .children(view.rows.iter().map(dependency_entry))
         .child(lines(copy::DEPENDENCY_COMPARE_TITLE, &view.comparison))
         .child(lines(copy::DEPENDENCY_EVIDENCE_TITLE, &view.evidence))

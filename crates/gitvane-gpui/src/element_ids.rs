@@ -1674,6 +1674,38 @@ pub fn dependencies_policy_id(index: usize) -> SharedString {
     SharedString::from(format!("{DEPENDENCIES_POLICY_PREFIX}{index}"))
 }
 
+const DEPENDENCY_POLICY_KIND_PREFIX: &str = "dependency-policy-kind-";
+const DEPENDENCY_POLICY_SCOPE_PREFIX: &str = "dependency-policy-scope-";
+const DEPENDENCY_POLICY_DAYS_PREFIX: &str = "dependency-policy-days-";
+const DEPENDENCY_POLICY_EXTEND_PREFIX: &str = "dependency-policy-extend-";
+const DEPENDENCY_POLICY_REMOVE_PREFIX: &str = "dependency-policy-remove-";
+pub const DEPENDENCY_POLICY_FORM_ID: &str = "dependency-policy-form";
+pub const DEPENDENCY_POLICY_REASON_ID: &str = "dependency-policy-reason";
+pub const DEPENDENCY_POLICY_WAIVER_REASON_ID: &str = "dependency-policy-waiver-reason";
+pub const DEPENDENCY_POLICY_ACK_ID: &str = "dependency-policy-ack";
+pub const DEPENDENCY_POLICY_SAVE_ID: &str = "dependency-policy-save";
+pub const DEPENDENCY_POLICY_CANCEL_ID: &str = "dependency-policy-cancel";
+
+pub fn dependency_policy_kind_id(index: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCY_POLICY_KIND_PREFIX}{index}"))
+}
+
+pub fn dependency_policy_scope_id(index: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCY_POLICY_SCOPE_PREFIX}{index}"))
+}
+
+pub fn dependency_policy_days_id(days: i64) -> SharedString {
+    SharedString::from(format!("{DEPENDENCY_POLICY_DAYS_PREFIX}{days}"))
+}
+
+pub fn dependency_policy_extend_id(index: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCY_POLICY_EXTEND_PREFIX}{index}"))
+}
+
+pub fn dependency_policy_remove_id(index: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCY_POLICY_REMOVE_PREFIX}{index}"))
+}
+
 pub fn dependencies_config_tab_id(index: usize) -> SharedString {
     SharedString::from(format!("{DEPENDENCIES_CONFIG_TAB_PREFIX}{index}"))
 }

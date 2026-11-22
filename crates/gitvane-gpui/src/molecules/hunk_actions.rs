@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, Window, div};
 
-use crate::atoms::{ClickHandler, text_action};
+use crate::atoms::{ClickHandler, named_text_action};
 use crate::copy;
 
 pub fn hunk_actions(
@@ -14,12 +14,20 @@ pub fn hunk_actions(
     div()
         .flex()
         .gap_3()
-        .child(
-            text_action(primary_id, primary_label, true, on_primary)
-                .aria_label(copy::hunk_action_name(primary_label, hunk)),
-        )
+        .child(named_text_action(
+            primary_id,
+            copy::hunk_action_name(primary_label, hunk),
+            primary_label,
+            true,
+            on_primary,
+        ))
         .children(discard.map(|(id, label, on_discard)| {
-            text_action(id, label, true, move |event, window, cx| on_discard(event, window, cx))
-                .aria_label(copy::hunk_action_name(label, hunk))
+            named_text_action(
+                id,
+                copy::hunk_action_name(label, hunk),
+                label,
+                true,
+                move |event, window, cx| on_discard(event, window, cx),
+            )
         }))
 }

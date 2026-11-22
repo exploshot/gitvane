@@ -64,6 +64,17 @@ pub fn text_action(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let label = label.into();
+    named_text_action(id, label.clone(), label, enabled, on_click)
+}
+
+pub fn named_text_action(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let id: ElementId = id.into();
     let selector = id.clone();
     let label = label.into();
@@ -75,7 +86,7 @@ pub fn text_action(
             on_click,
         ),
         Role::Button,
-        label,
+        name,
     )
     .debug_selector(move || selector.to_string())
 }

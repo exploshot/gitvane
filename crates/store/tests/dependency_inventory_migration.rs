@@ -1,4 +1,4 @@
-use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use redb::{Database, ReadableDatabase, TableDefinition};
 use store::engine::{
     DEFAULT_COMMIT_LIMITS, DEPENDENCY_INVENTORY, Engine, MigrationBackup, REPOSITORY_SETTINGS,
 };

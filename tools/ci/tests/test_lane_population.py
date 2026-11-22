@@ -473,6 +473,25 @@ pub(crate) fn conditional() {}
             module.EXPECTED_NAME_DIGESTS['gitvane-daemon/daemon_unit'],
         )
 
+    def test_store_top_level_test_files_are_reachable_from_a_test_target(self):
+        crate = Path(__file__).resolve().parents[3] / 'crates/store'
+        targets = tomllib.loads((crate / 'Cargo.toml').read_text())['test']
+        reachable = set()
+        for target in targets:
+            entry = (crate / target['path']).resolve()
+            reachable.add(entry)
+            if entry.name == 'main.rs':
+                reachable.update(
+                    (entry.parent / relative).resolve()
+                    for relative in re.findall(r'#\[path = "([^"]+)"\]', entry.read_text())
+                )
+        files = sorted((crate / 'tests').glob('*.rs'))
+        self.assertGreater(len(files), 0)
+        self.assertGreater(len(reachable), len(targets))
+        orphans = [file.name for file in files if file.resolve() not in reachable]
+        self.assertEqual(orphans, [])
+        self.assertEqual(len(reachable.intersection(file.resolve() for file in files)), len(files))
+
     def test_owned_process_inventory_excludes_deferred_worker_lifecycle(self):
         source = Path(__file__).resolve().parents[3] / 'crates/daemon/tests/owned_process.rs'
         body = source.read_text()

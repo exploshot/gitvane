@@ -3492,6 +3492,7 @@ impl RepositoryView {
                     hunk_actions(
                         hunk_unstage_id(file, hunk),
                         if chosen > 0 { copy::ACTION_UNSTAGE_LINES } else { copy::ACTION_UNSTAGE },
+                        hunk,
                         move |_, _, cx| {
                             primary_entity.update(cx, |view, cx| {
                                 view.hunk_mutation(HunkKind::Unstage, file, hunk, cx)
@@ -3510,6 +3511,7 @@ impl RepositoryView {
                         hunk_actions(
                             hunk_stage_id(file, hunk),
                             if chosen > 0 { copy::ACTION_STAGE_LINES } else { copy::ACTION_STAGE },
+                            hunk,
                             move |_, _, cx| {
                                 primary_entity.update(cx, |view, cx| {
                                     view.hunk_mutation(HunkKind::Stage, file, hunk, cx)

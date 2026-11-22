@@ -2,11 +2,11 @@ use gpui::prelude::*;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, SharedString, Stateful,
-    Transformation, Window, div, percentage, px, rgb,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, Role, SharedString,
+    Stateful, Transformation, Window, div, percentage, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, TooltipExt, control_chrome, icon_sized, pressable};
+use crate::atoms::{IconName, IconSize, TooltipExt, control_chrome, icon_sized, named, pressable};
 use crate::theme;
 
 const SPINNER_ANIMATION: &str = "spinner";
@@ -66,11 +66,16 @@ pub fn text_action(
 ) -> Stateful<Div> {
     let id: ElementId = id.into();
     let selector = id.clone();
-    pressable(
-        div().text_sm().text_color(rgb(theme::palette().accent)).child(label.into()),
-        id,
-        enabled,
-        on_click,
+    let label = label.into();
+    named(
+        pressable(
+            div().text_sm().text_color(rgb(theme::palette().accent)).child(label.clone()),
+            id,
+            enabled,
+            on_click,
+        ),
+        Role::Button,
+        label,
     )
     .debug_selector(move || selector.to_string())
 }

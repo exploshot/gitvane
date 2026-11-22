@@ -156,18 +156,8 @@ pub enum WorkingEffect {
     Failed(shared_errors::Error),
 }
 
-type PathOperation = fn(String) -> MutationOperation;
-
 fn distinct_paths(rows: &[Rc<WorkingRow>]) -> usize {
     rows.iter().map(|row| row.path.as_str()).collect::<BTreeSet<_>>().len()
-}
-
-fn stage_operation(path: String) -> MutationOperation {
-    MutationOperation::StageFile { path }
-}
-
-fn unstage_operation(path: String) -> MutationOperation {
-    MutationOperation::UnstageFile { path }
 }
 
 pub type WorkingSelection = (WorkingGroup, String);
@@ -547,19 +537,18 @@ impl WorkingTreeModel {
             return None;
         }
         let (job, failure, operation) = match group {
-            WorkingGroup::Staged => {
-                (copy::JOB_UNSTAGING, copy::UNSTAGE_FAILED, unstage_operation as PathOperation)
-            }
-            WorkingGroup::Unstaged | WorkingGroup::Conflicted | WorkingGroup::Untracked => {
-                (copy::JOB_STAGING, copy::STAGE_FAILED, stage_operation as PathOperation)
-            }
+            WorkingGroup::Staged => (
+                copy::JOB_UNSTAGING,
+                copy::UNSTAGE_FAILED,
+                MutationOperation::UnstagePaths { paths },
+            ),
+            WorkingGroup::Unstaged | WorkingGroup::Conflicted | WorkingGroup::Untracked => (
+                copy::JOB_STAGING,
+                copy::STAGE_FAILED,
+                MutationOperation::StagePathspec { paths, force: false },
+            ),
         };
-        Some(WorkingMutation {
-            job,
-            failure,
-            operations: paths.into_iter().map(operation).collect(),
-            follow,
-        })
+        Some(WorkingMutation { job, failure, operations: vec![operation], follow })
     }
 
     fn destination(&self, group: WorkingGroup, path: &str) -> Option<WorkingSelection> {
@@ -570,7 +559,15 @@ impl WorkingTreeModel {
     pub fn toggle(&self, index: usize) -> Option<WorkingMutation> {
         let row = self.rows.get(index)?;
         let follow = self.destination(row.group, &row.path);
-        Self::move_plan(row.group, vec![row.path.clone()], follow)
+        if row.group == WorkingGroup::Staged {
+            return Self::move_plan(row.group, vec![row.path.clone()], follow);
+        }
+        Some(WorkingMutation {
+            job: copy::JOB_STAGING,
+            failure: copy::STAGE_FAILED,
+            operations: vec![MutationOperation::StageFile { path: row.path.clone() }],
+            follow,
+        })
     }
 
     pub fn move_selected(&self, from: WorkingGroup) -> Option<WorkingMutation> {
@@ -597,7 +594,9 @@ impl WorkingTreeModel {
         let follow = self.selected.as_ref().and_then(|(selected, path)| {
             paths.contains(path).then(|| self.destination(*selected, path)).flatten()
         });
-        Self::move_plan(group, paths, follow)
+        let stage_all =
+            group != WorkingGroup::Staged && !paths.is_empty() && self.filter.trim().is_empty();
+        Self::move_plan(group, if stage_all { vec![String::new()] } else { paths }, follow)
     }
 
     pub fn ignore(&self, index: usize) -> Option<WorkingMutation> {

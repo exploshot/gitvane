@@ -15,6 +15,41 @@ use super::repository::{LoadGate, matches_query, unavailable_reason};
 use crate::copy;
 use crate::jobs::is_superseded;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RevealPhase {
+    #[default]
+    Hidden,
+    In,
+    Out,
+    Shown,
+}
+
+impl RevealPhase {
+    pub fn stats_opacity(self, progress: f32) -> f32 {
+        match self {
+            Self::Hidden => 1.0,
+            Self::In => 1.0 - progress,
+            Self::Out => progress,
+            Self::Shown => 0.0,
+        }
+    }
+
+    pub fn action_opacity(self, progress: f32) -> f32 {
+        1.0 - self.stats_opacity(progress)
+    }
+
+    pub fn animates(self) -> bool {
+        matches!(self, Self::In | Self::Out)
+    }
+
+    pub fn animation_name(self) -> &'static str {
+        match self {
+            Self::Out => "out",
+            Self::Hidden | Self::In | Self::Shown => "in",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum WorkingGroup {
     #[default]
@@ -229,6 +264,7 @@ pub struct WorkingTreeModel {
     head_sha: Option<String>,
     selected: Option<WorkingSelection>,
     hovered: Option<usize>,
+    departed: Option<usize>,
     mutating: bool,
     committing: bool,
 }
@@ -423,18 +459,31 @@ impl WorkingTreeModel {
     }
 
     pub fn set_hover(&mut self, index: usize, entered: bool) -> bool {
-        let next = if entered {
-            Some(index)
+        let before = (self.hovered, self.departed);
+        if entered {
+            self.hovered = Some(index);
+            self.departed = None;
         } else if self.hovered == Some(index) {
-            None
-        } else {
-            self.hovered
-        };
-        std::mem::replace(&mut self.hovered, next) != next
+            self.hovered = None;
+            self.departed = Some(index);
+        }
+        before != (self.hovered, self.departed)
     }
 
     pub fn is_hovered(&self, index: usize) -> bool {
         self.hovered == Some(index)
+    }
+
+    pub fn reveal_phase(&self, index: usize) -> RevealPhase {
+        if self.is_selected(index) {
+            RevealPhase::Shown
+        } else if self.is_hovered(index) {
+            RevealPhase::In
+        } else if self.departed == Some(index) {
+            RevealPhase::Out
+        } else {
+            RevealPhase::Hidden
+        }
     }
 
     pub fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
@@ -459,6 +508,7 @@ impl WorkingTreeModel {
         self.head_sha = None;
         self.selected = None;
         self.hovered = None;
+        self.departed = None;
     }
 
     fn rebuild(&mut self) {
@@ -471,6 +521,7 @@ impl WorkingTreeModel {
             .collect();
         self.sections = sections_of(&self.rows, filtered, &self.collapsed);
         self.hovered = self.hovered.filter(|index| *index < self.rows.len());
+        self.departed = self.departed.filter(|index| *index < self.rows.len());
     }
 
     pub fn toggle_group(&mut self, group: WorkingGroup) {

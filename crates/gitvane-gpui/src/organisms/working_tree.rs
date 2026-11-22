@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Div, MouseButton, Pixels, Point, ScrollHandle,
-    SharedString, Stateful, div, px, rgb,
+    Animation, AnimationExt, AnyElement, App, Div, ElementId, MouseButton, Pixels, Point,
+    ScrollHandle, SharedString, Stateful, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -17,10 +17,10 @@ use crate::element_ids::{
     working_action_id, working_bulk_id, working_group_id, working_row_id, working_row_selector,
 };
 use crate::model::{
-    OwnershipGapsModel, SECTION_COUNT, WorkingGroup, WorkingRow, WorkingSection, WorkingStatus,
-    WorkingTreeModel, unavailable_line,
+    OwnershipGapsModel, RevealPhase, SECTION_COUNT, WorkingGroup, WorkingRow, WorkingSection,
+    WorkingStatus, WorkingTreeModel, unavailable_line,
 };
-use crate::molecules::{changed_file_row, empty_state, ownership_panel, panel_header};
+use crate::molecules::{changed_file_row_revealing, empty_state, ownership_panel, panel_header};
 use crate::theme;
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
@@ -119,6 +119,7 @@ fn header_row(
 
 fn row_action(
     index: usize,
+    phase: RevealPhase,
     group: WorkingGroup,
     enabled: bool,
     toggle: WorkingRowAction,
@@ -135,24 +136,27 @@ fn row_action(
         IconButtonKind::Tinted { enabled, color },
         move |_, _, cx| toggle(index, cx),
     );
-    div()
+    let shell = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(px(theme::WORKING_ROW_INSET_PX))
+        .w(px(theme::WORKING_ROW_ACTION_PX))
         .flex()
-        .flex_none()
         .items_center()
         .justify_center()
-        .overflow_hidden()
-        .child(button)
-        .with_animation(
-            (REVEAL_ANIMATION, index),
-            Animation::new(Duration::from_millis(theme::WORKING_ACTION_REVEAL_MS)),
-            |shell, progress| {
-                shell
-                    .w(px(theme::WORKING_ROW_ACTION_PX * progress))
-                    .mr(px(theme::WORKING_ROW_ACTION_GAP_PX * progress))
-                    .opacity(progress)
-            },
-        )
-        .into_any_element()
+        .child(button);
+    if phase.animates() {
+        shell
+            .with_animation(
+                (ElementId::from((REVEAL_ANIMATION, index)), phase.animation_name()),
+                Animation::new(Duration::from_millis(theme::WORKING_ACTION_REVEAL_MS)),
+                move |shell, progress| shell.opacity(phase.action_opacity(progress)),
+            )
+            .into_any_element()
+    } else {
+        shell.opacity(phase.action_opacity(0.0)).into_any_element()
+    }
 }
 
 fn file_row(
@@ -165,26 +169,29 @@ fn file_row(
     let select = Rc::clone(&actions.select);
     let context = Rc::clone(&actions.context);
     let hover = Rc::clone(&actions.hover);
-    let revealed = model.is_hovered(index) || model.is_selected(index);
+    let phase = model.reveal_phase(index);
     div()
         .id((ROW_HOVER, index))
         .debug_selector(move || working_row_selector(index))
         .on_hover(move |entered, _, cx| hover(index, *entered, cx))
         .on_mouse_down(MouseButton::Right, move |event, _, cx| context(index, event.position, cx))
+        .relative()
         .flex()
         .size_full()
         .items_center()
         .pr(px(theme::WORKING_ROW_INSET_PX))
-        .child(div().flex_1().min_w_0().h_full().child(changed_file_row(
+        .child(div().flex_1().min_w_0().h_full().child(changed_file_row_revealing(
             working_row_id(index),
             row.entry.title.clone(),
             0,
             &row.entry,
             model.is_selected(index),
+            phase,
             move |_, _, cx| select(index, cx),
         )))
         .children(
-            revealed.then(|| row_action(index, row.group, enabled, Rc::clone(&actions.toggle))),
+            (phase != RevealPhase::Hidden)
+                .then(|| row_action(index, phase, row.group, enabled, Rc::clone(&actions.toggle))),
         )
         .into_any_element()
 }

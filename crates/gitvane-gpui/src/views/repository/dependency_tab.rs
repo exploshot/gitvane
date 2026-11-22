@@ -35,7 +35,7 @@ const COMPARED_REVISIONS_SEPARATOR: &str = "..";
 impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {
         self.start_dependency_refresh(cx);
-        let load = self.dependencies_mut(DiffSlot::History).begin_inventory();
+        let load = self.history_deps_mut().begin_inventory();
         let reading = self.runtime.dependency_inventory(self.path.clone(), load.head);
         let generation = load.generation;
         self.spawn_tracked(
@@ -64,7 +64,7 @@ impl RepositoryView {
     }
 
     fn load_dependency_policies(&mut self, cx: &mut Context<Self>) {
-        let generation = self.dependencies_mut(DiffSlot::History).begin_policies();
+        let generation = self.history_deps_mut().begin_policies();
         let reading = self.runtime.dependency_policies(&self.path);
         self.spawn_tracked(
             copy::JOB_LOADING_DEPENDENCY_POLICIES,
@@ -91,17 +91,17 @@ impl RepositoryView {
         direct: Vec<DependencyInsight>,
         cx: &mut Context<Self>,
     ) {
-        if !self.dependencies_mut(DiffSlot::History).inventory_admits(generation) {
+        if !self.history_deps_mut().inventory_admits(generation) {
             return;
         }
-        let latest = self.dependencies_mut(DiffSlot::History).inventory_latest();
+        let latest = self.history_deps_mut().inventory_latest();
         let fetching = self.runtime.dependency_releases(&self.path, direct, latest, generation);
         self.spawn_tracked(
             copy::JOB_FETCHING_DEPENDENCY_RELEASES,
             fetching,
             cx,
             move |view, outcome, cx| {
-                if !view.dependencies_mut(DiffSlot::History).inventory_admits(generation) {
+                if !view.history_deps_mut().inventory_admits(generation) {
                     return;
                 }
                 match outcome {
@@ -112,7 +112,7 @@ impl RepositoryView {
                             }
                             ReleaseFetch::Offline => (None, None),
                         };
-                        view.dependencies_mut(DiffSlot::History).apply_releases(generation, fetch);
+                        view.history_deps_mut().apply_releases(generation, fetch);
                         if let Some(error) = incident {
                             view.report_operation_error(
                                 copy::DEPENDENCY_RELEASES_FAILED,
@@ -133,7 +133,7 @@ impl RepositoryView {
     }
 
     fn load_dependency_compare(&mut self, cx: &mut Context<Self>) {
-        let Some(load) = self.dependencies_mut(DiffSlot::History).begin_compare() else {
+        let Some(load) = self.history_deps_mut().begin_compare() else {
             return;
         };
         let compared = format!("{}{COMPARED_REVISIONS_SEPARATOR}{}", load.base, load.head);
@@ -154,7 +154,7 @@ impl RepositoryView {
                     move |model| model.fail_compare(generation),
                     cx,
                 );
-                if view.dependencies_mut(DiffSlot::History).compare_is_partial() {
+                if view.history_deps_mut().compare_is_partial() {
                     let key = MessageKey {
                         group: view.notice_group(DEPENDENCY_PARTIAL_GROUP),
                         kind: MessageKind::DependencyComparePartial,
@@ -234,7 +234,7 @@ impl RepositoryView {
         fail: impl FnOnce(&mut DependencyInsightsModel) -> bool,
         cx: &mut Context<Self>,
     ) {
-        let model = self.dependencies_mut(DiffSlot::History);
+        let model = self.history_deps_mut();
         match outcome {
             Ok(value) => {
                 let reasons = apply(model, value);
@@ -263,6 +263,14 @@ impl RepositoryView {
         std::iter::once(copy::DEPENDENCY_REVISION_HEAD).chain(named).map(str::to_owned).collect()
     }
 
+    fn history_deps(&self) -> &DependencyInsightsModel {
+        self.dependencies_in(DiffSlot::History)
+    }
+
+    fn history_deps_mut(&mut self) -> &mut DependencyInsightsModel {
+        self.dependencies_mut(DiffSlot::History)
+    }
+
     pub(super) fn dependency_tab_active(&self) -> bool {
         self.subview == RepositorySubview::Dependencies
     }
@@ -274,20 +282,20 @@ impl RepositoryView {
     ) {
         match action {
             DependencyAction::ToggleFacet(value) => {
-                self.dependencies_mut(DiffSlot::History).toggle_facet(value);
+                self.history_deps_mut().toggle_facet(value);
                 self.reset_dependency_scroll();
             }
             DependencyAction::ClearFilters => {
-                self.dependencies_mut(DiffSlot::History).clear_filters();
+                self.history_deps_mut().clear_filters();
                 self.reset_dependency_scroll();
             }
             DependencyAction::RevealRow(key) => {
-                if let Some(selection) = self.dependencies_mut(DiffSlot::History).reveal_row(key) {
+                if let Some(selection) = self.history_deps_mut().reveal_row(key) {
                     self.load_dependency_selection(selection, false, cx);
                 }
             }
             DependencyAction::ToggleCompare => {
-                let restored = self.dependencies_mut(DiffSlot::History).toggle_compare();
+                let restored = self.history_deps_mut().toggle_compare();
                 if let Some(selection) = restored {
                     self.load_dependency_selection(selection, false, cx);
                 }
@@ -295,37 +303,31 @@ impl RepositoryView {
             }
             DependencyAction::SetRefMenu(menu) => {
                 let menu = menu.map(|side| (side, self.dependency_ref_choices()));
-                self.dependencies_mut(DiffSlot::History).set_ref_menu(menu);
+                self.history_deps_mut().set_ref_menu(menu);
             }
-            DependencyAction::PickRef(index) => {
-                match self.dependencies_mut(DiffSlot::History).pick_ref(index) {
-                    Some(RefSide::Base) => self.load_dependency_compare(cx),
-                    Some(RefSide::Head) => self.load_dependency_inventory(cx),
-                    None => {}
-                }
-            }
+            DependencyAction::PickRef(index) => match self.history_deps_mut().pick_ref(index) {
+                Some(RefSide::Base) => self.load_dependency_compare(cx),
+                Some(RefSide::Head) => self.load_dependency_inventory(cx),
+                None => {}
+            },
             DependencyAction::SwapRefs => {
-                if self.dependencies_mut(DiffSlot::History).swap_refs() {
+                if self.history_deps_mut().swap_refs() {
                     self.load_dependency_inventory(cx);
                 }
             }
-            DependencyAction::ToggleSidebar => {
-                self.dependencies_mut(DiffSlot::History).toggle_sidebar();
-            }
-            DependencyAction::ToggleGroupByRisk => {
-                self.dependencies_mut(DiffSlot::History).toggle_group_by_risk();
-            }
+            DependencyAction::ToggleSidebar => self.history_deps_mut().toggle_sidebar(),
+            DependencyAction::ToggleGroupByRisk => self.history_deps_mut().toggle_group_by_risk(),
             DependencyAction::ScanManifests => self.load_dependency_inventory(cx),
             DependencyAction::SortBy(column) => {
-                self.dependencies_mut(DiffSlot::History).sort_by(column);
+                self.history_deps_mut().sort_by(column);
                 self.reset_dependency_scroll();
             }
             DependencyAction::ToggleGroup(group) => {
-                self.dependencies_mut(DiffSlot::History).toggle_group(group);
+                self.history_deps_mut().toggle_group(group);
                 self.reset_dependency_scroll();
             }
             DependencyAction::MoveSelection(step) => {
-                let model = self.dependencies_mut(DiffSlot::History);
+                let model = self.history_deps_mut();
                 if model.comparing_deltas() {
                     if let Some(line) = model.step_delta(step) {
                         self.scroll_dependency_line_into_view(line);
@@ -335,27 +337,23 @@ impl RepositoryView {
                     self.load_dependency_selection(selection, false, cx);
                 }
             }
-            DependencyAction::OpenRowMenu(key) => {
-                self.dependencies_mut(DiffSlot::History).open_menu(key);
-            }
-            DependencyAction::CloseRowMenu => {
-                self.dependencies_mut(DiffSlot::History).close_menu();
-            }
+            DependencyAction::OpenRowMenu(key) => self.history_deps_mut().open_menu(key),
+            DependencyAction::CloseRowMenu => self.history_deps_mut().close_menu(),
             DependencyAction::CopyPackageUrl(key) => {
-                let model = self.dependencies_mut(DiffSlot::History);
+                let model = self.history_deps_mut();
                 model.close_menu();
                 if let Some(url) = model.package_url(key) {
                     cx.write_to_clipboard(ClipboardItem::new_string(url));
                 }
             }
             DependencyAction::SelectRow(key) => {
-                self.dependencies_mut(DiffSlot::History).close_menu();
-                if let Some(selection) = self.dependencies_mut(DiffSlot::History).select_row(key) {
+                self.history_deps_mut().close_menu();
+                if let Some(selection) = self.history_deps_mut().select_row(key) {
                     self.load_dependency_selection(selection, false, cx);
                 }
             }
             DependencyAction::RowPolicy(key, kind) => {
-                let model = self.dependencies_mut(DiffSlot::History);
+                let model = self.history_deps_mut();
                 model.close_menu();
                 let Some(selection) = model.select_row(key) else {
                     return;
@@ -367,49 +365,38 @@ impl RepositoryView {
                     self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
                 }
             }
-            DependencyAction::CloseDetail => {
-                self.dependencies_mut(DiffSlot::History).dismiss_selection()
-            }
+            DependencyAction::CloseDetail => self.history_deps_mut().dismiss_selection(),
             DependencyAction::Refresh | DependencyAction::Scan => {
-                let scan = action == DependencyAction::Scan
-                    || self.dependencies_in(DiffSlot::History).selection_scanned();
-                if let Some(selection) =
-                    self.dependencies_mut(DiffSlot::History).reload_selection(scan)
-                {
+                let scan =
+                    action == DependencyAction::Scan || self.history_deps().selection_scanned();
+                if let Some(selection) = self.history_deps_mut().reload_selection(scan) {
                     self.load_dependency_selection(selection, scan, cx);
                 }
             }
             DependencyAction::OpenOrigin => {
-                let commit =
-                    self.dependencies_in(DiffSlot::History).origin_commit().map(str::to_owned);
+                let commit = self.history_deps().origin_commit().map(str::to_owned);
                 if let Some(commit) = commit {
                     self.show_subview(RepositorySubview::History, cx);
                     self.reveal_commit(&commit, cx);
                 }
             }
             DependencyAction::OpenPolicyForm(kind) => {
-                let was_open =
-                    self.dependencies_in(DiffSlot::History).policy_field_text().is_some();
+                let was_open = self.history_deps().policy_field_text().is_some();
                 self.dependency_policy_focus_pending = !was_open;
-                if let Err(error) = self.dependencies_mut(DiffSlot::History).open_policy_form(kind)
-                {
+                if let Err(error) = self.history_deps_mut().open_policy_form(kind) {
                     self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
                 }
             }
-            DependencyAction::CancelPolicyForm => {
-                self.dependencies_mut(DiffSlot::History).cancel_policy_form();
-            }
+            DependencyAction::CancelPolicyForm => self.history_deps_mut().cancel_policy_form(),
             DependencyAction::SetPolicyScope(scope) => {
-                self.dependencies_mut(DiffSlot::History).set_policy_scope(scope);
+                self.history_deps_mut().set_policy_scope(scope);
             }
-            DependencyAction::SetPolicyDays(days) => {
-                self.dependencies_mut(DiffSlot::History).set_policy_days(days);
-            }
+            DependencyAction::SetPolicyDays(days) => self.history_deps_mut().set_policy_days(days),
             DependencyAction::TogglePolicyAcknowledged => {
-                self.dependencies_mut(DiffSlot::History).toggle_policy_acknowledged();
+                self.history_deps_mut().toggle_policy_acknowledged();
             }
             DependencyAction::FocusPolicyField(field) => {
-                self.dependencies_mut(DiffSlot::History).focus_policy_field(field);
+                self.history_deps_mut().focus_policy_field(field);
             }
             DependencyAction::SavePolicy => self.save_dependency_policy(cx),
             DependencyAction::ExtendPolicy(index) => self.change_listed_policy(
@@ -439,7 +426,7 @@ impl RepositoryView {
             return;
         };
         let today = epoch_day(SystemTime::now());
-        match self.dependencies_in(DiffSlot::History).policy_draft(&identity.name, today) {
+        match self.history_deps().policy_draft(&identity.name, today) {
             Ok(draft) => self.change_dependency_policy(PolicyChange::Save(draft), cx),
             Err(error) => {
                 self.report_operation_error(copy::DEPENDENCY_POLICY_SAVE_FAILED, &error, cx);
@@ -453,7 +440,7 @@ impl RepositoryView {
         (change, failure): (fn(PolicyGroup) -> PolicyChange, &'static str),
         cx: &mut Context<Self>,
     ) {
-        match self.dependencies_in(DiffSlot::History).policy_group(index) {
+        match self.history_deps().policy_group(index) {
             Ok(group) => self.change_dependency_policy(change(group), cx),
             Err(error) => self.report_operation_error(failure, &error, cx),
         }
@@ -476,7 +463,7 @@ impl RepositoryView {
         self.spawn_tracked(job, updating, cx, move |view, outcome, cx| {
             let announced = outcome.and_then(|outcome| match outcome {
                 PolicyOutcome::Saved => {
-                    view.dependencies_mut(DiffSlot::History).cancel_policy_form();
+                    view.history_deps_mut().cancel_policy_form();
                     Ok(copy::DEPENDENCY_POLICY_SAVED.to_owned())
                 }
                 PolicyOutcome::Removed => Ok(copy::DEPENDENCY_POLICY_REMOVED.to_owned()),
@@ -519,13 +506,12 @@ impl RepositoryView {
                     return;
                 }
                 let key = {
-                    let Some(text) = this.dependencies_in(DiffSlot::History).policy_field_text()
-                    else {
+                    let Some(text) = this.history_deps().policy_field_text() else {
                         return;
                     };
                     field_key(text, &event.keystroke, true, cx)
                 };
-                let model = this.dependencies_mut(DiffSlot::History);
+                let model = this.history_deps_mut();
                 match key {
                     FieldKey::Edit(text) => model.write_policy_field(text),
                     FieldKey::Next if model.advance_policy_field() => {}
@@ -576,7 +562,7 @@ impl RepositoryView {
                     KEY_DOWN => DependencyAction::MoveSelection(DependencyStep::Next),
                     KEY_ENTER => DependencyAction::MoveSelection(DependencyStep::Open),
                     KEY_ESCAPE => {
-                        if this.dependencies_mut(DiffSlot::History).clear_transient() {
+                        if this.history_deps_mut().clear_transient() {
                             cx.stop_propagation();
                             cx.notify();
                         }
@@ -591,7 +577,7 @@ impl RepositoryView {
     }
 
     fn dependency_search_field(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let text = self.dependencies_in(DiffSlot::History).query();
+        let text = self.history_deps().query();
         draft_field(
             DEPENDENCIES_SEARCH_ID,
             text,
@@ -600,11 +586,9 @@ impl RepositoryView {
             window,
             cx,
             move |this, event, cx| {
-                let history = DiffSlot::History;
-                if let Some(draft) =
-                    edited_query(this.dependencies_in(history).query(), &event.keystroke, cx)
+                if let Some(draft) = edited_query(this.history_deps().query(), &event.keystroke, cx)
                 {
-                    this.dependencies_mut(history).set_query(draft);
+                    this.history_deps_mut().set_query(draft);
                     this.reset_dependency_scroll();
                     cx.notify();
                 }
@@ -614,7 +598,7 @@ impl RepositoryView {
 
     pub(super) fn dependencies_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let handler = self.dependency_handler(cx);
-        let model = self.dependencies_in(DiffSlot::History);
+        let model = self.history_deps();
         let scroll = &self.dependency_scroll;
         let view = model
             .inventory_view(|total| scrolled_rows(scroll, total, theme::DEPENDENCY_ROW_HEIGHT_PX));

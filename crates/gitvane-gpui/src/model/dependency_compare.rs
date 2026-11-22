@@ -1,10 +1,15 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
-use gitvane_core::dependency_policy::compare_versions;
-use shared_types::{AdvisoryIdentifier, DependencyDelta, DependencyInventoryDiff, Ecosystem};
+use gitvane_core::dependency_policy::{RiskGroup, compare_versions};
+use shared_types::{
+    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff, Ecosystem,
+};
 
-use super::dependency_facets::{FacetGroup, FacetGroupView, FacetRowView, FacetValue};
+use super::dependency_facets::{
+    FacetGroup, FacetGroupView, FacetRowView, FacetValue, RELATION_FACETS, RelationFacet,
+    STATUS_FACETS, StatusFacet,
+};
 use super::dependency_insights::{DependencyInventoryBody, ecosystem_label, ecosystem_tag};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -61,9 +66,19 @@ impl DeltaKind {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct DeltaProfile {
+    pub risk: RiskGroup,
+    pub vulnerable: bool,
+    pub outdated: bool,
+    pub current: bool,
+    pub direct: bool,
+}
+
 #[derive(Debug)]
 pub struct ClassifiedDelta {
     pub kind: DeltaKind,
+    pub profile: Option<DeltaProfile>,
     pub delta: DependencyDelta,
 }
 
@@ -74,13 +89,21 @@ pub struct CompareResult {
 }
 
 impl CompareResult {
-    pub fn new(diff: DependencyInventoryDiff, grouped: bool) -> Self {
+    pub fn new(
+        diff: DependencyInventoryDiff,
+        grouped: bool,
+        profile: impl Fn(&DependencyIdentity) -> Option<DeltaProfile>,
+    ) -> Self {
         let mut result = Self {
             partial: diff.comparison.incomplete.is_some(),
             deltas: diff
                 .changed
                 .into_iter()
-                .map(|delta| ClassifiedDelta { kind: DeltaKind::of(&delta), delta })
+                .map(|delta| ClassifiedDelta {
+                    kind: DeltaKind::of(&delta),
+                    profile: profile(&delta.identity),
+                    delta,
+                })
                 .collect(),
         };
         result.order(grouped);
@@ -97,9 +120,15 @@ impl CompareResult {
 
     pub fn order(&mut self, grouped: bool) {
         self.deltas.sort_by(|a, b| {
-            (grouped.then_some(a.kind), &a.delta.identity.name)
-                .cmp(&(grouped.then_some(b.kind), &b.delta.identity.name))
+            (grouped.then(|| a.risk_rank()), &a.delta.identity.name)
+                .cmp(&(grouped.then(|| b.risk_rank()), &b.delta.identity.name))
         });
+    }
+}
+
+impl ClassifiedDelta {
+    fn risk_rank(&self) -> (bool, Option<RiskGroup>) {
+        (self.profile.is_none(), self.profile.map(|profile| profile.risk))
     }
 }
 
@@ -145,8 +174,13 @@ pub struct DeltaFilter<'a> {
     pub manifests: &'a [String],
 }
 
-const DELTA_FACET_GROUPS: [FacetGroup; 3] =
-    [FacetGroup::Change, FacetGroup::Ecosystem, FacetGroup::Manifest];
+const DELTA_FACET_GROUPS: [FacetGroup; 5] = [
+    FacetGroup::Change,
+    FacetGroup::Status,
+    FacetGroup::Ecosystem,
+    FacetGroup::Manifest,
+    FacetGroup::Relation,
+];
 
 impl DeltaFilter<'_> {
     fn matches(&self, value: FacetValue, entry: &ClassifiedDelta) -> bool {
@@ -157,7 +191,14 @@ impl DeltaFilter<'_> {
             FacetValue::Manifest(index) => {
                 self.manifests.get(index) == Some(&identity.manifest_path)
             }
-            FacetValue::Status(_) | FacetValue::Relation(_) => false,
+            FacetValue::Status(status) => entry.profile.is_some_and(|profile| match status {
+                StatusFacet::Vulnerable => profile.vulnerable,
+                StatusFacet::Outdated => profile.outdated,
+                StatusFacet::UpToDate => profile.current && !profile.vulnerable,
+            }),
+            FacetValue::Relation(relation) => entry.profile.is_some_and(|profile| {
+                (relation == RelationFacet::Direct) == profile.direct
+            }),
         }
     }
 
@@ -196,6 +237,13 @@ impl DeltaFilter<'_> {
                     .collect::<Vec<_>>(),
             ),
             (
+                FacetGroup::Status,
+                STATUS_FACETS
+                    .iter()
+                    .map(|&(value, label)| (FacetValue::Status(value), label.to_owned()))
+                    .collect(),
+            ),
+            (
                 FacetGroup::Ecosystem,
                 ecosystems
                     .iter()
@@ -208,6 +256,13 @@ impl DeltaFilter<'_> {
                     .iter()
                     .enumerate()
                     .map(|(index, manifest)| (FacetValue::Manifest(index), manifest.clone()))
+                    .collect(),
+            ),
+            (
+                FacetGroup::Relation,
+                RELATION_FACETS
+                    .iter()
+                    .map(|&(value, label)| (FacetValue::Relation(value), label.to_owned()))
                     .collect(),
             ),
         ];

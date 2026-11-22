@@ -24,7 +24,7 @@ use shared_types::{
 
 use super::LoadGate;
 use super::dependency_compare::{
-    CompareResult, DeltaFilter, DependencyCompareSummary, DependencyDeltaDetailView,
+    CompareResult, DeltaFilter, DeltaProfile, DependencyCompareSummary, DependencyDeltaDetailView,
     DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body, delta_detail,
 };
 use super::dependency_facets::{
@@ -809,6 +809,18 @@ struct InventoryData {
 }
 
 impl InventoryData {
+    fn profile(&self, identity: &DependencyIdentity) -> Option<DeltaProfile> {
+        let key = self.nodes.iter().position(|node| node.identity == *identity)?;
+        let (node, facts) = (self.nodes.get(key)?, self.facts.get(key)?);
+        Some(DeltaProfile {
+            risk: facts.risk,
+            vulnerable: facts.vulnerable,
+            outdated: facts.outdated,
+            current: facts.current,
+            direct: matches!(node.relation, DependencyRelation::Direct),
+        })
+    }
+
     fn apply_releases(&mut self, fetch: ReleaseFetch) {
         match fetch {
             ReleaseFetch::Offline => self.releases_offline = true,
@@ -1195,6 +1207,13 @@ impl DependencyInsightsModel {
         Some(next)
     }
 
+    fn first_package_key(&self) -> Option<usize> {
+        let InventoryLoad::Ready(data) = &self.inventory.load else {
+            return None;
+        };
+        (!data.nodes.is_empty()).then_some(0)
+    }
+
     fn restored_selection_key(&self) -> Option<usize> {
         let CompareLoad::Ready(result) = &self.inventory.compare_load else {
             return None;
@@ -1347,7 +1366,11 @@ impl DependencyInsightsModel {
     }
 
     pub fn toggle_compare(&mut self) -> Option<DependencySelection> {
-        let restored = if self.inventory.compare { self.restored_selection_key() } else { None };
+        let restored = if self.inventory.compare {
+            self.restored_selection_key().or_else(|| self.first_package_key())
+        } else {
+            None
+        };
         let state = &mut self.inventory;
         state.compare = !state.compare;
         state.compares.begin();
@@ -1390,7 +1413,8 @@ impl DependencyInsightsModel {
         if !shown {
             self.clear_filters();
         }
-        self.select_row(key)
+        self.inventory.compare_selected = None;
+        self.select_package(key)
     }
 
     pub fn apply_policies(&mut self, state: DependencyPolicyState, today: i64) {
@@ -1504,7 +1528,12 @@ impl DependencyInsightsModel {
         let grouped = !self.inventory.flat;
         let load = match outcome {
             DependencyCompareOutcome::Ready(diff) => {
-                CompareLoad::Ready(Box::new(CompareResult::new(diff, grouped)))
+                let head = match &self.inventory.load {
+                    InventoryLoad::Ready(data) => Some(data),
+                    _ => None,
+                };
+                let profile = |identity: &DependencyIdentity| head?.profile(identity);
+                CompareLoad::Ready(Box::new(CompareResult::new(*diff, grouped, profile)))
             }
             DependencyCompareOutcome::Unavailable(reason) => CompareLoad::Unavailable(reason),
         };
@@ -1880,6 +1909,8 @@ impl DependencyInsightsModel {
         let state = &self.inventory;
         if let InventoryLoad::Ready(data) = &state.load {
             view.policies = policy_views(&state.policies, state.today, &data.nodes);
+            view.manifests = data.manifests.len();
+            view.truncated = data.truncated;
         }
         let Some(base) = self.compare_base() else {
             view.body = DependencyInventoryBody::PickBase;

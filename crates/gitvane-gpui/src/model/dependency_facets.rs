@@ -94,12 +94,12 @@ pub const CHIP_FACETS: [FacetValue; 3] = [
     FacetValue::Relation(RelationFacet::Direct),
 ];
 
-const STATUS_FACETS: [(StatusFacet, &str); 3] = [
+pub(super) const STATUS_FACETS: [(StatusFacet, &str); 3] = [
     (StatusFacet::Vulnerable, copy::DEPENDENCY_FILTER_VULNERABLE),
     (StatusFacet::Outdated, copy::DEPENDENCY_FILTER_OUTDATED),
     (StatusFacet::UpToDate, copy::DEPENDENCY_FACET_UP_TO_DATE),
 ];
-const RELATION_FACETS: [(RelationFacet, &str); 2] = [
+pub(super) const RELATION_FACETS: [(RelationFacet, &str); 2] = [
     (RelationFacet::Direct, copy::DEPENDENCY_FILTER_DIRECT),
     (RelationFacet::Transitive, copy::DEPENDENCY_FILTER_TRANSITIVE),
 ];

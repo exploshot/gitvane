@@ -73,6 +73,7 @@ fn manifests_status(view: &DependencyInventoryView) -> String {
         | DependencyInventoryBody::NoManifests
         | DependencyInventoryBody::NoMatches
         | DependencyInventoryBody::PickBase
+        | DependencyInventoryBody::SameRef
         | DependencyInventoryBody::Identical
         | DependencyInventoryBody::Delta { .. }
         | DependencyInventoryBody::Rows { .. } => copy::dependency_data_manifests(view.manifests),

@@ -135,11 +135,8 @@ pub fn diff_inventories(
         if pairs.is_empty() {
             continue;
         }
-        let present = |advisories: &BTreeMap<IdentityKey, Vec<&str>>| {
-            advisories.get(key).map_or(Vec::new(), Clone::clone)
-        };
-        let introduced = affecting(&comparison.introduced, &present(&head_advisories));
-        let fixed = affecting(&comparison.fixed, &present(&base_advisories));
+        let introduced = affecting(&comparison.introduced, head_advisories.get(key));
+        let fixed = affecting(&comparison.fixed, base_advisories.get(key));
         changed.extend(pairs.into_iter().filter_map(|(before, after)| {
             let version = |node: Option<&DependencyNode>| node.map(|n| n.resolved_version.clone());
             after.or(before).map(|node| DependencyDelta {
@@ -167,7 +164,14 @@ fn advisories(rows: &[DependencyInsight]) -> BTreeMap<IdentityKey, Vec<&str>> {
     grouped
 }
 
-fn affecting(identifiers: &[AdvisoryIdentifier], present: &[&str]) -> Vec<AdvisoryIdentifier> {
+fn affecting(
+    identifiers: &[AdvisoryIdentifier],
+    present: Option<&Vec<&str>>,
+) -> Vec<AdvisoryIdentifier> {
+    let present: &[&str] = match present {
+        Some(present) => present.as_slice(),
+        None => &[],
+    };
     identifiers
         .iter()
         .filter(|identifier| present.iter().any(|primary| identifier.matches(primary)))

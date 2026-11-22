@@ -9,6 +9,7 @@ pub mod conflict_host;
 pub mod dashboard_pull_requests;
 pub mod dependency_corpus;
 pub mod dependency_local;
+pub mod dependency_policy;
 pub mod dependency_requests;
 pub mod feedback;
 pub mod feedback_log;

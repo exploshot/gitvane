@@ -154,6 +154,8 @@ mod sql_pull_request_reviewer;
 mod sql_pull_request_sync;
 #[path = "../sql_pull_request_team_review.rs"]
 mod sql_pull_request_team_review;
+#[path = "../sql_dependency_policy.rs"]
+mod sql_dependency_policy;
 #[path = "../sql_recent_repositories.rs"]
 mod sql_recent_repositories;
 #[path = "../sql_repository_command_options.rs"]

@@ -1,5 +1,5 @@
 use shared_types::{
-    DependencyInventoryRead, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
+    DependencyInventoryRead, DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
     agent_tooling::ToolApprovalScope, repository_insights::HistorySizeReport,
 };
 
@@ -259,6 +259,9 @@ pub const STACK_DROPPED_CHANGE_SEQUENCE: Keyspace<i64> = Keyspace::new(
 
 pub const RECENT_REPOSITORIES: Keyspace<StoredRecentRepository> =
     Keyspace::new("durable.recent_repositories", &[0x60, 0x01], 1, DurabilityClass::Synced);
+
+pub const DEPENDENCY_POLICIES: Keyspace<DependencyPolicyState> =
+    Keyspace::new("durable.dependency_policies", &[0x62, 0x01], 1, DurabilityClass::Synced);
 
 pub const LOCAL_CHECK_DEFINITIONS: Keyspace<LocalCheckDefinition> =
     Keyspace::new("durable.local_check_definitions", &[0x61, 0x01], 1, DurabilityClass::Synced);
@@ -669,6 +672,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AGENT_LOG.descriptor(),
         REPOSITORY_SETTINGS.descriptor(),
         REPOSITORY_COMMAND_OPTIONS.descriptor(),
+        DEPENDENCY_POLICIES.descriptor(),
         PROVIDER_PROFILES.descriptor(),
         PROVIDER_PROFILE_GENERATION.descriptor(),
         SAVED_PR_INBOX_FILTERS.descriptor(),
@@ -853,6 +857,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AGENT_LOG.prefix(),
     REPOSITORY_SETTINGS.prefix(),
     REPOSITORY_COMMAND_OPTIONS.prefix(),
+    DEPENDENCY_POLICIES.prefix(),
     PROVIDER_PROFILES.prefix(),
     PROVIDER_PROFILE_GENERATION.prefix(),
     SAVED_PR_INBOX_FILTERS.prefix(),

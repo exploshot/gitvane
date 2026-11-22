@@ -85,6 +85,7 @@ mod pr_flow_insights_cache;
 mod pr_inbox_filters;
 mod preview;
 mod provider_profiles;
+mod dependency_policy;
 mod repository_command_options;
 mod repository_settings;
 mod settings_file;
@@ -111,6 +112,7 @@ pub use pr_inbox_filters::{
     get_pr_inbox_last_used_filter, load_saved_pr_inbox_filters, set_pr_inbox_last_used_filter,
     upsert_saved_pr_inbox_filter,
 };
+pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use repository_command_options::{
     get_repository_command_options, put_repository_command_options,
 };

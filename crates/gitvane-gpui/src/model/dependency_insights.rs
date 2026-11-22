@@ -1355,14 +1355,6 @@ impl DependencyInsightsModel {
         result.deltas.iter().position(|entry| PackageId::of(&entry.delta.identity) == id)
     }
 
-    pub fn row_exists(&self, id: PackageId) -> bool {
-        if self.comparing_deltas() {
-            self.delta_index(id).is_some()
-        } else {
-            self.node_index(id).is_some()
-        }
-    }
-
     pub fn open_menu(&mut self, id: PackageId) {
         self.inventory.menu = self.node_index(id);
     }

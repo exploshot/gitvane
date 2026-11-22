@@ -351,14 +351,11 @@ impl RepositoryView {
             DependencyAction::RowPolicy(key, kind) => {
                 let model = self.dependencies_mut(DiffSlot::History);
                 model.close_menu();
-                let selection = model.select_row(key);
-                if !model.row_exists(key) {
+                let Some(selection) = model.select_row(key) else {
                     return;
-                }
+                };
                 let opened = model.open_policy_form(kind);
-                if let Some(selection) = selection {
-                    self.load_dependency_selection(selection, false, cx);
-                }
+                self.load_dependency_selection(selection, false, cx);
                 if let Err(error) = opened {
                     self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
                 }
@@ -498,13 +495,6 @@ impl RepositoryView {
             .tab_index(0)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener({
-                    let target = target.clone();
-                    move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -549,22 +539,16 @@ impl RepositoryView {
 
     fn dependency_table_frame(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let focus = self.dependency_table_focus.clone();
-        let target = focus.clone();
+        let focus_on_press = || {
+            let target = focus.clone();
+            cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx))
+        };
         div()
             .id(DEPENDENCIES_TABLE_ID)
             .track_focus(&focus)
             .tab_index(0)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener({
-                    let target = target.clone();
-                    move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
-            )
+            .on_mouse_down(MouseButton::Left, focus_on_press())
+            .on_mouse_down(MouseButton::Right, focus_on_press())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let action = match event.keystroke.key.as_str() {
                     KEY_UP => DependencyAction::MoveSelection(DependencyStep::Previous),

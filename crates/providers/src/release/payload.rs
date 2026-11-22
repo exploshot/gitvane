@@ -12,7 +12,8 @@ use crate::json_bounds::{Budgets, Violation, check_depth, check_value};
 
 pub const MAX_RELEASE_JSON_DEPTH: usize = 32;
 pub const MAX_RELEASE_JSON_NODES: usize = 500_000;
-pub const MAX_RELEASE_RECORDS: usize = 20_000;
+const FUTURE_RELEASE_TOLERANCE_SECONDS: i64 = 3_600;
+const MAX_RELEASE_RECORDS: usize = 20_000;
 const INITIAL_SEMVER_COMPONENT: u64 = 0;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_RELEASE_STRING_BYTES: usize = 1024 * 1024;
@@ -96,7 +97,6 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
     check_value(&value, RELEASE_JSON_BUDGETS)
         .map_err(|violation| bounds_error(ecosystem, violation))?;
     let mut versions = Vec::new();
-    let mut release_stamps: BTreeMap<semver::Version, String> = BTreeMap::new();
     match ecosystem {
         Ecosystem::CratesIo => {
             let payload: CratePayload = serde_json::from_slice(bytes)
@@ -114,15 +114,12 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                     return Err(invalid(ecosystem, "duplicate release"));
                 }
                 if !record.yanked && version.pre.is_empty() {
-                    if let Some(created) = record.created_at {
-                        release_stamps.insert(version.clone(), created);
-                    }
-                    versions.push(version);
+                    versions.push((version, record.created_at));
                 }
             }
         }
         Ecosystem::Npm => {
-            let payload: NpmPayload = serde_json::from_slice(bytes)
+            let mut payload: NpmPayload = serde_json::from_slice(bytes)
                 .map_err(|_| invalid(ecosystem, "invalid npm metadata"))?;
             if payload.name != request.package().as_str() || payload.versions.0.is_empty() {
                 return Err(invalid(ecosystem, "package identity or release population mismatch"));
@@ -133,10 +130,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                 }
                 let version = parse_version(ecosystem, &record.version)?;
                 if version.pre.is_empty() {
-                    if let Some(published) = payload.time.get(&key) {
-                        release_stamps.insert(version.clone(), published.clone());
-                    }
-                    versions.push(version);
+                    versions.push((version, payload.time.remove(&key)));
                 }
             }
         }
@@ -145,18 +139,16 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
         return Ok(ReleaseAvailability::default());
     };
     let mut within = None;
-    for version in &versions {
+    for (version, _) in &versions {
         if request.constraint.matches(version)? && within.is_none_or(|current| version > current) {
             within = Some(version);
         }
     }
-    let latest = versions.iter().max();
+    let latest = versions.iter().max_by(|left, right| left.0.cmp(&right.0));
     match latest {
-        Some(version) => {
-            let latest_release_day = release_stamps
-                .get(version)
-                .map(|stamp| release_day(ecosystem, stamp))
-                .transpose()?;
+        Some((version, stamp)) => {
+            let latest_release_day =
+                stamp.as_deref().map(|stamp| release_day(ecosystem, stamp)).transpose()?;
             Ok(ReleaseAvailability {
                 latest_stable_overall: Some(version.to_string()),
                 latest_within_constraint: within.map(ToString::to_string),
@@ -178,7 +170,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
 fn release_day(ecosystem: Ecosystem, timestamp: &str) -> Result<i64> {
     let instant = chrono::DateTime::parse_from_rfc3339(timestamp)
         .map_err(|_| invalid(ecosystem, "invalid release timestamp"))?;
-    if instant.timestamp() > chrono::Utc::now().timestamp() {
+    if instant.timestamp() > chrono::Utc::now().timestamp() + FUTURE_RELEASE_TOLERANCE_SECONDS {
         return Err(invalid(ecosystem, "release timestamp in the future"));
     }
     Ok(instant.timestamp().div_euclid(SECONDS_PER_DAY))

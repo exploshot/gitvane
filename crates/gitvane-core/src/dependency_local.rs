@@ -842,6 +842,7 @@ pub struct FetchedReleases {
     pub failed: BTreeMap<Ecosystem, usize>,
     pub beyond_cap: usize,
     pub no_stable_release: usize,
+    pub policy_failures: Vec<String>,
     pub today: i64,
 }
 
@@ -854,7 +855,11 @@ pub enum ReleaseFetch {
 impl FetchedReleases {
     pub fn incident(&self) -> Option<Error> {
         let failed: usize = self.failed.values().sum();
-        if failed == 0 && self.beyond_cap == 0 && self.no_stable_release == 0 {
+        if failed == 0
+            && self.beyond_cap == 0
+            && self.no_stable_release == 0
+            && self.policy_failures.is_empty()
+        {
             return None;
         }
         let ecosystem = if self.failed.is_empty() {
@@ -867,8 +872,11 @@ impl FetchedReleases {
                 ecosystem,
                 detail: format!(
                     "{failed} lookups failed, {} not checked beyond the {MAX_ONLINE_SCAN_ROWS} \
-                     row cap, {} without a stable release",
-                    self.beyond_cap, self.no_stable_release
+                     row cap, {} without a stable release, {} policy evaluations failed: {}",
+                    self.beyond_cap,
+                    self.no_stable_release,
+                    self.policy_failures.len(),
+                    self.policy_failures.join("; ")
                 ),
             },
         })
@@ -924,6 +932,7 @@ where
         failed: BTreeMap::new(),
         beyond_cap,
         no_stable_release: 0,
+        policy_failures: Vec::new(),
         today: now_ms.div_euclid(MILLIS_PER_DAY),
     };
     for (row, resolved) in candidates.into_iter().take(MAX_ONLINE_SCAN_ROWS) {
@@ -957,7 +966,9 @@ where
             continue;
         };
         let Some(latest) = availability.latest_stable_overall.clone() else {
-            fetch.no_stable_release += 1;
+            if availability.state == ReleaseState::Known {
+                fetch.no_stable_release += 1;
+            }
             continue;
         };
         let target = if update.is_some() { latest.as_str() } else { resolved.version.as_str() };
@@ -981,7 +992,10 @@ where
                 let risk = risk_group(&status, update);
                 ReleaseStatus::Evaluated { status, risk }
             }
-            Err(_) => ReleaseStatus::PolicyEvaluationFailed,
+            Err(error) => {
+                fetch.policy_failures.push(error.to_string());
+                ReleaseStatus::PolicyEvaluationFailed
+            }
         };
         fetch.rows.push(DependencyReleaseRow {
             identity: row.identity.clone(),

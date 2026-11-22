@@ -15,6 +15,12 @@ pub struct RecoveryHandlers {
     pub remove: ClickHandler,
 }
 
+pub struct RecoveryTarget {
+    pub title: String,
+    pub location: Option<String>,
+    pub locatable: bool,
+}
+
 pub struct RecoveryNotice {
     pub line: &'static str,
     pub detail: Option<SharedString>,
@@ -27,7 +33,7 @@ fn recovery_button(id: &'static str, label: &'static str, handler: ClickHandler)
 }
 
 pub fn repository_recovery(
-    path: String,
+    target: RecoveryTarget,
     notice: Option<RecoveryNotice>,
     selector: &'static str,
     handlers: RecoveryHandlers,
@@ -46,7 +52,8 @@ pub fn repository_recovery(
         .justify_center()
         .gap_2()
         .p_4()
-        .child(muted_text(path))
+        .child(muted_text(target.title))
+        .children(target.location.map(muted_text))
         .child(state)
         .child(
             div()
@@ -57,11 +64,13 @@ pub fn repository_recovery(
                     copy::REOPEN,
                     handlers.reopen,
                 ))
-                .child(recovery_button(
-                    REPOSITORY_RECOVERY_LOCATE_SELECTOR,
-                    copy::REPOSITORY_LOCATE,
-                    handlers.locate,
-                ))
+                .children(target.locatable.then(|| {
+                    recovery_button(
+                        REPOSITORY_RECOVERY_LOCATE_SELECTOR,
+                        copy::REPOSITORY_LOCATE,
+                        handlers.locate,
+                    )
+                }))
                 .child(recovery_button(
                     REPOSITORY_RECOVERY_REMOVE_SELECTOR,
                     copy::REMOVE_RECENT,

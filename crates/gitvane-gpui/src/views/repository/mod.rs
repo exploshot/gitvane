@@ -98,11 +98,11 @@ use crate::organisms::{
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
     DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, GraphInsightsProps,
     GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, IntentAction, LayoutAction,
-    LineAction, MenuHandler, PreviewDiff, RecoveryHandlers, RecoveryNotice, RefAct, SelectRef,
-    SidebarActions, SidebarFrame, SidebarNavigation, SourceAction, SourceEditor, ToggleSidebar,
-    ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
-    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
-    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
+    LineAction, MenuHandler, PreviewDiff, RecoveryHandlers, RecoveryNotice, RecoveryTarget, RefAct,
+    SelectRef, SidebarActions, SidebarFrame, SidebarNavigation, SourceAction, SourceEditor,
+    ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
+    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
     commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
     modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
     repository_toolbar_actions, source_editor, step_hunk, submodule_inspector, working_tree,
@@ -1222,8 +1222,20 @@ impl RepositoryView {
         let locate = cx.entity();
         let remove = cx.entity();
         let path = self.path.clone();
+        let target = match &self.remote_host {
+            Some(location) => RecoveryTarget {
+                title: self.repository_label.to_string(),
+                location: Some(location.clone()),
+                locatable: false,
+            },
+            None => RecoveryTarget {
+                title: self.path.display().to_string(),
+                location: None,
+                locatable: true,
+            },
+        };
         repository_recovery(
-            self.path.display().to_string(),
+            target,
             notice,
             selector,
             RecoveryHandlers {

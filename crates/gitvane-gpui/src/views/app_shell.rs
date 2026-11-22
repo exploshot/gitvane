@@ -31,9 +31,9 @@ use crate::model::{
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
-    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabBoundsSink,
-    TabPressHandler, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
-    source_dialog, tab_strip,
+    PickHandler, RecoveryHandlers, RecoveryNotice, RecoveryTarget, RepositoryTab, ReviewAction,
+    TabBoundsSink, TabPressHandler, TabStrip, command_palette, icon_rail, repository_recovery,
+    shortcuts_modal, source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;
@@ -55,6 +55,7 @@ use crate::views::{
     StatusFooter,
 };
 use shared_errors::Error;
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHost};
@@ -83,6 +84,21 @@ struct OpenRepository {
     label: SharedString,
     id: String,
     surface: String,
+}
+
+fn recovery_target(path: &Path, remote: Option<&RemoteRuntime>) -> RecoveryTarget {
+    let remote_endpoint = path.to_str().is_some_and(is_remote_endpoint);
+    match repository_display(path, remote) {
+        Ok(RepositoryDisplay { name, location: Some(location) }) => {
+            RecoveryTarget { title: name, location: Some(location), locatable: false }
+        }
+        Ok(_) => {
+            RecoveryTarget { title: path.display().to_string(), location: None, locatable: true }
+        }
+        Err(error) => {
+            RecoveryTarget { title: error.to_string(), location: None, locatable: !remote_endpoint }
+        }
+    }
 }
 
 fn path_text(path: &Path) -> Result<&str, Error> {
@@ -1683,8 +1699,15 @@ impl Render for AppShell {
                             let shell = cx.entity();
                             let reopen = (shell.clone(), path.clone());
                             let remove = (shell.clone(), path.clone());
+                            let target = recovery_target(
+                                &path,
+                                self.repository_runtime
+                                    .as_ref()
+                                    .and_then(|runtime| runtime.remote())
+                                    .map(|remote| &**remote),
+                            );
                             repository_recovery(
-                                path.display().to_string(),
+                                target,
                                 Some(RecoveryNotice {
                                     line: copy::TAB_UNAVAILABLE_BODY,
                                     detail: unavailable

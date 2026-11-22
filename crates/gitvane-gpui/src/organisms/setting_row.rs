@@ -144,8 +144,8 @@ fn number_control(
                 enabled,
                 handlers,
             )),
-            enabled && value > bounds.min,
-            enabled && value < bounds.max,
+            (enabled && value > bounds.min, enabled && value < bounds.max),
+            None,
             set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),
             set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, true))),
         ))

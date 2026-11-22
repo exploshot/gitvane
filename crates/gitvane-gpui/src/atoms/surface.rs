@@ -69,6 +69,18 @@ pub fn opaque_surface(variant: SurfaceVariant) -> Div {
     }
 }
 
+pub fn dialog_panel(border: u32) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(border))
+        .bg(rgb(theme::palette().surface_raised))
+}
+
 pub fn toolbar_divider() -> Div {
     div()
         .flex_none()

@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use dependency_insights::config_export::{CONFIG_PATHS, ExportContext, export};
 pub use dependency_insights::config_export::{
@@ -11,13 +10,13 @@ use shared_errors::{Error, Result};
 use shared_types::{DependencyInsight, Ecosystem};
 use store::SqlStore;
 
+use crate::dependency_local::now_millis;
 use crate::dependency_policy;
 
 const PREVIEW_OPERATION: &str = "dependency_config_preview";
 const CARGO_MANIFEST: &str = "Cargo.toml";
 const NPM_MANIFEST: &str = "package.json";
 const MAX_CONFIG_BYTES: u64 = 1_048_576;
-const SECONDS_PER_DAY: u64 = 86_400;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ConfigPreview {
@@ -33,16 +32,7 @@ fn failure(path: &Path, source: io::Error) -> Error {
 }
 
 pub fn today() -> Result<i64> {
-    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|source| Error::Repo {
-        operation: PREVIEW_OPERATION,
-        path: None,
-        detail: source.to_string(),
-    })?;
-    i64::try_from(elapsed.as_secs() / SECONDS_PER_DAY).map_err(|source| Error::Repo {
-        operation: PREVIEW_OPERATION,
-        path: None,
-        detail: source.to_string(),
-    })
+    Ok(now_millis()?.div_euclid(dependency_policy::MILLIS_PER_DAY))
 }
 
 pub fn advisory_npm_packages(direct: &[DependencyInsight]) -> BTreeSet<String> {

@@ -1,9 +1,9 @@
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Div, SharedString, div, px, rgb};
+use gpui::{App, ClipboardItem, Div, SharedString, div, px};
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::atoms::ClickHandler;
-use crate::atoms::{ButtonKind, button, muted_text, section_title, text_action};
+use crate::atoms::{ButtonKind, button, dialog_panel, muted_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
     CONSENT_APPROVE_ID, CONSENT_ARTIFACT_DIGEST_ID, CONSENT_DECLINE_ID, CONSENT_DIALOG_SELECTOR,
@@ -115,17 +115,9 @@ pub fn consent_dialog(
     };
     let approvable = request.is_some() && !deciding;
     let declinable = !deciding;
-    div()
+    dialog_panel(theme::palette().warning)
         .debug_selector(|| CONSENT_DIALOG_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded_md()
-        .border_1()
         .w_full()
-        .border_color(rgb(theme::palette().warning))
-        .bg(rgb(theme::palette().surface_raised))
         .child(section_title(copy::CONSENT_TITLE))
         .child(body)
         .child(

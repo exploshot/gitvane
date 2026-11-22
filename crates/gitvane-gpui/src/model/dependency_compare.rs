@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
-use gitvane_core::dependency_policy::{RiskGroup, UpdateKind, compare_versions};
+use gitvane_core::dependency_policy::{
+    RiskGroup, UpdateKind, change_update_kind, compare_versions,
+};
 use shared_types::{
     AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff,
 };
@@ -77,6 +79,7 @@ pub struct DeltaProfile {
 #[derive(Debug)]
 pub struct ClassifiedDelta {
     pub kind: DeltaKind,
+    pub update: Option<UpdateKind>,
     pub delta: DependencyDelta,
 }
 
@@ -97,7 +100,15 @@ impl CompareResult {
             deltas: diff
                 .changed
                 .into_iter()
-                .map(|delta| ClassifiedDelta { kind: DeltaKind::of(&delta), delta })
+                .map(|delta| ClassifiedDelta {
+                    kind: DeltaKind::of(&delta),
+                    update: delta
+                        .from
+                        .as_deref()
+                        .zip(delta.to.as_deref())
+                        .and_then(|(from, to)| change_update_kind(from, to)),
+                    delta,
+                })
                 .collect(),
         };
         result.order(grouped, profile);
@@ -184,7 +195,7 @@ impl DeltaFilter<'_> {
             ecosystem: identity.ecosystem,
             manifest: &identity.manifest_path,
             status: profile.map_or(StatusFacet::Unassessed, |profile| profile.status),
-            update: profile.and_then(|profile| profile.update),
+            update: entry.update,
             relation: profile.map(|profile| profile.relation),
             change: Some(entry.kind),
             in_query: self.query.is_empty() || identity.name.to_lowercase().contains(self.query),

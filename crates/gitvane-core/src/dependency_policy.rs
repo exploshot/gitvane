@@ -1,7 +1,8 @@
+use std::cmp::Ordering;
 use std::path::Path;
 
 pub use dependency_insights::policy::{RiskGroup, UpdateKind, UpdateStatus, compare_versions};
-use dependency_insights::policy::{extended_until, validate_policy};
+use dependency_insights::policy::{extended_until, parse_version, update_kind, validate_policy};
 pub use dependency_insights::severity::{SeverityBand, band as severity_band};
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -136,5 +137,14 @@ fn ensure_group(state: &DependencyPolicyState, group: &PolicyGroup) -> Result<()
         Ok(())
     } else {
         Err(Error::Validation { reason: UNKNOWN_POLICY.to_owned() })
+    }
+}
+
+pub fn change_update_kind(from: &str, to: &str) -> Option<UpdateKind> {
+    let (from, to) = (parse_version(from).ok()?, parse_version(to).ok()?);
+    match from.cmp(&to) {
+        Ordering::Less => Some(update_kind(&from, &to)),
+        Ordering::Greater => Some(update_kind(&to, &from)),
+        Ordering::Equal => None,
     }
 }

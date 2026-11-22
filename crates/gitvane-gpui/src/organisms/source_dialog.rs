@@ -1,9 +1,11 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
 
 use shared_types::remote_connect::RemoteDirectoryEntry;
 
-use crate::atoms::{ActionHandler, ButtonKind, FocusRing, action_click, button, section_title};
+use crate::atoms::{
+    ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, section_title,
+};
 use crate::copy;
 use crate::element_ids::{
     SOURCE_BACK_ID, SOURCE_BROWSE_ID, SOURCE_CONNECT_ID, SOURCE_DIALOG_CANCEL_ID,
@@ -299,17 +301,9 @@ pub fn source_dialog(form: &SourceForm, on_action: &Handler, focus: &FocusRing, 
         (SourceKind::Remote, RemoteStep::Details) => details_body(form, on_action),
         _ => fields_body(form, on_action),
     };
-    div()
+    dialog_panel(palette.border)
         .debug_selector(|| SOURCE_DIALOG_SELECTOR.to_owned())
         .w(px(theme::SOURCE_DIALOG_WIDTH_PX))
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface_raised))
         .child(section_title(form.kind().title()))
         .children(tabs)
         .children(body)

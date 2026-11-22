@@ -248,14 +248,17 @@ fn inline_value(row: &str, separator: char) -> bool {
     })
 }
 
-fn list_item(row: &str) -> Section<String> {
-    let raw = row.trim().strip_prefix(LIST_ITEM_MARK).ok_or(Unavailable::Unmergeable)?;
-    serde_yaml::from_str::<String>(raw).map_err(|_| Unavailable::Unmergeable)
-}
-
 fn quoted_item(name: &str) -> Section<String> {
     let quoted = serde_json::to_string(name).map_err(|_| Unavailable::Invalid)?;
     Ok(format!("{LIST_ITEM_INDENT}{quoted}"))
+}
+
+fn owned_list(head: &str, items: &BTreeSet<String>) -> Section<Vec<String>> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = items.iter().map(|item| quoted_item(item)).collect::<Section<Vec<_>>>()?;
+    Ok([vec![head.to_owned()], rows].concat())
 }
 
 fn upsert_text(
@@ -284,33 +287,18 @@ fn upsert_text(
                 .count();
             (index, index + 1 + span)
         });
-    let mut entry = vec![head.to_owned()];
-    match (found, items) {
-        (Some((index, _)), Some(_)) if inline_value(&lines[index], separator) => {
-            return Err(Unavailable::Unmergeable);
-        }
-        (Some((index, end)), Some(items)) => {
-            let mut merged = items.clone();
-            for row in &lines[index + 1..end] {
-                merged.insert(list_item(row)?);
-            }
-            for item in &merged {
-                entry.push(quoted_item(item)?);
-            }
-        }
-        (Some((index, end)), None) => {
+    let inline = found.is_some_and(|(index, _)| inline_value(&lines[index], separator));
+    let entry = match (items, found) {
+        (Some(items), _) if inline && !items.is_empty() => return Err(Unavailable::Unmergeable),
+        (Some(items), _) => owned_list(head, items)?,
+        (None, Some((index, end))) => {
             if end > index + 1 {
                 return Err(Unavailable::Unmergeable);
             }
-            entry = vec![format!("{head}{}", trailing_comment(&lines[index], separator))];
+            vec![format!("{head}{}", trailing_comment(&lines[index], separator))]
         }
-        (None, Some(items)) => {
-            for item in items {
-                entry.push(quoted_item(item)?);
-            }
-        }
-        (None, None) => {}
-    }
+        (None, None) => vec![head.to_owned()],
+    };
     let range = found.map_or(scope..scope, |(index, end)| index..end);
     lines.splice(range, entry);
     let newline = if text.contains(CRLF) { CRLF } else { LF };
@@ -338,12 +326,8 @@ fn pnpm_config(
     context.readable(PNPM_CONFIG_PATH)?;
     let head = format!("{PNPM_KEY}: {minutes}");
     let aged = upsert_text(context.text(PNPM_CONFIG_PATH), YAML_SEPARATOR, PNPM_KEY, &head, None)?;
-    let content = if excluded.is_empty() {
-        aged
-    } else {
-        let head = format!("{PNPM_EXCLUDE_KEY}:");
-        upsert_text(&aged, YAML_SEPARATOR, PNPM_EXCLUDE_KEY, &head, Some(excluded))?
-    };
+    let head = format!("{PNPM_EXCLUDE_KEY}:");
+    let content = upsert_text(&aged, YAML_SEPARATOR, PNPM_EXCLUDE_KEY, &head, Some(excluded))?;
     context.file(PNPM_CONFIG_PATH, content, &[])
 }
 
@@ -452,11 +436,10 @@ fn existing_ignore(document: &mut DocumentMut) -> Option<&mut Array> {
 
 fn deny_config(context: &ExportContext, waivers: &[Waiver<'_>]) -> Section<Option<ConfigFile>> {
     let mut document = context.toml(DENY_CONFIG_PATH)?;
-    if waivers.is_empty() {
-        if let Some(ignore) = existing_ignore(&mut document) {
-            ignore.retain(|item| !exported_entry(item));
-        }
-    } else {
+    if let Some(ignore) = existing_ignore(&mut document) {
+        ignore.retain(|item| !exported_entry(item));
+    }
+    if !waivers.is_empty() {
         let ignore = document
             .entry("advisories")
             .or_insert_with(table)
@@ -466,7 +449,6 @@ fn deny_config(context: &ExportContext, waivers: &[Waiver<'_>]) -> Section<Optio
             .or_insert_with(|| value(Array::new()))
             .as_array_mut()
             .ok_or(Unavailable::Unmergeable)?;
-        ignore.retain(|item| !exported_entry(item));
         for waiver in waivers {
             if ignore.iter().any(|item| ignored_id(item) == Some(waiver.advisory)) {
                 continue;
@@ -535,8 +517,8 @@ fn waiver_files(
     Ok(files)
 }
 
-fn export_files(files: Section<ConfigFile>) -> Section<Vec<ConfigFile>> {
-    files.map(|file| vec![file])
+fn single(tool: ConfigTool, file: Section<ConfigFile>) -> ConfigSection {
+    section(tool, file.map(|file| vec![file]))
 }
 
 pub fn export(
@@ -547,7 +529,7 @@ pub fn export(
     let mut sections = Vec::new();
     if context.has(Ecosystem::CratesIo) {
         let days = state.cooldown.days_for(Ecosystem::CratesIo);
-        sections.push(section(ConfigTool::Cargo, export_files(cargo_config(context, days))));
+        sections.push(single(ConfigTool::Cargo, cargo_config(context, days)));
     }
     if context.has(Ecosystem::Npm) {
         let days = state.cooldown.days_for(Ecosystem::Npm);
@@ -576,15 +558,14 @@ pub fn export(
             &format!("{YARN_KEY}: {days}d"),
             &UNVERIFIED,
         );
-        sections.push(section(ConfigTool::Pnpm, export_files(pnpm)));
-        sections.push(section(ConfigTool::Npm, export_files(npmrc)));
-        sections.push(section(ConfigTool::Yarn, export_files(yarn)));
+        sections.push(single(ConfigTool::Pnpm, pnpm));
+        sections.push(single(ConfigTool::Npm, npmrc));
+        sections.push(single(ConfigTool::Yarn, yarn));
     }
     if !context.ecosystems.is_empty() {
-        let dependabot = refuse_scoped(state, today)
-            .and_then(|()| dependabot(context, state, today))
-            .map(|file| vec![file]);
-        sections.push(section(ConfigTool::Dependabot, dependabot));
+        let dependabot =
+            refuse_scoped(state, today).and_then(|()| dependabot(context, state, today));
+        sections.push(single(ConfigTool::Dependabot, dependabot));
     }
     let waivers = waiver_files(context, state, today);
     if !matches!(&waivers, Ok(files) if files.is_empty()) {

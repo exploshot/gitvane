@@ -910,9 +910,13 @@ impl InventoryData {
 
     fn apply_release_state(&self, view: &mut DependencyInventoryView) {
         view.online = !self.releases_offline;
-        view.advisories_checked = self.releases_checked_millis.map(|millis| {
-            relative_short(millis / MILLIS_PER_SECOND, epoch_seconds(SystemTime::now()))
-        });
+        view.advisories_status = if self.releases_offline {
+            Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
+        } else {
+            self.releases_checked_millis.map(|millis| {
+                relative_short(millis / MILLIS_PER_SECOND, epoch_seconds(SystemTime::now()))
+            })
+        };
     }
 
     fn apply_releases(&mut self, fetch: ReleaseFetch) {
@@ -1100,7 +1104,7 @@ pub struct DependencyInventoryView {
     pub sort: DependencySort,
     pub truncated: bool,
     pub online: bool,
-    pub advisories_checked: Option<String>,
+    pub advisories_status: Option<String>,
     pub manifests: usize,
     pub packages: usize,
 }
@@ -2014,7 +2018,7 @@ impl DependencyInsightsModel {
             sort: state.sort,
             truncated: false,
             online: false,
-            advisories_checked: None,
+            advisories_status: None,
             manifests: 0,
             packages: 0,
         };

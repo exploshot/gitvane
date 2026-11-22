@@ -3,8 +3,8 @@ use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
 use shared_types::{FeedbackAttachment, FeedbackAttachmentKind};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusRing, action_click, button, meta_text, muted_text,
-    scrolled_rows, section_title, text_action, toggle, virtual_list,
+    ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, meta_text,
+    muted_text, scrolled_rows, section_title, text_action, toggle, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -232,19 +232,11 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
     } else {
         field_row(form, FeedbackField::Email, &props)
     };
-    div()
+    dialog_panel(palette.border)
         .debug_selector(|| FEEDBACK_DIALOG_SELECTOR.to_owned())
         .w(px(theme::FEEDBACK_DIALOG_WIDTH_PX))
         .max_h_full()
         .overflow_hidden()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface_raised))
         .child(
             div()
                 .flex()

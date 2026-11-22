@@ -144,8 +144,8 @@ fn duration_field(
         div().flex().flex_col().gap_1().child(segmented_control(durations)).child(stepper(
             DEPENDENCY_POLICY_DAYS_STEPPER_ID,
             until,
-            days > POLICY_MIN_DAYS,
-            days < form.max_days,
+            (days > POLICY_MIN_DAYS, days < form.max_days),
+            Some(focus),
             action_click(on_action, DependencyAction::SetPolicyDays(days - POLICY_DAYS_STEP)),
             action_click(on_action, DependencyAction::SetPolicyDays(days + POLICY_DAYS_STEP)),
         )),

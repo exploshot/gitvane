@@ -75,21 +75,6 @@ fn manifests_status(view: &DependencyInventoryView) -> String {
     }
 }
 
-fn advisories_status(view: &DependencyInventoryView) -> Option<String> {
-    if matches!(
-        view.body,
-        DependencyInventoryBody::Loading
-            | DependencyInventoryBody::NoManifests
-            | DependencyInventoryBody::Unavailable(_)
-    ) {
-        None
-    } else if view.online {
-        view.advisories_checked.clone()
-    } else {
-        Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
-    }
-}
-
 fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
     section(
         copy::DEPENDENCY_SECTION_VIEW,
@@ -216,7 +201,7 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                 copy::DEPENDENCY_DATA_ADVISORIES,
                 DEPENDENCIES_REFRESH_ADVISORIES_ID,
                 copy::DEPENDENCY_DATA_REFRESH_ADVISORIES,
-                advisories_status(props.view),
+                props.view.advisories_status.clone(),
                 props.view.online,
                 DependencyAction::SyncCorpus,
                 on_action,

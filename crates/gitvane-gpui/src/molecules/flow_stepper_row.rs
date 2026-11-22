@@ -26,8 +26,8 @@ pub fn flow_stepper_row(
         stepper(
             key,
             div().child(value),
-            state.can_decrease,
-            state.can_increase,
+            (state.can_decrease, state.can_increase),
+            None,
             adjust(false),
             adjust(true),
         ),

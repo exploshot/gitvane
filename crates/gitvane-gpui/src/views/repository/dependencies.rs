@@ -226,7 +226,7 @@ impl RepositoryView {
             DependencyAction::SyncCorpus => self.sync_dependency_corpus(cx),
             DependencyAction::OpenSettings => cx.emit(RepositoryEvent::OpenDependencySettings),
             DependencyAction::OpenConfig => self.open_dependency_config(cx),
-            DependencyAction::CloseConfig => self.dependency_config = None,
+            DependencyAction::CloseConfig => self.dismiss_dependency_config(),
             DependencyAction::PickConfigTab(tab) => {
                 self.dependency_config.iter_mut().for_each(|dialog| dialog.pick(tab))
             }
@@ -263,6 +263,11 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn dismiss_dependency_config(&mut self) {
+        self.dependency_config_generation += 1;
+        self.dependency_config = None;
+    }
+
     fn open_dependency_config(&mut self, cx: &mut Context<Self>) {
         if self.dependency_config.is_some() {
             return;
@@ -272,6 +277,8 @@ impl RepositoryView {
         else {
             return;
         };
+        self.dependency_config_generation += 1;
+        let generation = self.dependency_config_generation;
         self.dependency_config = Some(DependencyConfigDialog::default());
         self.dependency_config_focus_pending = true;
         let today = epoch_day(SystemTime::now());
@@ -281,7 +288,10 @@ impl RepositoryView {
             copy::JOB_PREVIEWING_DEPENDENCY_CONFIG,
             preview,
             cx,
-            |view, outcome, cx| {
+            move |view, outcome, cx| {
+                if view.dependency_config_generation != generation {
+                    return;
+                }
                 match outcome {
                     Ok(preview) => {
                         if let Some(dialog) = view.dependency_config.as_mut() {
@@ -289,7 +299,7 @@ impl RepositoryView {
                         }
                     }
                     Err(error) => {
-                        view.dependency_config = None;
+                        view.dismiss_dependency_config();
                         view.report_operation_error(
                             copy::DEPENDENCY_CONFIG_PREVIEW_FAILED,
                             &error,
@@ -317,7 +327,7 @@ impl RepositoryView {
             |view, outcome, cx| {
                 match outcome {
                     Ok(count) => {
-                        view.dependency_config = None;
+                        view.dismiss_dependency_config();
                         view.messages.update(cx, |messages, cx| {
                             messages.push_severity(
                                 MessageSeverity::Info,
@@ -348,7 +358,7 @@ impl RepositoryView {
         let dialog = self.dependency_config.as_ref()?;
         let panel = dependency_config_dialog(dialog, &self.dependency_handler(cx))
             .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.dependency_config = None;
+                this.dismiss_dependency_config();
                 cx.notify();
             }));
         Some(
@@ -358,7 +368,7 @@ impl RepositoryView {
                     .track_focus(&self.dependency_config_focus)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                         if event.keystroke.key == KEY_ESCAPE {
-                            this.dependency_config = None;
+                            this.dismiss_dependency_config();
                             cx.stop_propagation();
                             cx.notify();
                         }

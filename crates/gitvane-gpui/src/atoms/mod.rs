@@ -64,7 +64,8 @@ pub use status_code::status_code;
 pub use status_dot::{color_swatch, status_dot};
 pub use stepper::stepper;
 pub use surface::{
-    SurfaceStyle, SurfaceVariant, opaque_surface, surface, surface_style, toolbar_divider,
+    SurfaceStyle, SurfaceVariant, dialog_panel, opaque_surface, surface, surface_style,
+    toolbar_divider,
 };
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab};
 pub use text_input::{

@@ -1,10 +1,10 @@
-use gitvane_core::dependency_config::{ConfigFile, ConfigTool, Unavailable};
+use gitvane_core::dependency_config::{ConfigFile, Unavailable};
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, muted_text, pressable,
-    section_title, tab_pill,
+    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, dialog_panel, muted_text,
+    pressable, section_title, tab_pill,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -63,10 +63,6 @@ fn file_block(dialog: &DependencyConfigDialog, file: &ConfigFile) -> Div {
         .children(file.notes.iter().map(|note| muted_text(config_note_copy(*note))))
 }
 
-fn version_chip(tool: ConfigTool) -> Div {
-    div().child(badge(config_tool_version(tool), BadgeTone::Neutral))
-}
-
 fn unavailable_copy(reason: &Unavailable) -> String {
     match reason {
         Unavailable::Unreadable { cause } => copy::dependency_config_unreadable(cause),
@@ -84,28 +80,19 @@ fn body(dialog: &DependencyConfigDialog) -> Stateful<Div> {
         .gap_3()
         .max_h(px(theme::DEPENDENCY_CONFIG_BODY_MAX_HEIGHT_PX))
         .overflow_y_scroll();
-    let Some(section) = dialog.sections().get(dialog.tab()) else {
-        if dialog.loaded() {
-            return body.child(empty_state(
-                copy::DEPENDENCY_CONFIG_EMPTY,
-                None,
-                DEPENDENCIES_CONFIG_EMPTY_SELECTOR,
-            ));
-        }
-        return body.child(muted_text(copy::DEPENDENCY_CONFIG_LOADING));
-    };
-    if let Some(reason) = &section.unavailable {
-        return body.child(muted_text(SharedString::from(unavailable_copy(reason))));
+    let empty =
+        || empty_state(copy::DEPENDENCY_CONFIG_EMPTY, None, DEPENDENCIES_CONFIG_EMPTY_SELECTOR);
+    match dialog.sections().get(dialog.tab()) {
+        None if dialog.loaded() => body.child(empty()),
+        None => body.child(muted_text(copy::DEPENDENCY_CONFIG_LOADING)),
+        Some(section) => match &section.unavailable {
+            Some(reason) => body.child(muted_text(SharedString::from(unavailable_copy(reason)))),
+            None if section.files.is_empty() => body.child(empty()),
+            None => body
+                .child(div().child(badge(config_tool_version(section.tool), BadgeTone::Neutral)))
+                .children(section.files.iter().map(|file| file_block(dialog, file))),
+        },
     }
-    if section.files.is_empty() {
-        return body.child(empty_state(
-            copy::DEPENDENCY_CONFIG_EMPTY,
-            None,
-            DEPENDENCIES_CONFIG_EMPTY_SELECTOR,
-        ));
-    }
-    body.child(version_chip(section.tool))
-        .children(section.files.iter().map(|file| file_block(dialog, file)))
 }
 
 pub fn dependency_config_dialog(
@@ -113,16 +100,9 @@ pub fn dependency_config_dialog(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let ready = dialog.has_files() && !dialog.writing();
-    div()
+    dialog_panel(theme::palette().border)
         .debug_selector(|| DEPENDENCIES_CONFIG_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_3()
         .p_3()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
-        .bg(rgb(theme::palette().surface_raised))
         .child(
             div()
                 .flex()

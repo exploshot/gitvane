@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use gitvane_core::issue_references::ReferenceBinding;
@@ -15,8 +15,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     BranchCardView, CardView, CommitCardView, CommitRowView, CommitSelection, GraphColumns,
-    GraphHover, GraphModel, GraphRefView, GraphRow, NO_ROW_FILTER, ReorderGate, SelectionGesture,
-    WorktreeRowView,
+    GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     BranchDropWiring, ColumnGestureHandler, CommitHovercard, CommitRowHandlers, CommitRowState,
@@ -29,7 +28,7 @@ use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
 
 pub fn commit_rows_scope(rows: impl IntoElement, focus: &FocusHandle) -> Div {
-    div().flex().flex_col().flex_1().min_w_0().min_h_0().track_focus(focus).child(rows)
+    div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().track_focus(focus).child(rows)
 }
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
@@ -49,7 +48,7 @@ pub struct GraphIssueCard<'a> {
 
 pub struct CommitGraph<'a> {
     pub model: &'a GraphModel,
-    pub found: &'a HashSet<String>,
+    pub found: &'a VecDeque<usize>,
     pub scroll: &'a ScrollHandle,
     pub selected: Option<&'a str>,
     pub members: &'a CommitSelection,
@@ -189,7 +188,7 @@ fn commit_item(
             now: props.now,
             issue_binding: props.issue_binding,
             reorder: props.reorder.refusal(&view.sha),
-            found: props.found.contains(&view.sha),
+            found: props.model.hit_rank(props.found, &view.sha).is_some(),
         },
         props.columns,
         menu,
@@ -262,11 +261,11 @@ fn wip_item(
 }
 
 fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
-    let total = props.model.match_count(NO_ROW_FILTER);
+    let total = props.model.display_len();
     let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
     let rows = props
         .model
-        .rows(window.clone(), NO_ROW_FILTER)
+        .rows(window.clone())
         .into_iter()
         .map(|row| match row {
             GraphRow::Commit(view, rail) => commit_item(props, handlers, view, rail),

@@ -27,21 +27,21 @@ impl FindState {
         self.current = None;
     }
 
-    pub fn position(&self, hits: &[String]) -> Option<usize> {
-        let current = self.current.as_ref()?;
-        hits.iter().position(|hit| hit == current)
+    pub fn current(&self) -> Option<&str> {
+        self.current.as_deref()
     }
 
-    pub fn step(&mut self, hits: &[String], forward: bool) -> Option<&str> {
-        let total = hits.len();
-        let next = match (self.position(hits), forward) {
-            _ if total == 0 => None,
-            (Some(at), true) => Some((at + 1) % total),
-            (Some(at), false) => Some((at + total - 1) % total),
-            (None, true) => Some(0),
-            (None, false) => Some(total - 1),
-        };
-        self.current = next.and_then(|index| hits.get(index).cloned());
-        self.current.as_deref()
+    pub fn set_current(&mut self, sha: String) {
+        self.current = Some(sha);
+    }
+}
+
+pub fn next_hit(position: Option<usize>, total: usize, forward: bool) -> Option<usize> {
+    match (position, forward) {
+        _ if total == 0 => None,
+        (Some(at), true) => Some((at + 1) % total),
+        (Some(at), false) => Some((at + total - 1) % total),
+        (None, true) => Some(0),
+        (None, false) => Some(total - 1),
     }
 }

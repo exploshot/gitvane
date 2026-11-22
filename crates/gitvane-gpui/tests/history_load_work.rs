@@ -82,10 +82,10 @@ fn deliver(pages: usize) -> Delivery {
     for index in 0..pages {
         model.request().expect("request").expect("a page is due");
         assert_eq!(model.apply(generation, Ok(page(index, pages))), PageEffect::Applied);
-        let shown = model.match_count(QUERY);
+        let shown = model.find_hits(QUERY).len();
         assert_eq!(shown, model.len());
         let tail = model.len() - WINDOW_ROWS..model.len();
-        assert_eq!(model.visible(tail, "").len(), WINDOW_ROWS);
+        assert_eq!(model.visible(tail).len(), WINDOW_ROWS);
         last = model.take_work();
     }
     Delivery { loaded: model.len(), work_of_last_page: last }
@@ -128,15 +128,15 @@ fn prepending_a_page_into_a_deep_window_costs_work_proportional_to_the_page() {
     assert_eq!(model.show_window(deep_window(MANY_PAGES)), PageEffect::Applied);
     let loaded = model.len();
     assert_eq!(loaded, (MANY_PAGES - 1) * PAGE_ROWS);
-    assert_eq!(model.match_count(QUERY), loaded);
+    assert_eq!(model.find_hits(QUERY).len(), loaded);
     assert!(model.take_work() >= loaded);
     let request = model.request_before().expect("request").expect("a page above is due");
     assert_eq!(request.limit as usize, PAGE_ROWS);
     assert_eq!(model.apply(request.generation, Ok(page(0, MANY_PAGES))), PageEffect::Prepended);
     assert_eq!(model.len(), loaded + PAGE_ROWS);
     assert_eq!(model.origin(), 0);
-    assert_eq!(model.match_count(QUERY), model.len());
-    assert_eq!(model.visible(0..WINDOW_ROWS, "").len(), WINDOW_ROWS);
+    assert_eq!(model.find_hits(QUERY).len(), model.len());
+    assert_eq!(model.visible(0..WINDOW_ROWS).len(), WINDOW_ROWS);
     let work = model.take_work();
     assert!(work > 0);
     assert!(
@@ -161,5 +161,5 @@ fn a_rejected_window_keeps_the_rows_on_screen_and_does_not_fail_the_graph() {
     assert_eq!(model.len(), shown);
     assert_eq!(model.origin(), origin);
     assert_ne!(model.status(), GraphStatus::Failed);
-    assert_eq!(model.match_count(QUERY), shown);
+    assert_eq!(model.find_hits(QUERY).len(), shown);
 }

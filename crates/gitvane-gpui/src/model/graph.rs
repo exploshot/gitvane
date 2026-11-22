@@ -23,7 +23,6 @@ use crate::model::{
 };
 use crate::theme;
 
-pub const NO_ROW_FILTER: &str = "";
 const SECONDS_PER_MINUTE: i32 = 60;
 const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
 const FIRST_PAGE_ROWS: u32 = 500;
@@ -300,7 +299,7 @@ impl GraphModel {
     }
 
     pub fn display_len(&self) -> usize {
-        self.len() + self.slots("").len()
+        self.len() + self.slots().len()
     }
 
     pub fn set_refs(
@@ -710,32 +709,13 @@ impl GraphModel {
         indices
     }
 
-    pub fn commit_count(&self, query: &str) -> usize {
-        if query.trim().is_empty() { self.len() } else { self.matching(query).len() }
-    }
-
-    pub fn match_count(&self, query: &str) -> usize {
-        self.commit_count(query) + self.slots(query).len()
-    }
-
-    fn commit_ordinal(&self, index: usize, query: &str) -> Option<usize> {
-        if query.trim().is_empty() {
-            return Some(index);
-        }
-        self.matching(query).binary_search(&(index + self.rows.origin())).ok()
-    }
-
-    pub fn commit_rank(&self, sha: &str, query: &str) -> Option<usize> {
-        self.commit_ordinal(self.index_of(sha)?, query)
-    }
-
-    pub fn display_index(&self, sha: &str, query: &str) -> Option<usize> {
-        let ordinal = self.commit_rank(sha, query)?;
-        let above = self.slots(query).iter().filter(|slot| slot.ordinal <= ordinal).count();
+    pub fn display_index(&self, sha: &str) -> Option<usize> {
+        let ordinal = self.index_of(sha)?;
+        let above = self.slots().iter().filter(|slot| slot.ordinal <= ordinal).count();
         Some(ordinal + above)
     }
 
-    fn slots(&self, query: &str) -> Vec<WipSlot> {
+    fn slots(&self) -> Vec<WipSlot> {
         let mut slots: Vec<WipSlot> = self
             .wip
             .iter()
@@ -745,8 +725,7 @@ impl GraphModel {
                 match (anchored, worktree.readout) {
                     (_, WorktreeReadout::Counts(counts)) if counts.total() == 0 => None,
                     (Some(anchor), _) => {
-                        let ordinal = self.commit_ordinal(anchor, query)?;
-                        Some(WipSlot { ordinal, wip, anchor: Some(anchor) })
+                        Some(WipSlot { ordinal: anchor, wip, anchor: Some(anchor) })
                     }
                     (None, WorktreeReadout::Unavailable(_)) => {
                         Some(WipSlot { ordinal: 0, wip, anchor: None })
@@ -759,17 +738,17 @@ impl GraphModel {
         slots
     }
 
-    pub fn find_hits(&self, query: &str) -> Vec<String> {
-        if query.trim().is_empty() {
-            return Vec::new();
-        }
-        let origin = self.rows.origin();
-        let nodes = self.rows.nodes();
-        self.matching(query)
-            .iter()
-            .filter_map(|absolute| nodes.get(absolute - origin))
-            .map(|node| node.sha.clone())
-            .collect()
+    pub fn find_hits(&self, query: &str) -> Rc<VecDeque<usize>> {
+        if query.trim().is_empty() { Rc::default() } else { self.matching(query) }
+    }
+
+    pub fn hit_rank(&self, hits: &VecDeque<usize>, sha: &str) -> Option<usize> {
+        hits.binary_search(&(self.index_of(sha)? + self.rows.origin())).ok()
+    }
+
+    pub fn hit_sha(&self, hits: &VecDeque<usize>, rank: usize) -> Option<&str> {
+        let index = hits.get(rank)?.checked_sub(self.rows.origin())?;
+        self.rows.nodes().get(index).map(|node| node.sha.as_str())
     }
 
     pub fn locate(&self, sha: &str) -> Option<(usize, Vec<String>)> {
@@ -782,20 +761,12 @@ impl GraphModel {
         Some((self.rows.nodes().get(index)?, self.dates.get(index)?.as_str()))
     }
 
-    pub fn sha_ranked(&self, rank: usize, query: &str) -> Option<&str> {
-        let index = if query.trim().is_empty() {
-            rank
-        } else {
-            *self.matching(query).get(rank)? - self.rows.origin()
-        };
-        self.rows.nodes().get(index).map(|node| node.sha.as_str())
-    }
-
-    pub fn row_at(&self, display: usize, query: &str) -> Option<GraphRowKey> {
-        let slots = self.slots(query);
+    pub fn row_at(&self, display: usize) -> Option<GraphRowKey> {
+        let slots = self.slots();
         match place(&slots, display) {
             Placed::Commit(ordinal) => {
-                self.sha_ranked(ordinal, query).map(|sha| GraphRowKey::Commit(sha.to_owned()))
+                let node = self.rows.nodes().get(ordinal)?;
+                Some(GraphRowKey::Commit(node.sha.clone()))
             }
             Placed::Wip(position) => {
                 let slot = slots.get(position)?;
@@ -804,11 +775,11 @@ impl GraphModel {
         }
     }
 
-    pub fn row_display(&self, id: &str, query: &str) -> Option<usize> {
-        if let Some(display) = self.display_index(id, query) {
+    pub fn row_display(&self, id: &str) -> Option<usize> {
+        if let Some(display) = self.display_index(id) {
             return Some(display);
         }
-        let slots = self.slots(query);
+        let slots = self.slots();
         slots
             .iter()
             .enumerate()
@@ -816,15 +787,13 @@ impl GraphModel {
             .map(|(position, slot)| slot.ordinal + position)
     }
 
-    pub fn anchor_sha_at(&self, display: usize, query: &str) -> Option<&str> {
-        let slots = self.slots(query);
-        match place(&slots, display) {
-            Placed::Commit(ordinal) => self.sha_ranked(ordinal, query),
-            Placed::Wip(position) => {
-                let anchor = slots[position].anchor?;
-                self.rows.nodes().get(anchor).map(|node| node.sha.as_str())
-            }
-        }
+    pub fn anchor_sha_at(&self, display: usize) -> Option<&str> {
+        let slots = self.slots();
+        let index = match place(&slots, display) {
+            Placed::Commit(ordinal) => ordinal,
+            Placed::Wip(position) => slots[position].anchor?,
+        };
+        self.rows.nodes().get(index).map(|node| node.sha.as_str())
     }
 
     pub fn branch_card(&self, id: &str) -> Option<BranchCardView> {
@@ -854,32 +823,20 @@ impl GraphModel {
         Some(self.rows.nodes().range(start..=end).map(|node| node.sha.clone()).collect())
     }
 
-    pub fn visible(&self, window: Range<usize>, query: &str) -> Vec<(CommitRowView, RowRail)> {
+    pub fn visible(&self, window: Range<usize>) -> Vec<(CommitRowView, RowRail)> {
         let nodes = self.rows.nodes();
-        let origin = self.rows.origin();
-        let filtered = !query.trim().is_empty();
-        let shown: Vec<usize> = if filtered {
-            let matching = self.matching(query);
-            let end = window.end.min(matching.len());
-            matching.range(window.start.min(end)..end).map(|absolute| absolute - origin).collect()
-        } else {
-            let end = window.end.min(nodes.len());
-            (window.start.min(end)..end).collect()
-        };
-        let rails = match (shown.first(), shown.last()) {
-            (Some(first), Some(last)) if !filtered => self.rows.rails(*first..*last + 1),
-            _ => shown.iter().flat_map(|index| self.rows.rails(*index..*index + 1)).collect(),
-        };
+        let end = window.end.min(nodes.len());
+        let shown = window.start.min(end)..end;
         shown
-            .into_iter()
-            .zip(rails)
+            .clone()
+            .zip(self.rows.rails(shown))
             .map(|(index, rail)| (self.row_view(index, &nodes[index]), rail))
             .collect()
     }
 
-    pub fn rows(&self, window: Range<usize>, query: &str) -> Vec<GraphRow> {
-        let slots = self.slots(query);
-        let total = self.commit_count(query) + slots.len();
+    pub fn rows(&self, window: Range<usize>) -> Vec<GraphRow> {
+        let slots = self.slots();
+        let total = self.len() + slots.len();
         let end = window.end.min(total);
         let placed: Vec<Placed> =
             (window.start.min(end)..end).map(|display| place(&slots, display)).collect();
@@ -890,7 +847,7 @@ impl GraphModel {
         let first = ordinals.next();
         let last = ordinals.next_back().or(first);
         let mut commits = match first.zip(last) {
-            Some((first, last)) => self.visible(first..last + 1, query),
+            Some((first, last)) => self.visible(first..last + 1),
             None => Vec::new(),
         }
         .into_iter();

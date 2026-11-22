@@ -22,9 +22,9 @@ use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
     CardKey, CardMove, ChangeCounts, CodeSearchEffect, CodeSearchModel, CodeSearchStatus,
-    CommitCard, CommitCardView, CommitSelection, FindState, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder, PageEffect,
-    PageRequest, RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target,
+    CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns, GraphHover, GraphModel,
+    GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder, PageEffect, PageRequest,
+    RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target, next_hit,
     rail_width, row_scroll_offset_px, scroll_into_view, short_ref_label, tracker_index,
     worktree_rows, worktree_status_targets,
 };
@@ -338,7 +338,7 @@ fn pages_append_in_order_and_stop_when_the_history_ends() {
     assert!(model.request().unwrap().is_none());
     assert_eq!(model.status(), GraphStatus::Complete);
     let rows: Vec<usize> =
-        model.visible(0..model.len(), "").into_iter().map(|(row, _)| row.index).collect();
+        model.visible(0..model.len()).into_iter().map(|(row, _)| row.index).collect();
     assert_eq!(rows.len(), model.len());
     assert!(rows.windows(2).all(|pair| pair[1] == pair[0] + 1));
 }
@@ -532,15 +532,12 @@ fn visible_rows_pair_each_commit_with_its_rail() {
     issue(&mut model);
     model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, false)));
     let window = 2..6;
-    let visible = model.visible(window.clone(), "");
+    let visible = model.visible(window.clone());
     assert_eq!(visible.len(), window.len());
     let indices: Vec<usize> = visible.iter().map(|(row, _)| row.index).collect();
     assert_eq!(indices, window.collect::<Vec<_>>());
     assert!(visible.iter().all(|(row, _)| row.timestamp == signature().timestamp));
-    assert!(model.visible(PAGE_ROWS..PAGE_ROWS + 10, "").is_empty());
-    let narrowed = model.visible(0..PAGE_ROWS, "commit 7");
-    assert_eq!(narrowed.len(), model.match_count("commit 7"));
-    assert_eq!(narrowed.len(), 1);
+    assert!(model.visible(PAGE_ROWS..PAGE_ROWS + 10).is_empty());
 }
 
 #[test]
@@ -565,7 +562,7 @@ fn rows_carry_their_parents_for_root_and_merge_commits() {
     loaded.nodes[0].parents = Vec::new();
     loaded.nodes[1].parents = vec![sha(2), sha(9)];
     model.apply(generation, Ok(loaded));
-    let visible = model.visible(0..3, "");
+    let visible = model.visible(0..3);
     assert_eq!(visible.len(), 3);
     let parents: Vec<Vec<String>> = visible.into_iter().map(|(row, _)| row.parents).collect();
     assert_eq!(parents, vec![Vec::new(), vec![sha(2), sha(9)], vec![sha(3)]]);
@@ -741,19 +738,6 @@ fn an_active_query_keeps_paging_until_the_history_is_searched() {
     assert!(model.wants_more(far_from_the_end, VIEWPORT_ROWS, "commit 7", false));
     issue(&mut model);
     assert!(!model.wants_more(far_from_the_end, VIEWPORT_ROWS, "commit 7", false));
-}
-
-#[test]
-fn the_match_count_grows_as_the_search_pages_in() {
-    let mut model = GraphModel::default();
-    let generation = model.begin_reload();
-    issue(&mut model);
-    model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
-    assert_eq!(model.match_count("commit 7"), 1);
-    assert_eq!(model.match_count("commit 1"), 11);
-    let next = issue(&mut model);
-    model.apply(next.generation, Ok(page(SNAPSHOT, PAGE_ROWS, PAGE_ROWS, false)));
-    assert_eq!(model.match_count("commit 7"), 11);
 }
 
 struct Fixture {
@@ -1023,36 +1007,6 @@ fn branch(name: &str, target: usize) -> BranchRef {
         behind: 0,
     }
 }
-#[test]
-fn a_query_removes_non_matching_rows_and_keeps_one_rail_per_row() {
-    let model = loaded(PAGE_ROWS);
-    let shown = model.visible(0..PAGE_ROWS, "commit 4");
-    let expected = model.match_count("commit 4");
-    assert_eq!(expected, 11);
-    assert_eq!(shown.len(), expected);
-    assert!(shown.iter().all(|(row, _)| row.summary.to_lowercase().contains("commit 4")));
-    let windowed = model.visible(2..5, "commit 4");
-    assert_eq!(windowed.len(), 3);
-    assert_eq!(windowed[0].0.index, shown[2].0.index);
-}
-#[test]
-fn a_query_matches_the_names_of_the_refs_on_a_commit() {
-    let mut model = loaded(PAGE_ROWS);
-    assert_eq!(model.match_count("release"), 0);
-    model.set_refs(&[branch("Release-1", 9), branch("release-2", 30)], &HashSet::new());
-    let shown = model.visible(0..PAGE_ROWS, "RELEASE");
-    let indices: Vec<usize> = shown.iter().map(|(row, _)| row.index).collect();
-    assert_eq!(indices, vec![9, 30]);
-    assert_eq!(model.match_count("release"), indices.len());
-}
-#[test]
-fn the_filtered_position_of_a_commit_is_its_rank_among_the_matches() {
-    let model = loaded(PAGE_ROWS);
-    assert_eq!(model.display_index(&sha(7), ""), Some(7));
-    assert_eq!(model.display_index(&sha(7), "commit 7"), Some(0));
-    assert_eq!(model.display_index(&sha(8), "commit 7"), None);
-    assert_eq!(model.display_index(&sha(45), "commit 4"), Some(6));
-}
 struct GraphHost {
     model: GraphModel,
     menu: Option<String>,
@@ -1102,7 +1056,7 @@ impl Render for GraphHost {
             can_drop: Rc::new(|_, _, _| false),
             on_drop: Rc::new(|_, _, _, _| {}),
         };
-        let found: HashSet<String> = self.model.find_hits(self.query).into_iter().collect();
+        let found = self.model.find_hits(self.query);
         let props = CommitGraph {
             model: &self.model,
             found: &found,
@@ -1245,19 +1199,18 @@ fn find_hits_follow_the_matcher_in_row_order_and_ignore_a_blank_query() {
     let model = loaded(PAGE_ROWS);
     let hits = model.find_hits("commit 4");
     assert_eq!(hits.len(), 11);
-    assert_eq!(hits.first(), Some(&sha(4)));
+    assert_eq!(model.hit_sha(&hits, 0), Some(sha(4).as_str()));
+    assert_eq!(model.hit_rank(&hits, &sha(4)), Some(0));
     assert!(model.find_hits("  ").is_empty());
 }
 
 #[test]
 fn find_steps_wrap_around_in_both_directions() {
-    let hits = vec![sha(1), sha(2), sha(3)];
-    let mut find = FindState::default();
-    assert_eq!(find.step(&hits, true), Some(sha(1).as_str()));
-    assert_eq!(find.position(&hits), Some(0));
-    assert_eq!(find.step(&hits, false), Some(sha(3).as_str()));
-    assert_eq!(find.step(&hits, true), Some(sha(1).as_str()));
-    assert_eq!(find.step(&[], true), None);
+    assert_eq!(next_hit(None, 3, true), Some(0));
+    assert_eq!(next_hit(None, 3, false), Some(2));
+    assert_eq!(next_hit(Some(2), 3, true), Some(0));
+    assert_eq!(next_hit(Some(0), 3, false), Some(2));
+    assert_eq!(next_hit(None, 0, true), None);
 }
 
 fn ref_of(name: &str, kind: RefKind, is_head: bool, upstream: bool, target: usize) -> BranchRef {
@@ -1404,7 +1357,7 @@ fn chip_colours_are_distinct_for_each_of_the_five_tones() {
 #[test]
 fn ref_actions_follow_kind_head_and_worktree_occupancy() {
     let model = model_with_actions();
-    let rows = model.visible(0..PAGE_ROWS, "");
+    let rows = model.visible(0..PAGE_ROWS);
     let row = rows.iter().find(|(view, _)| view.sha == sha(3)).unwrap().0.clone();
     let actions: Vec<(String, GraphRefAction)> =
         row.refs.iter().map(|entry| (entry.name.clone(), entry.action)).collect();
@@ -1467,7 +1420,7 @@ fn a_ref_menu_row_is_inert_and_only_its_button_acts() {
 }
 #[test]
 fn a_ref_menu_row_shows_the_short_ref_name() {
-    let rows = model_with_actions().visible(0..PAGE_ROWS, "");
+    let rows = model_with_actions().visible(0..PAGE_ROWS);
     let row = rows.iter().find(|(view, _)| view.sha == sha(3)).unwrap().0.clone();
     let titles: Vec<String> =
         row.refs.iter().map(|entry| ref_menu_title(entry).to_string()).collect();
@@ -1953,20 +1906,6 @@ fn scrolling_a_row_into_view_moves_the_minimum_distance() {
     assert_eq!(scroll_into_view(5, row, 0.0, row * 2.0), row * 2.0);
 }
 #[test]
-fn the_display_rank_maps_back_to_the_commit_under_a_query() {
-    let model = loaded(PAGE_ROWS);
-    assert_eq!(model.anchor_sha_at(7, ""), Some(sha(7).as_str()));
-    assert_eq!(model.anchor_sha_at(PAGE_ROWS, ""), None);
-    let query = "commit 4";
-    let matches = model.match_count(query);
-    assert!(matches >= 2);
-    for rank in 0..matches {
-        let found = model.anchor_sha_at(rank, query).unwrap();
-        assert_eq!(model.display_index(found, query), Some(rank));
-    }
-    assert_eq!(model.anchor_sha_at(matches, query), None);
-}
-#[test]
 fn hovering_opens_after_the_delay_and_leaving_cancels_a_pending_open() {
     let mut card = CommitCard::default();
     let first = card.hover("a", true).unwrap();
@@ -2145,7 +2084,7 @@ fn wip_rows_of(model: &GraphModel) -> Vec<GraphRow> {
 fn a_wip_row_is_a_hollow_node_with_a_dashed_edge_and_commit_rows_stay_solid() {
     let mut model = loaded(3);
     model.set_wip(vec![tree(CHECKOUT, ALL_COUNTS, true)]);
-    let rows = model.rows(0..model.display_len(), "");
+    let rows = model.rows(0..model.display_len());
     let wip = wip_rows_of(&model);
     assert_eq!(wip.len(), 1);
     let GraphRow::Wip { rail, .. } = &wip[0] else { unreachable!("filtered to WIP rows") };
@@ -2193,7 +2132,7 @@ fn an_unavailable_worktree_without_a_head_keeps_a_row_without_a_node() {
     let GraphRow::Wip { anchor, rail, .. } = &wip[0] else { unreachable!("filtered to WIP rows") };
     assert_eq!(*anchor, None);
     assert!(rail.segments.is_empty());
-    assert_eq!(model.anchor_sha_at(0, ""), None);
+    assert_eq!(model.anchor_sha_at(0), None);
 }
 
 #[test]

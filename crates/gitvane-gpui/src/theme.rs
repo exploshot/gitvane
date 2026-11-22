@@ -101,6 +101,7 @@ pub struct Palette {
     pub failed_bg: Tint,
     pub accent: u32,
     pub accent_bg: Tint,
+    pub found_bg: Tint,
     pub row_divider: Tint,
     pub row_padding_y_px: f32,
     pub status_bar_padding_x_px: f32,
@@ -118,6 +119,7 @@ const ISLAND_BACKGROUND_PERCENT: u32 = 94;
 const REF_ACCENT_PERCENT: u32 = 16;
 const REF_ACCENT_EDGE_PERCENT: u32 = 35;
 const PILL_TINT_PERCENT: u32 = 12;
+const FOUND_ROW_TINT_PERCENT: u32 = 18;
 const ROW_DIVIDER_PERCENT: u32 = 45;
 const DARK_ACCENT_BG_PERCENT: u32 = 16;
 const LIGHT_ACCENT_BG_PERCENT: u32 = 12;
@@ -171,6 +173,7 @@ const DARK: Palette = Palette {
     failed_bg: tint(0xff7b72, PILL_TINT_PERCENT),
     accent: DARK_VIOLET.color,
     accent_bg: DARK_VIOLET.background,
+    found_bg: tint(0xd6a032, FOUND_ROW_TINT_PERCENT),
     row_divider: tint(0x1a1e27, ROW_DIVIDER_PERCENT),
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     status_bar_padding_x_px: STATUS_BAR_PADDING_X_COMFORTABLE_PX,
@@ -224,6 +227,7 @@ const LIGHT: Palette = Palette {
     failed_bg: tint(0xb3261e, PILL_TINT_PERCENT),
     accent: LIGHT_VIOLET.color,
     accent_bg: LIGHT_VIOLET.background,
+    found_bg: tint(0x7d5600, FOUND_ROW_TINT_PERCENT),
     row_divider: tint(0xe3e5ea, ROW_DIVIDER_PERCENT),
     ..DARK
 };

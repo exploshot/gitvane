@@ -258,7 +258,7 @@ static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 static ISSUE_START_WORK_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "s")];
 static ISSUE_OPEN_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "o")];
 
-static SPECS: [ShortcutSpec; 28] = [
+static SPECS: [ShortcutSpec; 29] = [
     spec(
         OPEN_COMMAND_PALETTE_ID,
         copy::SHORTCUT_GROUP_NAVIGATION,

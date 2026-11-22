@@ -181,7 +181,7 @@ pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, 
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
-pub use find::FindState;
+pub use find::{FindState, next_hit};
 pub use flow_canvas::{
     DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene, step_node,
 };
@@ -203,8 +203,8 @@ pub use flow_workspace::{
 };
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{
-    CommitRowView, GraphModel, GraphRow, GraphRowKey, GraphStatus, NO_ROW_FILTER, PageEffect,
-    PageRequest, row_scroll_offset_px,
+    CommitRowView, GraphModel, GraphRow, GraphRowKey, GraphStatus, PageEffect, PageRequest,
+    row_scroll_offset_px,
 };
 pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
 pub use graph_hover::GraphHover;

@@ -35,7 +35,7 @@ use crate::element_ids::{
     BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_PATH_ID,
     CODE_SEARCH_TOGGLE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
     COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
-    COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID,
+    COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, FIND_CLOSE_ID, GRAPH_FIND_ID,
     HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID,
     INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE,
     KEY_SPACE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
@@ -68,9 +68,9 @@ use crate::model::{
     HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, ImageDimensions, InsightsModel,
     InspectionEffect, InspectionMode, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect,
     LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction,
-    ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight, NO_ROW_FILTER,
-    OperationAction, OperationsModel, OwnershipGapsModel, PageEffect, PageRequest, PaletteStep,
-    Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState,
+    ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction,
+    OperationsModel, OwnershipGapsModel, PageEffect, PageRequest, PaletteStep, Preview,
+    PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState,
     RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SectionStates,
@@ -78,7 +78,7 @@ use crate::model::{
     SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel, StashPart, StashPreview,
     SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
     WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, next_hit,
     reorder_block, row_scroll_offset_px, short_oid, sidebar_sections, sidebar_stops, stash_label,
     tracker_index, unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
     worktree_unavailable_line,
@@ -985,7 +985,7 @@ impl RepositoryView {
 
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
         let was_staging = self.graph.staging();
-        let shown_before = self.graph.match_count(NO_ROW_FILTER);
+        let shown_before = self.graph.display_len();
         let effect = self.graph.apply(generation, outcome);
         self.drop_retired_rows(cx);
         match effect {
@@ -995,7 +995,7 @@ impl RepositoryView {
                 self.finish_first_page(cx);
             }
             PageEffect::Prepended => {
-                let added = self.graph.match_count(NO_ROW_FILTER).saturating_sub(shown_before);
+                let added = self.graph.display_len().saturating_sub(shown_before);
                 let shifted = self.graph_scroll.offset().y - px(row_scroll_offset_px(added));
                 self.graph_scroll.set_offset(gpui::point(px(0.0), shifted));
             }
@@ -1070,8 +1070,8 @@ impl RepositoryView {
         if row == 0 {
             return None;
         }
-        let sha = self.graph.anchor_sha_at(row, NO_ROW_FILTER)?.to_owned();
-        let row = self.graph.display_index(&sha, NO_ROW_FILTER)?;
+        let sha = self.graph.anchor_sha_at(row)?.to_owned();
+        let row = self.graph.display_index(&sha)?;
         Some(ScrollAnchor { sha, row })
     }
 
@@ -1079,7 +1079,7 @@ impl RepositoryView {
         let Some(anchor) = self.scroll_anchor.take() else {
             return;
         };
-        let Some(row) = self.graph.display_index(&anchor.sha, NO_ROW_FILTER) else {
+        let Some(row) = self.graph.display_index(&anchor.sha) else {
             return;
         };
         let shift = px((row as f32 - anchor.row as f32) * theme::COMMIT_ROW_HEIGHT_PX);
@@ -1476,6 +1476,8 @@ impl RepositoryView {
     }
 
     fn open_find(&mut self, cx: &mut Context<Self>) {
+        self.close_panels();
+        self.show_subview(RepositorySubview::History, cx);
         self.find.open();
         self.find_focus_pending = true;
         cx.notify();
@@ -1487,34 +1489,29 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn find_position(&self, hits: &VecDeque<usize>) -> Option<usize> {
+        self.find.current().and_then(|sha| self.graph.hit_rank(hits, sha))
+    }
+
     fn step_find(&mut self, forward: bool, cx: &mut Context<Self>) {
         let hits = self.graph.find_hits(self.find.query());
-        let Some(sha) = self.find.step(&hits, forward).map(str::to_owned) else {
-            cx.notify();
+        let target = next_hit(self.find_position(&hits), hits.len(), forward)
+            .and_then(|rank| self.graph.hit_sha(&hits, rank))
+            .map(str::to_owned);
+        cx.notify();
+        let Some(sha) = target else {
             return;
         };
         let Some((_, parents)) = self.graph.locate(&sha) else {
             return;
         };
+        self.find.set_current(sha.clone());
         self.select_commit(&sha, parents, SelectionGesture::Replace, cx);
         self.scroll_graph_to_sha(&sha);
-        cx.notify();
-    }
-
-    fn find_counter(&self) -> Option<SharedString> {
-        if self.find.query().trim().is_empty() {
-            return None;
-        }
-        let hits = self.graph.find_hits(self.find.query());
-        let text = match hits.len() {
-            0 => copy::FIND_NO_RESULTS.to_owned(),
-            total => copy::find_counter(self.find.position(&hits), total),
-        };
-        Some(text.into())
     }
 
     fn scroll_graph_to_sha(&mut self, sha: &str) {
-        if let Some(row) = self.graph.display_index(sha, NO_ROW_FILTER) {
+        if let Some(row) = self.graph.display_index(sha) {
             self.graph_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))));
         }
     }
@@ -4426,11 +4423,11 @@ impl RepositoryView {
     }
 
     pub fn graph_display_rows(&self, window: std::ops::Range<usize>) -> Vec<GraphRow> {
-        self.graph.rows(window, NO_ROW_FILTER)
+        self.graph.rows(window)
     }
 
     pub fn graph_anchor_sha_at(&self, row: usize) -> Option<String> {
-        self.graph.anchor_sha_at(row, NO_ROW_FILTER).map(str::to_owned)
+        self.graph.anchor_sha_at(row).map(str::to_owned)
     }
 
     pub fn working_changes(&self) -> Option<usize> {
@@ -4674,16 +4671,18 @@ impl RepositoryView {
                 }
             })),
         );
-        let found: HashSet<String> = if self.find.is_open() {
-            self.graph.find_hits(self.find.query()).into_iter().collect()
-        } else {
-            HashSet::new()
-        };
-        let find_input = search_field(
+        let found = self.graph.find_hits(self.find.query());
+        let find_input = counted_search_field(
             GRAPH_FIND_ID,
             self.find.query(),
             copy::HISTORY_FIND_PLACEHOLDER,
             self.find_focus.is_focused(window),
+            FilterTrailer {
+                count: copy::find_counter(self.find_position(&found), found.len()).into(),
+                clear_id: FIND_CLOSE_ID,
+                clear_tooltip: copy::FIND_CLOSE,
+            },
+            cx.listener(|this, _: &ClickEvent, window, cx| this.close_find(window, cx)),
         )
         .w(px(theme::FIND_INPUT_WIDTH_PX))
         .track_focus(&self.find_focus)
@@ -4709,16 +4708,13 @@ impl RepositoryView {
         let find_panel = self.find.is_open().then(|| {
             find_bar(
                 find_input,
-                self.find_counter(),
+                !found.is_empty(),
                 FindBarHandlers {
                     previous: Box::new(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.step_find(false, cx)),
                     ),
                     next: Box::new(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.step_find(true, cx)),
-                    ),
-                    close: Box::new(
-                        cx.listener(|this, _: &ClickEvent, window, cx| this.close_find(window, cx)),
                     ),
                 },
             )
@@ -5011,7 +5007,6 @@ impl RepositoryView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
         let history = div()
-            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -5019,8 +5014,7 @@ impl RepositoryView {
             .min_h_0()
             .children(code_panel)
             .children(compare_panel)
-            .child(rows)
-            .children(find_panel);
+            .child(rows.children(find_panel));
         let bar = self.centre_bar(toggle, cx);
         let on_file: FileAction = {
             let entity = entity.clone();

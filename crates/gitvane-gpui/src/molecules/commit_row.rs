@@ -216,10 +216,10 @@ pub fn commit_row(
         }),
         selected,
         member,
+        found,
         cursor,
     )
     .h_full()
-    .when(found && !selected, |row| row.bg(theme::palette().accent_bg.rgba()))
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
     .on_mouse_move(move |event, window, cx| moved(event, window, cx))
     .on_drag(CommitDrag { sha: view.sha.clone() }, move |_, _, _, cx| {

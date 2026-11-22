@@ -34,6 +34,7 @@ pub fn graph_row_states(
     row: Stateful<Div>,
     selected: bool,
     member: bool,
+    found: bool,
     cursor: bool,
 ) -> Stateful<Div> {
     let palette = theme::palette();
@@ -52,6 +53,7 @@ pub fn graph_row_states(
                     .bg(rgb(palette.accent)),
             )
         })
+        .when(found && !selected, |row| row.bg(palette.found_bg.rgba()))
         .when(member && !selected, |row| row.bg(rgb(palette.surface)))
         .when(!selected && !member, |row| row.hover(|style| style.bg(rgb(palette.surface))))
         .when(cursor, |row| row.h_full().border_1().border_color(rgb(palette.accent)))

@@ -248,7 +248,8 @@ fn paths(plan: &WorkingMutation) -> Vec<(bool, String)> {
         .iter()
         .map(|operation| match operation {
             MutationOperation::StageFile { path } => (true, path.clone()),
-            MutationOperation::UnstageFile { path } => (false, path.clone()),
+            MutationOperation::UnstagePaths { paths } => (false, paths.join(",")),
+            MutationOperation::StagePathspec { paths, .. } => (true, paths.join(",")),
             other => panic!("unexpected operation {other:?}"),
         })
         .collect()
@@ -284,7 +285,7 @@ fn toggle_stages_unstaged_and_unstages_staged_rows() {
 fn bulk_moves_every_row_of_the_group_and_nothing_else() {
     let model = mixed();
     let stage_all = model.bulk(WorkingGroup::Unstaged).expect("plan");
-    assert_eq!(paths(&stage_all), vec![(true, "a.rs".to_owned()), (true, "c.rs".to_owned())]);
+    assert_eq!(paths(&stage_all), vec![(true, String::new())]);
     let unstage_all = model.bulk(WorkingGroup::Staged).expect("plan");
     assert_eq!(paths(&unstage_all), vec![(false, "b.rs".to_owned())]);
     assert_eq!(

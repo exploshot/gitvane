@@ -39,6 +39,7 @@ pub const JOB_UNSTAGING: &str = "Unstaging changes";
 pub const JOB_DISCARDING: &str = "Discarding changes";
 pub const JOB_COMMITTING: &str = "Creating commit";
 pub const STAGE_FAILED: &str = "Could not stage the changes";
+pub const STAGE_EMBEDDED_REPOSITORY: &str = "Staged an embedded git repository";
 pub const UNSTAGE_FAILED: &str = "Could not unstage the changes";
 pub const DISCARD_FAILED: &str = "Could not discard the changes";
 pub const COMMIT_FAILED: &str = "Could not create the commit";

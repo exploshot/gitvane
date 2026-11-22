@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
+use git_engine::StagePathspecWarning;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
@@ -20,7 +21,7 @@ use shared_types::{
 };
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::jobs::JobLane;
-use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
@@ -2803,10 +2804,37 @@ impl RepositoryView {
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
             view.working_model_mut(target).finish();
             match outcome {
-                Ok(_) => view.finish_mutation(action, path, cx),
+                Ok(results) => {
+                    view.report_stage_warnings(&results, cx);
+                    view.finish_mutation(action, path, cx);
+                }
                 Err(error) => view.fail_mutation(failure, action, error, cx),
             }
         });
+    }
+
+    fn report_stage_warnings(&mut self, results: &[MutationResult], cx: &mut Context<Self>) {
+        let lines: Vec<String> = results
+            .iter()
+            .filter_map(|result| match result {
+                MutationResult::StagePathspec(outcome) => Some(&outcome.warnings),
+                _ => None,
+            })
+            .flatten()
+            .map(|warning| match warning {
+                StagePathspecWarning::EmbeddedRepository { path } => path.clone(),
+            })
+            .collect();
+        if !lines.is_empty() {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_lines(
+                    MessageSeverity::Warning,
+                    copy::STAGE_EMBEDDED_REPOSITORY,
+                    &lines,
+                    cx,
+                )
+            });
+        }
     }
 
     fn finish_mutation(

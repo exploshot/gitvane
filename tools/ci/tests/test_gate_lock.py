@@ -15,7 +15,8 @@ import tempfile
 import time
 import unittest
 from unittest import mock
-from process_bounds import LOAD_MARGIN_SECONDS, PROCESS_START_SECONDS
+from process_bounds import (LOAD_MARGIN_SECONDS, PROCESS_START_SECONDS, ceiling,
+                            outlasting)
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -26,7 +27,7 @@ SPEC.loader.exec_module(gate)
 BUSY_STATUS = 17
 WAIT_SECONDS = 1
 HOLDER_SECONDS = 10
-BEHAVIOUR_SECONDS = 5
+LOCK_HOLDER_SECONDS = outlasting(WAIT_SECONDS)
 KILL_SILENCE_SECONDS = 1
 HOLDER_READY_SIGNAL = 'holder-ready'
 CHILD_READY_SIGNAL = 'child-ready'
@@ -35,7 +36,7 @@ READ_CHUNK_BYTES = 65536
 EXPECTED_WORKTREES = 3
 EXPECTED_LOCK_FILES = 2
 WRAPPER_SILENCE_SECONDS = 1.5
-NESTED_LANE_SILENCE_SECONDS = WRAPPER_SILENCE_SECONDS + BEHAVIOUR_SECONDS
+NESTED_LANE_SILENCE_SECONDS = WRAPPER_SILENCE_SECONDS + LOAD_MARGIN_SECONDS
 NESTED_LANE_START_DELAY_SECONDS = 0.3
 
 
@@ -128,7 +129,7 @@ class GateLockTests(unittest.TestCase):
             child = ('import os,pathlib,signal,sys,time; '
                      'pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); '
                      'signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); '
-                     'time.sleep(30)')
+                     f'time.sleep({outlasting(KILL_SILENCE_SECONDS)})')
             script = shlex.join([sys.executable, '-c', child, str(marker)])
             started = time.monotonic()
             result = subprocess.run(self.command(lock, evidence, 0, script,
@@ -137,7 +138,7 @@ class GateLockTests(unittest.TestCase):
                                     timeout=PROCESS_START_SECONDS, check=False)
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertLess(elapsed, KILL_SILENCE_SECONDS + LOAD_MARGIN_SECONDS)
+            self.assertLess(elapsed, ceiling(KILL_SILENCE_SECONDS))
             self.assertTrue(marker.exists())
             self.assertFalse(gate.group_alive(int(marker.read_text())))
             self.assertEqual((root / f'{lock.name}.verdict.log').read_text().splitlines()[0],
@@ -237,7 +238,7 @@ class GateLockTests(unittest.TestCase):
                     process.wait(timeout=PROCESS_START_SECONDS)
 
     def holder(self, lock, evidence, cwd=None):
-        script = f'echo {HOLDER_READY_SIGNAL}; sleep {HOLDER_SECONDS}'
+        script = f'echo {HOLDER_READY_SIGNAL}; sleep {LOCK_HOLDER_SECONDS}'
         process, _ = self.launch(self.command(lock, evidence, 0, script), (HOLDER_READY_SIGNAL,),
                                  cwd=cwd)
         return process
@@ -315,7 +316,7 @@ class GateLockTests(unittest.TestCase):
                 elapsed = time.monotonic() - start
                 self.assertEqual(blocked.returncode, BUSY_STATUS, blocked.stderr)
                 self.assertGreaterEqual(elapsed, WAIT_SECONDS)
-                self.assertLess(elapsed, WAIT_SECONDS + BEHAVIOUR_SECONDS)
+                self.assertLess(elapsed, ceiling(WAIT_SECONDS))
                 self.assertIn('busy after 1s', blocked.stderr)
                 self.assertFalse(log.exists())
                 self.assertFalse((root / '.gate.fast.sha').exists())

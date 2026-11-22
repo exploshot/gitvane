@@ -14,7 +14,7 @@ import time
 import shutil
 import threading
 from types import SimpleNamespace
-from process_bounds import LOAD_MARGIN_SECONDS, PROCESS_START_SECONDS
+from process_bounds import PROCESS_START_SECONDS, ceiling, outlasting
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -22,6 +22,14 @@ CANONICAL_COMMAND = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
                      'verify', '--source=.', '--run-id=']
 PROBE_CAP_SECONDS = 0.2
 WRAPPED_PROBE_SILENCE_SECONDS = 1
+PIPE_SILENCE_SECONDS = 30
+KILL_SILENCE_SECONDS = 1
+HANG_SILENCE_SECONDS = 0.25
+PROBE_SILENCE_SECONDS = 0.2
+LAUNCH_SILENCE_SECONDS = 0.5
+DRAIN_SILENCE_SECONDS = 2
+DRAIN_PROBE_SECONDS = 1
+RESOLVER_SILENCE_SECONDS = 0.25
 ARCHIVE_PREPARATION_SECONDS = 10.0
 ARCHIVE_POLL_SECONDS = 0.01
 STALLED_COPY_GUARD_SECONDS = 30
@@ -297,10 +305,11 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             parent = ('import subprocess,sys; '
-                      'subprocess.Popen([sys.executable,"-c","import time; time.sleep(30)"]); '
+                      f'subprocess.Popen([sys.executable,"-c","import time; '
+                      f'time.sleep({ceiling(PIPE_SILENCE_SECONDS)})"]); '
                       'sys.exit(2)')
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=30, stream=False,
+                             silence_seconds=PIPE_SILENCE_SECONDS, stream=False,
                              command=[sys.executable, '-c', parent])
             started = time.monotonic()
             self.assertEqual(gate.run(args), 2)
@@ -312,14 +321,14 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             docker = root / 'docker'
-            docker.write_text('#!/bin/sh\nexec sleep 10\n')
+            docker.write_text(f'#!/bin/sh\nexec sleep {outlasting(HANG_SILENCE_SECONDS)}\n')
             docker.chmod(0o755)
             args = Arguments(action='run', log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=0.25, stream=False, managed=True,
+                             silence_seconds=HANG_SILENCE_SECONDS, stream=False, managed=True,
                              engine='docker-image://fixture', docker_host='',
                              command=[sys.executable, '-c', 'print("started")'])
             environment = {'PATH': str(root) + os.pathsep + os.environ['PATH'],
-                           'GATE_PROBE_SECONDS': '2'}
+                           'GATE_PROBE_SECONDS': str(outlasting(HANG_SILENCE_SECONDS))}
             with mock.patch.dict(os.environ, environment):
                 with mock.patch.object(gate, 'hook_index_check', return_value=None):
                     with mock.patch.object(gate, 'nix_check', return_value=None):
@@ -327,7 +336,7 @@ class GateSupervisorTests(unittest.TestCase):
                             started = time.monotonic()
                             self.assertEqual(gate.run(args), 1)
                             elapsed = time.monotonic() - started
-            self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
+            self.assertLess(elapsed, ceiling(args.silence_seconds))
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.raw.read_bytes())
 
@@ -361,14 +370,14 @@ class GateSupervisorTests(unittest.TestCase):
                 'import os,pathlib,signal,time\n'
                 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
                 f'pathlib.Path({str(pid)!r}).write_text(str(os.getpid()))\n'
-                'time.sleep(30)\n')
+                f'time.sleep({outlasting(LAUNCH_SILENCE_SECONDS)})\n')
             docker.chmod(0o755)
             args = Arguments(action='run', log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=0.5, stream=False, managed=True,
+                             silence_seconds=LAUNCH_SILENCE_SECONDS, stream=False, managed=True,
                              engine='docker-image://fixture', docker_host='',
                              command=[sys.executable, '-c', 'print("started")'])
             environment = {'PATH': str(root) + os.pathsep + os.environ['PATH'],
-                           'GATE_PROBE_SECONDS': '5'}
+                           'GATE_PROBE_SECONDS': str(outlasting(LAUNCH_SILENCE_SECONDS))}
             killed_after_red = []
             signals = []
             killpg = os.killpg
@@ -387,7 +396,7 @@ class GateSupervisorTests(unittest.TestCase):
                                 started = time.monotonic()
                                 self.assertEqual(gate.run(args), 1)
                                 elapsed = time.monotonic() - started
-            self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
+            self.assertLess(elapsed, ceiling(args.silence_seconds))
             self.assertTrue(pid.exists())
             self.assertEqual(killed_after_red, [True])
             self.assertEqual(signals, [signal.SIGKILL])
@@ -399,7 +408,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(action='run', log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=0.25, stream=False, managed=True,
+                             silence_seconds=RESOLVER_SILENCE_SECONDS, stream=False, managed=True,
                              engine='tcp://fixture.invalid:1234', docker_host='',
                              command=[sys.executable, '-c', 'print("started")'])
             entered = threading.Event()
@@ -407,7 +416,7 @@ class GateSupervisorTests(unittest.TestCase):
 
             def stalled_resolver(*_args):
                 entered.set()
-                release.wait(5)
+                release.wait(outlasting(RESOLVER_SILENCE_SECONDS))
                 raise OSError('resolver stalled')
 
             try:
@@ -424,16 +433,17 @@ class GateSupervisorTests(unittest.TestCase):
             finally:
                 release.set()
             self.assertTrue(entered.is_set())
-            self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
+            self.assertLess(elapsed, ceiling(args.silence_seconds))
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertIn('engine resolution', args.log.read_text())
             self.assertFalse(args.raw.read_bytes())
 
     def test_precommand_times_out_and_emits_failure_sentinel(self):
         with tempfile.TemporaryDirectory() as temporary:
-            command = [sys.executable, '-c', 'import time; time.sleep(10)']
+            command = [sys.executable, '-c',
+                       f'import time; time.sleep({outlasting(PROBE_CAP_SECONDS)})']
             args = Arguments(command=command, label='git-path', sentinel='__INVALID_GIT_PATH__',
-                             silence_seconds=1)
+                             silence_seconds=outlasting(PROBE_CAP_SECONDS))
             output = io.StringIO()
             errors = io.StringIO()
             with mock.patch.object(gate, 'PROBE_DEFAULT_SECONDS', PROBE_CAP_SECONDS):
@@ -442,22 +452,23 @@ class GateSupervisorTests(unittest.TestCase):
                     with redirect_stdout(output), redirect_stderr(errors):
                         self.assertEqual(gate.precommand(args), 1)
                     self.assertLess(time.monotonic() - started,
-                                    PROBE_CAP_SECONDS + LOAD_MARGIN_SECONDS)
+                                    ceiling(PROBE_CAP_SECONDS))
             self.assertEqual(output.getvalue().strip(), args.sentinel)
             self.assertIn('gate-precommand: git-path failed', errors.getvalue())
 
     def test_precommand_caps_probe_at_silence_bound(self):
-        command = [sys.executable, '-c', 'import time; time.sleep(10)']
+        command = [sys.executable, '-c',
+                   f'import time; time.sleep({outlasting(PROBE_SILENCE_SECONDS)})']
         args = Arguments(command=command, label='git-path', sentinel='__INVALID_GIT_PATH__',
-                         silence_seconds=0.2)
+                         silence_seconds=PROBE_SILENCE_SECONDS)
         output = io.StringIO()
         errors = io.StringIO()
-        with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '5'}):
+        with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': str(outlasting(PROBE_SILENCE_SECONDS))}):
             started = time.monotonic()
             with redirect_stdout(output), redirect_stderr(errors):
                 self.assertEqual(gate.precommand(args), 1)
             elapsed = time.monotonic() - started
-        self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
+        self.assertLess(elapsed, ceiling(args.silence_seconds))
         self.assertEqual(output.getvalue().strip(), args.sentinel)
         self.assertIn('Gate silence bound expired', errors.getvalue())
         make = (SOURCE.parents[2] / 'Makefile').read_text()
@@ -478,10 +489,10 @@ class GateSupervisorTests(unittest.TestCase):
             root = Path(temporary)
             xcrun = root / 'xcrun'
             pid = root / 'xcrun.pid'
-            xcrun.write_text(f'#!/bin/sh\nprintf "%s" "$$" > "{pid}"\nsleep 30\n')
+            xcrun.write_text(f'#!/bin/sh\nprintf "%s" "$$" > "{pid}"\nsleep {outlasting(WRAPPED_PROBE_SILENCE_SECONDS)}\n')
             xcrun.chmod(0o700)
             environment = {**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH'],
-                           'GATE_PROBE_SECONDS': '5'}
+                           'GATE_PROBE_SECONDS': str(outlasting(WRAPPED_PROBE_SILENCE_SECONDS))}
             started = time.monotonic()
             result = subprocess.run(
                 [sys.executable, str(SOURCE), 'precommand', '--label', 'macos-sdk',
@@ -491,7 +502,7 @@ class GateSupervisorTests(unittest.TestCase):
                 timeout=PROCESS_START_SECONDS, check=False)
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1)
-            self.assertLess(elapsed, WRAPPED_PROBE_SILENCE_SECONDS + LOAD_MARGIN_SECONDS)
+            self.assertLess(elapsed, ceiling(WRAPPED_PROBE_SILENCE_SECONDS))
             self.assertTrue(pid.exists())
             self.assertFalse(gate.alive(int(pid.read_text())))
             self.assertIn('gate-precommand: macos-sdk failed', result.stderr)
@@ -510,21 +521,22 @@ class GateSupervisorTests(unittest.TestCase):
             helper = (
                 'import pathlib,subprocess,sys\n'
                 'child=subprocess.Popen([sys.executable,"-c",'
-                '"import time; time.sleep(30)"],start_new_session=True)\n'
+                f'"import time; time.sleep({outlasting(DRAIN_SILENCE_SECONDS)})"],'
+                'start_new_session=True)\n'
                 'pathlib.Path(sys.argv[1]).write_text(str(child.pid))\n'
             )
             args = Arguments(action='run', log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=2, stream=False, managed=True,
+                             silence_seconds=DRAIN_SILENCE_SECONDS, stream=False, managed=True,
                              command=[sys.executable, '-c', 'print("started")'])
             def preflight(_args):
                 gate.probe_command([sys.executable, '-c', helper, str(pid)])
             try:
-                with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '1'}):
+                with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': str(DRAIN_PROBE_SECONDS)}):
                     with mock.patch.object(gate, 'managed_environment', side_effect=preflight):
                         started = time.monotonic()
                         self.assertEqual(gate.run(args), 1)
                         elapsed = time.monotonic() - started
-                self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
+                self.assertLess(elapsed, ceiling(args.silence_seconds))
                 self.assertTrue(pid.exists())
                 verdict = args.log.read_text()
                 self.assertEqual(verdict.splitlines()[0], gate.RED)
@@ -1668,15 +1680,15 @@ class GateSupervisorTests(unittest.TestCase):
             child = ('import os,pathlib,signal,sys,time; '
                      'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
                      'pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); '
-                     'time.sleep(30)')
+                     f'time.sleep({outlasting(KILL_SILENCE_SECONDS)})')
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=1, stream=False,
+                             silence_seconds=KILL_SILENCE_SECONDS, stream=False,
                              command=[sys.executable, '-c', child, str(marker)])
             with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
                 started = time.monotonic()
                 self.assertEqual(gate.run(args), 1)
                 elapsed = time.monotonic() - started
-            self.assertLess(elapsed, args.silence_seconds + LOAD_MARGIN_SECONDS)
+            self.assertLess(elapsed, ceiling(args.silence_seconds))
             self.assertTrue(marker.exists())
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assert_group_stopped(int(marker.read_text()))

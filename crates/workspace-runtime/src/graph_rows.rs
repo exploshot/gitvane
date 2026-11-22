@@ -55,12 +55,6 @@ pub struct RailSegment {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RelatedRows {
-    pub ancestors: HashSet<usize>,
-    pub dimmed: HashSet<usize>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowRail {
     pub style: RailStyle,
     pub node_lane: usize,
@@ -153,67 +147,26 @@ impl GraphRows {
         self.scanned.take()
     }
 
-    pub fn related_rows(&self, sha: &str, limit: usize) -> Option<RelatedRows> {
+    pub fn dimmed_rows(&self, sha: &str, limit: usize) -> Option<HashSet<usize>> {
         let target = self.index_of(sha)?;
-        let mut ancestors = HashSet::new();
-        let mut pending = vec![target];
-        let mut complete = true;
-        while let Some(row) = pending.pop() {
-            if ancestors.len() >= limit {
-                complete = false;
-                break;
+        let mut lineage = HashSet::from([target]);
+        for row in target..self.layout.len().min(target.saturating_add(limit)) {
+            if lineage.contains(&row) {
+                lineage.extend(self.parent_rows(row));
             }
-            if !ancestors.insert(row) {
-                continue;
-            }
-            let loaded: Vec<usize> = self.layout[row]
-                .edges
-                .iter()
-                .map(|edge| edge.parent_row - self.origin)
-                .filter(|parent| *parent < self.layout.len())
-                .collect();
-            complete &= loaded.len() == self.nodes[row].parents.len();
-            pending.extend(loaded);
         }
-        let dimmed = if complete {
-            (0..self.nodes.len()).filter(|row| !ancestors.contains(row)).collect()
-        } else {
-            self.dimmed_descendants(target, &ancestors, limit)
-        };
-        Some(RelatedRows { ancestors, dimmed })
+        let mut descendants = HashSet::from([target]);
+        for row in (target.saturating_sub(limit)..target).rev() {
+            if self.parent_rows(row).any(|parent| descendants.contains(&parent)) {
+                descendants.insert(row);
+            }
+        }
+        lineage.extend(descendants);
+        Some((0..self.nodes.len()).filter(|row| !lineage.contains(row)).collect())
     }
 
-    fn dimmed_descendants(
-        &self,
-        target: usize,
-        ancestors: &HashSet<usize>,
-        limit: usize,
-    ) -> HashSet<usize> {
-        let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
-        for row in &self.layout {
-            for edge in &row.edges {
-                children
-                    .entry(edge.parent_row - self.origin)
-                    .or_default()
-                    .push(row.row - self.origin);
-            }
-        }
-        let mut visited = HashSet::new();
-        let mut dimmed = HashSet::new();
-        let mut pending = vec![target];
-        while let Some(row) = pending.pop() {
-            if visited.len() >= limit {
-                break;
-            }
-            if !visited.insert(row) {
-                continue;
-            }
-            if row != target && !ancestors.contains(&row) {
-                dimmed.insert(row);
-            }
-            pending.extend(children.get(&row).into_iter().flatten());
-        }
-        dimmed
+    fn parent_rows(&self, row: usize) -> impl Iterator<Item = usize> + '_ {
+        self.layout[row].edges.iter().map(|edge| edge.parent_row - self.origin)
     }
 
     pub fn rails(&self, window: Range<usize>) -> Vec<RowRail> {

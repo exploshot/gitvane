@@ -1440,31 +1440,25 @@ fn open_chain() -> GraphRows {
 }
 
 #[test]
-fn hovering_a_complete_history_dims_every_unrelated_row() {
+fn hovering_dims_every_row_outside_the_ancestors_and_descendants() {
     let rows = open_chain();
-    let related = rows.related_rows(&sha(2), HUGE_HISTORY).unwrap();
-    assert_eq!(related.ancestors, (2..6).collect::<HashSet<_>>());
-    assert_eq!(related.dimmed, (0..2).collect::<HashSet<_>>());
-    let tip = rows.related_rows(&sha(0), HUGE_HISTORY).unwrap();
-    assert_eq!(tip.ancestors.len(), 6);
-    assert!(tip.dimmed.is_empty());
-    assert!(rows.related_rows(&sha(99), HUGE_HISTORY).is_none());
-}
-
-#[test]
-fn hovering_an_incomplete_history_dims_only_descendants_outside_the_ancestry() {
+    assert!(rows.dimmed_rows(&sha(2), HUGE_HISTORY).unwrap().is_empty());
+    assert!(rows.dimmed_rows(&sha(99), HUGE_HISTORY).is_none());
+    let mut fork = page(SNAPSHOT, 0, 6, false);
+    fork.nodes[1].parents = vec![sha(3)];
+    fork.layout[1].edges[0].parent_row = 3;
+    fork.nodes[5].parents = Vec::new();
+    fork.layout[5].edges = Vec::new();
     let mut rows = GraphRows::default();
-    rows.append(page(SNAPSHOT, 0, 6, true), HUGE_HISTORY).unwrap();
-    let related = rows.related_rows(&sha(3), HUGE_HISTORY).unwrap();
-    assert_eq!(related.ancestors, (3..6).collect::<HashSet<_>>());
-    assert_eq!(related.dimmed, (0..3).collect::<HashSet<_>>());
+    rows.append(fork, HUGE_HISTORY).unwrap();
+    assert_eq!(rows.dimmed_rows(&sha(2), HUGE_HISTORY).unwrap(), HashSet::from([0, 1]));
+    assert_eq!(rows.dimmed_rows(&sha(1), HUGE_HISTORY).unwrap(), HashSet::from([2]));
 }
 
 #[test]
 fn the_hover_traversal_stops_at_the_node_limit() {
     let rows = open_chain();
-    let related = rows.related_rows(&sha(0), 3).unwrap();
-    assert_eq!(related.ancestors.len(), 3);
+    assert_eq!(rows.dimmed_rows(&sha(0), 3).unwrap(), HashSet::from([4, 5]));
 }
 
 #[test]
@@ -1524,15 +1518,14 @@ fn the_hover_dim_fades_to_the_dim_opacity_over_the_fade_duration() {
 fn the_model_builds_a_hover_for_a_loaded_commit_only() {
     let model = loaded(6);
     let hover = model.hover_for(&sha(2), Instant::now()).unwrap();
-    assert!(hover.dimmed_count() > 0);
+    assert_eq!(hover.sha, sha(2));
     assert!(model.hover_for(&sha(99), Instant::now()).is_none());
 }
 
 #[test]
 fn a_dimmed_graph_still_draws_every_visible_row() {
     let model = loaded(6);
-    let hover = model.hover_for(&sha(2), Instant::now());
-    assert!(hover.as_ref().is_some_and(|hover| hover.dimmed_count() > 0));
+    let hover = Some(GraphHover::new(sha(2), HashSet::from([0, 1]), Instant::now()));
     let mut cx = TestAppContext::single();
     let window = mount_recording(&mut cx, model, "", None, Rc::default(), hover);
     assert!(present(window, GRAPH_LIST_SELECTOR));

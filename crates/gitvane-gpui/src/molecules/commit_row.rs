@@ -92,6 +92,10 @@ fn menu_trigger(sha: &str, refs: Div, on_click: ClickHandler) -> Stateful<Div> {
     })
 }
 
+fn faded(cell: Div, dim: bool) -> Div {
+    cell.when(dim, |cell| cell.opacity(theme::GRAPH_HOVER_DIM_OPACITY))
+}
+
 fn text_cell(cell: Div, size: f32, color: u32, text: impl Into<SharedString>) -> Div {
     cell.truncate().text_size(px(size)).text_color(rgb(color)).child(text.into())
 }
@@ -138,6 +142,7 @@ pub fn commit_row(
     let CommitRowState { hover, selected, member, cursor, now, issue_binding, reorder, found } =
         state;
     let selector = commit_row_selector(&view.sha);
+    let dim = !selected && hover.is_some_and(|hover| hover.dims(view.index));
     let shown = view
         .refs
         .iter()
@@ -172,7 +177,7 @@ pub fn commit_row(
             .size_full()
             .on_mouse_down(MouseButton::Right, handlers.context)
             .child(
-                graph_cell(columns, GraphColumn::Refs, true)
+                faded(graph_cell(columns, GraphColumn::Refs, true), dim)
                     .flex()
                     .items_center()
                     .gap_1()
@@ -183,7 +188,7 @@ pub fn commit_row(
                 lane_canvas(rail, columns.width(GraphColumn::Graph), view.index, hover.cloned()),
             ))
             .child(subject_text(
-                graph_cell(columns, GraphColumn::Message, true),
+                faded(graph_cell(columns, GraphColumn::Message, true), dim),
                 issue_links(
                     commit_issue_id(&view.sha),
                     SharedString::from(view.summary.clone()),
@@ -194,15 +199,15 @@ pub fn commit_row(
                 selected,
             ))
             .child(author_text(
-                graph_cell(columns, GraphColumn::Author, true),
+                faded(graph_cell(columns, GraphColumn::Author, true), dim),
                 SharedString::from(view.author.clone()),
             ))
             .child(when_text(
-                graph_cell(columns, GraphColumn::When, true),
+                faded(graph_cell(columns, GraphColumn::When, true), dim),
                 SharedString::from(relative_short(view.timestamp, now)),
             ))
             .child(sha_text(
-                graph_cell(columns, GraphColumn::Sha, true),
+                faded(graph_cell(columns, GraphColumn::Sha, true), dim),
                 SharedString::from(view.short.clone()),
                 selected,
             ));

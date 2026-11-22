@@ -243,8 +243,8 @@ impl GraphModel {
     }
 
     pub fn hover_for(&self, sha: &str, since: std::time::Instant) -> Option<GraphHover> {
-        let related = self.rows.related_rows(sha, theme::GRAPH_HOVER_NODE_LIMIT)?;
-        Some(GraphHover::new(sha.to_owned(), related.dimmed, since))
+        let dimmed = self.rows.dimmed_rows(sha, theme::GRAPH_HOVER_NODE_LIMIT)?;
+        Some(GraphHover::new(sha.to_owned(), dimmed, since))
     }
 
     pub fn len(&self) -> usize {

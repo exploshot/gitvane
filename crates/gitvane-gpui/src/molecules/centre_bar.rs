@@ -65,7 +65,8 @@ pub fn centre_bar(tabs: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
             div()
                 .flex()
                 .items_center()
-                .ml_auto()
+                .flex_1()
+                .justify_end()
                 .gap(px(theme::CENTRE_BAR_GAP_PX))
                 .min_w_0()
                 .children(actions),

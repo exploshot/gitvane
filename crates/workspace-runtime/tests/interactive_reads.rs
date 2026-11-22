@@ -329,12 +329,14 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
     let full_diff_scheduler = scheduler.clone();
     let full_diff_path = path.clone();
     let full_diff_id = full_diff_job.clone();
+    let head_sha =
+        git2::Repository::open(&path).unwrap().head().unwrap().target().unwrap().to_string();
     let full_diff = tokio::spawn(async move {
         read_with_job(
             full_diff_scope,
             &full_diff_scheduler,
             full_diff_path,
-            ReadOperation::Diff { target: DiffTarget::WorkdirToIndex },
+            ReadOperation::Diff { target: DiffTarget::TreeToWorkdir { sha: head_sha } },
             full_diff_id,
         )
         .await

@@ -613,7 +613,12 @@ impl ReadOperation {
             Self::Status { .. } => GitOperationKind::Read,
             Self::StatusSnapshot { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
-            Self::Diff { .. } => GitOperationKind::HeavyRead,
+            Self::Diff { target } => match target {
+                DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => GitOperationKind::Read,
+                DiffTarget::TreeToTree { .. }
+                | DiffTarget::EmptyTreeToTree { .. }
+                | DiffTarget::TreeToWorkdir { .. } => GitOperationKind::BackgroundRead,
+            },
             Self::WorktreeWipDiff { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFiles { .. } => GitOperationKind::DiffFiles,
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,

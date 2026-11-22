@@ -332,6 +332,7 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let notice = match model.status() {
         DiffStatus::Idle => Some(Some(copy::DIFF_IDLE)),
         DiffStatus::Loading | DiffStatus::Failed => Some(None),
+        DiffStatus::TooLarge => Some(Some(copy::DIFF_TOO_LARGE)),
         DiffStatus::Ready if model.is_empty() => Some(Some(copy::DIFF_NO_CHANGES)),
         DiffStatus::Ready => None,
     };

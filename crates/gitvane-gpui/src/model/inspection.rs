@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use gpui::SharedString;
 use shared_errors::Result;
-use shared_types::{DiffFile, FileBlame, FileHistoryEntry};
+use shared_types::{FileBlame, FileHistoryEntry};
 
 use super::detail::Unavailable;
 use super::graph::timestamp_label;
@@ -55,15 +55,6 @@ pub struct Preview {
     pub sha: String,
     pub parent: Option<String>,
     pub path: String,
-}
-
-pub fn preview_files(files: Vec<DiffFile>, path: &str) -> Vec<DiffFile> {
-    files
-        .into_iter()
-        .filter(|file| {
-            file.new_path.as_deref() == Some(path) || file.old_path.as_deref() == Some(path)
-        })
-        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

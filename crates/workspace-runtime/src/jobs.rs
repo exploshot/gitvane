@@ -2305,13 +2305,16 @@ fn report_slow_job(
     }
 }
 
+const RESULT_OPERATION: &str = "git_command_result";
 struct ResultBudget {
     written: usize,
     maximum: usize,
+    exceeded: bool,
 }
 impl Write for ResultBudget {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         if buffer.len() > self.maximum - self.written {
+            self.exceeded = true;
             return Err(io::Error::other("Git command result exceeds the payload budget"));
         }
         self.written += buffer.len();
@@ -2329,6 +2332,12 @@ fn check_job_result(record: &Record, value: &impl Serialize, maximum: usize) -> 
     }
 }
 fn check_result(value: &impl Serialize, maximum: usize) -> Result<(), Error> {
-    serde_json::to_writer(ResultBudget { written: 0, maximum }, value)
-        .map_err(|error| invalid(&format!("Git command result rejected: {error}")))
+    let mut budget = ResultBudget { written: 0, maximum, exceeded: false };
+    serde_json::to_writer(&mut budget, value).map_err(|error| {
+        if budget.exceeded {
+            Error::OutputLimitExceeded { operation: RESULT_OPERATION, limit: maximum }
+        } else {
+            invalid(&format!("Git command result rejected: {error}"))
+        }
+    })
 }

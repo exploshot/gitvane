@@ -67,6 +67,7 @@ pub enum DiffStatus {
     Idle,
     Loading,
     Failed,
+    TooLarge,
     Ready,
 }
 
@@ -137,6 +138,7 @@ pub enum DiffRow {
 pub enum DiffEffect {
     Stale,
     Applied,
+    Refused,
     Failed(String),
 }
 
@@ -677,6 +679,10 @@ impl DiffModel {
                 self.chosen.clear();
                 self.status = DiffStatus::Ready;
                 DiffEffect::Applied
+            }
+            Err(Error::OutputLimitExceeded { .. }) => {
+                self.status = DiffStatus::TooLarge;
+                DiffEffect::Refused
             }
             Err(error) => {
                 self.status = DiffStatus::Failed;

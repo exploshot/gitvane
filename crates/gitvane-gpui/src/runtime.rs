@@ -2175,16 +2175,18 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn commit_diff(
+    pub fn commit_file_diff(
         &self,
         path: PathBuf,
         sha: String,
         parents: Vec<String>,
+        file: String,
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let target = commit_diff_target(&sha, &parents);
-            session.load(path, ReadOperation::Diff { target }).await?.into_diff()
+            let read = ReadOperation::DiffFile { target, path: file };
+            Ok(vec![session.load(path, read).await?.into_diff_file()?])
         })
     }
 

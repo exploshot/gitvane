@@ -56,7 +56,6 @@ use crate::jobs::{
 };
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::SidebarFocus;
-use crate::model::preview_files;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
@@ -1740,11 +1739,11 @@ impl RepositoryView {
         };
         match self.compare_order() {
             Some((old, new)) => self.load_short_compare(old, new, cx),
-            None if end == sha => self.load_diff(sha, parents, cx),
+            None if end == sha => self.load_diff(sha, parents),
             None => {
                 let end_parents = self.graph.detail(&end).map(|(node, _)| node.parents.clone());
                 if let Some(end_parents) = end_parents {
-                    self.load_diff(&end, end_parents, cx);
+                    self.load_diff(&end, end_parents);
                 }
             }
         }
@@ -1901,18 +1900,24 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let generation = self.preview.begin(&path);
-        let loading =
-            self.runtime.commit_diff(self.path.clone(), sha, parent.into_iter().collect());
-        self.spawn_tracked(copy::JOB_LOADING_DIFF, loading, cx, move |view, outcome, cx| {
-            let outcome = outcome.map(|files| preview_files(files, &path));
-            match view.preview.apply(generation, outcome) {
+        let loading = self.runtime.commit_file_diff(
+            self.path.clone(),
+            sha,
+            parent.into_iter().collect(),
+            path,
+        );
+        self.spawn_tracked(
+            copy::JOB_LOADING_DIFF,
+            loading,
+            cx,
+            move |view, outcome, cx| match view.preview.apply(generation, outcome) {
                 DiffEffect::Applied => view.load_preview_images(generation, cx),
                 DiffEffect::Failed(detail) => view.messages.update(cx, |messages, cx| {
                     messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)
                 }),
-                DiffEffect::Stale => {}
-            }
-        });
+                DiffEffect::Stale | DiffEffect::Refused => {}
+            },
+        );
         cx.notify();
     }
 
@@ -2000,31 +2005,58 @@ impl RepositoryView {
         outcome: Result<Vec<DiffFileSummary>>,
         cx: &mut Context<Self>,
     ) {
-        if let DetailEffect::Failed(detail) = self.detail.apply(generation, outcome) {
-            self.messages.update(cx, |messages, cx| {
+        match self.detail.apply(generation, outcome) {
+            DetailEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::DETAIL_LOAD_FAILED, Some(detail), cx)
-            });
+            }),
+            DetailEffect::Applied if !self.comparing() => self.show_first_commit_file(cx),
+            _ => {}
         }
         cx.notify();
+    }
+
+    fn show_first_commit_file(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.detail.select(0) else {
+            let generation = self.diff.generation();
+            self.diff.apply(generation, Ok(Vec::new()));
+            return;
+        };
+        let (title, path) = (file.title.clone(), file.path.to_string());
+        self.load_commit_file(&title, path, cx);
+    }
+
+    fn load_commit_file(&mut self, title: &str, path: String, cx: &mut Context<Self>) {
+        let Some(sha) = self.graph_selected.clone() else {
+            return;
+        };
+        let Some((node, _)) = self.graph.detail(&sha) else {
+            return;
+        };
+        let parents = node.parents.clone();
+        let loading = self.runtime.commit_file_diff(self.path.clone(), sha, parents, path);
+        self.load_diff_with(title, loading, DiffSlot::History, cx);
     }
 
     fn select_file(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(file) = self.detail.select(index) else {
             return;
         };
-        let title = file.title.clone();
+        let (title, path) = (file.title.clone(), file.path.to_string());
         self.open_diff(cx);
-        self.scroll_to_file(&title, cx);
+        if self.comparing() {
+            self.scroll_to_file(&title, cx);
+        } else {
+            self.load_commit_file(&title, path, cx);
+        }
         self.select_dependency_file();
         cx.notify();
     }
 
-    fn load_diff(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
+    fn load_diff(&mut self, sha: &str, parents: Vec<String>) {
         let short = short_oid(sha);
         self.dependencies_mut(DiffSlot::History).set_commit(sha, &parents);
         self.dismiss_dependency_card();
-        let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
-        self.load_diff_with(&short, loading, DiffSlot::History, cx);
+        self.diff.begin(&short);
     }
 
     fn load_diff_with(
@@ -2063,7 +2095,7 @@ impl RepositoryView {
             DiffEffect::Failed(detail) => self
                 .messages
                 .update(cx, |messages, cx| messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)),
-            DiffEffect::Stale => {}
+            DiffEffect::Stale | DiffEffect::Refused => {}
         }
         cx.notify();
     }

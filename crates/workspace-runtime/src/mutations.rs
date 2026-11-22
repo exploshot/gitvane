@@ -899,15 +899,6 @@ where
         .await
 }
 
-fn allowed_project_config(files: &[ProjectFileWrite]) -> Result<(), Error> {
-    match files.iter().find(|file| !CONFIG_PATHS.contains(&file.path.as_str())) {
-        Some(file) => {
-            Err(Error::Validation { reason: format!("{} is not a project config path", file.path) })
-        }
-        None => Ok(()),
-    }
-}
-
 fn dispatch_mutation(
     path: &str,
     operation: MutationOperation,
@@ -926,8 +917,8 @@ fn dispatch_mutation(
             git_engine::ignore_file(path, &file).map(MutationResult::IgnoreFile)
         }
         MutationOperation::WriteProjectConfig { files } => {
-            allowed_project_config(&files)?;
-            git_engine::write_project_files(path, &files).map(MutationResult::WriteProjectConfig)
+            git_engine::write_project_files(path, &files, &CONFIG_PATHS)
+                .map(MutationResult::WriteProjectConfig)
         }
         MutationOperation::DiscardHunk { selection } => {
             git_engine::discard_hunk(path, &selection).map(MutationResult::DiscardHunk)

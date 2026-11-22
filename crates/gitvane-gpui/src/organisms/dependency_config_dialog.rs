@@ -75,6 +75,9 @@ fn body(dialog: &DependencyConfigDialog) -> Stateful<Div> {
         }
         return body.child(muted_text(copy::DEPENDENCY_CONFIG_LOADING));
     };
+    if let Some(reason) = &section.unavailable {
+        return body.child(muted_text(SharedString::from(reason.clone())));
+    }
     if section.files.is_empty() {
         return body.child(empty_state(
             copy::DEPENDENCY_CONFIG_EMPTY,

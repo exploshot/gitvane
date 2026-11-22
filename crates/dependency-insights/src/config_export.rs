@@ -38,6 +38,7 @@ const COOLDOWN_OVERFLOW: &str = "cooldown days overflow the release age in minut
 const PNPM_KEY: &str = "minimumReleaseAge";
 const NPMRC_KEY: &str = "min-release-age";
 const YARN_KEY: &str = "npmMinimalAgeGate";
+const EXPIRY_MARKER: &str = "(until ";
 const YAML_SEPARATOR: char = ':';
 const NPMRC_SEPARATOR: char = '=';
 
@@ -62,6 +63,7 @@ pub struct ConfigFile {
 pub struct ConfigSection {
     pub tool: ConfigTool,
     pub files: Vec<ConfigFile>,
+    pub unavailable: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -274,6 +276,12 @@ fn ignored_id(item: &Value) -> Option<&str> {
     item.as_str().or_else(|| item.as_inline_table()?.get("id")?.as_str())
 }
 
+fn exported_entry(item: &Value) -> bool {
+    item.as_inline_table()
+        .and_then(|entry| entry.get("reason")?.as_str())
+        .is_some_and(|reason| reason.ends_with(')') && reason.contains(EXPIRY_MARKER))
+}
+
 fn deny_config(context: &ExportContext, waivers: &[Waiver<'_>]) -> Result<ConfigFile> {
     let mut document = context.toml(DENY_CONFIG_PATH)?;
     let ignore = document
@@ -285,13 +293,17 @@ fn deny_config(context: &ExportContext, waivers: &[Waiver<'_>]) -> Result<Config
         .or_insert_with(|| value(Array::new()))
         .as_array_mut()
         .ok_or_else(|| unmergeable(DENY_CONFIG_PATH))?;
+    ignore.retain(|item| !exported_entry(item));
     for waiver in waivers {
         if ignore.iter().any(|item| ignored_id(item) == Some(waiver.advisory)) {
             continue;
         }
         let mut entry = InlineTable::new();
         entry.insert("id", waiver.advisory.into());
-        entry.insert("reason", format!("{} (until {})", waiver.policy.reason, waiver.until).into());
+        entry.insert(
+            "reason",
+            format!("{} {EXPIRY_MARKER}{})", waiver.policy.reason, waiver.until).into(),
+        );
         ignore.push(Value::InlineTable(entry));
     }
     Ok(context.file(DENY_CONFIG_PATH, document.to_string()))
@@ -319,51 +331,88 @@ fn refuse_scoped(state: &DependencyPolicyState, today: i64) -> Result<()> {
     }
 }
 
-pub fn export(
-    state: &DependencyPolicyState,
+fn section(tool: ConfigTool, files: Result<Vec<ConfigFile>>) -> ConfigSection {
+    match files {
+        Ok(files) => ConfigSection { tool, files, unavailable: None },
+        Err(error) => {
+            ConfigSection { tool, files: Vec::new(), unavailable: Some(error.to_string()) }
+        }
+    }
+}
+
+fn waiver_files(
     context: &ExportContext,
+    state: &DependencyPolicyState,
     today: i64,
-) -> Result<Vec<ConfigSection>> {
+) -> Result<Vec<ConfigFile>> {
     refuse_scoped(state, today)?;
-    let mut sections = Vec::new();
-    if context.has(Ecosystem::CratesIo) {
-        let days = state.cooldown.days_for(Ecosystem::CratesIo);
-        sections.push((ConfigTool::Cargo, vec![cargo_config(context, days)?]));
-    }
-    if context.has(Ecosystem::Npm) {
-        let days = state.cooldown.days_for(Ecosystem::Npm);
-        let minutes =
-            days.checked_mul(MINUTES_PER_DAY).ok_or_else(|| invalid(COOLDOWN_OVERFLOW))?;
-        let pnpm = format!("{PNPM_KEY}: {minutes}");
-        let npmrc = format!("{NPMRC_KEY}={days}");
-        let yarn = format!("{YARN_KEY}: {days}d");
-        sections.push((
-            ConfigTool::Pnpm,
-            vec![upsert_line(context, PNPM_CONFIG_PATH, YAML_SEPARATOR, PNPM_KEY, pnpm)?],
-        ));
-        sections.push((
-            ConfigTool::Npm,
-            vec![upsert_line(context, NPMRC_PATH, NPMRC_SEPARATOR, NPMRC_KEY, npmrc)?],
-        ));
-        sections.push((
-            ConfigTool::Yarn,
-            vec![upsert_line(context, YARN_CONFIG_PATH, YAML_SEPARATOR, YARN_KEY, yarn)?],
-        ));
-    }
-    if !context.ecosystems.is_empty() {
-        sections.push((ConfigTool::Dependabot, vec![dependabot(context, state, today)?]));
-    }
     let active = active_waivers(state, today)?;
+    let mut files = Vec::new();
     if !active.is_empty() {
-        let mut files = vec![osv_config(context, &active)?];
+        files.push(osv_config(context, &active)?);
+    }
+    if context.has(Ecosystem::CratesIo) {
         let cargo: Vec<Waiver<'_>> = active
             .into_iter()
             .filter(|waiver| waiver.policy.ecosystem == Ecosystem::CratesIo)
             .collect();
-        if context.has(Ecosystem::CratesIo) && !cargo.is_empty() {
-            files.push(deny_config(context, &cargo)?);
+        let existing = context.existing.get(DENY_CONFIG_PATH);
+        let deny = deny_config(context, &cargo)?;
+        if !cargo.is_empty() || existing.is_some_and(|text| *text != deny.content) {
+            files.push(deny);
         }
-        sections.push((ConfigTool::Waivers, files));
     }
-    Ok(sections.into_iter().map(|(tool, files)| ConfigSection { tool, files }).collect())
+    Ok(files)
+}
+
+fn export_files(files: Result<ConfigFile>) -> Result<Vec<ConfigFile>> {
+    files.map(|file| vec![file])
+}
+
+pub fn export(
+    state: &DependencyPolicyState,
+    context: &ExportContext,
+    today: i64,
+) -> Vec<ConfigSection> {
+    let mut sections = Vec::new();
+    if context.has(Ecosystem::CratesIo) {
+        let days = state.cooldown.days_for(Ecosystem::CratesIo);
+        sections.push(section(ConfigTool::Cargo, export_files(cargo_config(context, days))));
+    }
+    if context.has(Ecosystem::Npm) {
+        let days = state.cooldown.days_for(Ecosystem::Npm);
+        let minutes = days.checked_mul(MINUTES_PER_DAY).ok_or_else(|| invalid(COOLDOWN_OVERFLOW));
+        let pnpm = minutes.and_then(|minutes| {
+            let line = format!("{PNPM_KEY}: {minutes}");
+            upsert_line(context, PNPM_CONFIG_PATH, YAML_SEPARATOR, PNPM_KEY, line)
+        });
+        let npmrc = upsert_line(
+            context,
+            NPMRC_PATH,
+            NPMRC_SEPARATOR,
+            NPMRC_KEY,
+            format!("{NPMRC_KEY}={days}"),
+        );
+        let yarn = upsert_line(
+            context,
+            YARN_CONFIG_PATH,
+            YAML_SEPARATOR,
+            YARN_KEY,
+            format!("{YARN_KEY}: {days}d"),
+        );
+        sections.push(section(ConfigTool::Pnpm, export_files(pnpm)));
+        sections.push(section(ConfigTool::Npm, export_files(npmrc)));
+        sections.push(section(ConfigTool::Yarn, export_files(yarn)));
+    }
+    if !context.ecosystems.is_empty() {
+        let dependabot = refuse_scoped(state, today)
+            .and_then(|()| dependabot(context, state, today))
+            .map(|file| vec![file]);
+        sections.push(section(ConfigTool::Dependabot, dependabot));
+    }
+    let waivers = waiver_files(context, state, today);
+    if !matches!(&waivers, Ok(files) if files.is_empty()) {
+        sections.push(section(ConfigTool::Waivers, waivers));
+    }
+    sections
 }

@@ -613,7 +613,7 @@ impl ReadOperation {
             Self::Status { .. } => GitOperationKind::Read,
             Self::StatusSnapshot { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
-            Self::Diff { .. } => GitOperationKind::BackgroundRead,
+            Self::Diff { .. } => GitOperationKind::HeavyRead,
             Self::WorktreeWipDiff { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFiles { .. } => GitOperationKind::DiffFiles,
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,

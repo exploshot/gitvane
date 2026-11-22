@@ -755,15 +755,18 @@ fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<String> {
     latest.into_iter().chain([copy::dependency_timeline_current(current)]).collect()
 }
 
-fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<String> {
-    let kind = facts.update().map(|kind| match kind {
+fn update_name(kind: UpdateKind) -> &'static str {
+    match kind {
         UpdateKind::Major => copy::DEPENDENCY_UPDATE_MAJOR,
         UpdateKind::Minor => copy::DEPENDENCY_UPDATE_MINOR,
         UpdateKind::Patch => copy::DEPENDENCY_UPDATE_PATCH,
-    });
+    }
+}
+
+fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<String> {
     facts
         .latest()
-        .zip(kind)
+        .zip(facts.update().map(update_name))
         .map(|(latest, kind)| copy::dependency_changelog_update(current, latest, kind))
         .into_iter()
         .collect()
@@ -1170,10 +1173,13 @@ fn inventory_row_view(
             .map(|parent| copy::dependency_via(&parent.name, parents.len().saturating_sub(1))),
         DependencyRelation::Direct => None,
     };
-    let update = facts.update().map(|update| match update {
-        UpdateKind::Patch => (copy::DEPENDENCY_UPDATE_PATCH, BadgeTone::Neutral),
-        UpdateKind::Minor => (copy::DEPENDENCY_UPDATE_MINOR, BadgeTone::Warning),
-        UpdateKind::Major => (copy::DEPENDENCY_UPDATE_MAJOR, BadgeTone::Danger),
+    let update = facts.update().map(|update| {
+        let tone = match update {
+            UpdateKind::Patch => BadgeTone::Neutral,
+            UpdateKind::Minor => BadgeTone::Warning,
+            UpdateKind::Major => BadgeTone::Danger,
+        };
+        (update_name(update), tone)
     });
     DependencyInventoryRowView {
         key: PackageId::of(&node.identity),

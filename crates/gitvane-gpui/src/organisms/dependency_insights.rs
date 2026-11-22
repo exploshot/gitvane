@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
+use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
@@ -97,45 +97,45 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
         DependencyInventoryBody::SameRef => {
             empty(copy::DEPENDENCY_COMPARE_SAME_REF, copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL)
         }
-        DependencyInventoryBody::Delta { rows, total, first } => {
-            div().flex().flex_col().flex_1().min_h_0().child(dependency_delta_header()).child(
-                virtual_list(
-                    DEPENDENCIES_LIST_ID,
-                    props.scroll,
-                    *total,
-                    *first..*first + rows.len(),
-                    theme::DEPENDENCY_ROW_HEIGHT_PX,
-                    rows.iter()
-                        .map(|row| dependency_delta_row(row, on_action).into_any_element())
-                        .collect(),
-                ),
-            )
-        }
-        DependencyInventoryBody::Rows { lines, total, first, .. } => div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(dependency_table_header(props.view.sort, on_action))
-            .child(virtual_list(
-                DEPENDENCIES_LIST_ID,
-                props.scroll,
-                *total,
-                *first..*first + lines.len(),
-                theme::DEPENDENCY_ROW_HEIGHT_PX,
-                lines
-                    .iter()
-                    .map(|line| match line {
-                        DependencyLineView::Group(group) => {
-                            dependency_group_row(group, on_action).into_any_element()
-                        }
-                        DependencyLineView::Row(row) => {
-                            dependency_inventory_row(row, on_action).into_any_element()
-                        }
-                    })
-                    .collect(),
-            )),
+        DependencyInventoryBody::Delta { rows, total, first } => table_body(
+            dependency_delta_header(),
+            props,
+            *total,
+            *first..*first + rows.len(),
+            rows.iter().map(|row| dependency_delta_row(row, on_action).into_any_element()),
+        ),
+        DependencyInventoryBody::Rows { lines, total, first, .. } => table_body(
+            dependency_table_header(props.view.sort, on_action),
+            props,
+            *total,
+            *first..*first + lines.len(),
+            lines.iter().map(|line| match line {
+                DependencyLineView::Group(group) => {
+                    dependency_group_row(group, on_action).into_any_element()
+                }
+                DependencyLineView::Row(row) => {
+                    dependency_inventory_row(row, on_action).into_any_element()
+                }
+            }),
+        ),
     }
+}
+
+fn table_body(
+    header: Div,
+    props: &DependencyInventoryPanel,
+    total: usize,
+    window: std::ops::Range<usize>,
+    items: impl Iterator<Item = AnyElement>,
+) -> Div {
+    div().flex().flex_col().flex_1().min_h_0().child(header).child(virtual_list(
+        DEPENDENCIES_LIST_ID,
+        props.scroll,
+        total,
+        window,
+        theme::DEPENDENCY_ROW_HEIGHT_PX,
+        items.collect(),
+    ))
 }
 
 fn footer(view: &DependencyInventoryView) -> Div {

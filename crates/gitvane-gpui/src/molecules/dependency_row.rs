@@ -30,60 +30,74 @@ struct ColumnSpec {
     width: Option<f32>,
 }
 
-impl ColumnSpec {
-    const fn new(column: DependencyColumn, label: &'static str, width: Option<f32>) -> Self {
-        Self { column, label, width }
-    }
+const INVENTORY_COLUMNS: [DependencyColumn; 10] = [
+    DependencyColumn::Package,
+    DependencyColumn::Ecosystem,
+    DependencyColumn::Manifest,
+    DependencyColumn::Current,
+    DependencyColumn::Wanted,
+    DependencyColumn::Latest,
+    DependencyColumn::Age,
+    DependencyColumn::Update,
+    DependencyColumn::Advisories,
+    DependencyColumn::Status,
+];
+
+const DELTA_COLUMNS: [DependencyColumn; 6] = [
+    DependencyColumn::Package,
+    DependencyColumn::Ecosystem,
+    DependencyColumn::Manifest,
+    DependencyColumn::Update,
+    DependencyColumn::Current,
+    DependencyColumn::Advisories,
+];
+
+fn inventory_spec(column: DependencyColumn) -> ColumnSpec {
+    let (label, width) = match column {
+        DependencyColumn::Package => (copy::DEPENDENCY_COLUMN_PACKAGE, None),
+        DependencyColumn::Ecosystem => {
+            (copy::DEPENDENCY_COLUMN_ECOSYSTEM, Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX))
+        }
+        DependencyColumn::Manifest => {
+            (copy::DEPENDENCY_COLUMN_MANIFEST, Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX))
+        }
+        DependencyColumn::Current => {
+            (copy::DEPENDENCY_COLUMN_CURRENT, Some(theme::DEPENDENCY_COLUMN_VERSION_PX))
+        }
+        DependencyColumn::Wanted => {
+            (copy::DEPENDENCY_COLUMN_WANTED, Some(theme::DEPENDENCY_COLUMN_VERSION_PX))
+        }
+        DependencyColumn::Latest => {
+            (copy::DEPENDENCY_COLUMN_LATEST, Some(theme::DEPENDENCY_COLUMN_VERSION_PX))
+        }
+        DependencyColumn::Age => {
+            (copy::DEPENDENCY_COLUMN_AGE, Some(theme::DEPENDENCY_COLUMN_AGE_PX))
+        }
+        DependencyColumn::Update => {
+            (copy::DEPENDENCY_COLUMN_UPDATE, Some(theme::DEPENDENCY_COLUMN_UPDATE_PX))
+        }
+        DependencyColumn::Advisories => {
+            (copy::DEPENDENCY_COLUMN_ADVISORIES, Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX))
+        }
+        DependencyColumn::Status => {
+            (copy::DEPENDENCY_COLUMN_STATUS, Some(theme::DEPENDENCY_COLUMN_STATUS_PX))
+        }
+    };
+    ColumnSpec { column, label, width }
 }
 
-const COLUMNS: [ColumnSpec; 10] = [
-    ColumnSpec::new(DependencyColumn::Package, copy::DEPENDENCY_COLUMN_PACKAGE, None),
-    ColumnSpec::new(
-        DependencyColumn::Ecosystem,
-        copy::DEPENDENCY_COLUMN_ECOSYSTEM,
-        Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Manifest,
-        copy::DEPENDENCY_COLUMN_MANIFEST,
-        Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Current,
-        copy::DEPENDENCY_COLUMN_CURRENT,
-        Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Wanted,
-        copy::DEPENDENCY_COLUMN_WANTED,
-        Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Latest,
-        copy::DEPENDENCY_COLUMN_LATEST,
-        Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Age,
-        copy::DEPENDENCY_COLUMN_AGE,
-        Some(theme::DEPENDENCY_COLUMN_AGE_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Update,
-        copy::DEPENDENCY_COLUMN_UPDATE,
-        Some(theme::DEPENDENCY_COLUMN_UPDATE_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Advisories,
-        copy::DEPENDENCY_COLUMN_ADVISORIES,
-        Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Status,
-        copy::DEPENDENCY_COLUMN_STATUS,
-        Some(theme::DEPENDENCY_COLUMN_STATUS_PX),
-    ),
-];
+fn delta_spec(column: DependencyColumn) -> ColumnSpec {
+    let spec = inventory_spec(column);
+    match column {
+        DependencyColumn::Update => ColumnSpec { label: copy::DEPENDENCY_COLUMN_CHANGE, ..spec },
+        DependencyColumn::Current => ColumnSpec {
+            label: copy::DEPENDENCY_COLUMN_VERSIONS,
+            width: Some(theme::DEPENDENCY_COLUMN_VERSIONS_PX),
+            ..spec
+        },
+        _ => spec,
+    }
+}
 
 fn column_frame(spec: &ColumnSpec) -> Div {
     match spec.width {
@@ -248,7 +262,7 @@ pub fn dependency_inventory_row(
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             context(DependencyAction::OpenRowMenu(key), cx)
         })
-        .children(COLUMNS.iter().map(|spec| cell(spec, row)))
+        .children(INVENTORY_COLUMNS.map(|column| cell(&inventory_spec(column), row)))
         .child(
             div()
                 .w(px(theme::DEPENDENCY_COLUMN_ACTION_PX))
@@ -272,12 +286,12 @@ pub fn dependency_table_header(
     row_frame()
         .border_b_1()
         .border_color(rgb(palette.border))
-        .children(COLUMNS.iter().map(|spec| {
+        .children(INVENTORY_COLUMNS.map(inventory_spec).map(|spec| {
             let marker = (sort.column == spec.column).then(|| {
                 let name = if sort.ascending { IconName::ChevronUp } else { IconName::ChevronDown };
                 icon_sized(name, IconSize::Chip, palette.text_muted)
             });
-            let cell = column_frame(spec)
+            let cell = column_frame(&spec)
                 .flex()
                 .items_center()
                 .gap_1()
@@ -313,35 +327,6 @@ pub fn dependency_group_row(
         action_click(on_action, DependencyAction::ToggleGroup(group.group)),
     )
 }
-
-const DELTA_COLUMNS: [ColumnSpec; 6] = [
-    ColumnSpec::new(DependencyColumn::Package, copy::DEPENDENCY_COLUMN_PACKAGE, None),
-    ColumnSpec::new(
-        DependencyColumn::Ecosystem,
-        copy::DEPENDENCY_COLUMN_ECOSYSTEM,
-        Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Manifest,
-        copy::DEPENDENCY_COLUMN_MANIFEST,
-        Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Update,
-        copy::DEPENDENCY_COLUMN_CHANGE,
-        Some(theme::DEPENDENCY_COLUMN_UPDATE_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Current,
-        copy::DEPENDENCY_COLUMN_VERSIONS,
-        Some(theme::DEPENDENCY_COLUMN_VERSIONS_PX),
-    ),
-    ColumnSpec::new(
-        DependencyColumn::Advisories,
-        copy::DEPENDENCY_COLUMN_ADVISORIES,
-        Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX),
-    ),
-];
 
 pub fn advisory_chips(introduced: Vec<String>, fixed: Vec<String>) -> Div {
     div()
@@ -386,7 +371,8 @@ pub fn dependency_delta_row(
     row: &DependencyDeltaRowView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Stateful<Div> {
-    let body = row_frame().children(DELTA_COLUMNS.iter().map(|spec| delta_cell(spec, row)));
+    let body =
+        row_frame().children(DELTA_COLUMNS.map(|column| delta_cell(&delta_spec(column), row)));
     let pressed = pressable(
         body,
         dependencies_row_id(row.key),
@@ -397,8 +383,7 @@ pub fn dependency_delta_row(
 }
 
 pub fn dependency_delta_header() -> Div {
-    row_frame()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
-        .children(DELTA_COLUMNS.iter().map(|spec| column_frame(spec).child(meta_text(spec.label))))
+    row_frame().border_b_1().border_color(rgb(theme::palette().border)).children(
+        DELTA_COLUMNS.map(delta_spec).map(|spec| column_frame(&spec).child(meta_text(spec.label))),
+    )
 }

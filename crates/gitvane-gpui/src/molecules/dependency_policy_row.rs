@@ -8,7 +8,7 @@ use crate::element_ids::dependencies_policy_id;
 use crate::model::{DependencyAction, DependencyPolicyView, PolicyExpiry};
 use crate::theme;
 
-pub(super) fn kind_badge(kind: PolicyKind) -> Div {
+fn kind_badge(kind: PolicyKind) -> Div {
     match kind {
         PolicyKind::Defer => badge(copy::DEPENDENCY_POLICY_DEFER, BadgeTone::Info),
         PolicyKind::Skip => badge(copy::DEPENDENCY_POLICY_SKIP, BadgeTone::Accent),
@@ -17,7 +17,7 @@ pub(super) fn kind_badge(kind: PolicyKind) -> Div {
     }
 }
 
-pub(super) fn expiry_line(expiry: PolicyExpiry) -> (String, u32) {
+fn expiry_line(expiry: PolicyExpiry) -> (String, u32) {
     let palette = theme::palette();
     match expiry {
         PolicyExpiry::DaysLeft(days) => {
@@ -28,20 +28,24 @@ pub(super) fn expiry_line(expiry: PolicyExpiry) -> (String, u32) {
     }
 }
 
+pub(super) fn policy_header(kind: PolicyKind, label: &str, expiry: PolicyExpiry) -> Div {
+    let (expiry, colour) = expiry_line(expiry);
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .child(kind_badge(kind))
+        .child(div().min_w_0().truncate().child(SharedString::from(label.to_owned())))
+        .child(div().ml_auto().flex_none().text_xs().text_color(rgb(colour)).child(expiry))
+}
+
 pub fn dependency_policy_row(
     index: usize,
     policy: &DependencyPolicyView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Stateful<Div> {
-    let (expiry, colour) = expiry_line(policy.expiry);
-    let body = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_sm()
-        .child(kind_badge(policy.kind))
-        .child(div().min_w_0().truncate().child(SharedString::from(policy.label.clone())))
-        .child(div().ml_auto().flex_none().text_xs().text_color(rgb(colour)).child(expiry));
+    let body = policy_header(policy.kind, &policy.label, policy.expiry);
     let id = dependencies_policy_id(index);
     match policy.key {
         Some(key) => {

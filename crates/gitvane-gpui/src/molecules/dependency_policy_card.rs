@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, rgb};
 use shared_types::PolicyKind;
 
-use super::dependency_policy_row::{expiry_line, kind_badge};
+use super::dependency_policy_row::policy_header;
 use crate::atoms::{ActionHandler, ButtonKind, action_click, button, meta_text, muted_text};
 use crate::copy;
 use crate::element_ids::{dependency_policy_extend_id, dependency_policy_remove_id};
@@ -37,7 +37,6 @@ pub fn dependency_policy_card(
     card: &PolicyCardView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    let (expiry, colour) = expiry_line(card.expiry);
     div()
         .flex()
         .flex_col()
@@ -46,16 +45,7 @@ pub fn dependency_policy_card(
         .rounded_md()
         .border_1()
         .border_color(rgb(theme::palette().border))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .child(kind_badge(card.kind))
-                .child(div().min_w_0().truncate().child(SharedString::from(card.headline.clone())))
-                .child(div().ml_auto().flex_none().text_xs().text_color(rgb(colour)).child(expiry)),
-        )
+        .child(policy_header(card.kind, &card.headline, card.expiry))
         .child(muted_text(SharedString::from(card.reason.clone())))
         .child(meta_text(SharedString::from(card.meta.clone())))
         .child(card_actions(card, on_action))

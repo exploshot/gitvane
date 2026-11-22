@@ -528,8 +528,9 @@ where
     let settings = settings_blocking(state).await?;
     let InventoryDetailRequest { repository, directory, manifest, head, base, scan } = request;
     let scope = diff_scope(&head, base.as_deref(), &settings);
-    let rows = |revision: String| async {
-        match matched_with(read, directory, &settings, revision.clone()).await? {
+    let settings_ref = &settings;
+    let rows = move |revision: String| async move {
+        match matched_with(read, directory, settings_ref, revision.clone()).await? {
             DependencyInventoryOutcome::Ready(inventory) => Ok(inventory.direct),
             DependencyInventoryOutcome::Unavailable { reason } => {
                 Err(unavailable(reason, repository, &revision))

@@ -34,8 +34,7 @@ pub struct DependencyInventoryPanel<'a> {
     pub scroll: &'a ScrollHandle,
     pub search: Stateful<Div>,
     pub refs: Option<(Stateful<Div>, Stateful<Div>)>,
-    pub sidebar_open: bool,
-    pub sidebar: Option<Div>,
+    pub sidebar: Option<Stateful<Div>>,
     pub detail: Option<Stateful<Div>>,
 }
 
@@ -118,8 +117,8 @@ pub fn dependency_inventory_panel(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let table = list(&props, on_action);
-    let DependencyInventoryPanel { view, search, refs, sidebar_open, sidebar, detail, .. } = props;
-    let toolbar = toolbar(search, sidebar_open, on_action);
+    let DependencyInventoryPanel { view, search, refs, sidebar, detail, .. } = props;
+    let toolbar = toolbar(search, sidebar.is_some(), on_action);
     div()
         .debug_selector(|| DEPENDENCIES_PANEL_SELECTOR.to_owned())
         .flex()

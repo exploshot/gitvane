@@ -139,7 +139,7 @@ pub use insight_charts::{
     punch_grid,
 };
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
-pub use inspector_field_row::{field_row, inspector_field_row, inspector_mono_field_row};
+pub use inspector_field_row::{inspector_field_row, inspector_mono_field_row, labelled_row};
 pub use issue_hovercard::{card_sections, issue_hovercard, issue_hovercard_loading};
 pub use issue_row::{IssueMenu, issue_headings, issue_row};
 pub use issue_text::{IssueHover, IssueOpen, issue_links, issue_ranges, issue_text};

@@ -3,7 +3,7 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, action_click, caps_title, count_badge, icon_button,
-    pressable, tab_pill, toggle,
+    muted_text, pressable, tab_pill, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -11,8 +11,10 @@ use crate::element_ids::{
     DEPENDENCIES_REFRESH_ADVISORIES_ID, DEPENDENCIES_SCAN_MANIFESTS_ID,
     DEPENDENCIES_SIDEBAR_SELECTOR, dependencies_pill_id,
 };
-use crate::model::{DependencyAction, DependencyInventoryView, ecosystem_label};
-use crate::molecules::field_row;
+use crate::model::{
+    DependencyAction, DependencyInventoryBody, DependencyInventoryView, ecosystem_label,
+};
+use crate::molecules::labelled_row;
 use crate::theme;
 
 pub struct DependencySidebar<'a> {
@@ -32,26 +34,35 @@ fn switch(
     action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    field_row(label, toggle(id, on, true, action_click(on_action, action)))
+    labelled_row(label, toggle(id, on, true, action_click(on_action, action)))
 }
 
 fn data_row(
     label: &'static str,
     id: &'static str,
     tooltip: &'static str,
+    status: Option<String>,
     action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    field_row(
+    labelled_row(
         label,
-        icon_button(
+        div().flex().items_center().gap_2().children(status.map(muted_text)).child(icon_button(
             id,
             IconName::RefreshCw,
             tooltip,
             IconButtonKind::Compact { enabled: true },
             action_click(on_action, action),
-        ),
+        )),
     )
+}
+
+fn manifests_status(body: &DependencyInventoryBody) -> Option<String> {
+    match body {
+        DependencyInventoryBody::Loading => Some(copy::DEPENDENCY_DATA_SCANNING.to_owned()),
+        DependencyInventoryBody::Rows { total, .. } => Some(copy::dependency_data_packages(*total)),
+        _ => None,
+    }
 }
 
 fn pill(
@@ -133,7 +144,7 @@ fn filters_section(props: &DependencySidebar, on_action: &ActionHandler<Dependen
     section(copy::DEPENDENCY_SECTION_FILTERS, [pills])
 }
 
-fn data_section(on_action: &ActionHandler<DependencyAction>) -> Div {
+fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
     section(
         copy::DEPENDENCY_SECTION_DATA,
         [
@@ -141,6 +152,7 @@ fn data_section(on_action: &ActionHandler<DependencyAction>) -> Div {
                 copy::DEPENDENCY_DATA_MANIFESTS,
                 DEPENDENCIES_SCAN_MANIFESTS_ID,
                 copy::DEPENDENCY_DATA_SCAN_MANIFESTS,
+                manifests_status(&props.view.body),
                 DependencyAction::ScanManifests,
                 on_action,
             ),
@@ -148,6 +160,7 @@ fn data_section(on_action: &ActionHandler<DependencyAction>) -> Div {
                 copy::DEPENDENCY_DATA_ADVISORIES,
                 DEPENDENCIES_REFRESH_ADVISORIES_ID,
                 copy::DEPENDENCY_DATA_REFRESH_ADVISORIES,
+                None,
                 DependencyAction::SyncCorpus,
                 on_action,
             ),
@@ -158,7 +171,7 @@ fn data_section(on_action: &ActionHandler<DependencyAction>) -> Div {
 pub fn dependency_sidebar(
     props: DependencySidebar,
     on_action: &ActionHandler<DependencyAction>,
-) -> Div {
+) -> Stateful<Div> {
     div()
         .debug_selector(|| DEPENDENCIES_SIDEBAR_SELECTOR.to_owned())
         .flex()
@@ -170,8 +183,9 @@ pub fn dependency_sidebar(
         .p(px(theme::PANEL_PADDING_X_PX))
         .border_r_1()
         .border_color(rgb(theme::palette().border))
-        .overflow_y_hidden()
+        .id(DEPENDENCIES_SIDEBAR_SELECTOR)
+        .overflow_y_scroll()
         .child(view_section(&props, on_action))
         .child(filters_section(&props, on_action))
-        .child(data_section(on_action))
+        .child(data_section(&props, on_action))
 }

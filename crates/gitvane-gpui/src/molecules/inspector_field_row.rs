@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, Stateful, div};
 use crate::atoms::muted_text;
 use crate::theme;
 
-pub fn field_row(label: &'static str, value: impl IntoElement) -> Div {
+pub fn labelled_row(label: &'static str, value: impl IntoElement) -> Div {
     div()
         .flex()
         .items_center()
@@ -20,11 +20,11 @@ pub fn inspector_field_row(
     value: impl Into<SharedString>,
     trailing: Option<Stateful<Div>>,
 ) -> Div {
-    field_row(label, div().min_w_0().truncate().child(value.into())).children(trailing)
+    labelled_row(label, div().min_w_0().truncate().child(value.into())).children(trailing)
 }
 
 pub fn inspector_mono_field_row(label: &'static str, value: impl Into<SharedString>) -> Div {
-    field_row(
+    labelled_row(
         label,
         div().min_w_0().truncate().font_family(theme::MONO_FONT_FAMILY).child(value.into()),
     )

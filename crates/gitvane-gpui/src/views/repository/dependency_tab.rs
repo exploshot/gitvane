@@ -15,7 +15,8 @@ use crate::model::{
     DependencyAction, DependencyInsightsModel, DependencySelection, RepositorySubview,
 };
 use crate::organisms::{
-    DependencyInventoryPanel, dependency_detail_pane, dependency_inventory_panel,
+    DependencyInventoryPanel, DependencySidebar, dependency_detail_pane,
+    dependency_inventory_panel, dependency_sidebar,
 };
 use crate::runtime::DependencyDetailRequest;
 use crate::theme;
@@ -361,15 +362,7 @@ impl RepositoryView {
             )
         });
         dependency_inventory_panel(
-            DependencyInventoryPanel {
-                view: &view,
-                scroll,
-                search,
-                refs,
-                sidebar_open: model.sidebar_open(),
-                sidebar,
-                detail,
-            },
+            DependencyInventoryPanel { view: &view, scroll, search, refs, sidebar, detail },
             &handler,
         )
     }

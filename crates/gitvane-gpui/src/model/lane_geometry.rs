@@ -151,13 +151,20 @@ impl Dimming {
 
     pub fn edge(&self, segment: &RailSegment) -> f32 {
         let dimmed = self.hover.as_ref().is_some_and(|hover| {
-            if segment.child_row == segment.parent_row {
+            if segment.style == RailStyle::Pending {
                 hover.dims_worktree(segment.child_row)
             } else {
                 hover.dims(segment.child_row) || hover.dims(segment.parent_row)
             }
         });
         if dimmed { theme::GRAPH_HOVER_DIM_OPACITY } else { UNDIMMED }
+    }
+
+    pub fn worktree_node(&self) -> f32 {
+        match &self.hover {
+            Some(hover) if hover.dims_worktree(self.row) => theme::GRAPH_HOVER_DIM_OPACITY,
+            _ => UNDIMMED,
+        }
     }
 
     pub fn node(&self) -> f32 {

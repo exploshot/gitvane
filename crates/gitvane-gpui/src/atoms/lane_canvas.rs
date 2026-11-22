@@ -136,7 +136,11 @@ pub fn lane_canvas(rail: RowRail, width: f32, row: usize, hover: Option<GraphHov
             for segment in &rail.segments {
                 paint_segment(segment, row, dimming.edge(segment), area, window);
             }
-            paint_node((rail.node_lane, rail.style), dimming.node(), area, window);
+            let node = match rail.style {
+                RailStyle::Pending => dimming.worktree_node(),
+                RailStyle::Committed => dimming.node(),
+            };
+            paint_node((rail.node_lane, rail.style), node, area, window);
         },
     )
     .flex_none()

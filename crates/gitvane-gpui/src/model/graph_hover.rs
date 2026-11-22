@@ -27,6 +27,6 @@ impl GraphHover {
     }
 
     pub fn dims_worktree(&self, head: usize) -> bool {
-        self.dims(head) || self.target < head
+        self.exempt != Some(head) && (self.dims(head) || self.target < head)
     }
 }

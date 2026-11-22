@@ -44,9 +44,9 @@ pub fn configured_push_target(
     else {
         return Err(validation(format!("branch {branch} has no configured upstream")));
     };
-    let upstream_branch = merge_ref
-        .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
-        .ok_or_else(|| validation(format!("branch {branch} upstream {merge_ref} is not a branch")))?;
+    let upstream_branch = merge_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX).ok_or_else(|| {
+        validation(format!("branch {branch} upstream {merge_ref} is not a branch"))
+    })?;
     if upstream_remote == LOCAL_REMOTE {
         return Err(validation(format!("branch {branch} tracks a local branch, not a remote")));
     }

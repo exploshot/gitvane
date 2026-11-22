@@ -7,7 +7,7 @@ pub use http::{
     ReleaseResponse, ReqwestReleaseHttp, release_retry_delay_seconds,
 };
 
-pub use payload::{MAX_RELEASE_JSON_DEPTH, MAX_RELEASE_RECORDS};
+pub use payload::MAX_RELEASE_JSON_DEPTH;
 
 use std::future::Future;
 use std::pin::Pin;

@@ -1904,6 +1904,7 @@ pub const REVIEW_VERDICT_PREFIX: &str = "review-verdict-";
 pub const REVIEW_SUBMIT_BODY_ID: &str = "review-submit-body";
 pub const REVIEW_SUBMIT_CANCEL_ID: &str = "review-submit-cancel";
 pub const REVIEW_SUBMIT_CONFIRM_ID: &str = "review-submit-confirm";
+pub const REPO_PR_DESCRIPTION_ID: &str = "repo-pr-description";
 pub const REPO_PR_OPEN_BROWSER_ID: &str = "repo-pr-open-browser";
 
 pub fn verdict_id(prefix: &str, slug: &str) -> SharedString {

@@ -5,12 +5,13 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, deferred, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge,
-    caps_title, icon_button, meta_text, muted_text, surface,
+    caps_title, icon_button, markdown_text, meta_text, muted_text, surface,
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR,
-    REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID, REPO_PR_OPEN_BROWSER_ID,
+    PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
+    REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
+    REPO_PR_OPEN_BROWSER_ID,
 };
 use crate::model::{
     CiInsightsBody, ManagementConfirmation, PreviewPanelView, PullRequestBarAction,
@@ -203,10 +204,12 @@ fn sections(
         detail.stack_position.map(|position| {
             section(copy::REPO_PR_SECTION_STACK, body_text(copy::repo_pr_stack_position(position)))
         }),
-        detail
-            .description
-            .clone()
-            .map(|text| section(copy::REPO_PR_SECTION_DESCRIPTION, body_text(text))),
+        detail.description.clone().map(|text| {
+            section(
+                copy::REPO_PR_SECTION_DESCRIPTION,
+                div().text_sm().child(markdown_text(REPO_PR_DESCRIPTION_ID, text)),
+            )
+        }),
     ]
     .into_iter()
     .flatten()

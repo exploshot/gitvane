@@ -2802,8 +2802,7 @@ impl RepositoryRuntime {
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let common = common?;
             let store = Arc::clone(&source.store);
-            run_blocking(DEPENDENCY_OPERATION, move || read_policies(&store, &common))
-                .await
+            run_blocking(DEPENDENCY_OPERATION, move || read_policies(&store, &common)).await
         })
     }
 

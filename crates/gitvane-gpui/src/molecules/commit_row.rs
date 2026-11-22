@@ -4,19 +4,20 @@ use std::rc::Rc;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Div, FontWeight, MouseButton, Pixels, Point, Role, SharedString,
-    Stateful, div, px, rgb,
+    AnyElement, App, Bounds, Div, FocusHandle, FontWeight, MouseButton, Pixels, Point, Role,
+    SharedString, Stateful, div, px, rgb,
 };
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
     ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, MoveHandler, TooltipExt,
-    icon_sized, lane_canvas, named, pressable, ref_chip, ref_count_pill,
+    icon_sized, lane_canvas, named, pressable, ref_chip, ref_count_pill, text_input_embedded,
 };
 use crate::copy;
 use crate::element_ids::{
-    commit_issue_id, commit_overflow_id, commit_overflow_selector, commit_ref_chip_id,
-    commit_ref_chip_selector, commit_row_id, commit_row_selector, commit_worktree_marker_id,
+    GRAPH_BRANCH_NAME_ID, commit_issue_id, commit_overflow_id, commit_overflow_selector,
+    commit_ref_chip_id, commit_ref_chip_selector, commit_row_id, commit_row_selector,
+    commit_worktree_marker_id,
 };
 use crate::model::times::relative_short;
 use crate::model::{
@@ -131,12 +132,39 @@ pub struct CommitRowState<'a> {
     pub found: bool,
 }
 
+pub struct BranchNameDraft<'a> {
+    pub name: &'a str,
+    pub focus: &'a FocusHandle,
+}
+
+pub fn branch_name_field(draft: &BranchNameDraft) -> AnyElement {
+    let focus = draft.focus.clone();
+    text_input_embedded(
+        GRAPH_BRANCH_NAME_ID,
+        draft.name,
+        copy::BRANCH_INLINE_PLACEHOLDER,
+        true,
+        theme::FIELD_MIN_HEIGHT_PX,
+    )
+    .track_focus(draft.focus)
+    .border_color(rgb(theme::palette().accent))
+    .flex()
+    .items_center()
+    .py_0()
+    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        window.focus(&focus, cx);
+        cx.stop_propagation();
+    })
+    .into_any_element()
+}
+
 pub fn commit_row(
     view: &CommitRowView,
     rail: RowRail,
     state: CommitRowState<'_>,
     columns: &GraphColumns,
     menu: Option<AnyElement>,
+    name_field: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
     let CommitRowState { hover, selected, member, cursor, now, issue_binding, reorder, found } =
@@ -158,7 +186,8 @@ pub fn commit_row(
         .overflow_hidden()
         .children(shown)
         .children((hidden > 0).then(|| overflow_pill(&view.sha, hidden)));
-    let refs = (!view.refs.is_empty()).then(|| {
+    let editing = name_field.is_some();
+    let refs = (!view.refs.is_empty() && !editing).then(|| {
         popover_host(
             menu_trigger(&view.sha, refs, handlers.menu),
             menu,
@@ -168,7 +197,7 @@ pub fn commit_row(
         .flex_shrink_1()
         .min_w_0()
     });
-    let marker = (!view.unlinked_worktrees.is_empty())
+    let marker = (!editing && !view.unlinked_worktrees.is_empty())
         .then(|| worktree_marker(&view.sha, &view.unlinked_worktrees));
     let base =
         div()
@@ -183,7 +212,8 @@ pub fn commit_row(
                     .items_center()
                     .gap_1()
                     .children(refs)
-                    .children(marker),
+                    .children(marker)
+                    .children(name_field),
             )
             .child(graph_cell(columns, GraphColumn::Graph, false).overflow_hidden().child(
                 lane_canvas(rail, columns.width(GraphColumn::Graph), view.index, hover.cloned()),

@@ -538,6 +538,7 @@ pub fn ref_row_id(id: &str) -> SharedString {
 }
 
 pub const GRAPH_FIND_ID: &str = "graph-find";
+pub const GRAPH_BRANCH_NAME_ID: &str = "graph-branch-name";
 pub const FIND_BAR_SELECTOR: &str = "find-bar";
 pub const FIND_PREVIOUS_ID: &str = "find-previous";
 pub const FIND_NEXT_ID: &str = "find-next";
@@ -1253,8 +1254,6 @@ pub fn submodule_inspector_action_id(slug: &str) -> SharedString {
 }
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_OPTION_ID: &str = "management-option";
-pub const MANAGEMENT_CANCEL_ID: &str = "management-cancel";
-pub const MANAGEMENT_FROM_ID: &str = "management-from";
 pub const MANAGEMENT_HEALTH_BASE_ID: &str = "management-health-base";
 pub const MANAGEMENT_HEALTH_BASE_ROWS_ID: &str = "management-health-base-rows";
 pub const MANAGEMENT_HEALTH_HEADER_SELECTOR: &str = "management-health-header";

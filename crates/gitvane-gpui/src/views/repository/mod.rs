@@ -8,8 +8,8 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
     FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful, Task,
-    WeakEntity, Window, deferred, div, px, rgb,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -70,8 +70,8 @@ use crate::model::{
     InspectionEffect, InspectionMode, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect,
     LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction,
     ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction,
-    OperationsModel, OwnershipGapsModel, PageEffect, PageRequest, PaletteStep, Preview,
-    PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState,
+    OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PaletteStep,
+    Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState,
     RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SectionStates,
@@ -86,11 +86,12 @@ use crate::model::{
 };
 use crate::model::{ComposerAction, ComposerTab};
 use crate::molecules::{
-    CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DismissHandler,
-    DropdownAlign, FindBarHandlers, GapAction, HashAction, InsightsToggleAction, IssueHover,
-    IssueOpen, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar,
-    centre_tab, choice_row, dropdown_host, file_selector, find_bar, hunk_actions, labelled_action,
-    menu_row, segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
+    BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
+    DismissHandler, DropdownAlign, FindBarHandlers, GapAction, HashAction, InsightsToggleAction,
+    IssueHover, IssueOpen, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel,
+    centre_bar, centre_tab, choice_row, dropdown_host, file_selector, find_bar, hunk_actions,
+    labelled_action, menu_row, segmented_control, switcher_button, switcher_dropdown,
+    switcher_item_id,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
@@ -270,7 +271,7 @@ pub struct RepositoryView {
     recents: Vec<RowView>,
     root_focus: FocusHandle,
     surface_was_open: bool,
-    branch_form_was_open: bool,
+    branch_blur: Option<Subscription>,
     context_position: Point<Pixels>,
     context_focus: FocusHandle,
     context_focus_pending: bool,
@@ -475,7 +476,7 @@ impl RepositoryView {
             recents: header.recents,
             root_focus: cx.focus_handle(),
             surface_was_open: false,
-            branch_form_was_open: false,
+            branch_blur: None,
             context_position: Point::default(),
             context_focus: cx.focus_handle(),
             context_focus_pending: false,
@@ -2838,7 +2839,7 @@ impl RepositoryView {
     }
 
     pub fn open_branch_form(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.state, RepositoryState::Ready(_)) && !self.management.branch_form_open() {
+        if !self.management.branch_form_open() {
             self.toggle_branch_form(cx);
         }
     }
@@ -2846,7 +2847,7 @@ impl RepositoryView {
     fn toggle_branch_form(&mut self, cx: &mut Context<Self>) {
         if self.management.branch_form_open() {
             self.management.close_branch_form();
-        } else {
+        } else if self.branch_form_start().is_some() {
             self.close_panels();
             self.switcher_menu = None;
             self.management.open_branch_form();
@@ -3172,7 +3173,7 @@ impl RepositoryView {
         .into_any_element()
     }
 
-    fn toolbar_actions(&self, compact: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn toolbar_actions(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let toolbar: ToolbarHandler = {
             let entity = entity.clone();
@@ -3186,8 +3187,6 @@ impl RepositoryView {
         let command = self.command_handler(cx);
         let remote = self.remote_handler(cx);
         let remotes = self.remotes_switcher(compact, cx);
-        let branch_form =
-            self.management.branch_form_open().then(|| self.branch_popover(window, cx));
         let app: &App = cx;
         repository_toolbar_actions(
             &ToolbarState {
@@ -3214,7 +3213,6 @@ impl RepositoryView {
             },
             &ToolbarHandlers { toolbar: &toolbar, command: &command, remote: &remote, menu: &menu },
             remotes,
-            branch_form,
         )
     }
 
@@ -4593,7 +4591,7 @@ impl RepositoryView {
         )
     }
 
-    fn toolbar(&self, compact: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let enabled = matches!(self.state, RepositoryState::Ready(_));
         let repository_panel = self
             .switcher_open(SwitcherMenu::Repository)
@@ -4664,7 +4662,7 @@ impl RepositoryView {
             .px(px(theme::TOOLBAR_PADDING_X_PX))
             .min_h(px(theme::TOOLBAR_HEIGHT_PX))
             .child(start)
-            .child(self.toolbar_actions(compact, window, cx))
+            .child(self.toolbar_actions(compact, cx))
     }
 
     fn history_columns(
@@ -4987,6 +4985,7 @@ impl RepositoryView {
             on_clear: &on_insight_clear,
         });
         let branch_drop = self.branch_drop_wiring(&entity);
+        let branch_target = self.branch_form_start().filter(|_| self.management.branch_form_open());
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,
@@ -5016,6 +5015,13 @@ impl RepositoryView {
                 issue_binding: self.settings.issue_binding(),
                 insights,
                 reorder: self.history_reorder.gate(reorder_block(&self.operations)),
+                branch_draft: branch_target.as_deref().map(|sha| {
+                    let draft = BranchNameDraft {
+                        name: &self.management.drafts()[PRIMARY_FIELD],
+                        focus: &self.management_focus,
+                    };
+                    (sha, draft)
+                }),
             },
             &CommitGraphHandlers {
                 on_select: &on_commit,
@@ -5471,12 +5477,18 @@ impl Render for RepositoryView {
         }
         self.surface_was_open = surface_open;
         let branch_form_open = self.management.branch_form_open();
-        if branch_form_open != self.branch_form_was_open {
-            window.focus(
-                if branch_form_open { &self.management_focus } else { &self.root_focus },
-                cx,
-            );
-            self.branch_form_was_open = branch_form_open;
+        if branch_form_open != self.branch_blur.is_some() {
+            if branch_form_open {
+                window.focus(&self.management_focus, cx);
+                self.branch_blur =
+                    Some(cx.on_focus_out(&self.management_focus, window, |this, _, _, cx| {
+                        this.management.close_branch_form();
+                        cx.notify();
+                    }));
+            } else {
+                self.branch_blur = None;
+                window.focus(&self.root_focus, cx);
+            }
         }
         let view = div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
@@ -5485,6 +5497,9 @@ impl Render for RepositoryView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let handled = if event.keystroke.key == KEY_ESCAPE {
                     this.close_topmost_surface(cx)
+                } else if this.management.branch_form_open() {
+                    this.management_key(event, cx);
+                    true
                 } else {
                     this.switcher_key(&event.keystroke, cx)
                 };
@@ -5509,7 +5524,7 @@ impl Render for RepositoryView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
-            .child(self.toolbar(compact, window, cx))
+            .child(self.toolbar(compact, cx))
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
             .child(body)

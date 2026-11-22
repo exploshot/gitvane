@@ -1080,6 +1080,7 @@ impl Render for GraphHost {
             issue_binding: ReferenceBinding::default(),
             insights: None,
             reorder: reorder_model.gate(None),
+            branch_draft: None,
         };
         div().size_full().child(commit_graph(
             &props,

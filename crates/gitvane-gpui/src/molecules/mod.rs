@@ -100,7 +100,8 @@ pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{CommitHovercard, commit_hovercard};
 pub use commit_row::{
-    CommitRowHandlers, CommitRowState, author_text, commit_row, sha_text, subject_text, when_text,
+    BranchNameDraft, CommitRowHandlers, CommitRowState, author_text, branch_name_field, commit_row,
+    sha_text, subject_text, when_text,
 };
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use constellation_card::{

@@ -201,7 +201,6 @@ fn menu_split(
     primary: Stateful<Div>,
     state: &ToolbarState,
     on_menu: &MenuHandler,
-    form: Option<AnyElement>,
 ) -> Div {
     let chevron = state.control(
         toolbar_action_id(menu.slug()),
@@ -211,7 +210,7 @@ fn menu_split(
         menu.enabled(state.readiness),
         action_click(on_menu, MenuAction::Toggle(menu)),
     );
-    let panel = form.or_else(|| (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu)));
+    let panel = (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
         ghost_split(primary, chevron),
@@ -226,7 +225,6 @@ pub fn repository_toolbar_actions(
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
     remotes: AnyElement,
-    branch_form: Option<AnyElement>,
 ) -> Div {
     let network = if state.compact {
         vec![
@@ -236,7 +234,6 @@ pub fn repository_toolbar_actions(
                     command_run_button(CommandKind::Fetch, state, handlers.command),
                     state,
                     handlers.menu,
-                    None,
                 ),
                 state,
                 handlers,
@@ -274,7 +271,6 @@ pub fn repository_toolbar_actions(
             toolbar_button(ToolbarAction::Branch, state, handlers.toolbar),
             state,
             handlers.menu,
-            branch_form,
         ))
         .child(toolbar_divider())
         .children(network)

@@ -11,8 +11,7 @@ pub const MANAGE_CLOSE: &str = "Close";
 
 pub const BRANCH_CREATE: &str = "Create branch";
 pub const BRANCH_NAME_PLACEHOLDER: &str = "New branch name";
-pub const BRANCH_CREATE_HINT: &str = "Your current checkout stays active.";
-pub const BRANCH_FROM_LABEL: &str = "From";
+pub const BRANCH_INLINE_PLACEHOLDER: &str = "enter branch name";
 pub const JOB_CREATING_BRANCH: &str = "Creating branch";
 pub const BRANCH_CREATE_FAILED: &str = "Could not create the branch";
 

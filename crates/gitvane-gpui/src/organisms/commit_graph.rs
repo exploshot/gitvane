@@ -20,11 +20,11 @@ use crate::model::{
     GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
-    BranchDropWiring, ColumnGestureHandler, CommitHovercard, CommitRowHandlers, CommitRowState,
-    ContextRequest, DismissHandler, HashAction, InsightsToggle, IssueHover, IssueOpen,
-    UncommittedRowHandlers, UncommittedRowState, branch_hovercard, commit_hovercard, commit_row,
-    empty_state, graph_column_header, hovercard_host, issue_hovercard, issue_hovercard_loading,
-    ref_menu_row, uncommitted_row,
+    BranchDropWiring, BranchNameDraft, ColumnGestureHandler, CommitHovercard, CommitRowHandlers,
+    CommitRowState, ContextRequest, DismissHandler, HashAction, InsightsToggle, IssueHover,
+    IssueOpen, UncommittedRowHandlers, UncommittedRowState, branch_hovercard, branch_name_field,
+    commit_hovercard, commit_row, empty_state, graph_column_header, hovercard_host,
+    issue_hovercard, issue_hovercard_loading, ref_menu_row, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -72,6 +72,7 @@ pub struct CommitGraph<'a> {
     pub issue_binding: ReferenceBinding<'a>,
     pub insights: Option<GraphInsightsProps<'a>>,
     pub reorder: ReorderGate<'a>,
+    pub branch_draft: Option<(&'a str, BranchNameDraft<'a>)>,
 }
 
 pub struct CommitGraphHandlers<'a> {
@@ -171,6 +172,11 @@ fn commit_item(
     let request = Rc::clone(handlers.on_context);
     let focus = Rc::clone(handlers.on_focus);
     let card = card_panel(props, &view, handlers);
+    let name_field = props
+        .branch_draft
+        .as_ref()
+        .filter(|(sha, _)| *sha == view.sha)
+        .map(|(_, draft)| branch_name_field(draft));
     let card_hover = Rc::clone(handlers.on_card);
     let card_move = Rc::clone(handlers.on_card);
     let move_sha = view.sha.clone();
@@ -194,6 +200,7 @@ fn commit_item(
         },
         props.columns,
         menu,
+        name_field,
         CommitRowHandlers {
             select: Box::new(move |event, _, cx| {
                 let modifiers = event.modifiers();

@@ -8,22 +8,20 @@ use gpui::{
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, TooltipExt, action_click, badge, button,
-    meta_text, ref_chip, section_title, text_action, toggle,
+    section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CANCEL_ID, MANAGEMENT_CLOSE_ID,
-    MANAGEMENT_FROM_ID, MANAGEMENT_HEALTH_BASE_ID, MANAGEMENT_HEALTH_BASE_ROWS_ID,
-    MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID, MANAGEMENT_PANEL_SELECTOR,
-    MANAGEMENT_REFRESH_ID, MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID,
-    MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id, management_field_id,
-    management_health_base_item_id, management_notice_selector, management_row_id,
-    management_tab_id,
+    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_HEALTH_BASE_ID,
+    MANAGEMENT_HEALTH_BASE_ROWS_ID, MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID,
+    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID, MANAGEMENT_SUBMIT_ID,
+    MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id,
+    management_field_id, management_health_base_item_id, management_notice_selector,
+    management_row_id, management_tab_id,
 };
 use crate::model::{
-    ConsequenceView, HEAD_START_POINT, HealthTableRow, ManagementAction, ManagementBody,
-    ManagementConfirmation, ManagementInput, ManagementRow, ManagementTab, PRIMARY_FIELD,
-    RefRowKind, RefTone, WorktreeRow,
+    ConsequenceView, HealthTableRow, ManagementAction, ManagementBody, ManagementConfirmation,
+    ManagementInput, ManagementRow, ManagementTab, PRIMARY_FIELD, WorktreeRow,
 };
 use crate::molecules::{
     DropdownAlign, action_cells, action_row, dropdown_host, empty_state, field_row, menu_row,
@@ -376,89 +374,6 @@ pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementH
                 )
                 .flex_shrink_0(),
             ),
-        )
-}
-
-pub struct BranchCreateForm<'a> {
-    pub name: &'a str,
-    pub focused: bool,
-    pub focus: FocusHandle,
-    pub from_name: Option<String>,
-    pub from_sha: Option<String>,
-}
-
-pub fn branch_create_form(
-    form: BranchCreateForm,
-    shell: Div,
-    on_action: &ManagementHandler,
-) -> Div {
-    let BranchCreateForm { name, focused, focus, from_name, from_sha } = form;
-    let handler = on_action.clone();
-    let short = |sha: &str| sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
-    let (origin, hint) = match (from_name, from_sha) {
-        (Some(branch), Some(sha)) => (
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(ref_chip(branch, RefTone::Head, RefRowKind::LocalBranch))
-                .child(meta_text(short(&sha))),
-            sha,
-        ),
-        (None, Some(sha)) => (div().flex().child(meta_text(short(&sha))), sha),
-        (_, None) => (
-            div().flex().child(ref_chip(
-                HEAD_START_POINT.to_owned(),
-                RefTone::Head,
-                RefRowKind::LocalBranch,
-            )),
-            HEAD_START_POINT.to_owned(),
-        ),
-    };
-    shell
-        .w(px(theme::COMMAND_PANEL_WIDTH_PX))
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(field_row(
-            SharedString::from(management_field_id(PRIMARY_FIELD)),
-            copy::FIELD_NAME,
-            name,
-            copy::BRANCH_NAME_PLACEHOLDER,
-            focused,
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                window.focus(&focus, cx);
-                handler(ManagementAction::FocusField(PRIMARY_FIELD), cx);
-            },
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(section_title(copy::BRANCH_FROM_LABEL))
-                .child(div().id(MANAGEMENT_FROM_ID).flex().hint(hint).child(origin)),
-        )
-        .child(meta_text(copy::BRANCH_CREATE_HINT))
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(button(
-                    ButtonKind::Secondary,
-                    MANAGEMENT_CANCEL_ID,
-                    copy::ACTION_CANCEL,
-                    true,
-                    action_click(on_action, ManagementAction::DismissBranchForm),
-                ))
-                .child(button(
-                    ButtonKind::Primary,
-                    MANAGEMENT_SUBMIT_ID,
-                    copy::BRANCH_CREATE,
-                    true,
-                    action_click(on_action, ManagementAction::CreateBranch),
-                )),
         )
 }
 

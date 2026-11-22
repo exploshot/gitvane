@@ -2,9 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, FocusHandle, KeyDownEvent, Window, div, px,
-};
+use gpui::{App, ClipboardItem, Context, Div, FocusHandle, KeyDownEvent, Window, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::MutationResult;
@@ -16,16 +14,15 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction,
     ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, MenuAction, PRIMARY_FIELD, RepositorySettingsTab, RepositorySubview,
-    SubtreeMode, branch_busy_blocker,
+    ManagementTab, MenuAction, RepositorySettingsTab, RepositorySubview, SubtreeMode,
+    branch_busy_blocker,
 };
 use crate::organisms::{
-    BranchCreateForm, ManagementForm, ManagementHandler, branch_create_form, health_base_picker,
-    management_form, management_panel, management_toolbar, submodule_inspector,
+    ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
+    management_toolbar, submodule_inspector,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
-use crate::theme;
 
 impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
@@ -277,30 +274,6 @@ impl RepositoryView {
             cx.listener(|this, event: &KeyDownEvent, _, cx| this.management_key(event, cx)),
         );
         (focus, focused, shell)
-    }
-
-    pub(super) fn branch_popover(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let from_sha = self.branch_form_start();
-        let from_name = match (&self.state, &from_sha) {
-            (RepositoryState::Ready(data), Some(sha)) => data
-                .branches
-                .iter()
-                .find(|branch| branch.is_head && &branch.target_sha == sha)
-                .map(|branch| branch.name.clone()),
-            _ => None,
-        };
-        let (focus, focused, shell) = self.management_shell(window, cx);
-        let form = BranchCreateForm {
-            name: &self.management.drafts()[PRIMARY_FIELD],
-            focused: focused.is_some(),
-            focus,
-            from_name,
-            from_sha,
-        };
-        div()
-            .p(px(theme::MENU_PADDING_PX))
-            .child(branch_create_form(form, shell, &self.management_handler(cx)))
-            .into_any_element()
     }
 
     fn branch_start(&self) -> BranchStart {
@@ -571,7 +544,7 @@ impl RepositoryView {
         Some(management_form(form, shell, &self.management_handler(cx)))
     }
 
-    fn management_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn management_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let Some(spec) = self.form_spec() else {
             return;
         };

@@ -9,8 +9,8 @@ use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTrun
 use shared_errors::{Error, Result};
 use shared_types::{
     DependencyIdentity, DependencyInventoryOutcome, DependencyInventoryRead, DependencyOrigin,
-    DependencyOriginOutcome, DependencyRelation, DependencyRevision, DependencyUnavailable,
-    Ecosystem,
+    DependencyOriginOutcome, DependencyReadLimit, DependencyRelation, DependencyRevision,
+    DependencyUnavailable, Ecosystem,
 };
 use store::engine::Engine;
 
@@ -115,8 +115,13 @@ fn inventory_at(
     let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(|name| (*name).to_owned());
     let listing = reader.list_blob_paths_by_name(&names.collect())?;
     let (documents, read_truncated) = read_documents(&reader, listing.paths)?;
-    let documents_incomplete =
-        read_truncated || listing.truncation != RevisionTreeListingTruncation::Complete;
+    let incomplete = if listing.truncation != RevisionTreeListingTruncation::Complete {
+        Some(DependencyReadLimit::TreeListing)
+    } else if read_truncated {
+        Some(DependencyReadLimit::Documents)
+    } else {
+        None
+    };
     let cached = match cache {
         Some(engine) => store::get_dependency_inventory(engine, &repository_id, &oid, ecosystems)?,
         None => None,
@@ -126,7 +131,7 @@ fn inventory_at(
         None => {
             let LockInventory { inventory: mut computed, direct, .. } =
                 inventory_with_direct(documents, ecosystems, &oid)?;
-            computed.truncated |= documents_incomplete;
+            computed.truncated |= incomplete.is_some();
             if let Some(engine) = cache {
                 store::put_dependency_inventory(
                     engine,
@@ -139,7 +144,7 @@ fn inventory_at(
             (computed, direct)
         }
     };
-    Ok(DependencyInventoryRead { inventory, direct, incomplete: documents_incomplete })
+    Ok(DependencyInventoryRead { inventory, direct, incomplete })
 }
 
 fn read_documents(

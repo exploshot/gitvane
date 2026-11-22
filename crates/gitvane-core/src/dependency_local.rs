@@ -12,8 +12,8 @@ use shared_types::{
     DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
     DependencyInsightSelector, DependencyInsightSettings, DependencyInsightStatus,
     DependencyInventory, DependencyInventoryDiff, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyRevision, DependencyUnavailable, Ecosystem, PackageSource,
-    ReleaseState,
+    DependencyInventoryRead, DependencyReadLimit, DependencyRevision, DependencyUnavailable,
+    Ecosystem, PackageSource, ReleaseState,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::fetch_dependency_inventory;
@@ -363,10 +363,11 @@ where
 {
     let typed = DependencyRevision::try_new(revision.to_owned())?;
     match fetch_dependency_inventory(read, typed, ecosystems.to_vec()).await? {
-        DependencyInventoryOutcome::Ready(read) if read.incomplete => {
-            Err(revision::invalid(INCOMPLETE_TREE))
-        }
-        DependencyInventoryOutcome::Ready(read) => Ok(read),
+        DependencyInventoryOutcome::Ready(read) => match read.incomplete {
+            Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(INCOMPLETE_TREE)),
+            Some(DependencyReadLimit::Documents) => Err(revision::invalid(DOCUMENT_LIMIT)),
+            None => Ok(read),
+        },
         DependencyInventoryOutcome::Unavailable { reason } => {
             Err(unavailable(reason, repository, revision))
         }

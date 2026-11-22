@@ -900,7 +900,7 @@ impl DependencyInsightsModel {
         }
         self.inventory.load = match outcome {
             DependencyInventoryOutcome::Ready(read) => {
-                let truncated = read.inventory.truncated || read.incomplete;
+                let truncated = read.inventory.truncated || read.incomplete.is_some();
                 let facts = read
                     .inventory
                     .nodes

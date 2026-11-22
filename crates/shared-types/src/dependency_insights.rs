@@ -641,7 +641,14 @@ pub enum DependencyUnavailable {
 pub struct DependencyInventoryRead {
     pub inventory: DependencyInventory,
     pub direct: Vec<DependencyInsight>,
-    pub incomplete: bool,
+    pub incomplete: Option<DependencyReadLimit>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyReadLimit {
+    TreeListing,
+    Documents,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

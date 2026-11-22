@@ -121,15 +121,14 @@ fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -
         .filter_map(|tab| tab.repository.as_ref().map(|repository| (tab, repository.index)))
         .map(|(tab, index)| OverflowItem {
             id: tab_menu_repository_id(index),
-            selected_selector: tab_menu_selected_selector(index),
             label: tab.label.clone(),
-            selected: tab.entry.selected,
+            selected: tab.entry.selected.then(|| tab_menu_selected_selector(index)),
             on_click: Box::new(action_click(on_action, tab.action)),
         })
         .collect();
     let dismiss = Rc::clone(on_action);
     overflow_menu(
-        OverflowMenu { trigger_id: TAB_MENU_ID, tooltip: copy::TAB_MENU, items, open },
+        OverflowMenu { trigger_id: TAB_MENU_ID, tooltip: copy::TAB_MENU, items, open, focus: None },
         Box::new(action_click(on_action, ChromeAction::ToggleTabMenu)),
         move |_, _, cx| dismiss(ChromeAction::DismissTabMenu, cx),
     )

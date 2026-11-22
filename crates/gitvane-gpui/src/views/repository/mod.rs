@@ -47,7 +47,6 @@ use crate::element_ids::{
     SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
     WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
     hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
-    view_menu_selected_selector,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -1132,6 +1131,7 @@ impl RepositoryView {
         self.branch_card.dismiss();
         self.dismiss_dependency_card();
         self.toolbar_menu = None;
+        self.views_menu_open = false;
         RepositorySurfaces {
             commands: &mut self.commands,
             operations: &mut self.operations,
@@ -1183,6 +1183,8 @@ impl RepositoryView {
             self.close_ref_menu(cx);
         } else if self.toolbar_menu.is_some() || self.management.branch_form_open() {
             self.menu_action(MenuAction::Dismiss, cx);
+        } else if self.views_menu_open {
+            self.dismiss_views_menu(cx);
         } else if self.switcher_menu.is_some() {
             self.dismiss_switcher(cx);
         } else if self.commands.open().is_some() {
@@ -1215,6 +1217,7 @@ impl RepositoryView {
             || self.toolbar_menu.is_some()
             || self.management.branch_form_open()
             || self.switcher_menu.is_some()
+            || self.views_menu_open
             || self.commands.open().is_some()
             || self.management.tab().is_some()
             || self.release.is_open()
@@ -4637,6 +4640,8 @@ impl RepositoryView {
     fn toggle_views_menu(&mut self, cx: &mut Context<Self>) {
         self.switcher_menu = None;
         self.toolbar_menu = None;
+        self.commands.close();
+        self.management.close_branch_form();
         self.views_menu_open = !self.views_menu_open;
         cx.notify();
     }
@@ -4657,9 +4662,8 @@ impl RepositoryView {
             .filter(|segment| segment.enabled)
             .map(|segment| OverflowItem {
                 id: view_menu_item_id(&segment.id),
-                selected_selector: view_menu_selected_selector(&segment.id),
                 label: segment.label,
-                selected: false,
+                selected: None,
                 on_click: segment.on_click,
             })
             .collect();
@@ -4669,6 +4673,7 @@ impl RepositoryView {
                 tooltip: copy::VIEW_MENU,
                 items,
                 open: self.views_menu_open,
+                focus: Some(self.toolbar_focus.handle(&VIEW_MENU_ID.into(), cx)),
             },
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_views_menu(cx))),
             cx.listener(|this, _: &MouseDownEvent, _, cx| this.dismiss_views_menu(cx)),
@@ -5569,6 +5574,7 @@ impl Render for RepositoryView {
             }
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
+        self.views_menu_open &= compact;
         let body = match &self.state {
             RepositoryState::Ready(data) => self.ready(data, window, cx),
             RepositoryState::Loading => repository_loading_body(),

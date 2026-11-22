@@ -1,9 +1,9 @@
 use gpui::prelude::*;
-use gpui::{App, Div, SharedString, Stateful, div, rgb};
+use gpui::{Div, SharedString, Stateful, div, rgb};
 use shared_types::{PolicyKind, PolicyScope, WAIVER_MAX_DAYS};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusRing, action_click, button, caps_title, meta_text, muted_text,
+    ActionHandler, ButtonKind, FocusWire, action_click, button, caps_title, meta_text, muted_text,
     stepper, text_input, toggle,
 };
 use crate::copy;
@@ -19,12 +19,10 @@ use crate::model::{
 use crate::molecules::{Segment, focus_segment, segmented_control};
 use crate::theme;
 
-pub type PolicyFocus<'a> = (&'a FocusRing, &'a App);
-
 pub struct PolicyHost<'a> {
     pub element: Stateful<Div>,
     pub focused: bool,
-    pub focus: PolicyFocus<'a>,
+    pub focus: FocusWire<'a>,
 }
 
 fn scope_label(scope: PolicyScope) -> &'static str {
@@ -37,7 +35,7 @@ fn scope_label(scope: PolicyScope) -> &'static str {
 pub(super) fn kind_segments(
     selected: Option<PolicyKind>,
     stay_enabled: bool,
-    focus: PolicyFocus<'_>,
+    focus: FocusWire<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Vec<Segment> {
     POLICY_KINDS
@@ -73,7 +71,7 @@ fn reason_input(
 
 fn waiver_fieldset(
     form: &PolicyFormView,
-    (active, (ring, app)): (bool, PolicyFocus<'_>),
+    (active, (ring, app)): (bool, FocusWire<'_>),
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     div()
@@ -103,14 +101,14 @@ fn waiver_fieldset(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(ring.wrap(
+                .child(ring.wrap_static(
                     toggle(
                         DEPENDENCY_POLICY_ACK_ID,
                         form.draft.accepted,
                         true,
                         action_click(on_action, DependencyAction::TogglePolicyAcknowledged),
                     ),
-                    &SharedString::from(DEPENDENCY_POLICY_ACK_ID),
+                    DEPENDENCY_POLICY_ACK_ID,
                     app,
                 ))
                 .child(muted_text(copy::DEPENDENCY_POLICY_WAIVER_ACK)),
@@ -120,7 +118,7 @@ fn waiver_fieldset(
 
 fn duration_field(
     form: &PolicyFormView,
-    focus: PolicyFocus<'_>,
+    focus: FocusWire<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let capped = !form.advisories.is_empty();
@@ -208,7 +206,7 @@ pub fn dependency_policy_form(
                 .items_center()
                 .justify_end()
                 .gap_2()
-                .child(ring.wrap(
+                .child(ring.wrap_static(
                     button(
                         ButtonKind::Ghost,
                         DEPENDENCY_POLICY_CANCEL_ID,
@@ -216,10 +214,10 @@ pub fn dependency_policy_form(
                         true,
                         action_click(on_action, DependencyAction::CancelPolicyForm),
                     ),
-                    &SharedString::from(DEPENDENCY_POLICY_CANCEL_ID),
+                    DEPENDENCY_POLICY_CANCEL_ID,
                     app,
                 ))
-                .child(ring.wrap(
+                .child(ring.wrap_static(
                     button(
                         ButtonKind::Primary,
                         DEPENDENCY_POLICY_SAVE_ID,
@@ -227,7 +225,7 @@ pub fn dependency_policy_form(
                         form.ready,
                         action_click(on_action, DependencyAction::SavePolicy),
                     ),
-                    &SharedString::from(DEPENDENCY_POLICY_SAVE_ID),
+                    DEPENDENCY_POLICY_SAVE_ID,
                     app,
                 )),
         )

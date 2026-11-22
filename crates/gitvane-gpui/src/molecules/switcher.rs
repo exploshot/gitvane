@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ClickHandler, FocusRing, IconName, IconSize, TooltipExt, control_chrome, focus_ring,
+    ClickHandler, FocusWire, IconName, IconSize, TooltipExt, control_chrome, focus_ring,
     icon_sized, muted_text, named, pressable, section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
@@ -50,7 +50,7 @@ pub struct SwitcherPanel {
 }
 
 pub fn focus_segment(
-    (ring, cx): (&FocusRing, &App),
+    (ring, cx): FocusWire<'_>,
     id: SharedString,
     label: impl Into<SharedString>,
     (active, enabled): (bool, bool),

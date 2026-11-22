@@ -235,6 +235,11 @@ fn continues(row: &str, list: bool) -> bool {
         || (list && row.starts_with(LIST_ITEM_MARK))
 }
 
+fn skippable(row: &str) -> bool {
+    let row = row.trim();
+    row.is_empty() || row.starts_with(YAML_COMMENT_LINE)
+}
+
 fn trailing_comment(row: &str, separator: char) -> &str {
     if separator == YAML_SEPARATOR {
         row.find(YAML_COMMENT_MARK).map_or("", |at| &row[at..])
@@ -258,8 +263,9 @@ fn quoted_item(indent: usize, name: &str) -> Section<String> {
 fn list_indent<'a>(rows: impl Iterator<Item = &'a String>) -> Section<usize> {
     let indents = rows
         .filter(|row| {
-            let item = row.trim_start();
-            item == "-" || item.starts_with(LIST_ITEM_PREFIX)
+            row.trim_start()
+                .strip_prefix(LIST_ITEM_MARK)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
         })
         .map(|row| row.len() - row.trim_start().len())
         .collect::<BTreeSet<_>>();
@@ -275,8 +281,15 @@ fn merged_list(head: &str, existing: &[String], items: &BTreeSet<String>) -> Sec
         existing.split_first().map_or((head, &[][..]), |(row, rest)| (row.as_str(), rest));
     let kept = rows.iter().filter(|row| !row.trim_end().ends_with(OWNED_ITEM_MARK));
     let indent = list_indent(kept.clone())?;
+    let present: BTreeSet<&str> = kept
+        .clone()
+        .map(|row| {
+            row.trim_start().trim_start_matches(LIST_ITEM_MARK).trim().trim_matches(KEY_QUOTES)
+        })
+        .collect();
     let owned = items
         .iter()
+        .filter(|item| !present.contains(item.as_str()))
         .map(|item| quoted_item(indent, item).map(|row| format!("{row}{OWNED_ITEM_MARK}")))
         .collect::<Section<Vec<_>>>()?;
     let rows = kept.cloned().chain(owned).collect::<Vec<_>>();
@@ -306,10 +319,13 @@ fn upsert_text(
     }
     let found =
         lines.iter().take(scope).position(|row| top_level(row, separator, key)).map(|index| {
-            let span = lines[index + 1..scope]
+            let list = items.is_some();
+            let rows = &lines[index + 1..scope];
+            let reach = rows
                 .iter()
-                .take_while(|row| continues(row, items.is_some()))
-                .count();
+                .take_while(|row| continues(row, list) || (list && skippable(row)))
+                .collect::<Vec<_>>();
+            let span = reach.iter().rposition(|row| continues(row, list)).map_or(0, |at| at + 1);
             (index, index + 1 + span)
         });
     let inline = found.is_some_and(|(index, _)| inline_value(&lines[index], separator));
@@ -359,7 +375,10 @@ fn pnpm_config(
     let content = upsert_text(&aged, YAML_SEPARATOR, PNPM_EXCLUDE_KEY, &head, Some(excluded))?;
     let user_text = aged
         .lines()
-        .filter(|row| !row.trim_end().ends_with(OWNED_ITEM_MARK))
+        .filter(|row| {
+            !(row.trim_start().starts_with(LIST_ITEM_MARK)
+                && row.trim_end().ends_with(OWNED_ITEM_MARK))
+        })
         .collect::<Vec<_>>()
         .join(LF);
     let expected: BTreeSet<String> = exclusions(&user_text)?.union(excluded).cloned().collect();

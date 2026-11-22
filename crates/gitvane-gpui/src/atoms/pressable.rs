@@ -53,6 +53,8 @@ pub fn focus_ring(button: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
     button.track_focus(focus).focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
 }
 
+pub type FocusWire<'a> = (&'a FocusRing, &'a App);
+
 #[derive(Default)]
 pub struct FocusRing {
     handles: RefCell<HashMap<SharedString, FocusHandle>>,
@@ -69,5 +71,9 @@ impl FocusRing {
 
     pub fn wrap(&self, button: Stateful<Div>, id: &SharedString, cx: &App) -> Stateful<Div> {
         focus_ring(button, &self.handle(id, cx))
+    }
+
+    pub fn wrap_static(&self, button: Stateful<Div>, id: &'static str, cx: &App) -> Stateful<Div> {
+        self.wrap(button, &SharedString::from(id), cx)
     }
 }

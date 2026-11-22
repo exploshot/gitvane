@@ -320,11 +320,15 @@ impl RepositoryView {
             return;
         }
         let writing = self.runtime.dependency_config_write(self.path.clone(), dialog.files());
+        let generation = self.dependency_config_generation;
         self.spawn_tracked(
             copy::JOB_WRITING_DEPENDENCY_CONFIG,
             writing,
             cx,
-            |view, outcome, cx| {
+            move |view, outcome, cx| {
+                if view.dependency_config_generation != generation {
+                    return;
+                }
                 match outcome {
                     Ok(count) => {
                         view.dismiss_dependency_config();

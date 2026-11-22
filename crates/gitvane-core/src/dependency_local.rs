@@ -931,8 +931,11 @@ where
         let ecosystem = row.identity.ecosystem;
         let current = load_settings().await?;
         current.validated()?;
-        if !online_scan_available(&current) || !current.enabled_ecosystems.contains(&ecosystem) {
+        if !online_scan_available(&current) {
             return Ok(ReleaseFetch::Offline);
+        }
+        if !current.enabled_ecosystems.contains(&ecosystem) {
+            continue;
         }
         let parts = [ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version];
         let cached =

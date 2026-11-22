@@ -16,7 +16,7 @@ use crate::model::{
     DependencyAction, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS, POLICY_MIN_DAYS,
     POLICY_SCOPES, PolicyField, PolicyFormView,
 };
-use crate::molecules::{focus_segment, segmented_control};
+use crate::molecules::{Segment, focus_segment, segmented_control};
 use crate::theme;
 
 pub type PolicyFocus<'a> = (&'a FocusRing, &'a App);

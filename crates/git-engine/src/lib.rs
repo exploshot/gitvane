@@ -61,6 +61,7 @@ mod preview_configuration_export;
 mod preview_snapshot;
 mod project_config;
 mod pull;
+mod push_target;
 mod rebase;
 mod ref_prefixes;
 mod remote_guard;
@@ -265,6 +266,7 @@ pub use pull::{
     PullCheckpoint, configured_pull_policy, pull_branch, pull_branch_aborting_conflicts,
     pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint, pull_remote_name,
 };
+pub use push_target::configured_push_target;
 #[cfg(unix)]
 pub use rebase::verify_retained_rebase_sequencer_directory;
 #[cfg(unix)]

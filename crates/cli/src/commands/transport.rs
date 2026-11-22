@@ -26,6 +26,7 @@ const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
+const DELETE_TARGET_REQUIRED: &str = "push --delete requires REMOTE and BRANCH";
 const UPSTREAM_FETCH_ADVISORY: &str = "upstream fetch failed";
 
 enum UpstreamSetupOutcome {
@@ -173,13 +174,24 @@ pub async fn pull(
 
 pub async fn push(
     target: &Target,
-    remote: String,
-    branch: String,
+    remote: Option<String>,
+    branch: Option<String>,
     set_upstream: bool,
     delete: bool,
     expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
+    let (remote, branch) = match (remote, branch) {
+        (Some(remote), Some(branch)) => (remote, branch),
+        _ if delete => {
+            return Err(Error::Validation { reason: DELETE_TARGET_REQUIRED.to_owned() }.into());
+        }
+        _ => {
+            let configured = target.configured_push_target()?;
+            let refspec = format!("{}:{}", configured.source_branch, configured.destination_branch);
+            (configured.remote_name, refspec)
+        }
+    };
     match delete {
         true => delete_remote_branch(target, remote, branch, expected_remote_oid, token).await,
         false => publish(target, remote, branch, set_upstream, expected_remote_oid, token).await,

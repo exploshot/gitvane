@@ -92,6 +92,8 @@ const JOB_PROGRESS_COMMAND: &str = "job.progress";
 const JOB_NOT_FOUND_CODE: &str = "job_not_found";
 const JOB_CANCEL_COMMAND: &str = "job.cancel";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
+const PUSH_TARGET_REMOTE_UNSUPPORTED: &str =
+    "push without REMOTE and BRANCH requires a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
@@ -858,6 +860,23 @@ impl Target {
             move || source_scope.validate_repository_admission(&source_admission),
         )
         .await?)
+    }
+
+    pub fn configured_push_target(&self) -> Result<shared_types::PushRefspecRequest, Failure> {
+        match self {
+            Self::Local(local) => {
+                let path = local.path.to_str().ok_or_else(|| Error::Validation {
+                    reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                })?;
+                Ok(git_engine::configured_push_target(
+                    path,
+                    git_engine::GitEnvironmentPolicy::HonourCaller,
+                )?)
+            }
+            Self::Remote(_) => {
+                Err(Error::Validation { reason: PUSH_TARGET_REMOTE_UNSUPPORTED.to_owned() }.into())
+            }
+        }
     }
 
     pub async fn transport(

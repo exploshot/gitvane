@@ -502,10 +502,10 @@ pub enum Command {
     },
     #[command(about = PUSH_ABOUT)]
     Push {
-        #[arg(help = "Remote to push to", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
-        remote_name: String,
-        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; with --delete, remote branch", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
-        branch: String,
+        #[arg(help = "Remote to push to; defaults to the current branch upstream", value_name = REMOTE_VALUE, value_parser = crate::parse_text, requires = "branch")]
+        remote_name: Option<String>,
+        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; with --delete, remote branch", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text, requires = "remote_name")]
+        branch: Option<String>,
         #[arg(help = "Set the upstream for the pushed branch", long, conflicts_with = "delete")]
         set_upstream: bool,
         #[arg(help = "Delete the branch on the remote", long)]

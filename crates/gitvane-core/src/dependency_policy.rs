@@ -4,20 +4,19 @@ pub use dependency_insights::policy::{RiskGroup, UpdateKind, UpdateStatus, compa
 use dependency_insights::policy::{extended_until, validate_policy};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DependencyCooldown, DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, PolicyKind,
+    DependencyCooldown, DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState,
+    PolicyGroup, PolicyKind,
 };
 use store::{SqlStore, get_dependency_policy_state, update_dependency_policy_state};
 use workspace_runtime::repository_settings::identity;
 
-const UNKNOWN_POLICY: &str = "no dependency policy with that id";
+const UNKNOWN_POLICY: &str = "no dependency policy in that group";
 const WAIVER_DRAFT_REQUIRED: &str = "advisory waivers are saved through their policy";
-const GROUP_SEPARATOR: &str = ":";
 pub(crate) const MILLIS_PER_DAY: i64 = 86_400_000;
 
-fn head_of(draft: &DependencyPolicyDraft, group: &str, today: i64) -> DependencyPolicy {
+fn head_of(draft: &DependencyPolicyDraft, today: i64) -> DependencyPolicy {
     DependencyPolicy {
-        id: group.to_owned(),
-        group: group.to_owned(),
+        head_kind: draft.kind,
         kind: draft.kind,
         ecosystem: draft.ecosystem,
         package: draft.package.clone(),
@@ -43,7 +42,6 @@ fn waivers_of(
         .iter()
         .map(|advisory| {
             let policy = DependencyPolicy {
-                id: format!("{}{GROUP_SEPARATOR}{advisory}", head.group),
                 kind: PolicyKind::Waiver,
                 reason: waiver.reason.clone(),
                 next_version: None,
@@ -56,19 +54,11 @@ fn waivers_of(
         .collect()
 }
 
-fn group_id(draft: &DependencyPolicyDraft) -> Result<String> {
-    let kind = serde_json::to_string(&draft.kind)
-        .map_err(|source| Error::Validation { reason: source.to_string() })?;
-    let mut parts = vec![kind.trim_matches('"'), draft.ecosystem.name(), draft.package.as_str()];
-    parts.extend(draft.manifest.as_deref());
-    Ok(parts.join(GROUP_SEPARATOR))
-}
-
-fn build(draft: &DependencyPolicyDraft, group: &str, today: i64) -> Result<Vec<DependencyPolicy>> {
+fn build(draft: &DependencyPolicyDraft, today: i64) -> Result<Vec<DependencyPolicy>> {
     if draft.kind == PolicyKind::Waiver {
         return Err(Error::Validation { reason: WAIVER_DRAFT_REQUIRED.to_owned() });
     }
-    let head = head_of(draft, group, today);
+    let head = head_of(draft, today);
     validate_policy(&head, true, today)?;
     let waivers = waivers_of(draft, &head)?;
     Ok([vec![head], waivers].concat())
@@ -84,19 +74,19 @@ pub fn save(
     draft: &DependencyPolicyDraft,
     today: i64,
 ) -> Result<()> {
-    let group = group_id(draft)?;
-    let records = build(draft, &group, today)?;
+    let group = draft.group();
+    let records = build(draft, today)?;
     update_dependency_policy_state(store, identity(common_directory)?, |state| {
-        state.policies.retain(|policy| policy.group != group);
+        state.policies.retain(|policy| !policy.in_group(&group));
         state.policies.extend(records.iter().cloned());
         Ok(())
     })
 }
 
-pub fn remove(store: &SqlStore, common_directory: &Path, policy_id: &str) -> Result<()> {
+pub fn remove(store: &SqlStore, common_directory: &Path, group: &PolicyGroup) -> Result<()> {
     update_dependency_policy_state(store, identity(common_directory)?, |state| {
-        let group = group_of(state, policy_id)?;
-        state.policies.retain(|policy| policy.group != group);
+        ensure_group(state, group)?;
+        state.policies.retain(|policy| !policy.in_group(group));
         Ok(())
     })
 }
@@ -104,15 +94,15 @@ pub fn remove(store: &SqlStore, common_directory: &Path, policy_id: &str) -> Res
 pub fn extend(
     store: &SqlStore,
     common_directory: &Path,
-    policy_id: &str,
+    group: &PolicyGroup,
     today: i64,
 ) -> Result<i64> {
     update_dependency_policy_state(store, identity(common_directory)?, |state| {
-        let group = group_of(state, policy_id)?;
+        ensure_group(state, group)?;
         let members: Vec<&DependencyPolicy> =
-            state.policies.iter().filter(|policy| policy.group == group).collect();
+            state.policies.iter().filter(|policy| policy.in_group(group)).collect();
         let until = extended_until(&members, today)?;
-        for policy in state.policies.iter_mut().filter(|policy| policy.group == group) {
+        for policy in state.policies.iter_mut().filter(|policy| policy.in_group(group)) {
             policy.until_day = Some(until);
         }
         Ok(until)
@@ -140,11 +130,10 @@ pub fn sweep_expired(store: &SqlStore, common_directory: &Path, today: i64) -> R
     })
 }
 
-fn group_of(state: &DependencyPolicyState, policy_id: &str) -> Result<String> {
-    state
-        .policies
-        .iter()
-        .find(|policy| policy.id == policy_id)
-        .map(|policy| policy.group.clone())
-        .ok_or_else(|| Error::Validation { reason: UNKNOWN_POLICY.to_owned() })
+fn ensure_group(state: &DependencyPolicyState, group: &PolicyGroup) -> Result<()> {
+    if state.policies.iter().any(|policy| policy.in_group(group)) {
+        Ok(())
+    } else {
+        Err(Error::Validation { reason: UNKNOWN_POLICY.to_owned() })
+    }
 }

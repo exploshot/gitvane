@@ -60,7 +60,7 @@ use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::ContextTargetState;
 use shared_types::WorktreeStateRead;
-use shared_types::dependency_policy::{DependencyPolicyDraft, DependencyPolicyState};
+use shared_types::dependency_policy::{DependencyPolicyDraft, DependencyPolicyState, PolicyGroup};
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
@@ -742,8 +742,8 @@ pub struct DependencyDetailRequest {
 #[derive(Debug, Clone)]
 pub enum PolicyChange {
     Save(DependencyPolicyDraft),
-    Remove(String),
-    Extend(String),
+    Remove(PolicyGroup),
+    Extend(PolicyGroup),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2838,11 +2838,12 @@ impl RepositoryRuntime {
                     dependency_policy::save(&store, &common, &draft, today)
                         .map(|()| PolicyOutcome::Saved)
                 }
-                PolicyChange::Remove(id) => {
-                    dependency_policy::remove(&store, &common, &id).map(|()| PolicyOutcome::Removed)
+                PolicyChange::Remove(group) => dependency_policy::remove(&store, &common, &group)
+                    .map(|()| PolicyOutcome::Removed),
+                PolicyChange::Extend(group) => {
+                    dependency_policy::extend(&store, &common, &group, today)
+                        .map(PolicyOutcome::Extended)
                 }
-                PolicyChange::Extend(id) => dependency_policy::extend(&store, &common, &id, today)
-                    .map(PolicyOutcome::Extended),
             })
             .await
         })

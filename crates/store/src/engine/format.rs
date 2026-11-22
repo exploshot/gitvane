@@ -10,6 +10,7 @@ use shared_errors::Error;
 use super::{
     committer::begin_immediate,
     dependency_inventory_migration::clear_dependency_inventory,
+    dependency_policy_migration::migrate_dependency_policies,
     keyspace::RecordKey,
     registry::FORMAT_VERSION,
     repository_settings_migration::migrate_repository_settings,
@@ -21,7 +22,7 @@ use crate::{
     sql::network_mount::is_local_filesystem,
 };
 
-pub const ENGINE_FORMAT: u32 = 3;
+pub const ENGINE_FORMAT: u32 = 4;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -36,7 +37,7 @@ pub enum MigrationBackup {
 pub type MigrationStep = fn(&mut EngineTable<'_>) -> Result<(), Error>;
 
 pub(super) const MIGRATION_STEPS: &[MigrationStep] =
-    &[migrate_repository_settings, clear_dependency_inventory];
+    &[migrate_repository_settings, clear_dependency_inventory, migrate_dependency_policies];
 
 pub fn backup_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();

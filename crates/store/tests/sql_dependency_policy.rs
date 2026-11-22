@@ -11,8 +11,7 @@ const REPOSITORY_B: &str = "/repo/b/.git";
 
 fn policy(index: usize, kind: PolicyKind) -> DependencyPolicy {
     DependencyPolicy {
-        id: format!("p{index}"),
-        group: format!("g{index}"),
+        head_kind: kind,
         kind,
         ecosystem: Ecosystem::CratesIo,
         package: format!("crate-{index}"),

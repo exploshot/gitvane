@@ -30,8 +30,7 @@ pub enum PolicyScope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyPolicy {
-    pub id: String,
-    pub group: String,
+    pub head_kind: PolicyKind,
     pub kind: PolicyKind,
     pub ecosystem: Ecosystem,
     pub package: String,
@@ -44,6 +43,43 @@ pub struct DependencyPolicy {
     pub set_at_day: i64,
     pub next_version: Option<String>,
     pub advisory: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyGroup {
+    pub kind: PolicyKind,
+    pub ecosystem: Ecosystem,
+    pub package: String,
+    pub manifest: Option<String>,
+}
+
+impl DependencyPolicy {
+    pub fn in_group(&self, group: &PolicyGroup) -> bool {
+        self.head_kind == group.kind
+            && self.ecosystem == group.ecosystem
+            && self.package == group.package
+            && self.manifest == group.manifest
+    }
+
+    pub fn group(&self) -> PolicyGroup {
+        PolicyGroup {
+            kind: self.head_kind,
+            ecosystem: self.ecosystem,
+            package: self.package.clone(),
+            manifest: self.manifest.clone(),
+        }
+    }
+}
+
+impl DependencyPolicyDraft {
+    pub fn group(&self) -> PolicyGroup {
+        PolicyGroup {
+            kind: self.kind,
+            ecosystem: self.ecosystem,
+            package: self.package.clone(),
+            manifest: self.manifest.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

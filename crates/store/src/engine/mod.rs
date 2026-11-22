@@ -1,6 +1,7 @@
 mod committer;
 mod compaction;
 mod dependency_inventory_migration;
+mod dependency_policy_migration;
 mod foreign_commits;
 mod format;
 mod inspect;

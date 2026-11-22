@@ -261,7 +261,7 @@ pub const RECENT_REPOSITORIES: Keyspace<StoredRecentRepository> =
     Keyspace::new("durable.recent_repositories", &[0x60, 0x01], 1, DurabilityClass::Synced);
 
 pub const DEPENDENCY_POLICIES: Keyspace<DependencyPolicyState> =
-    Keyspace::new("durable.dependency_policies", &[0x62, 0x01], 1, DurabilityClass::Synced);
+    Keyspace::new("durable.dependency_policies", &[0x62, 0x01], 2, DurabilityClass::Synced);
 
 pub const LOCAL_CHECK_DEFINITIONS: Keyspace<LocalCheckDefinition> =
     Keyspace::new("durable.local_check_definitions", &[0x61, 0x01], 1, DurabilityClass::Synced);

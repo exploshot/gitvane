@@ -29,6 +29,8 @@ mod commit_index;
 mod commit_index_layout_migration;
 #[path = "../commit_node_cache.rs"]
 mod commit_node_cache;
+#[path = "../dependency_policy_migration.rs"]
+mod dependency_policy_migration;
 #[path = "../durable_payload_limit.rs"]
 mod durable_payload_limit;
 #[path = "../durable_workspace.rs"]

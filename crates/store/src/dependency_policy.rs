@@ -20,7 +20,7 @@ fn validate(state: &DependencyPolicyState) -> Result<()> {
     }
     let oversized = state.policies.iter().any(|policy| {
         policy.reason.len() > MAX_POLICY_REASON_BYTES
-            || [&policy.id, &policy.group, &policy.package, &policy.version, &policy.set_by]
+            || [&policy.package, &policy.version, &policy.set_by]
                 .into_iter()
                 .chain(
                     [&policy.manifest, &policy.next_version, &policy.advisory]

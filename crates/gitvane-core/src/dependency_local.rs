@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dependency_insights::inventory::diff_inventories;
 use dependency_insights::policy::{
-    RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, risk_group, update_kind,
+    RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, parse_version, risk_group,
+    update_kind,
 };
 use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
@@ -878,9 +879,9 @@ fn release_update(releases: &ReleaseAvailability, resolved: &str) -> Result<Opti
     else {
         return Ok(None);
     };
-    let newer = semver::Version::parse(latest).map_err(|error| invalid(&error.to_string()))?
-        > semver::Version::parse(resolved).map_err(|error| invalid(&error.to_string()))?;
-    Ok(newer.then(|| update_kind(resolved, latest)))
+    let latest = parse_version(latest)?;
+    let resolved = parse_version(resolved)?;
+    Ok((latest > resolved).then(|| update_kind(&resolved, &latest)))
 }
 
 fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bool> {
@@ -973,7 +974,7 @@ where
         };
         let status = match evaluate(&input, policies, fetch.today) {
             Ok(status) => {
-                let risk = risk_group(&status, &resolved.version, target);
+                let risk = risk_group(&status, update);
                 ReleaseStatus::Evaluated { status, risk }
             }
             Err(_) => {

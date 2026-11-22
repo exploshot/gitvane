@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 
+use semver::Version;
 use shared_errors::{Error, Result};
 use shared_types::{
     DependencyPolicy, DependencyPolicyState, EXTEND_DAYS, Ecosystem, MAX_POLICY_HORIZON_DAYS,
@@ -58,20 +59,6 @@ pub(crate) fn is_active(policy: &DependencyPolicy, today: i64) -> bool {
     policy.until_day.is_none_or(|until| until > today)
 }
 
-fn leading_number(text: &str) -> Option<u64> {
-    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().ok()
-}
-
-fn breaking_key(version: &str) -> Option<(u64, u64)> {
-    let mut parts = version.trim_start_matches('v').split('.');
-    let major = leading_number(parts.next()?)?;
-    if major != 0 {
-        return Some((major, 0));
-    }
-    Some((0, leading_number(parts.next()?)?))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum UpdateKind {
     Patch,
@@ -79,42 +66,38 @@ pub enum UpdateKind {
     Major,
 }
 
-fn minor_number(version: &str) -> Option<u64> {
-    leading_number(version.trim_start_matches('v').split('.').nth(1)?)
+pub fn parse_version(text: &str) -> Result<Version> {
+    Version::parse(text.trim_start_matches('v')).map_err(|error| invalid(&error.to_string()))
 }
 
-fn numeric_key(version: &str) -> Option<[u64; 3]> {
-    let mut parts = version.trim_start_matches('v').split('.');
-    Some([
-        leading_number(parts.next()?)?,
-        leading_number(parts.next()?)?,
-        leading_number(parts.next()?)?,
-    ])
+fn breaking_key(version: &Version) -> (u64, u64, u64) {
+    match (version.major, version.minor) {
+        (0, 0) => (0, 0, version.patch),
+        (0, minor) => (0, minor, 0),
+        (major, _) => (major, 0, 0),
+    }
 }
 
 pub fn compare_versions(left: &str, right: &str) -> Ordering {
-    numeric_key(left).cmp(&numeric_key(right)).then_with(|| left.cmp(right))
+    parse_version(left).ok().cmp(&parse_version(right).ok()).then_with(|| left.cmp(right))
 }
 
-pub fn update_kind(current: &str, latest: &str) -> UpdateKind {
-    if is_major_update(current, latest) {
+pub fn update_kind(current: &Version, latest: &Version) -> UpdateKind {
+    if breaking_key(latest) > breaking_key(current) {
         UpdateKind::Major
-    } else if minor_number(current) != minor_number(latest) {
+    } else if current.minor != latest.minor {
         UpdateKind::Minor
     } else {
         UpdateKind::Patch
     }
 }
 
-fn is_major_update(current: &str, latest: &str) -> bool {
-    match (breaking_key(current), breaking_key(latest)) {
-        (Some(current), Some(latest)) => latest > current,
-        _ => false,
-    }
+fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
 }
 
 fn overflow() -> Error {
-    Error::Validation { reason: DAY_OVERFLOW.to_owned() }
+    invalid(DAY_OVERFLOW)
 }
 
 fn days_between(later: i64, earlier: i64) -> Result<i64> {
@@ -139,7 +122,11 @@ fn active_policy(
                 version: policy.version.clone(),
                 expires_day: policy.until_day,
             },
-            PolicyKind::Stay if is_major_update(input.current, input.latest) => {
+            PolicyKind::Stay => {
+                let current = parse_version(input.current)?;
+                if update_kind(&current, &parse_version(input.latest)?) != UpdateKind::Major {
+                    continue;
+                }
                 UpdateStatus::Stayed {
                     version: policy.version.clone(),
                     expires_day: policy.until_day,
@@ -219,7 +206,7 @@ pub fn evaluate(
     Ok(UpdateStatus::Outdated { lapsed })
 }
 
-pub fn risk_group(status: &UpdateStatus, current: &str, latest: &str) -> RiskGroup {
+pub fn risk_group(status: &UpdateStatus, update: Option<UpdateKind>) -> RiskGroup {
     match status {
         UpdateStatus::UpToDate => RiskGroup::UpToDate,
         UpdateStatus::Vulnerable { .. } => RiskGroup::Vulnerable,
@@ -228,7 +215,7 @@ pub fn risk_group(status: &UpdateStatus, current: &str, latest: &str) -> RiskGro
         | UpdateStatus::Skipped { .. }
         | UpdateStatus::Stayed { .. }
         | UpdateStatus::Waived { .. } => RiskGroup::DeferredOrSkipped,
-        UpdateStatus::Outdated { .. } if update_kind(current, latest) == UpdateKind::Major => {
+        UpdateStatus::Outdated { .. } if update == Some(UpdateKind::Major) => {
             RiskGroup::MajorBehind
         }
         UpdateStatus::Outdated { .. } => RiskGroup::MinorBehind,
@@ -236,68 +223,65 @@ pub fn risk_group(status: &UpdateStatus, current: &str, latest: &str) -> RiskGro
 }
 
 pub fn validate_policy(policy: &DependencyPolicy, acknowledged: bool, today: i64) -> Result<()> {
-    let invalid = |reason: &str| Err(Error::Validation { reason: reason.to_owned() });
     if policy.reason.trim().is_empty() {
-        return invalid(REASON_REQUIRED);
+        return Err(invalid(REASON_REQUIRED));
     }
     if policy.reason.len() > MAX_POLICY_REASON_BYTES {
-        return invalid(REASON_TOO_LONG);
+        return Err(invalid(REASON_TOO_LONG));
     }
     if policy.package.trim().is_empty() || policy.version.trim().is_empty() {
-        return invalid(TARGET_REQUIRED);
+        return Err(invalid(TARGET_REQUIRED));
     }
     let manifest_valid = match policy.scope {
         PolicyScope::Repository => policy.manifest.is_none(),
         PolicyScope::Manifest => policy.manifest.as_deref().is_some_and(|m| !m.trim().is_empty()),
     };
     if !manifest_valid {
-        return invalid(MANIFEST_SCOPE);
+        return Err(invalid(MANIFEST_SCOPE));
     }
     let until_required = matches!(policy.kind, PolicyKind::Defer | PolicyKind::Waiver);
     let horizon = match policy.until_day {
-        None if until_required => return invalid(EXPIRY_REQUIRED),
+        None if until_required => return Err(invalid(EXPIRY_REQUIRED)),
         Some(until) => Some(days_between(until, today)?),
         None => None,
     };
     match horizon {
-        Some(days) if days <= 0 => return invalid(EXPIRY_PAST),
-        Some(days) if days > MAX_POLICY_HORIZON_DAYS => return invalid(EXPIRY_TOO_FAR),
+        Some(days) if days <= 0 => return Err(invalid(EXPIRY_PAST)),
+        Some(days) if days > MAX_POLICY_HORIZON_DAYS => return Err(invalid(EXPIRY_TOO_FAR)),
         _ => {}
     }
     if policy.kind == PolicyKind::Waiver {
         if policy.advisory.as_deref().is_none_or(|advisory| advisory.trim().is_empty()) {
-            return invalid(WAIVER_ADVISORY_REQUIRED);
+            return Err(invalid(WAIVER_ADVISORY_REQUIRED));
         }
         if !acknowledged {
-            return invalid(WAIVER_ACKNOWLEDGEMENT_REQUIRED);
+            return Err(invalid(WAIVER_ACKNOWLEDGEMENT_REQUIRED));
         }
         if horizon.is_some_and(|days| days > WAIVER_MAX_DAYS) {
-            return invalid(WAIVER_TOO_LONG);
+            return Err(invalid(WAIVER_TOO_LONG));
         }
     }
     Ok(())
 }
 
 pub fn extended_until(group: &[&DependencyPolicy], today: i64) -> Result<i64> {
-    let invalid = |reason: &str| Err(Error::Validation { reason: reason.to_owned() });
     let Some(until) = group.iter().find_map(|policy| policy.until_day) else {
-        return if group.is_empty() {
-            invalid(EMPTY_GROUP)
-        } else {
-            invalid(EXTEND_WITHOUT_EXPIRY)
-        };
+        let reason = if group.is_empty() { EMPTY_GROUP } else { EXTEND_WITHOUT_EXPIRY };
+        return Err(invalid(reason));
     };
     let extended = until.max(today).checked_add(EXTEND_DAYS).ok_or_else(overflow)?;
-    let mut cap = None;
-    for policy in group.iter().filter(|policy| policy.kind == PolicyKind::Waiver) {
-        let waiver_cap = policy.set_at_day.checked_add(WAIVER_MAX_DAYS).ok_or_else(overflow)?;
-        cap = match cap {
-            Some(current) => Some(i64::min(current, waiver_cap)),
-            None => Some(waiver_cap),
-        };
+    if days_between(extended, today)? > MAX_POLICY_HORIZON_DAYS {
+        return Err(invalid(EXPIRY_TOO_FAR));
     }
+    let cap = group
+        .iter()
+        .filter(|policy| policy.kind == PolicyKind::Waiver)
+        .map(|policy| policy.set_at_day.checked_add(WAIVER_MAX_DAYS).ok_or_else(overflow))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .min();
     if cap.is_some_and(|cap| extended > cap) {
-        return invalid(EXTEND_PAST_CAP);
+        return Err(invalid(EXTEND_PAST_CAP));
     }
     Ok(extended)
 }

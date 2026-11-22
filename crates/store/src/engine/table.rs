@@ -73,3 +73,25 @@ pub(super) fn write_format_version(table: &mut EngineTable<'_>, format: u32) -> 
         .map_err(store_err("insert", FORMAT_VERSION.name()))?;
     Ok(())
 }
+
+pub(super) fn rewrite_keyspace<V>(
+    table: &mut EngineTable<'_>,
+    keyspace: &Keyspace<V>,
+    rewrite: impl Fn(&[u8]) -> Result<Vec<u8>, Error>,
+) -> Result<(), Error> {
+    let prefix = keyspace.prefix().bytes;
+    let mut upgraded = Vec::new();
+    for entry in table.range(prefix..).map_err(store_err("range", keyspace.name()))? {
+        let (key, stored) = entry.map_err(store_err("iter", keyspace.name()))?;
+        if !key.value().starts_with(prefix) {
+            break;
+        }
+        upgraded.push((key.value().to_vec(), rewrite(stored.value())?));
+    }
+    for (key, record) in upgraded {
+        table
+            .insert(key.as_slice(), record.as_slice())
+            .map_err(store_err("insert", keyspace.name()))?;
+    }
+    Ok(())
+}

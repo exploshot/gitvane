@@ -7,7 +7,7 @@ use gpui::{
     Stateful, Window, div, point, px,
 };
 use shared_errors::{Error, Result};
-use shared_types::DependencyInsight;
+use shared_types::{DependencyInsight, PolicyGroup};
 
 use super::insights::draft_field;
 use super::{DiffSlot, RepositoryState, RepositoryView};
@@ -424,11 +424,11 @@ impl RepositoryView {
     fn change_listed_policy(
         &mut self,
         index: usize,
-        change: fn(String) -> PolicyChange,
+        change: fn(PolicyGroup) -> PolicyChange,
         cx: &mut Context<Self>,
     ) {
-        match self.dependencies_in(DiffSlot::History).policy_id(index) {
-            Ok(id) => self.change_dependency_policy(change(id), cx),
+        match self.dependencies_in(DiffSlot::History).policy_group(index) {
+            Ok(group) => self.change_dependency_policy(change(group), cx),
             Err(error) => {
                 self.report_operation_error(copy::DEPENDENCY_POLICY_SAVE_FAILED, &error, cx);
             }

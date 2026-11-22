@@ -19,7 +19,7 @@ use shared_types::{
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryOutcome,
     DependencyNode, DependencyOrigin, DependencyOriginOutcome, DependencyPolicy,
     DependencyPolicyDraft, DependencyPolicyState, DependencyRelation, DependencyUnavailable,
-    Ecosystem, PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState,
+    Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState,
 };
 
 use super::LoadGate;
@@ -1767,11 +1767,11 @@ impl DependencyInsightsModel {
         Ok(form.build(&target, today, set_by))
     }
 
-    pub fn policy_id(&self, index: usize) -> Result<String> {
+    pub fn policy_group(&self, index: usize) -> Result<PolicyGroup> {
         self.inventory
             .policies
             .get(index)
-            .map(|policy| policy.id.clone())
+            .map(DependencyPolicy::group)
             .ok_or_else(|| policy_error(copy::DEPENDENCY_POLICY_STALE))
     }
 

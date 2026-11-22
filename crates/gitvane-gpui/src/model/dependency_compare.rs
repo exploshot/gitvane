@@ -72,7 +72,6 @@ impl DeltaKind {
 pub struct DeltaProfile {
     pub risk: RiskGroup,
     pub status: StatusFacet,
-    pub update: Option<UpdateKind>,
     pub relation: RelationFacet,
 }
 

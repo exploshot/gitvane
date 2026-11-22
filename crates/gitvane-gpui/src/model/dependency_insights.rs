@@ -903,7 +903,6 @@ impl InventoryData {
         Some(DeltaProfile {
             risk: facts.risk,
             status: facts.facet,
-            update: facts.update(),
             relation: RelationFacet::of(&node.relation),
         })
     }

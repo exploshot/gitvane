@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Role, SharedString, Window, div, px, rgb};
+use gpui::{AnyElement, App, Div, Role, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{BadgeTone, badge, muted_text, named, pressable, search_field, section_title};
 use crate::copy;
 use crate::element_ids::{
-    PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR, PALETTE_SELECTOR,
-    palette_row_selector,
+    PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR, PALETTE_LIST_ID,
+    PALETTE_SELECTOR, palette_row_selector,
 };
 use crate::model::{CommandPalette, PaletteEntry, PaletteTarget};
 use crate::molecules::{disabled_reason, empty_state};
@@ -86,15 +86,13 @@ pub fn command_palette(
     entries: &[PaletteEntry],
     palette: &CommandPalette,
     on_pick: &PickHandler,
-) -> Div {
+) -> Stateful<Div> {
     let active = palette.active(entries.len());
     let empty = entries
         .is_empty()
         .then(|| empty_state(copy::PALETTE_NO_MATCHES, None, PALETTE_EMPTY_SELECTOR));
     div()
         .id(PALETTE_SELECTOR)
-        .role(Role::ListBox)
-        .aria_label(copy::PALETTE_LABEL)
         .debug_selector(|| PALETTE_SELECTOR.to_owned())
         .flex()
         .flex_col()
@@ -111,5 +109,11 @@ pub fn command_palette(
             copy::PALETTE_PLACEHOLDER,
         )))
         .children(empty)
-        .children(palette_rows(entries, active, on_pick))
+        .child(
+            div()
+                .id(PALETTE_LIST_ID)
+                .role(Role::ListBox)
+                .aria_label(copy::PALETTE_LABEL)
+                .children(palette_rows(entries, active, on_pick)),
+        )
 }

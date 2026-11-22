@@ -415,6 +415,7 @@ pub const SHORTCUTS_FILTER_ID: &str = "shortcuts-filter";
 pub const SHORTCUTS_FILTER_SELECTOR: &str = "shortcuts-filter";
 pub const SHORTCUTS_EMPTY_SELECTOR: &str = "shortcuts-empty";
 pub const PALETTE_SELECTOR: &str = "command-palette";
+pub const PALETTE_LIST_ID: &str = "command-palette-list";
 pub const PALETTE_FILTER_ID: &str = "command-palette-filter";
 pub const PALETTE_FILTER_SELECTOR: &str = "command-palette-filter";
 pub const PALETTE_EMPTY_SELECTOR: &str = "command-palette-empty";

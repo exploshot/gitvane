@@ -33,10 +33,6 @@ fn menu_body(label: impl IntoElement, shortcut: Option<SharedString>, destructiv
         }))
 }
 
-fn menu_item(row: Stateful<Div>, label: SharedString) -> Stateful<Div> {
-    named(row, Role::MenuItem, label)
-}
-
 pub fn menu_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -45,7 +41,11 @@ pub fn menu_row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
-    menu_item(pressable(menu_body(label.clone(), None, destructive), id, enabled, on_click), label)
+    named(
+        pressable(menu_body(label.clone(), None, destructive), id, enabled, on_click),
+        Role::MenuItem,
+        label,
+    )
 }
 
 pub fn icon_label(glyph: Svg, label: impl Into<SharedString>) -> Div {
@@ -61,13 +61,14 @@ pub fn icon_menu_row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
-    menu_item(
+    named(
         pressable(
             menu_body(icon_label(glyph, label.clone()), None, destructive),
             id,
             enabled,
             on_click,
         ),
+        Role::MenuItem,
         label,
     )
 }
@@ -86,8 +87,9 @@ pub fn reason_menu_row(
 ) -> Stateful<Div> {
     let enabled = reason.is_none();
     let label = label.into();
-    menu_item(
+    named(
         pressable(menu_body(label.clone(), shortcut, destructive), id, enabled, on_click),
+        Role::MenuItem,
         label,
     )
     .when_some(reason, |row, reason| row.aria_description(reason.clone()).hint(reason))

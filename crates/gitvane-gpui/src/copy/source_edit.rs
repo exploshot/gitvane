@@ -1,5 +1,3 @@
-pub const SOURCE_EDIT: &str = "Edit file";
-pub const SOURCE_READ_ONLY: &str = "Read-only";
 pub const SOURCE_LABEL: &str = "File contents";
 pub const SOURCE_SAVE: &str = "Save file";
 pub const SOURCE_CANCEL: &str = "Cancel editing";

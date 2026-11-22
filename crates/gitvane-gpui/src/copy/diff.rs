@@ -1,7 +1,5 @@
 use shared_types::settings_schema::group_digits;
 
-pub const SOURCE_READ_ONLY_REASON: &str =
-    "Only the working-tree comparison of the active checkout can be edited.";
 pub const JOB_LOADING_DIFF: &str = "Loading diff";
 pub const JOB_LOADING_IMAGE: &str = "Loading image";
 pub const DIFF_LOAD_FAILED: &str = "Could not load the diff";
@@ -11,6 +9,11 @@ pub const DIFF_TOO_LARGE: &str = "This diff is too large to display";
 pub const DIFF_NO_CHANGES: &str = "This commit has no file changes";
 pub const DIFF_LAYOUT_UNIFIED: &str = "Unified";
 pub const DIFF_LAYOUT_SPLIT: &str = "Split";
+pub const DIFF_EDIT_IN_WORKING_DIRECTORY: &str = "Edit in Working Directory";
+pub const DIFF_PATH_SEPARATOR: char = '/';
+pub const HUNK_STAGE: &str = "Stage Hunk";
+pub const HUNK_UNSTAGE: &str = "Unstage Hunk";
+pub const HUNK_DISCARD: &str = "Discard Hunk";
 pub const DIFF_FOCUS: &str = "Expand diff";
 pub const DIFF_CLOSE: &str = "Close diff";
 pub const HUNK_PREVIOUS: &str = "Prev hunk";
@@ -51,9 +54,6 @@ pub const DIFF_MARKER_ADDITION: &str = "+";
 pub const DIFF_MARKER_DELETION: &str = "−";
 pub const DIFF_MARKER_CONTEXT: &str = " ";
 
-pub fn diff_summary(short: &str, files: usize) -> String {
-    format!("{short} · {files} files")
-}
 pub const DIFF_CONTEXT_ABOVE: &str = "Show context above";
 pub const DIFF_CONTEXT_BELOW: &str = "Show context below";
 pub const DIFF_CONTEXT_UNCHANGED: &str = "unchanged lines";

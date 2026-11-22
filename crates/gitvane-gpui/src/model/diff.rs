@@ -53,13 +53,6 @@ impl DiffLayout {
             Self::Split => copy::DIFF_LAYOUT_SPLIT,
         }
     }
-
-    pub fn other(self) -> Self {
-        match self {
-            Self::Unified => Self::Split,
-            Self::Split => Self::Unified,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -868,6 +861,14 @@ impl DiffModel {
             .enumerate()
             .filter(|(_, row)| matches!(row, DiffRow::Hunk { .. }))
             .map(|(index, _)| index)
+    }
+
+    pub fn file_at(&self, top: usize) -> Option<&SharedString> {
+        let end = top.min(self.rows.len().checked_sub(1)?);
+        self.rows.get(..=end)?.iter().rev().find_map(|row| match row {
+            DiffRow::File(file) => Some(&file.title),
+            _ => None,
+        })
     }
 
     pub fn hunk_step(&self, top: usize, forward: bool) -> Option<usize> {

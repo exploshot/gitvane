@@ -80,6 +80,9 @@ pub struct Palette {
     pub teal: u32,
     pub pink: u32,
     pub diff_surface: u32,
+    pub diff_gutter: u32,
+    pub diff_gutter_addition_bg: Tint,
+    pub diff_gutter_deletion_bg: Tint,
     pub diff_addition_bg: Tint,
     pub diff_deletion_bg: Tint,
     pub diff_hunk_bg: Tint,
@@ -152,6 +155,9 @@ const DARK: Palette = Palette {
     teal: 0x2dd4bf,
     pink: 0xf472b6,
     diff_surface: 0x0c0e14,
+    diff_gutter: 0x07090d,
+    diff_gutter_addition_bg: tint(0x3fb950, 24),
+    diff_gutter_deletion_bg: tint(0xf85149, 24),
     diff_addition_bg: tint(0x3fb950, 10),
     diff_deletion_bg: tint(0xf85149, 10),
     diff_hunk_bg: tint(0x4c8dff, 6),
@@ -206,6 +212,9 @@ const LIGHT: Palette = Palette {
     teal: 0x087f73,
     pink: 0xc13e83,
     diff_surface: 0xffffff,
+    diff_gutter: 0xf1f2f4,
+    diff_gutter_addition_bg: tint(0x218739, 20),
+    diff_gutter_deletion_bg: tint(0xc9362b, 20),
     diff_addition_bg: tint(0x218739, 9),
     diff_deletion_bg: tint(0xc9362b, 9),
     diff_hunk_bg: tint(0x2367c9, 6),
@@ -784,6 +793,8 @@ pub const DIFF_MARKER_WIDTH_PX: f32 = 20.0;
 pub const DIFF_BAR_WIDTH_PX: f32 = 2.0;
 pub const DIFF_CHAR_ADVANCE_RATIO: f32 = 0.62;
 pub const DIFF_HEADER_PADDING_X_PX: f32 = 12.0;
+pub const DIFF_HUNK_BUTTON_PADDING_X_PX: f32 = 8.0;
+pub const DIFF_TOOLBAR_GAP_PX: f32 = 8.0;
 pub const DIFF_WORD_CHANGE_PERCENT: u32 = 22;
 pub const DIFF_WORD_CHANGE_UNDERLINE_PX: f32 = 1.0;
 pub const DEPENDENCY_TOKEN_UNDERLINE_PX: f32 = 1.0;

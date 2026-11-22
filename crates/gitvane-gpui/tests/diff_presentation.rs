@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gitvane_gpui::atoms::{line_background, line_bar, line_foreground};
+use gitvane_gpui::atoms::{gutter_background, line_background, line_bar, line_foreground};
 use gitvane_gpui::element_ids::{
     DIFF_GUTTER_SELECTOR, DIFF_HUNK_SELECTOR, DIFF_MARKER_SELECTOR, DIFF_PINNED_SELECTOR,
     diff_line_selector,
@@ -372,6 +372,21 @@ fn line_tones_follow_the_origin_and_selection() {
     assert_eq!(line_bar(None, false), transparent_black());
     assert_eq!(line_bar(origins[0], true), rgb(palette.accent).into());
     assert_eq!(line_bar(None, true), rgb(palette.accent).into());
+}
+
+#[test]
+fn gutters_are_darker_than_the_surface_and_take_the_change_tint() {
+    let palette = theme::palette();
+    let addition = gutter_background(Some(DiffLineOrigin::Addition));
+    let deletion = gutter_background(Some(DiffLineOrigin::Deletion));
+    let plain = [Some(DiffLineOrigin::Context), None].map(gutter_background);
+    assert_eq!(plain, [palette.diff_gutter; 2]);
+    assert_eq!(addition, theme::composite(palette.diff_gutter, palette.diff_gutter_addition_bg));
+    assert_eq!(deletion, theme::composite(palette.diff_gutter, palette.diff_gutter_deletion_bg));
+    assert_ne!(addition, deletion);
+    assert_ne!(addition, palette.diff_gutter);
+    assert_ne!(deletion, palette.diff_gutter);
+    assert_ne!(palette.diff_gutter, palette.diff_surface);
 }
 
 #[test]

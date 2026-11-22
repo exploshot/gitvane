@@ -107,9 +107,25 @@ fn highlights(
         .collect()
 }
 
-fn gutter(number: Option<u32>) -> Div {
+pub fn gutter_background(origin: Option<DiffLineOrigin>) -> u32 {
+    let palette = theme::palette();
+    match origin {
+        Some(DiffLineOrigin::Addition) => {
+            theme::composite(palette.diff_gutter, palette.diff_gutter_addition_bg)
+        }
+        Some(DiffLineOrigin::Deletion) => {
+            theme::composite(palette.diff_gutter, palette.diff_gutter_deletion_bg)
+        }
+        Some(DiffLineOrigin::Context) | None => palette.diff_gutter,
+    }
+}
+
+fn gutter(number: Option<u32>, origin: Option<DiffLineOrigin>) -> Div {
     div()
         .debug_selector(|| DIFF_GUTTER_SELECTOR.to_owned())
+        .h_full()
+        .items_center()
+        .bg(rgb(gutter_background(origin)))
         .w(px(theme::DIFF_GUTTER_WIDTH_PX))
         .flex_none()
         .flex()
@@ -233,7 +249,7 @@ pub fn decorated_diff_line(
         .border_l(px(theme::DIFF_BAR_WIDTH_PX))
         .border_color(line_bar(origin, selected))
         .text_color(rgb(line_foreground(origin)))
-        .children(numbers.iter().copied().map(gutter))
+        .children(numbers.iter().copied().map(|number| gutter(number, origin)))
         .child(
             div()
                 .debug_selector(|| DIFF_MARKER_SELECTOR.to_owned())

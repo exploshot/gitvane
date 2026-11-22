@@ -9,12 +9,12 @@ pub use gpui_kit_assets::IconName;
 
 gpui_kit_assets::icon_assets!(pub IconAssets, [
     Archive, Bot, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
-    ChevronsLeft, ChevronsRight, CircleCheck, CircleDot, CircleX, Clock, Copy, Database,
+    ChevronsLeft, ChevronsRight, ChevronsUp, CircleCheck, CircleDot, CircleX, Clock, Columns2, Copy, Database,
     Download, Ellipsis, ExternalLink, Eye, EyeOff, File, FileDiff, FileMinus, FilePlus,
     FileSymlink, Folder, FolderDown, FolderGit2, FolderTree, GitBranch, GitCompareArrows,
     GitMerge, GitPullRequest, Github, Gitlab, Globe, GripVertical, House, Info, KeyRound, Keyboard,
     Layers, ListFilter, ListOrdered, Loader, LoaderCircle, Maximize2, MessageSquare, MessageSquarePlus,
-    Minimize2, Minus, Palette, PanelRightClose, PanelRightOpen, Pencil, Pin, Plus, Redo2, RefreshCw,
+    Minimize2, Minus, Palette, PanelRightClose, PanelRightOpen, Pencil, Pin, Plus, Redo2, RefreshCw, Rows2,
     ScanSearch, Search, Server, Settings, Shield, Square, Tag, TriangleAlert, Undo2, Upload, X, ZoomIn,
     ZoomOut,
 ]);

@@ -119,7 +119,7 @@ fn toggling_the_layout_rebuilds_rows_without_a_reload() {
     assert_eq!(model.len(), 7);
     model.set_layout(DiffLayout::Split);
     assert_eq!(model.len(), 6);
-    assert_eq!(model.layout().other(), DiffLayout::Unified);
+    assert_eq!(model.layout(), DiffLayout::Split);
 }
 
 #[test]

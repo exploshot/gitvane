@@ -505,7 +505,6 @@ pub fn split_hit_selector(handle_id: &str) -> String {
 pub const DIFF_FOCUS_ID: &str = "diff-focus";
 pub const DIFF_CLOSE_ID: &str = "diff-close";
 pub const DIFF_EDIT_ID: &str = "diff-edit";
-pub const DIFF_READ_ONLY_ID: &str = "diff-read-only";
 pub const SOURCE_EDITOR_ID: &str = "source-editor";
 pub const SOURCE_EDITOR_SELECTOR: &str = "source-editor-panel";
 pub const SOURCE_SAVE_ID: &str = "source-save";
@@ -703,7 +702,8 @@ pub fn commit_ref_chip_selector(sha: &str) -> String {
 pub const DIFF_LIST_ID: &str = "diff-list";
 pub const DIFF_LIST_SELECTOR: &str = "diff-list";
 pub const DIFF_EMPTY_SELECTOR: &str = "diff-empty";
-pub const DIFF_LAYOUT_TOGGLE_ID: &str = "diff-layout-toggle";
+pub const DIFF_LAYOUT_UNIFIED_ID: &str = "diff-layout-unified";
+pub const DIFF_LAYOUT_SPLIT_ID: &str = "diff-layout-split";
 pub const DIFF_HEADER_SELECTOR: &str = "diff-header";
 pub const DIFF_PINNED_SELECTOR: &str = "diff-pinned";
 pub const DIFF_HUNK_SELECTOR: &str = "diff-hunk";

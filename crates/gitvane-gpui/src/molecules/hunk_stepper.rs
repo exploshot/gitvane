@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Window, div};
 
-use crate::atoms::{muted_text, text_action};
+use crate::atoms::{IconButtonKind, IconName, icon_button, muted_text};
 
 pub struct HunkStep {
     pub id: &'static str,
@@ -23,13 +23,20 @@ pub fn hunk_stepper(
     div()
         .flex()
         .items_center()
-        .gap_3()
-        .child(text_action(
+        .gap_1()
+        .child(icon_button(
             props.previous.id,
+            IconName::ChevronUp,
             props.previous.label,
-            props.previous.enabled,
+            IconButtonKind::Compact { enabled: props.previous.enabled },
             on_previous,
         ))
-        .child(text_action(props.next.id, props.next.label, props.next.enabled, on_next))
+        .child(icon_button(
+            props.next.id,
+            IconName::ChevronDown,
+            props.next.label,
+            IconButtonKind::Compact { enabled: props.next.enabled },
+            on_next,
+        ))
         .child(muted_text(props.position))
 }

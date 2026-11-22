@@ -121,3 +121,21 @@ fn the_window_control_glyphs_are_loadable_and_distinct() {
     let unloadable: Vec<IconName> = glyphs.into_iter().filter(|name| !loads(*name)).collect();
     assert!(unloadable.is_empty(), "{unloadable:?}");
 }
+
+#[test]
+fn the_diff_toolbar_glyphs_are_loadable_and_distinct() {
+    let glyphs = [
+        IconName::Rows2,
+        IconName::Columns2,
+        IconName::ChevronsUp,
+        IconName::ChevronUp,
+        IconName::ChevronDown,
+        IconName::Maximize2,
+        IconName::Minimize2,
+        IconName::X,
+    ];
+    let distinct: HashSet<IconName> = glyphs.into_iter().collect();
+    assert_eq!(distinct.len(), glyphs.len());
+    let unloadable: Vec<IconName> = glyphs.into_iter().filter(|name| !loads(*name)).collect();
+    assert!(unloadable.is_empty(), "{unloadable:?}");
+}

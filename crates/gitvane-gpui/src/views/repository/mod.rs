@@ -3498,7 +3498,7 @@ impl RepositoryView {
                 WorkingGroup::Staged => Some(
                     hunk_actions(
                         hunk_unstage_id(file, hunk),
-                        if chosen > 0 { copy::ACTION_UNSTAGE_LINES } else { copy::ACTION_UNSTAGE },
+                        if chosen > 0 { copy::ACTION_UNSTAGE_LINES } else { copy::HUNK_UNSTAGE },
                         hunk,
                         move |_, _, cx| {
                             primary_entity.update(cx, |view, cx| {
@@ -3517,7 +3517,7 @@ impl RepositoryView {
                     Some(
                         hunk_actions(
                             hunk_stage_id(file, hunk),
-                            if chosen > 0 { copy::ACTION_STAGE_LINES } else { copy::ACTION_STAGE },
+                            if chosen > 0 { copy::ACTION_STAGE_LINES } else { copy::HUNK_STAGE },
                             hunk,
                             move |_, _, cx| {
                                 primary_entity.update(cx, |view, cx| {
@@ -3529,7 +3529,7 @@ impl RepositoryView {
                                 if chosen > 0 {
                                     copy::ACTION_DISCARD_LINES
                                 } else {
-                                    copy::ACTION_DISCARD
+                                    copy::HUNK_DISCARD
                                 },
                                 on_discard,
                             )),

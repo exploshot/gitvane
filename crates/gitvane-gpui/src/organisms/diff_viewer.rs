@@ -7,16 +7,16 @@ use gpui::{
 use shared_types::DiffLineOrigin;
 
 use crate::atoms::{
-    IconButtonKind, IconName, LineDecoration, TokenHover, TooltipExt, decorated_diff_line,
-    diff_line, focus_ring, icon_button, muted_text, pressable, scrolled_rows, scrolled_top,
-    text_action, virtual_list,
+    ButtonKind, IconButtonKind, IconName, LineDecoration, TokenHover, TooltipExt, button,
+    decorated_diff_line, diff_line, focus_ring, icon_button, muted_text, pressable, scrolled_rows,
+    scrolled_top, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR,
-    DIFF_HUNK_SELECTOR, DIFF_LAYOUT_TOGGLE_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR,
-    DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_READ_ONLY_ID,
-    diff_agent_marker_id, diff_line_id, diff_line_selector,
+    DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID,
+    DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR,
+    DIFF_PREVIOUS_HUNK_ID, diff_agent_marker_id, diff_line_id, diff_line_selector,
 };
 use crate::model::{
     AgentSuggestionRow, DependencyInsightsModel, DiffLayout, DiffLineView, DiffModel, DiffRow,
@@ -260,31 +260,137 @@ fn hunk_navigation(props: &DiffViewer) -> Option<Div> {
     ))
 }
 
-fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
-    let model = props.model;
-    let target = model.layout().other();
-    let action = Rc::clone(on_layout);
-    let focus = Rc::clone(props.on_focus);
-    let close = Rc::clone(props.on_close);
-    let focus_label = if props.focused { copy::DIFF_RESTORE } else { copy::DIFF_FOCUS };
-    let navigation = hunk_navigation(props);
+fn breadcrumb(title: &str) -> Div {
+    let palette = theme::palette();
+    let (directory, name) = match title.rsplit_once(copy::DIFF_PATH_SEPARATOR) {
+        Some((directory, name)) => (Some(directory), name),
+        None => (None, title),
+    };
     div()
-        .when(model.subject().is_some(), |header| {
-            header.debug_selector(|| DIFF_HEADER_SELECTOR.to_owned())
-        })
+        .flex()
+        .min_w_0()
+        .items_center()
+        .text_sm()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .children(directory.map(|directory| {
+            div()
+                .truncate()
+                .text_color(rgb(palette.text_muted))
+                .child(format!("{directory}{}", copy::DIFF_PATH_SEPARATOR))
+        }))
+        .child(
+            div()
+                .flex_none()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(palette.text))
+                .child(name.to_owned()),
+        )
+}
+
+fn layout_switch(current: DiffLayout, on_layout: &LayoutAction) -> Div {
+    let palette = theme::palette();
+    let option = |layout: DiffLayout, id: &'static str, glyph: IconName| {
+        let action = Rc::clone(on_layout);
+        icon_button(
+            id,
+            glyph,
+            layout.label(),
+            IconButtonKind::Toggle { pressed: current == layout },
+            move |_, _, cx| action(layout, cx),
+        )
+    };
+    div()
+        .flex()
+        .items_center()
+        .rounded(px(theme::RADIUS_MD_PX))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .child(option(DiffLayout::Unified, DIFF_LAYOUT_UNIFIED_ID, IconName::Rows2))
+        .child(option(DiffLayout::Split, DIFF_LAYOUT_SPLIT_ID, IconName::Columns2))
+}
+
+fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
+    let model = props.model;
+    let focus = Rc::clone(props.on_focus);
+    let (focus_glyph, focus_label) = match props.focused {
+        true => (IconName::Minimize2, copy::DIFF_RESTORE),
+        false => (IconName::Maximize2, copy::DIFF_FOCUS),
+    };
+    div()
         .flex()
         .items_center()
         .justify_between()
+        .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_1()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
+        .child(div().flex().items_center().children(props.on_edit.map(|edit| {
+            let edit = Rc::clone(edit);
+            button(
+                ButtonKind::Secondary,
+                DIFF_EDIT_ID,
+                copy::DIFF_EDIT_IN_WORKING_DIRECTORY,
+                true,
+                move |_, _, cx| edit(cx),
+            )
+        })))
         .child(
             div()
                 .flex()
                 .items_center()
+                .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
+                .children(hunk_navigation(props))
+                .children(model.has_expanded_context().then(|| {
+                    let less = Rc::clone(props.on_less_all);
+                    icon_button(
+                        DIFF_LESS_ALL_ID,
+                        IconName::ChevronsUp,
+                        copy::DIFF_CONTEXT_LESS,
+                        IconButtonKind::Compact { enabled: true },
+                        move |_, _, cx| less(cx),
+                    )
+                }))
+                .child(layout_switch(model.layout(), on_layout))
+                .child(icon_button(
+                    DIFF_FOCUS_ID,
+                    focus_glyph,
+                    focus_label,
+                    IconButtonKind::Compact { enabled: true },
+                    move |_, _, cx| focus(cx),
+                )),
+        )
+}
+
+fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
+    let model = props.model;
+    let close = Rc::clone(props.on_close);
+    let top = scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX);
+    div()
+        .flex()
+        .flex_col()
+        .when(model.subject().is_some(), |header| {
+            header.debug_selector(|| DIFF_HEADER_SELECTOR.to_owned())
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
                 .gap_2()
-                .child(focus_ring(
+                .px(px(theme::PANEL_PADDING_X_PX))
+                .py_1()
+                .border_b_1()
+                .border_color(rgb(theme::palette().border))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .children(model.file_at(top).map(|title| breadcrumb(title))),
+                )
+                .child(div().flex().items_center().gap_2().child(focus_ring(
                     icon_button(
                         DIFF_CLOSE_ID,
                         IconName::X,
@@ -293,38 +399,9 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                         move |_, window, cx| close(window, cx),
                     ),
                     props.close_focus,
-                ))
-                .children(model.subject().map(|short| {
-                    muted_text(SharedString::from(copy::diff_summary(short, model.file_count())))
-                })),
+                ))),
         )
-        .child(
-            div()
-                .flex()
-                .gap_3()
-                .child(match props.on_edit {
-                    Some(edit) => {
-                        let edit = Rc::clone(edit);
-                        text_action(DIFF_EDIT_ID, copy::SOURCE_EDIT, true, move |_, _, cx| edit(cx))
-                            .into_any_element()
-                    }
-                    None => muted_text(copy::SOURCE_READ_ONLY)
-                        .id(DIFF_READ_ONLY_ID)
-                        .hint(copy::SOURCE_READ_ONLY_REASON)
-                        .into_any_element(),
-                })
-                .children(navigation)
-                .children(model.has_expanded_context().then(|| {
-                    let less = Rc::clone(props.on_less_all);
-                    text_action(DIFF_LESS_ALL_ID, copy::DIFF_CONTEXT_LESS, true, move |_, _, cx| {
-                        less(cx)
-                    })
-                }))
-                .child(text_action(DIFF_LAYOUT_TOGGLE_ID, target.label(), true, move |_, _, cx| {
-                    action(target, cx)
-                }))
-                .child(text_action(DIFF_FOCUS_ID, focus_label, true, move |_, _, cx| focus(cx))),
-        )
+        .child(toolbar(props, on_layout))
 }
 
 pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {

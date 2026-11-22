@@ -128,6 +128,7 @@ pub const COMPARE_REVISION_TOO_LONG: &str = "That revision is too long";
 pub const COMPARE_NEEDS_COMMIT: &str = "Select a commit to compare with the current HEAD";
 pub const MENU_DELETE_BRANCH: &str = "Delete branch…";
 pub const VIEW_HISTORY: &str = "History";
+pub const VIEW_MENU: &str = "More repository views";
 pub const VIEW_PRS: &str = "PRs";
 pub const SWITCH_REPOSITORY: &str = "Switch repository";
 pub const SWITCHER_CHECKOUT: &str = "Check out branch";

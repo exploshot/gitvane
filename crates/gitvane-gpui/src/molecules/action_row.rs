@@ -52,8 +52,10 @@ pub fn action_row_with_label<A: Clone + 'static>(
         row.flex_col()
             .gap_1()
             .child(div().min_w_0().child(label))
-            .child(div().min_w_0().child(muted_text(detail.to_owned())))
-            .child(div().flex().flex_wrap().gap_3().children(cells))
+            .children(
+                (!detail.is_empty()).then(|| div().min_w_0().child(muted_text(detail.to_owned()))),
+            )
+            .children((!cells.is_empty()).then(|| div().flex().flex_wrap().gap_3().children(cells)))
     } else {
         row.items_center()
             .gap_3()

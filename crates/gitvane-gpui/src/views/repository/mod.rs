@@ -44,9 +44,10 @@ use crate::element_ids::{
     REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
     REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
-    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
+    WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
+    hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
+    view_menu_selected_selector,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -89,10 +90,10 @@ use crate::model::{ComposerAction, ComposerTab};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, GapAction, HashAction, InsightsToggleAction,
-    IssueHover, IssueOpen, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel,
-    centre_bar, centre_tab, choice_row, dropdown_host, file_selector, find_bar, hunk_actions,
-    labelled_action, menu_row, segmented_control, switcher_button, switcher_dropdown,
-    switcher_item_id,
+    IssueHover, IssueOpen, OverflowItem, OverflowMenu, RowContext, Segment, Switcher,
+    SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
+    file_selector, find_bar, hunk_actions, labelled_action, menu_row, overflow_menu,
+    segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
@@ -261,6 +262,7 @@ pub struct RepositoryView {
     graph_hover_target: Option<String>,
     subview: RepositorySubview,
     history_menu_open: bool,
+    views_menu_open: bool,
     context: ContextMenu,
     toolbar_menu: Option<ToolbarMenu>,
     switcher_menu: Option<SwitcherMenu>,
@@ -471,6 +473,7 @@ impl RepositoryView {
             graph_hover_target: None,
             subview: RepositorySubview::default(),
             history_menu_open: false,
+            views_menu_open: false,
             context: ContextMenu::default(),
             toolbar_menu: None,
             switcher_menu: None,
@@ -4526,6 +4529,7 @@ impl RepositoryView {
     }
 
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {
+        self.views_menu_open = false;
         if subview == self.subview {
             if self.overlay_open() || self.management.branch_form_open() {
                 self.close_panels();
@@ -4630,6 +4634,54 @@ impl RepositoryView {
         ]
     }
 
+    fn toggle_views_menu(&mut self, cx: &mut Context<Self>) {
+        self.switcher_menu = None;
+        self.toolbar_menu = None;
+        self.views_menu_open = !self.views_menu_open;
+        cx.notify();
+    }
+
+    fn dismiss_views_menu(&mut self, cx: &mut Context<Self>) {
+        self.views_menu_open = false;
+        cx.notify();
+    }
+
+    fn view_tabs(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+        let segments = self.view_segments(cx);
+        if !compact {
+            return segmented_control(segments);
+        }
+        let (active, rest) = segments.into_iter().partition::<Vec<_>, _>(|segment| segment.active);
+        let items = rest
+            .into_iter()
+            .filter(|segment| segment.enabled)
+            .map(|segment| OverflowItem {
+                id: view_menu_item_id(&segment.id),
+                selected_selector: view_menu_selected_selector(&segment.id),
+                label: segment.label,
+                selected: false,
+                on_click: segment.on_click,
+            })
+            .collect();
+        let menu = overflow_menu(
+            OverflowMenu {
+                trigger_id: VIEW_MENU_ID,
+                tooltip: copy::VIEW_MENU,
+                items,
+                open: self.views_menu_open,
+            },
+            Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_views_menu(cx))),
+            cx.listener(|this, _: &MouseDownEvent, _, cx| this.dismiss_views_menu(cx)),
+        );
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::TOOLBAR_GAP_PX))
+            .min_w_0()
+            .children((!active.is_empty()).then(|| segmented_control(active)))
+            .children(menu)
+    }
+
     pub fn parent_identity(&self) -> (PathBuf, SharedString) {
         (self.path.clone(), self.repository_label.clone())
     }
@@ -4718,7 +4770,7 @@ impl RepositoryView {
             .child(repository)
             .child(branch)
             .child(toolbar_divider())
-            .child(segmented_control(self.view_segments(cx)));
+            .child(self.view_tabs(compact, cx));
         surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
             .flex_row()

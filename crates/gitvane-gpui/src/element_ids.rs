@@ -260,6 +260,14 @@ pub fn tab_menu_selected_selector(index: usize) -> String {
     format!("{TAB_MENU_SELECTED_PREFIX}{index}")
 }
 
+pub fn view_menu_item_id(view: &str) -> SharedString {
+    format!("{VIEW_MENU_ITEM_PREFIX}{view}").into()
+}
+
+pub fn view_menu_selected_selector(view: &str) -> String {
+    format!("{VIEW_MENU_SELECTED_PREFIX}{view}")
+}
+
 pub fn tab_menu_repository_id(index: usize) -> SharedString {
     format!("{TAB_MENU_REPOSITORY_PREFIX}{index}").into()
 }
@@ -479,6 +487,9 @@ pub const SWITCHER_EMPTY_SELECTOR: &str = "switcher-empty";
 pub const SWITCHER_TITLE_SELECTOR: &str = "switcher-title";
 pub const BRANCH_SWITCHER_ID: &str = "branch-switcher";
 pub const VIEW_HISTORY_ID: &str = "view-history";
+pub const VIEW_MENU_ID: &str = "view-menu";
+const VIEW_MENU_ITEM_PREFIX: &str = "view-menu-item-";
+const VIEW_MENU_SELECTED_PREFIX: &str = "view-menu-selected-";
 pub const REMOTES_SWITCHER_ID: &str = "toolbar-remotes";
 pub const SHELL_STAGE_SELECTOR: &str = "shell-stage";
 pub const REPOSITORY_TOOLBAR_SELECTOR: &str = "repository-toolbar";

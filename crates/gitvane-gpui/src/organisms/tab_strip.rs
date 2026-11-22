@@ -19,8 +19,9 @@ use crate::element_ids::{
 };
 use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
-    DropdownAlign, TabRepository, WindowControlHandler, WorkspaceTab, dropdown_host, icon_menu_row,
-    menu_row, perform_window_control, split_button, window_controls, workspace_tab,
+    DropdownAlign, OverflowItem, OverflowMenu, TabRepository, WindowControlHandler, WorkspaceTab,
+    dropdown_host, icon_menu_row, overflow_menu, perform_window_control, split_button,
+    window_controls, workspace_tab,
 };
 use crate::shortcuts::OpenCommandPalette;
 use crate::theme;
@@ -115,53 +116,23 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
 }
 
 fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<Div> {
-    let repositories = || {
-        tabs.iter()
-            .filter_map(|tab| tab.repository.as_ref().map(|repository| (tab, repository.index)))
-    };
-    repositories().next()?;
-    let panel = open.then(|| {
-        div()
-            .flex()
-            .flex_col()
-            .children(repositories().map(|(tab, index)| {
-                let id = tab_menu_repository_id(index);
-                let selector = id.to_string();
-                div()
-                    .flex()
-                    .items_center()
-                    .debug_selector(move || selector.clone())
-                    .child(div().flex_1().child(menu_row(
-                        id,
-                        tab.label.clone(),
-                        true,
-                        false,
-                        action_click(on_action, tab.action),
-                    )))
-                    .children(tab.entry.selected.then(|| {
-                        div()
-                            .flex_none()
-                            .pr_3()
-                            .debug_selector(move || tab_menu_selected_selector(index))
-                            .child(icon(IconName::Check, theme::palette().accent))
-                    }))
-            }))
-            .into_any_element()
-    });
+    let items = tabs
+        .iter()
+        .filter_map(|tab| tab.repository.as_ref().map(|repository| (tab, repository.index)))
+        .map(|(tab, index)| OverflowItem {
+            id: tab_menu_repository_id(index),
+            selected_selector: tab_menu_selected_selector(index),
+            label: tab.label.clone(),
+            selected: tab.entry.selected,
+            on_click: Box::new(action_click(on_action, tab.action)),
+        })
+        .collect();
     let dismiss = Rc::clone(on_action);
-    Some(dropdown_host(
-        icon_button(
-            TAB_MENU_ID,
-            IconName::Ellipsis,
-            copy::TAB_MENU,
-            IconButtonKind::Chrome { enabled: true },
-            action_click(on_action, ChromeAction::ToggleTabMenu),
-        ),
-        panel,
-        theme::TAB_MENU_WIDTH_PX,
-        DropdownAlign::Start,
+    overflow_menu(
+        OverflowMenu { trigger_id: TAB_MENU_ID, tooltip: copy::TAB_MENU, items, open },
+        Box::new(action_click(on_action, ChromeAction::ToggleTabMenu)),
         move |_, _, cx| dismiss(ChromeAction::DismissTabMenu, cx),
-    ))
+    )
 }
 
 fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<AnyElement> {

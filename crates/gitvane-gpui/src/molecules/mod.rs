@@ -55,6 +55,7 @@ mod messages_trigger;
 mod mode_pill;
 mod multiplan_row;
 mod option_row;
+mod overflow_menu;
 mod ownership_panel;
 mod panel_header;
 mod popover;
@@ -162,6 +163,7 @@ pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;
 pub use multiplan_row::multiplan_row;
 pub use option_row::{muted_row, option_row, recovery_row};
+pub use overflow_menu::{OverflowItem, OverflowMenu, overflow_menu};
 pub use ownership_panel::{ownership_panel, ownership_section};
 pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
 pub use popover::{

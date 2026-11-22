@@ -68,16 +68,10 @@ fn data_row(
 }
 
 fn manifests_status(view: &DependencyInventoryView) -> String {
-    match view.body {
-        DependencyInventoryBody::Loading => copy::DEPENDENCY_DATA_SCANNING.to_owned(),
-        DependencyInventoryBody::Unavailable(_)
-        | DependencyInventoryBody::NoManifests
-        | DependencyInventoryBody::NoMatches
-        | DependencyInventoryBody::PickBase
-        | DependencyInventoryBody::SameRef
-        | DependencyInventoryBody::Identical
-        | DependencyInventoryBody::Delta { .. }
-        | DependencyInventoryBody::Rows { .. } => copy::dependency_data_manifests(view.manifests),
+    if matches!(view.body, DependencyInventoryBody::Loading) {
+        copy::DEPENDENCY_DATA_SCANNING.to_owned()
+    } else {
+        copy::dependency_data_manifests(view.manifests)
     }
 }
 

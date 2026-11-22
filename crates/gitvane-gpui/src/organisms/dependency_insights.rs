@@ -62,23 +62,22 @@ fn toolbar(
         .child(div().w(px(theme::DEPENDENCY_SEARCH_WIDTH_PX)).child(search))
 }
 
+fn empty(line: &'static str, detail: &'static str) -> Div {
+    empty_state(line, Some(detail), DEPENDENCIES_EMPTY_SELECTOR)
+}
+
 fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAction>) -> Div {
     match &props.view.body {
         DependencyInventoryBody::Loading => div().child(muted_text(copy::DEPENDENCY_LOADING)),
-        DependencyInventoryBody::Unavailable(line) => empty_state(
-            line,
-            Some(copy::DEPENDENCY_UNAVAILABLE_DETAIL),
-            DEPENDENCIES_EMPTY_SELECTOR,
-        ),
-        DependencyInventoryBody::NoManifests => empty_state(
-            copy::DEPENDENCY_INVENTORY_NONE,
-            Some(copy::DEPENDENCY_INVENTORY_NONE_DETAIL),
-            DEPENDENCIES_EMPTY_SELECTOR,
-        ),
-        DependencyInventoryBody::NoMatches => empty_state(
+        DependencyInventoryBody::Unavailable(line) => {
+            empty(line, copy::DEPENDENCY_UNAVAILABLE_DETAIL)
+        }
+        DependencyInventoryBody::NoManifests => {
+            empty(copy::DEPENDENCY_INVENTORY_NONE, copy::DEPENDENCY_INVENTORY_NONE_DETAIL)
+        }
+        DependencyInventoryBody::NoMatches => empty(
             copy::DEPENDENCY_INVENTORY_EMPTY,
-            Some(copy::DEPENDENCY_INVENTORY_EMPTY_DETAIL),
-            DEPENDENCIES_EMPTY_SELECTOR,
+            copy::DEPENDENCY_INVENTORY_EMPTY_DETAIL,
         )
         .when(props.view.filtered, |empty| {
             empty.child(button(
@@ -89,21 +88,15 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
                 action_click(on_action, DependencyAction::ClearFilters),
             ))
         }),
-        DependencyInventoryBody::PickBase => empty_state(
-            copy::DEPENDENCY_COMPARE_PICK_BASE,
-            Some(copy::DEPENDENCY_COMPARE_PICK_BASE_DETAIL),
-            DEPENDENCIES_EMPTY_SELECTOR,
-        ),
-        DependencyInventoryBody::Identical => empty_state(
-            copy::DEPENDENCY_COMPARE_IDENTICAL,
-            Some(copy::DEPENDENCY_COMPARE_IDENTICAL_DETAIL),
-            DEPENDENCIES_EMPTY_SELECTOR,
-        ),
-        DependencyInventoryBody::SameRef => empty_state(
-            copy::DEPENDENCY_COMPARE_SAME_REF,
-            Some(copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL),
-            DEPENDENCIES_EMPTY_SELECTOR,
-        ),
+        DependencyInventoryBody::PickBase => {
+            empty(copy::DEPENDENCY_COMPARE_PICK_BASE, copy::DEPENDENCY_COMPARE_PICK_BASE_DETAIL)
+        }
+        DependencyInventoryBody::Identical => {
+            empty(copy::DEPENDENCY_COMPARE_IDENTICAL, copy::DEPENDENCY_COMPARE_IDENTICAL_DETAIL)
+        }
+        DependencyInventoryBody::SameRef => {
+            empty(copy::DEPENDENCY_COMPARE_SAME_REF, copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL)
+        }
         DependencyInventoryBody::Delta { rows, total, first } => {
             div().flex().flex_col().flex_1().min_h_0().child(dependency_delta_header()).child(
                 virtual_list(

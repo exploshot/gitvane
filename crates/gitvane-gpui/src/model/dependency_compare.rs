@@ -196,9 +196,9 @@ impl DeltaFilter<'_> {
                 StatusFacet::Outdated => profile.outdated,
                 StatusFacet::UpToDate => profile.current && !profile.vulnerable,
             }),
-            FacetValue::Relation(relation) => entry.profile.is_some_and(|profile| {
-                (relation == RelationFacet::Direct) == profile.direct
-            }),
+            FacetValue::Relation(relation) => entry
+                .profile
+                .is_some_and(|profile| (relation == RelationFacet::Direct) == profile.direct),
         }
     }
 

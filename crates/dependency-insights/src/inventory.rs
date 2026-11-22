@@ -199,13 +199,17 @@ fn walk<'g>(
         let candidates = packages.get(&(name, resolved.version.as_str())).into_iter().flatten();
         for (id, node) in candidates.filter(|(_, node)| node.source == row.identity.source) {
             if let Entry::Vacant(slot) = reached.entry(*id) {
+                let root = DependencyIdentity {
+                    version: Some(resolved.version.clone()),
+                    ..row.identity.clone()
+                };
                 slot.insert(Reached {
                     node,
-                    identity: row.identity.clone(),
+                    identity: root.clone(),
                     depth: 0,
                     parents: Vec::new(),
                 });
-                queue.push_back((*id, *node, row.identity.clone(), 0));
+                queue.push_back((*id, *node, root, 0));
             }
         }
     }
@@ -237,6 +241,7 @@ fn walk<'g>(
                         name: target.name.clone(),
                         alias_of: None,
                         source: target.source,
+                        version: Some(target.version.clone()),
                         manifest_path: identity.manifest_path.clone(),
                         workspace_root: identity.workspace_root.clone(),
                     };

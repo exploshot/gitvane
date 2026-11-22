@@ -60,6 +60,7 @@ fn registry_identity() -> DependencyIdentity {
         name: "left-pad".to_owned(),
         alias_of: None,
         source: PackageSource::Registry,
+        version: None,
         manifest_path: "packages/app/package.json".to_owned(),
         workspace_root: "packages/app".to_owned(),
     }

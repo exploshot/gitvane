@@ -253,6 +253,7 @@ pub(crate) fn parse_manifest_locked<'a>(
                     name: name.to_owned(),
                     alias_of,
                     source,
+                    version: None,
                     manifest_path: path.to_owned(),
                     workspace_root: workspace_root.to_owned(),
                 },

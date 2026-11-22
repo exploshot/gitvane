@@ -139,6 +139,7 @@ pub(crate) fn analyze_cargo_cached(
                 name: declaration.name.clone(),
                 alias_of: declaration.alias_of.clone(),
                 source: declaration.package_source,
+                version: None,
                 manifest_path: input.manifest_path.to_owned(),
                 workspace_root: input.workspace_root.to_owned(),
             },

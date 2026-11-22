@@ -3,7 +3,7 @@ use specta::Type;
 
 use crate::WorkspaceReview;
 
-pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 2;
+pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 3;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const DEPENDENCY_INSIGHT_STATUS_COUNT: usize = 7;
 pub const PACKAGE_SOURCE_COUNT: usize = 5;
@@ -163,6 +163,7 @@ pub struct DependencyIdentity {
     pub name: String,
     pub alias_of: Option<String>,
     pub source: PackageSource,
+    pub version: Option<String>,
     pub manifest_path: String,
     pub workspace_root: String,
 }

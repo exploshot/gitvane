@@ -263,6 +263,9 @@ fn validate_identity(identity: &DependencyIdentity) -> Result<()> {
     if let Some(alias) = &identity.alias_of {
         text(alias, MAX_DEPENDENCY_NAME_BYTES)?;
     }
+    if let Some(version) = &identity.version {
+        text(version, MAX_DEPENDENCY_VERSION_BYTES)?;
+    }
     text(&identity.manifest_path, MAX_DEPENDENCY_PATH_BYTES)?;
     if identity.workspace_root.len() > MAX_DEPENDENCY_PATH_BYTES {
         return Err(invalid(INVALID_INPUT));

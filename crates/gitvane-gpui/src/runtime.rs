@@ -739,7 +739,7 @@ pub struct DependencyDetailRequest {
     pub scan: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum PolicyChange {
     Save(DependencyPolicyDraft),
     Remove(PolicyGroup),

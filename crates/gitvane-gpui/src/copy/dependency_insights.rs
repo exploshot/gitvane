@@ -180,7 +180,6 @@ pub const DEPENDENCY_CHANGELOG_UNAVAILABLE: &str = "No changelog is available fo
 pub const DEPENDENCY_WHY_TITLE: &str = "Why it is here";
 pub const DEPENDENCY_POLICY_CARDS_TITLE: &str = "Update policy";
 pub const DEPENDENCY_POLICY_CARDS_NONE: &str = "No update policy applies to this package";
-pub const DEPENDENCY_POLICY_SET: &str = "Set policy";
 pub const DEPENDENCY_POLICY_SET_UNAVAILABLE: &str =
     "A policy needs a known latest version for this package";
 pub fn dependency_policy_kind_label(kind: shared_types::PolicyKind) -> &'static str {
@@ -228,7 +227,6 @@ pub const DEPENDENCY_POLICY_SAVE: &str = "Save policy";
 pub const DEPENDENCY_POLICY_EXTEND: &str = "Extend";
 pub const DEPENDENCY_POLICY_REMOVE: &str = "Remove";
 pub const DEPENDENCY_POLICY_SAVED: &str = "Dependency policy saved";
-pub const DEPENDENCY_POLICY_EXTENDED: &str = "Dependency policy extended";
 pub const DEPENDENCY_POLICY_REMOVED: &str = "Dependency policy removed";
 pub const DEPENDENCY_POLICY_SAVE_FAILED: &str = "Dependency policy could not be saved";
 pub const DEPENDENCY_POLICY_REMOVE_FAILED: &str = "Dependency policy could not be removed";
@@ -244,6 +242,31 @@ pub fn dependency_policy_hint(missing: &[&str]) -> String {
         format!("Needs {}.", missing.join(", "))
     }
 }
+
+pub const DEPENDENCY_POLICY_DAYS_STEPPER: &str = "dependency-policy-days";
+
+pub fn dependency_policy_advisory_summary(first: &str, more: usize) -> String {
+    match more {
+        0 => first.to_owned(),
+        more => format!("{first} (+{more} more)"),
+    }
+}
+
+pub fn dependency_timeline_latest(version: &str, age_days: i64) -> String {
+    format!("{version} released {age_days} d ago")
+}
+
+pub fn dependency_timeline_current(version: &str) -> String {
+    format!("{version} is installed")
+}
+
+pub fn dependency_changelog_update(current: &str, latest: &str, kind: &str) -> String {
+    format!("{current} \u{2192} {latest} \u{b7} {kind} update")
+}
+
+pub const DEPENDENCY_UPDATE_MAJOR: &str = "major";
+pub const DEPENDENCY_UPDATE_MINOR: &str = "minor";
+pub const DEPENDENCY_UPDATE_PATCH: &str = "patch";
 
 pub fn dependency_policy_until(date: &str, days: i64) -> String {
     format!("Until {date} \u{b7} {days} d")

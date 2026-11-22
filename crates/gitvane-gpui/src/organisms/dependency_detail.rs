@@ -89,7 +89,7 @@ pub fn dependency_delta_pane(
 
 pub fn dependency_detail_pane(
     view: &DependencyDetailView,
-    host: Option<PolicyHost>,
+    host: Option<PolicyHost<'_>>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Stateful<Div> {
     let heading = div()

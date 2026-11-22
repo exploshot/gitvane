@@ -3,8 +3,8 @@ use std::time::SystemTime;
 
 use gitvane_core::dependency_local::ReleaseFetch;
 use gpui::{
-    ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    Stateful, Window, div, point, px,
+    App, ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, Stateful, Window, div, point, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::{DependencyInsight, PolicyGroup};
@@ -23,7 +23,7 @@ use crate::model::{
     RepositorySubview, day_label, epoch_day,
 };
 use crate::organisms::{
-    DependencyInventoryPanel, DependencySidebar, PolicyHost, dependency_delta_pane,
+    DependencyInventoryPanel, DependencySidebar, PolicyFocus, PolicyHost, dependency_delta_pane,
     dependency_detail_pane, dependency_inventory_panel, dependency_sidebar,
 };
 use crate::runtime::{DependencyDetailRequest, PolicyChange, PolicyOutcome};
@@ -355,6 +355,7 @@ impl RepositoryView {
                     return;
                 };
                 let opened = model.open_policy_form(kind);
+                self.dependency_policy_focus_pending.set(opened.is_ok());
                 self.load_dependency_selection(selection, false, cx);
                 if let Err(error) = opened {
                     self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
@@ -381,6 +382,9 @@ impl RepositoryView {
                 }
             }
             DependencyAction::OpenPolicyForm(kind) => {
+                let was_open =
+                    self.dependencies_in(DiffSlot::History).policy_field_text().is_some();
+                self.dependency_policy_focus_pending.set(!was_open);
                 if let Err(error) = self.dependencies_mut(DiffSlot::History).open_policy_form(kind)
                 {
                     self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
@@ -402,12 +406,16 @@ impl RepositoryView {
                 self.dependencies_mut(DiffSlot::History).focus_policy_field(field);
             }
             DependencyAction::SavePolicy => self.save_dependency_policy(cx),
-            DependencyAction::ExtendPolicy(index) => {
-                self.change_listed_policy(index, PolicyChange::Extend, cx);
-            }
-            DependencyAction::RemovePolicy(index) => {
-                self.change_listed_policy(index, PolicyChange::Remove, cx);
-            }
+            DependencyAction::ExtendPolicy(index) => self.change_listed_policy(
+                index,
+                (PolicyChange::Extend, copy::DEPENDENCY_POLICY_EXTEND_FAILED),
+                cx,
+            ),
+            DependencyAction::RemovePolicy(index) => self.change_listed_policy(
+                index,
+                (PolicyChange::Remove, copy::DEPENDENCY_POLICY_REMOVE_FAILED),
+                cx,
+            ),
             DependencyAction::SyncCorpus
             | DependencyAction::OpenSettings
             | DependencyAction::OpenConfig
@@ -436,14 +444,12 @@ impl RepositoryView {
     fn change_listed_policy(
         &mut self,
         index: usize,
-        change: fn(PolicyGroup) -> PolicyChange,
+        (change, failure): (fn(PolicyGroup) -> PolicyChange, &'static str),
         cx: &mut Context<Self>,
     ) {
         match self.dependencies_in(DiffSlot::History).policy_group(index) {
             Ok(group) => self.change_dependency_policy(change(group), cx),
-            Err(error) => {
-                self.report_operation_error(copy::DEPENDENCY_POLICY_SAVE_FAILED, &error, cx);
-            }
+            Err(error) => self.report_operation_error(failure, &error, cx),
         }
     }
 
@@ -485,10 +491,15 @@ impl RepositoryView {
         });
     }
 
-    fn dependency_policy_host(&self, window: &Window, cx: &mut Context<Self>) -> PolicyHost {
+    fn dependency_policy_host<'a>(
+        &'a self,
+        window: &Window,
+        cx: &'a Context<Self>,
+    ) -> PolicyHost<'a> {
         let focus = self.dependency_form_focus.clone();
         let focused = focus.is_focused(window);
         let target = focus.clone();
+        let editing = focus.clone();
         let element = div()
             .id(DEPENDENCY_POLICY_FORM_ID)
             .track_focus(&focus)
@@ -497,7 +508,10 @@ impl RepositoryView {
                 MouseButton::Left,
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
             )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if !editing.is_focused(window) {
+                    return;
+                }
                 let key = {
                     let Some(text) = this.dependencies_in(DiffSlot::History).policy_field_text()
                     else {
@@ -515,7 +529,12 @@ impl RepositoryView {
                 cx.stop_propagation();
                 cx.notify();
             }));
-        PolicyHost { element, focused }
+        let app: &App = cx;
+        PolicyHost {
+            element,
+            focused,
+            focus: PolicyFocus { ring: &self.dependency_policy_focus, app },
+        }
     }
 
     fn reset_dependency_scroll(&self) {
@@ -591,7 +610,12 @@ impl RepositoryView {
         )
     }
 
-    pub(super) fn dependencies_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn dependencies_panel(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.dependency_policy_focus_pending.take()
+            && self.dependencies_in(DiffSlot::History).policy_field_text().is_some()
+        {
+            window.focus(&self.dependency_form_focus, cx);
+        }
         let handler = self.dependency_handler(cx);
         let model = self.dependencies_in(DiffSlot::History);
         let scroll = &self.dependency_scroll;

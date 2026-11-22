@@ -1,6 +1,6 @@
 use shared_types::{
-    DependencyIdentity, DependencyPolicy, DependencyPolicyDraft, DependencyWaiverDraft, PolicyKind,
-    PolicyScope, WAIVER_MAX_DAYS,
+    DependencyIdentity, DependencyPolicy, DependencyPolicyDraft, DependencyWaiverDraft,
+    EXTEND_DAYS, MAX_POLICY_HORIZON_DAYS, PolicyGroup, PolicyKind, PolicyScope, WAIVER_MAX_DAYS,
 };
 
 use super::day_label;
@@ -8,7 +8,8 @@ use super::dependency_facets::PolicyExpiry;
 use crate::copy;
 
 pub const POLICY_DURATIONS: [i64; 4] = [7, 14, 30, 90];
-pub const POLICY_DEFAULT_DAYS: i64 = 14;
+const POLICY_DEFAULT_DAYS: i64 = 14;
+const POLICY_MIN_DAYS: i64 = 1;
 pub const POLICY_KINDS: [PolicyKind; 3] = [PolicyKind::Defer, PolicyKind::Skip, PolicyKind::Stay];
 pub const POLICY_SCOPES: [PolicyScope; 2] = [PolicyScope::Repository, PolicyScope::Manifest];
 
@@ -48,6 +49,10 @@ impl PolicyDraft {
             accepted: false,
             field: PolicyField::Reason,
         }
+    }
+
+    pub fn set_days(&mut self, days: i64) {
+        self.days = days.clamp(POLICY_MIN_DAYS, MAX_POLICY_HORIZON_DAYS);
     }
 
     pub fn text(&self, field: PolicyField) -> &str {
@@ -138,6 +143,7 @@ impl PolicyDraft {
                 .map(|date| copy::dependency_policy_until(&date, self.days)),
             advisories: advisories.to_vec(),
             stay_enabled,
+            max_days: if has_advisories { WAIVER_MAX_DAYS } else { MAX_POLICY_HORIZON_DAYS },
             ready: missing.is_empty(),
             hint: copy::dependency_policy_hint(&missing),
         }
@@ -151,6 +157,7 @@ pub struct PolicyFormView {
     pub until: Option<String>,
     pub advisories: Vec<String>,
     pub stay_enabled: bool,
+    pub max_days: i64,
     pub ready: bool,
     pub hint: String,
 }
@@ -178,12 +185,27 @@ pub struct PackageFactsView {
     pub advisories: Vec<String>,
     pub why: Vec<String>,
     pub cards: Vec<PolicyCardView>,
+    pub timeline: Vec<String>,
+    pub changelog: Vec<String>,
     pub can_set: bool,
     pub stay_enabled: bool,
     pub form: Option<PolicyFormView>,
 }
 
-pub fn policy_card(index: usize, policy: &DependencyPolicy, today: i64) -> PolicyCardView {
+pub fn waiver_cap(policies: &[DependencyPolicy], group: &PolicyGroup) -> Option<i64> {
+    policies
+        .iter()
+        .filter(|policy| policy.kind == PolicyKind::Waiver && policy.in_group(group))
+        .map(|policy| policy.set_at_day.saturating_add(WAIVER_MAX_DAYS))
+        .min()
+}
+
+pub fn policy_card(
+    index: usize,
+    policy: &DependencyPolicy,
+    cap: Option<i64>,
+    today: i64,
+) -> PolicyCardView {
     let scope = match (&policy.scope, &policy.manifest) {
         (PolicyScope::Manifest, Some(manifest)) => manifest.clone(),
         _ => copy::DEPENDENCY_POLICY_SCOPE_REPOSITORY.to_owned(),
@@ -199,6 +221,8 @@ pub fn policy_card(index: usize, policy: &DependencyPolicy, today: i64) -> Polic
         reason: policy.reason.clone(),
         meta: copy::dependency_policy_meta(&policy.set_by, &scope),
         expiry: PolicyExpiry::of(policy.until_day, today),
-        extendable: policy.until_day.is_some(),
+        extendable: policy.until_day.is_some_and(|until| {
+            cap.is_none_or(|cap| until.max(today).saturating_add(EXTEND_DAYS) <= cap)
+        }),
     }
 }

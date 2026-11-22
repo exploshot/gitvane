@@ -108,8 +108,7 @@ pub use dependency_detail::{dependency_delta_pane, dependency_detail_pane};
 pub use dependency_insights::{
     DependencyInventoryPanel, dependency_inventory_panel, dependency_row,
 };
-pub use dependency_package_facts::dependency_package_facts;
-pub use dependency_policy_form::PolicyHost;
+pub use dependency_policy_form::{PolicyFocus, PolicyHost};
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
     AgentMarkers, CloseAction, DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction,

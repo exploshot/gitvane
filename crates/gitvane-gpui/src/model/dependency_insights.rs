@@ -34,6 +34,7 @@ use super::dependency_facets::{
 };
 use super::dependency_policy_form::{
     PackageFactsView, PolicyDraft, PolicyField, PolicyTarget, VersionRowView, policy_card,
+    waiver_cap,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use crate::atoms::{BadgeTone, IconName};
@@ -745,6 +746,28 @@ pub(super) struct NodeFacts {
     release: Option<ReleaseFacts>,
     advisory_ids: Vec<String>,
     pub(super) search: String,
+}
+
+fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<String> {
+    let latest = facts
+        .latest()
+        .zip(facts.age())
+        .map(|(version, age)| copy::dependency_timeline_latest(version, age));
+    latest.into_iter().chain([copy::dependency_timeline_current(current)]).collect()
+}
+
+fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<String> {
+    let kind = facts.update().map(|kind| match kind {
+        UpdateKind::Major => copy::DEPENDENCY_UPDATE_MAJOR,
+        UpdateKind::Minor => copy::DEPENDENCY_UPDATE_MINOR,
+        UpdateKind::Patch => copy::DEPENDENCY_UPDATE_PATCH,
+    });
+    facts
+        .latest()
+        .zip(kind)
+        .map(|(latest, kind)| copy::dependency_changelog_update(current, latest, kind))
+        .into_iter()
+        .collect()
 }
 
 const UP_TO_DATE_STATUS: DependencyStatus = DependencyStatus {
@@ -1768,14 +1791,21 @@ impl DependencyInsightsModel {
             .iter()
             .enumerate()
             .filter(|(_, policy)| policy_applies(policy, node))
-            .map(|(index, policy)| policy_card(index, policy, state.today))
+            .map(|(index, policy)| {
+                let cap = waiver_cap(&state.policies, &policy.group());
+                policy_card(index, policy, cap, state.today)
+            })
             .collect();
+        let timeline = release_timeline(&node.resolved_version, facts);
+        let changelog = release_changelog(&node.resolved_version, facts);
         let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
         Some(PackageFactsView {
             versions,
             advisories: facts.advisory_ids.clone(),
             why,
             cards,
+            timeline,
+            changelog,
             can_set: facts.latest().is_some(),
             stay_enabled,
             form: state
@@ -1807,7 +1837,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn set_policy_days(&mut self, days: i64) {
-        self.inventory.form.iter_mut().for_each(|form| form.days = days);
+        self.inventory.form.iter_mut().for_each(|form| form.set_days(days));
     }
 
     pub fn toggle_policy_acknowledged(&mut self) {

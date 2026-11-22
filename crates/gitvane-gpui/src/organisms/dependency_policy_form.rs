@@ -1,10 +1,10 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, rgb};
+use gpui::{App, Div, FocusHandle, SharedString, Stateful, div, rgb};
 use shared_types::{PolicyKind, PolicyScope, WAIVER_MAX_DAYS};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, caps_title, meta_text, muted_text, text_input,
-    toggle,
+    ActionHandler, ButtonKind, FocusRing, action_click, button, caps_title, focus_ring, meta_text,
+    muted_text, stepper, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -18,9 +18,26 @@ use crate::model::{
 use crate::molecules::{Segment, segmented_control};
 use crate::theme;
 
-pub struct PolicyHost {
+#[derive(Clone, Copy)]
+pub struct PolicyFocus<'a> {
+    pub ring: &'a FocusRing,
+    pub app: &'a App,
+}
+
+impl PolicyFocus<'_> {
+    pub fn handle(&self, id: &SharedString) -> FocusHandle {
+        self.ring.handle(id, self.app)
+    }
+
+    fn wrap(&self, element: Stateful<Div>, id: &SharedString) -> Stateful<Div> {
+        focus_ring(element, &self.handle(id))
+    }
+}
+
+pub struct PolicyHost<'a> {
     pub element: Stateful<Div>,
     pub focused: bool,
+    pub focus: PolicyFocus<'a>,
 }
 
 fn scope_label(scope: PolicyScope) -> &'static str {
@@ -31,18 +48,18 @@ fn scope_label(scope: PolicyScope) -> &'static str {
 }
 
 fn segment(
-    id: SharedString,
+    (id, focus): (SharedString, PolicyFocus<'_>),
     label: impl Into<SharedString>,
     (active, enabled): (bool, bool),
     action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Segment {
     Segment {
+        focus: Some(focus.handle(&id)),
         id,
         label: label.into(),
         active,
         enabled,
-        focus: None,
         on_click: Box::new(action_click(on_action, action)),
     }
 }
@@ -50,6 +67,7 @@ fn segment(
 pub(super) fn kind_segments(
     selected: Option<PolicyKind>,
     stay_enabled: bool,
+    focus: PolicyFocus<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Vec<Segment> {
     POLICY_KINDS
@@ -58,7 +76,7 @@ pub(super) fn kind_segments(
         .map(|(index, kind)| {
             let enabled = *kind != PolicyKind::Stay || stay_enabled;
             segment(
-                dependency_policy_kind_id(index),
+                (dependency_policy_kind_id(index), focus),
                 copy::dependency_policy_kind_label(*kind),
                 (selected == Some(*kind), enabled),
                 DependencyAction::OpenPolicyForm(*kind),
@@ -79,13 +97,13 @@ fn reason_input(
     (target, active): (PolicyField, bool),
     on_action: &ActionHandler<DependencyAction>,
 ) -> Stateful<Div> {
-    text_input(id, text, placeholder, active, theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX)
+    text_input(id, text, placeholder, active, theme::POLICY_REASON_MIN_HEIGHT_PX)
         .on_click(action_click(on_action, DependencyAction::FocusPolicyField(target)))
 }
 
 fn waiver_fieldset(
     form: &PolicyFormView,
-    active: bool,
+    (active, focus): (bool, PolicyFocus<'_>),
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     div()
@@ -97,7 +115,12 @@ fn waiver_fieldset(
         .border_1()
         .border_color(rgb(theme::palette().border))
         .child(caps_title(copy::DEPENDENCY_POLICY_WAIVER_TITLE))
-        .children(form.advisories.iter().map(|id| meta_text(SharedString::from(id.clone()))))
+        .children(form.advisories.first().map(|first| {
+            meta_text(SharedString::from(copy::dependency_policy_advisory_summary(
+                first,
+                form.advisories.len() - 1,
+            )))
+        }))
         .child(reason_input(
             DEPENDENCY_POLICY_WAIVER_REASON_ID,
             &form.draft.waiver_reason,
@@ -110,24 +133,31 @@ fn waiver_fieldset(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(toggle(
-                    DEPENDENCY_POLICY_ACK_ID,
-                    form.draft.accepted,
-                    true,
-                    action_click(on_action, DependencyAction::TogglePolicyAcknowledged),
+                .child(focus.wrap(
+                    toggle(
+                        DEPENDENCY_POLICY_ACK_ID,
+                        form.draft.accepted,
+                        true,
+                        action_click(on_action, DependencyAction::TogglePolicyAcknowledged),
+                    ),
+                    &SharedString::from(DEPENDENCY_POLICY_ACK_ID),
                 ))
                 .child(muted_text(copy::DEPENDENCY_POLICY_WAIVER_ACK)),
         )
         .child(meta_text(copy::DEPENDENCY_POLICY_WAIVER_CAP_NOTE))
 }
 
-fn duration_field(form: &PolicyFormView, on_action: &ActionHandler<DependencyAction>) -> Div {
+fn duration_field(
+    form: &PolicyFormView,
+    focus: PolicyFocus<'_>,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
     let capped = !form.advisories.is_empty();
     let durations = POLICY_DURATIONS
         .iter()
         .map(|days| {
             segment(
-                dependency_policy_days_id(*days),
+                (dependency_policy_days_id(*days), focus),
                 copy::dependency_policy_duration(*days),
                 (form.draft.days == *days, !capped || *days <= WAIVER_MAX_DAYS),
                 DependencyAction::SetPolicyDays(*days),
@@ -135,27 +165,36 @@ fn duration_field(form: &PolicyFormView, on_action: &ActionHandler<DependencyAct
             )
         })
         .collect();
+    let days = form.draft.days;
+    let until = div()
+        .children(form.until.as_ref().map(|until| meta_text(SharedString::from(until.clone()))));
     field(
         copy::DEPENDENCY_POLICY_DURATION_LABEL,
-        div().flex().flex_col().gap_1().child(segmented_control(durations)).children(
-            form.until.as_ref().map(|until| meta_text(SharedString::from(until.clone()))),
-        ),
+        div().flex().flex_col().gap_1().child(segmented_control(durations)).child(stepper(
+            copy::DEPENDENCY_POLICY_DAYS_STEPPER,
+            until,
+            days > 1,
+            days < form.max_days,
+            action_click(on_action, DependencyAction::SetPolicyDays(days - 1)),
+            action_click(on_action, DependencyAction::SetPolicyDays(days + 1)),
+        )),
     )
 }
 
 pub fn dependency_policy_form(
     form: &PolicyFormView,
-    host: PolicyHost,
+    host: PolicyHost<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Stateful<Div> {
     let draft = &form.draft;
+    let focus = host.focus;
     let active = |target| host.focused && draft.field == target;
     let scopes = POLICY_SCOPES
         .iter()
         .enumerate()
         .map(|(index, scope)| {
             segment(
-                dependency_policy_scope_id(index),
+                (dependency_policy_scope_id(index), focus),
                 scope_label(*scope),
                 (draft.scope == *scope, true),
                 DependencyAction::SetPolicyScope(*scope),
@@ -167,7 +206,12 @@ pub fn dependency_policy_form(
         .flex()
         .flex_col()
         .gap_2()
-        .child(segmented_control(kind_segments(Some(draft.kind), form.stay_enabled, on_action)))
+        .child(segmented_control(kind_segments(
+            Some(draft.kind),
+            form.stay_enabled,
+            focus,
+            on_action,
+        )))
         .child(field(
             copy::DEPENDENCY_POLICY_REASON_LABEL,
             reason_input(
@@ -179,10 +223,11 @@ pub fn dependency_policy_form(
             ),
         ))
         .child(field(copy::DEPENDENCY_POLICY_SCOPE_LABEL, segmented_control(scopes)))
-        .children(form.shows_days.then(|| duration_field(form, on_action)))
+        .children(form.shows_days.then(|| duration_field(form, focus, on_action)))
         .children(
-            (!form.advisories.is_empty())
-                .then(|| waiver_fieldset(form, active(PolicyField::WaiverReason), on_action)),
+            (!form.advisories.is_empty()).then(|| {
+                waiver_fieldset(form, (active(PolicyField::WaiverReason), focus), on_action)
+            }),
         )
         .child(meta_text(SharedString::from(form.hint.clone())))
         .child(
@@ -191,19 +236,25 @@ pub fn dependency_policy_form(
                 .items_center()
                 .justify_end()
                 .gap_2()
-                .child(button(
-                    ButtonKind::Ghost,
-                    DEPENDENCY_POLICY_CANCEL_ID,
-                    copy::DEPENDENCY_POLICY_CANCEL,
-                    true,
-                    action_click(on_action, DependencyAction::CancelPolicyForm),
+                .child(focus.wrap(
+                    button(
+                        ButtonKind::Ghost,
+                        DEPENDENCY_POLICY_CANCEL_ID,
+                        copy::DEPENDENCY_POLICY_CANCEL,
+                        true,
+                        action_click(on_action, DependencyAction::CancelPolicyForm),
+                    ),
+                    &SharedString::from(DEPENDENCY_POLICY_CANCEL_ID),
                 ))
-                .child(button(
-                    ButtonKind::Primary,
-                    DEPENDENCY_POLICY_SAVE_ID,
-                    copy::DEPENDENCY_POLICY_SAVE,
-                    form.ready,
-                    action_click(on_action, DependencyAction::SavePolicy),
+                .child(focus.wrap(
+                    button(
+                        ButtonKind::Primary,
+                        DEPENDENCY_POLICY_SAVE_ID,
+                        copy::DEPENDENCY_POLICY_SAVE,
+                        form.ready,
+                        action_click(on_action, DependencyAction::SavePolicy),
+                    ),
+                    &SharedString::from(DEPENDENCY_POLICY_SAVE_ID),
                 )),
         )
 }

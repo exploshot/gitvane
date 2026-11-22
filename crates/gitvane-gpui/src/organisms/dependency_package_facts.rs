@@ -26,15 +26,20 @@ fn version_row(row: &VersionRowView) -> Div {
         .children(row.tags.iter().map(|tag| badge(*tag, BadgeTone::Neutral)))
 }
 
+fn lines_or(title: &'static str, entries: &[String], unavailable: &'static str) -> Div {
+    if entries.is_empty() { lines(title, &[unavailable.to_owned()]) } else { lines(title, entries) }
+}
+
 fn policy_editor(
     facts: &PackageFactsView,
-    host: PolicyHost,
+    host: PolicyHost<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> AnyElement {
     match (&facts.form, facts.can_set) {
         (Some(form), _) => dependency_policy_form(form, host, on_action).into_any_element(),
         (None, true) => {
-            segmented_control(kind_segments(None, facts.stay_enabled, on_action)).into_any_element()
+            segmented_control(kind_segments(None, facts.stay_enabled, host.focus, on_action))
+                .into_any_element()
         }
         (None, false) => muted_text(copy::DEPENDENCY_POLICY_SET_UNAVAILABLE).into_any_element(),
     }
@@ -42,7 +47,7 @@ fn policy_editor(
 
 pub fn dependency_package_facts(
     facts: &PackageFactsView,
-    host: PolicyHost,
+    host: PolicyHost<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let advisories = if facts.advisories.is_empty() {
@@ -71,14 +76,16 @@ pub fn dependency_package_facts(
                 .child(section_title(copy::DEPENDENCY_VERSIONS_TITLE))
                 .children(facts.versions.iter().map(version_row)),
         )
-        .child(lines(
+        .child(lines_or(
             copy::DEPENDENCY_TIMELINE_TITLE,
-            &[copy::DEPENDENCY_TIMELINE_UNAVAILABLE.to_owned()],
+            &facts.timeline,
+            copy::DEPENDENCY_TIMELINE_UNAVAILABLE,
         ))
         .child(advisories)
-        .child(lines(
+        .child(lines_or(
             copy::DEPENDENCY_CHANGELOG_TITLE,
-            &[copy::DEPENDENCY_CHANGELOG_UNAVAILABLE.to_owned()],
+            &facts.changelog,
+            copy::DEPENDENCY_CHANGELOG_UNAVAILABLE,
         ))
         .child(lines(copy::DEPENDENCY_WHY_TITLE, &facts.why))
         .child(

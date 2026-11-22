@@ -8,6 +8,7 @@ use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_BASE_ID, DEPENDENCIES_HEAD_ID, DEPENDENCIES_SEARCH_ID, KEY_ENTER,
 };
+use crate::messages::MessageSeverity;
 use crate::model::{
     DependencyAction, DependencyInsightsModel, DependencySelection, RepositorySubview,
 };
@@ -95,7 +96,19 @@ impl RepositoryView {
                     },
                     move |model| model.fail_compare(generation),
                     cx,
-                )
+                );
+                if let Some(reason) = view.dependencies_mut(DiffSlot::History).take_partial_report()
+                {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_severity(
+                            MessageSeverity::Warning,
+                            copy::DEPENDENCY_PARTIAL_TITLE,
+                            Some(reason.to_owned()),
+                            None,
+                            cx,
+                        )
+                    });
+                }
             },
         );
     }

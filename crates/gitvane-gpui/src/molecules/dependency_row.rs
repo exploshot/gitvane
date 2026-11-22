@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, MouseButton, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, IconSize, action_click, badge, count_badge,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, badge, count_badge,
     icon_button, icon_sized, meta_text, pressable, status_dot,
 };
 use crate::copy;
@@ -14,8 +14,8 @@ use crate::element_ids::{
     dependencies_row_id,
 };
 use crate::model::{
-    DependencyAction, DependencyColumn, DependencyGroupView, DependencyInventoryRowView,
-    DependencySort,
+    DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
+    DependencyInventoryRowView, DependencySort,
 };
 use crate::molecules::{
     DropdownAlign, dropdown_host, fixed_column, graph_row_states, menu_row, name_column,
@@ -275,5 +275,97 @@ pub fn dependency_group_row(
         dependencies_part_id(DEPENDENCIES_PART_GROUP, group.group as usize),
         true,
         action_click(on_action, DependencyAction::ToggleGroup(group.group)),
+    )
+}
+
+const DELTA_COLUMNS: [ColumnSpec; 7] = [
+    ColumnSpec {
+        column: DependencyColumn::Package,
+        label: copy::DEPENDENCY_COLUMN_PACKAGE,
+        width: None,
+    },
+    ColumnSpec {
+        column: DependencyColumn::Ecosystem,
+        label: copy::DEPENDENCY_COLUMN_ECOSYSTEM,
+        width: Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Manifest,
+        label: copy::DEPENDENCY_COLUMN_MANIFEST,
+        width: Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Current,
+        label: copy::DEPENDENCY_COLUMN_BASE,
+        width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Latest,
+        label: copy::DEPENDENCY_COLUMN_HEAD,
+        width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Update,
+        label: copy::DEPENDENCY_COLUMN_CHANGE,
+        width: Some(theme::DEPENDENCY_COLUMN_UPDATE_PX),
+    },
+    ColumnSpec {
+        column: DependencyColumn::Advisories,
+        label: copy::DEPENDENCY_COLUMN_ADVISORIES,
+        width: Some(theme::DEPENDENCY_COLUMN_STATUS_PX),
+    },
+];
+
+fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
+    let palette = theme::palette();
+    let frame = column_frame(spec);
+    match spec.column {
+        DependencyColumn::Package => {
+            frame.child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
+        }
+        DependencyColumn::Ecosystem => frame.child(meta_text(row.ecosystem)),
+        DependencyColumn::Manifest => {
+            frame.child(meta_text(SharedString::from(row.manifest.clone())))
+        }
+        DependencyColumn::Current => {
+            frame.child(version_text(row.from.as_deref(), palette.text_secondary))
+        }
+        DependencyColumn::Latest => {
+            frame.child(version_text(row.to.as_deref(), palette.text_secondary))
+        }
+        DependencyColumn::Update => frame.child(div().child(badge(row.kind.label(), row.kind.tone()))),
+        _ => frame
+            .flex()
+            .items_center()
+            .gap_1()
+            .when(row.introduced > 0, |chips| {
+                chips.child(badge(
+                    copy::dependency_introduced_chip(row.introduced),
+                    BadgeTone::Danger,
+                ))
+            })
+            .when(row.fixed > 0, |chips| {
+                chips.child(badge(copy::dependency_fixed_chip(row.fixed), BadgeTone::Success))
+            }),
+    }
+}
+
+pub fn dependency_delta_row(
+    row: &DependencyDeltaRowView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Stateful<Div> {
+    let body = row_frame().children(DELTA_COLUMNS.iter().map(|spec| delta_cell(spec, row)));
+    let pressed = pressable(
+        body,
+        dependencies_row_id(row.key),
+        true,
+        action_click(on_action, DependencyAction::SelectRow(row.key)),
+    );
+    graph_row_states(pressed, row.selected, false, false, false)
+}
+
+pub fn dependency_delta_header() -> Div {
+    row_frame().border_b_1().border_color(rgb(theme::palette().border)).children(
+        DELTA_COLUMNS.iter().map(|spec| column_frame(spec).child(meta_text(spec.label))),
     )
 }

@@ -235,6 +235,9 @@ impl RepositoryView {
             | DependencyAction::ClearFilters
             | DependencyAction::RevealRow(_)
             | DependencyAction::ToggleCompare
+            | DependencyAction::SetRefMenu(_)
+            | DependencyAction::PickRef(..)
+            | DependencyAction::SwapRefs
             | DependencyAction::ToggleSidebar
             | DependencyAction::ToggleGroupByRisk
             | DependencyAction::ScanManifests

@@ -2,22 +2,22 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    muted_text, section_title, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
+    icon_button, muted_text, section_title, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID,
-    DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_SURFACE_ROW,
-    dependency_row_selector,
+    DEPENDENCIES_DELTA_SUMMARY_SELECTOR, DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR,
+    DEPENDENCIES_LIST_ID, DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID,
+    DEPENDENCY_SURFACE_ROW, dependency_row_selector,
 };
 use crate::model::{
-    DependencyAction, DependencyCompareBody, DependencyInventoryBody, DependencyInventoryView,
+    DependencyAction, DependencyCompareSummary, DependencyInventoryBody, DependencyInventoryView,
     DependencyLineView, DependencyRowView,
 };
 use crate::molecules::{
-    dependency_group_row, dependency_inventory_row, dependency_status_icon,
-    dependency_table_header, empty_state,
+    dependency_delta_header, dependency_delta_row, dependency_group_row, dependency_inventory_row,
+    dependency_status_icon, dependency_table_header, empty_state,
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
@@ -39,7 +39,6 @@ pub struct DependencyInventoryPanel<'a> {
     pub scroll: &'a ScrollHandle,
     pub table: Stateful<Div>,
     pub search: Stateful<Div>,
-    pub refs: Option<(Stateful<Div>, Stateful<Div>)>,
     pub sidebar: Option<Stateful<Div>>,
     pub detail: Option<Stateful<Div>>,
 }
@@ -63,23 +62,24 @@ fn toolbar(
         .child(div().w(px(theme::DEPENDENCY_SEARCH_WIDTH_PX)).child(search))
 }
 
-fn compare_section(body: &DependencyCompareBody) -> Div {
-    match body {
-        DependencyCompareBody::Loading => div().child(muted_text(copy::DEPENDENCY_LOADING)),
-        DependencyCompareBody::Unavailable(line) => empty_state(
-            line,
-            Some(copy::DEPENDENCY_UNAVAILABLE_DETAIL),
-            DEPENDENCIES_EMPTY_SELECTOR,
-        ),
-        DependencyCompareBody::Ready { lines, changes } => {
-            div().flex().flex_col().child(section_title(copy::DEPENDENCY_COMPARE_CHANGED)).children(
-                changes
-                    .iter()
-                    .chain(lines)
-                    .map(|line| muted_text(SharedString::from(line.clone()))),
-            )
-        }
-    }
+fn summary_row(summary: &DependencyCompareSummary) -> Div {
+    div()
+        .debug_selector(|| DEPENDENCIES_DELTA_SUMMARY_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap_2()
+        .children(summary.kinds.iter().map(|&(kind, count)| {
+            badge(copy::dependency_delta_count(kind.label(), count), kind.tone())
+        }))
+        .when(summary.introduced > 0, |row| {
+            row.child(badge(
+                copy::dependency_introduced_chip(summary.introduced),
+                BadgeTone::Danger,
+            ))
+        })
+        .when(summary.fixed > 0, |row| {
+            row.child(badge(copy::dependency_fixed_chip(summary.fixed), BadgeTone::Success))
+        })
 }
 
 fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAction>) -> Div {
@@ -109,6 +109,30 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
                 action_click(on_action, DependencyAction::ClearFilters),
             ))
         }),
+        DependencyInventoryBody::PickBase => empty_state(
+            copy::DEPENDENCY_COMPARE_PICK_BASE,
+            Some(copy::DEPENDENCY_COMPARE_PICK_BASE_DETAIL),
+            DEPENDENCIES_EMPTY_SELECTOR,
+        ),
+        DependencyInventoryBody::Identical => empty_state(
+            copy::DEPENDENCY_COMPARE_IDENTICAL,
+            Some(copy::DEPENDENCY_COMPARE_IDENTICAL_DETAIL),
+            DEPENDENCIES_EMPTY_SELECTOR,
+        ),
+        DependencyInventoryBody::Delta { rows, total, first, .. } => {
+            div().flex().flex_col().flex_1().min_h_0().child(dependency_delta_header()).child(
+                virtual_list(
+                    DEPENDENCIES_LIST_ID,
+                    props.scroll,
+                    *total,
+                    *first..*first + rows.len(),
+                    theme::DEPENDENCY_ROW_HEIGHT_PX,
+                    rows.iter()
+                        .map(|row| dependency_delta_row(row, on_action).into_any_element())
+                        .collect(),
+                ),
+            )
+        }
         DependencyInventoryBody::Rows { lines, total, first, .. } => div()
             .flex()
             .flex_col()
@@ -138,11 +162,14 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
 
 fn footer(view: &DependencyInventoryView) -> Div {
     let shown = match &view.body {
-        DependencyInventoryBody::Rows { shown, .. } => *shown,
+        DependencyInventoryBody::Rows { shown, .. }
+        | DependencyInventoryBody::Delta { shown, .. } => *shown,
         DependencyInventoryBody::Loading
         | DependencyInventoryBody::Unavailable(_)
         | DependencyInventoryBody::NoManifests
-        | DependencyInventoryBody::NoMatches => 0,
+        | DependencyInventoryBody::NoMatches
+        | DependencyInventoryBody::PickBase
+        | DependencyInventoryBody::Identical => 0,
     };
     div()
         .flex()
@@ -157,7 +184,7 @@ pub fn dependency_inventory_panel(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let rows = list(&props, on_action);
-    let DependencyInventoryPanel { view, table, search, refs, sidebar, detail, .. } = props;
+    let DependencyInventoryPanel { view, table, search, sidebar, detail, .. } = props;
     let table = table.flex().flex_col().flex_1().min_h_0().child(rows);
     let toolbar = toolbar(search, sidebar.is_some(), on_action);
     div()
@@ -170,9 +197,8 @@ pub fn dependency_inventory_panel(
         .p(px(theme::PANEL_PADDING_X_PX))
         .child(section_title(copy::DEPENDENCY_INVENTORY_HEADING))
         .child(toolbar)
-        .children(refs.map(|(base, head)| div().flex().gap_2().child(base).child(head)))
         .child(dependency_chips(view, on_action))
-        .children(view.compare.as_ref().map(compare_section))
+        .children(view.summary.as_ref().map(summary_row))
         .when(view.truncated, |panel| panel.child(muted_text(copy::DEPENDENCY_INVENTORY_TRUNCATED)))
         .child(
             div()

@@ -5,7 +5,7 @@ use shared_errors::Result;
 use shared_types::dependency_insights::*;
 
 use crate::cargo::StandardCargoDocumentParser;
-use crate::compare::{compare_dependencies_with, identity_key};
+use crate::compare::{IdentityKey, compare_dependencies_with, identity_key};
 use crate::revision::{MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, collect, invalid};
 
 pub const MAX_WALK_DEPTH: u32 = 32;
@@ -105,27 +105,66 @@ pub fn diff_inventories(
     let comparison = compare_dependencies_with(base_rows, head_rows, incomplete)?;
     let base_nodes = by_identity(base);
     let head_nodes = by_identity(head);
+    let keys: BTreeSet<_> = base_nodes.keys().chain(head_nodes.keys()).collect();
     let mut changed = Vec::new();
-    for (key, heads) in &head_nodes {
-        let Some(bases) = base_nodes.get(key) else { continue };
-        let removed = unmatched(bases, heads);
-        let added = unmatched(heads, bases);
-        if pairable(&removed, &added) {
-            changed.extend(removed.into_iter().zip(added).map(|(before, after)| {
-                DependencyVersionChange {
-                    identity: after.identity.clone(),
-                    from: before.resolved_version.clone(),
-                    to: after.resolved_version.clone(),
-                }
-            }));
-        }
+    for key in keys {
+        let bases: Vec<&DependencyNode> =
+            base_nodes.get(key).into_iter().flatten().copied().collect();
+        let heads: Vec<&DependencyNode> =
+            head_nodes.get(key).into_iter().flatten().copied().collect();
+        let (removed, added) = (unmatched(&bases, &heads), unmatched(&heads, &bases));
+        let pairs: Vec<_> = if bases.is_empty() || heads.is_empty() {
+            if incomplete.is_some() {
+                continue;
+            }
+            removed
+                .into_iter()
+                .map(|node| (Some(node), None))
+                .chain(added.into_iter().map(|node| (None, Some(node))))
+                .collect()
+        } else if pairable(&removed, &added) {
+            removed
+                .into_iter()
+                .zip(added)
+                .map(|(before, after)| (Some(before), Some(after)))
+                .collect()
+        } else {
+            continue;
+        };
+        let introduced = affecting(&comparison.introduced, &advisories(head_rows, key));
+        let fixed = affecting(&comparison.fixed, &advisories(base_rows, key));
+        changed.extend(pairs.into_iter().filter_map(|(before, after)| {
+            let version = |node: Option<&DependencyNode>| node.map(|n| n.resolved_version.clone());
+            after.or(before).map(|node| DependencyDelta {
+                identity: node.identity.clone(),
+                from: version(before),
+                to: version(after),
+                introduced: introduced.clone(),
+                fixed: fixed.clone(),
+            })
+        }));
     }
     Ok(DependencyInventoryDiff { comparison, changed })
 }
 
-fn by_identity(
-    inventory: &DependencyInventory,
-) -> BTreeMap<crate::compare::IdentityKey, Vec<&DependencyNode>> {
+fn advisories<'a>(rows: &'a [DependencyInsight], key: &IdentityKey) -> Vec<&'a str> {
+    rows.iter()
+        .filter(|row| &identity_key(&row.identity) == key)
+        .flat_map(|row| &row.findings)
+        .filter(|finding| !finding.withdrawn)
+        .map(|finding| finding.identifier.primary.as_str())
+        .collect()
+}
+
+fn affecting(identifiers: &[AdvisoryIdentifier], present: &[&str]) -> Vec<AdvisoryIdentifier> {
+    identifiers
+        .iter()
+        .filter(|identifier| present.iter().any(|primary| identifier.matches(primary)))
+        .cloned()
+        .collect()
+}
+
+fn by_identity(inventory: &DependencyInventory) -> BTreeMap<IdentityKey, Vec<&DependencyNode>> {
     let mut nodes: BTreeMap<_, Vec<&DependencyNode>> = BTreeMap::new();
     for node in &inventory.nodes {
         nodes.entry(identity_key(&node.identity)).or_default().push(node);

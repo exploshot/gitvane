@@ -104,7 +104,7 @@ pub use context_menu::{
 };
 pub use dependency_chips::dependency_chips;
 pub use dependency_config_dialog::dependency_config_dialog;
-pub use dependency_detail::dependency_detail_pane;
+pub use dependency_detail::{dependency_delta_pane, dependency_detail_pane};
 pub use dependency_insights::{
     DependencyInventoryPanel, dependency_inventory_panel, dependency_row,
 };

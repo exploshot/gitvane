@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use gitvane_core::dependency_local::ReleaseFetch;
@@ -9,21 +10,21 @@ use shared_errors::{Error, Result};
 use shared_types::DependencyInsight;
 
 use super::insights::draft_field;
-use super::{DiffSlot, RepositoryView};
+use super::{DiffSlot, RepositoryState, RepositoryView};
 use crate::atoms::{FieldKey, edited_query, field_key, scrolled_rows, scrolled_top, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCIES_BASE_ID, DEPENDENCIES_HEAD_ID, DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID,
-    DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP,
+    DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID, DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ESCAPE,
+    KEY_UP,
 };
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
-    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep,
+    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep, RefSide,
     RepositorySubview, day_label, epoch_day,
 };
 use crate::organisms::{
-    DependencyInventoryPanel, DependencySidebar, PolicyHost, dependency_detail_pane,
-    dependency_inventory_panel, dependency_sidebar,
+    DependencyInventoryPanel, DependencySidebar, PolicyHost, dependency_delta_pane,
+    dependency_detail_pane, dependency_inventory_panel, dependency_sidebar,
 };
 use crate::runtime::{DependencyDetailRequest, PolicyChange, PolicyOutcome};
 use crate::theme;
@@ -36,7 +37,6 @@ struct DependencyField {
     placeholder: &'static str,
     read: fn(&DependencyInsightsModel) -> &str,
     write: fn(&mut DependencyInsightsModel, String),
-    submits: bool,
 }
 
 static SEARCH_FIELD: DependencyField = DependencyField {
@@ -44,23 +44,6 @@ static SEARCH_FIELD: DependencyField = DependencyField {
     placeholder: copy::DEPENDENCY_SEARCH_PLACEHOLDER,
     read: DependencyInsightsModel::query,
     write: DependencyInsightsModel::set_query,
-    submits: false,
-};
-
-static BASE_FIELD: DependencyField = DependencyField {
-    id: DEPENDENCIES_BASE_ID,
-    placeholder: copy::DEPENDENCY_COMPARE_BASE_PLACEHOLDER,
-    read: DependencyInsightsModel::base_draft,
-    write: DependencyInsightsModel::set_base_draft,
-    submits: true,
-};
-
-static HEAD_FIELD: DependencyField = DependencyField {
-    id: DEPENDENCIES_HEAD_ID,
-    placeholder: copy::DEPENDENCY_COMPARE_HEAD_PLACEHOLDER,
-    read: DependencyInsightsModel::head_draft,
-    write: DependencyInsightsModel::set_head_draft,
-    submits: true,
 };
 
 impl RepositoryView {
@@ -274,6 +257,20 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn dependency_ref_choices(&self) -> Vec<String> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return Vec::new();
+        };
+        let named: BTreeSet<&str> = data
+            .branches
+            .iter()
+            .map(|branch| branch.name.as_str())
+            .chain(data.tags.listed().into_iter().flatten().map(String::as_str))
+            .filter(|name| *name != copy::DEPENDENCY_REVISION_HEAD)
+            .collect();
+        std::iter::once(copy::DEPENDENCY_REVISION_HEAD).chain(named).map(str::to_owned).collect()
+    }
+
     pub(super) fn dependency_tab_active(&self) -> bool {
         self.subview == RepositorySubview::Dependencies
     }
@@ -298,8 +295,28 @@ impl RepositoryView {
                 }
             }
             DependencyAction::ToggleCompare => {
-                self.dependencies_mut(DiffSlot::History).toggle_compare();
+                let restored = self.dependencies_mut(DiffSlot::History).toggle_compare();
+                if let Some(selection) = restored {
+                    self.load_dependency_selection(selection, false, cx);
+                }
                 self.load_dependency_compare(cx);
+            }
+            DependencyAction::SetRefMenu(menu) => {
+                self.dependencies_mut(DiffSlot::History).set_ref_menu(menu);
+            }
+            DependencyAction::PickRef(side, index) => {
+                if let Some(name) = self.dependency_ref_choices().get(index) {
+                    self.dependencies_mut(DiffSlot::History).pick_ref(side, name);
+                    match side {
+                        RefSide::Base => self.load_dependency_compare(cx),
+                        RefSide::Head => self.load_dependency_inventory(cx),
+                    }
+                }
+            }
+            DependencyAction::SwapRefs => {
+                if self.dependencies_mut(DiffSlot::History).swap_refs() {
+                    self.load_dependency_inventory(cx);
+                }
             }
             DependencyAction::ToggleSidebar => {
                 self.dependencies_mut(DiffSlot::History).toggle_sidebar();
@@ -317,8 +334,12 @@ impl RepositoryView {
                 self.reset_dependency_scroll();
             }
             DependencyAction::MoveSelection(step) => {
-                let moved = self.dependencies_mut(DiffSlot::History).step_selection(step);
-                if let Some((line, selection)) = moved {
+                let model = self.dependencies_mut(DiffSlot::History);
+                if model.comparing_deltas() {
+                    if let Some(line) = model.step_delta(step) {
+                        self.scroll_dependency_line_into_view(line);
+                    }
+                } else if let Some((line, selection)) = model.step_selection(step) {
                     self.scroll_dependency_line_into_view(line);
                     self.load_dependency_selection(selection, false, cx);
                 }
@@ -550,21 +571,15 @@ impl RepositoryView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let DependencyField { id, placeholder, read, write, submits } = *spec;
+        let DependencyField { id, placeholder, read, write } = *spec;
         let text = read(self.dependencies_in(DiffSlot::History));
         draft_field(id, text, placeholder, focus, window, cx, move |this, event, cx| {
-            if submits && event.keystroke.key == KEY_ENTER {
-                this.load_dependency_inventory(cx);
-                return;
-            }
             let history = DiffSlot::History;
             if let Some(draft) =
                 edited_query(read(this.dependencies_in(history)), &event.keystroke, cx)
             {
                 write(this.dependencies_mut(history), draft);
-                if !submits {
-                    this.reset_dependency_scroll();
-                }
+                this.reset_dependency_scroll();
                 cx.notify();
             }
         })
@@ -579,32 +594,32 @@ impl RepositoryView {
         let comparing = model.comparing_refs();
         let search =
             self.dependency_field(&SEARCH_FIELD, &self.dependency_search_focus, window, cx);
-        let refs = comparing.then(|| {
-            (
-                self.dependency_field(&BASE_FIELD, &self.dependency_base_focus, window, cx),
-                self.dependency_field(&HEAD_FIELD, &self.dependency_head_focus, window, cx),
-            )
-        });
-        let detail = model.selection_view().map(|selection| {
-            dependency_detail_pane(
-                &selection,
-                Some(self.dependency_policy_host(window, cx)),
-                &handler,
-            )
-        });
+        let ref_choices = self.dependency_ref_choices();
+        let detail = match model.delta_detail_view() {
+            Some(delta) => Some(dependency_delta_pane(&delta, &handler)),
+            None => model.selection_view().map(|selection| {
+                dependency_detail_pane(
+                    &selection,
+                    Some(self.dependency_policy_host(window, cx)),
+                    &handler,
+                )
+            }),
+        };
         let sidebar = model.sidebar_open().then(|| {
             dependency_sidebar(
                 DependencySidebar {
                     view: &view,
                     comparing,
                     group_by_risk: model.grouping_by_risk(),
+                    refs: model.refs_view(),
+                    ref_choices: &ref_choices,
                 },
                 &handler,
             )
         });
         let table = self.dependency_table_frame(cx);
         dependency_inventory_panel(
-            DependencyInventoryPanel { view: &view, scroll, table, search, refs, sidebar, detail },
+            DependencyInventoryPanel { view: &view, scroll, table, search, sidebar, detail },
             &handler,
         )
     }

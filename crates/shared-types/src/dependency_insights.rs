@@ -607,17 +607,19 @@ pub struct DependencyInventory {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DependencyVersionChange {
+pub struct DependencyDelta {
     pub identity: DependencyIdentity,
-    pub from: String,
-    pub to: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub introduced: Vec<AdvisoryIdentifier>,
+    pub fixed: Vec<AdvisoryIdentifier>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyInventoryDiff {
     pub comparison: DependencyComparison,
-    pub changed: Vec<DependencyVersionChange>,
+    pub changed: Vec<DependencyDelta>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

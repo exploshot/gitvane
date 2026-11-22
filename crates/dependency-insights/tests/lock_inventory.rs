@@ -178,8 +178,11 @@ fn diff_pairs_each_version_of_a_crate_locked_twice() {
     let head_x = head.nodes.iter().filter(|node| node.identity.name == "x").count();
     assert_eq!(base_x, 2);
     assert_eq!(head_x, 2);
-    let pairs: Vec<(&str, &str)> =
-        diff.changed.iter().map(|change| (change.from.as_str(), change.to.as_str())).collect();
+    let pairs: Vec<(&str, &str)> = diff
+        .changed
+        .iter()
+        .filter_map(|change| Some((change.from.as_deref()?, change.to.as_deref()?)))
+        .collect();
     assert!(!pairs.is_empty());
     assert_eq!(pairs, vec![("0.8.5", "0.8.6"), ("0.9.9", "0.10.0")]);
 }

@@ -8,17 +8,25 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_COMPARE_SWITCH_ID, DEPENDENCIES_CONFIG_OPEN_ID, DEPENDENCIES_GROUP_SWITCH_ID,
+    DEPENDENCIES_REF_BASE_SELECTOR, DEPENDENCIES_REF_HEAD_SELECTOR, DEPENDENCIES_REF_SWAP_ID,
     DEPENDENCIES_REFRESH_ADVISORIES_ID, DEPENDENCIES_SCAN_MANIFESTS_ID,
     DEPENDENCIES_SIDEBAR_SELECTOR,
 };
-use crate::model::{DependencyAction, DependencyInventoryBody, DependencyInventoryView};
-use crate::molecules::{dependency_facet_row, dependency_policy_row, labelled_row, settings_group};
+use crate::model::{
+    DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyRefsView, RefSide,
+};
+use crate::molecules::{
+    SelectState, dependency_facet_row, dependency_policy_row, labelled_row, select_row,
+    settings_group,
+};
 use crate::theme;
 
 pub struct DependencySidebar<'a> {
     pub view: &'a DependencyInventoryView,
     pub comparing: bool,
     pub group_by_risk: bool,
+    pub refs: Option<DependencyRefsView>,
+    pub ref_choices: &'a [String],
 }
 
 fn section<E: IntoElement>(
@@ -65,6 +73,9 @@ fn manifests_status(view: &DependencyInventoryView) -> String {
         DependencyInventoryBody::Unavailable(_)
         | DependencyInventoryBody::NoManifests
         | DependencyInventoryBody::NoMatches
+        | DependencyInventoryBody::PickBase
+        | DependencyInventoryBody::Identical
+        | DependencyInventoryBody::Delta { .. }
         | DependencyInventoryBody::Rows { .. } => copy::dependency_data_manifests(view.manifests),
     }
 }
@@ -87,6 +98,67 @@ fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                 DependencyAction::ToggleCompare,
                 on_action,
             ),
+        ],
+    )
+}
+
+fn ref_row(
+    selector: &'static str,
+    label: &'static str,
+    side: RefSide,
+    value: Option<&str>,
+    refs: &DependencyRefsView,
+    choices: &[String],
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    select_row(
+        selector,
+        label,
+        value.map_or_else(|| SharedString::from(copy::DEPENDENCY_REF_UNSET), |name| SharedString::from(name.to_owned())),
+        SelectState { open: refs.menu == Some(side), enabled: true },
+        move |open| DependencyAction::SetRefMenu(open.then_some(side)),
+        choices
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.clone(), DependencyAction::PickRef(side, index)))
+            .collect(),
+        on_action,
+    )
+}
+
+fn refs_section(
+    refs: &DependencyRefsView,
+    choices: &[String],
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    section(
+        copy::DEPENDENCY_COMPARE_REFS,
+        [
+            ref_row(
+                DEPENDENCIES_REF_BASE_SELECTOR,
+                copy::DEPENDENCY_REF_BASE_LABEL,
+                RefSide::Base,
+                refs.base.as_deref(),
+                refs,
+                choices,
+                on_action,
+            ),
+            ref_row(
+                DEPENDENCIES_REF_HEAD_SELECTOR,
+                copy::DEPENDENCY_REF_HEAD_LABEL,
+                RefSide::Head,
+                Some(&refs.head),
+                refs,
+                choices,
+                on_action,
+            ),
+            div().child(icon_button(
+                DEPENDENCIES_REF_SWAP_ID,
+                IconName::GitCompareArrows,
+                copy::DEPENDENCY_REF_SWAP,
+                IconButtonKind::Compact { enabled: refs.swappable },
+                action_click(on_action, DependencyAction::SwapRefs),
+            )),
         ],
     )
 }
@@ -178,6 +250,7 @@ pub fn dependency_sidebar(
         .id(DEPENDENCIES_SIDEBAR_SELECTOR)
         .overflow_y_scroll()
         .child(view_section(&props, on_action))
+        .children(props.refs.as_ref().map(|refs| refs_section(refs, props.ref_choices, on_action)))
         .children(facets_sections(props.view, on_action))
         .child(policies_section(props.view, on_action))
         .child(data_section(&props, on_action))

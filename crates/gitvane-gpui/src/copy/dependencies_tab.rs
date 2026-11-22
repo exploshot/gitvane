@@ -41,9 +41,28 @@ pub const DEPENDENCY_DATA_MANIFESTS: &str = "Manifests";
 pub const DEPENDENCY_DATA_ADVISORIES: &str = "Advisories";
 pub const DEPENDENCY_DATA_SCAN_MANIFESTS: &str = "Scan manifests";
 pub const DEPENDENCY_DATA_REFRESH_ADVISORIES: &str = "Refresh advisories";
-pub const DEPENDENCY_COMPARE_BASE_PLACEHOLDER: &str = "Base ref";
-pub const DEPENDENCY_COMPARE_HEAD_PLACEHOLDER: &str = "Head ref";
-pub const DEPENDENCY_COMPARE_CHANGED: &str = "Version changes";
+pub const DEPENDENCY_REF_BASE_LABEL: &str = "Base";
+pub const DEPENDENCY_REF_HEAD_LABEL: &str = "Head";
+pub const DEPENDENCY_REF_UNSET: &str = "Choose a ref";
+pub const DEPENDENCY_REF_SWAP: &str = "Swap base and head";
+pub const DEPENDENCY_COLUMN_BASE: &str = "Base";
+pub const DEPENDENCY_COLUMN_HEAD: &str = "Head";
+pub const DEPENDENCY_COLUMN_CHANGE: &str = "Change";
+pub const DEPENDENCY_DELTA_ADDED: &str = "Added";
+pub const DEPENDENCY_DELTA_REMOVED: &str = "Removed";
+pub const DEPENDENCY_DELTA_UPGRADED: &str = "Upgraded";
+pub const DEPENDENCY_DELTA_DOWNGRADED: &str = "Downgraded";
+pub const DEPENDENCY_DELTA_CHANGED: &str = "Changed";
+pub const DEPENDENCY_DELTA_BASE_TITLE: &str = "Base";
+pub const DEPENDENCY_DELTA_HEAD_TITLE: &str = "Head";
+pub const DEPENDENCY_DELTA_INTRODUCED_TITLE: &str = "Advisories introduced";
+pub const DEPENDENCY_DELTA_FIXED_TITLE: &str = "Advisories fixed";
+pub const DEPENDENCY_COMPARE_PICK_BASE: &str = "Choose a base ref";
+pub const DEPENDENCY_COMPARE_PICK_BASE_DETAIL: &str =
+    "Pick the revision to compare the head against in the sidebar.";
+pub const DEPENDENCY_COMPARE_IDENTICAL: &str = "No dependency changes";
+pub const DEPENDENCY_COMPARE_IDENTICAL_DETAIL: &str =
+    "Base and head resolve to the same dependencies.";
 pub const DEPENDENCY_VIA: &str = "via";
 pub const DEPENDENCY_VIA_MORE: &str = "more";
 pub const DEPENDENCY_INVENTORY_HEADING: &str = "Dependency inventory";
@@ -64,7 +83,6 @@ pub const DEPENDENCY_ORIGIN_UNAVAILABLE: &str = "Origin unavailable";
 pub const DEPENDENCY_PARTIAL_TITLE: &str = "Dependency comparison is partial";
 pub const DEPENDENCY_PARTIAL: &str = "Partial comparison: a read limit was reached";
 pub const DEPENDENCY_LOADING: &str = "Loading dependencies";
-pub const DEPENDENCY_VERSION_ARROW: &str = " \u{2192} ";
 
 pub fn dependency_via(parent: &str, more: usize) -> String {
     if more == 0 {
@@ -74,8 +92,16 @@ pub fn dependency_via(parent: &str, more: usize) -> String {
     }
 }
 
-pub fn dependency_version_change(name: &str, from: &str, to: &str) -> String {
-    format!("{name}: {from}{DEPENDENCY_VERSION_ARROW}{to}")
+pub fn dependency_introduced_chip(count: usize) -> String {
+    format!("+{count}")
+}
+
+pub fn dependency_fixed_chip(count: usize) -> String {
+    format!("\u{2212}{count}")
+}
+
+pub fn dependency_delta_count(label: &str, count: usize) -> String {
+    format!("{count} {label}")
 }
 
 pub fn dependency_origin_found(oid: &str, summary: &str, truncated: bool) -> String {

@@ -13,7 +13,9 @@ use crate::element_ids::{
     DEPENDENCY_ONLINE_PILL_ID, DEPENDENCY_REFRESH_ID, DEPENDENCY_SCAN_ID, DEPENDENCY_SETTINGS_ID,
     DEPENDENCY_SURFACE_PANE, DEPENDENCY_SYNC_ID,
 };
-use crate::model::{DependencyAction, DependencyDetailView, DependencyOriginView};
+use crate::model::{
+    DependencyAction, DependencyDeltaDetailView, DependencyDetailView, DependencyOriginView,
+};
 use crate::molecules::{dependency_entry, dependency_status_icon};
 use crate::theme;
 
@@ -44,6 +46,45 @@ fn online_pill(online: bool) -> impl IntoElement {
         .debug_selector(|| DEPENDENCY_ONLINE_PILL_ID.to_owned())
         .hint(tooltip)
         .child(badge(label, tone))
+}
+
+fn pane_frame() -> Stateful<Div> {
+    div()
+        .debug_selector(|| DEPENDENCY_DETAIL_SELECTOR.to_owned())
+        .id(DEPENDENCY_DETAIL_SELECTOR)
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_2()
+        .w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX))
+        .h_full()
+        .p(px(theme::PANEL_PADDING_X_PX))
+        .border_l_1()
+        .border_color(rgb(theme::palette().border))
+        .bg(rgb(theme::palette().surface_raised))
+        .overflow_y_scroll()
+}
+
+pub fn dependency_delta_pane(
+    view: &DependencyDeltaDetailView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Stateful<Div> {
+    let heading = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().min_w_0().truncate().child(SharedString::from(view.name.clone())))
+        .child(badge(view.kind.label(), view.kind.tone()))
+        .child(div().ml_auto().child(icon_button(
+            DEPENDENCY_DETAIL_CLOSE_ID,
+            IconName::X,
+            copy::DEPENDENCY_DETAIL_CLOSE,
+            IconButtonKind::Compact { enabled: true },
+            action_click(on_action, DependencyAction::CloseDetail),
+        )));
+    pane_frame()
+        .child(heading)
+        .children(view.blocks.iter().map(|(title, entries)| lines(title, entries)))
 }
 
 pub fn dependency_detail_pane(
@@ -104,20 +145,7 @@ pub fn dependency_detail_pane(
             view.online,
             action_click(on_action, DependencyAction::SyncCorpus),
         ));
-    div()
-        .debug_selector(|| DEPENDENCY_DETAIL_SELECTOR.to_owned())
-        .id(DEPENDENCY_DETAIL_SELECTOR)
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap_2()
-        .w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX))
-        .h_full()
-        .p(px(theme::PANEL_PADDING_X_PX))
-        .border_l_1()
-        .border_color(rgb(theme::palette().border))
-        .bg(rgb(theme::palette().surface_raised))
-        .overflow_y_scroll()
+    pane_frame()
         .child(heading)
         .child(muted_text(SharedString::from(view.summary.clone())))
         .child(actions)

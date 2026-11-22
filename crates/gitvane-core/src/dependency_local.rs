@@ -126,7 +126,7 @@ pub fn online_selectors(
 
 pub fn is_outdated(row: &DependencyInsight) -> Result<bool> {
     match &row.resolved {
-        Some(resolved) => release_is_newer(&row.releases, &resolved.version),
+        Some(resolved) => Ok(release_update(&row.releases, &resolved.version)?.is_some()),
         None => Ok(false),
     }
 }
@@ -888,10 +888,6 @@ fn release_update(releases: &ReleaseAvailability, resolved: &str) -> Result<Opti
     Ok((latest > resolved).then(|| update_kind(&resolved, &latest)))
 }
 
-fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bool> {
-    Ok(release_update(releases, resolved)?.is_some())
-}
-
 pub async fn fetch_release_rows<F, Fut, C, E>(
     inventory: &[DependencyInsight],
     policies: &DependencyPolicyState,
@@ -933,7 +929,11 @@ where
     for (row, resolved) in candidates.into_iter().take(MAX_ONLINE_SCAN_ROWS) {
         checkpoint()?;
         let ecosystem = row.identity.ecosystem;
-        let current = current_consent(&load_settings, false, ecosystem).await?;
+        let current = load_settings().await?;
+        current.validated()?;
+        if !online_scan_available(&current) || !current.enabled_ecosystems.contains(&ecosystem) {
+            return Ok(ReleaseFetch::Offline);
+        }
         let parts = [ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version];
         let cached =
             store::get_registry_release_cache(cache, &parts, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;

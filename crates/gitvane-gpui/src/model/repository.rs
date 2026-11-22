@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -1151,26 +1153,29 @@ pub enum RepositorySurface {
 
 #[derive(Debug, Default)]
 pub struct LoadGate {
-    latest: u64,
+    latest: Arc<AtomicU64>,
     settled: u64,
 }
 
 impl LoadGate {
     pub fn begin(&mut self) -> u64 {
-        self.latest += 1;
-        self.latest
+        self.latest.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     pub fn current(&self) -> u64 {
-        self.latest
+        self.latest.load(Ordering::SeqCst)
+    }
+
+    pub fn latest_handle(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.latest)
     }
 
     pub fn in_flight(&self) -> bool {
-        self.settled != self.latest
+        self.settled != self.current()
     }
 
     pub fn admits(&self, generation: u64) -> bool {
-        generation == self.latest
+        generation == self.current()
     }
 
     pub fn watch_unavailable(

@@ -117,6 +117,39 @@ pub fn pull_remote_name(
     }
 }
 
+pub(crate) fn branch_upstream_config(
+    repo: &Repository,
+    branch_ref: &str,
+    branch_name: &str,
+    operation: &'static str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Option<(String, String)>, Error> {
+    if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        let remote = configured_pull_value(
+            repo,
+            &format!("branch.{branch_name}{BRANCH_REMOTE_CONFIG_SUFFIX}"),
+            environment,
+        )?;
+        let merge = configured_pull_value(
+            repo,
+            &format!("branch.{branch_name}{BRANCH_MERGE_CONFIG_SUFFIX}"),
+            environment,
+        )?;
+        return Ok(remote.zip(merge));
+    }
+    let remote = match repo.branch_upstream_remote(branch_ref) {
+        Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
+        Err(err) => return Err(git_err(operation, err)),
+    };
+    let merge = match repo.branch_upstream_merge(branch_ref) {
+        Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
+        Err(err) => return Err(git_err(operation, err)),
+    };
+    Ok(Some((remote, merge)))
+}
+
 fn tracking_from_refspec(refspec: &str, merge_ref: &str) -> Option<String> {
     let spec = match refspec.strip_prefix('+') {
         Some(spec) => spec,
@@ -261,37 +294,10 @@ fn pull_branch_with_conflict_policy(
     if repo.state() != RepositoryState::Clean {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
-    let (remote_name, merge_ref) = if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        let remote = configured_pull_value(
-            &repo,
-            &format!("branch.{branch_name}{BRANCH_REMOTE_CONFIG_SUFFIX}"),
-            environment,
-        )?;
-        let merge = configured_pull_value(
-            &repo,
-            &format!("branch.{branch_name}{BRANCH_MERGE_CONFIG_SUFFIX}"),
-            environment,
-        )?;
-        match (remote, merge) {
-            (Some(remote), Some(merge)) => (remote, merge),
-            _ => return Ok(refused(outcome, PullRefusalReason::MissingUpstream)),
-        }
-    } else {
-        let remote = match repo.branch_upstream_remote(&branch_ref) {
-            Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
-            Err(err) if err.code() == ErrorCode::NotFound => {
-                return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
-            }
-            Err(err) => return Err(git_err(PULL, err)),
-        };
-        let merge = match repo.branch_upstream_merge(&branch_ref) {
-            Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
-            Err(err) if err.code() == ErrorCode::NotFound => {
-                return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
-            }
-            Err(err) => return Err(git_err(PULL, err)),
-        };
-        (remote, merge)
+    let Some((remote_name, merge_ref)) =
+        branch_upstream_config(&repo, &branch_ref, branch_name, PULL, environment)?
+    else {
+        return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
     };
     if remote_name == "."
         || !merge_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)

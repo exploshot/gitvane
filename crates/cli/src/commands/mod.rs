@@ -127,7 +127,7 @@ const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
 const CONFLICTS_ABOUT: &str = "Inspect and resolve merge conflicts";
 const FETCH_ABOUT: &str = "Fetch refs from a remote";
 const PULL_ABOUT: &str = "Pull the current branch's configured upstream";
-const PUSH_ABOUT: &str = "Push a local branch or revision, optionally to a named remote branch";
+const PUSH_ABOUT: &str = "Push a local branch or revision; defaults to the current branch upstream";
 const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
 const REMOTE_VALUE: &str = "REMOTE";
 const OID_VALUE: &str = "OID";
@@ -504,11 +504,11 @@ pub enum Command {
     Push {
         #[arg(help = "Remote to push to; defaults to the current branch upstream", value_name = REMOTE_VALUE, value_parser = crate::parse_text, requires = "branch")]
         remote_name: Option<String>,
-        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; with --delete, remote branch", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text, requires = "remote_name")]
+        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; with --delete, remote branch; omit both to use the current branch upstream", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
         branch: Option<String>,
         #[arg(help = "Set the upstream for the pushed branch", long, conflicts_with = "delete")]
         set_upstream: bool,
-        #[arg(help = "Delete the branch on the remote", long)]
+        #[arg(help = "Delete the branch on the remote", long, requires = "remote_name")]
         delete: bool,
         #[arg(help = "Require this remote branch tip before pushing", long, value_name = OID_VALUE, value_parser = crate::parse_text)]
         expected_remote_oid: Option<String>,

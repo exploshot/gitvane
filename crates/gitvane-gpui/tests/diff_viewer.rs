@@ -152,7 +152,6 @@ fn a_stale_diff_never_overwrites_a_newer_one() {
     assert_eq!(model.apply(first, Err(failure())), DiffEffect::Stale);
     assert_eq!(model.apply(second, Ok(vec![file(Vec::new())])), DiffEffect::Applied);
     assert_eq!(model.subject(), Some("second"));
-    assert_eq!(model.file_count(), 1);
 }
 
 #[test]
@@ -160,12 +159,10 @@ fn resetting_clears_the_diff_and_discards_the_pending_load() {
     let mut model = DiffModel::default();
     let loaded = model.begin("loaded");
     model.apply(loaded, Ok(vec![file(vec![mixed_hunk()])]));
-    assert!(model.file_count() > 0);
     let pending = model.begin("pending");
     model.reset();
     assert_eq!(model.status(), DiffStatus::Idle);
     assert_eq!(model.subject(), None);
-    assert_eq!(model.file_count(), 0);
     assert!(model.is_empty());
     assert_eq!(model.apply(pending, Ok(vec![file(Vec::new())])), DiffEffect::Stale);
 }

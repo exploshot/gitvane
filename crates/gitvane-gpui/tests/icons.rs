@@ -125,8 +125,6 @@ fn the_window_control_glyphs_are_loadable_and_distinct() {
 #[test]
 fn the_diff_toolbar_glyphs_are_loadable_and_distinct() {
     let glyphs = [
-        IconName::Rows2,
-        IconName::Columns2,
         IconName::ChevronsUp,
         IconName::ChevronUp,
         IconName::ChevronDown,

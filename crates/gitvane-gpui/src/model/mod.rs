@@ -171,7 +171,7 @@ pub use detail::{
 };
 pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffModel,
-    DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, GapRow, ImageDimensions,
+    DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths, GapRow, ImageDimensions,
     ImageNotice, ImagePreview, LineAnchor, ReadyImage, flatten, image_change_line, image_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};

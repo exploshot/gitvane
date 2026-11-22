@@ -17,7 +17,7 @@ pub struct Segment {
     pub label: SharedString,
     pub active: bool,
     pub enabled: bool,
-    pub focus: FocusHandle,
+    pub focus: Option<FocusHandle>,
     pub on_click: ClickHandler,
 }
 
@@ -61,7 +61,10 @@ fn segment(segment: Segment) -> AnyElement {
         ),
         enabled && !active,
     );
-    focus_ring(tab, &focus).into_any_element()
+    match focus {
+        Some(focus) => focus_ring(tab, &focus).into_any_element(),
+        None => tab.into_any_element(),
+    }
 }
 
 pub fn segmented_control(segments: Vec<Segment>) -> Div {

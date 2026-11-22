@@ -20,11 +20,11 @@ use crate::element_ids::{
 };
 use crate::model::{
     AgentSuggestionRow, DependencyInsightsModel, DiffLayout, DiffLineView, DiffModel, DiffRow,
-    DiffStatus, Emphasis, FileHeader, ImagePreview, LineAnchor, LineToken,
+    DiffStatus, Emphasis, FileHeader, FilePaths, ImagePreview, LineAnchor, LineToken,
 };
 use crate::molecules::{
-    GapAction, HunkStep, HunkStepper, context_gap, empty_state, hunk_header, hunk_stepper,
-    image_compare,
+    GapAction, HunkStep, HunkStepper, Segment, context_gap, empty_state, hunk_header, hunk_stepper,
+    image_compare, segmented_control,
 };
 use crate::theme;
 
@@ -260,54 +260,58 @@ fn hunk_navigation(props: &DiffViewer) -> Option<Div> {
     ))
 }
 
-fn breadcrumb(title: &str) -> Div {
+fn breadcrumb(paths: FilePaths) -> Div {
     let palette = theme::palette();
-    let (directory, name) = match title.rsplit_once(copy::DIFF_PATH_SEPARATOR) {
-        Some((directory, name)) => (Some(directory), name),
-        None => (None, title),
-    };
     div()
         .flex()
         .min_w_0()
         .items_center()
+        .gap_2()
         .text_sm()
         .overflow_hidden()
         .whitespace_nowrap()
-        .children(directory.map(|directory| {
+        .child(
+            div()
+                .flex()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(rgb(palette.text_muted))
+                        .child(paths.directory.to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(palette.text))
+                        .child(paths.name.to_owned()),
+                ),
+        )
+        .children(paths.renamed_from.map(|old| {
             div()
                 .truncate()
                 .text_color(rgb(palette.text_muted))
-                .child(format!("{directory}{}", copy::DIFF_PATH_SEPARATOR))
+                .child(format!("{} {old}", copy::DIFF_RENAMED_FROM))
         }))
-        .child(
-            div()
-                .flex_none()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(palette.text))
-                .child(name.to_owned()),
-        )
 }
 
 fn layout_switch(current: DiffLayout, on_layout: &LayoutAction) -> Div {
-    let palette = theme::palette();
-    let option = |layout: DiffLayout, id: &'static str, glyph: IconName| {
+    let option = |layout: DiffLayout, id: &'static str| {
         let action = Rc::clone(on_layout);
-        icon_button(
-            id,
-            glyph,
-            layout.label(),
-            IconButtonKind::Toggle { pressed: current == layout },
-            move |_, _, cx| action(layout, cx),
-        )
+        Segment {
+            id: SharedString::from(id),
+            label: SharedString::from(layout.label()),
+            active: current == layout,
+            enabled: true,
+            focus: None,
+            on_click: Box::new(move |_, _, cx| action(layout, cx)),
+        }
     };
-    div()
-        .flex()
-        .items_center()
-        .rounded(px(theme::RADIUS_MD_PX))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .child(option(DiffLayout::Unified, DIFF_LAYOUT_UNIFIED_ID, IconName::Rows2))
-        .child(option(DiffLayout::Split, DIFF_LAYOUT_SPLIT_ID, IconName::Columns2))
+    segmented_control(vec![
+        option(DiffLayout::Unified, DIFF_LAYOUT_UNIFIED_ID),
+        option(DiffLayout::Split, DIFF_LAYOUT_SPLIT_ID),
+    ])
 }
 
 fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
@@ -326,7 +330,7 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
         .py_1()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(div().flex().items_center().children(props.on_edit.map(|edit| {
+        .child(div().children(props.on_edit.map(|edit| {
             let edit = Rc::clone(edit);
             button(
                 ButtonKind::Secondary,
@@ -388,9 +392,9 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                         .flex()
                         .flex_1()
                         .min_w_0()
-                        .children(model.file_at(top).map(|title| breadcrumb(title))),
+                        .children(model.file_paths_at(top).map(breadcrumb)),
                 )
-                .child(div().flex().items_center().gap_2().child(focus_ring(
+                .child(focus_ring(
                     icon_button(
                         DIFF_CLOSE_ID,
                         IconName::X,
@@ -399,7 +403,7 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                         move |_, window, cx| close(window, cx),
                     ),
                     props.close_focus,
-                ))),
+                )),
         )
         .child(toolbar(props, on_layout))
 }

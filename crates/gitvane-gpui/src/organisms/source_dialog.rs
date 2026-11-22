@@ -236,7 +236,7 @@ fn target_tabs(form: &SourceForm, on_action: &Handler, focus: &FocusRing, cx: &A
             .map(|target| {
                 let id = source_target_id(target.slug());
                 Segment {
-                    focus: focus.handle(&id, cx),
+                    focus: Some(focus.handle(&id, cx)),
                     id,
                     label: target.label().into(),
                     active: form.target() == target,

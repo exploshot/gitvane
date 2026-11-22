@@ -12,6 +12,7 @@ use shared_types::{
 use super::detail::StatusCode;
 use crate::copy;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
+use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
 use crate::model::{ConsequenceView, LoadGate, ManagementConfirmation};
 use crate::theme;
@@ -75,6 +76,13 @@ pub enum FileLocation {
 pub struct FileHeader {
     pub title: SharedString,
     pub status: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilePaths<'a> {
+    pub directory: &'a str,
+    pub name: &'a str,
+    pub renamed_from: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -826,10 +834,6 @@ impl DiffModel {
         })
     }
 
-    pub fn file_count(&self) -> usize {
-        self.files.len()
-    }
-
     pub fn len(&self) -> usize {
         self.rows.len()
     }
@@ -863,11 +867,18 @@ impl DiffModel {
             .map(|(index, _)| index)
     }
 
-    pub fn file_at(&self, top: usize) -> Option<&SharedString> {
+    pub fn file_paths_at(&self, top: usize) -> Option<FilePaths<'_>> {
         let end = top.min(self.rows.len().checked_sub(1)?);
-        self.rows.get(..=end)?.iter().rev().find_map(|row| match row {
-            DiffRow::File(file) => Some(&file.title),
-            _ => None,
+        let file = self.rows.get(..=end)?.iter().filter(|row| matches!(row, DiffRow::File(_))).count();
+        let index = file.checked_sub(1)?;
+        let (old, new) = (self.old_path(index), self.new_path(index));
+        let current = new.or(old)?;
+        let name_start = current.rfind(PATH_SEPARATOR).map_or(0, |at| at + PATH_SEPARATOR.len());
+        let (directory, name) = current.split_at(name_start);
+        Some(FilePaths {
+            directory,
+            name,
+            renamed_from: old.filter(|old| new.is_some_and(|new| new != *old)),
         })
     }
 

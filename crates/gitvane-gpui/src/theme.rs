@@ -85,6 +85,8 @@ pub struct Palette {
     pub diff_gutter_deletion_bg: Tint,
     pub diff_addition_bg: Tint,
     pub diff_deletion_bg: Tint,
+    pub diff_addition_word_bg: Tint,
+    pub diff_deletion_word_bg: Tint,
     pub diff_hunk_bg: Tint,
     pub diff_addition_text: u32,
     pub diff_deletion_text: u32,
@@ -156,10 +158,12 @@ const DARK: Palette = Palette {
     pink: 0xf472b6,
     diff_surface: 0x0c0e14,
     diff_gutter: 0x07090d,
-    diff_gutter_addition_bg: tint(0x3fb950, 24),
-    diff_gutter_deletion_bg: tint(0xf85149, 24),
-    diff_addition_bg: tint(0x3fb950, 10),
-    diff_deletion_bg: tint(0xf85149, 10),
+    diff_gutter_addition_bg: tint(0x3fb950, 32),
+    diff_gutter_deletion_bg: tint(0xf85149, 32),
+    diff_addition_bg: tint(0x3fb950, 18),
+    diff_deletion_bg: tint(0xf85149, 18),
+    diff_addition_word_bg: tint(0x3fb950, 45),
+    diff_deletion_word_bg: tint(0xf85149, 45),
     diff_hunk_bg: tint(0x4c8dff, 6),
     diff_addition_text: 0x93d7a0,
     diff_deletion_text: 0xf0a7a2,
@@ -213,10 +217,12 @@ const LIGHT: Palette = Palette {
     pink: 0xc13e83,
     diff_surface: 0xffffff,
     diff_gutter: 0xf1f2f4,
-    diff_gutter_addition_bg: tint(0x218739, 20),
-    diff_gutter_deletion_bg: tint(0xc9362b, 20),
-    diff_addition_bg: tint(0x218739, 9),
-    diff_deletion_bg: tint(0xc9362b, 9),
+    diff_gutter_addition_bg: tint(0x218739, 28),
+    diff_gutter_deletion_bg: tint(0xc9362b, 28),
+    diff_addition_bg: tint(0x218739, 15),
+    diff_deletion_bg: tint(0xc9362b, 15),
+    diff_addition_word_bg: tint(0x218739, 38),
+    diff_deletion_word_bg: tint(0xc9362b, 38),
     diff_hunk_bg: tint(0x2367c9, 6),
     diff_addition_text: 0x28763a,
     diff_deletion_text: 0xa93630,
@@ -793,10 +799,7 @@ pub const DIFF_MARKER_WIDTH_PX: f32 = 20.0;
 pub const DIFF_BAR_WIDTH_PX: f32 = 2.0;
 pub const DIFF_CHAR_ADVANCE_RATIO: f32 = 0.62;
 pub const DIFF_HEADER_PADDING_X_PX: f32 = 12.0;
-pub const DIFF_HUNK_BUTTON_PADDING_X_PX: f32 = 8.0;
 pub const DIFF_TOOLBAR_GAP_PX: f32 = 8.0;
-pub const DIFF_WORD_CHANGE_PERCENT: u32 = 22;
-pub const DIFF_WORD_CHANGE_UNDERLINE_PX: f32 = 1.0;
 pub const DEPENDENCY_TOKEN_UNDERLINE_PX: f32 = 1.0;
 pub const DIFF_STICKY_MIN_HUNKS: usize = 2;
 pub const DIFF_CONTEXT_LINES_PER_REQUEST: u32 = 20;

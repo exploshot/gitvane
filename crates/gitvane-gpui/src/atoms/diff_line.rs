@@ -78,12 +78,21 @@ fn syntax_color(kind: SyntaxKind) -> u32 {
     }
 }
 
+fn word_background(origin: Option<DiffLineOrigin>) -> Option<Hsla> {
+    let palette = theme::palette();
+    match origin {
+        Some(DiffLineOrigin::Addition) => Some(palette.diff_addition_word_bg.rgba().into()),
+        Some(DiffLineOrigin::Deletion) => Some(palette.diff_deletion_word_bg.rgba().into()),
+        Some(DiffLineOrigin::Context) | None => None,
+    }
+}
+
 fn highlights(
     text: &str,
     origin: Option<DiffLineOrigin>,
     emphasis: &Emphasis,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
-    let changed = change_color(origin);
+    let changed = word_background(origin);
     text_runs(text, emphasis)
         .into_iter()
         .filter_map(|run| {
@@ -91,14 +100,7 @@ fn highlights(
             (run.syntax.is_some() || marked.is_some()).then(|| {
                 let style = HighlightStyle {
                     color: run.syntax.map(|kind| rgb(syntax_color(kind)).into()),
-                    background_color: marked.map(|color| {
-                        theme::tint(color, theme::DIFF_WORD_CHANGE_PERCENT).rgba().into()
-                    }),
-                    underline: marked.map(|color| UnderlineStyle {
-                        thickness: px(theme::DIFF_WORD_CHANGE_UNDERLINE_PX),
-                        color: Some(rgb(color).into()),
-                        wavy: false,
-                    }),
+                    background_color: marked,
                     ..HighlightStyle::default()
                 };
                 (run.range, style)

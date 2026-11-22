@@ -4503,7 +4503,7 @@ impl RepositoryView {
             label: label.into(),
             active,
             enabled: matches!(self.state, RepositoryState::Ready(_)),
-            focus: self.toolbar_focus.handle(&id.into(), cx),
+            focus: Some(self.toolbar_focus.handle(&id.into(), cx)),
             on_click,
         }
     }

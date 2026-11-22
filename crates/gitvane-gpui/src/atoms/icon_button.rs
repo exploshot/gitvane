@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Rgba, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, Rgba, Role, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, TooltipExt, icon, pressable};
+use crate::atoms::{IconName, TooltipExt, icon, named, pressable};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,11 +53,15 @@ pub fn icon_button(
             (frame, color, true, false)
         }
     };
-    pressable(
-        frame.flex().flex_none().items_center().justify_center().child(icon(name, color)),
-        id.clone(),
-        enabled,
-        on_click,
+    named(
+        pressable(
+            frame.flex().flex_none().items_center().justify_center().child(icon(name, color)),
+            id.clone(),
+            enabled,
+            on_click,
+        ),
+        Role::Button,
+        label,
     )
     .debug_selector(move || id.to_string())
     .hint(label)

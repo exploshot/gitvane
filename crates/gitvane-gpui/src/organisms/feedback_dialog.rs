@@ -83,7 +83,7 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
         .map(|(index, kind)| {
             let id = feedback_kind_id(index);
             Segment {
-                focus: props.focus.handle(&id, cx),
+                focus: Some(props.focus.handle(&id, cx)),
                 id,
                 label: SharedString::from(kind.name.clone()),
                 active: form.kind() == Some(index),

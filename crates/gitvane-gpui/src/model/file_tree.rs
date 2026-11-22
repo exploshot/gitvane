@@ -5,7 +5,7 @@ use shared_errors::{Error, Result};
 
 use crate::copy;
 
-const PATH_SEPARATOR: &str = "/";
+pub(super) const PATH_SEPARATOR: &str = "/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailRow {

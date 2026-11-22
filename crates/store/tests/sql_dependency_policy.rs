@@ -16,6 +16,7 @@ fn policy(index: usize, kind: PolicyKind) -> DependencyPolicy {
         kind,
         ecosystem: Ecosystem::CratesIo,
         package: format!("crate-{index}"),
+        manifest: None,
         version: "1.2.3".to_owned(),
         until_day: Some(20_000 + index as i64),
         reason: "pinned for the release".to_owned(),

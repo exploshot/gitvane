@@ -1,6 +1,6 @@
 use shared_types::{
-    DependencyInventoryRead, DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
-    agent_tooling::ToolApprovalScope, repository_insights::HistorySizeReport,
+    DependencyInventoryRead, DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions,
+    RepositorySettings, agent_tooling::ToolApprovalScope, repository_insights::HistorySizeReport,
 };
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};

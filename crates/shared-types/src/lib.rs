@@ -215,7 +215,8 @@ pub mod dependency_insights;
 pub mod dependency_policy;
 pub use dependency_policy::{
     COOLDOWN_DEFAULT_DAYS, COOLDOWN_MAX_DAYS, DependencyCooldown, DependencyPolicy,
-    DependencyPolicyDraft, DependencyPolicyState, DependencyWaiverDraft, EXTEND_DAYS, MAX_POLICIES_PER_REPOSITORY, MAX_POLICY_FIELD_BYTES,
+    DependencyPolicyDraft, DependencyPolicyState, DependencyWaiverDraft, EXTEND_DAYS,
+    MAX_POLICIES_PER_REPOSITORY, MAX_POLICY_FIELD_BYTES, MAX_POLICY_HORIZON_DAYS,
     MAX_POLICY_REASON_BYTES, PolicyKind, PolicyScope, WAIVER_MAX_DAYS,
 };
 pub mod review_analysis;

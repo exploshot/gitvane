@@ -5,7 +5,7 @@ use shared_types::{
 };
 
 use crate::SqlStore;
-use crate::engine::{DEPENDENCY_POLICIES, RecordKey, WriteSet};
+use crate::engine::{DEPENDENCY_POLICIES, RecordKey, RecordVersion, WriteSet};
 
 const TOO_MANY_POLICIES: &str = "dependency policy limit reached for repository";
 const OVERSIZED_POLICY: &str = "dependency policy field exceeds its byte limit";
@@ -22,6 +22,11 @@ fn validate(state: &DependencyPolicyState) -> Result<()> {
         policy.reason.len() > MAX_POLICY_REASON_BYTES
             || [&policy.id, &policy.group, &policy.package, &policy.version, &policy.set_by]
                 .into_iter()
+                .chain(
+                    [&policy.manifest, &policy.next_version, &policy.advisory]
+                        .into_iter()
+                        .flatten(),
+                )
                 .any(|field| field.len() > MAX_POLICY_FIELD_BYTES)
     });
     if oversized {
@@ -48,14 +53,14 @@ pub fn update_dependency_policy_state<T>(
 ) -> Result<T> {
     let key = RecordKey::new().text(repository_identity);
     store.durable().commit_optimistic(|snapshot| {
-        let mut state = match snapshot.get(&DEPENDENCY_POLICIES, &key)? {
-            Some(record) => record.value,
-            None => DependencyPolicyState::default(),
+        let (version, mut state) = match snapshot.get(&DEPENDENCY_POLICIES, &key)? {
+            Some(record) => (record.version, record.value),
+            None => (RecordVersion::ABSENT, DependencyPolicyState::default()),
         };
         let outcome = update(&mut state)?;
         validate(&state)?;
         let mut writes = WriteSet::new();
-        writes.put(&DEPENDENCY_POLICIES, &key, &state)?;
+        writes.put_if(&DEPENDENCY_POLICIES, &key, version, &state)?;
         Ok((writes, outcome))
     })
 }

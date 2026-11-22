@@ -69,6 +69,7 @@ pub use graph_insights::{
 #[path = "../tests/unit/bounded_record_codec.rs"]
 mod bounded_record_codec_tests;
 mod dependency_inventory_cache;
+mod dependency_policy;
 #[cfg(test)]
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
@@ -85,7 +86,6 @@ mod pr_flow_insights_cache;
 mod pr_inbox_filters;
 mod preview;
 mod provider_profiles;
-mod dependency_policy;
 mod repository_command_options;
 mod repository_settings;
 mod settings_file;
@@ -95,6 +95,7 @@ pub use settings_file::{
 };
 mod review_marks;
 mod stack_resolution;
+pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use durable_engine::DURABLE_ENGINE_FILE_NAME;
 pub use legacy_state_notice::{
     LEGACY_STATE_FILE_NAME, LEGACY_STATE_MARKER_FILE_NAME, LegacyStateDiscarded,
@@ -112,7 +113,6 @@ pub use pr_inbox_filters::{
     get_pr_inbox_last_used_filter, load_saved_pr_inbox_filters, set_pr_inbox_last_used_filter,
     upsert_saved_pr_inbox_filter,
 };
-pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use repository_command_options::{
     get_repository_command_options, put_repository_command_options,
 };

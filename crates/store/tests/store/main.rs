@@ -104,6 +104,8 @@ mod sql_agent_retention_sweep;
 mod sql_agent_runs;
 #[path = "../sql_conflict_agent_drafts.rs"]
 mod sql_conflict_agent_drafts;
+#[path = "../sql_dependency_policy.rs"]
+mod sql_dependency_policy;
 #[path = "../sql_dropped_entity_change.rs"]
 mod sql_dropped_entity_change;
 #[path = "../sql_durable_concurrency.rs"]
@@ -154,8 +156,6 @@ mod sql_pull_request_reviewer;
 mod sql_pull_request_sync;
 #[path = "../sql_pull_request_team_review.rs"]
 mod sql_pull_request_team_review;
-#[path = "../sql_dependency_policy.rs"]
-mod sql_dependency_policy;
 #[path = "../sql_recent_repositories.rs"]
 mod sql_recent_repositories;
 #[path = "../sql_repository_command_options.rs"]

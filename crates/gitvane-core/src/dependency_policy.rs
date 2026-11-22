@@ -6,27 +6,11 @@ use shared_types::{
     DependencyCooldown, DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, PolicyKind,
 };
 use store::{SqlStore, get_dependency_policy_state, update_dependency_policy_state};
+use workspace_runtime::repository_settings::identity;
 
-const REPOSITORY_IDENTITY_NOT_UTF8: &str = "repository identity is not UTF-8";
 const UNKNOWN_POLICY: &str = "no dependency policy with that id";
 const WAIVER_DRAFT_REQUIRED: &str = "advisory waivers are saved through their policy";
-const INVALID_COOLDOWN: &str = "dependency cooldown days exceed the maximum";
-const GROUP_SEPARATOR: char = ':';
-
-fn identity(common_directory: &Path) -> Result<&str> {
-    common_directory
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_IDENTITY_NOT_UTF8.to_owned() })
-}
-
-fn kind_label(kind: PolicyKind) -> &'static str {
-    match kind {
-        PolicyKind::Defer => "defer",
-        PolicyKind::Skip => "skip",
-        PolicyKind::Stay => "stay",
-        PolicyKind::Waiver => "waiver",
-    }
-}
+const GROUP_SEPARATOR: &str = ":";
 
 fn head_of(draft: &DependencyPolicyDraft, group: &str, today: i64) -> DependencyPolicy {
     DependencyPolicy {
@@ -35,6 +19,7 @@ fn head_of(draft: &DependencyPolicyDraft, group: &str, today: i64) -> Dependency
         kind: draft.kind,
         ecosystem: draft.ecosystem,
         package: draft.package.clone(),
+        manifest: draft.manifest.clone(),
         version: draft.version.clone(),
         until_day: draft.until_day,
         reason: draft.reason.clone(),
@@ -69,9 +54,12 @@ fn waivers_of(
         .collect()
 }
 
-fn group_id(draft: &DependencyPolicyDraft) -> String {
-    [kind_label(draft.kind), draft.ecosystem.name(), draft.package.as_str()]
-        .join(&GROUP_SEPARATOR.to_string())
+fn group_id(draft: &DependencyPolicyDraft) -> Result<String> {
+    let kind = serde_json::to_string(&draft.kind)
+        .map_err(|source| Error::Validation { reason: source.to_string() })?;
+    let mut parts = vec![kind.trim_matches('"'), draft.ecosystem.name(), draft.package.as_str()];
+    parts.extend(draft.manifest.as_deref());
+    Ok(parts.join(GROUP_SEPARATOR))
 }
 
 fn build(draft: &DependencyPolicyDraft, group: &str, today: i64) -> Result<Vec<DependencyPolicy>> {
@@ -94,7 +82,7 @@ pub fn save(
     draft: &DependencyPolicyDraft,
     today: i64,
 ) -> Result<()> {
-    let group = group_id(draft);
+    let group = group_id(draft)?;
     let records = build(draft, &group, today)?;
     update_dependency_policy_state(store, identity(common_directory)?, |state| {
         state.policies.retain(|policy| policy.group != group);
@@ -134,9 +122,6 @@ pub fn set_cooldown(
     common_directory: &Path,
     cooldown: DependencyCooldown,
 ) -> Result<()> {
-    if !cooldown.is_valid() {
-        return Err(Error::Validation { reason: INVALID_COOLDOWN.to_owned() });
-    }
     update_dependency_policy_state(store, identity(common_directory)?, |state| {
         state.cooldown = cooldown;
         Ok(())

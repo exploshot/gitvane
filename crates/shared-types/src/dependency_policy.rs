@@ -8,6 +8,7 @@ pub const COOLDOWN_MAX_DAYS: u32 = 90;
 pub const COOLDOWN_DEFAULT_DAYS: u32 = 3;
 pub const MAX_POLICY_REASON_BYTES: usize = 1_024;
 pub const MAX_POLICY_FIELD_BYTES: usize = 512;
+pub const MAX_POLICY_HORIZON_DAYS: i64 = 3_650;
 pub const MAX_POLICIES_PER_REPOSITORY: usize = 1_024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -34,6 +35,7 @@ pub struct DependencyPolicy {
     pub kind: PolicyKind,
     pub ecosystem: Ecosystem,
     pub package: String,
+    pub manifest: Option<String>,
     pub version: String,
     pub until_day: Option<i64>,
     pub reason: String,
@@ -105,6 +107,7 @@ pub struct DependencyPolicyDraft {
     pub kind: PolicyKind,
     pub ecosystem: Ecosystem,
     pub package: String,
+    pub manifest: Option<String>,
     pub version: String,
     pub until_day: Option<i64>,
     pub reason: String,

@@ -48,7 +48,8 @@ const FLOW_OPEN: char = '{';
 const YAML_COMMENT_MARK: &str = " #";
 const YAML_COMMENT_LINE: char = '#';
 const LIST_ITEM_MARK: char = '-';
-const LIST_ITEM_INDENT: &str = "  - ";
+const LIST_ITEM_PREFIX: &str = "- ";
+const DEFAULT_LIST_INDENT: usize = 2;
 const OWNED_ITEM_MARK: &str = " # gitvane";
 const CRLF: &str = "\r\n";
 const LF: &str = "\n";
@@ -249,18 +250,34 @@ fn inline_value(row: &str, separator: char) -> bool {
     })
 }
 
-fn quoted_item(name: &str) -> Section<String> {
+fn quoted_item(indent: usize, name: &str) -> Section<String> {
     let quoted = serde_json::to_string(name).map_err(|_| Unavailable::Invalid)?;
-    Ok(format!("{LIST_ITEM_INDENT}{quoted}"))
+    Ok(format!("{:indent$}{LIST_ITEM_PREFIX}{quoted}", ""))
+}
+
+fn list_indent<'a>(rows: impl Iterator<Item = &'a String>) -> Section<usize> {
+    let indents = rows
+        .filter(|row| {
+            let item = row.trim_start();
+            item == "-" || item.starts_with(LIST_ITEM_PREFIX)
+        })
+        .map(|row| row.len() - row.trim_start().len())
+        .collect::<BTreeSet<_>>();
+    match indents.len() {
+        0 => Ok(DEFAULT_LIST_INDENT),
+        1 => indents.first().copied().ok_or(Unavailable::Unmergeable),
+        _ => Err(Unavailable::Unmergeable),
+    }
 }
 
 fn merged_list(head: &str, existing: &[String], items: &BTreeSet<String>) -> Section<Vec<String>> {
     let (head_row, rows) =
         existing.split_first().map_or((head, &[][..]), |(row, rest)| (row.as_str(), rest));
     let kept = rows.iter().filter(|row| !row.trim_end().ends_with(OWNED_ITEM_MARK));
+    let indent = list_indent(kept.clone())?;
     let owned = items
         .iter()
-        .map(|item| quoted_item(item).map(|row| format!("{row}{OWNED_ITEM_MARK}")))
+        .map(|item| quoted_item(indent, item).map(|row| format!("{row}{OWNED_ITEM_MARK}")))
         .collect::<Section<Vec<_>>>()?;
     let rows = kept.cloned().chain(owned).collect::<Vec<_>>();
     if rows.is_empty() {
@@ -340,7 +357,29 @@ fn pnpm_config(
     let aged = upsert_text(context.text(PNPM_CONFIG_PATH), YAML_SEPARATOR, PNPM_KEY, &head, None)?;
     let head = format!("{PNPM_EXCLUDE_KEY}:");
     let content = upsert_text(&aged, YAML_SEPARATOR, PNPM_EXCLUDE_KEY, &head, Some(excluded))?;
+    let user_text = aged
+        .lines()
+        .filter(|row| !row.trim_end().ends_with(OWNED_ITEM_MARK))
+        .collect::<Vec<_>>()
+        .join(LF);
+    let expected: BTreeSet<String> = exclusions(&user_text)?.union(excluded).cloned().collect();
+    if exclusions(&content)? != expected {
+        return Err(Unavailable::Invalid);
+    }
     context.file(PNPM_CONFIG_PATH, content, &[])
+}
+
+fn exclusions(text: &str) -> Section<BTreeSet<String>> {
+    let document: serde_yaml::Value =
+        serde_yaml::from_str(text).map_err(|_| Unavailable::Invalid)?;
+    match document.get(PNPM_EXCLUDE_KEY) {
+        None | Some(serde_yaml::Value::Null) => Ok(BTreeSet::new()),
+        Some(serde_yaml::Value::Sequence(entries)) => entries
+            .iter()
+            .map(|entry| entry.as_str().map(str::to_owned).ok_or(Unavailable::Unmergeable))
+            .collect(),
+        Some(_) => Err(Unavailable::Invalid),
+    }
 }
 
 fn cargo_config(context: &ExportContext, days: u32) -> Section<ConfigFile> {

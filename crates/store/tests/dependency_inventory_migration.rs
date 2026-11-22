@@ -65,10 +65,7 @@ fn stale_dependency_inventory_records_are_dropped_on_open_and_others_kept() {
 
     Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("migrate").close().expect("close");
 
-    let database = Database::open(&path).expect("reopen raw");
-    let table = database.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
-    assert!(table.get(stale.as_slice()).expect("get stale").is_none());
-    assert!(table.get(unrelated.as_slice()).expect("get unrelated").is_some());
+    assert_eq!(raw_value(&path, &stale), None);
     assert_eq!(prefix_population(&path, DEPENDENCY_INVENTORY.prefix().bytes), 0);
     assert_eq!(raw_value(&path, &unrelated), unrelated_before);
 }

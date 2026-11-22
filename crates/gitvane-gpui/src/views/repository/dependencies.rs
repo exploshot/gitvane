@@ -1,20 +1,26 @@
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
 use gpui::{
-    App, AppContext, AsyncApp, ClickEvent, Context, Deferred, Div, Entity, EventEmitter, Global,
-    IntoElement, Pixels, Point, Stateful, Window,
+    AnyElement, App, AppContext, AsyncApp, ClickEvent, Context, Deferred, Div, Entity,
+    EventEmitter, Global, InteractiveElement, IntoElement, KeyDownEvent, Pixels, Point, Stateful,
+    Styled, Window, deferred,
 };
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
 
 use crate::atoms::{ActionHandler, HoverHandler, TokenHover};
 use crate::copy;
+use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::{BackgroundJobs, JobOutcome, settle};
 use crate::messages::MessageCentre;
-use crate::model::{DependencyAction, DependencyInsightsModel, TokenPointer};
+use crate::messages::MessageSeverity;
+use crate::model::{
+    DependencyAction, DependencyConfigDialog, DependencyInsightsModel, TokenPointer, epoch_day,
+};
 use crate::molecules::{dependency_hovercard, hovercard_host};
-use crate::organisms::dependency_detail_pane;
+use crate::organisms::{dependency_config_dialog, dependency_detail_pane, modal_frame_sized};
 use crate::runtime::{CorpusRefreshEvent, DependencyDetailRequest, RuntimeFuture};
 use crate::theme;
 
@@ -191,8 +197,15 @@ impl RepositoryView {
     }
 
     fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
-        let shared =
-            matches!(action, DependencyAction::SyncCorpus | DependencyAction::OpenSettings);
+        let shared = matches!(
+            action,
+            DependencyAction::SyncCorpus
+                | DependencyAction::OpenSettings
+                | DependencyAction::OpenConfig
+                | DependencyAction::CloseConfig
+                | DependencyAction::PickConfigTab(_)
+                | DependencyAction::WriteConfig
+        );
         if self.dependency_tab_active() && !shared {
             self.dependency_tab_action(action, cx);
             cx.notify();
@@ -212,6 +225,12 @@ impl RepositoryView {
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
             DependencyAction::SyncCorpus => self.sync_dependency_corpus(cx),
             DependencyAction::OpenSettings => cx.emit(RepositoryEvent::OpenDependencySettings),
+            DependencyAction::OpenConfig => self.open_dependency_config(cx),
+            DependencyAction::CloseConfig => self.dependency_config = None,
+            DependencyAction::PickConfigTab(tab) => {
+                self.dependency_config.iter_mut().for_each(|dialog| dialog.pick(tab))
+            }
+            DependencyAction::WriteConfig => self.write_dependency_config(cx),
             DependencyAction::ToggleFacet(_)
             | DependencyAction::ClearFilters
             | DependencyAction::RevealRow(_)
@@ -223,6 +242,99 @@ impl RepositoryView {
             | DependencyAction::OpenOrigin => {}
         }
         cx.notify();
+    }
+
+    fn open_dependency_config(&mut self, cx: &mut Context<Self>) {
+        self.dependency_config = Some(DependencyConfigDialog::default());
+        self.dependency_config_focus_pending = true;
+        let today = epoch_day(SystemTime::now());
+        let preview = self.runtime.dependency_config_preview(self.path.clone(), today);
+        self.spawn_tracked(
+            copy::JOB_PREVIEWING_DEPENDENCY_CONFIG,
+            preview,
+            cx,
+            |view, outcome, cx| {
+                match outcome {
+                    Ok(preview) => {
+                        if let Some(dialog) = view.dependency_config.as_mut() {
+                            dialog.load(preview);
+                        }
+                    }
+                    Err(error) => {
+                        view.dependency_config = None;
+                        view.report_operation_error(
+                            copy::DEPENDENCY_CONFIG_PREVIEW_FAILED,
+                            &error,
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn write_dependency_config(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.dependency_config.as_mut() else {
+            return;
+        };
+        if !dialog.begin_write() {
+            return;
+        }
+        let writing = self.runtime.dependency_config_write(self.path.clone(), dialog.files());
+        self.spawn_tracked(
+            copy::JOB_WRITING_DEPENDENCY_CONFIG,
+            writing,
+            cx,
+            |view, outcome, cx| {
+                match outcome {
+                    Ok(count) => {
+                        view.dependency_config = None;
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_severity(
+                                MessageSeverity::Info,
+                                copy::dependency_config_written(count),
+                                None,
+                                None,
+                                cx,
+                            )
+                        });
+                    }
+                    Err(error) => {
+                        view.dependency_config
+                            .iter_mut()
+                            .for_each(DependencyConfigDialog::end_write);
+                        view.report_operation_error(
+                            copy::DEPENDENCY_CONFIG_WRITE_FAILED,
+                            &error,
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub(super) fn dependency_config_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let dialog = self.dependency_config.as_ref()?;
+        let panel = dependency_config_dialog(dialog, &self.dependency_handler(cx));
+        Some(
+            deferred(
+                modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
+                    .bg(theme::MODAL_SCRIM.rgba())
+                    .track_focus(&self.dependency_config_focus)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == KEY_ESCAPE {
+                            this.dependency_config = None;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    })),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 
     fn load_dependency_detail(&mut self, scan: bool, cx: &mut Context<Self>) {

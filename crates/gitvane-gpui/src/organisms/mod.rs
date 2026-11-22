@@ -13,6 +13,7 @@ mod compare_form;
 mod consent_dialog;
 mod context_menu;
 mod dependency_chips;
+mod dependency_config_dialog;
 mod dependency_detail;
 mod dependency_insights;
 mod dependency_sidebar;
@@ -100,6 +101,7 @@ pub use context_menu::{
     ContextHandler, ContextMenuView, confirmation_modal, context_menu, reword_modal,
 };
 pub use dependency_chips::dependency_chips;
+pub use dependency_config_dialog::dependency_config_dialog;
 pub use dependency_detail::dependency_detail_pane;
 pub use dependency_insights::{
     DependencyInventoryPanel, dependency_inventory_panel, dependency_row,

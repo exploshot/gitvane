@@ -2,11 +2,12 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, icon_button, muted_text, toggle,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
+    muted_text, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCIES_COMPARE_SWITCH_ID, DEPENDENCIES_GROUP_SWITCH_ID,
+    DEPENDENCIES_COMPARE_SWITCH_ID, DEPENDENCIES_CONFIG_OPEN_ID, DEPENDENCIES_GROUP_SWITCH_ID,
     DEPENDENCIES_REFRESH_ADVISORIES_ID, DEPENDENCIES_SCAN_MANIFESTS_ID,
     DEPENDENCIES_SIDEBAR_SELECTOR,
 };
@@ -146,6 +147,19 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
     )
 }
 
+fn config_section(on_action: &ActionHandler<DependencyAction>) -> Div {
+    section(
+        copy::DEPENDENCY_SECTION_CONFIG,
+        [div().child(button(
+            ButtonKind::Secondary,
+            DEPENDENCIES_CONFIG_OPEN_ID,
+            copy::DEPENDENCY_CONFIG_OPEN,
+            true,
+            action_click(on_action, DependencyAction::OpenConfig),
+        ))],
+    )
+}
+
 pub fn dependency_sidebar(
     props: DependencySidebar,
     on_action: &ActionHandler<DependencyAction>,
@@ -167,4 +181,5 @@ pub fn dependency_sidebar(
         .children(facets_sections(props.view, on_action))
         .child(policies_section(props.view, on_action))
         .child(data_section(&props, on_action))
+        .child(config_section(on_action))
 }

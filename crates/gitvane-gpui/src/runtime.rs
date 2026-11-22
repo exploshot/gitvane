@@ -13,6 +13,7 @@ use crate::instrumentation::{
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
+use gitvane_core::dependency_config::{self, ConfigFile, ConfigPreview};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
@@ -161,6 +162,7 @@ const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const DEPENDENCY_DETAIL_OPERATION: &str = "dependency_detail";
 const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
+const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
 const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
@@ -2926,6 +2928,37 @@ impl RepositoryRuntime {
             };
             let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
             AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await
+        })
+    }
+
+    pub fn dependency_config_preview(
+        &self,
+        path: PathBuf,
+        today: i64,
+    ) -> RuntimeFuture<ConfigPreview> {
+        let source = self.dependencies.clone();
+        let common = self.common_directory(&path);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let common = common?;
+            run_blocking(DEPENDENCY_CONFIG_OPERATION, move || {
+                dependency_config::preview(&source.store, &common, &path, today)
+            })
+            .await
+        })
+    }
+
+    pub fn dependency_config_write(
+        &self,
+        path: PathBuf,
+        files: Vec<ConfigFile>,
+    ) -> RuntimeFuture<usize> {
+        run_on(&self.handle, async move {
+            run_blocking(DEPENDENCY_CONFIG_OPERATION, move || {
+                dependency_config::write(&path, &files)
+            })
+            .await
         })
     }
 

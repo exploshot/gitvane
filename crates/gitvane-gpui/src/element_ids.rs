@@ -1642,11 +1642,18 @@ pub const DEPENDENCIES_GROUP_SWITCH_ID: &str = "dependencies-group-switch";
 pub const DEPENDENCIES_COMPARE_SWITCH_ID: &str = "dependencies-compare-switch";
 pub const DEPENDENCIES_SCAN_MANIFESTS_ID: &str = "dependencies-scan-manifests";
 pub const DEPENDENCIES_REFRESH_ADVISORIES_ID: &str = "dependencies-refresh-advisories";
+pub const DEPENDENCIES_CONFIG_OPEN_ID: &str = "dependencies-config-open";
+pub const DEPENDENCIES_CONFIG_SELECTOR: &str = "dependencies-config";
+pub const DEPENDENCIES_CONFIG_BODY_ID: &str = "dependencies-config-body";
+pub const DEPENDENCIES_CONFIG_CANCEL_ID: &str = "dependencies-config-cancel";
+pub const DEPENDENCIES_CONFIG_WRITE_ID: &str = "dependencies-config-write";
+pub const DEPENDENCIES_CONFIG_EMPTY_SELECTOR: &str = "dependencies-config-empty";
 pub const DEPENDENCIES_LIST_ID: &str = "dependencies-list";
 pub const DEPENDENCIES_EMPTY_SELECTOR: &str = "dependencies-empty";
 pub const DEPENDENCIES_BASE_ID: &str = "dependencies-compare-base";
 pub const DEPENDENCIES_HEAD_ID: &str = "dependencies-compare-head";
 pub const DEPENDENCIES_ORIGIN_ID: &str = "dependencies-origin";
+const DEPENDENCIES_CONFIG_TAB_PREFIX: &str = "dependencies-config-tab-";
 const DEPENDENCIES_ROW_PREFIX: &str = "dependencies-row-";
 const DEPENDENCIES_FACET_PREFIX: &str = "dependencies-facet-";
 const DEPENDENCIES_CHIP_PREFIX: &str = "dependencies-chip-";
@@ -1665,6 +1672,10 @@ pub fn dependencies_chip_id(slug: &str) -> SharedString {
 
 pub fn dependencies_policy_id(index: usize) -> SharedString {
     SharedString::from(format!("{DEPENDENCIES_POLICY_PREFIX}{index}"))
+}
+
+pub fn dependencies_config_tab_id(index: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_CONFIG_TAB_PREFIX}{index}"))
 }
 
 pub fn dependencies_row_id(key: usize) -> SharedString {

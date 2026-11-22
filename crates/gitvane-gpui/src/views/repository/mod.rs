@@ -62,23 +62,23 @@ use crate::model::{
     Before, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
     CommandPalette, CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment,
     CommitSelection, CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
-    ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect,
-    DetailModel, DiffEffect, DiffLayout, DiffModel, DiffPane, DiffStatus, DiscardTarget,
-    DivergenceKey, FileInspection, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover,
-    GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip,
-    HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, ImageDimensions, InsightsModel,
-    InspectionEffect, InspectionMode, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect,
-    LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction,
-    ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction,
-    OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PaletteStep,
-    Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SectionStates,
-    SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect, SourcePhase,
-    SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel, StashPart, StashPreview,
-    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
+    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
+    DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileInspection, FileLocation, FindState,
+    GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
+    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind,
+    ImageDimensions, InsightsModel, InspectionEffect, InspectionMode, IssuePill, IssuesModel,
+    LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
+    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
+    OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest,
+    PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT,
+    SectionStates, SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel, StashPart,
+    StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, next_hit,
     reorder_block, row_scroll_offset_px, scroll_into_view, short_oid, sidebar_sections,
     sidebar_stops, stash_label, tracker_index, unavailable_line, watch_start_effect, worktree_rows,
@@ -351,6 +351,9 @@ pub struct RepositoryView {
     dependency_base_focus: FocusHandle,
     dependency_head_focus: FocusHandle,
     dependency_scroll: ScrollHandle,
+    dependency_config: Option<DependencyConfigDialog>,
+    dependency_config_focus: FocusHandle,
+    dependency_config_focus_pending: bool,
     history_purge: HistoryPurgeModel,
     history_purge_focus: FocusHandle,
     release: ReleaseModel,
@@ -556,6 +559,9 @@ impl RepositoryView {
             dependency_base_focus: cx.focus_handle(),
             dependency_head_focus: cx.focus_handle(),
             dependency_scroll: ScrollHandle::new(),
+            dependency_config: None,
+            dependency_config_focus: cx.focus_handle(),
+            dependency_config_focus_pending: false,
             history_purge: HistoryPurgeModel::default(),
             history_purge_focus: cx.focus_handle(),
             release: ReleaseModel::default(),
@@ -5428,6 +5434,10 @@ async fn follow(
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_started = Instant::now();
+        if self.dependency_config_focus_pending {
+            self.dependency_config_focus_pending = false;
+            window.focus(&self.dependency_config_focus, cx);
+        }
         if self.find_focus_pending {
             self.find_focus_pending = false;
             window.focus(&self.find_focus, cx);
@@ -5552,7 +5562,8 @@ impl Render for RepositoryView {
             .children(self.management_toolbar(cx))
             .child(body)
             .children(self.context_panel(window, cx))
-            .children(self.discard_modal(cx));
+            .children(self.discard_modal(cx))
+            .children(self.dependency_config_modal(cx));
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
         }

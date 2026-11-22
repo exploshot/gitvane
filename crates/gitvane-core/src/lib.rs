@@ -7,6 +7,7 @@ pub mod cli_provider;
 pub mod conflict_agent;
 pub mod conflict_host;
 pub mod dashboard_pull_requests;
+pub mod dependency_config;
 pub mod dependency_corpus;
 pub mod dependency_local;
 pub mod dependency_policy;

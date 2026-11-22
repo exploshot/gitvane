@@ -57,6 +57,10 @@ pub enum DependencyAction {
     ScanManifests,
     SelectRow(usize),
     OpenOrigin,
+    OpenConfig,
+    CloseConfig,
+    PickConfigTab(usize),
+    WriteConfig,
 }
 
 pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {

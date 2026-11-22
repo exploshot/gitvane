@@ -93,3 +93,29 @@ pub fn dependency_data_manifests(count: usize) -> String {
 pub fn dependency_footer_count(shown: usize, total: usize) -> String {
     format!("{shown} of {total} packages")
 }
+pub const JOB_PREVIEWING_DEPENDENCY_CONFIG: &str = "Preparing project config preview";
+pub const JOB_WRITING_DEPENDENCY_CONFIG: &str = "Writing project config";
+pub const DEPENDENCY_CONFIG_PREVIEW_FAILED: &str = "Project config preview could not be built";
+pub const DEPENDENCY_CONFIG_WRITE_FAILED: &str = "Project config could not be written";
+pub const DEPENDENCY_SECTION_CONFIG: &str = "Project config";
+pub const DEPENDENCY_CONFIG_OPEN: &str = "Write to project config…";
+pub const DEPENDENCY_CONFIG_TITLE: &str = "Write to project config";
+pub const DEPENDENCY_CONFIG_PREVIEW_PILL: &str = "preview - nothing is written until you confirm";
+pub const DEPENDENCY_CONFIG_REPLACES: &str = "replaces existing file";
+pub const DEPENDENCY_CONFIG_EMPTY: &str = "Nothing to write for this tool";
+pub const DEPENDENCY_CONFIG_LOADING: &str = "Preparing preview";
+pub const DEPENDENCY_CONFIG_CANCEL: &str = "Cancel";
+pub const DEPENDENCY_CONFIG_WRITE: &str = "Write files";
+pub const DEPENDENCY_CONFIG_TOOL_CARGO: &str = "Cargo";
+pub const DEPENDENCY_CONFIG_TOOL_PNPM: &str = "pnpm";
+pub const DEPENDENCY_CONFIG_TOOL_NPM: &str = "npm";
+pub const DEPENDENCY_CONFIG_TOOL_YARN: &str = "Yarn";
+pub const DEPENDENCY_CONFIG_TOOL_DEPENDABOT: &str = "Dependabot";
+pub const DEPENDENCY_CONFIG_TOOL_WAIVERS: &str = "Advisory waivers";
+
+pub fn dependency_config_written(count: usize) -> String {
+    match count {
+        1 => "Wrote 1 project config file".to_owned(),
+        count => format!("Wrote {count} project config files"),
+    }
+}

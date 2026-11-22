@@ -52,7 +52,7 @@ pub enum RiskGroup {
     UpToDate,
 }
 
-fn is_active(policy: &DependencyPolicy, today: i64) -> bool {
+pub(crate) fn is_active(policy: &DependencyPolicy, today: i64) -> bool {
     policy.until_day.is_none_or(|until| until > today)
 }
 

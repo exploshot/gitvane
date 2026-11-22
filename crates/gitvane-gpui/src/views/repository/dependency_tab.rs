@@ -328,7 +328,12 @@ impl RepositoryView {
                     self.reveal_commit(&commit, cx);
                 }
             }
-            DependencyAction::SyncCorpus | DependencyAction::OpenSettings => {}
+            DependencyAction::SyncCorpus
+            | DependencyAction::OpenSettings
+            | DependencyAction::OpenConfig
+            | DependencyAction::CloseConfig
+            | DependencyAction::PickConfigTab(_)
+            | DependencyAction::WriteConfig => {}
         }
     }
 

@@ -1,5 +1,6 @@
 pub mod cargo;
 pub mod compare;
+pub mod config_export;
 mod input;
 pub mod inventory;
 pub mod matcher;

@@ -70,24 +70,23 @@ fn palette_rows(
     active: Option<usize>,
     on_pick: &PickHandler,
 ) -> Vec<AnyElement> {
-    let mut groups: Vec<(&'static str, Vec<AnyElement>)> = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        if groups.last().is_none_or(|(section, _)| *section != entry.section) {
-            groups.push((entry.section, vec![section_title(entry.section).into_any_element()]));
-        }
-        if let Some((_, rows)) = groups.last_mut() {
-            rows.push(palette_row(entry, active == Some(index), on_pick).into_any_element());
-        }
-    }
-    groups
-        .into_iter()
+    let mut offset = 0;
+    entries
+        .chunk_by(|left, right| left.section == right.section)
         .enumerate()
-        .map(|(position, (section, rows))| {
+        .map(|(position, group)| {
+            let first = offset;
+            offset += group.len();
+            let section = group[0].section;
+            let rows = group.iter().enumerate().map(|(within, entry)| {
+                palette_row(entry, active == Some(first + within), on_pick).into_any_element()
+            });
             named(
                 div().id((PALETTE_SECTION_ID, position)).flex().flex_col().gap_2(),
                 Role::Group,
                 section,
             )
+            .child(section_title(section))
             .children(rows)
             .into_any_element()
         })

@@ -1467,13 +1467,25 @@ impl AppShell {
         self.footer.update(cx, |footer, cx| footer.watch_profile_writer(cx));
     }
 
-    fn repository_shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
+    fn repository_shortcut(
+        &mut self,
+        shortcut: RepositoryShortcut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.navigation.page() != ShellPage::Workspace {
             return;
         }
         if let Some(view) = self.repository_view() {
-            view.update(cx, |view, cx| view.shortcut(shortcut, cx));
+            view.update(cx, |view, cx| view.shortcut(shortcut, window, cx));
         }
+    }
+
+    fn shortcut_listener<A: 'static>(
+        shortcut: RepositoryShortcut,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &A, window, cx| this.repository_shortcut(shortcut, window, cx))
     }
 
     fn review_shortcut(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
@@ -1485,10 +1497,10 @@ impl AppShell {
         }
     }
 
-    fn diff_hunk_shortcut(&mut self, forward: bool, cx: &mut Context<Self>) {
+    fn diff_hunk_shortcut(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         match self.navigation.page() {
             ShellPage::Review => self.review_shortcut(ReviewAction::DiffHunk { forward }, cx),
-            _ => self.repository_shortcut(RepositoryShortcut::DiffHunk { forward }, cx),
+            _ => self.repository_shortcut(RepositoryShortcut::DiffHunk { forward }, window, cx),
         }
     }
 
@@ -1929,39 +1941,30 @@ impl Render for AppShell {
                     this.dashboard.read(cx).refresh()
                 }),
             )
-            .on_action(cx.listener(|this, _: &FindInHistory, _, cx| {
-                this.repository_shortcut(RepositoryShortcut::Find, cx)
-            }))
-            .on_action(cx.listener(|this, _: &FetchRepository, _, cx| {
-                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Fetch), cx)
-            }))
-            .on_action(cx.listener(|this, _: &PullRepository, _, cx| {
-                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Pull), cx)
-            }))
-            .on_action(cx.listener(|this, _: &PushRepository, _, cx| {
-                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Push), cx)
-            }))
-            .on_action(cx.listener(|this, _: &CommitStaged, _, cx| {
-                this.repository_shortcut(RepositoryShortcut::Commit, cx)
-            }))
-            .on_action(cx.listener(|this, _: &StageSelected, _, cx| {
-                this.repository_shortcut(RepositoryShortcut::Stage, cx)
-            }))
-            .on_action(cx.listener(|this, _: &UnstageSelected, _, cx| {
-                this.repository_shortcut(RepositoryShortcut::Unstage, cx)
-            }))
-            .on_action(cx.listener(|this, _: &MoveCommitUp, _, cx| {
-                this.repository_shortcut(
-                    RepositoryShortcut::MoveCommit(CommitMoveDirection::Newer),
-                    cx,
-                )
-            }))
-            .on_action(cx.listener(|this, _: &MoveCommitDown, _, cx| {
-                this.repository_shortcut(
-                    RepositoryShortcut::MoveCommit(CommitMoveDirection::Older),
-                    cx,
-                )
-            }))
+            .on_action(Self::shortcut_listener::<FindInHistory>(RepositoryShortcut::ToggleFind, cx))
+            .on_action(Self::shortcut_listener::<FetchRepository>(
+                RepositoryShortcut::Run(CommandKind::Fetch),
+                cx,
+            ))
+            .on_action(Self::shortcut_listener::<PullRepository>(
+                RepositoryShortcut::Run(CommandKind::Pull),
+                cx,
+            ))
+            .on_action(Self::shortcut_listener::<PushRepository>(
+                RepositoryShortcut::Run(CommandKind::Push),
+                cx,
+            ))
+            .on_action(Self::shortcut_listener::<CommitStaged>(RepositoryShortcut::Commit, cx))
+            .on_action(Self::shortcut_listener::<StageSelected>(RepositoryShortcut::Stage, cx))
+            .on_action(Self::shortcut_listener::<UnstageSelected>(RepositoryShortcut::Unstage, cx))
+            .on_action(Self::shortcut_listener::<MoveCommitUp>(
+                RepositoryShortcut::MoveCommit(CommitMoveDirection::Newer),
+                cx,
+            ))
+            .on_action(Self::shortcut_listener::<MoveCommitDown>(
+                RepositoryShortcut::MoveCommit(CommitMoveDirection::Older),
+                cx,
+            ))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.run_action(PaletteAction::Settings, cx)
             }))
@@ -1980,12 +1983,12 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &ReviewPreviousFile, _, cx| {
                 this.review_shortcut(ReviewAction::PreviousFile, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &DiffPreviousHunk, _, cx| this.diff_hunk_shortcut(false, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &DiffNextHunk, _, cx| this.diff_hunk_shortcut(true, cx)),
-            )
+            .on_action(cx.listener(|this, _: &DiffPreviousHunk, window, cx| {
+                this.diff_hunk_shortcut(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DiffNextHunk, window, cx| {
+                this.diff_hunk_shortcut(true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &NewTab, _, cx| this.open_repository_picker(cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
             .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(-1, cx)))

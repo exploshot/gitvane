@@ -953,7 +953,6 @@ pub fn command_options_id(slug: &str) -> SharedString {
 
 pub const REMOTE_HOST_SELECTOR: &str = "repository-remote-host";
 pub const SLUG_REFRESH: &str = "refresh";
-pub const SLUG_FIND: &str = "find";
 pub const SLUG_SETTINGS: &str = "settings";
 pub const SLUG_COMMIT: &str = "commit";
 pub const SLUG_BRANCH_MENU: &str = "branch-menu";

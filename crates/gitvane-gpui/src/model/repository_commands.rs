@@ -76,20 +76,17 @@ impl CommandKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolbarAction {
     Refresh,
-    Find,
     Commit,
     Branch,
     Settings,
 }
 
 impl ToolbarAction {
-    pub const ALL: [Self; 5] =
-        [Self::Refresh, Self::Find, Self::Commit, Self::Branch, Self::Settings];
+    pub const ALL: [Self; 4] = [Self::Refresh, Self::Commit, Self::Branch, Self::Settings];
 
     pub fn slug(self) -> &'static str {
         match self {
             Self::Refresh => element_ids::SLUG_REFRESH,
-            Self::Find => element_ids::SLUG_FIND,
             Self::Commit => element_ids::SLUG_COMMIT,
             Self::Branch => element_ids::SLUG_BRANCHES,
             Self::Settings => element_ids::SLUG_SETTINGS,
@@ -99,7 +96,6 @@ impl ToolbarAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::Refresh => copy::REPOSITORY_REFRESH,
-            Self::Find => copy::TOOLBAR_FIND,
             Self::Commit => copy::TOOLBAR_COMMIT,
             Self::Branch => copy::MANAGE_BRANCHES,
             Self::Settings => copy::REPOSITORY_SETTINGS,
@@ -109,7 +105,6 @@ impl ToolbarAction {
     pub fn shortcut_id(self) -> Option<&'static str> {
         match self {
             Self::Refresh => Some(shortcuts::REFRESH_REPOSITORY_ID),
-            Self::Find => Some(shortcuts::FIND_IN_HISTORY_ID),
             Self::Commit => Some(shortcuts::COMMIT_STAGED_ID),
             Self::Branch | Self::Settings => None,
         }
@@ -117,9 +112,8 @@ impl ToolbarAction {
 
     pub fn enabled(self, readiness: ToolbarReadiness) -> bool {
         match self {
-            Self::Refresh | Self::Find => readiness.ready,
+            Self::Refresh | Self::Settings => readiness.ready,
             Self::Commit | Self::Branch => readiness.idle(),
-            Self::Settings => readiness.ready,
         }
     }
 
@@ -127,7 +121,7 @@ impl ToolbarAction {
         match self {
             Self::Refresh => !compact,
             Self::Commit | Self::Branch => true,
-            Self::Find | Self::Settings => false,
+            Self::Settings => false,
         }
     }
 }
@@ -276,9 +270,9 @@ impl ToolbarMenu {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryShortcut {
+    ToggleFind,
     Run(CommandKind),
     Commit,
-    Find,
     Stage,
     Unstage,
     MoveCommit(CommitMoveDirection),

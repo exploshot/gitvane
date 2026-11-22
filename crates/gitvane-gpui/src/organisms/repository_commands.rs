@@ -85,7 +85,6 @@ pub struct ToolbarHandlers<'a> {
 fn toolbar_glyph(action: ToolbarAction) -> IconName {
     match action {
         ToolbarAction::Refresh => IconName::RefreshCw,
-        ToolbarAction::Find => IconName::Search,
         ToolbarAction::Commit => IconName::Check,
         ToolbarAction::Branch => IconName::GitBranch,
         ToolbarAction::Settings => IconName::Settings,
@@ -273,7 +272,6 @@ pub fn repository_toolbar_actions(
                 )
         }))
         .child(toolbar_button(ToolbarAction::Refresh, state, handlers.toolbar))
-        .child(toolbar_button(ToolbarAction::Find, state, handlers.toolbar))
         .child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))
         .child(menu_split(
             ToolbarMenu::Branch,

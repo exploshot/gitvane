@@ -320,12 +320,11 @@ fn hook_rejected_push_has_its_own_failure_summary() {
 }
 
 #[test]
-fn toolbar_actions_cover_refresh_find_commit_branch_and_settings_with_distinct_ids() {
+fn toolbar_actions_cover_refresh_commit_branch_and_settings_with_distinct_ids() {
     assert_eq!(
         ToolbarAction::ALL,
         [
             ToolbarAction::Refresh,
-            ToolbarAction::Find,
             ToolbarAction::Commit,
             ToolbarAction::Branch,
             ToolbarAction::Settings
@@ -335,7 +334,6 @@ fn toolbar_actions_cover_refresh_find_commit_branch_and_settings_with_distinct_i
         ToolbarAction::ALL.iter().map(|action| action.slug()).collect();
     let expected: std::collections::BTreeSet<&str> = [
         element_ids::SLUG_REFRESH,
-        element_ids::SLUG_FIND,
         element_ids::SLUG_COMMIT,
         element_ids::SLUG_BRANCHES,
         element_ids::SLUG_SETTINGS,

@@ -1495,6 +1495,7 @@ impl RepositoryView {
 
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find.close();
+        self.find_focus_pending = false;
         window.focus(&self.rows_focus, cx);
         cx.notify();
     }
@@ -2825,7 +2826,6 @@ impl RepositoryView {
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
             ToolbarAction::Refresh => self.refresh(cx),
-            ToolbarAction::Find => self.open_find(cx),
             ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => self.toggle_branch_form(cx),
             ToolbarAction::Settings => self.settings_action(
@@ -3406,13 +3406,19 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub fn shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
+    pub fn shortcut(
+        &mut self,
+        shortcut: RepositoryShortcut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !matches!(self.state, RepositoryState::Ready(_)) {
             return;
         }
         match shortcut {
+            RepositoryShortcut::ToggleFind if self.find.is_open() => self.close_find(window, cx),
+            RepositoryShortcut::ToggleFind => self.open_find(cx),
             RepositoryShortcut::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
-            RepositoryShortcut::Find => self.open_find(cx),
             RepositoryShortcut::Commit => self.submit_commit(cx),
             RepositoryShortcut::Stage => self.move_selected(WorkingGroup::Unstaged, cx),
             RepositoryShortcut::Unstage => self.move_selected(WorkingGroup::Staged, cx),

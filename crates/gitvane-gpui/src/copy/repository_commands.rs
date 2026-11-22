@@ -118,7 +118,6 @@ pub fn with_shortcut(label: &str, chord: &str) -> String {
 }
 
 pub const TOOLBAR_COMMIT: &str = "Commit";
-pub const TOOLBAR_FIND: &str = "Find";
 pub const BRANCH_MENU: &str = "Branch actions";
 pub const NETWORK_MENU: &str = "Remote repository actions";
 pub const MENU_NEW_BRANCH: &str = "New branch…";

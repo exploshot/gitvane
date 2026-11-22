@@ -14,6 +14,23 @@ fn stored(format: u8) -> Vec<u8> {
     [RECORD_VERSION.to_be_bytes().as_slice(), &[format, 0, 0]].concat()
 }
 
+fn prefix_population(path: &std::path::Path, prefix: &[u8]) -> usize {
+    let database = Database::open(path).expect("raw open");
+    let table = database.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
+    table
+        .range(prefix..)
+        .expect("range")
+        .map(|entry| entry.expect("entry").0.value().to_vec())
+        .take_while(|key| key.starts_with(prefix))
+        .count()
+}
+
+fn raw_value(path: &std::path::Path, key: &[u8]) -> Option<Vec<u8>> {
+    let database = Database::open(path).expect("raw open");
+    let table = database.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
+    table.get(key).expect("get").map(|value| value.value().to_vec())
+}
+
 #[test]
 fn stale_dependency_inventory_records_are_dropped_on_open_and_others_kept() {
     let directory = tempfile::tempdir().expect("tempdir");
@@ -43,11 +60,15 @@ fn stale_dependency_inventory_records_are_dropped_on_open_and_others_kept() {
         transaction.commit().expect("raw commit");
     }
 
+    assert_eq!(prefix_population(&path, DEPENDENCY_INVENTORY.prefix().bytes), 1);
+    let unrelated_before = raw_value(&path, &unrelated);
+
     Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("migrate").close().expect("close");
 
     let database = Database::open(&path).expect("reopen raw");
     let table = database.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
     assert!(table.get(stale.as_slice()).expect("get stale").is_none());
     assert!(table.get(unrelated.as_slice()).expect("get unrelated").is_some());
-    assert!(table.iter().expect("iter").count() > 1);
+    assert_eq!(prefix_population(&path, DEPENDENCY_INVENTORY.prefix().bytes), 0);
+    assert_eq!(raw_value(&path, &unrelated), unrelated_before);
 }

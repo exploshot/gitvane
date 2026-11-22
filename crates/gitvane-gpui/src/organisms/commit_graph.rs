@@ -165,6 +165,7 @@ fn commit_item(
     handlers: &CommitGraphHandlers,
     view: CommitRowView,
     rail: RowRail,
+    hover: Option<&GraphHover>,
 ) -> AnyElement {
     let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view, props, handlers));
     let select = Rc::clone(handlers.on_select);
@@ -189,7 +190,7 @@ fn commit_item(
         &view,
         rail,
         CommitRowState {
-            hover: props.hover,
+            hover,
             selected: props.selected == Some(view.sha.as_str()),
             member: props.members.contains(&view.sha),
             cursor: props.cursor == Some(view.sha.as_str()),
@@ -245,6 +246,7 @@ fn wip_item(
     worktree: &WorktreeRowView,
     rail: RowRail,
     anchor: Option<usize>,
+    hover: Option<&GraphHover>,
 ) -> AnyElement {
     let select = Rc::clone(handlers.on_uncommitted);
     let open = Rc::clone(handlers.on_open_worktree);
@@ -256,7 +258,7 @@ fn wip_item(
         UncommittedRowState {
             selected: props.uncommitted_selected == Some(worktree.path.as_str()),
             anchor,
-            hover: props.hover,
+            hover,
             cursor: props.cursor == Some(worktree.path.as_str()),
             open_pending: props.open_pending,
         },
@@ -272,14 +274,27 @@ fn wip_item(
 fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
     let total = props.model.display_len();
     let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
-    let rows = props
-        .model
-        .rows(window.clone())
+    let graph_rows = props.model.rows(window.clone());
+    let selected_head = graph_rows.iter().find_map(|row| match row {
+        GraphRow::Wip { worktree, anchor, .. }
+            if props.uncommitted_selected == Some(worktree.path.as_str()) =>
+        {
+            *anchor
+        }
+        _ => None,
+    });
+    let hover = props.hover.map(|hover| match selected_head {
+        Some(head) => hover.exempting_worktree(head),
+        None => hover.clone(),
+    });
+    let rows = graph_rows
         .into_iter()
         .map(|row| match row {
-            GraphRow::Commit(view, rail) => commit_item(props, handlers, view, rail),
+            GraphRow::Commit(view, rail) => {
+                commit_item(props, handlers, view, rail, hover.as_ref())
+            }
             GraphRow::Wip { worktree, rail, anchor } => {
-                wip_item(props, handlers, &worktree, rail, anchor)
+                wip_item(props, handlers, &worktree, rail, anchor, hover.as_ref())
             }
         })
         .collect();

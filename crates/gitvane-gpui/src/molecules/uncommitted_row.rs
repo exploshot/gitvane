@@ -183,10 +183,8 @@ pub fn uncommitted_row(
     let path = worktree.path.as_str();
     let row_selector = uncommitted_row_selector(path);
     let name_selector = uncommitted_name_selector(path);
-    let hover = state.hover.zip(state.anchor).map(|(hover, anchor)| {
-        (if state.selected { hover.exempting(anchor) } else { hover.clone() }, anchor)
-    });
-    let dim = hover.as_ref().is_some_and(|(hover, anchor)| hover.dims_worktree(*anchor));
+    let dim =
+        state.hover.zip(state.anchor).is_some_and(|(hover, anchor)| hover.dims_worktree(anchor));
     let action = if worktree.current {
         current_marker(path).into_any_element()
     } else {
@@ -210,8 +208,8 @@ pub fn uncommitted_row(
                 .children(worktree.branch.clone().map(|branch| branch_label(path, branch))),
         )
         .child(graph_cell(columns, GraphColumn::Graph, false).overflow_hidden().children(
-            hover.map(|(hover, anchor)| {
-                lane_canvas(rail, columns.width(GraphColumn::Graph), anchor, Some(hover))
+            state.anchor.map(|anchor| {
+                lane_canvas(rail, columns.width(GraphColumn::Graph), anchor, state.hover.cloned())
             }),
         ))
         .child(

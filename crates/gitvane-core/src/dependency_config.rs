@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 
 use dependency_insights::config_export::{CONFIG_PATHS, ExportContext, export};
-pub use dependency_insights::config_export::{ConfigFile, ConfigSection, ConfigTool};
+pub use dependency_insights::config_export::{ConfigFile, ConfigSection, ConfigTool, Unavailable};
 use shared_errors::{Error, Result};
 use shared_types::Ecosystem;
 use store::SqlStore;
@@ -52,12 +52,19 @@ pub fn preview(
     today: i64,
 ) -> Result<ConfigPreview> {
     let mut existing = BTreeMap::new();
+    let mut unreadable = BTreeSet::new();
     for relative in CONFIG_PATHS {
-        if let Some(text) = read_existing(root, relative)? {
-            existing.insert(relative.to_owned(), text);
+        match read_existing(root, relative) {
+            Ok(Some(text)) => {
+                existing.insert(relative.to_owned(), text);
+            }
+            Ok(None) => {}
+            Err(_) => {
+                unreadable.insert(relative.to_owned());
+            }
         }
     }
-    let context = ExportContext { ecosystems: detected(root)?, existing };
+    let context = ExportContext { ecosystems: detected(root)?, existing, unreadable };
     let state = dependency_policy::read(store, common_directory)?;
     Ok(ConfigPreview { sections: export(&state, &context, today) })
 }

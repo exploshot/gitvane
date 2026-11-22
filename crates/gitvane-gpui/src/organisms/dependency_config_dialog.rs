@@ -1,3 +1,4 @@
+use gitvane_core::dependency_config::Unavailable;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
@@ -57,6 +58,15 @@ fn file_block(dialog: &DependencyConfigDialog, path: &str, content: &str) -> Div
         )
 }
 
+fn unavailable_copy(reason: Unavailable) -> &'static str {
+    match reason {
+        Unavailable::Unreadable => copy::DEPENDENCY_CONFIG_UNREADABLE,
+        Unavailable::Unmergeable => copy::DEPENDENCY_CONFIG_UNMERGEABLE,
+        Unavailable::Scoped => copy::DEPENDENCY_CONFIG_SCOPED,
+        Unavailable::Invalid => copy::DEPENDENCY_CONFIG_INVALID,
+    }
+}
+
 fn body(dialog: &DependencyConfigDialog) -> Stateful<Div> {
     let body = div()
         .id(DEPENDENCIES_CONFIG_BODY_ID)
@@ -76,7 +86,7 @@ fn body(dialog: &DependencyConfigDialog) -> Stateful<Div> {
         return body.child(muted_text(copy::DEPENDENCY_CONFIG_LOADING));
     };
     if let Some(reason) = &section.unavailable {
-        return body.child(muted_text(SharedString::from(reason.clone())));
+        return body.child(muted_text(SharedString::from(unavailable_copy(*reason))));
     }
     if section.files.is_empty() {
         return body.child(empty_state(

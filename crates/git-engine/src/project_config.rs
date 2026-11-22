@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use shared_errors::Error;
 use shared_types::ProjectFileWrite;
@@ -35,8 +35,24 @@ fn preimage_holds(target: &Path, preimage: Option<&str>) -> io::Result<bool> {
     }
 }
 
+fn contained_target(workdir: &Path, relative: &str) -> Result<PathBuf, Error> {
+    let target = workdir.join(validated_path(relative)?);
+    let nearest = target
+        .ancestors()
+        .skip(1)
+        .find(|ancestor| ancestor.exists())
+        .ok_or_else(|| Error::Validation { reason: PATH_OUTSIDE_ROOT.to_owned() })?;
+    let resolved = nearest.canonicalize().map_err(|source| failure(nearest, source))?;
+    if resolved.starts_with(workdir) {
+        Ok(target)
+    } else {
+        Err(Error::Validation { reason: format!("{relative}: {PATH_OUTSIDE_ROOT}") })
+    }
+}
+
 pub fn read_project_file(root: &Path, relative: &str, limit: u64) -> Result<Option<String>, Error> {
-    let target = root.join(validated_path(relative)?);
+    let workdir = root.canonicalize().map_err(|source| failure(root, source))?;
+    let target = contained_target(&workdir, relative)?;
     match fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.is_file() => {
             if metadata.len() > limit {
@@ -60,20 +76,6 @@ pub fn read_project_file(root: &Path, relative: &str, limit: u64) -> Result<Opti
     Ok(Some(content))
 }
 
-fn contained_ancestor(workdir: &Path, target: &Path) -> Result<(), Error> {
-    let nearest = target
-        .ancestors()
-        .skip(1)
-        .find(|ancestor| ancestor.exists())
-        .ok_or_else(|| Error::Validation { reason: PATH_OUTSIDE_ROOT.to_owned() })?;
-    let resolved = nearest.canonicalize().map_err(|source| failure(nearest, source))?;
-    if resolved.starts_with(workdir) {
-        Ok(())
-    } else {
-        Err(Error::Validation { reason: PATH_OUTSIDE_ROOT.to_owned() })
-    }
-}
-
 pub fn write_project_files(
     repo_path: &str,
     files: &[ProjectFileWrite],
@@ -90,8 +92,7 @@ pub fn write_project_files(
         .map_err(|source| failure(Path::new(repo_path), source))?;
     let mut targets = Vec::with_capacity(files.len());
     for file in files {
-        let target = workdir.join(validated_path(&file.path)?);
-        contained_ancestor(&workdir, &target)?;
+        let target = contained_target(&workdir, &file.path)?;
         if !preimage_holds(&target, file.preimage.as_deref())
             .map_err(|source| failure(&target, source))?
         {

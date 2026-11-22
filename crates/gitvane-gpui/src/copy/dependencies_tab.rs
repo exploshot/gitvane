@@ -103,6 +103,13 @@ pub const DEPENDENCY_CONFIG_TITLE: &str = "Write to project config";
 pub const DEPENDENCY_CONFIG_PREVIEW_PILL: &str = "preview - nothing is written until you confirm";
 pub const DEPENDENCY_CONFIG_REPLACES: &str = "merges into existing file";
 pub const DEPENDENCY_CONFIG_EMPTY: &str = "Nothing to write for this tool";
+pub const DEPENDENCY_CONFIG_UNREADABLE: &str =
+    "An existing config file could not be read safely, so it is left alone";
+pub const DEPENDENCY_CONFIG_UNMERGEABLE: &str =
+    "An existing config file cannot be merged safely; edit it by hand";
+pub const DEPENDENCY_CONFIG_SCOPED: &str =
+    "A policy is scoped to one manifest and cannot be exported repository-wide";
+pub const DEPENDENCY_CONFIG_INVALID: &str = "The policy values cannot be written as config";
 pub const DEPENDENCY_CONFIG_LOADING: &str = "Preparing preview";
 pub const DEPENDENCY_CONFIG_CANCEL: &str = "Cancel";
 pub const DEPENDENCY_CONFIG_WRITE: &str = "Write files";

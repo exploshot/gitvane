@@ -818,12 +818,9 @@ impl RepositoryView {
                         if event.keystroke.key == KEY_ENTER && !multiline {
                             this.context_action(ContextAction::Submit, cx);
                         } else {
-                            let edited = this.context.prompt().and_then(|(_, text)| {
-                                let current = match text {
-                                    Some(text) => text,
-                                    None => "",
-                                };
-                                edited_text(current, &event.keystroke, multiline, cx)
+                            let edited = this.context.prompt().and_then(|(_, text)| match text {
+                                Some(text) => edited_text(text, &event.keystroke, multiline, cx),
+                                None => edited_text("", &event.keystroke, multiline, cx),
                             });
                             if let Some(edited) = edited {
                                 this.context.set_prompt_text(edited);

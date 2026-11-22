@@ -45,7 +45,7 @@ pub fn search_field(
     placeholder: &'static str,
     focused: bool,
 ) -> Stateful<gpui::Div> {
-    if text.is_empty() && !trailer.always_shown {
+    if text.is_empty() {
         return placeholder_field(id, placeholder, focused);
     }
     field(id, div().child(SharedString::from(text.to_owned())), focused)
@@ -67,7 +67,7 @@ pub fn counted_search_field(
     on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<gpui::Div> {
     let field = search_field(id, text, placeholder, focused);
-    if text.is_empty() {
+    if text.is_empty() && !trailer.always_shown {
         return field;
     }
     let muted = theme::palette().text_muted;

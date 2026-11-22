@@ -841,6 +841,7 @@ pub struct FetchedReleases {
     pub rows: Vec<DependencyReleaseRow>,
     pub failed: BTreeMap<Ecosystem, usize>,
     pub beyond_cap: usize,
+    pub no_stable_release: usize,
     pub today: i64,
 }
 
@@ -853,7 +854,7 @@ pub enum ReleaseFetch {
 impl FetchedReleases {
     pub fn incident(&self) -> Option<Error> {
         let failed: usize = self.failed.values().sum();
-        if failed == 0 && self.beyond_cap == 0 {
+        if failed == 0 && self.beyond_cap == 0 && self.no_stable_release == 0 {
             return None;
         }
         let ecosystem = if self.failed.is_empty() {
@@ -866,8 +867,8 @@ impl FetchedReleases {
                 ecosystem,
                 detail: format!(
                     "{failed} lookups failed, {} not checked beyond the {MAX_ONLINE_SCAN_ROWS} \
-                     row cap",
-                    self.beyond_cap
+                     row cap, {} without a stable release",
+                    self.beyond_cap, self.no_stable_release
                 ),
             },
         })
@@ -922,6 +923,7 @@ where
         rows: Vec::new(),
         failed: BTreeMap::new(),
         beyond_cap,
+        no_stable_release: 0,
         today: now_ms.div_euclid(MILLIS_PER_DAY),
     };
     for (row, resolved) in candidates.into_iter().take(MAX_ONLINE_SCAN_ROWS) {
@@ -955,6 +957,7 @@ where
             continue;
         };
         let Some(latest) = availability.latest_stable_overall.clone() else {
+            fetch.no_stable_release += 1;
             continue;
         };
         let target = if update.is_some() { latest.as_str() } else { resolved.version.as_str() };

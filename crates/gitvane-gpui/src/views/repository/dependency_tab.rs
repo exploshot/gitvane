@@ -352,6 +352,9 @@ impl RepositoryView {
                 let model = self.dependencies_mut(DiffSlot::History);
                 model.close_menu();
                 let selection = model.select_row(key);
+                if !model.row_exists(key) {
+                    return;
+                }
                 let opened = model.open_policy_form(kind);
                 if let Some(selection) = selection {
                     self.load_dependency_selection(selection, false, cx);
@@ -495,6 +498,13 @@ impl RepositoryView {
             .tab_index(0)
             .on_mouse_down(
                 MouseButton::Left,
+                cx.listener({
+                    let target = target.clone();
+                    move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -546,6 +556,13 @@ impl RepositoryView {
             .tab_index(0)
             .on_mouse_down(
                 MouseButton::Left,
+                cx.listener({
+                    let target = target.clone();
+                    move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {

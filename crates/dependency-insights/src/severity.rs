@@ -18,6 +18,12 @@ const ROUNDING_STEP: i64 = 10_000;
 const MEDIUM_FROM: f64 = 4.0;
 const HIGH_FROM: f64 = 7.0;
 const CRITICAL_FROM: f64 = 9.0;
+const IMPACT_WEIGHTS: [(&str, f64); 3] = [("H", 0.56), ("L", 0.22), ("N", 0.0)];
+const ATTACK_VECTOR_WEIGHTS: [(&str, f64); 4] = [("N", 0.85), ("A", 0.62), ("L", 0.55), ("P", 0.2)];
+const COMPLEXITY_WEIGHTS: [(&str, f64); 2] = [("L", 0.77), ("H", 0.44)];
+const CHANGED_PRIVILEGE_WEIGHTS: [(&str, f64); 3] = [("N", 0.85), ("L", 0.68), ("H", 0.5)];
+const UNCHANGED_PRIVILEGE_WEIGHTS: [(&str, f64); 3] = [("N", 0.85), ("L", 0.62), ("H", 0.27)];
+const INTERACTION_WEIGHTS: [(&str, f64); 2] = [("N", 0.85), ("R", 0.62)];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SeverityBand {
@@ -67,26 +73,28 @@ fn round_up(value: f64) -> f64 {
 
 fn cvss3_score(vector: &str) -> Option<f64> {
     let body = CVSS3_PREFIXES.iter().find_map(|prefix| vector.strip_prefix(prefix))?;
-    let metrics: BTreeMap<&str, &str> =
-        body.split('/').filter_map(|pair| pair.split_once(':')).collect();
+    let mut metrics: BTreeMap<&str, &str> = BTreeMap::new();
+    for (name, value) in body.split('/').filter_map(|pair| pair.split_once(':')) {
+        if metrics.insert(name, value).is_some() {
+            return None;
+        }
+    }
     let changed = match *metrics.get("S")? {
         "C" => true,
         "U" => false,
         _ => return None,
     };
-    let impact_weights = [("H", 0.56), ("L", 0.22), ("N", 0.0)];
-    let confidentiality = weight(&metrics, "C", &impact_weights)?;
-    let integrity = weight(&metrics, "I", &impact_weights)?;
-    let availability = weight(&metrics, "A", &impact_weights)?;
-    let attack_vector =
-        weight(&metrics, "AV", &[("N", 0.85), ("A", 0.62), ("L", 0.55), ("P", 0.2)])?;
-    let complexity = weight(&metrics, "AC", &[("L", 0.77), ("H", 0.44)])?;
+    let confidentiality = weight(&metrics, "C", &IMPACT_WEIGHTS)?;
+    let integrity = weight(&metrics, "I", &IMPACT_WEIGHTS)?;
+    let availability = weight(&metrics, "A", &IMPACT_WEIGHTS)?;
+    let attack_vector = weight(&metrics, "AV", &ATTACK_VECTOR_WEIGHTS)?;
+    let complexity = weight(&metrics, "AC", &COMPLEXITY_WEIGHTS)?;
     let privileges = if changed {
-        weight(&metrics, "PR", &[("N", 0.85), ("L", 0.68), ("H", 0.5)])?
+        weight(&metrics, "PR", &CHANGED_PRIVILEGE_WEIGHTS)?
     } else {
-        weight(&metrics, "PR", &[("N", 0.85), ("L", 0.62), ("H", 0.27)])?
+        weight(&metrics, "PR", &UNCHANGED_PRIVILEGE_WEIGHTS)?
     };
-    let interaction = weight(&metrics, "UI", &[("N", 0.85), ("R", 0.62)])?;
+    let interaction = weight(&metrics, "UI", &INTERACTION_WEIGHTS)?;
     let base = 1.0 - (1.0 - confidentiality) * (1.0 - integrity) * (1.0 - availability);
     let impact = if changed {
         CHANGED_IMPACT_FACTOR * (base - CHANGED_IMPACT_OFFSET)

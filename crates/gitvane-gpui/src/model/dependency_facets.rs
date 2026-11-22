@@ -17,7 +17,14 @@ pub struct PackageId(u64);
 impl PackageId {
     pub fn of(identity: &DependencyIdentity) -> Self {
         let mut hasher = DefaultHasher::new();
-        (identity.ecosystem, &identity.manifest_path, &identity.name).hash(&mut hasher);
+        (
+            identity.ecosystem,
+            &identity.manifest_path,
+            &identity.name,
+            &identity.alias_of,
+            &identity.version,
+        )
+            .hash(&mut hasher);
         Self(hasher.finish())
     }
 }

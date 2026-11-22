@@ -96,7 +96,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
     check_value(&value, RELEASE_JSON_BUDGETS)
         .map_err(|violation| bounds_error(ecosystem, violation))?;
     let mut versions = Vec::new();
-    let mut release_days: BTreeMap<semver::Version, i64> = BTreeMap::new();
+    let mut release_stamps: BTreeMap<semver::Version, String> = BTreeMap::new();
     match ecosystem {
         Ecosystem::CratesIo => {
             let payload: CratePayload = serde_json::from_slice(bytes)
@@ -114,8 +114,8 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                     return Err(invalid(ecosystem, "duplicate release"));
                 }
                 if !record.yanked && version.pre.is_empty() {
-                    if let Some(created) = &record.created_at {
-                        release_days.insert(version.clone(), release_day(ecosystem, created)?);
+                    if let Some(created) = record.created_at {
+                        release_stamps.insert(version.clone(), created);
                     }
                     versions.push(version);
                 }
@@ -134,7 +134,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                 let version = parse_version(ecosystem, &record.version)?;
                 if version.pre.is_empty() {
                     if let Some(published) = payload.time.get(&key) {
-                        release_days.insert(version.clone(), release_day(ecosystem, published)?);
+                        release_stamps.insert(version.clone(), published.clone());
                     }
                     versions.push(version);
                 }
@@ -152,27 +152,36 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
     }
     let latest = versions.iter().max();
     match latest {
-        Some(version) => Ok(ReleaseAvailability {
-            latest_stable_overall: Some(version.to_string()),
-            latest_within_constraint: within.map(ToString::to_string),
-            major_upgrade: version.major > installed.major
-                || (installed.major == INITIAL_SEMVER_COMPONENT
-                    && version.major == installed.major
-                    && (version.minor > installed.minor
-                        || (installed.minor == INITIAL_SEMVER_COMPONENT
-                            && version.minor == installed.minor
-                            && version.patch > installed.patch))),
-            state: ReleaseState::Known,
-            latest_release_day: release_days.get(version).copied(),
-        }),
+        Some(version) => {
+            let latest_release_day = release_stamps
+                .get(version)
+                .map(|stamp| release_day(ecosystem, stamp))
+                .transpose()?;
+            Ok(ReleaseAvailability {
+                latest_stable_overall: Some(version.to_string()),
+                latest_within_constraint: within.map(ToString::to_string),
+                major_upgrade: version.major > installed.major
+                    || (installed.major == INITIAL_SEMVER_COMPONENT
+                        && version.major == installed.major
+                        && (version.minor > installed.minor
+                            || (installed.minor == INITIAL_SEMVER_COMPONENT
+                                && version.minor == installed.minor
+                                && version.patch > installed.patch))),
+                state: ReleaseState::Known,
+                latest_release_day,
+            })
+        }
         None => Ok(ReleaseAvailability::default()),
     }
 }
 
 fn release_day(ecosystem: Ecosystem, timestamp: &str) -> Result<i64> {
-    chrono::DateTime::parse_from_rfc3339(timestamp)
-        .map(|instant| instant.timestamp().div_euclid(SECONDS_PER_DAY))
-        .map_err(|_| invalid(ecosystem, "invalid release timestamp"))
+    let instant = chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map_err(|_| invalid(ecosystem, "invalid release timestamp"))?;
+    if instant.timestamp() > chrono::Utc::now().timestamp() {
+        return Err(invalid(ecosystem, "release timestamp in the future"));
+    }
+    Ok(instant.timestamp().div_euclid(SECONDS_PER_DAY))
 }
 
 pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver::Version> {

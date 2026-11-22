@@ -604,6 +604,7 @@ const UNCOMMITTED_BRANCH_PREFIX: &str = "graph-uncommitted-branch-";
 const UNCOMMITTED_CURRENT_PREFIX: &str = "graph-uncommitted-current-";
 const UNCOMMITTED_UNAVAILABLE_PREFIX: &str = "graph-uncommitted-unavailable-";
 pub const GRAPH_ROW_ACCENT_BAR_SELECTOR: &str = "graph-row-accent-bar";
+pub const GRAPH_ROW_CURSOR_RING_SELECTOR: &str = "graph-row-cursor-ring";
 const UNCOMMITTED_COUNT_PREFIX: &str = "graph-uncommitted-count-";
 const UNCOMMITTED_OPEN_PREFIX: &str = "graph-uncommitted-open-";
 const COMMIT_ROW_PREFIX: &str = "commit-row-";

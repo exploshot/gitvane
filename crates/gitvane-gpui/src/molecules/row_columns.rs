@@ -3,8 +3,8 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::copy;
 use crate::element_ids::{
-    GRAPH_ROW_ACCENT_BAR_SELECTOR, RECENTS_HEADER_SELECTOR, column_label_selector,
-    row_cell_selector,
+    GRAPH_ROW_ACCENT_BAR_SELECTOR, GRAPH_ROW_CURSOR_RING_SELECTOR, RECENTS_HEADER_SELECTOR,
+    column_label_selector, row_cell_selector,
 };
 use crate::model::{GraphColumn, GraphColumns};
 use crate::theme;
@@ -56,7 +56,19 @@ pub fn graph_row_states(
         .when(found && !selected, |row| row.bg(palette.found_bg.rgba()))
         .when(member && !selected, |row| row.bg(rgb(palette.surface)))
         .when(!selected && !member, |row| row.hover(|style| style.bg(rgb(palette.surface))))
-        .when(cursor, |row| row.h_full().border_1().border_color(rgb(palette.accent)))
+        .when(cursor, |row| {
+            row.child(
+                div()
+                    .debug_selector(|| GRAPH_ROW_CURSOR_RING_SELECTOR.to_owned())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .border_1()
+                    .border_color(rgb(palette.accent)),
+            )
+        })
 }
 
 pub fn name_column() -> Div {

@@ -4698,7 +4698,11 @@ impl RepositoryView {
             copy::HISTORY_FIND_PLACEHOLDER,
             self.find_focus.is_focused(window),
             FilterTrailer {
-                count: copy::find_counter(self.find_position(&found), found.len()).into(),
+                count: if self.find.query().is_empty() {
+                    SharedString::default()
+                } else {
+                    copy::find_counter(self.find_position(&found), found.len()).into()
+                },
                 clear_id: FIND_CLOSE_ID,
                 clear_tooltip: copy::FIND_CLOSE,
                 always_shown: true,

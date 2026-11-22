@@ -14,8 +14,8 @@ use super::{DiffSlot, RepositoryState, RepositoryView};
 use crate::atoms::{FieldKey, edited_query, field_key, scrolled_rows, scrolled_top, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID, DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ESCAPE,
-    KEY_UP,
+    DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID, DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER,
+    KEY_ESCAPE, KEY_UP,
 };
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
@@ -553,6 +553,7 @@ impl RepositoryView {
                 let action = match event.keystroke.key.as_str() {
                     KEY_UP => DependencyAction::MoveSelection(DependencyStep::Previous),
                     KEY_DOWN => DependencyAction::MoveSelection(DependencyStep::Next),
+                    KEY_ENTER => DependencyAction::MoveSelection(DependencyStep::Open),
                     KEY_ESCAPE => {
                         if this.dependencies_mut(DiffSlot::History).clear_transient() {
                             cx.stop_propagation();

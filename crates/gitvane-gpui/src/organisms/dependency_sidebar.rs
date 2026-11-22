@@ -80,6 +80,14 @@ fn manifests_status(view: &DependencyInventoryView) -> String {
     }
 }
 
+fn advisories_status(view: &DependencyInventoryView) -> Option<String> {
+    if view.online {
+        view.advisories_checked.clone()
+    } else {
+        Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
+    }
+}
+
 fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
     section(
         copy::DEPENDENCY_SECTION_VIEW,
@@ -206,8 +214,8 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                 copy::DEPENDENCY_DATA_ADVISORIES,
                 DEPENDENCIES_REFRESH_ADVISORIES_ID,
                 copy::DEPENDENCY_DATA_REFRESH_ADVISORIES,
-                props.view.releases_offline.then(|| copy::DEPENDENCY_DATA_OFFLINE.to_owned()),
-                !props.view.releases_offline,
+                advisories_status(props.view),
+                props.view.online,
                 DependencyAction::SyncCorpus,
                 on_action,
             ),

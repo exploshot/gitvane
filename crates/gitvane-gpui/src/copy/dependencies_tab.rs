@@ -194,7 +194,7 @@ pub const DEPENDENCY_CELL_EMPTY: &str = "\u{2013}";
 pub const DEPENDENCY_ROW_MENU_LABEL: &str = "Package actions";
 pub const DEPENDENCY_ROW_MENU_OPEN: &str = "Open in sidebar";
 pub const DEPENDENCY_ROW_MENU_COPY_URL: &str = "Copy package URL";
-pub const DEPENDENCY_KEYBOARD_HINT: &str = "Up and Down move the selection";
+pub const DEPENDENCY_KEYBOARD_HINT: &str = "Up and Down move the selection, Enter opens details";
 
 pub const DEPENDENCY_SEVERITY_LOW: &str = "Low";
 pub const DEPENDENCY_SEVERITY_MEDIUM: &str = "Medium";

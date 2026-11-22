@@ -844,6 +844,7 @@ pub struct FetchedReleases {
     pub no_stable_release: usize,
     pub policy_failures: Vec<String>,
     pub today: i64,
+    pub fetched_at_millis: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -934,6 +935,7 @@ where
         no_stable_release: 0,
         policy_failures: Vec::new(),
         today: now_ms.div_euclid(MILLIS_PER_DAY),
+        fetched_at_millis: now_ms,
     };
     for (row, resolved) in candidates.into_iter().take(MAX_ONLINE_SCAN_ROWS) {
         checkpoint()?;

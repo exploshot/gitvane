@@ -3,6 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
@@ -37,7 +38,9 @@ use super::dependency_policy_form::{
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
-use crate::model::times::fetched_label;
+use crate::model::times::{epoch_seconds, fetched_label, relative_short};
+
+const MILLIS_PER_SECOND: i64 = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DependencyStatus {
@@ -98,6 +101,16 @@ pub enum DependencyAction {
 pub enum DependencyStep {
     Previous,
     Next,
+    Open,
+}
+
+fn stepped_index(current: Option<usize>, step: DependencyStep, len: usize) -> usize {
+    match (current, step) {
+        (None, _) => 0,
+        (Some(at), DependencyStep::Previous) => at.saturating_sub(1),
+        (Some(at), DependencyStep::Open) => at,
+        (Some(at), DependencyStep::Next) => (at + 1).min(len.saturating_sub(1)),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -831,6 +844,7 @@ struct InventoryData {
     facts: Vec<NodeFacts>,
     manifests: Vec<String>,
     releases_offline: bool,
+    releases_checked_millis: Option<i64>,
     truncated: bool,
 }
 
@@ -851,10 +865,18 @@ impl InventoryData {
         })
     }
 
+    fn apply_release_state(&self, view: &mut DependencyInventoryView) {
+        view.online = !self.releases_offline;
+        view.advisories_checked = self.releases_checked_millis.map(|millis| {
+            relative_short(millis / MILLIS_PER_SECOND, epoch_seconds(SystemTime::now()))
+        });
+    }
+
     fn apply_releases(&mut self, fetch: ReleaseFetch) {
         match fetch {
             ReleaseFetch::Offline => self.releases_offline = true,
             ReleaseFetch::Fetched(fetched) => {
+                self.releases_checked_millis = Some(fetched.fetched_at_millis);
                 for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
                     if !matches!(node.relation, DependencyRelation::Direct) {
                         continue;
@@ -1036,7 +1058,8 @@ pub struct DependencyInventoryView {
     pub summary: Option<DependencyCompareSummary>,
     pub sort: DependencySort,
     pub truncated: bool,
-    pub releases_offline: bool,
+    pub online: bool,
+    pub advisories_checked: Option<String>,
     pub manifests: usize,
     pub packages: usize,
 }
@@ -1249,11 +1272,7 @@ impl DependencyInsightsModel {
             .inventory
             .compare_selected
             .and_then(|selected| keys.iter().position(|&key| key == selected));
-        let next = match (current, step) {
-            (None, _) => 0,
-            (Some(at), DependencyStep::Previous) => at.saturating_sub(1),
-            (Some(at), DependencyStep::Next) => (at + 1).min(keys.len().saturating_sub(1)),
-        };
+        let next = stepped_index(current, step, keys.len());
         let key = *keys.get(next)?;
         if current == Some(next) {
             return None;
@@ -1397,11 +1416,7 @@ impl DependencyInsightsModel {
             .selected
             .as_ref()
             .and_then(|selected| rows.iter().position(|&(_, key)| key == selected.key));
-        let next = match (current, step) {
-            (None, _) => 0,
-            (Some(at), DependencyStep::Previous) => at.saturating_sub(1),
-            (Some(at), DependencyStep::Next) => (at + 1).min(rows.len().saturating_sub(1)),
-        };
+        let next = stepped_index(current, step, rows.len());
         let (line, key) = *rows.get(next)?;
         if current == Some(next) {
             return None;
@@ -1575,6 +1590,7 @@ impl DependencyInsightsModel {
                     facts,
                     manifests,
                     releases_offline: false,
+                    releases_checked_millis: None,
                     truncated,
                 };
                 (InventoryLoad::Ready(data), Some(read.direct))
@@ -1923,7 +1939,8 @@ impl DependencyInsightsModel {
             summary: None,
             sort: state.sort,
             truncated: false,
-            releases_offline: false,
+            online: false,
+            advisories_checked: None,
             manifests: 0,
             packages: 0,
         };
@@ -1950,7 +1967,7 @@ impl DependencyInsightsModel {
                 view.policies = policy_views(&state.policies, state.today, &data.nodes);
                 let lines = self.lines_from(data, &filter);
                 view.truncated = data.truncated;
-                view.releases_offline = data.releases_offline;
+                data.apply_release_state(&mut view);
                 view.packages = data.nodes.len();
                 view.manifests = data.manifests.len();
                 view.body = if data.nodes.is_empty() {
@@ -2010,6 +2027,7 @@ impl DependencyInsightsModel {
             view.policies = policy_views(&state.policies, state.today, &data.nodes);
             view.manifests = data.manifests.len();
             view.truncated = data.truncated;
+            data.apply_release_state(view);
         }
         let Some(base) = self.compare_base() else {
             view.body = DependencyInventoryBody::PickBase;

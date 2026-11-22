@@ -5,6 +5,8 @@ pub const JOB_COMPARING_DEPENDENCIES: &str = "Comparing dependency lockfiles";
 pub const JOB_LOADING_DEPENDENCY_ORIGIN: &str = "Finding where the dependency entered";
 pub const DEPENDENCY_INVENTORY_FAILED: &str = "Dependency inventory could not be loaded";
 pub const DEPENDENCY_RELEASES_FAILED: &str = "Dependency releases could not be fetched";
+pub const DEPENDENCY_RELEASES_OFFLINE: &str =
+    "Release data is unavailable while online scanning is off";
 pub const DEPENDENCY_COMPARE_FAILED: &str = "Lockfile comparison failed";
 pub const DEPENDENCY_ORIGIN_FAILED: &str = "Dependency origin could not be found";
 pub const DEPENDENCY_REVISION_HEAD: &str = "HEAD";

@@ -1,5 +1,7 @@
+use gitvane_core::dependency_local::ReleaseFetch;
 use gpui::{Context, Div, FocusHandle, Stateful, Window, point, px};
 use shared_errors::Result;
+use shared_types::{DependencyInsight, DependencyInventoryOutcome};
 
 use super::insights::draft_field;
 use super::{DiffSlot, RepositoryView};
@@ -57,13 +59,17 @@ impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {
         self.start_dependency_refresh(cx);
         let load = self.dependencies_mut(DiffSlot::History).begin_inventory();
-        let reading = self.runtime.dependency_inventory(self.path.clone(), load.head.clone());
+        let reading = self.runtime.dependency_inventory(self.path.clone(), load.head);
         let generation = load.generation;
         self.spawn_tracked(
             copy::JOB_LOADING_DEPENDENCY_INVENTORY,
             reading,
             cx,
             move |view, outcome, cx| {
+                let direct = match &outcome {
+                    Ok(DependencyInventoryOutcome::Ready(read)) => Some(read.direct.clone()),
+                    Ok(DependencyInventoryOutcome::Unavailable { .. }) | Err(_) => None,
+                };
                 view.settle_dependency_load(
                     outcome,
                     copy::DEPENDENCY_INVENTORY_FAILED,
@@ -73,23 +79,44 @@ impl RepositoryView {
                     },
                     move |model| model.fail_inventory(generation),
                     cx,
-                )
+                );
+                if let Some(direct) = direct {
+                    view.load_dependency_releases(generation, direct, cx);
+                }
             },
         );
-        let fetching = self.runtime.dependency_releases(self.path.clone(), load.head.clone());
+        self.load_dependency_compare(cx);
+    }
+
+    fn load_dependency_releases(
+        &mut self,
+        generation: u64,
+        direct: Vec<DependencyInsight>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.dependencies_mut(DiffSlot::History).inventory_admits(generation) {
+            return;
+        }
+        let fetching = self.runtime.dependency_releases(direct);
         self.spawn_tracked(
             copy::JOB_FETCHING_DEPENDENCY_RELEASES,
             fetching,
             cx,
             move |view, outcome, cx| {
+                if !view.dependencies_mut(DiffSlot::History).inventory_admits(generation) {
+                    return;
+                }
                 match outcome {
                     Ok(fetch) => {
-                        view.dependencies_mut(DiffSlot::History)
-                            .apply_releases(generation, fetch.rows);
-                        for error in &fetch.failures {
+                        let incident = match &fetch {
+                            ReleaseFetch::Fetched(fetched) => fetched.incident(),
+                            ReleaseFetch::Offline => None,
+                        };
+                        view.dependencies_mut(DiffSlot::History).apply_releases(generation, fetch);
+                        if let Some(error) = incident {
                             view.report_operation_error(
                                 copy::DEPENDENCY_RELEASES_FAILED,
-                                error,
+                                &error,
                                 cx,
                             );
                         }
@@ -98,10 +125,8 @@ impl RepositoryView {
                         view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
                     }
                 }
-                cx.notify();
             },
         );
-        self.load_dependency_compare(cx);
     }
 
     fn load_dependency_compare(&mut self, cx: &mut Context<Self>) {

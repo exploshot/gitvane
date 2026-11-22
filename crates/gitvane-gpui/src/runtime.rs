@@ -97,7 +97,8 @@ use shared_types::{
     RepositoryTrackerBinding, TrackerIssueOutcome,
 };
 use shared_types::{
-    DependencyIdentity, DependencyInventoryOutcome, DependencyOriginOutcome, DependencyRevision,
+    DependencyIdentity, DependencyInsight, DependencyInventoryOutcome, DependencyOriginOutcome,
+    DependencyRevision,
 };
 use shared_types::{SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
@@ -2787,26 +2788,26 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn dependency_releases(&self, path: PathBuf, head: String) -> RuntimeFuture<ReleaseFetch> {
+    pub fn dependency_releases(
+        &self,
+        direct: Vec<DependencyInsight>,
+    ) -> RuntimeFuture<ReleaseFetch> {
         let source = self.dependencies.clone();
         let providers = self.providers();
-        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let cache = providers?.cache;
-            let read = |operation| session.load(path.clone(), operation);
-            let DependencyInventoryOutcome::Ready(inventory) =
-                matched_inventory(&read, &source.store, &source.directory, head).await?
-            else {
-                return Ok(ReleaseFetch { rows: Vec::new(), failures: Vec::new() });
-            };
-            let store = Arc::clone(&source.store);
-            let settings =
-                run_blocking(DEPENDENCY_RELEASE_OPERATION, move || configured_settings(&store))
-                    .await?;
             let transport = RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?);
-            fetch_release_rows(&inventory.direct, &settings, &cache, &transport).await
+            let store = Arc::clone(&source.store);
+            fetch_release_rows(&direct, &cache, &transport, || {
+                let store = Arc::clone(&store);
+                async move {
+                    run_blocking(DEPENDENCY_RELEASE_OPERATION, move || configured_settings(&store))
+                        .await
+                }
+            })
+            .await
         })
     }
 

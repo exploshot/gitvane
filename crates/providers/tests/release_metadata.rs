@@ -1,8 +1,6 @@
 use std::sync::Mutex;
 
-use providers::release::{
-    ReleaseFuture, ReleaseRequest, ReleaseTransport, lookup_release, lookup_release_dated,
-};
+use providers::release::{ReleaseFuture, ReleaseRequest, ReleaseTransport, lookup_release};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{
     DependencyIdentity, DependencyInsightSettings, Ecosystem, MAX_DEPENDENCY_NAME_BYTES,
@@ -794,48 +792,4 @@ async fn pre_one_breaking_upgrades_are_flagged_for_both_ecosystems() {
         }
     }
     assert!(observed >= MIN_PRIVATE_POPULATION);
-}
-
-#[tokio::test]
-async fn release_dates_are_normalised_for_stable_versions_and_bad_timestamps_refused() {
-    let identity = identities()
-        .into_iter()
-        .find(|identity| {
-            identity.ecosystem == Ecosystem::Npm && identity.source.is_public_registry()
-        })
-        .expect("npm fixture");
-    let body = |stamp: &str| {
-        format!(
-            r#"{{"name":"{name}","time":{{"1.0.0":"2024-01-02T03:04:05.678+01:00","2.0.0-beta.1":"{stamp}"}},"versions":{{"1.0.0":{{"name":"{name}","version":"1.0.0"}},"2.0.0-beta.1":{{"name":"{name}","version":"2.0.0-beta.1"}}}}}}"#,
-            name = identity.name
-        )
-    };
-    let bytes = body("not a date");
-    let http = FakeHttp::response(StatusCode::OK, bytes.as_bytes(), HeaderMap::new(), None);
-    let transport = RegistryReleaseTransport::new(http.clone());
-    let value = lookup_release_dated(
-        &online_settings(),
-        &identity,
-        TEST_CONSTRAINT,
-        TEST_INSTALLED,
-        &transport,
-    )
-    .await
-    .expect("prerelease dates are not retained");
-    assert_eq!(value.published.get("1.0.0").map(String::as_str), Some("2024-01-02T02:04:05Z"));
-    assert_eq!(value.published.len(), 1);
-    let bytes = body("2024-01-02T03:04:05Z").replace("2024-01-02T03:04:05.678+01:00", "bad");
-    let http = FakeHttp::response(StatusCode::OK, bytes.as_bytes(), HeaderMap::new(), None);
-    let transport = RegistryReleaseTransport::new(http);
-    assert!(
-        lookup_release_dated(
-            &online_settings(),
-            &identity,
-            TEST_CONSTRAINT,
-            TEST_INSTALLED,
-            &transport
-        )
-        .await
-        .is_err()
-    );
 }

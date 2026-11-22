@@ -12,7 +12,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     DependencyAction, DependencyCompareBody, DependencyInventoryBody, DependencyInventoryView,
-    DependencyRowView, ecosystem_label,
+    DependencyRowView, ReleaseLookup, ecosystem_label,
 };
 use crate::molecules::{dependency_inventory_row, dependency_status_icon, empty_state};
 use crate::theme;
@@ -183,6 +183,9 @@ pub fn dependency_inventory_panel(
         .children(refs.map(|(base, head)| div().flex().gap_2().child(base).child(head)))
         .children(view.compare.as_ref().map(compare_section))
         .when(view.truncated, |panel| panel.child(muted_text(copy::DEPENDENCY_INVENTORY_TRUNCATED)))
+        .when(view.releases == ReleaseLookup::Offline, |panel| {
+            panel.child(muted_text(copy::DEPENDENCY_RELEASES_OFFLINE))
+        })
         .child(
             div()
                 .flex()

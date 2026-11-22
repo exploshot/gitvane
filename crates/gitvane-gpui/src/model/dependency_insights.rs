@@ -1,10 +1,10 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
-    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, is_dependency_source,
-    is_outdated, release_is_newer, summarize_file,
+    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, ReleaseFetch,
+    is_dependency_source, summarize_file,
 };
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
@@ -12,8 +12,7 @@ use shared_types::{
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryDiff,
     DependencyInventoryOutcome, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
-    DependencyRelation, DependencyReleaseRow, DependencyUnavailable, Ecosystem,
-    ReleaseAvailability, ReleaseState,
+    DependencyRelation, DependencyUnavailable, Ecosystem, ReleaseAvailability, ReleaseState,
 };
 
 use super::LoadGate;
@@ -625,12 +624,40 @@ struct NodeFacts {
     search: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReleaseLookup {
+    #[default]
+    Pending,
+    Offline,
+    Checked,
+}
+
 #[derive(Debug)]
 struct InventoryData {
     nodes: Vec<DependencyNode>,
     facts: Vec<NodeFacts>,
-    releases: Vec<DependencyReleaseRow>,
+    releases: ReleaseLookup,
     truncated: bool,
+}
+
+impl InventoryData {
+    fn apply_releases(&mut self, fetch: ReleaseFetch) {
+        match fetch {
+            ReleaseFetch::Offline => self.releases = ReleaseLookup::Offline,
+            ReleaseFetch::Fetched(fetched) => {
+                for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
+                    if matches!(node.relation, DependencyRelation::Direct) {
+                        facts.outdated = fetched.rows.iter().any(|row| {
+                            row.outdated
+                                && row.identity == node.identity
+                                && row.resolved_version == node.resolved_version
+                        });
+                    }
+                }
+                self.releases = ReleaseLookup::Checked;
+            }
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -756,6 +783,7 @@ pub struct DependencyInventoryView {
     pub filters: Vec<DependencyFilterView>,
     pub compare: Option<DependencyCompareBody>,
     pub truncated: bool,
+    pub releases: ReleaseLookup,
 }
 
 fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts {
@@ -770,7 +798,14 @@ fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts 
         None => DependencyInsightStatus::Unknown,
     };
     NodeFacts {
-        outdated: insight.is_some_and(is_outdated),
+        outdated: insight.is_some_and(|insight| {
+            insight.releases.state == ReleaseState::Known
+                && insight
+                    .releases
+                    .latest_stable_overall
+                    .as_deref()
+                    .is_some_and(|latest| latest != node.resolved_version)
+        }),
         vulnerable: status == DependencyInsightStatus::Vulnerable,
         status: status_copy(Some(status)),
         search: node.identity.name.to_lowercase(),
@@ -907,7 +942,7 @@ impl DependencyInsightsModel {
                 InventoryLoad::Ready(InventoryData {
                     nodes: read.inventory.nodes,
                     facts,
-                    releases: Vec::new(),
+                    releases: ReleaseLookup::Pending,
                     truncated,
                 })
             }
@@ -917,38 +952,21 @@ impl DependencyInsightsModel {
         };
     }
 
-    pub fn apply_releases(&mut self, generation: u64, rows: Vec<DependencyReleaseRow>) {
+    pub fn inventory_admits(&self, generation: u64) -> bool {
+        self.inventory.loads.admits(generation)
+    }
+
+    pub fn apply_releases(&mut self, generation: u64, fetch: ReleaseFetch) {
         if !self.inventory.loads.admits(generation) {
             return;
         }
-        let InventoryLoad::Ready(data) = &mut self.inventory.load else {
-            return;
-        };
-        for (node, facts) in data.nodes.iter().zip(&mut data.facts) {
-            let row = rows.iter().find(|row| {
-                matches!(node.relation, DependencyRelation::Direct)
-                    && row.identity == node.identity
-                    && row.resolved_version == node.resolved_version
-            });
-            if let Some(row) = row {
-                facts.outdated =
-                    release_is_newer(&row.releases.availability, &node.resolved_version);
-            }
+        match &mut self.inventory.load {
+            InventoryLoad::Ready(data) => data.apply_releases(fetch),
+            InventoryLoad::Idle
+            | InventoryLoad::Loading
+            | InventoryLoad::Unavailable(_)
+            | InventoryLoad::Failed => {}
         }
-        data.releases = rows;
-    }
-
-    pub fn release_dates(
-        &self,
-        identity: &DependencyIdentity,
-    ) -> Option<&BTreeMap<String, String>> {
-        let InventoryLoad::Ready(data) = &self.inventory.load else {
-            return None;
-        };
-        data.releases
-            .iter()
-            .find(|row| &row.identity == identity)
-            .map(|row| &row.releases.published)
     }
 
     pub fn fail_inventory(&mut self, generation: u64) -> bool {
@@ -1142,6 +1160,7 @@ impl DependencyInsightsModel {
             filters: Vec::new(),
             compare,
             truncated: false,
+            releases: ReleaseLookup::Pending,
         };
         let mut counts = [0; DEPENDENCY_FILTERS.len()];
         match &state.load {
@@ -1197,6 +1216,7 @@ impl DependencyInsightsModel {
                     .map(|(index, _)| index)
                     .collect();
                 view.truncated = data.truncated;
+                view.releases = data.releases;
                 view.body = if data.nodes.is_empty() {
                     DependencyInventoryBody::NoManifests
                 } else if shown.is_empty() {

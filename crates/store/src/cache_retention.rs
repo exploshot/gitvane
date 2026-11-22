@@ -6,6 +6,7 @@ use crate::error::store_err;
 use crate::schema::{
     CACHE_ENTRY_BYTES_TABLE, CACHE_TOTAL_BYTES_TABLE, CI_INSIGHTS_CACHE_TABLE,
     COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, OWNERSHIP_GAPS_CACHE_TABLE,
+    REGISTRY_RELEASE_CACHE_TABLE,
 };
 use crate::{GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES};
 
@@ -13,6 +14,7 @@ pub(crate) const GRAPH_CACHE_KIND: u8 = 0;
 pub(crate) const NODE_CACHE_KIND: u8 = 1;
 pub(crate) const OWNERSHIP_GAPS_CACHE_KIND: u8 = 2;
 pub(crate) const CI_INSIGHTS_CACHE_KIND: u8 = 3;
+pub(crate) const REGISTRY_RELEASE_CACHE_KIND: u8 = 4;
 const REPOSITORY_DIGEST_BYTES: usize = 32;
 const INDEX_HEADER_BYTES: usize = REPOSITORY_DIGEST_BYTES + 1;
 const CACHE_RETENTION_SUBJECT: &str = "cache_retention";
@@ -36,6 +38,7 @@ pub(crate) fn initialize(transaction: &WriteTransaction) -> Result<(), Error> {
             COMMIT_NODE_CACHE_TABLE,
             OWNERSHIP_GAPS_CACHE_TABLE,
             CI_INSIGHTS_CACHE_TABLE,
+            REGISTRY_RELEASE_CACHE_TABLE,
         ] {
             let values = transaction
                 .open_table(table)
@@ -233,6 +236,7 @@ fn value_table(kind: u8) -> Result<TableDefinition<'static, &'static [u8], &'sta
         NODE_CACHE_KIND => Ok(COMMIT_NODE_CACHE_TABLE),
         OWNERSHIP_GAPS_CACHE_KIND => Ok(OWNERSHIP_GAPS_CACHE_TABLE),
         CI_INSIGHTS_CACHE_KIND => Ok(CI_INSIGHTS_CACHE_TABLE),
+        REGISTRY_RELEASE_CACHE_KIND => Ok(REGISTRY_RELEASE_CACHE_TABLE),
         _ => {
             Err(store_err("retention_index_invalid", CACHE_RETENTION_SUBJECT)("unknown cache kind"))
         }

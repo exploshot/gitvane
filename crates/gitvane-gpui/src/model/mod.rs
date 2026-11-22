@@ -162,7 +162,7 @@ pub use dependency_insights::{
     DependencyFilter, DependencyFilterView, DependencyFindingView, DependencyInsightsModel,
     DependencyInventoryBody, DependencyInventoryLoad, DependencyInventoryRowView,
     DependencyInventoryView, DependencyLoad, DependencyOriginView, DependencyRowView,
-    DependencySelection, DependencyStatus, ecosystem_label,
+    DependencySelection, DependencyStatus, ReleaseLookup, ecosystem_label,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{

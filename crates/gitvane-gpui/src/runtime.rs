@@ -3,7 +3,7 @@ use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::instrumentation::{
@@ -97,8 +97,8 @@ use shared_types::{
     RepositoryTrackerBinding, TrackerIssueOutcome,
 };
 use shared_types::{
-    DependencyIdentity, DependencyInsight, DependencyInventoryOutcome, DependencyOriginOutcome,
-    DependencyRevision,
+    DependencyIdentity, DependencyInsight, DependencyInsightsRejection, DependencyInventoryOutcome,
+    DependencyOriginOutcome, DependencyRevision,
 };
 use shared_types::{SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
@@ -706,6 +706,7 @@ pub struct RepositoryRuntime {
     dependencies: Option<Arc<DependencySource>>,
     preview: Option<Arc<PreviewHost>>,
     run_services: Arc<OnceLock<Arc<RunServices>>>,
+    release_epoch: Arc<AtomicU64>,
 }
 
 pub enum CorpusRefreshEvent {
@@ -794,6 +795,7 @@ impl RepositoryRuntime {
             dependencies: None,
             preview: None,
             run_services: Arc::new(OnceLock::new()),
+            release_epoch: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -2794,19 +2796,39 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<ReleaseFetch> {
         let source = self.dependencies.clone();
         let providers = self.providers();
+        let epoch = Arc::clone(&self.release_epoch);
+        let current = epoch.fetch_add(1, Ordering::SeqCst) + 1;
         run_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let cache = providers?.cache;
             let transport = RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?);
             let store = Arc::clone(&source.store);
-            fetch_release_rows(&direct, &cache, &transport, || {
-                let store = Arc::clone(&store);
-                async move {
-                    run_blocking(DEPENDENCY_RELEASE_OPERATION, move || configured_settings(&store))
+            fetch_release_rows(
+                &direct,
+                &cache,
+                &transport,
+                || {
+                    let store = Arc::clone(&store);
+                    async move {
+                        run_blocking(DEPENDENCY_RELEASE_OPERATION, move || {
+                            configured_settings(&store)
+                        })
                         .await
-                }
-            })
+                    }
+                },
+                || {
+                    if epoch.load(Ordering::SeqCst) == current {
+                        Ok(())
+                    } else {
+                        Err(Error::DependencyInsights {
+                            reason: DependencyInsightsRejection::RequestSuperseded {
+                                request: DEPENDENCY_RELEASE_OPERATION.to_owned(),
+                            },
+                        })
+                    }
+                },
+            )
             .await
         })
     }

@@ -297,7 +297,7 @@ pub async fn run(
                 gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
                 dependencies = scanned.insights;
             }
-            filter_rows(&mut dependencies, vulnerable, outdated);
+            filter_rows(&mut dependencies, vulnerable, outdated)?;
             let truncated = scan_capped
                 || (transitive && inventory.truncated)
                 || dependencies.len() > REPORT_ROW_LIMIT

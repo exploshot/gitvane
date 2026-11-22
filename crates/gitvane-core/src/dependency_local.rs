@@ -119,15 +119,10 @@ pub fn online_selectors(
         .collect()
 }
 
-pub fn is_outdated(row: &DependencyInsight) -> bool {
-    match (&row.releases.latest_stable_overall, &row.resolved) {
-        (Some(latest), Some(resolved)) if row.releases.state == ReleaseState::Known => {
-            match (semver::Version::parse(latest), semver::Version::parse(&resolved.version)) {
-                (Ok(latest), Ok(resolved)) => latest > resolved,
-                _ => false,
-            }
-        }
-        _ => false,
+pub fn is_outdated(row: &DependencyInsight) -> Result<bool> {
+    match &row.resolved {
+        Some(resolved) => release_is_newer(&row.releases, &resolved.version),
+        None => Ok(false),
     }
 }
 
@@ -154,11 +149,21 @@ pub fn registry_selectors(rows: &[DependencyInsight]) -> (Vec<DependencyInsightS
     (selectors, capped)
 }
 
-pub fn filter_rows(rows: &mut Vec<DependencyInsight>, vulnerable: bool, outdated: bool) {
-    rows.retain(|row| {
-        (!vulnerable || row.status == DependencyInsightStatus::Vulnerable)
-            && (!outdated || is_outdated(row))
-    });
+pub fn filter_rows(
+    rows: &mut Vec<DependencyInsight>,
+    vulnerable: bool,
+    outdated: bool,
+) -> Result<()> {
+    let mut retained = Vec::with_capacity(rows.len());
+    for row in rows.drain(..) {
+        if (!vulnerable || row.status == DependencyInsightStatus::Vulnerable)
+            && (!outdated || is_outdated(&row)?)
+        {
+            retained.push(row);
+        }
+    }
+    *rows = retained;
+    Ok(())
 }
 
 pub fn resolve_origin_identity(
@@ -854,7 +859,7 @@ impl FetchedReleases {
     }
 }
 
-fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bool> {
+pub fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bool> {
     let Some(latest) =
         releases.latest_stable_overall.as_deref().filter(|_| releases.state == ReleaseState::Known)
     else {
@@ -865,15 +870,17 @@ fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> Result<bo
     Ok(latest > resolved)
 }
 
-pub async fn fetch_release_rows<F, Fut, E>(
+pub async fn fetch_release_rows<F, Fut, C, E>(
     inventory: &[DependencyInsight],
     cache: &store::StoreHandle,
     transport: &dyn providers::release::ReleaseTransport,
     load_settings: F,
+    checkpoint: C,
 ) -> std::result::Result<ReleaseFetch, E>
 where
     F: Fn() -> Fut,
     Fut: Future<Output = std::result::Result<DependencyInsightSettings, E>>,
+    C: Fn() -> std::result::Result<(), E>,
     E: From<Error>,
 {
     let initial = load_settings().await?;
@@ -890,43 +897,30 @@ where
         .filter_map(|row| row.resolved.as_ref().map(|resolved| (row, resolved)))
         .collect();
     let beyond_cap = candidates.len().saturating_sub(MAX_ONLINE_SCAN_ROWS);
-    let mut fetched = BTreeMap::new();
     let mut fetch = FetchedReleases { rows: Vec::new(), failed: BTreeMap::new(), beyond_cap };
     for (row, resolved) in candidates.into_iter().take(MAX_ONLINE_SCAN_ROWS) {
+        checkpoint()?;
         let ecosystem = row.identity.ecosystem;
         let current = current_consent(&load_settings, false, ecosystem).await?;
-        let key = release_cache_key(row);
-        let availability = match fetched.get(&key) {
-            Some(availability) => Clone::clone(availability),
+        let parts = [ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version];
+        let cached =
+            store::get_registry_release_cache(cache, &parts, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
+        let availability = match cached {
+            Some(availability) => availability,
             None => {
-                let parts =
-                    [ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version];
-                let cached = store::get_registry_release_cache(
-                    cache,
-                    &parts,
-                    now,
-                    RELEASE_CACHE_MAX_AGE_SECONDS,
-                )?;
-                let availability = match cached {
-                    Some(availability) => availability,
-                    None => {
-                        let looked_up = providers::release::lookup_release(
-                            &current,
-                            &row.identity,
-                            &row.declared.raw,
-                            Some(&resolved.version),
-                            transport,
-                        )
-                        .await;
-                        let Ok(availability) = looked_up else {
-                            *fetch.failed.entry(ecosystem).or_insert(0) += 1;
-                            continue;
-                        };
-                        store::put_registry_release_cache(cache, &parts, now, &availability)?;
-                        availability
-                    }
+                let looked_up = providers::release::lookup_release(
+                    &current,
+                    &row.identity,
+                    &row.declared.raw,
+                    Some(&resolved.version),
+                    transport,
+                )
+                .await;
+                let Ok(availability) = looked_up else {
+                    *fetch.failed.entry(ecosystem).or_insert(0) += 1;
+                    continue;
                 };
-                fetched.insert(key, Clone::clone(&availability));
+                store::put_registry_release_cache(cache, &parts, now, &availability)?;
                 availability
             }
         };

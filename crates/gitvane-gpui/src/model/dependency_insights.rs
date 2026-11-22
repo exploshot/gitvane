@@ -624,26 +624,18 @@ struct NodeFacts {
     search: String,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ReleaseLookup {
-    #[default]
-    Pending,
-    Offline,
-    Checked,
-}
-
 #[derive(Debug)]
 struct InventoryData {
     nodes: Vec<DependencyNode>,
     facts: Vec<NodeFacts>,
-    releases: ReleaseLookup,
+    releases_offline: bool,
     truncated: bool,
 }
 
 impl InventoryData {
     fn apply_releases(&mut self, fetch: ReleaseFetch) {
         match fetch {
-            ReleaseFetch::Offline => self.releases = ReleaseLookup::Offline,
+            ReleaseFetch::Offline => self.releases_offline = true,
             ReleaseFetch::Fetched(fetched) => {
                 for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
                     if matches!(node.relation, DependencyRelation::Direct) {
@@ -654,7 +646,6 @@ impl InventoryData {
                         });
                     }
                 }
-                self.releases = ReleaseLookup::Checked;
             }
         }
     }
@@ -783,7 +774,7 @@ pub struct DependencyInventoryView {
     pub filters: Vec<DependencyFilterView>,
     pub compare: Option<DependencyCompareBody>,
     pub truncated: bool,
-    pub releases: ReleaseLookup,
+    pub releases_offline: bool,
 }
 
 fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts {
@@ -798,14 +789,7 @@ fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts 
         None => DependencyInsightStatus::Unknown,
     };
     NodeFacts {
-        outdated: insight.is_some_and(|insight| {
-            insight.releases.state == ReleaseState::Known
-                && insight
-                    .releases
-                    .latest_stable_overall
-                    .as_deref()
-                    .is_some_and(|latest| latest != node.resolved_version)
-        }),
+        outdated: false,
         vulnerable: status == DependencyInsightStatus::Vulnerable,
         status: status_copy(Some(status)),
         search: node.identity.name.to_lowercase(),
@@ -926,11 +910,15 @@ impl DependencyInsightsModel {
         DependencyInventoryLoad { generation: state.loads.begin(), head }
     }
 
-    pub fn apply_inventory(&mut self, generation: u64, outcome: DependencyInventoryOutcome) {
+    pub fn apply_inventory(
+        &mut self,
+        generation: u64,
+        outcome: DependencyInventoryOutcome,
+    ) -> Option<Vec<DependencyInsight>> {
         if !self.inventory.loads.admits(generation) {
-            return;
+            return None;
         }
-        self.inventory.load = match outcome {
+        let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(read) => {
                 let truncated = read.inventory.truncated || read.incomplete.is_some();
                 let facts = read
@@ -939,17 +927,20 @@ impl DependencyInsightsModel {
                     .iter()
                     .map(|node| node_facts(node, &read.direct))
                     .collect();
-                InventoryLoad::Ready(InventoryData {
+                let data = InventoryData {
                     nodes: read.inventory.nodes,
                     facts,
-                    releases: ReleaseLookup::Pending,
+                    releases_offline: false,
                     truncated,
-                })
+                };
+                (InventoryLoad::Ready(data), Some(read.direct))
             }
             DependencyInventoryOutcome::Unavailable { reason } => {
-                InventoryLoad::Unavailable(reason)
+                (InventoryLoad::Unavailable(reason), None)
             }
         };
+        self.inventory.load = load;
+        direct
     }
 
     pub fn inventory_admits(&self, generation: u64) -> bool {
@@ -1160,7 +1151,7 @@ impl DependencyInsightsModel {
             filters: Vec::new(),
             compare,
             truncated: false,
-            releases: ReleaseLookup::Pending,
+            releases_offline: false,
         };
         let mut counts = [0; DEPENDENCY_FILTERS.len()];
         match &state.load {
@@ -1216,7 +1207,7 @@ impl DependencyInsightsModel {
                     .map(|(index, _)| index)
                     .collect();
                 view.truncated = data.truncated;
-                view.releases = data.releases;
+                view.releases_offline = data.releases_offline;
                 view.body = if data.nodes.is_empty() {
                     DependencyInventoryBody::NoManifests
                 } else if shown.is_empty() {

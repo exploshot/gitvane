@@ -1,7 +1,7 @@
 use gitvane_core::dependency_local::ReleaseFetch;
 use gpui::{Context, Div, FocusHandle, Stateful, Window, point, px};
 use shared_errors::Result;
-use shared_types::{DependencyInsight, DependencyInventoryOutcome};
+use shared_types::DependencyInsight;
 
 use super::insights::draft_field;
 use super::{DiffSlot, RepositoryView};
@@ -66,15 +66,12 @@ impl RepositoryView {
             reading,
             cx,
             move |view, outcome, cx| {
-                let direct = match &outcome {
-                    Ok(DependencyInventoryOutcome::Ready(read)) => Some(read.direct.clone()),
-                    Ok(DependencyInventoryOutcome::Unavailable { .. }) | Err(_) => None,
-                };
+                let mut direct = None;
                 view.settle_dependency_load(
                     outcome,
                     copy::DEPENDENCY_INVENTORY_FAILED,
                     move |model, outcome| {
-                        model.apply_inventory(generation, outcome);
+                        direct = model.apply_inventory(generation, outcome);
                         None
                     },
                     move |model| model.fail_inventory(generation),

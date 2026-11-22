@@ -901,24 +901,33 @@ pub struct RepositoryMetadata {
     gitdir_identity: RepositoryFileIdentity,
     common_identity: RepositoryFileIdentity,
     workdir_identity: Option<RepositoryFileIdentity>,
-    git_file: Option<String>,
+    git_file: Option<AdmissionFile>,
+    commondir_file: AdmissionFile,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AdmissionFile {
+    Absent,
+    NotAFile,
+    Bytes(Vec<u8>),
+}
+
+const MAX_ADMISSION_FILE_BYTES: u64 = 4096;
+const COMMONDIR_FILE_NAME: &str = "commondir";
 
 impl RepositoryMetadata {
     pub fn unchanged_on_disk(&self, workdir: &Path) -> Result<bool, Error> {
-        let directory = |path: &Path| {
-            path.canonicalize().map_err(|error| repository_directory_error(path, error))
-        };
         let workdir_unchanged = match self.workdir_identity {
             Some(identity) => {
                 directory_identity(workdir)? == identity
-                    && git_file_contents(workdir)? == self.git_file
+                    && Some(admission_file(&workdir.join(GIT_DIRECTORY_ENTRY))?) == self.git_file
             }
             None => true,
         };
         Ok(workdir_unchanged
-            && directory(&self.gitdir)? == self.gitdir
-            && directory(&self.common)? == self.common
+            && canonical_directory(&self.gitdir)? == self.gitdir
+            && canonical_directory(&self.common)? == self.common
+            && admission_file(&self.gitdir.join(COMMONDIR_FILE_NAME))? == self.commondir_file
             && directory_identity(&self.gitdir)? == self.gitdir_identity
             && directory_identity(&self.common)? == self.common_identity)
     }
@@ -1110,19 +1119,14 @@ fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata,
     return repository_directories_with_common_pin(repository).map(|(metadata, _)| metadata);
     #[cfg(not(unix))]
     {
-        let gitdir = repository
-            .path()
-            .canonicalize()
-            .map_err(|error| repository_directory_error(repository.path(), error))?;
-        let common = repository
-            .commondir()
-            .canonicalize()
-            .map_err(|error| repository_directory_error(repository.commondir(), error))?;
+        let gitdir = canonical_directory(repository.path())?;
+        let common = canonical_directory(repository.commondir())?;
         Ok(RepositoryMetadata {
             gitdir_identity: directory_identity(&gitdir)?,
             common_identity: directory_identity(&common)?,
             workdir_identity: repository.workdir().map(directory_identity).transpose()?,
-            git_file: repository.workdir().map(git_file_contents).transpose()?.flatten(),
+            git_file: workdir_git_file(repository)?,
+            commondir_file: admission_file(&gitdir.join(COMMONDIR_FILE_NAME))?,
             gitdir,
             common,
         })
@@ -1133,10 +1137,8 @@ fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata,
 fn repository_directories_with_common_pin(
     repository: &Repository,
 ) -> Result<(RepositoryMetadata, std::fs::File), Error> {
-    let directory =
-        |path: &Path| path.canonicalize().map_err(|error| repository_directory_error(path, error));
-    let gitdir = directory(repository.path())?;
-    let common = directory(repository.commondir())?;
+    let gitdir = canonical_directory(repository.path())?;
+    let common = canonical_directory(repository.commondir())?;
     let gitdir_file =
         std::fs::File::open(&gitdir).map_err(|error| repository_directory_error(&gitdir, error))?;
     let common_file =
@@ -1145,23 +1147,47 @@ fn repository_directories_with_common_pin(
         gitdir_identity: file_identity(&gitdir_file)?,
         common_identity: file_identity(&common_file)?,
         workdir_identity: repository.workdir().map(directory_identity).transpose()?,
-        git_file: repository.workdir().map(git_file_contents).transpose()?.flatten(),
+        git_file: workdir_git_file(repository)?,
+        commondir_file: admission_file(&gitdir.join(COMMONDIR_FILE_NAME))?,
         gitdir,
         common,
     };
     Ok((metadata, common_file))
 }
 
-fn git_file_contents(workdir: &Path) -> Result<Option<String>, Error> {
-    let entry = workdir.join(GIT_DIRECTORY_ENTRY);
-    let kind = std::fs::symlink_metadata(&entry)
-        .map_err(|error| repository_directory_error(&entry, error))?;
+fn canonical_directory(path: &Path) -> Result<PathBuf, Error> {
+    path.canonicalize().map_err(|error| repository_directory_error(path, error))
+}
+
+fn workdir_git_file(repository: &Repository) -> Result<Option<AdmissionFile>, Error> {
+    repository
+        .workdir()
+        .map(|workdir| admission_file(&workdir.join(GIT_DIRECTORY_ENTRY)))
+        .transpose()
+}
+
+fn admission_file(entry: &Path) -> Result<AdmissionFile, Error> {
+    use std::io::Read;
+    let kind = match std::fs::symlink_metadata(entry) {
+        Ok(kind) => kind,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(AdmissionFile::Absent);
+        }
+        Err(error) => return Err(repository_directory_error(entry, error)),
+    };
     if !kind.is_file() {
-        return Ok(None);
+        return Ok(AdmissionFile::NotAFile);
     }
-    std::fs::read_to_string(&entry)
-        .map(Some)
-        .map_err(|error| repository_directory_error(&entry, error))
+    let mut bytes = Vec::new();
+    std::fs::File::open(entry)
+        .and_then(|file| file.take(MAX_ADMISSION_FILE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| repository_directory_error(entry, error))?;
+    if bytes.len() as u64 > MAX_ADMISSION_FILE_BYTES {
+        return Err(Error::Validation {
+            reason: format!("repository admission file exceeds {MAX_ADMISSION_FILE_BYTES} bytes"),
+        });
+    }
+    Ok(AdmissionFile::Bytes(bytes))
 }
 
 #[cfg(unix)]

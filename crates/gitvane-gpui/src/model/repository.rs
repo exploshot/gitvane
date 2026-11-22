@@ -708,6 +708,10 @@ impl RepositoryData {
     pub fn current_branch(&self) -> Option<&str> {
         self.head_branch().map(|branch| branch.name.as_str())
     }
+
+    pub fn current_upstream(&self) -> Option<&str> {
+        self.head_branch().and_then(|branch| branch.upstream.as_deref())
+    }
 }
 
 pub(super) fn matches_query(label: &str, query: &str) -> bool {

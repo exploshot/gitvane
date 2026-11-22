@@ -347,7 +347,7 @@ pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,
     ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name,
-    policy_label, push_warning_lines,
+    policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, PullRequestFilter, PullRequestSort,

@@ -55,14 +55,6 @@ impl CommandKind {
         }
     }
 
-    pub fn run_label(self) -> &'static str {
-        match self {
-            Self::Fetch => copy::COMMAND_RUN_FETCH,
-            Self::Pull => copy::COMMAND_RUN_PULL,
-            Self::Push => copy::COMMAND_RUN_PUSH,
-        }
-    }
-
     pub fn job(self) -> &'static str {
         match self {
             Self::Fetch => copy::JOB_FETCHING,
@@ -351,6 +343,14 @@ pub fn policy_label(policy: PullPolicy) -> &'static str {
         PullPolicy::FastForwardOnly => copy::POLICY_FAST_FORWARD_ONLY,
         PullPolicy::Merge => copy::POLICY_MERGE,
         PullPolicy::Rebase => copy::POLICY_REBASE,
+    }
+}
+
+pub fn policy_hint(policy: PullPolicy) -> &'static str {
+    match policy {
+        PullPolicy::FastForwardOnly => copy::POLICY_FAST_FORWARD_ONLY_HINT,
+        PullPolicy::Merge => copy::POLICY_MERGE_HINT,
+        PullPolicy::Rebase => copy::PULL_REBASE_HINT,
     }
 }
 

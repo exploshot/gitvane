@@ -3205,6 +3205,7 @@ impl RepositoryView {
                         draft: self.commands.draft(),
                         remotes: &data.remotes,
                         branch: data.current_branch(),
+                        upstream: data.current_upstream(),
                     }),
                     _ => None,
                 }),

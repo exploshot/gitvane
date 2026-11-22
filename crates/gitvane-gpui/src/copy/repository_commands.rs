@@ -3,10 +3,8 @@ use super::GRAPH_REF_MENU_SWITCH;
 pub const COMMAND_FETCH: &str = "Fetch";
 pub const COMMAND_PULL: &str = "Pull";
 pub const COMMAND_PUSH: &str = "Push";
-pub const COMMAND_CLOSE: &str = "Close";
-pub const COMMAND_RUN_FETCH: &str = "Fetch now";
-pub const COMMAND_RUN_PULL: &str = "Pull now";
-pub const COMMAND_RUN_PUSH: &str = "Push now";
+pub const COMMAND_CANCEL: &str = "Cancel";
+pub const COMMAND_REF_ARROW: &str = "→";
 pub const JOB_FETCHING: &str = "Fetching";
 pub const JOB_PULLING: &str = "Pulling";
 pub const JOB_PUSHING: &str = "Pushing";
@@ -32,6 +30,10 @@ pub const COMMAND_POLICY_LABEL: &str = "Integration policy";
 pub const POLICY_FAST_FORWARD_ONLY: &str = "Fast-forward only";
 pub const POLICY_MERGE: &str = "Merge upstream changes";
 pub const POLICY_REBASE: &str = "Rebase local commits";
+pub const FETCH_HINT: &str = "Download new commits and references without changing your branches.";
+pub const POLICY_FAST_FORWARD_ONLY_HINT: &str =
+    "Refuse to pull unless the branch can fast-forward.";
+pub const POLICY_MERGE_HINT: &str = "Merge the upstream into your branch, creating a merge commit.";
 pub const PULL_HINT: &str = "Fetch and integrate the current branch's configured upstream.";
 pub const PUSH_HINT: &str =
     "Push the current local branch to the same branch name on this remote. Force push is disabled.";
@@ -41,23 +43,19 @@ pub const PULL_CANCELLED: &str = "Pull cancelled";
 pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";
 pub const COMMAND_CANCEL_PULL: &str = "Cancel pull";
 pub const PULL_REBASE_HINT: &str =
-    "Replay local commits on the upstream. A conflict restores your original branch.";
-const PULL_CURRENT_PREFIX: &str = "Current branch";
-const PULL_DETACHED: &str = "Check out a local branch before pulling.";
-const PUSH_DETACHED: &str = "Check out a local branch before pushing.";
+    "Replay local commits on the upstream. A conflict restores the branch.";
+pub const PULL_DETACHED: &str = "Check out a local branch before pulling.";
+pub const PUSH_DETACHED: &str = "Check out a local branch before pushing.";
 
-pub fn pull_current_line(branch: Option<&str>) -> String {
-    match branch {
-        Some(name) => format!("{PULL_CURRENT_PREFIX}: {name}"),
-        None => format!("{PULL_CURRENT_PREFIX}: {PULL_DETACHED}"),
+pub fn command_submit(label: &str, remote: Option<&str>) -> String {
+    match remote {
+        Some(name) => format!("{label} {name}"),
+        None => label.to_owned(),
     }
 }
 
-pub fn push_branch_line(branch: Option<&str>) -> String {
-    match branch {
-        Some(name) => name.to_owned(),
-        None => PUSH_DETACHED.to_owned(),
-    }
+pub fn remote_ref(remote: &str, branch: &str) -> String {
+    format!("{remote}/{branch}")
 }
 
 pub fn remotes_count_label(count: usize) -> String {

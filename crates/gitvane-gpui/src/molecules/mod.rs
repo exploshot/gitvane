@@ -59,6 +59,7 @@ mod profile_writer_badge;
 mod pull_request_action_bar;
 mod pull_request_row;
 mod pull_request_summary;
+mod radio_row;
 mod rebase_step_row;
 mod ref_group_rows;
 mod ref_menu_row;
@@ -163,6 +164,7 @@ pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
 pub use pull_request_row::{author_chip, pull_request_row};
 pub use pull_request_summary::{PullRequestSummaryState, pull_request_summary};
+pub use radio_row::radio_row;
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,
 };

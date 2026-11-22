@@ -2,26 +2,26 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
-use shared_types::{PullPolicy, RemoteEntry, RepositoryCommandOptions};
+use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, FocusRing, IconName, TooltipExt,
-    action_click, button, control_button, icon_badge, text_action, toggle, toolbar_divider,
+    ActionHandler, BadgeTone, ButtonKind, FocusRing, IconName, TooltipExt, action_click, button,
+    caps_title, control_button, icon_badge, meta_text, muted_text, ref_chip, section_title,
+    text_action, toggle, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
-    COMMAND_CANCEL_PULL_ID, COMMAND_CLOSE_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID,
+    COMMAND_CANCEL_ID, COMMAND_CANCEL_PULL_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID,
     COMMAND_PRUNE_ID, COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID,
     REMOTE_HOST_SELECTOR, command_choice_id, command_options_id, command_run_id, toolbar_action_id,
     toolbar_menu_item_id,
 };
 use crate::model::{
-    CommandAction, CommandKind, MenuAction, MenuChoice, PULL_POLICIES, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, default_remote_name, policy_label,
+    CommandAction, CommandKind, MenuAction, MenuChoice, PULL_POLICIES, RefRowKind, RefTone,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, default_remote_name, policy_hint, policy_label,
 };
 use crate::molecules::{
-    DropdownAlign, Segment, dropdown_host, ghost_split, muted_row, option_row, reason_menu_row,
-    recovery_row, segmented_control,
+    DropdownAlign, dropdown_host, ghost_split, option_row, radio_row, reason_menu_row, recovery_row,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
@@ -39,6 +39,7 @@ pub struct CommandPanelState<'a> {
     pub draft: &'a RepositoryCommandOptions,
     pub remotes: &'a [RemoteEntry],
     pub branch: Option<&'a str>,
+    pub upstream: Option<&'a str>,
 }
 
 pub struct ToolbarState<'a> {
@@ -302,8 +303,142 @@ fn command_panel(
         CommandKind::Pull => None,
     };
     let chosen = default_remote_name(panel.remotes, remembered);
-    let remote_control = if panel.remotes.is_empty() {
-        recovery_row(
+    let groups: Vec<Div> = match kind {
+        CommandKind::Fetch => vec![
+            remote_group(panel, chosen, state, handlers),
+            div()
+                .flex()
+                .flex_col()
+                .child(toggle_row(
+                    copy::COMMAND_PRUNE_LABEL,
+                    COMMAND_PRUNE_ID,
+                    draft.fetch_prune,
+                    CommandAction::TogglePrune,
+                    state,
+                    handlers,
+                ))
+                .child(toggle_row(
+                    copy::COMMAND_TAGS_LABEL,
+                    COMMAND_TAGS_ID,
+                    draft.fetch_tags,
+                    CommandAction::ToggleTags,
+                    state,
+                    handlers,
+                )),
+        ],
+        CommandKind::Pull => vec![option_group(
+            copy::COMMAND_POLICY_LABEL,
+            PULL_POLICIES.into_iter().enumerate().map(|(index, policy)| {
+                state.focusable(
+                    radio_row(
+                        command_choice_id(COMMAND_POLICY_ID, index),
+                        policy_label(policy),
+                        Some(SharedString::from(policy_hint(policy))),
+                        policy == draft.pull_policy,
+                        Box::new(action_click(on_action, CommandAction::SetPolicy(policy))),
+                    ),
+                    command_choice_id(COMMAND_POLICY_ID, index),
+                )
+            }),
+        )],
+        CommandKind::Push => vec![remote_group(panel, chosen, state, handlers)],
+    };
+    let submit_remote = (kind == CommandKind::Push).then_some(chosen).flatten();
+    div()
+        .debug_selector(|| COMMAND_PANEL_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_3_PX))
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .py(px(theme::SPACE_3_PX))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(theme::SPACE_3_PX))
+                .child(section_title(kind.label()))
+                .children(ref_pair(panel, chosen)),
+        )
+        .child(meta_text(match kind {
+            CommandKind::Fetch => copy::FETCH_HINT,
+            CommandKind::Pull => copy::PULL_HINT,
+            CommandKind::Push => copy::PUSH_HINT,
+        }))
+        .children(detached_line(panel).map(meta_text))
+        .children(groups)
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(theme::SPACE_2_PX))
+                .child(state.focusable(
+                    button(
+                        ButtonKind::Secondary,
+                        COMMAND_CANCEL_ID,
+                        copy::COMMAND_CANCEL,
+                        true,
+                        action_click(on_action, CommandAction::Close),
+                    ),
+                    COMMAND_CANCEL_ID,
+                ))
+                .child(state.focusable(
+                    button(
+                        ButtonKind::Primary,
+                        COMMAND_SUBMIT_ID,
+                        copy::command_submit(kind.label(), submit_remote),
+                        true,
+                        action_click(on_action, CommandAction::Submit),
+                    ),
+                    COMMAND_SUBMIT_ID,
+                )),
+        )
+        .into_any_element()
+}
+
+fn detached_line(panel: &CommandPanelState) -> Option<&'static str> {
+    match (panel.branch, panel.kind) {
+        (Some(_), _) | (None, CommandKind::Fetch) => None,
+        (None, CommandKind::Pull) => Some(copy::PULL_DETACHED),
+        (None, CommandKind::Push) => Some(copy::PUSH_DETACHED),
+    }
+}
+
+fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
+    let branch = panel.branch?;
+    let target = match panel.kind {
+        CommandKind::Fetch => None,
+        CommandKind::Pull => panel.upstream.map(str::to_owned),
+        CommandKind::Push => chosen.map(|remote| copy::remote_ref(remote, branch)),
+    };
+    Some(
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(theme::SPACE_2_PX))
+            .child(ref_chip(branch.to_owned(), RefTone::Head, RefRowKind::LocalBranch))
+            .children(target.into_iter().flat_map(|target| {
+                [
+                    muted_text(copy::COMMAND_REF_ARROW).into_any_element(),
+                    ref_chip(target, RefTone::Remote, RefRowKind::RemoteBranch).into_any_element(),
+                ]
+            })),
+    )
+}
+
+fn option_group(title: &'static str, rows: impl Iterator<Item = Stateful<Div>>) -> Div {
+    div().flex().flex_col().gap(px(theme::SPACE_1_PX)).child(caps_title(title)).children(rows)
+}
+
+fn remote_group(
+    panel: &CommandPanelState,
+    chosen: Option<&str>,
+    state: &ToolbarState,
+    handlers: &ToolbarHandlers,
+) -> Div {
+    if panel.remotes.is_empty() {
+        return recovery_row(
             copy::COMMAND_NO_REMOTE,
             vec![
                 state
@@ -312,115 +447,30 @@ fn command_panel(
                             COMMAND_RETRY_ID,
                             copy::MANAGED_RETRY,
                             true,
-                            action_click(on_action, CommandAction::Retry),
+                            action_click(handlers.command, CommandAction::Retry),
                         ),
                         COMMAND_RETRY_ID,
                     )
                     .into_any_element(),
             ],
-        )
-        .into_any_element()
-    } else {
-        choice_group(
-            COMMAND_REMOTE_ID,
-            panel.remotes.iter().map(|remote| {
-                let on_click: ClickHandler =
-                    Box::new(action_click(handlers.remote, remote.name.clone()));
-                (
-                    SharedString::from(remote.name.clone()),
+        );
+    }
+    option_group(
+        copy::COMMAND_REMOTE_LABEL,
+        panel.remotes.iter().enumerate().map(|(index, remote)| {
+            let id = command_choice_id(COMMAND_REMOTE_ID, index);
+            state.focusable(
+                radio_row(
+                    id.clone(),
+                    remote.name.clone(),
+                    Some(SharedString::from(remote.sanitized_url.clone())),
                     Some(remote.name.as_str()) == chosen,
-                    on_click,
-                )
-            }),
-            state,
-        )
-    };
-    let remote_row = option_row(copy::COMMAND_REMOTE_LABEL, remote_control);
-    let rows: Vec<Div> = match kind {
-        CommandKind::Fetch => vec![
-            remote_row,
-            toggle_row(
-                copy::COMMAND_PRUNE_LABEL,
-                COMMAND_PRUNE_ID,
-                draft.fetch_prune,
-                CommandAction::TogglePrune,
-                state,
-                handlers,
-            ),
-            toggle_row(
-                copy::COMMAND_TAGS_LABEL,
-                COMMAND_TAGS_ID,
-                draft.fetch_tags,
-                CommandAction::ToggleTags,
-                state,
-                handlers,
-            ),
-        ],
-        CommandKind::Pull => {
-            let mut rows = vec![
-                muted_row(copy::PULL_HINT),
-                muted_row(copy::pull_current_line(panel.branch)),
-                option_row(
-                    copy::COMMAND_POLICY_LABEL,
-                    choice_group(
-                        COMMAND_POLICY_ID,
-                        PULL_POLICIES.into_iter().map(|policy| {
-                            let on_click: ClickHandler =
-                                Box::new(action_click(on_action, CommandAction::SetPolicy(policy)));
-                            (
-                                SharedString::from(policy_label(policy)),
-                                policy == draft.pull_policy,
-                                on_click,
-                            )
-                        }),
-                        state,
-                    ),
+                    Box::new(action_click(handlers.remote, remote.name.clone())),
                 ),
-            ];
-            if draft.pull_policy == PullPolicy::Rebase {
-                rows.push(muted_row(copy::PULL_REBASE_HINT));
-            }
-            rows
-        }
-        CommandKind::Push => vec![
-            remote_row,
-            muted_row(copy::push_branch_line(panel.branch)),
-            muted_row(copy::PUSH_HINT),
-        ],
-    };
-    div()
-        .debug_selector(|| COMMAND_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_2()
-        .children(rows)
-        .child(
-            div()
-                .flex()
-                .gap_3()
-                .child(state.focusable(
-                    button(
-                        ButtonKind::Secondary,
-                        COMMAND_SUBMIT_ID,
-                        kind.run_label(),
-                        true,
-                        action_click(on_action, CommandAction::Submit),
-                    ),
-                    COMMAND_SUBMIT_ID,
-                ))
-                .child(state.focusable(
-                    text_action(
-                        COMMAND_CLOSE_ID,
-                        copy::COMMAND_CLOSE,
-                        true,
-                        action_click(on_action, CommandAction::Close),
-                    ),
-                    COMMAND_CLOSE_ID,
-                )),
-        )
-        .into_any_element()
+                id,
+            )
+        }),
+    )
 }
 
 fn toggle_row(
@@ -434,30 +484,9 @@ fn toggle_row(
     let switch = toggle(id, on, true, action_click(handlers.command, action))
         .debug_selector(move || id.to_owned());
     option_row(label, state.focusable(switch, id))
-}
-
-fn choice_group(
-    group: &'static str,
-    choices: impl Iterator<Item = (SharedString, bool, ClickHandler)>,
-    state: &ToolbarState,
-) -> AnyElement {
-    segmented_control(
-        choices
-            .enumerate()
-            .map(|(index, (label, active, on_click))| {
-                let id = command_choice_id(group, index);
-                Segment {
-                    focus: state.focus.handle(&id, state.cx),
-                    id,
-                    label,
-                    active,
-                    enabled: true,
-                    on_click,
-                }
-            })
-            .collect(),
-    )
-    .into_any_element()
+        .justify_between()
+        .px(px(theme::SPACE_3_PX))
+        .py(px(theme::SPACE_2_PX))
 }
 
 fn command_host(

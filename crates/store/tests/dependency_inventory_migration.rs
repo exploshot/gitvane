@@ -4,7 +4,8 @@ use store::engine::{
 };
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
-const PREVIOUS_ENGINE_FORMAT: u32 = 2;
+const OLDEST_ENGINE_FORMAT: u32 = 2;
+const PREVIOUS_ENGINE_FORMAT: u32 = 4;
 const STALE_VALUE_FORMAT: u8 = 1;
 const STALE_KEY_SUFFIX: [u8; 3] = [1, 2, 3];
 const UNRELATED_KEY_SUFFIX: [u8; 3] = [4, 5, 6];
@@ -32,19 +33,22 @@ fn raw_value(path: &std::path::Path, key: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[test]
-fn stale_dependency_inventory_records_are_dropped_on_open_and_others_kept() {
+fn stale_dependency_inventory_records_are_dropped_on_open_from_the_oldest_format() {
+    assert_stale_records_dropped(OLDEST_ENGINE_FORMAT);
+}
+
+#[test]
+fn stale_dependency_inventory_records_are_dropped_on_open_from_the_previous_format() {
+    assert_stale_records_dropped(PREVIOUS_ENGINE_FORMAT);
+}
+
+fn assert_stale_records_dropped(format: u32) {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("engine.redb");
-    Engine::open_at(
-        &path,
-        DEFAULT_COMMIT_LIMITS,
-        PREVIOUS_ENGINE_FORMAT,
-        &[],
-        MigrationBackup::Skip,
-    )
-    .expect("create previous engine")
-    .close()
-    .expect("close");
+    Engine::open_at(&path, DEFAULT_COMMIT_LIMITS, format, &[], MigrationBackup::Skip)
+        .expect("create previous engine")
+        .close()
+        .expect("close");
     let stale = [DEPENDENCY_INVENTORY.prefix().bytes, STALE_KEY_SUFFIX.as_slice()].concat();
     let unrelated = [REPOSITORY_SETTINGS.prefix().bytes, UNRELATED_KEY_SUFFIX.as_slice()].concat();
     {

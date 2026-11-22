@@ -106,9 +106,11 @@ impl RepositoryView {
                 }
                 match outcome {
                     Ok(fetch) => {
-                        let incident = match &fetch {
-                            ReleaseFetch::Fetched(fetched) => fetched.incident(),
-                            ReleaseFetch::Offline => None,
+                        let (incident, policy_failure) = match &fetch {
+                            ReleaseFetch::Fetched(fetched) => {
+                                (fetched.incident(), fetched.policy_failures.first().cloned())
+                            }
+                            ReleaseFetch::Offline => (None, None),
                         };
                         view.dependencies_mut(DiffSlot::History).apply_releases(generation, fetch);
                         if let Some(error) = incident {
@@ -117,6 +119,9 @@ impl RepositoryView {
                                 &error,
                                 cx,
                             );
+                        }
+                        if let Some(error) = policy_failure {
+                            view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
                         }
                     }
                     Err(error) => {

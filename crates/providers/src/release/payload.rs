@@ -163,17 +163,18 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                 latest_release_day,
             })
         }
-        None => Ok(ReleaseAvailability::default()),
+        None => Ok(ReleaseAvailability { state: ReleaseState::Known, ..Default::default() }),
     }
 }
 
 fn release_day(ecosystem: Ecosystem, timestamp: &str) -> Result<i64> {
     let instant = chrono::DateTime::parse_from_rfc3339(timestamp)
         .map_err(|_| invalid(ecosystem, "invalid release timestamp"))?;
-    if instant.timestamp() > chrono::Utc::now().timestamp() + FUTURE_RELEASE_TOLERANCE_SECONDS {
+    let now = chrono::Utc::now().timestamp();
+    if instant.timestamp() > now + FUTURE_RELEASE_TOLERANCE_SECONDS {
         return Err(invalid(ecosystem, "release timestamp in the future"));
     }
-    Ok(instant.timestamp().div_euclid(SECONDS_PER_DAY))
+    Ok(instant.timestamp().div_euclid(SECONDS_PER_DAY).min(now.div_euclid(SECONDS_PER_DAY)))
 }
 
 pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver::Version> {

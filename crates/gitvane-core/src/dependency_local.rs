@@ -37,6 +37,7 @@ const OID_HEX_LENGTH: usize = 40;
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 const RELEASE_CACHE_MAX_AGE_SECONDS: u64 = 24 * 60 * 60;
+const MAX_KEPT_POLICY_FAILURES: usize = 8;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
     "package.json",
@@ -836,18 +837,18 @@ pub enum ReleaseStatus {
     PolicyEvaluationFailed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct FetchedReleases {
     pub rows: Vec<DependencyReleaseRow>,
     pub failed: BTreeMap<Ecosystem, usize>,
     pub beyond_cap: usize,
     pub no_stable_release: usize,
-    pub policy_failures: Vec<String>,
+    pub policy_failures: Vec<Error>,
     pub today: i64,
     pub fetched_at_millis: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum ReleaseFetch {
     Offline,
     Fetched(FetchedReleases),
@@ -856,11 +857,7 @@ pub enum ReleaseFetch {
 impl FetchedReleases {
     pub fn incident(&self) -> Option<Error> {
         let failed: usize = self.failed.values().sum();
-        if failed == 0
-            && self.beyond_cap == 0
-            && self.no_stable_release == 0
-            && self.policy_failures.is_empty()
-        {
+        if failed == 0 && self.beyond_cap == 0 && self.no_stable_release == 0 {
             return None;
         }
         let ecosystem = if self.failed.is_empty() {
@@ -873,11 +870,8 @@ impl FetchedReleases {
                 ecosystem,
                 detail: format!(
                     "{failed} lookups failed, {} not checked beyond the {MAX_ONLINE_SCAN_ROWS} \
-                     row cap, {} without a stable release, {} policy evaluations failed: {}",
-                    self.beyond_cap,
-                    self.no_stable_release,
-                    self.policy_failures.len(),
-                    self.policy_failures.join("; ")
+                     row cap, {} without a stable release",
+                    self.beyond_cap, self.no_stable_release,
                 ),
             },
         })
@@ -968,9 +962,7 @@ where
             continue;
         };
         let Some(latest) = availability.latest_stable_overall.clone() else {
-            if availability.state == ReleaseState::Known {
-                fetch.no_stable_release += 1;
-            }
+            fetch.no_stable_release += 1;
             continue;
         };
         let target = if update.is_some() { latest.as_str() } else { resolved.version.as_str() };
@@ -995,7 +987,9 @@ where
                 ReleaseStatus::Evaluated { status, risk }
             }
             Err(error) => {
-                fetch.policy_failures.push(error.to_string());
+                if fetch.policy_failures.len() < MAX_KEPT_POLICY_FAILURES {
+                    fetch.policy_failures.push(error);
+                }
                 ReleaseStatus::PolicyEvaluationFailed
             }
         };

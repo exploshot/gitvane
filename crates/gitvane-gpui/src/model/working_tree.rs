@@ -586,9 +586,8 @@ impl WorkingTreeModel {
         let follow = self.selected.as_ref().and_then(|(selected, path)| {
             paths.contains(path).then(|| self.destination(*selected, path)).flatten()
         });
-        let stage_all = group != WorkingGroup::Staged
-            && !paths.is_empty()
-            && self.filter.trim().is_empty();
+        let stage_all =
+            group != WorkingGroup::Staged && !paths.is_empty() && self.filter.trim().is_empty();
         if stage_all {
             return Some(WorkingMutation {
                 job: copy::JOB_STAGING,

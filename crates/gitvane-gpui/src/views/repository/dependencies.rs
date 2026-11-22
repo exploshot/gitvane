@@ -212,8 +212,9 @@ impl RepositoryView {
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
             DependencyAction::SyncCorpus => self.sync_dependency_corpus(cx),
             DependencyAction::OpenSettings => cx.emit(RepositoryEvent::OpenDependencySettings),
-            DependencyAction::PickEcosystem(_)
-            | DependencyAction::PickFilter(_)
+            DependencyAction::ToggleFacet(_)
+            | DependencyAction::ClearFilters
+            | DependencyAction::RevealRow(_)
             | DependencyAction::ToggleCompare
             | DependencyAction::ToggleSidebar
             | DependencyAction::ToggleGroupByRisk

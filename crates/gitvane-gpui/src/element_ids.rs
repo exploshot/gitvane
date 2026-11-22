@@ -1646,11 +1646,24 @@ pub const DEPENDENCIES_EMPTY_SELECTOR: &str = "dependencies-empty";
 pub const DEPENDENCIES_BASE_ID: &str = "dependencies-compare-base";
 pub const DEPENDENCIES_HEAD_ID: &str = "dependencies-compare-head";
 pub const DEPENDENCIES_ORIGIN_ID: &str = "dependencies-origin";
-const DEPENDENCIES_PILL_PREFIX: &str = "dependencies-pill-";
 const DEPENDENCIES_ROW_PREFIX: &str = "dependencies-row-";
+const DEPENDENCIES_FACET_PREFIX: &str = "dependencies-facet-";
+const DEPENDENCIES_CHIP_PREFIX: &str = "dependencies-chip-";
+const DEPENDENCIES_POLICY_PREFIX: &str = "dependencies-policy-";
+pub const DEPENDENCIES_CHIPS_SELECTOR: &str = "dependencies-chips";
+pub const DEPENDENCIES_CLEAR_ID: &str = "dependencies-clear";
+pub const DEPENDENCIES_EMPTY_CLEAR_ID: &str = "dependencies-empty-clear";
 
-pub fn dependencies_pill_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{DEPENDENCIES_PILL_PREFIX}{slug}"))
+pub fn dependencies_facet_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_FACET_PREFIX}{slug}"))
+}
+
+pub fn dependencies_chip_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_CHIP_PREFIX}{slug}"))
+}
+
+pub fn dependencies_policy_id(index: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_POLICY_PREFIX}{index}"))
 }
 
 pub fn dependencies_row_id(key: usize) -> SharedString {

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,10 +14,14 @@ use shared_types::{
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryDiff,
     DependencyInventoryOutcome, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
-    DependencyRelation, DependencyUnavailable, Ecosystem, ReleaseAvailability, ReleaseState,
+    DependencyPolicy, DependencyPolicyState, DependencyRelation, DependencyUnavailable, Ecosystem,
+    ReleaseAvailability, ReleaseState,
 };
 
 use super::LoadGate;
+use super::dependency_facets::{
+    DependencyPolicyView, FacetFilter, FacetGroupView, FacetValue, policy_views,
+};
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
@@ -44,49 +48,15 @@ pub enum DependencyAction {
     Scan,
     SyncCorpus,
     OpenSettings,
-    PickEcosystem(Option<Ecosystem>),
-    PickFilter(DependencyFilter),
+    ToggleFacet(FacetValue),
+    ClearFilters,
+    RevealRow(usize),
     ToggleCompare,
     ToggleSidebar,
     ToggleGroupByRisk,
     ScanManifests,
     SelectRow(usize),
     OpenOrigin,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DependencyFilter {
-    Direct,
-    Transitive,
-    Outdated,
-    Vulnerable,
-}
-
-pub const DEPENDENCY_FILTERS: [DependencyFilter; 4] = [
-    DependencyFilter::Direct,
-    DependencyFilter::Transitive,
-    DependencyFilter::Outdated,
-    DependencyFilter::Vulnerable,
-];
-
-impl DependencyFilter {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Direct => copy::DEPENDENCY_FILTER_DIRECT,
-            Self::Transitive => copy::DEPENDENCY_FILTER_TRANSITIVE,
-            Self::Outdated => copy::DEPENDENCY_FILTER_OUTDATED,
-            Self::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Direct => "direct",
-            Self::Transitive => "transitive",
-            Self::Outdated => "outdated",
-            Self::Vulnerable => "vulnerable",
-        }
-    }
 }
 
 pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
@@ -628,17 +598,18 @@ impl DependencyInsightsModel {
 }
 
 #[derive(Debug)]
-struct NodeFacts {
-    outdated: bool,
-    vulnerable: bool,
+pub(super) struct NodeFacts {
+    pub(super) outdated: bool,
+    pub(super) vulnerable: bool,
     status: DependencyStatus,
-    search: String,
+    pub(super) search: String,
 }
 
 #[derive(Debug)]
 struct InventoryData {
     nodes: Vec<DependencyNode>,
     facts: Vec<NodeFacts>,
+    manifests: Vec<String>,
     releases_offline: bool,
     truncated: bool,
 }
@@ -711,8 +682,9 @@ struct InventoryState {
     load: InventoryLoad,
     compare_load: CompareLoad,
     origin: OriginLoad,
-    ecosystem: Option<Ecosystem>,
-    filter: Option<DependencyFilter>,
+    facets: Vec<FacetValue>,
+    policies: Vec<DependencyPolicy>,
+    today: i64,
     query: String,
     compare: bool,
     sidebar_hidden: bool,
@@ -772,19 +744,12 @@ pub enum DependencyCompareBody {
     Ready { lines: Vec<String>, changes: Vec<String>, partial: Option<&'static str> },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DependencyFilterView {
-    pub filter: DependencyFilter,
-    pub count: usize,
-    pub selected: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyInventoryView {
     pub body: DependencyInventoryBody,
-    pub ecosystems: Vec<(Ecosystem, bool)>,
-    pub all_ecosystems: bool,
-    pub filters: Vec<DependencyFilterView>,
+    pub facets: Vec<FacetGroupView>,
+    pub policies: Vec<DependencyPolicyView>,
+    pub filtered: bool,
     pub compare: Option<DependencyCompareBody>,
     pub truncated: bool,
     pub releases_offline: bool,
@@ -808,17 +773,6 @@ fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts 
         vulnerable: status == DependencyInsightStatus::Vulnerable,
         status: status_copy(Some(status)),
         search: node.identity.name.to_lowercase(),
-    }
-}
-
-fn matches_filter(filter: DependencyFilter, node: &DependencyNode, facts: &NodeFacts) -> bool {
-    match filter {
-        DependencyFilter::Direct => matches!(node.relation, DependencyRelation::Direct),
-        DependencyFilter::Transitive => {
-            matches!(node.relation, DependencyRelation::Transitive { .. })
-        }
-        DependencyFilter::Outdated => facts.outdated,
-        DependencyFilter::Vulnerable => facts.vulnerable,
     }
 }
 
@@ -921,18 +875,50 @@ impl DependencyInsightsModel {
         self.inventory.compare_load = CompareLoad::Idle;
     }
 
-    pub fn pick_ecosystem(&mut self, ecosystem: Option<Ecosystem>) {
-        self.inventory.ecosystem = ecosystem;
+    pub fn toggle_facet(&mut self, value: FacetValue) {
+        let facets = &mut self.inventory.facets;
+        match facets.iter().position(|chosen| *chosen == value) {
+            Some(index) => {
+                facets.remove(index);
+            }
+            None => facets.push(value),
+        }
     }
 
-    pub fn pick_filter(&mut self, filter: DependencyFilter) {
-        self.inventory.filter = (self.inventory.filter != Some(filter)).then_some(filter);
+    pub fn clear_filters(&mut self) {
+        self.inventory.facets.clear();
+        self.inventory.query.clear();
+    }
+
+    pub fn reveal_row(&mut self, key: usize) -> Option<DependencySelection> {
+        let InventoryLoad::Ready(data) = &self.inventory.load else {
+            return None;
+        };
+        let state = &self.inventory;
+        let query = state.query.trim().to_lowercase();
+        let filter =
+            FacetFilter { selected: &state.facets, query: &query, manifests: &data.manifests };
+        let shown = data
+            .nodes
+            .get(key)
+            .zip(data.facts.get(key))
+            .is_some_and(|(node, facts)| filter.passes(node, facts, None));
+        if !shown {
+            self.clear_filters();
+        }
+        self.select_row(key)
+    }
+
+    pub fn apply_policies(&mut self, state: DependencyPolicyState, today: i64) {
+        self.inventory.policies = state.policies;
+        self.inventory.today = today;
     }
 
     pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
         let head = self.head_ref().to_owned();
         let state = &mut self.inventory;
         state.release_epoch.fetch_add(1, Ordering::SeqCst);
+        state.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
         state.load = InventoryLoad::Loading;
         state.details.begin();
         state.origins.begin();
@@ -963,9 +949,14 @@ impl DependencyInsightsModel {
                     .iter()
                     .map(|node| node_facts(node, &read.direct))
                     .collect();
+                let mut manifests: Vec<String> =
+                    read.inventory.nodes.iter().map(|node| node.manifest.clone()).collect();
+                manifests.sort();
+                manifests.dedup();
                 let data = InventoryData {
                     nodes: read.inventory.nodes,
                     facts,
+                    manifests,
                     releases_offline: false,
                     truncated,
                 };
@@ -1171,16 +1162,15 @@ impl DependencyInsightsModel {
         let compare = self.compare_body();
         let mut view = DependencyInventoryView {
             body: DependencyInventoryBody::Loading,
-            ecosystems: Vec::new(),
-            all_ecosystems: state.ecosystem.is_none(),
-            filters: Vec::new(),
+            facets: Vec::new(),
+            policies: Vec::new(),
+            filtered: !state.facets.is_empty() || !query.is_empty(),
             compare,
             truncated: false,
             releases_offline: false,
             manifests: 0,
             packages: 0,
         };
-        let mut counts = [0; DEPENDENCY_FILTERS.len()];
         match &state.load {
             InventoryLoad::Idle => view.body = DependencyInventoryBody::NoManifests,
             InventoryLoad::Failed => {
@@ -1191,57 +1181,25 @@ impl DependencyInsightsModel {
                 view.body = DependencyInventoryBody::Unavailable(unavailable_line(*reason))
             }
             InventoryLoad::Ready(data) => {
-                let mut ecosystems: Vec<Ecosystem> = Vec::new();
-                for node in &data.nodes {
-                    if !ecosystems.contains(&node.identity.ecosystem) {
-                        ecosystems.push(node.identity.ecosystem);
-                    }
-                }
-                view.ecosystems = ecosystems
-                    .into_iter()
-                    .map(|ecosystem| (ecosystem, state.ecosystem == Some(ecosystem)))
-                    .collect();
-                let passes: Vec<bool> = data
-                    .nodes
-                    .iter()
-                    .zip(&data.facts)
-                    .map(|(node, facts)| {
-                        state.ecosystem.is_none_or(|ecosystem| node.identity.ecosystem == ecosystem)
-                            && (query.is_empty() || facts.search.contains(&query))
-                    })
-                    .collect();
-                for (slot, filter) in counts.iter_mut().zip(DEPENDENCY_FILTERS) {
-                    *slot = data
-                        .nodes
-                        .iter()
-                        .zip(&data.facts)
-                        .zip(&passes)
-                        .filter(|((node, facts), pass)| {
-                            **pass && matches_filter(filter, node, facts)
-                        })
-                        .count();
-                }
+                let filter = FacetFilter {
+                    selected: &state.facets,
+                    query: &query,
+                    manifests: &data.manifests,
+                };
+                view.facets = filter.groups(&data.nodes, &data.facts);
+                view.policies = policy_views(&state.policies, state.today, &data.nodes);
                 let shown: Vec<usize> = data
                     .nodes
                     .iter()
                     .zip(&data.facts)
-                    .zip(&passes)
                     .enumerate()
-                    .filter(|(_, ((node, facts), pass))| {
-                        **pass
-                            && state.filter.is_none_or(|filter| matches_filter(filter, node, facts))
-                    })
+                    .filter(|(_, (node, facts))| filter.passes(node, facts, None))
                     .map(|(index, _)| index)
                     .collect();
                 view.truncated = data.truncated;
                 view.releases_offline = data.releases_offline;
                 view.packages = data.nodes.len();
-                view.manifests = data
-                    .nodes
-                    .iter()
-                    .map(|node| node.manifest.as_str())
-                    .collect::<HashSet<_>>()
-                    .len();
+                view.manifests = data.manifests.len();
                 view.body = if data.nodes.is_empty() {
                     DependencyInventoryBody::NoManifests
                 } else if shown.is_empty() {
@@ -1266,15 +1224,6 @@ impl DependencyInsightsModel {
                 };
             }
         }
-        view.filters = DEPENDENCY_FILTERS
-            .into_iter()
-            .zip(counts)
-            .map(|(filter, count)| DependencyFilterView {
-                filter,
-                count,
-                selected: state.filter == Some(filter),
-            })
-            .collect();
         view
     }
 }

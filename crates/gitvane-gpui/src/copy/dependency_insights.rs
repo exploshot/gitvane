@@ -153,3 +153,15 @@ pub fn dependency_corpus_fetched(label: &str) -> String {
 pub fn dependency_sync_failure(ecosystem: &str, message: &str) -> String {
     format!("{ecosystem}: {message}")
 }
+
+pub fn dependency_policies_heading(count: usize) -> String {
+    format!("Policies ({count}, by expiry)")
+}
+
+pub fn dependency_policy_label(package: &str, version: &str) -> String {
+    format!("{package} {version}")
+}
+
+pub fn dependency_policy_days_left(days: i64) -> String {
+    format!("{days} d left")
+}

@@ -2,19 +2,16 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, count_badge, icon_button, muted_text,
-    pressable, tab_pill, toggle,
+    ActionHandler, IconButtonKind, IconName, action_click, icon_button, muted_text, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_COMPARE_SWITCH_ID, DEPENDENCIES_GROUP_SWITCH_ID,
     DEPENDENCIES_REFRESH_ADVISORIES_ID, DEPENDENCIES_SCAN_MANIFESTS_ID,
-    DEPENDENCIES_SIDEBAR_SELECTOR, dependencies_pill_id,
+    DEPENDENCIES_SIDEBAR_SELECTOR,
 };
-use crate::model::{
-    DependencyAction, DependencyInventoryBody, DependencyInventoryView, ecosystem_label,
-};
-use crate::molecules::{labelled_row, settings_group};
+use crate::model::{DependencyAction, DependencyInventoryBody, DependencyInventoryView};
+use crate::molecules::{dependency_facet_row, dependency_policy_row, labelled_row, settings_group};
 use crate::theme;
 
 pub struct DependencySidebar<'a> {
@@ -23,7 +20,10 @@ pub struct DependencySidebar<'a> {
     pub group_by_risk: bool,
 }
 
-fn section(title: &'static str, rows: impl IntoIterator<Item = Div>) -> Div {
+fn section<E: IntoElement>(
+    title: impl Into<SharedString>,
+    rows: impl IntoIterator<Item = E>,
+) -> Div {
     settings_group(title, None, None, rows.into_iter().map(IntoElement::into_any_element))
 }
 
@@ -68,26 +68,6 @@ fn manifests_status(view: &DependencyInventoryView) -> String {
     }
 }
 
-fn pill(
-    slug: &str,
-    label: &'static str,
-    count: Option<usize>,
-    selected: bool,
-    action: DependencyAction,
-    on_action: &ActionHandler<DependencyAction>,
-) -> Stateful<Div> {
-    let body = tab_pill(
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(SharedString::from(label))
-            .children(count.map(|count| count_badge(count.to_string()))),
-        selected,
-    );
-    pressable(body, dependencies_pill_id(slug), true, action_click(on_action, action))
-}
-
 fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
     section(
         copy::DEPENDENCY_SECTION_VIEW,
@@ -110,41 +90,31 @@ fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
     )
 }
 
-fn filters_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
-    let view = props.view;
-    let pills = div()
-        .flex()
-        .flex_wrap()
-        .gap_2()
-        .child(pill(
-            "all",
-            copy::DEPENDENCY_ALL_ECOSYSTEMS,
-            None,
-            view.all_ecosystems,
-            DependencyAction::PickEcosystem(None),
-            on_action,
-        ))
-        .children(view.ecosystems.iter().map(|&(ecosystem, selected)| {
-            pill(
-                ecosystem.name(),
-                ecosystem_label(ecosystem),
-                None,
-                selected,
-                DependencyAction::PickEcosystem(Some(ecosystem)),
-                on_action,
-            )
-        }))
-        .children(view.filters.iter().map(|entry| {
-            pill(
-                entry.filter.slug(),
-                entry.filter.label(),
-                Some(entry.count),
-                entry.selected,
-                DependencyAction::PickFilter(entry.filter),
-                on_action,
-            )
-        }));
-    section(copy::DEPENDENCY_SECTION_FILTERS, [pills])
+fn facets_sections<'a>(
+    view: &'a DependencyInventoryView,
+    on_action: &'a ActionHandler<DependencyAction>,
+) -> impl Iterator<Item = Div> + 'a {
+    view.facets.iter().filter(|group| !group.rows.is_empty()).map(|group| {
+        section(
+            group.group.title(),
+            group.rows.iter().map(|row| dependency_facet_row(row, on_action)),
+        )
+    })
+}
+
+fn policies_section(
+    view: &DependencyInventoryView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Option<Div> {
+    (!view.policies.is_empty()).then(|| {
+        section(
+            copy::dependency_policies_heading(view.policies.len()),
+            view.policies
+                .iter()
+                .enumerate()
+                .map(|(index, policy)| dependency_policy_row(index, policy, on_action)),
+        )
+    })
 }
 
 fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
@@ -191,6 +161,7 @@ pub fn dependency_sidebar(
         .id(DEPENDENCIES_SIDEBAR_SELECTOR)
         .overflow_y_scroll()
         .child(view_section(&props, on_action))
-        .child(filters_section(&props, on_action))
+        .children(facets_sections(props.view, on_action))
+        .children(policies_section(props.view, on_action))
         .child(data_section(&props, on_action))
 }

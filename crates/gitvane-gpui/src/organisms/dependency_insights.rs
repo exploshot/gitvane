@@ -2,19 +2,21 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, icon_button, muted_text, section_title,
-    virtual_list,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
+    muted_text, section_title, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID, DEPENDENCIES_PANEL_SELECTOR,
-    DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_SURFACE_ROW, dependency_row_selector,
+    DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID,
+    DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_SURFACE_ROW,
+    dependency_row_selector,
 };
 use crate::model::{
     DependencyAction, DependencyCompareBody, DependencyInventoryBody, DependencyInventoryView,
     DependencyRowView,
 };
 use crate::molecules::{dependency_inventory_row, dependency_status_icon, empty_state};
+use crate::organisms::dependency_chips;
 use crate::theme;
 
 pub fn dependency_row(row: &DependencyRowView) -> Div {
@@ -96,7 +98,16 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             copy::DEPENDENCY_INVENTORY_EMPTY,
             Some(copy::DEPENDENCY_INVENTORY_EMPTY_DETAIL),
             DEPENDENCIES_EMPTY_SELECTOR,
-        ),
+        )
+        .when(props.view.filtered, |empty| {
+            empty.child(button(
+                ButtonKind::Secondary,
+                DEPENDENCIES_EMPTY_CLEAR_ID,
+                copy::DEPENDENCY_CLEAR_FILTERS,
+                true,
+                action_click(on_action, DependencyAction::ClearFilters),
+            ))
+        }),
         DependencyInventoryBody::Rows { rows, total, first } => {
             div().flex().flex_col().flex_1().min_h_0().child(virtual_list(
                 DEPENDENCIES_LIST_ID,
@@ -144,6 +155,7 @@ pub fn dependency_inventory_panel(
         .child(section_title(copy::DEPENDENCY_INVENTORY_HEADING))
         .child(toolbar)
         .children(refs.map(|(base, head)| div().flex().gap_2().child(base).child(head)))
+        .children(dependency_chips(view, on_action))
         .children(view.compare.as_ref().map(compare_section))
         .when(view.truncated, |panel| panel.child(muted_text(copy::DEPENDENCY_INVENTORY_TRUNCATED)))
         .child(

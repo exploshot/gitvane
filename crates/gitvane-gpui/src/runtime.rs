@@ -20,6 +20,7 @@ use gitvane_core::dependency_local::{
     fetch_release_rows, inventory_detail, matched_inventory, online_selectors, require_online,
     routed_pair, scan_prepared,
 };
+use gitvane_core::dependency_policy;
 use gitvane_core::flow_start;
 use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueScope, read_tracker_bindings,
@@ -58,6 +59,7 @@ use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::ContextTargetState;
 use shared_types::WorktreeStateRead;
+use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
@@ -2786,6 +2788,19 @@ impl RepositoryRuntime {
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let read = |operation| session.load(path.clone(), operation);
             matched_inventory(&read, &source.store, &source.directory, head).await
+        })
+    }
+
+    pub fn dependency_policies(&self, path: &Path) -> RuntimeFuture<DependencyPolicyState> {
+        let source = self.dependencies.clone();
+        let common = self.common_directory(path);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let common = common?;
+            let store = Arc::clone(&source.store);
+            run_blocking(DEPENDENCY_OPERATION, move || dependency_policy::read(&store, &common))
+                .await
         })
     }
 

@@ -1,3 +1,5 @@
+use std::time::SystemTime;
+
 use gitvane_core::dependency_local::ReleaseFetch;
 use gpui::{Context, Div, FocusHandle, Stateful, Window, point, px};
 use shared_errors::Result;
@@ -12,7 +14,7 @@ use crate::element_ids::{
 };
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
-    DependencyAction, DependencyInsightsModel, DependencySelection, RepositorySubview,
+    DependencyAction, DependencyInsightsModel, DependencySelection, RepositorySubview, epoch_day,
 };
 use crate::organisms::{
     DependencyInventoryPanel, DependencySidebar, dependency_detail_pane,
@@ -84,6 +86,28 @@ impl RepositoryView {
             },
         );
         self.load_dependency_compare(cx);
+        self.load_dependency_policies(cx);
+    }
+
+    fn load_dependency_policies(&mut self, cx: &mut Context<Self>) {
+        let reading = self.runtime.dependency_policies(&self.path);
+        self.spawn_tracked(
+            copy::JOB_LOADING_DEPENDENCY_POLICIES,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                view.settle_dependency_load(
+                    outcome,
+                    copy::DEPENDENCY_POLICIES_FAILED,
+                    |model, state| {
+                        model.apply_policies(state, epoch_day(SystemTime::now()));
+                        None
+                    },
+                    |_| true,
+                    cx,
+                );
+            },
+        );
     }
 
     fn load_dependency_releases(
@@ -255,13 +279,18 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            DependencyAction::PickEcosystem(ecosystem) => {
-                self.dependencies_mut(DiffSlot::History).pick_ecosystem(ecosystem);
+            DependencyAction::ToggleFacet(value) => {
+                self.dependencies_mut(DiffSlot::History).toggle_facet(value);
                 self.reset_dependency_scroll();
             }
-            DependencyAction::PickFilter(filter) => {
-                self.dependencies_mut(DiffSlot::History).pick_filter(filter);
+            DependencyAction::ClearFilters => {
+                self.dependencies_mut(DiffSlot::History).clear_filters();
                 self.reset_dependency_scroll();
+            }
+            DependencyAction::RevealRow(key) => {
+                if let Some(selection) = self.dependencies_mut(DiffSlot::History).reveal_row(key) {
+                    self.load_dependency_selection(selection, false, cx);
+                }
             }
             DependencyAction::ToggleCompare => {
                 self.dependencies_mut(DiffSlot::History).toggle_compare();

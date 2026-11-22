@@ -13,6 +13,7 @@ mod consequence;
 mod constellation;
 mod context_menu;
 mod coupling;
+mod dependency_facets;
 mod dependency_insights;
 mod dependency_tokens;
 mod detail;
@@ -156,13 +157,16 @@ pub use context_menu::{
     apply_patch_plan, effect, items, submit,
 };
 pub use coupling::{Notice, coupling_notices};
+pub use dependency_facets::{
+    DependencyPolicyView, FacetGroup, FacetGroupView, FacetRowView, FacetValue, PolicyExpiry,
+    RelationFacet, StatusFacet,
+};
 pub use dependency_insights::{
-    DEPENDENCY_FILTERS, DependencyAction, DependencyCompareBody, DependencyCompareLoad,
-    DependencyCompareOutcome, DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView,
-    DependencyFilter, DependencyFilterView, DependencyFindingView, DependencyInsightsModel,
-    DependencyInventoryBody, DependencyInventoryLoad, DependencyInventoryRowView,
-    DependencyInventoryView, DependencyLoad, DependencyOriginView, DependencyRowView,
-    DependencySelection, DependencyStatus, ecosystem_label,
+    DependencyAction, DependencyCompareBody, DependencyCompareLoad, DependencyCompareOutcome,
+    DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView, DependencyFindingView,
+    DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryLoad,
+    DependencyInventoryRowView, DependencyInventoryView, DependencyLoad, DependencyOriginView,
+    DependencyRowView, DependencySelection, DependencyStatus, ecosystem_label,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{

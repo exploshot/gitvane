@@ -251,10 +251,10 @@ fn osv_config(context: &ExportContext, waivers: &[Waiver<'_>]) -> Result<ConfigF
         .as_array_of_tables_mut()
         .ok_or_else(|| unmergeable(OSV_CONFIG_PATH))?;
     for waiver in waivers {
-        let index = match ignored
+        let existing = ignored
             .iter()
-            .position(|entry| entry.get("id").and_then(Item::as_str) == Some(waiver.advisory))
-        {
+            .position(|entry| entry.get("id").and_then(Item::as_str) == Some(waiver.advisory));
+        let index = match existing {
             Some(index) => index,
             None => {
                 let mut entry = Table::new();

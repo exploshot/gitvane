@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, px};
+use gpui::{Div, MouseButton, Stateful, px};
 
 use crate::atoms::{
     ClickHandler, IconButtonKind, IconName, SurfaceVariant, icon_button, opaque_surface,
@@ -23,6 +23,7 @@ pub fn find_bar(input: Stateful<Div>, stepping: bool, handlers: FindBarHandlers)
         .items_center()
         .gap_1()
         .p_1()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(input)
         .child(icon_button(
             FIND_PREVIOUS_ID,

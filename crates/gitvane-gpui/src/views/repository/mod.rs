@@ -3652,6 +3652,7 @@ impl RepositoryView {
                 )),
                 clear_id: WORKING_FILTER_CLEAR_ID,
                 clear_tooltip: copy::SAVED_CLEAR_FILTER,
+                always_shown: false,
             },
             move |_, _, cx| {
                 clear.update(cx, |view, cx| {
@@ -4681,6 +4682,7 @@ impl RepositoryView {
                 count: copy::find_counter(self.find_position(&found), found.len()).into(),
                 clear_id: FIND_CLOSE_ID,
                 clear_tooltip: copy::FIND_CLOSE,
+                always_shown: true,
             },
             cx.listener(|this, _: &ClickEvent, window, cx| this.close_find(window, cx)),
         )
@@ -4691,6 +4693,7 @@ impl RepositoryView {
             cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.find_focus, cx)),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            cx.stop_propagation();
             let keystroke = &event.keystroke;
             match keystroke.key.as_str() {
                 KEY_ESCAPE => this.close_find(window, cx),

@@ -2074,7 +2074,7 @@ fn unavailable_tree(path: &str) -> WorktreeRowView {
 
 fn wip_rows_of(model: &GraphModel) -> Vec<GraphRow> {
     model
-        .rows(0..model.display_len(), "")
+        .rows(0..model.display_len())
         .into_iter()
         .filter(|row| matches!(row, GraphRow::Wip { .. }))
         .collect()

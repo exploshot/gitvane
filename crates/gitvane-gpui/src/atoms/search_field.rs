@@ -45,7 +45,7 @@ pub fn search_field(
     placeholder: &'static str,
     focused: bool,
 ) -> Stateful<gpui::Div> {
-    if text.is_empty() {
+    if text.is_empty() && !trailer.always_shown {
         return placeholder_field(id, placeholder, focused);
     }
     field(id, div().child(SharedString::from(text.to_owned())), focused)
@@ -55,6 +55,7 @@ pub struct FilterTrailer {
     pub count: SharedString,
     pub clear_id: &'static str,
     pub clear_tooltip: &'static str,
+    pub always_shown: bool,
 }
 
 pub fn counted_search_field(

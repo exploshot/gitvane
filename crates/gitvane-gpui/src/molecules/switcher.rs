@@ -1,11 +1,11 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, FontWeight, MouseDownEvent, Role, SharedString, Stateful,
+    AnyElement, App, ClickEvent, Div, FocusHandle, FontWeight, MouseDownEvent, Role, SharedString, Stateful,
     Window, div, px, rgb,
 };
 
 use crate::atoms::{
-    ClickHandler, IconName, IconSize, TooltipExt, control_chrome, focus_ring, icon_sized,
+    ClickHandler, FocusRing, IconName, IconSize, TooltipExt, control_chrome, focus_ring, icon_sized,
     muted_text, named, pressable, section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
@@ -47,6 +47,23 @@ pub struct SwitcherPanel {
     pub rows: Vec<AnyElement>,
     pub empty: &'static str,
     pub footer: Vec<AnyElement>,
+}
+
+pub fn focus_segment(
+    (ring, cx): (&FocusRing, &App),
+    id: SharedString,
+    label: impl Into<SharedString>,
+    (active, enabled): (bool, bool),
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Segment {
+    Segment {
+        focus: Some(ring.handle(&id, cx)),
+        id,
+        label: label.into(),
+        active,
+        enabled,
+        on_click: Box::new(on_click),
+    }
 }
 
 fn segment(segment: Segment) -> AnyElement {

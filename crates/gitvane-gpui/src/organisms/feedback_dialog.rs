@@ -14,7 +14,7 @@ use crate::element_ids::{
     feedback_remove_id,
 };
 use crate::model::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
-use crate::molecules::{Segment, field_row_flagged, labeled_input, segmented_control};
+use crate::molecules::{field_row_flagged, focus_segment, labeled_input, segmented_control};
 use crate::theme;
 
 const BASE64_GROUP_CHARS: usize = 4;
@@ -81,18 +81,13 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
         .iter()
         .enumerate()
         .map(|(index, kind)| {
-            let id = feedback_kind_id(index);
-            Segment {
-                focus: Some(props.focus.handle(&id, cx)),
-                id,
-                label: SharedString::from(kind.name.clone()),
-                active: form.kind() == Some(index),
-                enabled: !form.locked(),
-                on_click: Box::new(action_click(
-                    props.on_action,
-                    FeedbackAction::SelectKind(index),
-                )),
-            }
+            focus_segment(
+                (props.focus, cx),
+                feedback_kind_id(index),
+                kind.name.clone(),
+                (form.kind() == Some(index), !form.locked()),
+                action_click(props.on_action, FeedbackAction::SelectKind(index)),
+            )
         })
         .collect();
     div()

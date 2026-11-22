@@ -15,7 +15,8 @@ use crate::model::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
 };
 use crate::molecules::{
-    Segment, empty_state, field_row_flagged, menu_row, searched_empty_state, segmented_control,
+    empty_state, field_row_flagged, focus_segment, menu_row, searched_empty_state,
+    segmented_control,
 };
 use crate::theme;
 
@@ -234,18 +235,13 @@ fn target_tabs(form: &SourceForm, on_action: &Handler, focus: &FocusRing, cx: &A
         CloneTarget::ALL
             .into_iter()
             .map(|target| {
-                let id = source_target_id(target.slug());
-                Segment {
-                    focus: Some(focus.handle(&id, cx)),
-                    id,
-                    label: target.label().into(),
-                    active: form.target() == target,
-                    enabled: true,
-                    on_click: Box::new(action_click(
-                        on_action,
-                        SourceDialogAction::SelectTarget(target),
-                    )),
-                }
+                focus_segment(
+                    (focus, cx),
+                    source_target_id(target.slug()),
+                    target.label(),
+                    (form.target() == target, true),
+                    action_click(on_action, SourceDialogAction::SelectTarget(target)),
+                )
             })
             .collect(),
     )

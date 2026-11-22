@@ -23,7 +23,7 @@ use crate::model::{
     RepositorySubview, day_label, epoch_day,
 };
 use crate::organisms::{
-    DependencyInventoryPanel, DependencySidebar, PolicyFocus, PolicyHost, dependency_delta_pane,
+    DependencyInventoryPanel, DependencySidebar, PolicyHost, dependency_delta_pane,
     dependency_detail_pane, dependency_inventory_panel, dependency_sidebar,
 };
 use crate::runtime::{DependencyDetailRequest, PolicyChange, PolicyOutcome};
@@ -536,11 +536,7 @@ impl RepositoryView {
                 cx.notify();
             }));
         let app: &App = cx;
-        PolicyHost {
-            element,
-            focused,
-            focus: PolicyFocus { ring: &self.dependency_policy_focus, app },
-        }
+        PolicyHost { element, focused, focus: (&self.dependency_policy_focus, app) }
     }
 
     fn reset_dependency_scroll(&self) {

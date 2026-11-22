@@ -1,10 +1,10 @@
 use gpui::prelude::*;
-use gpui::{App, Div, FocusHandle, SharedString, Stateful, div, rgb};
+use gpui::{App, Div, SharedString, Stateful, div, rgb};
 use shared_types::{PolicyKind, PolicyScope, WAIVER_MAX_DAYS};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusRing, action_click, button, caps_title, focus_ring, meta_text,
-    muted_text, stepper, text_input, toggle,
+    ActionHandler, ButtonKind, FocusRing, action_click, button, caps_title, meta_text, muted_text,
+    stepper, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,24 +16,10 @@ use crate::model::{
     DependencyAction, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS, POLICY_MIN_DAYS,
     POLICY_SCOPES, PolicyField, PolicyFormView,
 };
-use crate::molecules::{Segment, segmented_control};
+use crate::molecules::{focus_segment, segmented_control};
 use crate::theme;
 
-#[derive(Clone, Copy)]
-pub struct PolicyFocus<'a> {
-    pub ring: &'a FocusRing,
-    pub app: &'a App,
-}
-
-impl PolicyFocus<'_> {
-    pub fn handle(&self, id: &SharedString) -> FocusHandle {
-        self.ring.handle(id, self.app)
-    }
-
-    fn wrap(&self, element: Stateful<Div>, id: &SharedString) -> Stateful<Div> {
-        focus_ring(element, &self.handle(id))
-    }
-}
+pub type PolicyFocus<'a> = (&'a FocusRing, &'a App);
 
 pub struct PolicyHost<'a> {
     pub element: Stateful<Div>,
@@ -48,23 +34,6 @@ fn scope_label(scope: PolicyScope) -> &'static str {
     }
 }
 
-fn segment(
-    (id, focus): (SharedString, PolicyFocus<'_>),
-    label: impl Into<SharedString>,
-    (active, enabled): (bool, bool),
-    action: DependencyAction,
-    on_action: &ActionHandler<DependencyAction>,
-) -> Segment {
-    Segment {
-        focus: Some(focus.handle(&id)),
-        id,
-        label: label.into(),
-        active,
-        enabled,
-        on_click: Box::new(action_click(on_action, action)),
-    }
-}
-
 pub(super) fn kind_segments(
     selected: Option<PolicyKind>,
     stay_enabled: bool,
@@ -76,12 +45,12 @@ pub(super) fn kind_segments(
         .enumerate()
         .map(|(index, kind)| {
             let enabled = *kind != PolicyKind::Stay || stay_enabled;
-            segment(
-                (dependency_policy_kind_id(index), focus),
+            focus_segment(
+                focus,
+                dependency_policy_kind_id(index),
                 copy::dependency_policy_kind_label(*kind),
                 (selected == Some(*kind), enabled),
-                DependencyAction::OpenPolicyForm(*kind),
-                on_action,
+                action_click(on_action, DependencyAction::OpenPolicyForm(*kind)),
             )
         })
         .collect()
@@ -104,7 +73,7 @@ fn reason_input(
 
 fn waiver_fieldset(
     form: &PolicyFormView,
-    (active, focus): (bool, PolicyFocus<'_>),
+    (active, (ring, app)): (bool, PolicyFocus<'_>),
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     div()
@@ -134,7 +103,7 @@ fn waiver_fieldset(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(focus.wrap(
+                .child(ring.wrap(
                     toggle(
                         DEPENDENCY_POLICY_ACK_ID,
                         form.draft.accepted,
@@ -142,6 +111,7 @@ fn waiver_fieldset(
                         action_click(on_action, DependencyAction::TogglePolicyAcknowledged),
                     ),
                     &SharedString::from(DEPENDENCY_POLICY_ACK_ID),
+                    app,
                 ))
                 .child(muted_text(copy::DEPENDENCY_POLICY_WAIVER_ACK)),
         )
@@ -157,12 +127,12 @@ fn duration_field(
     let durations = POLICY_DURATIONS
         .iter()
         .map(|days| {
-            segment(
-                (dependency_policy_days_id(*days), focus),
+            focus_segment(
+                focus,
+                dependency_policy_days_id(*days),
                 copy::dependency_policy_duration(*days),
                 (form.draft.days == *days, !capped || *days <= WAIVER_MAX_DAYS),
-                DependencyAction::SetPolicyDays(*days),
-                on_action,
+                action_click(on_action, DependencyAction::SetPolicyDays(*days)),
             )
         })
         .collect();
@@ -189,17 +159,18 @@ pub fn dependency_policy_form(
 ) -> Stateful<Div> {
     let draft = &form.draft;
     let focus = host.focus;
+    let (ring, app) = focus;
     let active = |target| host.focused && draft.field == target;
     let scopes = POLICY_SCOPES
         .iter()
         .enumerate()
         .map(|(index, scope)| {
-            segment(
-                (dependency_policy_scope_id(index), focus),
+            focus_segment(
+                focus,
+                dependency_policy_scope_id(index),
                 scope_label(*scope),
                 (draft.scope == *scope, true),
-                DependencyAction::SetPolicyScope(*scope),
-                on_action,
+                action_click(on_action, DependencyAction::SetPolicyScope(*scope)),
             )
         })
         .collect();
@@ -237,7 +208,7 @@ pub fn dependency_policy_form(
                 .items_center()
                 .justify_end()
                 .gap_2()
-                .child(focus.wrap(
+                .child(ring.wrap(
                     button(
                         ButtonKind::Ghost,
                         DEPENDENCY_POLICY_CANCEL_ID,
@@ -246,8 +217,9 @@ pub fn dependency_policy_form(
                         action_click(on_action, DependencyAction::CancelPolicyForm),
                     ),
                     &SharedString::from(DEPENDENCY_POLICY_CANCEL_ID),
+                    app,
                 ))
-                .child(focus.wrap(
+                .child(ring.wrap(
                     button(
                         ButtonKind::Primary,
                         DEPENDENCY_POLICY_SAVE_ID,
@@ -256,6 +228,7 @@ pub fn dependency_policy_form(
                         action_click(on_action, DependencyAction::SavePolicy),
                     ),
                     &SharedString::from(DEPENDENCY_POLICY_SAVE_ID),
+                    app,
                 )),
         )
 }

@@ -207,7 +207,8 @@ pub use stat_bar::stat_summary;
 pub use stat_tile::stat_panel;
 pub use summary_tab::summary_tab;
 pub use switcher::{
-    Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, segmented_control,
+    Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, focus_segment,
+    segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id,
 };
 pub use timeline_row::timeline_rows;

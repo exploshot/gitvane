@@ -3,8 +3,8 @@ use std::time::SystemTime;
 
 use gitvane_core::dependency_local::ReleaseFetch;
 use gpui::{
-    ClipboardItem, Context, Div, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, Stateful, Window, div, point, px,
+    ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    Stateful, Window, div, point, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::DependencyInsight;
@@ -31,20 +31,6 @@ use crate::theme;
 
 const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
 const COMPARED_REVISIONS_SEPARATOR: &str = "..";
-
-struct DependencyField {
-    id: &'static str,
-    placeholder: &'static str,
-    read: fn(&DependencyInsightsModel) -> &str,
-    write: fn(&mut DependencyInsightsModel, String),
-}
-
-static SEARCH_FIELD: DependencyField = DependencyField {
-    id: DEPENDENCIES_SEARCH_ID,
-    placeholder: copy::DEPENDENCY_SEARCH_PLACEHOLDER,
-    read: DependencyInsightsModel::query,
-    write: DependencyInsightsModel::set_query,
-};
 
 impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {
@@ -302,15 +288,14 @@ impl RepositoryView {
                 self.load_dependency_compare(cx);
             }
             DependencyAction::SetRefMenu(menu) => {
+                let menu = menu.map(|side| (side, self.dependency_ref_choices()));
                 self.dependencies_mut(DiffSlot::History).set_ref_menu(menu);
             }
-            DependencyAction::PickRef(side, index) => {
-                if let Some(name) = self.dependency_ref_choices().get(index) {
-                    self.dependencies_mut(DiffSlot::History).pick_ref(side, name);
-                    match side {
-                        RefSide::Base => self.load_dependency_compare(cx),
-                        RefSide::Head => self.load_dependency_inventory(cx),
-                    }
+            DependencyAction::PickRef(index) => {
+                match self.dependencies_mut(DiffSlot::History).pick_ref(index) {
+                    Some(RefSide::Base) => self.load_dependency_compare(cx),
+                    Some(RefSide::Head) => self.load_dependency_inventory(cx),
+                    None => {}
                 }
             }
             DependencyAction::SwapRefs => {
@@ -564,25 +549,26 @@ impl RepositoryView {
             }))
     }
 
-    fn dependency_field(
-        &self,
-        spec: &'static DependencyField,
-        focus: &FocusHandle,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let DependencyField { id, placeholder, read, write } = *spec;
-        let text = read(self.dependencies_in(DiffSlot::History));
-        draft_field(id, text, placeholder, focus, window, cx, move |this, event, cx| {
-            let history = DiffSlot::History;
-            if let Some(draft) =
-                edited_query(read(this.dependencies_in(history)), &event.keystroke, cx)
-            {
-                write(this.dependencies_mut(history), draft);
-                this.reset_dependency_scroll();
-                cx.notify();
-            }
-        })
+    fn dependency_search_field(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let text = self.dependencies_in(DiffSlot::History).query();
+        draft_field(
+            DEPENDENCIES_SEARCH_ID,
+            text,
+            copy::DEPENDENCY_SEARCH_PLACEHOLDER,
+            &self.dependency_search_focus,
+            window,
+            cx,
+            move |this, event, cx| {
+                let history = DiffSlot::History;
+                if let Some(draft) =
+                    edited_query(this.dependencies_in(history).query(), &event.keystroke, cx)
+                {
+                    this.dependencies_mut(history).set_query(draft);
+                    this.reset_dependency_scroll();
+                    cx.notify();
+                }
+            },
+        )
     }
 
     pub(super) fn dependencies_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -592,9 +578,7 @@ impl RepositoryView {
         let view = model
             .inventory_view(|total| scrolled_rows(scroll, total, theme::DEPENDENCY_ROW_HEIGHT_PX));
         let comparing = model.comparing_refs();
-        let search =
-            self.dependency_field(&SEARCH_FIELD, &self.dependency_search_focus, window, cx);
-        let ref_choices = self.dependency_ref_choices();
+        let search = self.dependency_search_field(window, cx);
         let detail = match model.delta_detail_view() {
             Some(delta) => Some(dependency_delta_pane(&delta, &handler)),
             None => model.selection_view().map(|selection| {
@@ -612,7 +596,6 @@ impl RepositoryView {
                     comparing,
                     group_by_risk: model.grouping_by_risk(),
                     refs: model.refs_view(),
-                    ref_choices: &ref_choices,
                 },
                 &handler,
             )

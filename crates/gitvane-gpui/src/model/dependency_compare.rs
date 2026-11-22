@@ -2,9 +2,10 @@ use std::cmp::Ordering;
 use std::ops::Range;
 
 use gitvane_core::dependency_policy::compare_versions;
-use shared_types::{AdvisoryIdentifier, DependencyDelta, DependencyInventoryDiff};
+use shared_types::{AdvisoryIdentifier, DependencyDelta, DependencyInventoryDiff, Ecosystem};
 
-use super::dependency_insights::{DependencyInventoryBody, ecosystem_tag};
+use super::dependency_facets::{FacetGroup, FacetGroupView, FacetRowView, FacetValue};
+use super::dependency_insights::{DependencyInventoryBody, ecosystem_label, ecosystem_tag};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -27,7 +28,7 @@ impl DeltaKind {
     pub const ALL: [Self; 5] =
         [Self::Added, Self::Removed, Self::Upgraded, Self::Downgraded, Self::Changed];
 
-    pub fn of(delta: &DependencyDelta) -> Self {
+    fn of(delta: &DependencyDelta) -> Self {
         match (delta.from.as_deref(), delta.to.as_deref()) {
             (None, _) => Self::Added,
             (_, None) => Self::Removed,
@@ -60,6 +61,48 @@ impl DeltaKind {
     }
 }
 
+#[derive(Debug)]
+pub struct ClassifiedDelta {
+    pub kind: DeltaKind,
+    pub delta: DependencyDelta,
+}
+
+#[derive(Debug)]
+pub struct CompareResult {
+    pub partial: bool,
+    pub deltas: Vec<ClassifiedDelta>,
+}
+
+impl CompareResult {
+    pub fn new(diff: DependencyInventoryDiff, grouped: bool) -> Self {
+        let mut result = Self {
+            partial: diff.comparison.incomplete.is_some(),
+            deltas: diff
+                .changed
+                .into_iter()
+                .map(|delta| ClassifiedDelta { kind: DeltaKind::of(&delta), delta })
+                .collect(),
+        };
+        result.order(grouped);
+        result
+    }
+
+    pub fn manifests(&self) -> Vec<String> {
+        let mut manifests: Vec<String> =
+            self.deltas.iter().map(|entry| entry.delta.identity.manifest_path.clone()).collect();
+        manifests.sort();
+        manifests.dedup();
+        manifests
+    }
+
+    pub fn order(&mut self, grouped: bool) {
+        self.deltas.sort_by(|a, b| {
+            (grouped.then_some(a.kind), &a.delta.identity.name)
+                .cmp(&(grouped.then_some(b.kind), &b.delta.identity.name))
+        });
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDeltaRowView {
     pub key: usize,
@@ -69,8 +112,8 @@ pub struct DependencyDeltaRowView {
     pub kind: DeltaKind,
     pub from: Option<String>,
     pub to: Option<String>,
-    pub introduced: usize,
-    pub fixed: usize,
+    pub introduced: Vec<String>,
+    pub fixed: Vec<String>,
     pub selected: bool,
 }
 
@@ -93,20 +136,102 @@ pub struct DependencyRefsView {
     pub base: Option<String>,
     pub head: String,
     pub menu: Option<RefSide>,
-    pub swappable: bool,
+    pub choices: Vec<String>,
 }
 
-pub fn sort_deltas(diff: &mut DependencyInventoryDiff) {
-    diff.changed.sort_by_cached_key(|delta| (DeltaKind::of(delta), delta.identity.name.clone()));
+pub struct DeltaFilter<'a> {
+    pub selected: &'a [FacetValue],
+    pub query: &'a str,
+    pub manifests: &'a [String],
 }
 
-pub fn visible_deltas<'a>(
-    diff: &'a DependencyInventoryDiff,
-    query: &'a str,
-) -> impl Iterator<Item = (usize, &'a DependencyDelta)> + 'a {
-    diff.changed.iter().enumerate().filter(move |(_, delta)| {
-        query.is_empty() || delta.identity.name.to_lowercase().contains(query)
-    })
+const DELTA_FACET_GROUPS: [FacetGroup; 3] =
+    [FacetGroup::Change, FacetGroup::Ecosystem, FacetGroup::Manifest];
+
+impl DeltaFilter<'_> {
+    fn matches(&self, value: FacetValue, entry: &ClassifiedDelta) -> bool {
+        let identity = &entry.delta.identity;
+        match value {
+            FacetValue::Change(kind) => entry.kind == kind,
+            FacetValue::Ecosystem(ecosystem) => identity.ecosystem == ecosystem,
+            FacetValue::Manifest(index) => {
+                self.manifests.get(index) == Some(&identity.manifest_path)
+            }
+            FacetValue::Status(_) | FacetValue::Relation(_) => false,
+        }
+    }
+
+    fn passes(&self, entry: &ClassifiedDelta, except: Option<FacetGroup>) -> bool {
+        (self.query.is_empty() || entry.delta.identity.name.to_lowercase().contains(self.query))
+            && DELTA_FACET_GROUPS.iter().filter(|group| Some(**group) != except).all(|group| {
+                let mut chosen = self.selected.iter().filter(|value| value.group() == *group);
+                chosen.clone().next().is_none() || chosen.any(|value| self.matches(*value, entry))
+            })
+    }
+
+    fn visible<'a>(
+        &'a self,
+        result: &'a CompareResult,
+    ) -> impl Iterator<Item = (usize, &'a ClassifiedDelta)> + 'a {
+        result.deltas.iter().enumerate().filter(move |(_, entry)| self.passes(entry, None))
+    }
+
+    pub fn keys(&self, result: &CompareResult) -> Vec<usize> {
+        self.visible(result).map(|(key, _)| key).collect()
+    }
+
+    pub fn groups(&self, deltas: &[ClassifiedDelta]) -> Vec<FacetGroupView> {
+        let mut ecosystems: Vec<Ecosystem> = Vec::new();
+        for entry in deltas {
+            if !ecosystems.contains(&entry.delta.identity.ecosystem) {
+                ecosystems.push(entry.delta.identity.ecosystem);
+            }
+        }
+        let sections = [
+            (
+                FacetGroup::Change,
+                DeltaKind::ALL
+                    .into_iter()
+                    .map(|kind| (FacetValue::Change(kind), kind.label().to_owned()))
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                FacetGroup::Ecosystem,
+                ecosystems
+                    .iter()
+                    .map(|&value| (FacetValue::Ecosystem(value), ecosystem_label(value).to_owned()))
+                    .collect(),
+            ),
+            (
+                FacetGroup::Manifest,
+                self.manifests
+                    .iter()
+                    .enumerate()
+                    .map(|(index, manifest)| (FacetValue::Manifest(index), manifest.clone()))
+                    .collect(),
+            ),
+        ];
+        sections
+            .into_iter()
+            .map(|(group, values)| {
+                let rows = values
+                    .into_iter()
+                    .map(|(value, label)| FacetRowView {
+                        value,
+                        label,
+                        count: deltas
+                            .iter()
+                            .filter(|entry| {
+                                self.matches(value, entry) && self.passes(entry, Some(group))
+                            })
+                            .count(),
+                        selected: self.selected.contains(&value),
+                    })
+                    .collect();
+                FacetGroupView { group, rows }
+            })
+            .collect()
+    }
 }
 
 fn advisory_lines(advisories: &[AdvisoryIdentifier]) -> Vec<String> {
@@ -117,10 +242,11 @@ fn version_lines(version: Option<&str>) -> Vec<String> {
     vec![version.map_or_else(|| copy::DEPENDENCY_CELL_EMPTY.to_owned(), str::to_owned)]
 }
 
-pub fn delta_detail(delta: &DependencyDelta) -> DependencyDeltaDetailView {
+pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
+    let delta = &entry.delta;
     let mut blocks = vec![
-        (copy::DEPENDENCY_DELTA_BASE_TITLE, version_lines(delta.from.as_deref())),
-        (copy::DEPENDENCY_DELTA_HEAD_TITLE, version_lines(delta.to.as_deref())),
+        (copy::DEPENDENCY_REF_BASE_LABEL, version_lines(delta.from.as_deref())),
+        (copy::DEPENDENCY_REF_HEAD_LABEL, version_lines(delta.to.as_deref())),
     ];
     if !delta.introduced.is_empty() {
         blocks.push((copy::DEPENDENCY_DELTA_INTRODUCED_TITLE, advisory_lines(&delta.introduced)));
@@ -128,60 +254,56 @@ pub fn delta_detail(delta: &DependencyDelta) -> DependencyDeltaDetailView {
     if !delta.fixed.is_empty() {
         blocks.push((copy::DEPENDENCY_DELTA_FIXED_TITLE, advisory_lines(&delta.fixed)));
     }
-    blocks.push((
-        copy::DEPENDENCY_CHANGELOG_TITLE,
-        vec![copy::DEPENDENCY_CHANGELOG_UNAVAILABLE.to_owned()],
-    ));
-    DependencyDeltaDetailView {
-        name: delta.identity.name.clone(),
-        kind: DeltaKind::of(delta),
-        blocks,
-    }
+    let changelog = match (entry.kind, delta.from.as_deref()) {
+        (DeltaKind::Added, _) => copy::DEPENDENCY_DELTA_NO_BASE.to_owned(),
+        (DeltaKind::Removed, Some(from)) => copy::dependency_delta_base_had(from),
+        _ => copy::DEPENDENCY_CHANGELOG_UNAVAILABLE.to_owned(),
+    };
+    blocks.push((copy::DEPENDENCY_DELTA_CHANGELOG_TITLE, vec![changelog]));
+    DependencyDeltaDetailView { name: delta.identity.name.clone(), kind: entry.kind, blocks }
 }
 
 pub fn delta_body(
-    diff: &DependencyInventoryDiff,
-    query: &str,
+    result: &CompareResult,
+    filter: &DeltaFilter,
     selected: Option<usize>,
-    window: Option<impl FnOnce(usize) -> Range<usize>>,
+    window: impl FnOnce(usize) -> Range<usize>,
 ) -> (DependencyInventoryBody, Option<DependencyCompareSummary>) {
-    if diff.changed.is_empty() {
+    if result.deltas.is_empty() {
         return (DependencyInventoryBody::Identical, None);
     }
     let summary = DependencyCompareSummary {
         kinds: DeltaKind::ALL
             .into_iter()
-            .map(|kind| {
-                (kind, diff.changed.iter().filter(|delta| DeltaKind::of(delta) == kind).count())
-            })
+            .map(|kind| (kind, result.deltas.iter().filter(|entry| entry.kind == kind).count()))
             .filter(|(_, count)| *count > 0)
             .collect(),
-        introduced: diff.changed.iter().map(|delta| delta.introduced.len()).sum(),
-        fixed: diff.changed.iter().map(|delta| delta.fixed.len()).sum(),
+        introduced: result.deltas.iter().map(|entry| entry.delta.introduced.len()).sum(),
+        fixed: result.deltas.iter().map(|entry| entry.delta.fixed.len()).sum(),
     };
-    let visible: Vec<(usize, &DependencyDelta)> = visible_deltas(diff, query).collect();
+    let visible: Vec<(usize, &ClassifiedDelta)> = filter.visible(result).collect();
     if visible.is_empty() {
         return (DependencyInventoryBody::NoMatches, Some(summary));
     }
-    let range = window.map_or(0..0, |window| window(visible.len()));
+    let total = visible.len();
+    let range = window(total);
     let first = range.start;
     let rows = visible
         .iter()
         .skip(range.start)
         .take(range.len())
-        .map(|&(key, delta)| DependencyDeltaRowView {
+        .map(|&(key, entry)| DependencyDeltaRowView {
             key,
-            name: delta.identity.name.clone(),
-            ecosystem: ecosystem_tag(delta.identity.ecosystem),
-            manifest: delta.identity.manifest_path.clone(),
-            kind: DeltaKind::of(delta),
-            from: delta.from.clone(),
-            to: delta.to.clone(),
-            introduced: delta.introduced.len(),
-            fixed: delta.fixed.len(),
+            name: entry.delta.identity.name.clone(),
+            ecosystem: ecosystem_tag(entry.delta.identity.ecosystem),
+            manifest: entry.delta.identity.manifest_path.clone(),
+            kind: entry.kind,
+            from: entry.delta.from.clone(),
+            to: entry.delta.to.clone(),
+            introduced: advisory_lines(&entry.delta.introduced),
+            fixed: advisory_lines(&entry.delta.fixed),
             selected: selected == Some(key),
         })
         .collect();
-    let total = visible.len();
-    (DependencyInventoryBody::Delta { rows, total, first, shown: total }, Some(summary))
+    (DependencyInventoryBody::Delta { rows, total, first }, Some(summary))
 }

@@ -2,11 +2,13 @@ use shared_types::{
     DependencyNode, DependencyPolicy, DependencyRelation, Ecosystem, PolicyKind, PolicyScope,
 };
 
+use super::dependency_compare::DeltaKind;
 use super::dependency_insights::{NodeFacts, ecosystem_label};
 use crate::copy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FacetGroup {
+    Change,
     Status,
     Ecosystem,
     Manifest,
@@ -19,6 +21,7 @@ pub const FACET_GROUPS: [FacetGroup; 4] =
 impl FacetGroup {
     pub fn title(self) -> &'static str {
         match self {
+            Self::Change => copy::DEPENDENCY_COLUMN_CHANGE,
             Self::Status => copy::DEPENDENCY_FACET_STATUS,
             Self::Ecosystem => copy::DEPENDENCY_FACET_ECOSYSTEM,
             Self::Manifest => copy::DEPENDENCY_FACET_MANIFEST,
@@ -42,6 +45,7 @@ pub enum RelationFacet {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FacetValue {
+    Change(DeltaKind),
     Status(StatusFacet),
     Ecosystem(Ecosystem),
     Manifest(usize),
@@ -51,6 +55,7 @@ pub enum FacetValue {
 impl FacetValue {
     pub fn group(self) -> FacetGroup {
         match self {
+            Self::Change(_) => FacetGroup::Change,
             Self::Status(_) => FacetGroup::Status,
             Self::Ecosystem(_) => FacetGroup::Ecosystem,
             Self::Manifest(_) => FacetGroup::Manifest,
@@ -67,6 +72,7 @@ impl FacetValue {
 
     fn matches(self, node: &DependencyNode, facts: &NodeFacts, manifests: &[String]) -> bool {
         match self {
+            Self::Change(_) => false,
             Self::Status(StatusFacet::Vulnerable) => facts.vulnerable,
             Self::Status(StatusFacet::Outdated) => facts.outdated,
             Self::Status(StatusFacet::UpToDate) => facts.current && !facts.vulnerable,
@@ -144,6 +150,7 @@ impl FacetFilter<'_> {
             .into_iter()
             .map(|group| {
                 let values: Vec<(FacetValue, String)> = match group {
+                    FacetGroup::Change => Vec::new(),
                     FacetGroup::Status => STATUS_FACETS
                         .iter()
                         .map(|&(value, label)| (FacetValue::Status(value), label.to_owned()))

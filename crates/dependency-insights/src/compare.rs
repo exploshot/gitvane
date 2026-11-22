@@ -29,13 +29,6 @@ impl<T: Ord> OrderedFindingKeys<T> {
     }
 }
 
-pub fn compare_dependencies(
-    base: &[DependencyInsight],
-    head: &[DependencyInsight],
-) -> Result<DependencyComparison> {
-    compare_dependencies_with(base, head, None)
-}
-
 pub fn compare_dependencies_with(
     base: &[DependencyInsight],
     head: &[DependencyInsight],

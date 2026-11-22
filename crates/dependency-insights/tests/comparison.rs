@@ -1,5 +1,5 @@
 use dependency_insights::cargo::{CargoAnalysisInput, CargoLockfile, analyze_cargo};
-use dependency_insights::compare::{OrderedFindingKeys, compare_dependencies};
+use dependency_insights::compare::{OrderedFindingKeys, compare_dependencies_with};
 use std::cmp::Ordering;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
@@ -51,6 +51,13 @@ use dependency_insights::npm::{NpmLockfile, RegistryContext, RegistryProvenance,
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::*;
 use store::advisory::{AdvisoryPackage, AdvisoryStore};
+
+fn compare_dependencies(
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+) -> shared_errors::Result<DependencyComparison> {
+    compare_dependencies_with(base, head, None)
+}
 
 const NOW: i64 = 1_000_000;
 const BASE_VERSION: &str = "1.0.0";

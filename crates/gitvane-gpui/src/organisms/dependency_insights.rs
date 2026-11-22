@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    icon_button, muted_text, section_title, virtual_list,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, badge, button, icon_button,
+    muted_text, section_title, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,8 +16,8 @@ use crate::model::{
     DependencyLineView, DependencyRowView,
 };
 use crate::molecules::{
-    dependency_delta_header, dependency_delta_row, dependency_group_row, dependency_inventory_row,
-    dependency_status_icon, dependency_table_header, empty_state,
+    advisory_chips, dependency_delta_header, dependency_delta_row, dependency_group_row,
+    dependency_inventory_row, dependency_status_icon, dependency_table_header, empty_state,
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
@@ -71,15 +71,11 @@ fn summary_row(summary: &DependencyCompareSummary) -> Div {
         .children(summary.kinds.iter().map(|&(kind, count)| {
             badge(copy::dependency_delta_count(kind.label(), count), kind.tone())
         }))
-        .when(summary.introduced > 0, |row| {
-            row.child(badge(
-                copy::dependency_introduced_chip(summary.introduced),
-                BadgeTone::Danger,
-            ))
-        })
-        .when(summary.fixed > 0, |row| {
-            row.child(badge(copy::dependency_fixed_chip(summary.fixed), BadgeTone::Success))
-        })
+        .child(advisory_chips(count_label(summary.introduced), count_label(summary.fixed)))
+}
+
+fn count_label(count: usize) -> Vec<String> {
+    (count > 0).then(|| count.to_string()).into_iter().collect()
 }
 
 fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAction>) -> Div {
@@ -119,7 +115,12 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             Some(copy::DEPENDENCY_COMPARE_IDENTICAL_DETAIL),
             DEPENDENCIES_EMPTY_SELECTOR,
         ),
-        DependencyInventoryBody::Delta { rows, total, first, .. } => {
+        DependencyInventoryBody::SameRef => empty_state(
+            copy::DEPENDENCY_COMPARE_SAME_REF,
+            Some(copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL),
+            DEPENDENCIES_EMPTY_SELECTOR,
+        ),
+        DependencyInventoryBody::Delta { rows, total, first } => {
             div().flex().flex_col().flex_1().min_h_0().child(dependency_delta_header()).child(
                 virtual_list(
                     DEPENDENCIES_LIST_ID,
@@ -162,13 +163,14 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
 
 fn footer(view: &DependencyInventoryView) -> Div {
     let shown = match &view.body {
-        DependencyInventoryBody::Rows { shown, .. }
-        | DependencyInventoryBody::Delta { shown, .. } => *shown,
+        DependencyInventoryBody::Rows { shown, .. } => *shown,
+        DependencyInventoryBody::Delta { total, .. } => *total,
         DependencyInventoryBody::Loading
         | DependencyInventoryBody::Unavailable(_)
         | DependencyInventoryBody::NoManifests
         | DependencyInventoryBody::NoMatches
         | DependencyInventoryBody::PickBase
+        | DependencyInventoryBody::SameRef
         | DependencyInventoryBody::Identical => 0,
     };
     div()

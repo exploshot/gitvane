@@ -651,7 +651,7 @@ pub fn compare_pair(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
 ) -> Result<DependencyComparison> {
-    dependency_insights::compare::compare_dependencies(base, head)
+    dependency_insights::compare::compare_dependencies_with(base, head, None)
 }
 
 pub fn corpus_status(

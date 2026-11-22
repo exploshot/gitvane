@@ -45,18 +45,19 @@ pub const DEPENDENCY_REF_BASE_LABEL: &str = "Base";
 pub const DEPENDENCY_REF_HEAD_LABEL: &str = "Head";
 pub const DEPENDENCY_REF_UNSET: &str = "Choose a ref";
 pub const DEPENDENCY_REF_SWAP: &str = "Swap base and head";
-pub const DEPENDENCY_COLUMN_BASE: &str = "Base";
-pub const DEPENDENCY_COLUMN_HEAD: &str = "Head";
+pub const DEPENDENCY_COLUMN_VERSIONS: &str = "Base \u{2192} Head";
 pub const DEPENDENCY_COLUMN_CHANGE: &str = "Change";
 pub const DEPENDENCY_DELTA_ADDED: &str = "Added";
 pub const DEPENDENCY_DELTA_REMOVED: &str = "Removed";
 pub const DEPENDENCY_DELTA_UPGRADED: &str = "Upgraded";
 pub const DEPENDENCY_DELTA_DOWNGRADED: &str = "Downgraded";
 pub const DEPENDENCY_DELTA_CHANGED: &str = "Changed";
-pub const DEPENDENCY_DELTA_BASE_TITLE: &str = "Base";
-pub const DEPENDENCY_DELTA_HEAD_TITLE: &str = "Head";
-pub const DEPENDENCY_DELTA_INTRODUCED_TITLE: &str = "Advisories introduced";
-pub const DEPENDENCY_DELTA_FIXED_TITLE: &str = "Advisories fixed";
+pub const DEPENDENCY_DELTA_INTRODUCED_TITLE: &str = "Introduced at head";
+pub const DEPENDENCY_DELTA_FIXED_TITLE: &str = "Fixed at head";
+pub const DEPENDENCY_DELTA_CHANGELOG_TITLE: &str = "Changelog delta base \u{2192} head";
+pub const DEPENDENCY_DELTA_NO_BASE: &str = "Not present in the base ref";
+pub const DEPENDENCY_COMPARE_SAME_REF: &str = "Base and head are the same ref";
+pub const DEPENDENCY_COMPARE_SAME_REF_DETAIL: &str = "Pick two different refs to see a diff.";
 pub const DEPENDENCY_COMPARE_PICK_BASE: &str = "Choose a base ref";
 pub const DEPENDENCY_COMPARE_PICK_BASE_DETAIL: &str =
     "Pick the revision to compare the head against in the sidebar.";
@@ -92,12 +93,22 @@ pub fn dependency_via(parent: &str, more: usize) -> String {
     }
 }
 
-pub fn dependency_introduced_chip(count: usize) -> String {
-    format!("+{count}")
+pub fn dependency_introduced_chip(label: impl std::fmt::Display) -> String {
+    format!("+{label}")
 }
 
-pub fn dependency_fixed_chip(count: usize) -> String {
-    format!("\u{2212}{count}")
+pub fn dependency_fixed_chip(label: impl std::fmt::Display) -> String {
+    format!("\u{2212}{label}")
+}
+
+pub fn dependency_delta_base_had(version: &str) -> String {
+    format!("Present in the base ref at {version}")
+}
+
+pub fn dependency_version_span(from: Option<&str>, to: Option<&str>) -> String {
+    let side =
+        |version: Option<&str>| version.map_or(DEPENDENCY_CELL_EMPTY, |version| version).to_owned();
+    format!("{} \u{2192} {}", side(from), side(to))
 }
 
 pub fn dependency_delta_count(label: &str, count: usize) -> String {

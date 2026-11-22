@@ -26,7 +26,6 @@ pub struct DependencySidebar<'a> {
     pub comparing: bool,
     pub group_by_risk: bool,
     pub refs: Option<DependencyRefsView>,
-    pub ref_choices: &'a [String],
 }
 
 fn section<E: IntoElement>(
@@ -108,7 +107,6 @@ fn ref_row(
     side: RefSide,
     value: Option<&str>,
     refs: &DependencyRefsView,
-    choices: &[String],
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     select_row(
@@ -120,20 +118,16 @@ fn ref_row(
         ),
         SelectState { open: refs.menu == Some(side), enabled: true },
         move |open| DependencyAction::SetRefMenu(open.then_some(side)),
-        choices
+        refs.choices
             .iter()
             .enumerate()
-            .map(|(index, name)| (name.clone(), DependencyAction::PickRef(side, index)))
+            .map(|(index, name)| (name.clone(), DependencyAction::PickRef(index)))
             .collect(),
         on_action,
     )
 }
 
-fn refs_section(
-    refs: &DependencyRefsView,
-    choices: &[String],
-    on_action: &ActionHandler<DependencyAction>,
-) -> Div {
+fn refs_section(refs: &DependencyRefsView, on_action: &ActionHandler<DependencyAction>) -> Div {
     section(
         copy::DEPENDENCY_COMPARE_REFS,
         [
@@ -143,7 +137,6 @@ fn refs_section(
                 RefSide::Base,
                 refs.base.as_deref(),
                 refs,
-                choices,
                 on_action,
             ),
             ref_row(
@@ -152,14 +145,13 @@ fn refs_section(
                 RefSide::Head,
                 Some(&refs.head),
                 refs,
-                choices,
                 on_action,
             ),
             div().child(icon_button(
                 DEPENDENCIES_REF_SWAP_ID,
                 IconName::GitCompareArrows,
                 copy::DEPENDENCY_REF_SWAP,
-                IconButtonKind::Compact { enabled: refs.swappable },
+                IconButtonKind::Compact { enabled: refs.base.is_some() },
                 action_click(on_action, DependencyAction::SwapRefs),
             )),
         ],
@@ -253,7 +245,7 @@ pub fn dependency_sidebar(
         .id(DEPENDENCIES_SIDEBAR_SELECTOR)
         .overflow_y_scroll()
         .child(view_section(&props, on_action))
-        .children(props.refs.as_ref().map(|refs| refs_section(refs, props.ref_choices, on_action)))
+        .children(props.refs.as_ref().map(|refs| refs_section(refs, on_action)))
         .children(facets_sections(props.view, on_action))
         .child(policies_section(props.view, on_action))
         .child(data_section(&props, on_action))

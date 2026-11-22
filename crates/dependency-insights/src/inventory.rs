@@ -105,6 +105,7 @@ pub fn diff_inventories(
     let comparison = compare_dependencies_with(base_rows, head_rows, incomplete)?;
     let base_nodes = by_identity(base);
     let head_nodes = by_identity(head);
+    let (base_advisories, head_advisories) = (advisories(base_rows), advisories(head_rows));
     let keys: BTreeSet<_> = base_nodes.keys().chain(head_nodes.keys()).collect();
     let mut changed = Vec::new();
     for key in keys {
@@ -131,8 +132,14 @@ pub fn diff_inventories(
         } else {
             continue;
         };
-        let introduced = affecting(&comparison.introduced, &advisories(head_rows, key));
-        let fixed = affecting(&comparison.fixed, &advisories(base_rows, key));
+        if pairs.is_empty() {
+            continue;
+        }
+        let present = |advisories: &BTreeMap<IdentityKey, Vec<&str>>| {
+            advisories.get(key).map_or(Vec::new(), Clone::clone)
+        };
+        let introduced = affecting(&comparison.introduced, &present(&head_advisories));
+        let fixed = affecting(&comparison.fixed, &present(&base_advisories));
         changed.extend(pairs.into_iter().filter_map(|(before, after)| {
             let version = |node: Option<&DependencyNode>| node.map(|n| n.resolved_version.clone());
             after.or(before).map(|node| DependencyDelta {
@@ -147,13 +154,17 @@ pub fn diff_inventories(
     Ok(DependencyInventoryDiff { comparison, changed })
 }
 
-fn advisories<'a>(rows: &'a [DependencyInsight], key: &IdentityKey) -> Vec<&'a str> {
-    rows.iter()
-        .filter(|row| &identity_key(&row.identity) == key)
-        .flat_map(|row| &row.findings)
-        .filter(|finding| !finding.withdrawn)
-        .map(|finding| finding.identifier.primary.as_str())
-        .collect()
+fn advisories(rows: &[DependencyInsight]) -> BTreeMap<IdentityKey, Vec<&str>> {
+    let mut grouped: BTreeMap<IdentityKey, Vec<&str>> = BTreeMap::new();
+    for row in rows {
+        grouped.entry(identity_key(&row.identity)).or_default().extend(
+            row.findings
+                .iter()
+                .filter(|finding| !finding.withdrawn)
+                .map(|finding| finding.identifier.primary.as_str()),
+        );
+    }
+    grouped
 }
 
 fn affecting(identifiers: &[AdvisoryIdentifier], present: &[&str]) -> Vec<AdvisoryIdentifier> {

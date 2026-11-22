@@ -121,8 +121,8 @@ pub use dependency_hovercard::{dependency_entry, dependency_hovercard, dependenc
 pub use dependency_policy_card::dependency_policy_card;
 pub use dependency_policy_row::dependency_policy_row;
 pub use dependency_row::{
-    dependency_delta_header, dependency_delta_row, dependency_group_row, dependency_inventory_row,
-    dependency_table_header,
+    advisory_chips, dependency_delta_header, dependency_delta_row, dependency_group_row,
+    dependency_inventory_row, dependency_table_header,
 };
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;

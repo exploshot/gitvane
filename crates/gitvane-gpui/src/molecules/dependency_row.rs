@@ -278,7 +278,7 @@ pub fn dependency_group_row(
     )
 }
 
-const DELTA_COLUMNS: [ColumnSpec; 7] = [
+const DELTA_COLUMNS: [ColumnSpec; 6] = [
     ColumnSpec {
         column: DependencyColumn::Package,
         label: copy::DEPENDENCY_COLUMN_PACKAGE,
@@ -295,26 +295,38 @@ const DELTA_COLUMNS: [ColumnSpec; 7] = [
         width: Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
     },
     ColumnSpec {
-        column: DependencyColumn::Current,
-        label: copy::DEPENDENCY_COLUMN_BASE,
-        width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
-    },
-    ColumnSpec {
-        column: DependencyColumn::Latest,
-        label: copy::DEPENDENCY_COLUMN_HEAD,
-        width: Some(theme::DEPENDENCY_COLUMN_VERSION_PX),
-    },
-    ColumnSpec {
         column: DependencyColumn::Update,
         label: copy::DEPENDENCY_COLUMN_CHANGE,
         width: Some(theme::DEPENDENCY_COLUMN_UPDATE_PX),
     },
     ColumnSpec {
+        column: DependencyColumn::Current,
+        label: copy::DEPENDENCY_COLUMN_VERSIONS,
+        width: Some(theme::DEPENDENCY_COLUMN_VERSIONS_PX),
+    },
+    ColumnSpec {
         column: DependencyColumn::Advisories,
         label: copy::DEPENDENCY_COLUMN_ADVISORIES,
-        width: Some(theme::DEPENDENCY_COLUMN_STATUS_PX),
+        width: Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX),
     },
 ];
+
+pub fn advisory_chips(introduced: Vec<String>, fixed: Vec<String>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .children(
+            introduced
+                .into_iter()
+                .map(|label| badge(copy::dependency_introduced_chip(label), BadgeTone::Danger)),
+        )
+        .children(
+            fixed
+                .into_iter()
+                .map(|label| badge(copy::dependency_fixed_chip(label), BadgeTone::Success)),
+        )
+}
 
 fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
     let palette = theme::palette();
@@ -327,28 +339,14 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
         DependencyColumn::Manifest => {
             frame.child(meta_text(SharedString::from(row.manifest.clone())))
         }
-        DependencyColumn::Current => {
-            frame.child(version_text(row.from.as_deref(), palette.text_secondary))
-        }
-        DependencyColumn::Latest => {
-            frame.child(version_text(row.to.as_deref(), palette.text_secondary))
-        }
+        DependencyColumn::Current => frame.child(version_text(
+            Some(&copy::dependency_version_span(row.from.as_deref(), row.to.as_deref())),
+            palette.text_secondary,
+        )),
         DependencyColumn::Update => {
             frame.child(div().child(badge(row.kind.label(), row.kind.tone())))
         }
-        _ => frame
-            .flex()
-            .items_center()
-            .gap_1()
-            .when(row.introduced > 0, |chips| {
-                chips.child(badge(
-                    copy::dependency_introduced_chip(row.introduced),
-                    BadgeTone::Danger,
-                ))
-            })
-            .when(row.fixed > 0, |chips| {
-                chips.child(badge(copy::dependency_fixed_chip(row.fixed), BadgeTone::Success))
-            }),
+        _ => frame.child(advisory_chips(row.introduced.clone(), row.fixed.clone())),
     }
 }
 

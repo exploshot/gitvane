@@ -16,16 +16,16 @@ use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
-    DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryDiff,
-    DependencyInventoryOutcome, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
-    DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, DependencyRelation,
-    DependencyUnavailable, Ecosystem, PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState,
+    DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryOutcome,
+    DependencyNode, DependencyOrigin, DependencyOriginOutcome, DependencyPolicy,
+    DependencyPolicyDraft, DependencyPolicyState, DependencyRelation, DependencyUnavailable,
+    Ecosystem, PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState,
 };
 
 use super::LoadGate;
 use super::dependency_compare::{
-    DependencyCompareSummary, DependencyDeltaDetailView, DependencyRefsView, RefSide, delta_body,
-    delta_detail, sort_deltas, visible_deltas,
+    CompareResult, DeltaFilter, DependencyCompareSummary, DependencyDeltaDetailView,
+    DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body, delta_detail,
 };
 use super::dependency_facets::{
     DependencyPolicyView, FacetFilter, FacetGroupView, FacetValue, policy_applies, policy_views,
@@ -64,7 +64,7 @@ pub enum DependencyAction {
     RevealRow(usize),
     ToggleCompare,
     SetRefMenu(Option<RefSide>),
-    PickRef(RefSide, usize),
+    PickRef(usize),
     SwapRefs,
     ToggleSidebar,
     ToggleGroupByRisk,
@@ -852,7 +852,7 @@ enum CompareLoad {
     #[default]
     Idle,
     Loading,
-    Ready(Box<DependencyInventoryDiff>),
+    Ready(Box<CompareResult>),
     Unavailable(DependencyUnavailable),
 }
 
@@ -896,7 +896,7 @@ struct InventoryState {
     sort: DependencySort,
     group_toggles: BTreeSet<RiskGroup>,
     menu: Option<usize>,
-    ref_menu: Option<RefSide>,
+    ref_menu: Option<(RefSide, Vec<String>)>,
     compare_selected: Option<usize>,
     base: String,
     head: String,
@@ -973,9 +973,10 @@ pub enum DependencyInventoryBody {
     NoManifests,
     NoMatches,
     Rows { lines: Vec<DependencyLineView>, total: usize, first: usize, shown: usize },
-    Delta { rows: Vec<DependencyDeltaRowView>, total: usize, first: usize, shown: usize },
+    Delta { rows: Vec<DependencyDeltaRowView>, total: usize, first: usize },
     Identical,
     PickBase,
+    SameRef,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1116,13 +1117,15 @@ impl DependencyInsightsModel {
         self.inventory.query = query;
     }
 
-    pub fn pick_ref(&mut self, side: RefSide, name: &str) {
+    pub fn pick_ref(&mut self, index: usize) -> Option<RefSide> {
         let state = &mut self.inventory;
+        let (side, choices) = state.ref_menu.take()?;
+        let name = choices.into_iter().nth(index)?;
         match side {
-            RefSide::Base => state.base = name.to_owned(),
-            RefSide::Head => state.head = name.to_owned(),
+            RefSide::Base => state.base = name,
+            RefSide::Head => state.head = name,
         }
-        state.ref_menu = None;
+        Some(side)
     }
 
     pub fn swap_refs(&mut self) -> bool {
@@ -1135,7 +1138,7 @@ impl DependencyInsightsModel {
         true
     }
 
-    pub fn set_ref_menu(&mut self, menu: Option<RefSide>) {
+    pub fn set_ref_menu(&mut self, menu: Option<(RefSide, Vec<String>)>) {
         self.inventory.ref_menu = menu;
     }
 
@@ -1143,8 +1146,12 @@ impl DependencyInsightsModel {
         self.inventory.compare.then(|| DependencyRefsView {
             base: self.compare_base().map(str::to_owned),
             head: self.head_ref().to_owned(),
-            menu: self.inventory.ref_menu,
-            swappable: self.compare_base().is_some(),
+            menu: self.inventory.ref_menu.as_ref().map(|(side, _)| *side),
+            choices: self
+                .inventory
+                .ref_menu
+                .as_ref()
+                .map_or_else(Vec::new, |(_, choices)| choices.clone()),
         })
     }
 
@@ -1153,18 +1160,24 @@ impl DependencyInsightsModel {
     }
 
     pub fn delta_detail_view(&self) -> Option<DependencyDeltaDetailView> {
-        let CompareLoad::Ready(diff) = &self.inventory.compare_load else {
+        let CompareLoad::Ready(result) = &self.inventory.compare_load else {
             return None;
         };
-        diff.changed.get(self.inventory.compare_selected?).map(delta_detail)
+        result.deltas.get(self.inventory.compare_selected?).map(delta_detail)
+    }
+
+    fn compare_keys(&self) -> Option<Vec<usize>> {
+        let CompareLoad::Ready(result) = &self.inventory.compare_load else {
+            return None;
+        };
+        let (query, manifests) = (self.inventory.normalised_query(), result.manifests());
+        let filter =
+            DeltaFilter { selected: &self.inventory.facets, query: &query, manifests: &manifests };
+        Some(filter.keys(result))
     }
 
     pub fn step_delta(&mut self, step: DependencyStep) -> Option<usize> {
-        let CompareLoad::Ready(diff) = &self.inventory.compare_load else {
-            return None;
-        };
-        let query = self.inventory.normalised_query();
-        let keys: Vec<usize> = visible_deltas(diff, &query).map(|(key, _)| key).collect();
+        let keys = self.compare_keys()?;
         let current = self
             .inventory
             .compare_selected
@@ -1183,18 +1196,14 @@ impl DependencyInsightsModel {
     }
 
     fn restored_selection_key(&self) -> Option<usize> {
-        let CompareLoad::Ready(diff) = &self.inventory.compare_load else {
+        let CompareLoad::Ready(result) = &self.inventory.compare_load else {
             return None;
         };
-        let wanted = &diff.changed.get(self.inventory.compare_selected?)?.identity;
+        let wanted = &result.deltas.get(self.inventory.compare_selected?)?.delta.identity;
         let InventoryLoad::Ready(data) = &self.inventory.load else {
             return None;
         };
-        data.nodes.iter().position(|node| {
-            node.identity.name == wanted.name
-                && node.identity.ecosystem == wanted.ecosystem
-                && node.identity.manifest_path == wanted.manifest_path
-        })
+        data.nodes.iter().position(|node| node.identity == *wanted)
     }
 
     pub fn comparing_refs(&self) -> bool {
@@ -1214,7 +1223,18 @@ impl DependencyInsightsModel {
     }
 
     pub fn toggle_group_by_risk(&mut self) {
-        self.inventory.flat = !self.inventory.flat;
+        let state = &mut self.inventory;
+        state.flat = !state.flat;
+        if let CompareLoad::Ready(result) = &mut state.compare_load {
+            let selected = state
+                .compare_selected
+                .and_then(|key| result.deltas.get(key))
+                .map(|entry| entry.delta.identity.clone());
+            result.order(!state.flat);
+            state.compare_selected = selected.and_then(|identity| {
+                result.deltas.iter().position(|entry| entry.delta.identity == identity)
+            });
+        }
     }
 
     pub fn sort_by(&mut self, column: DependencyColumn) {
@@ -1334,12 +1354,9 @@ impl DependencyInsightsModel {
         state.compare_load = CompareLoad::Idle;
         state.compare_selected = None;
         state.ref_menu = None;
+        state.facets.clear();
         state.sort = DependencySort::default();
-        if state.compare {
-            self.dismiss_selection();
-            return None;
-        }
-        restored.and_then(|key| self.select_row(key))
+        restored.and_then(|key| self.select_package(key))
     }
 
     pub fn toggle_facet(&mut self, value: FacetValue) {
@@ -1473,26 +1490,33 @@ impl DependencyInsightsModel {
         let generation = self.inventory.compares.begin();
         self.inventory.compare_load = CompareLoad::Idle;
         self.inventory.compare_selected = None;
+        self.inventory.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
         let base = self.compare_base()?.to_owned();
         let head = self.head_ref().to_owned();
+        if base == head {
+            return None;
+        }
         self.inventory.compare_load = CompareLoad::Loading;
         Some(DependencyCompareLoad { generation, base, head })
     }
 
     pub fn apply_compare(&mut self, generation: u64, outcome: DependencyCompareOutcome) {
+        let grouped = !self.inventory.flat;
         let load = match outcome {
-            DependencyCompareOutcome::Ready(mut diff) => {
-                sort_deltas(&mut diff);
-                CompareLoad::Ready(diff)
+            DependencyCompareOutcome::Ready(diff) => {
+                CompareLoad::Ready(Box::new(CompareResult::new(diff, grouped)))
             }
             DependencyCompareOutcome::Unavailable(reason) => CompareLoad::Unavailable(reason),
         };
         let state = &mut self.inventory;
-        settle(&state.compares, generation, &mut state.compare_load, load);
+        if settle(&state.compares, generation, &mut state.compare_load, load) {
+            self.inventory.compare_selected =
+                self.compare_keys().and_then(|keys| keys.first().copied());
+        }
     }
 
     pub fn compare_is_partial(&self) -> bool {
-        matches!(&self.inventory.compare_load, CompareLoad::Ready(diff) if diff.comparison.incomplete.is_some())
+        matches!(&self.inventory.compare_load, CompareLoad::Ready(result) if result.partial)
     }
 
     pub fn fail_compare(&mut self, generation: u64) -> bool {
@@ -1505,6 +1529,10 @@ impl DependencyInsightsModel {
             self.inventory.compare_selected = Some(key);
             return None;
         }
+        self.select_package(key)
+    }
+
+    fn select_package(&mut self, key: usize) -> Option<DependencySelection> {
         let InventoryLoad::Ready(data) = &self.inventory.load else {
             return None;
         };
@@ -1531,7 +1559,7 @@ impl DependencyInsightsModel {
 
     pub fn reload_selection(&mut self, scan: bool) -> Option<DependencySelection> {
         let key = self.inventory.selected.as_ref()?.key;
-        let selection = self.select_row(key)?;
+        let selection = self.select_package(key)?;
         if let Some(selected) = self.inventory.selected.as_mut() {
             selected.scanned = scan;
         }
@@ -1759,7 +1787,6 @@ impl DependencyInsightsModel {
     ) -> DependencyInventoryView {
         let state = &self.inventory;
         let query = state.normalised_query();
-        let mut window = Some(window);
         let mut view = DependencyInventoryView {
             body: DependencyInventoryBody::Loading,
             facets: Vec::new(),
@@ -1772,6 +1799,10 @@ impl DependencyInsightsModel {
             manifests: 0,
             packages: 0,
         };
+        if state.compare {
+            self.apply_delta_view(&mut view, &query, window);
+            return view;
+        }
         match &state.load {
             InventoryLoad::Idle => view.body = DependencyInventoryBody::NoManifests,
             InventoryLoad::Failed => {
@@ -1799,7 +1830,7 @@ impl DependencyInsightsModel {
                 } else if lines.is_empty() {
                     DependencyInventoryBody::NoMatches
                 } else {
-                    let range = window.take().map_or(0..0, |window| window(lines.len()));
+                    let range = window(lines.len());
                     let first = range.start;
                     let total = lines.len();
                     let grouped = !state.flat;
@@ -1837,25 +1868,25 @@ impl DependencyInsightsModel {
                 };
             }
         }
-        if state.compare {
-            self.apply_delta_body(&mut view, &query, window);
-        }
         view
     }
 
-    fn apply_delta_body(
+    fn apply_delta_view(
         &self,
         view: &mut DependencyInventoryView,
         query: &str,
-        window: Option<impl FnOnce(usize) -> Range<usize>>,
+        window: impl FnOnce(usize) -> Range<usize>,
     ) {
         let state = &self.inventory;
-        view.packages = 0;
-        if self.compare_base().is_none() {
+        if let InventoryLoad::Ready(data) = &state.load {
+            view.policies = policy_views(&state.policies, state.today, &data.nodes);
+        }
+        let Some(base) = self.compare_base() else {
             view.body = DependencyInventoryBody::PickBase;
             return;
-        }
+        };
         view.body = match &state.compare_load {
+            _ if base == self.head_ref() => DependencyInventoryBody::SameRef,
             CompareLoad::Loading => DependencyInventoryBody::Loading,
             CompareLoad::Idle => {
                 DependencyInventoryBody::Unavailable(copy::DEPENDENCY_COMPARE_FAILED)
@@ -1863,10 +1894,13 @@ impl DependencyInsightsModel {
             CompareLoad::Unavailable(reason) => {
                 DependencyInventoryBody::Unavailable(unavailable_line(*reason))
             }
-            CompareLoad::Ready(diff) => {
-                let (body, summary) = delta_body(diff, query, state.compare_selected, window);
+            CompareLoad::Ready(result) => {
+                let manifests = result.manifests();
+                let filter = DeltaFilter { selected: &state.facets, query, manifests: &manifests };
+                view.facets = filter.groups(&result.deltas);
+                view.packages = result.deltas.len();
+                let (body, summary) = delta_body(result, &filter, state.compare_selected, window);
                 view.summary = summary;
-                view.packages = diff.changed.len();
                 body
             }
         };

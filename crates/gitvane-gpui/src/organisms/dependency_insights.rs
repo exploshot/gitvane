@@ -155,7 +155,7 @@ pub fn dependency_inventory_panel(
         .child(section_title(copy::DEPENDENCY_INVENTORY_HEADING))
         .child(toolbar)
         .children(refs.map(|(base, head)| div().flex().gap_2().child(base).child(head)))
-        .children(dependency_chips(view, on_action))
+        .child(dependency_chips(view, on_action))
         .children(view.compare.as_ref().map(compare_section))
         .when(view.truncated, |panel| panel.child(muted_text(copy::DEPENDENCY_INVENTORY_TRUNCATED)))
         .child(

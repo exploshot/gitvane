@@ -20,6 +20,7 @@ mod context_gap;
 mod dashboard_panel;
 mod dependency_facet_row;
 mod dependency_hovercard;
+mod dependency_policy_row;
 mod dependency_row;
 mod derivation_editor;
 mod directory_row;
@@ -113,8 +114,9 @@ pub use context_gap::{GapAction, context_gap};
 pub use dashboard_panel::{
     PanelHeader, PanelState, dashboard_panel, dashboard_row, panel, panel_title, skeleton,
 };
-pub use dependency_facet_row::{dependency_facet_row, dependency_policy_row};
+pub use dependency_facet_row::dependency_facet_row;
 pub use dependency_hovercard::{dependency_entry, dependency_hovercard, dependency_status_icon};
+pub use dependency_policy_row::dependency_policy_row;
 pub use dependency_row::dependency_inventory_row;
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;

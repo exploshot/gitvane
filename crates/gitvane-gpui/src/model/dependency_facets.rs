@@ -58,11 +58,18 @@ impl FacetValue {
         }
     }
 
+    pub fn slug(self) -> String {
+        format!("{self:?}")
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+            .collect()
+    }
+
     fn matches(self, node: &DependencyNode, facts: &NodeFacts, manifests: &[String]) -> bool {
         match self {
             Self::Status(StatusFacet::Vulnerable) => facts.vulnerable,
             Self::Status(StatusFacet::Outdated) => facts.outdated,
-            Self::Status(StatusFacet::UpToDate) => !facts.vulnerable && !facts.outdated,
+            Self::Status(StatusFacet::UpToDate) => facts.current && !facts.vulnerable,
             Self::Ecosystem(ecosystem) => node.identity.ecosystem == ecosystem,
             Self::Manifest(index) => manifests.get(index) == Some(&node.manifest),
             Self::Relation(RelationFacet::Direct) => {
@@ -74,6 +81,12 @@ impl FacetValue {
         }
     }
 }
+
+pub const CHIP_FACETS: [FacetValue; 3] = [
+    FacetValue::Status(StatusFacet::Vulnerable),
+    FacetValue::Status(StatusFacet::Outdated),
+    FacetValue::Relation(RelationFacet::Direct),
+];
 
 const STATUS_FACETS: [(StatusFacet, &str); 3] = [
     (StatusFacet::Vulnerable, copy::DEPENDENCY_FILTER_VULNERABLE),
@@ -195,7 +208,7 @@ pub fn policy_views(
     nodes: &[DependencyNode],
 ) -> Vec<DependencyPolicyView> {
     let mut ordered: Vec<&DependencyPolicy> = policies.iter().collect();
-    ordered.sort_by_key(|policy| (policy.until_day.is_none(), policy.until_day));
+    ordered.sort_by_key(|policy| (policy.until_day.is_none(), policy.until_day, &policy.package));
     ordered
         .into_iter()
         .map(|policy| DependencyPolicyView {

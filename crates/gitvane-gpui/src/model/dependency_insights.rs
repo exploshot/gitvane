@@ -600,6 +600,7 @@ impl DependencyInsightsModel {
 #[derive(Debug)]
 pub(super) struct NodeFacts {
     pub(super) outdated: bool,
+    pub(super) current: bool,
     pub(super) vulnerable: bool,
     status: DependencyStatus,
     pub(super) search: String,
@@ -621,11 +622,12 @@ impl InventoryData {
             ReleaseFetch::Fetched(fetched) => {
                 for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
                     if matches!(node.relation, DependencyRelation::Direct) {
-                        facts.outdated = fetched.rows.iter().any(|row| {
-                            row.outdated
-                                && row.identity == node.identity
+                        let row = fetched.rows.iter().find(|row| {
+                            row.identity == node.identity
                                 && row.resolved_version == node.resolved_version
                         });
+                        facts.outdated = row.is_some_and(|row| row.outdated);
+                        facts.current = row.is_some_and(|row| !row.outdated);
                     }
                 }
             }
@@ -692,6 +694,12 @@ struct InventoryState {
     base: String,
     head: String,
     selected: Option<TabDetail>,
+}
+
+impl InventoryState {
+    fn normalised_query(&self) -> String {
+        self.query.trim().to_lowercase()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -770,6 +778,7 @@ fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts 
     };
     NodeFacts {
         outdated: false,
+        current: false,
         vulnerable: status == DependencyInsightStatus::Vulnerable,
         status: status_copy(Some(status)),
         search: node.identity.name.to_lowercase(),
@@ -895,7 +904,7 @@ impl DependencyInsightsModel {
             return None;
         };
         let state = &self.inventory;
-        let query = state.query.trim().to_lowercase();
+        let query = state.normalised_query();
         let filter =
             FacetFilter { selected: &state.facets, query: &query, manifests: &data.manifests };
         let shown = data
@@ -949,6 +958,14 @@ impl DependencyInsightsModel {
                     .iter()
                     .map(|node| node_facts(node, &read.direct))
                     .collect();
+                self.inventory.facets.retain(|value| match value {
+                    FacetValue::Ecosystem(ecosystem) => read
+                        .inventory
+                        .nodes
+                        .iter()
+                        .any(|node| node.identity.ecosystem == *ecosystem),
+                    _ => true,
+                });
                 let mut manifests: Vec<String> =
                     read.inventory.nodes.iter().map(|node| node.manifest.clone()).collect();
                 manifests.sort();
@@ -1157,7 +1174,7 @@ impl DependencyInsightsModel {
         window: impl FnOnce(usize) -> Range<usize>,
     ) -> DependencyInventoryView {
         let state = &self.inventory;
-        let query = state.query.trim().to_lowercase();
+        let query = state.normalised_query();
         let selected = state.selected.as_ref().map(|selected| selected.key);
         let compare = self.compare_body();
         let mut view = DependencyInventoryView {

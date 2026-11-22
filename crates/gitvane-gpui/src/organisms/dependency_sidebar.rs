@@ -94,7 +94,7 @@ fn facets_sections<'a>(
     view: &'a DependencyInventoryView,
     on_action: &'a ActionHandler<DependencyAction>,
 ) -> impl Iterator<Item = Div> + 'a {
-    view.facets.iter().filter(|group| !group.rows.is_empty()).map(|group| {
+    view.facets.iter().filter(|group| !group.rows.is_empty()).map(move |group| {
         section(
             group.group.title(),
             group.rows.iter().map(|row| dependency_facet_row(row, on_action)),
@@ -105,16 +105,19 @@ fn facets_sections<'a>(
 fn policies_section(
     view: &DependencyInventoryView,
     on_action: &ActionHandler<DependencyAction>,
-) -> Option<Div> {
-    (!view.policies.is_empty()).then(|| {
-        section(
-            copy::dependency_policies_heading(view.policies.len()),
+) -> Div {
+    let rows =
+        view.policies.iter().enumerate().map(|(index, policy)| {
+            dependency_policy_row(index, policy, on_action).into_any_element()
+        });
+    section(
+        copy::dependency_policies_heading(view.policies.len()),
+        rows.chain(
             view.policies
-                .iter()
-                .enumerate()
-                .map(|(index, policy)| dependency_policy_row(index, policy, on_action)),
-        )
-    })
+                .is_empty()
+                .then(|| muted_text(copy::DEPENDENCY_POLICIES_NONE).into_any_element()),
+        ),
+    )
 }
 
 fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
@@ -162,6 +165,6 @@ pub fn dependency_sidebar(
         .overflow_y_scroll()
         .child(view_section(&props, on_action))
         .children(facets_sections(props.view, on_action))
-        .children(policies_section(props.view, on_action))
+        .child(policies_section(props.view, on_action))
         .child(data_section(&props, on_action))
 }

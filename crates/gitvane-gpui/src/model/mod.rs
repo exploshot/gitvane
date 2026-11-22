@@ -158,8 +158,8 @@ pub use context_menu::{
 };
 pub use coupling::{Notice, coupling_notices};
 pub use dependency_facets::{
-    DependencyPolicyView, FacetGroup, FacetGroupView, FacetRowView, FacetValue, PolicyExpiry,
-    RelationFacet, StatusFacet,
+    CHIP_FACETS, DependencyPolicyView, FacetGroup, FacetGroupView, FacetRowView, FacetValue,
+    PolicyExpiry, RelationFacet, StatusFacet,
 };
 pub use dependency_insights::{
     DependencyAction, DependencyCompareBody, DependencyCompareLoad, DependencyCompareOutcome,

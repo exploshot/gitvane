@@ -23,6 +23,7 @@ pub const DEPENDENCY_FACET_MANIFEST: &str = "Manifest";
 pub const DEPENDENCY_FACET_RELATION: &str = "Direct / transitive";
 pub const DEPENDENCY_FACET_UP_TO_DATE: &str = "Up to date";
 pub const DEPENDENCY_CLEAR_FILTERS: &str = "Clear filters";
+pub const DEPENDENCY_POLICIES_NONE: &str = "No active policies.";
 pub const DEPENDENCY_POLICY_NEVER: &str = "no expiry";
 pub const DEPENDENCY_POLICY_EXPIRED: &str = "expired";
 pub const DEPENDENCY_POLICY_DEFER: &str = "defer";

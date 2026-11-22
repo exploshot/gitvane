@@ -98,18 +98,11 @@ pub fn inventory_with_direct(
 }
 
 pub fn diff_inventories(
-    base: (&DependencyInventory, &[DependencyInsight]),
-    head: (&DependencyInventory, &[DependencyInsight]),
-) -> Result<DependencyInventoryDiff> {
-    diff_inventories_with(base, head, None)
-}
-
-pub fn diff_inventories_with(
     (base, base_rows): (&DependencyInventory, &[DependencyInsight]),
     (head, head_rows): (&DependencyInventory, &[DependencyInsight]),
     incomplete: Option<DependencyReadLimit>,
 ) -> Result<DependencyInventoryDiff> {
-    let comparison = compare_dependencies_with(base_rows, head_rows, incomplete.is_some())?;
+    let comparison = compare_dependencies_with(base_rows, head_rows, incomplete)?;
     let base_nodes = by_identity(base);
     let head_nodes = by_identity(head);
     let mut changed = Vec::new();
@@ -127,7 +120,7 @@ pub fn diff_inventories_with(
             }));
         }
     }
-    Ok(DependencyInventoryDiff { comparison, changed, incomplete })
+    Ok(DependencyInventoryDiff { comparison, changed })
 }
 
 fn by_identity(

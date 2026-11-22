@@ -120,7 +120,6 @@ pub fn dependency_detail_pane(
         .overflow_y_scroll()
         .child(heading)
         .child(muted_text(SharedString::from(view.summary.clone())))
-        .children(view.partial.map(muted_text))
         .child(actions)
         .children(view.origin.as_ref().map(|origin| origin_row(origin, on_action)))
         .children(

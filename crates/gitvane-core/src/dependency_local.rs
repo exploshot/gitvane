@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dependency_insights::inventory::diff_inventories_with;
+use dependency_insights::inventory::diff_inventories;
 use dependency_insights::policy::{
     RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, risk_group, update_kind,
 };
@@ -195,7 +195,6 @@ pub struct DependencyDetail {
     pub online: bool,
     pub insights: Vec<DependencyInsight>,
     pub comparison: DependencyComparison,
-    pub incomplete: Option<DependencyReadLimit>,
     pub corpus: shared_types::AdvisoryCorpusStatus,
 }
 
@@ -211,11 +210,8 @@ pub fn detail_from(
         online: online_scan_available(settings),
         insights: file_insights(manifest, head),
         comparison: dependency_insights::compare::compare_dependencies_with(
-            base,
-            head,
-            incomplete.is_some(),
+            base, head, incomplete,
         )?,
-        incomplete,
         corpus: corpus_status(directory, settings)?,
     })
 }
@@ -527,7 +523,7 @@ where
     match (base?, head?) {
         (DependencyInventoryOutcome::Ready(base), DependencyInventoryOutcome::Ready(head)) => {
             let incomplete = base.incomplete.or(head.incomplete);
-            let diff = diff_inventories_with(
+            let diff = diff_inventories(
                 (&base.inventory, &base.direct),
                 (&head.inventory, &head.direct),
                 incomplete,

@@ -591,6 +591,7 @@ fn an_empty_comparison_round_trips_and_the_ingest_limits_bound_one_another() {
             source: PackageSource::Git,
             ..registry_identity()
         }],
+        incomplete: None,
     };
     let encoded = serde_json::to_value(&comparison).expect("serialize comparison");
     assert_eq!(encoded["incomparable"][0]["source"], json!("git"));
@@ -671,6 +672,7 @@ fn comparison_provenance_round_trips_each_side_and_requires_both_fields() {
         added: Vec::new(),
         removed: Vec::new(),
         incomparable: vec![registry_identity()],
+        incomplete: None,
     };
     let encoded = serde_json::to_value(&comparison).expect("encode");
     let decoded: DependencyComparison = serde_json::from_value(encoded.clone()).expect("decode");

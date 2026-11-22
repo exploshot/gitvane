@@ -203,7 +203,6 @@ pub struct DependencyDetailView {
     pub comparison: Vec<String>,
     pub evidence: Vec<String>,
     pub corpus: Vec<String>,
-    pub partial: Option<&'static str>,
     pub facts: Option<PackageFactsView>,
 }
 
@@ -493,7 +492,6 @@ fn detail_view(
         .chain(evidence_lines(copy::DEPENDENCY_HEAD_EVIDENCE, &detail.comparison.head_provenance))
         .collect(),
         corpus: corpus_lines(&detail.corpus),
-        partial: detail.incomplete.map(|_| copy::DEPENDENCY_PARTIAL),
         facts: None,
     }
 }
@@ -972,7 +970,7 @@ pub enum DependencyInventoryBody {
 pub enum DependencyCompareBody {
     Loading,
     Unavailable(&'static str),
-    Ready { lines: Vec<String>, changes: Vec<String>, partial: Option<&'static str> },
+    Ready { lines: Vec<String>, changes: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1410,7 +1408,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn compare_is_partial(&self) -> bool {
-        matches!(&self.inventory.compare_load, CompareLoad::Ready(diff) if diff.incomplete.is_some())
+        matches!(&self.inventory.compare_load, CompareLoad::Ready(diff) if diff.comparison.incomplete.is_some())
     }
 
     pub fn fail_compare(&mut self, generation: u64) -> bool {
@@ -1674,7 +1672,6 @@ impl DependencyInsightsModel {
                 Some(DependencyCompareBody::Unavailable(unavailable_line(*reason)))
             }
             CompareLoad::Ready(diff) => Some(DependencyCompareBody::Ready {
-                partial: diff.incomplete.map(|_| copy::DEPENDENCY_PARTIAL),
                 lines: comparison_lines(&diff.comparison),
                 changes: diff
                     .changed

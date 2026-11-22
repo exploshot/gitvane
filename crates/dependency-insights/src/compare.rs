@@ -33,13 +33,13 @@ pub fn compare_dependencies(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
 ) -> Result<DependencyComparison> {
-    compare_dependencies_with(base, head, false)
+    compare_dependencies_with(base, head, None)
 }
 
 pub fn compare_dependencies_with(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
-    partial: bool,
+    incomplete: Option<DependencyReadLimit>,
 ) -> Result<DependencyComparison> {
     let base_provenance = bundle_provenance(base)?;
     let head_provenance = bundle_provenance(head)?;
@@ -54,6 +54,7 @@ pub fn compare_dependencies_with(
         added: Vec::new(),
         removed: Vec::new(),
         incomparable: Vec::new(),
+        incomplete,
     };
     let keys: BTreeSet<_> = base_groups.keys().chain(head_groups.keys()).collect();
     let mut before = Vec::new();

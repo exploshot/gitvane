@@ -71,17 +71,14 @@ fn compare_section(body: &DependencyCompareBody) -> Div {
             Some(copy::DEPENDENCY_UNAVAILABLE_DETAIL),
             DEPENDENCIES_EMPTY_SELECTOR,
         ),
-        DependencyCompareBody::Ready { lines, changes, partial } => div()
-            .flex()
-            .flex_col()
-            .children(partial.map(muted_text))
-            .child(section_title(copy::DEPENDENCY_COMPARE_CHANGED))
-            .children(
+        DependencyCompareBody::Ready { lines, changes } => {
+            div().flex().flex_col().child(section_title(copy::DEPENDENCY_COMPARE_CHANGED)).children(
                 changes
                     .iter()
                     .chain(lines)
                     .map(|line| muted_text(SharedString::from(line.clone()))),
-            ),
+            )
+        }
     }
 }
 

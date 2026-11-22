@@ -576,6 +576,7 @@ pub struct DependencyComparison {
     pub added: Vec<DependencyIdentity>,
     pub removed: Vec<DependencyIdentity>,
     pub incomparable: Vec<DependencyIdentity>,
+    pub incomplete: Option<DependencyReadLimit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -617,7 +618,6 @@ pub struct DependencyVersionChange {
 pub struct DependencyInventoryDiff {
     pub comparison: DependencyComparison,
     pub changed: Vec<DependencyVersionChange>,
-    pub incomplete: Option<DependencyReadLimit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

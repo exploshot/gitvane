@@ -164,7 +164,8 @@ fn diffed(
     let head_rows = revision::analyze(&head, &[Ecosystem::CratesIo])?;
     let base_inventory = cargo_inventory(base);
     let head_inventory = cargo_inventory(head);
-    let diff = diff_inventories((&base_inventory, &base_rows), (&head_inventory, &head_rows))?;
+    let diff =
+        diff_inventories((&base_inventory, &base_rows), (&head_inventory, &head_rows), None)?;
     Ok((base_inventory, head_inventory, diff))
 }
 
@@ -195,7 +196,7 @@ fn diff_pairs_a_version_that_is_not_semver_instead_of_dropping_it() {
     }
     assert_eq!(renamed, 2);
     let diff =
-        diff_inventories((&base, &[]), (&head, &[])).expect("non-semver versions are paired");
+        diff_inventories((&base, &[]), (&head, &[]), None).expect("non-semver versions are paired");
     assert!(!diff.changed.is_empty());
     assert_eq!(diff.changed.len(), renamed);
 }

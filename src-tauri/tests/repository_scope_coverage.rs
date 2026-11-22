@@ -907,7 +907,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 223] = [
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::prepare_grant"),
     ("../crates/workspace-runtime/src/repository_scope.rs", "pin_authorized_directory"),
     ("../crates/workspace-runtime/src/repository_scope.rs", "pin_resolved_common_directory"),
-    ("../crates/workspace-runtime/src/repository_scope.rs", "registered_worktree"),
+    ("../crates/workspace-runtime/src/repository_scope.rs", "listed_worktree"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::is_listed_by_a_granted_repository",

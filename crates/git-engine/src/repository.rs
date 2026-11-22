@@ -1169,10 +1169,8 @@ fn workdir_git_file(workdir: &Path) -> Result<AdmissionFile, Error> {
 }
 
 fn gitdir_link(workdir: &Path, bytes: Vec<u8>) -> Result<AdmissionFile, Error> {
-    let target = match std::str::from_utf8(&bytes) {
-        Ok(text) => text.strip_prefix(GITDIR_FILE_PREFIX),
-        Err(_) => None,
-    };
+    let target =
+        std::str::from_utf8(&bytes).ok().and_then(|text| text.strip_prefix(GITDIR_FILE_PREFIX));
     match target {
         Some(target) => canonical_directory(&workdir.join(target.trim())).map(AdmissionFile::Link),
         None => Ok(AdmissionFile::Bytes(bytes)),

@@ -835,6 +835,7 @@ impl RepositoryScope {
             Some(grant) => {
                 if grant.source == GrantSource::LinkedWorktree {
                     let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
+                    git_pointer_metadata(&canonical)?;
                     listed_worktree(&canonical)?;
                 }
                 Ok(grant)
@@ -1050,16 +1051,20 @@ fn listed_worktree(canonical: &Path) -> shared_errors::Result<()> {
     }
 }
 
-fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
-    let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let git_metadata = canonical.join(GIT_DIRECTORY);
-    let metadata = git_metadata.metadata().map_err(|error| {
+fn git_pointer_metadata(canonical: &Path) -> shared_errors::Result<std::fs::Metadata> {
+    canonical.join(GIT_DIRECTORY).metadata().map_err(|error| {
         classify_authorized_repository_path_error(
             canonical,
             error,
             REPOSITORY_SCOPE_METADATA_OPERATION,
         )
-    })?;
+    })
+}
+
+fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
+    let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
+    let git_metadata = canonical.join(GIT_DIRECTORY);
+    let metadata = git_pointer_metadata(canonical)?;
     if metadata.is_dir() {
         let directory = git_metadata.canonicalize().map_err(|error| {
             classify_authorized_repository_path_error(
@@ -1339,18 +1344,18 @@ impl RepositoryScope {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        #[cfg(unix)]
-        let (directory_identity, directory_pin) =
-            pin_authorized_directory(path, &canonical, &grant)?;
-        #[cfg(not(unix))]
-        let (directory_identity, directory_pin) = RepositoryIdentity::open_directory(&canonical)
-            .map_err(map_repository_identity_error)?;
+        let reusable = matches!(
+            RepositoryIdentity::from_directory(&canonical),
+            Ok(current) if current == grant.identity
+        );
         let metadata = match grant.granted_metadata.as_ref() {
-            Some(pinned) if directory_identity == grant.identity => {
+            Some(pinned) if reusable => {
                 if !pinned
                     .unchanged_on_disk(&canonical)
                     .map_err(|error| unavailable_at(error, path))?
                 {
+                    git_engine::repository_metadata(text)
+                        .map_err(|error| unavailable_at(error, path))?;
                     return Err(self.changed_grant_error(&grant, path));
                 }
                 pinned.clone()
@@ -1359,6 +1364,15 @@ impl RepositoryScope {
                 .map_err(|error| unavailable_at(error, path))?,
         };
         metadata_checkpoint();
+        #[cfg(unix)]
+        let (directory_identity, directory_pin) =
+            pin_authorized_directory(path, &canonical, &grant)?;
+        #[cfg(not(unix))]
+        let (directory_identity, directory_pin) = RepositoryIdentity::open_directory(&canonical)
+            .map_err(map_repository_identity_error)?;
+        if reusable && directory_identity != grant.identity {
+            return Err(refuse_repository(path));
+        }
         #[cfg(unix)]
         if let Some(common_pin) = grant.common_pin.as_deref()
             && !metadata.matches_common_directory(common_pin)?

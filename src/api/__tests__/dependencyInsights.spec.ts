@@ -179,7 +179,7 @@ it('rejects the wrong exact version and selection generation', async () => {
   mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: wrong })
   await expect(load()).rejects.toMatchObject({ ipcError: { code: 'validation' } })
   mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: {
-    schemaVersion: 2, scope: { ...dependencyScope, generation: 0 }, insights: [dependencyInsight()],
+    schemaVersion: 3, scope: { ...dependencyScope, generation: 0 }, insights: [dependencyInsight()],
     provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: false,
   } })
   await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
@@ -188,7 +188,7 @@ it('rejects the wrong exact version and selection generation', async () => {
 })
 
 it('refuses reports for another selection even when revisions match', async () => {
-  const data = { schemaVersion: 2, scope: { ...dependencyScope, selectionId: 'other-view' },
+  const data = { schemaVersion: 3, scope: { ...dependencyScope, selectionId: 'other-view' },
     insights: [dependencyInsight()], provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: false }
   mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data })
   mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
@@ -206,7 +206,7 @@ it('preserves mixed report bundles and rejects missing duplicate contradictory o
   cargo.provenance.bundleRevisionSha256 = 'b'.repeat(DEPENDENCY_PAYLOAD_LIMITS.digest)
   cargo.provenance.freshness = 'stale'
   cargo.status = 'stale'
-  const data: DependencyInsightReport = { schemaVersion: 2, scope: { ...dependencyScope, ecosystems: ['npm', 'cratesIo'] },
+  const data: DependencyInsightReport = { schemaVersion: 3, scope: { ...dependencyScope, ecosystems: ['npm', 'cratesIo'] },
     insights: [npm, cargo], provenance: [npm, cargo].map(row => ({ ecosystem: row.identity.ecosystem, provenance: row.provenance })), truncated: false }
   mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data })
   const result = await api.analyzeDependencies('/repo', data.scope)
@@ -248,7 +248,7 @@ it('preserves different comparison sides and refuses missing or malformed side e
 })
 
 it('accepts an empty report only with empty provenance', async () => {
-  const data = { schemaVersion: 2, scope: dependencyScope, insights: [], provenance: [], truncated: false }
+  const data = { schemaVersion: 3, scope: dependencyScope, insights: [], provenance: [], truncated: false }
   mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data })
   await expect(api.analyzeDependencies('/repo', dependencyScope)).resolves.toEqual(data)
   mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: { ...data,
@@ -265,7 +265,7 @@ it('preserves selective registry refusals and rejects a redirected row marked cl
   redirected.resolved = null
   redirected.status = 'unsupported'
   redirected.releases.state = 'unsupported'
-  const report: DependencyInsightReport = { schemaVersion: 2, scope: dependencyScope,
+  const report: DependencyInsightReport = { schemaVersion: 3, scope: dependencyScope,
     insights: [publicRow, redirected], provenance: [{ ecosystem: 'npm', provenance: publicRow.provenance }], truncated: false }
   mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: report })
   const received = await api.analyzeDependencies('/repo', dependencyScope)
@@ -294,7 +294,7 @@ it('snapshots requested selectors and report scope before awaiting responses', a
   const analyzing = api.analyzeDependencies('/repo', scope)
   scope.generation += 1
   scope.ecosystems.push('cratesIo')
-  pending.resolve({ status: 'ok', data: { schemaVersion: 2, scope: requested,
+  pending.resolve({ status: 'ok', data: { schemaVersion: 3, scope: requested,
     insights: [dependencyInsight()], provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: false } })
   await expect(analyzing).resolves.toMatchObject({ scope: requested })
   expect(mocks.analyzeDependencies).toHaveBeenCalledWith({ repoPath: '/repo', review: null }, requested)
@@ -318,7 +318,7 @@ it('preserves per-row release results for distinct constraints and installed ver
   second.declared.raw = '^2'
   second.resolved = { version: '2.0.0', span: null, lockfilePath: 'pnpm-lock.yaml' }
   second.releases = { state: 'known', latestWithinConstraint: '2.0.0', latestStableOverall: '2.0.0', majorUpgrade: false }
-  const data = { schemaVersion: 2, scope: dependencyScope, insights: [first, second],
+  const data = { schemaVersion: 3, scope: dependencyScope, insights: [first, second],
     provenance: [{ ecosystem: first.identity.ecosystem, provenance: first.provenance }], truncated: false }
   mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
   const result = await api.scanDependenciesOnline('/repo', dependencyScope, [])
@@ -360,7 +360,7 @@ it('preserves unsupported empty constraints alongside normal release rows', asyn
   unsupported.releases = { state: 'unsupported', latestWithinConstraint: null, latestStableOverall: null, majorUpgrade: false }
   const normal = dependencyInsight('normal')
   normal.releases = { state: 'known', latestWithinConstraint: '1.9.0', latestStableOverall: '2.0.0', majorUpgrade: true }
-  const data: DependencyInsightReport = { schemaVersion: 2, scope: dependencyScope,
+  const data: DependencyInsightReport = { schemaVersion: 3, scope: dependencyScope,
     insights: [unsupported, normal], provenance: [{ ecosystem: 'npm', provenance: normal.provenance }], truncated: false }
   mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
   const report = await api.scanDependenciesOnline('/repo', dependencyScope, [])
@@ -373,7 +373,7 @@ it('forwards a null-path review target through all four dependency commands', as
     review: { connectionId: 'account', remoteId: 'remote', fullPath: 'owner/repo', number: 2 } }
   const row = dependencyInsight()
   const selector = { identity: row.identity, version: row.resolved?.version ?? null }
-  const data: DependencyInsightReport = { schemaVersion: 2, scope: dependencyScope, insights: [row],
+  const data: DependencyInsightReport = { schemaVersion: 3, scope: dependencyScope, insights: [row],
     provenance: [{ ecosystem: row.identity.ecosystem, provenance: row.provenance }], truncated: false }
   mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: row })
   mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data })

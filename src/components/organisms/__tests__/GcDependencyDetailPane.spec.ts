@@ -375,7 +375,7 @@ it('refreshes selected details explicitly and keeps online scan gated by setting
   if (scope === undefined) throw new Error('Selection required')
   const row = dependencyInsight()
   row.releases = { state: 'known', latestWithinConstraint: '1.8.0', latestStableOverall: '2.0.0', majorUpgrade: true }
-  const data = { schemaVersion: 2, scope, insights: [row],
+  const data = { schemaVersion: 3, scope, insights: [row],
     provenance: [{ ecosystem: row.identity.ecosystem, provenance: row.provenance }], truncated: false }
   vi.mocked(api.scanDependenciesOnline).mockResolvedValue(data)
   vi.mocked(api.analyzeDependencies).mockResolvedValue(data)

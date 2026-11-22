@@ -2761,8 +2761,8 @@ impl RepositoryRuntime {
                     repository: &request.path,
                     directory: &source.directory,
                     manifest: &request.manifest,
-                    head: request.head.clone(),
-                    base: request.base.clone(),
+                    head: request.head,
+                    base: request.base,
                     scan: request.scan,
                 },
             )

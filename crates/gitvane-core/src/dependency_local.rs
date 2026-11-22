@@ -428,7 +428,7 @@ where
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DependencyCompareOutcome {
-    Ready(DependencyInventoryDiff),
+    Ready(Box<DependencyInventoryDiff>),
     Unavailable(DependencyUnavailable),
 }
 
@@ -507,7 +507,7 @@ where
         (DependencyInventoryOutcome::Ready(base), DependencyInventoryOutcome::Ready(head)) => {
             let diff =
                 diff_inventories((&base.inventory, &base.direct), (&head.inventory, &head.direct))?;
-            Ok(DependencyCompareOutcome::Ready(diff))
+            Ok(DependencyCompareOutcome::Ready(Box::new(diff)))
         }
         (DependencyInventoryOutcome::Unavailable { reason }, _)
         | (_, DependencyInventoryOutcome::Unavailable { reason }) => {

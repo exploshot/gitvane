@@ -894,13 +894,9 @@ impl DependencyInsightsModel {
         DependencyInventoryLoad { generation: state.loads.begin(), head }
     }
 
-    pub fn apply_inventory(
-        &mut self,
-        generation: u64,
-        outcome: DependencyInventoryOutcome,
-    ) -> bool {
+    pub fn apply_inventory(&mut self, generation: u64, outcome: DependencyInventoryOutcome) {
         if !self.inventory.loads.admits(generation) {
-            return false;
+            return;
         }
         self.inventory.load = match outcome {
             DependencyInventoryOutcome::Ready(read) => {
@@ -921,7 +917,6 @@ impl DependencyInsightsModel {
                 InventoryLoad::Unavailable(reason)
             }
         };
-        true
     }
 
     pub fn fail_inventory(&mut self, generation: u64) -> bool {
@@ -938,13 +933,13 @@ impl DependencyInsightsModel {
         Some(DependencyCompareLoad { generation, base, head })
     }
 
-    pub fn apply_compare(&mut self, generation: u64, outcome: DependencyCompareOutcome) -> bool {
+    pub fn apply_compare(&mut self, generation: u64, outcome: DependencyCompareOutcome) {
         let load = match outcome {
-            DependencyCompareOutcome::Ready(diff) => CompareLoad::Ready(diff),
+            DependencyCompareOutcome::Ready(diff) => CompareLoad::Ready(*diff),
             DependencyCompareOutcome::Unavailable(reason) => CompareLoad::Unavailable(reason),
         };
         let state = &mut self.inventory;
-        settle(&state.compares, generation, &mut state.compare_load, load)
+        settle(&state.compares, generation, &mut state.compare_load, load);
     }
 
     pub fn fail_compare(&mut self, generation: u64) -> bool {
@@ -1019,14 +1014,14 @@ impl DependencyInsightsModel {
         matches
     }
 
-    pub fn apply_origin(&mut self, generation: u64, outcome: DependencyOriginOutcome) -> bool {
+    pub fn apply_origin(&mut self, generation: u64, outcome: DependencyOriginOutcome) {
         let load = match outcome {
             DependencyOriginOutcome::Found(origin) => OriginLoad::Found(origin),
             DependencyOriginOutcome::Absent => OriginLoad::Absent,
             DependencyOriginOutcome::Unavailable { .. } => OriginLoad::Unavailable,
         };
         let state = &mut self.inventory;
-        settle(&state.origins, generation, &mut state.origin, load)
+        settle(&state.origins, generation, &mut state.origin, load);
     }
 
     pub fn fail_origin(&mut self, generation: u64) -> bool {
@@ -1045,7 +1040,6 @@ impl DependencyInsightsModel {
         let selected = self.inventory.selected.as_ref()?;
         let detail = selected.detail.as_ref()?;
         let mut view = detail_view(detail, &selected.name);
-        view.rows.retain(|row| row.name == selected.name);
         view.origin = match &self.inventory.origin {
             OriginLoad::Idle => None,
             OriginLoad::Loading => Some(DependencyOriginView {

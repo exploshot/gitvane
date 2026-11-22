@@ -1643,7 +1643,6 @@ pub const DEPENDENCIES_PANEL_SELECTOR: &str = "dependencies-panel";
 pub const DEPENDENCIES_SEARCH_ID: &str = "dependencies-search";
 pub const DEPENDENCIES_LIST_ID: &str = "dependencies-list";
 pub const DEPENDENCIES_EMPTY_SELECTOR: &str = "dependencies-empty";
-pub const DEPENDENCIES_COMPARE_ID: &str = "dependencies-compare";
 pub const DEPENDENCIES_BASE_ID: &str = "dependencies-compare-base";
 pub const DEPENDENCIES_HEAD_ID: &str = "dependencies-compare-head";
 pub const DEPENDENCIES_ORIGIN_ID: &str = "dependencies-origin";

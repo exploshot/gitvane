@@ -67,6 +67,7 @@ impl RepositoryView {
         } else {
             self.slot_diff(slot).new_paths()
         };
+        self.start_dependency_refresh(cx);
         let Some(load) = self.dependencies_mut(slot).begin(&changed) else {
             return;
         };

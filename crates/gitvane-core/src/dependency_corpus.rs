@@ -237,7 +237,7 @@ pub async fn run_corpus_refresh<L, LF, P>(
                     force: false,
                 };
                 let transport = providers::advisory::ReqwestAdvisoryTransport::new()?
-                    .announcing_first_request(Arc::clone(&announce));
+                    .announcing_first_request(announce);
                 sync.sync_if_due(directory, request, settings.sync_cadence_hours, &transport).await
             }
         },

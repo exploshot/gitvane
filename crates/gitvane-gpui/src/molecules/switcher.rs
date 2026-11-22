@@ -1,12 +1,12 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FocusHandle, FontWeight, MouseDownEvent, Role, SharedString, Stateful,
-    Window, div, px, rgb,
+    AnyElement, App, ClickEvent, Div, FocusHandle, FontWeight, MouseDownEvent, Role, SharedString,
+    Stateful, Window, div, px, rgb,
 };
 
 use crate::atoms::{
-    ClickHandler, FocusRing, IconName, IconSize, TooltipExt, control_chrome, focus_ring, icon_sized,
-    muted_text, named, pressable, section_title, toolbar_tab,
+    ClickHandler, FocusRing, IconName, IconSize, TooltipExt, control_chrome, focus_ring,
+    icon_sized, muted_text, named, pressable, section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};

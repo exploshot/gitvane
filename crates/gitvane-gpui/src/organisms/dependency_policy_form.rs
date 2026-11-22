@@ -146,12 +146,9 @@ fn duration_field(form: &PolicyFormView, on_action: &ActionHandler<DependencyAct
         .collect();
     field(
         copy::DEPENDENCY_POLICY_DURATION_LABEL,
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(segmented_control(durations))
-            .children(form.until.as_ref().map(|until| meta_text(SharedString::from(until.clone())))),
+        div().flex().flex_col().gap_1().child(segmented_control(durations)).children(
+            form.until.as_ref().map(|until| meta_text(SharedString::from(until.clone()))),
+        ),
     )
 }
 
@@ -192,9 +189,10 @@ pub fn dependency_policy_form(
         ))
         .child(field(copy::DEPENDENCY_POLICY_SCOPE_LABEL, segmented_control(scopes)))
         .children(form.shows_days.then(|| duration_field(form, on_action)))
-        .children((!form.advisories.is_empty()).then(|| {
-            waiver_fieldset(form, active(PolicyField::WaiverReason), on_action)
-        }))
+        .children(
+            (!form.advisories.is_empty())
+                .then(|| waiver_fieldset(form, active(PolicyField::WaiverReason), on_action)),
+        )
         .child(meta_text(SharedString::from(form.hint.clone())))
         .child(
             div()

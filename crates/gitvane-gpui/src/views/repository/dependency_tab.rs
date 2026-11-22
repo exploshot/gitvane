@@ -586,7 +586,11 @@ impl RepositoryView {
             )
         });
         let detail = model.selection_view().map(|selection| {
-            dependency_detail_pane(&selection, Some(self.dependency_policy_host(window, cx)), &handler)
+            dependency_detail_pane(
+                &selection,
+                Some(self.dependency_policy_host(window, cx)),
+                &handler,
+            )
         });
         let sidebar = model.sidebar_open().then(|| {
             dependency_sidebar(

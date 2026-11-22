@@ -12,8 +12,8 @@ use shared_types::{
 use super::detail::StatusCode;
 use crate::copy;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
-use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
+use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::{ConsequenceView, LoadGate, ManagementConfirmation};
 use crate::theme;
 
@@ -869,7 +869,8 @@ impl DiffModel {
 
     pub fn file_paths_at(&self, top: usize) -> Option<FilePaths<'_>> {
         let end = top.min(self.rows.len().checked_sub(1)?);
-        let file = self.rows.get(..=end)?.iter().filter(|row| matches!(row, DiffRow::File(_))).count();
+        let file =
+            self.rows.get(..=end)?.iter().filter(|row| matches!(row, DiffRow::File(_))).count();
         let index = file.checked_sub(1)?;
         let (old, new) = (self.old_path(index), self.new_path(index));
         let current = new.or(old)?;

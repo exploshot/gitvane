@@ -15,7 +15,7 @@ pub fn hunk_band() -> Div {
         .bg(rgb(theme::composite(palette.diff_surface, palette.diff_hunk_bg)))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::DIFF_FONT_PX))
-        .text_color(rgb(palette.diff_hunk_text))
+        .text_color(rgb(palette.text_muted))
 }
 
 pub fn hunk_header(text: SharedString, action: Option<AnyElement>) -> Div {

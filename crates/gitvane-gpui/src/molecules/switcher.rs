@@ -1,12 +1,12 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, FontWeight, MouseDownEvent, SharedString, Stateful, Window,
-    div, px, rgb,
+    AnyElement, App, Div, FocusHandle, FontWeight, MouseDownEvent, Role, SharedString, Stateful,
+    Window, div, px, rgb,
 };
 
 use crate::atoms::{
     ClickHandler, IconName, IconSize, TooltipExt, control_chrome, focus_ring, icon_sized,
-    muted_text, pressable, section_title, toolbar_tab,
+    muted_text, named, pressable, section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
@@ -53,11 +53,16 @@ fn segment(segment: Segment) -> AnyElement {
     let Segment { id, label, active, enabled, focus, on_click } = segment;
     let selector = id.clone();
     let tab = control_chrome(
-        pressable(
-            toolbar_tab(div().debug_selector(move || selector.to_string()), active).child(label),
-            id,
-            enabled,
-            on_click,
+        named(
+            pressable(
+                toolbar_tab(div().debug_selector(move || selector.to_string()), active)
+                    .child(label.clone()),
+                id,
+                enabled,
+                on_click,
+            ),
+            Role::Button,
+            label,
         ),
         enabled && !active,
     );

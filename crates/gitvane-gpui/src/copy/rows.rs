@@ -47,10 +47,6 @@ pub fn commit_row_name(short: &str, summary: &str, author: &str) -> String {
     format!("{short} {summary}, {author}")
 }
 
-pub fn hunk_action_name(action: &str, hunk: usize) -> String {
-    format!("{action}, hunk {}", hunk + 1)
-}
-
 pub fn changed_files(count: usize) -> String {
     match count {
         1 => "1 changed file".to_owned(),

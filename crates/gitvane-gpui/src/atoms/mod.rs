@@ -30,9 +30,7 @@ mod virtual_list;
 
 pub use avatar::avatar;
 pub use badge::{BadgeTone, badge, health_dot, icon_badge};
-pub use button::{
-    ButtonKind, back_action, button, chevron_action, control_button, named_text_action, text_action,
-};
+pub use button::{ButtonKind, back_action, button, chevron_action, control_button, text_action};
 pub use count_badge::count_badge;
 pub use diff_line::{
     LineDecoration, TokenHover, decorated_diff_line, diff_line, gutter_background, line_background,

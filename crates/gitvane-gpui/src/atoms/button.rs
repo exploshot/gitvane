@@ -35,42 +35,36 @@ pub fn button(
         ButtonKind::Ghost => (palette.border, gpui::Rgba::default(), palette.text_secondary),
         ButtonKind::Danger => (palette.danger, rgb(palette.surface_raised), palette.danger),
     };
-    pressable(
-        div()
-            .flex()
-            .items_center()
-            .min_h(px(theme::CONTROL_H_PX))
-            .px(px(theme::CONTROL_PAD_X_PX))
-            .rounded(px(theme::RADIUS_MD_PX))
-            .border_1()
-            .text_sm()
-            .border_color(rgb(border))
-            .bg(background)
-            .text_color(rgb(text))
-            .when(kind == ButtonKind::Primary, |frame| {
-                frame.font_weight(gpui::FontWeight::SEMIBOLD)
-            })
-            .child(label.into()),
-        id,
-        enabled,
-        on_click,
+    let label = label.into();
+    named(
+        pressable(
+            div()
+                .flex()
+                .items_center()
+                .min_h(px(theme::CONTROL_H_PX))
+                .px(px(theme::CONTROL_PAD_X_PX))
+                .rounded(px(theme::RADIUS_MD_PX))
+                .border_1()
+                .text_sm()
+                .border_color(rgb(border))
+                .bg(background)
+                .text_color(rgb(text))
+                .when(kind == ButtonKind::Primary, |frame| {
+                    frame.font_weight(gpui::FontWeight::SEMIBOLD)
+                })
+                .child(label.clone()),
+            id,
+            enabled,
+            on_click,
+        ),
+        Role::Button,
+        label,
     )
     .debug_selector(move || selector.to_string())
 }
 
 pub fn text_action(
     id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let label = label.into();
-    named_text_action(id, label.clone(), label, enabled, on_click)
-}
-
-pub fn named_text_action(
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
     label: impl Into<SharedString>,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -86,7 +80,7 @@ pub fn named_text_action(
             on_click,
         ),
         Role::Button,
-        name,
+        label,
     )
     .debug_selector(move || selector.to_string())
 }

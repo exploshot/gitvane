@@ -32,7 +32,6 @@ const MIN_STALE_AFTER_DAYS: u32 = 1;
 const MAX_STALE_AFTER_DAYS: u32 = 3650;
 const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
-pub const HEAD_START_POINT: &str = "HEAD";
 const SUBTREE_DEFAULT_REF: &str = "HEAD";
 const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
 const MANAGEMENT_FIELD_COUNT: usize = 3;
@@ -417,21 +416,6 @@ enum Pending {
     RemoveSelectedBranches,
     RemoveSubmodule(usize),
     RemoveRemote(usize),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BranchStart {
-    Head,
-    Commit(String),
-}
-
-impl BranchStart {
-    fn render(self) -> String {
-        match self {
-            Self::Head => HEAD_START_POINT.to_owned(),
-            Self::Commit(oid) => oid,
-        }
-    }
 }
 
 #[derive(Debug, Default)]
@@ -1107,7 +1091,7 @@ impl ManagementModel {
         })
     }
 
-    pub fn create_branch(&self, start: BranchStart) -> Result<ManagementPlan, ManagementRefusal> {
+    pub fn create_branch(&self, start_point: &str) -> Result<ManagementPlan, ManagementRefusal> {
         let name = self.drafts[PRIMARY_FIELD].trim();
         if name.is_empty() {
             return Err(ManagementRefusal::EmptyName);
@@ -1117,7 +1101,7 @@ impl ManagementModel {
             operation: MutationOperation::CreateBranch {
                 request: BranchCreateRequest {
                     branch_name: name.to_owned(),
-                    start_point: start.render(),
+                    start_point: start_point.to_owned(),
                 },
             },
             job: copy::JOB_CREATING_BRANCH,

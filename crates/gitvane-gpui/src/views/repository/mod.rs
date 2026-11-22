@@ -80,9 +80,9 @@ use crate::model::{
     SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
     WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, next_hit,
-    reorder_block, row_scroll_offset_px, short_oid, sidebar_sections, sidebar_stops, stash_label,
-    tracker_index, unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    reorder_block, row_scroll_offset_px, scroll_into_view, short_oid, sidebar_sections,
+    sidebar_stops, stash_label, tracker_index, unavailable_line, watch_start_effect, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab};
 use crate::molecules::{
@@ -2847,28 +2847,22 @@ impl RepositoryView {
     }
 
     fn open_branch_form_at(&mut self, target: Option<String>, cx: &mut Context<Self>) {
-        let Some(sha) = target.filter(|sha| self.graph.display_index(sha).is_some()) else {
+        let Some((sha, row)) = target.and_then(|sha| {
+            let row = self.graph.display_index(&sha)?;
+            Some((sha, row))
+        }) else {
             self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx);
             return;
         };
         self.close_panels();
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
-        self.reveal_graph_row(&sha);
+        let viewport = f32::from(self.graph_scroll.bounds().size.height);
+        let offset = -f32::from(self.graph_scroll.offset().y);
+        let target_offset = scroll_into_view(row, theme::COMMIT_ROW_HEIGHT_PX, viewport, offset);
+        self.graph_scroll.set_offset(gpui::point(px(0.0), px(-target_offset)));
         self.management.open_branch_form(sha);
         cx.notify();
-    }
-
-    fn reveal_graph_row(&mut self, sha: &str) {
-        let Some(row) = self.graph.display_index(sha) else {
-            return;
-        };
-        let top = row_scroll_offset_px(row);
-        let scrolled = -f32::from(self.graph_scroll.offset().y);
-        let height = f32::from(self.graph_scroll.bounds().size.height);
-        if top < scrolled || top + theme::COMMIT_ROW_HEIGHT_PX > scrolled + height {
-            self.scroll_graph_to_sha(sha);
-        }
     }
 
     fn toggle_branch_form(&mut self, cx: &mut Context<Self>) {

@@ -2,10 +2,10 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    BranchStart, ContextCommand, HEAD_START_POINT, HealthTableRow, HistoryPurgeModel, Listing,
-    ManagementAction, ManagementBody, ManagementModel, ManagementRefusal, ManagementTab,
-    PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit, SubtreeMode, items,
-    mutation_unavailable_reason, purge_job_id, remove_worktree_plan, repository_name,
+    ContextCommand, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
+    ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
+    PurgeTarget, SizeAudit, SubtreeMode, items, mutation_unavailable_reason, purge_job_id,
+    remove_worktree_plan, repository_name,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
@@ -694,12 +694,12 @@ fn the_remote_tab_is_listed_with_an_input() {
 
 #[test]
 
-fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
+fn create_branch_plans_a_branch_at_the_sha_and_refuses_an_empty_name() {
     let mut model = ManagementModel::default();
-    model.open_branch_form();
-    assert_eq!(model.create_branch(BranchStart::Head).unwrap_err(), ManagementRefusal::EmptyName);
+    model.open_branch_form("abc123".to_owned());
+    assert_eq!(model.create_branch("abc123").unwrap_err(), ManagementRefusal::EmptyName);
     fill(&mut model, &["  feature/login  "]);
-    let plan = model.create_branch(BranchStart::Head).expect("plan");
+    let plan = model.create_branch("abc123").expect("plan");
     let MutationOperation::CreateBranch { request } = plan.operation else {
         panic!("expected create branch");
     };
@@ -707,7 +707,7 @@ fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
         request,
         BranchCreateRequest {
             branch_name: "feature/login".to_owned(),
-            start_point: "HEAD".to_owned()
+            start_point: "abc123".to_owned()
         }
     );
 }
@@ -715,7 +715,7 @@ fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
 #[test]
 
 fn create_branch_starts_at_the_given_start_point() {
-    let start_of = |model: &ManagementModel, start: BranchStart| {
+    let start_of = |model: &ManagementModel, start: &str| {
         let plan = model.create_branch(start).expect("plan");
         let MutationOperation::CreateBranch { request } = plan.operation else {
             panic!("expected create branch");
@@ -723,11 +723,10 @@ fn create_branch_starts_at_the_given_start_point() {
         request.start_point
     };
     let mut model = ManagementModel::default();
-    model.open_branch_form();
+    model.open_branch_form("abc123".to_owned());
     fill(&mut model, &["topic"]);
-    assert_eq!(start_of(&model, BranchStart::Head), HEAD_START_POINT);
-    assert_eq!(start_of(&model, BranchStart::Commit("abc123".to_owned())), "abc123");
-    assert_eq!(start_of(&model, BranchStart::Commit("def456".to_owned())), "def456");
+    assert_eq!(start_of(&model, "abc123"), "abc123");
+    assert_eq!(start_of(&model, "def456"), "def456");
 }
 
 #[test]
@@ -735,7 +734,7 @@ fn create_branch_starts_at_the_given_start_point() {
 fn the_branch_form_opens_with_an_empty_name_and_closes() {
     let mut model = ManagementModel::default();
     fill(&mut model, &["stale"]);
-    model.open_branch_form();
+    model.open_branch_form("abc123".to_owned());
     assert!(model.branch_form_open());
     assert_eq!(model.drafts()[0], "");
     assert_eq!(model.focused_field(), Some(0));

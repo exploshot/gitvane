@@ -12,10 +12,9 @@ use crate::atoms::{FieldKey, field_key};
 use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
-    BRANCH_INPUT, BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction,
-    ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, MenuAction, RepositorySettingsTab, RepositorySubview, SubtreeMode,
-    branch_busy_blocker,
+    BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction, ManagementBatch,
+    ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab, MenuAction,
+    RepositorySettingsTab, RepositorySubview, SubtreeMode, branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -44,10 +43,7 @@ impl RepositoryView {
                 self.spawn_or_refuse(self.management.add_worktree(&self.path), cx)
             }
             ManagementAction::CreateBranch => match self.management.branch_form_sha() {
-                Some(sha) => {
-                    let start = BranchStart::Commit(sha.to_owned());
-                    self.spawn_or_refuse(self.management.create_branch(start), cx)
-                }
+                Some(sha) => self.spawn_or_refuse(self.management.create_branch(sha), cx),
                 None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx),
             },
             ManagementAction::DismissBranchForm => self.menu_action(MenuAction::Dismiss, cx),

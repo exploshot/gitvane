@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gitvane_core::remote_reopen::offline_repository_location;
 use gitvane_core::remote_repository_events::RepositoryEvents;
 use gpui::prelude::*;
 use gpui::{
@@ -32,9 +31,9 @@ use crate::model::{
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
-    PickHandler, RecoveryHandlers, RecoveryNotice, RecoveryTarget, RepositoryTab, ReviewAction,
-    TabBoundsSink, TabPressHandler, TabStrip, command_palette, icon_rail, repository_recovery,
-    shortcuts_modal, source_dialog, tab_strip,
+    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabBoundsSink,
+    TabPressHandler, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
+    source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;
@@ -56,7 +55,6 @@ use crate::views::{
     StatusFooter,
 };
 use shared_errors::Error;
-use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHost};
@@ -76,7 +74,7 @@ enum TabContent {
     Open(Entity<RepositoryView>),
     Deferred,
     Restoring,
-    Unavailable(Option<RepositoryUnavailableReason>, Option<String>),
+    Unavailable(Option<RepositoryUnavailableReason>),
 }
 
 struct OpenRepository {
@@ -85,33 +83,6 @@ struct OpenRepository {
     label: SharedString,
     id: String,
     surface: String,
-}
-
-fn unavailable_content(
-    path: &Path,
-    reason: Option<RepositoryUnavailableReason>,
-    failures: &mut Vec<String>,
-) -> TabContent {
-    let located =
-        path.to_str().filter(|text| is_remote_endpoint(text)).map(offline_repository_location);
-    let location = match located {
-        Some(Ok(location)) => location,
-        Some(Err(error)) => {
-            failures.push(format!("{}: {error}", path.display()));
-            None
-        }
-        None => None,
-    };
-    TabContent::Unavailable(reason, location)
-}
-
-fn recovery_target(open: &OpenRepository, location: Option<String>) -> RecoveryTarget {
-    let title = if open.path.to_str().is_some_and(is_remote_endpoint) {
-        open.label.to_string()
-    } else {
-        open.path.display().to_string()
-    };
-    RecoveryTarget { title, location }
 }
 
 fn path_text(path: &Path) -> Result<&str, Error> {
@@ -126,7 +97,7 @@ fn tab_status(
 ) -> TabStatus {
     let status = match open.content {
         TabContent::Restoring => TabStatus::Restoring,
-        TabContent::Unavailable(..) => TabStatus::Unavailable,
+        TabContent::Unavailable(_) => TabStatus::Unavailable,
         TabContent::Open(_) | TabContent::Deferred => TabStatus::for_path(&open.path, |endpoint| {
             let host = match remote {
                 Some(remote) => remote.host_name(endpoint),
@@ -162,7 +133,7 @@ impl OpenRepository {
     fn view(&self) -> Option<&Entity<RepositoryView>> {
         match &self.content {
             TabContent::Open(view) => Some(view),
-            TabContent::Deferred | TabContent::Restoring | TabContent::Unavailable(..) => None,
+            TabContent::Deferred | TabContent::Restoring | TabContent::Unavailable(_) => None,
         }
     }
 }
@@ -826,9 +797,9 @@ impl AppShell {
                 Some(Ok(_)) => TabContent::Deferred,
                 Some(Err(error)) => {
                     failures.push(format!("{}: {error}", open.path.display()));
-                    unavailable_content(&open.path, unavailable_reason(&error), &mut failures)
+                    TabContent::Unavailable(unavailable_reason(&error))
                 }
-                None => unavailable_content(&open.path, None, &mut failures),
+                None => TabContent::Unavailable(None),
             };
         }
         if !failures.is_empty() {
@@ -1705,18 +1676,22 @@ impl Render for AppShell {
                             .into_any_element(),
                         None => {
                             let path = open.path.clone();
-                            let (unavailable, location) = match &open.content {
-                                TabContent::Unavailable(reason, location) => {
-                                    (*reason, location.clone())
-                                }
-                                _ => (None, None),
+                            let unavailable = match open.content {
+                                TabContent::Unavailable(reason) => reason,
+                                _ => None,
                             };
                             let shell = cx.entity();
                             let reopen = (shell.clone(), path.clone());
                             let remove = (shell.clone(), path.clone());
-                            let target = recovery_target(open, location);
+                            let title = if is_remote_path(&open.path) {
+                                open.label.to_string()
+                            } else {
+                                path.display().to_string()
+                            };
                             repository_recovery(
-                                target,
+                                title,
+                                None,
+                                !is_remote_path(&open.path),
                                 Some(RecoveryNotice {
                                     line: copy::TAB_UNAVAILABLE_BODY,
                                     detail: unavailable

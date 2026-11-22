@@ -525,26 +525,14 @@ pub struct RemoteRepositoryDisplay {
 
 impl RemoteRepositoryDisplay {
     fn of(location: &RemoteRecentLocation, binding: &RemoteRepositoryBinding) -> Result<Self> {
+        let path = binding.repository_path();
         let name = binding.label().as_str().to_owned();
-        Ok(Self { name, location: location_text(location, binding.repository_path()) })
+        let host = match location.port {
+            Some(port) => format!("{}{LOCATION_SEPARATOR}{port}", location.host),
+            None => location.host.clone(),
+        };
+        Ok(Self { name, location: format!("{host}{LOCATION_SEPARATOR}{path}") })
     }
-}
-
-fn location_text(location: &RemoteRecentLocation, path: &str) -> String {
-    let host = match location.port {
-        Some(port) => format!("{}{LOCATION_SEPARATOR}{port}", location.host),
-        None => location.host.clone(),
-    };
-    format!("{host}{LOCATION_SEPARATOR}{path}")
-}
-
-pub fn offline_repository_location(endpoint: &str) -> Result<Option<String>> {
-    Ok(match remote_recent_target(endpoint)? {
-        RemoteRecentTarget::Reconnectable(recent) => {
-            Some(location_text(&recent.location(), &recent.descriptor.remote_path))
-        }
-        RemoteRecentTarget::Session => None,
-    })
 }
 
 pub struct RemoteHostSummary {

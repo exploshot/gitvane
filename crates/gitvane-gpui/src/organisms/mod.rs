@@ -163,9 +163,7 @@ pub use repository_commands::{
 pub use repository_pull_requests::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
-pub use repository_recovery::{
-    RecoveryHandlers, RecoveryNotice, RecoveryTarget, repository_recovery,
-};
+pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{
     RepositorySettingsHandler, repository_settings_panel, tracker_group,

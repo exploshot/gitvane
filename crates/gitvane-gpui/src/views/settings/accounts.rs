@@ -200,7 +200,7 @@ impl SettingsView {
             KEY_ESCAPE => self.accounts.form.focus(None),
             _ => {
                 let text = self.accounts.form.text(field);
-                if let Some(edited) = edited_text(text, &event.keystroke, field.multiline()) {
+                if let Some(edited) = edited_text(text, &event.keystroke, field.multiline(), cx) {
                     self.accounts.form.set_text(field, edited);
                 }
             }

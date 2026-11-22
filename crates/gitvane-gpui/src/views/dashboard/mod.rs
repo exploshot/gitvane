@@ -373,7 +373,7 @@ impl DashboardView {
     }
 
     fn search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if let Some(query) = edited_query(&self.filter.query, &event.keystroke) {
+        if let Some(query) = edited_query(&self.filter.query, &event.keystroke, cx) {
             self.set_query(query, cx);
         }
     }

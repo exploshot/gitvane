@@ -304,7 +304,7 @@ impl RepositoryView {
                 KEY_ENTER | KEY_TAB => self.repository_pull_requests.blur_search(),
                 KEY_ESCAPE if query.is_empty() => self.repository_pull_requests.blur_search(),
                 _ => {
-                    if let Some(edited) = edited_filter(query, &event.keystroke) {
+                    if let Some(edited) = edited_filter(query, &event.keystroke, cx) {
                         self.repository_pull_requests.set_query(edited);
                         self.walk_repository_pull_request_search(cx);
                     }
@@ -322,7 +322,7 @@ impl RepositoryView {
             KEY_ESCAPE => self.repository_pull_requests.local_form_mut().focus(None),
             _ => {
                 let form = self.repository_pull_requests.local_form_mut();
-                if let Some(edited) = edited_text(form.text(field), &event.keystroke, false) {
+                if let Some(edited) = edited_text(form.text(field), &event.keystroke, false, cx) {
                     form.set_text(field, edited);
                 }
             }

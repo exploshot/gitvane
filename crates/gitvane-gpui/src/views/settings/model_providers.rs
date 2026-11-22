@@ -105,7 +105,7 @@ impl SettingsView {
             KEY_ESCAPE => self.models.form.focus(None),
             _ => {
                 if let Some(edited) =
-                    edited_text(self.models.form.text(field), &event.keystroke, false)
+                    edited_text(self.models.form.text(field), &event.keystroke, false, cx)
                 {
                     self.models.form.set_text(field, edited);
                 }

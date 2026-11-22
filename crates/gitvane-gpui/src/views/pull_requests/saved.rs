@@ -149,7 +149,7 @@ impl PullRequestPanel {
                 let edited = self
                     .saved
                     .text(field)
-                    .and_then(|text| edited_text(text, &event.keystroke, false));
+                    .and_then(|text| edited_text(text, &event.keystroke, false, cx));
                 if let Some(Err(error)) = edited.map(|text| self.saved.set_text(field, text)) {
                     self.report_saved(copy::SAVED_INVALID, &error, cx);
                 }

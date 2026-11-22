@@ -672,7 +672,7 @@ impl RepositoryView {
             cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
         )
         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-            if let Some(draft) = edited_query(this.stack.draft(field), &event.keystroke) {
+            if let Some(draft) = edited_query(this.stack.draft(field), &event.keystroke, cx) {
                 this.stack.set_draft(field, draft);
                 cx.notify();
             }

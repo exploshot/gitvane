@@ -161,7 +161,7 @@ impl RepositoryView {
             return;
         };
         let text = self.integrations.form.text(field);
-        match field_key(text, &event.keystroke, field.multiline()) {
+        match field_key(text, &event.keystroke, field.multiline(), cx) {
             FieldKey::Submit if field == AccountField::Prefixes => self.bind_prefixes(cx),
             FieldKey::Submit => self.submit_integration(cx),
             FieldKey::Next => self.integrations.form.focus_next(),

@@ -11,9 +11,7 @@ use gpui::{
 };
 
 use super::settings::report_to;
-use crate::atoms::{
-    ActionHandler, FieldKey, field_key, pasted_text, split_gutter, split_pane_handle,
-};
+use crate::atoms::{ActionHandler, FieldKey, field_key, split_gutter, split_pane_handle};
 use workspace_runtime::flows;
 
 use crate::agent_run_backend::AgentRunBackend;
@@ -1040,29 +1038,26 @@ impl AgentsView {
             return;
         };
         let multiline = field.multiline();
-        if let Some(text) = pasted_text(self.model.text(field), &event.keystroke, multiline, cx) {
-            let admitted = if field == FlowField::ImportText {
-                flows::ensure_yaml_within_limit(&text)
-            } else {
-                Ok(())
-            };
-            match admitted {
-                Ok(()) => self.model.set_text(field, text),
-                Err(error) => report_to(
-                    &self.messages,
-                    copy::FLOWS_ACTION_GROUP,
-                    MessageKind::FlowLibraryFailed,
-                    None,
-                    copy::FLOWS_IMPORT_FAILED,
-                    error.to_string(),
-                    cx,
-                ),
+        match field_key(self.model.text(field), &event.keystroke, multiline, cx) {
+            FieldKey::Edit(text) => {
+                let admitted = if field == FlowField::ImportText {
+                    flows::ensure_yaml_within_limit(&text)
+                } else {
+                    Ok(())
+                };
+                match admitted {
+                    Ok(()) => self.model.set_text(field, text),
+                    Err(error) => report_to(
+                        &self.messages,
+                        copy::FLOWS_ACTION_GROUP,
+                        MessageKind::FlowLibraryFailed,
+                        None,
+                        copy::FLOWS_IMPORT_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
             }
-            cx.notify();
-            return;
-        }
-        match field_key(self.model.text(field), &event.keystroke, multiline) {
-            FieldKey::Edit(text) => self.model.set_text(field, text),
             FieldKey::Submit if field == FlowField::NewName => {
                 self.flow_action(FlowAction::Create, cx)
             }

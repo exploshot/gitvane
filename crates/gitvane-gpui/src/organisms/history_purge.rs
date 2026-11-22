@@ -23,9 +23,13 @@ use crate::theme;
 
 pub type PurgeHandler = ActionHandler<PurgeAction>;
 
-pub fn purge_typed_text(model: &HistoryPurgeModel, keystroke: &gpui::Keystroke) -> Option<String> {
+pub fn purge_typed_text(
+    model: &HistoryPurgeModel,
+    keystroke: &gpui::Keystroke,
+    cx: &gpui::App,
+) -> Option<String> {
     let field = model.focused()?;
-    edited_text(model.text(field), keystroke, field.multiline())
+    edited_text(model.text(field), keystroke, field.multiline(), cx)
 }
 
 fn field_slug(field: PurgeField) -> &'static str {

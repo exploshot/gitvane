@@ -11,7 +11,7 @@ use shared_errors::Error;
 use shared_types::{FeedbackAttachment, FeedbackKind, FeedbackLogPreview, FeedbackReceipt};
 use tokio::runtime::Handle;
 
-use crate::atoms::{ActionHandler, FieldKey, FocusRing, field_key, pasted_text};
+use crate::atoms::{ActionHandler, FieldKey, FocusRing, field_key};
 use crate::copy;
 use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::{BackgroundJobs, track};
@@ -298,12 +298,7 @@ impl FeedbackView {
         };
         let multiline = field.multiline();
         let current = self.form.text(field).to_owned();
-        if let Some(pasted) = pasted_text(&current, &event.keystroke, multiline, cx) {
-            self.form.set_text(field, pasted);
-            cx.notify();
-            return;
-        }
-        match field_key(&current, &event.keystroke, multiline) {
+        match field_key(&current, &event.keystroke, multiline, cx) {
             FieldKey::Submit => self.submit(cx),
             FieldKey::Next => self.form.focus_next(),
             FieldKey::Leave | FieldKey::Idle => {}

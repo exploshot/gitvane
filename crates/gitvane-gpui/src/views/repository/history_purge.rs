@@ -277,7 +277,7 @@ impl RepositoryView {
                     }),
                 )
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    let typed = purge_typed_text(&this.history_purge, &event.keystroke);
+                    let typed = purge_typed_text(&this.history_purge, &event.keystroke, cx);
                     if let (Some(field), Some(text)) = (this.history_purge.focused(), typed) {
                         this.history_purge.set_text(field, text);
                         cx.notify();

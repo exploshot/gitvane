@@ -8,22 +8,44 @@ use crate::theme;
 
 const BACKSPACE_KEY: &str = "backspace";
 
-pub fn edited_query(query: &str, keystroke: &Keystroke) -> Option<String> {
-    edit(query.to_owned(), keystroke)
+const PASTE_KEY: &str = "v";
+
+pub fn edited_query(query: &str, keystroke: &Keystroke, cx: &App) -> Option<String> {
+    edit(query.to_owned(), keystroke, false, cx)
 }
 
-pub fn edited_filter(query: &str, keystroke: &Keystroke) -> Option<String> {
+pub(crate) fn edit(
+    mut edited: String,
+    keystroke: &Keystroke,
+    multiline: bool,
+    cx: &App,
+) -> Option<String> {
+    let is_paste =
+        keystroke.key == PASTE_KEY && (keystroke.modifiers.platform || keystroke.modifiers.control);
+    if !is_paste {
+        return typed(edited, keystroke);
+    }
+    let pasted = cx.read_from_clipboard()?.text()?;
+    if multiline {
+        edited.push_str(&pasted);
+    } else {
+        edited.extend(pasted.chars().filter(|character| !character.is_control()));
+    }
+    Some(edited)
+}
+
+pub fn edited_filter(query: &str, keystroke: &Keystroke, cx: &App) -> Option<String> {
     if keystroke.key == KEY_ESCAPE {
         return (!query.is_empty()).then(String::new);
     }
-    edited_query(query, keystroke)
+    edited_query(query, keystroke, cx)
 }
 
 pub fn typed_query(keystroke: &Keystroke) -> Option<String> {
-    edit(String::new(), keystroke)
+    typed(String::new(), keystroke)
 }
 
-fn edit(mut edited: String, keystroke: &Keystroke) -> Option<String> {
+fn typed(mut edited: String, keystroke: &Keystroke) -> Option<String> {
     if keystroke.modifiers.control || keystroke.modifiers.platform {
         return None;
     }

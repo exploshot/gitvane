@@ -343,7 +343,7 @@ impl RepositoryView {
         let Some(field) = self.local_review.focused() else {
             return false;
         };
-        match field_key(self.local_review.text(field), &event.keystroke, false) {
+        match field_key(self.local_review.text(field), &event.keystroke, false, cx) {
             FieldKey::Submit if field == LocalReviewField::Reply => {
                 self.reply_local_review_thread(cx)
             }

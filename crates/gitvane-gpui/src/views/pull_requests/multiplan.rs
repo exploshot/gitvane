@@ -240,7 +240,7 @@ impl PullRequestPanel {
 
     pub(super) fn multiplan_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         if self.multiplan.title_focused() {
-            match field_key(self.multiplan.title(), &event.keystroke, false) {
+            match field_key(self.multiplan.title(), &event.keystroke, false, cx) {
                 FieldKey::Leave => self.multiplan.focus_title(false),
                 FieldKey::Edit(title) => self.multiplan.set_title(title),
                 FieldKey::Submit => self.create_multiplan(cx),
@@ -252,7 +252,7 @@ impl PullRequestPanel {
         if !self.multiplan.note_focused() {
             return false;
         }
-        match field_key(self.multiplan.note(), &event.keystroke, true) {
+        match field_key(self.multiplan.note(), &event.keystroke, true, cx) {
             FieldKey::Leave => self.multiplan.focus_note(false),
             FieldKey::Edit(note) => self.multiplan.set_note(note),
             FieldKey::Submit | FieldKey::Next | FieldKey::Idle => {}

@@ -241,7 +241,7 @@ impl StatusFooter {
     ) {
         if event.keystroke.key == KEY_ESCAPE {
             self.toggle_shortcuts(window, cx);
-        } else if let Some(query) = edited_query(&self.shortcuts_query, &event.keystroke) {
+        } else if let Some(query) = edited_query(&self.shortcuts_query, &event.keystroke, cx) {
             self.shortcuts_query = query;
             cx.notify();
         }

@@ -528,7 +528,7 @@ impl PullRequestPanel {
             KEY_ENTER | KEY_TAB => self.search_focused = false,
             KEY_ESCAPE if self.query.is_empty() => self.search_focused = false,
             _ => {
-                if let Some(edited) = edited_filter(&self.query, &event.keystroke) {
+                if let Some(edited) = edited_filter(&self.query, &event.keystroke, cx) {
                     self.query = edited;
                 }
             }

@@ -47,7 +47,7 @@ impl SettingsView {
             KEY_ESCAPE => self.layers.form.focus(None),
             _ => {
                 if let Some(edited) =
-                    edited_text(self.layers.form.text(field), &event.keystroke, false)
+                    edited_text(self.layers.form.text(field), &event.keystroke, false, cx)
                 {
                     self.layers.form.set_text(field, edited);
                 }

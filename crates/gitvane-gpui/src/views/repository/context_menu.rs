@@ -16,9 +16,7 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::{
-    edited_text, pasted_text, placeholder_field, search_field, text_input, typed_query,
-};
+use crate::atoms::{edited_text, placeholder_field, search_field, text_input, typed_query};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
@@ -821,8 +819,7 @@ impl RepositoryView {
                             this.context_action(ContextAction::Submit, cx);
                         } else {
                             let edited = this.context.prompt().and_then(|(_, text)| match text {
-                                Some(text) => pasted_text(text, &event.keystroke, multiline, cx)
-                                    .or_else(|| edited_text(text, &event.keystroke, multiline)),
+                                Some(text) => edited_text(text, &event.keystroke, multiline, cx),
                                 None => typed_query(&event.keystroke),
                             });
                             if let Some(edited) = edited {

@@ -243,7 +243,8 @@ impl RepositoryView {
                 return;
             }
             let history = DiffSlot::History;
-            if let Some(draft) = edited_query(read(this.dependencies_in(history)), &event.keystroke)
+            if let Some(draft) =
+                edited_query(read(this.dependencies_in(history)), &event.keystroke, cx)
             {
                 write(this.dependencies_mut(history), draft);
                 if !submits {

@@ -11,7 +11,7 @@ use gpui::{
 };
 use shared_errors::{Error, ReviewCaptureRejection};
 
-use crate::atoms::{edited_text, pasted_text, split_pane_handle};
+use crate::atoms::{edited_text, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
@@ -979,9 +979,7 @@ impl ReviewView {
             self.drafts.close_composer();
         } else if let Some(composer) = self.drafts.composer_mut().filter(|c| !c.saving()) {
             let body = composer.body();
-            let edited = pasted_text(body, &event.keystroke, true, cx)
-                .or_else(|| edited_text(body, &event.keystroke, true));
-            if let Some(edited) = edited {
+            if let Some(edited) = edited_text(body, &event.keystroke, true, cx) {
                 composer.set_body(edited);
             }
         }
@@ -1001,9 +999,7 @@ impl ReviewView {
             form.close();
         } else {
             let body = form.body();
-            let edited = pasted_text(body, &event.keystroke, true, cx)
-                .or_else(|| edited_text(body, &event.keystroke, true));
-            if let Some(edited) = edited {
+            if let Some(edited) = edited_text(body, &event.keystroke, true, cx) {
                 form.set_body(edited);
             }
         }

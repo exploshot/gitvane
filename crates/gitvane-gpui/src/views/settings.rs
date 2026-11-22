@@ -1048,7 +1048,7 @@ impl SettingsView {
                 self.close(cx);
                 return;
             }
-            if let Some(query) = edited_query(self.model.query(), &event.keystroke) {
+            if let Some(query) = edited_query(self.model.query(), &event.keystroke, cx) {
                 self.change_model(|model| model.set_query(query), cx);
                 cx.notify();
             }
@@ -1058,7 +1058,7 @@ impl SettingsView {
             KEY_ENTER | KEY_TAB => self.commit_editing(cx),
             KEY_ESCAPE => self.clear_editing(cx),
             _ => {
-                if let Some(edited) = edited_text(buffer, &event.keystroke, false) {
+                if let Some(edited) = edited_text(buffer, &event.keystroke, false, cx) {
                     *buffer = edited;
                     self.preview_editing(cx);
                 }

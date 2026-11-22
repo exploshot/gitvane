@@ -1239,7 +1239,7 @@ impl AppShell {
             KEY_TAB => form.focus_next(),
             _ => {
                 if let Some(field) = form.focused()
-                    && let Some(edited) = edited_text(form.text(field), &event.keystroke, false)
+                    && let Some(edited) = edited_text(form.text(field), &event.keystroke, false, cx)
                 {
                     form.set_text(field, edited);
                     if field == SourceField::Path && form.kind() == SourceKind::Remote {
@@ -1611,7 +1611,7 @@ impl AppShell {
                 }
             }
             _ => {
-                if let Some(query) = edited_query(self.palette.query(), &event.keystroke) {
+                if let Some(query) = edited_query(self.palette.query(), &event.keystroke, cx) {
                     self.palette.set_query(query);
                 }
             }

@@ -596,7 +596,7 @@ impl RepositoryView {
         let Some(text) = self.management.focused_text() else {
             return;
         };
-        match field_key(text, &event.keystroke, false) {
+        match field_key(text, &event.keystroke, false, cx) {
             FieldKey::Submit => self.management_action(spec.submit, cx),
             FieldKey::Next => {
                 self.management.focus_next(spec.fields.len());

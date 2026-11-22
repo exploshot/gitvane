@@ -217,7 +217,7 @@ impl RepositoryView {
         let FieldSpec { id, placeholder, read, write } = *spec;
         let text = read(&self.insights);
         draft_field(id, text, placeholder, focus, window, cx, move |this, event, cx| {
-            if let Some(draft) = edited_query(read(&this.insights), &event.keystroke) {
+            if let Some(draft) = edited_query(read(&this.insights), &event.keystroke, cx) {
                 write(&mut this.insights, draft);
                 if this.insights.preset().is_none() {
                     this.load_insights(cx);

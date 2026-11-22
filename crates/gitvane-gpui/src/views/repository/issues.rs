@@ -589,7 +589,7 @@ impl RepositoryView {
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
             )
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if let Some(value) = edited_query(read(&this.issues), &event.keystroke) {
+                if let Some(value) = edited_query(read(&this.issues), &event.keystroke, cx) {
                     write(&mut this.issues, value);
                     cx.notify();
                 }

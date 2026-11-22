@@ -247,7 +247,7 @@ impl RepositoryView {
         let Some(text) = draft.editing_text() else {
             return;
         };
-        if let Some(edited) = edited_text(text, &event.keystroke, draft.editing_multiline()) {
+        if let Some(edited) = edited_text(text, &event.keystroke, draft.editing_multiline(), cx) {
             draft.set_editing_text(edited);
             cx.notify();
         }
@@ -920,7 +920,7 @@ impl RepositoryView {
                 else {
                     return;
                 };
-                if let Some(edited) = edited_text(&current, &event.keystroke, true) {
+                if let Some(edited) = edited_text(&current, &event.keystroke, true, cx) {
                     conflicts.edit_result(edited);
                     cx.notify();
                 }

@@ -1663,7 +1663,7 @@ impl RepositoryView {
                     cx.stop_propagation();
                     cx.notify();
                 } else if let Some(text) =
-                    edited_query(this.compare_form.text(field), &event.keystroke)
+                    edited_query(this.compare_form.text(field), &event.keystroke, cx)
                 {
                     if !this.compare_form.edit(field, text) {
                         let key = MessageKey {
@@ -3122,7 +3122,7 @@ impl RepositoryView {
             KEY_DOWN => self.switcher_search.step(PaletteStep::Next, count),
             KEY_ENTER => self.switcher_enter(menu, cx),
             KEY_TAB => {}
-            _ => match edited_query(self.switcher_search.query(), keystroke) {
+            _ => match edited_query(self.switcher_search.query(), keystroke, cx) {
                 Some(query) => self.switcher_search.set_query(query),
                 None => return false,
             },
@@ -3594,7 +3594,7 @@ impl RepositoryView {
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 this.composer.focus(field);
                 if let Some(text) =
-                    edited_text(this.composer.active_text(), &event.keystroke, multiline)
+                    edited_text(this.composer.active_text(), &event.keystroke, multiline, cx)
                 {
                     this.composer.set_active_text(text);
                     if field == ComposerField::Summary && this.composer.tab() == ComposerTab::Commit
@@ -3684,7 +3684,7 @@ impl RepositoryView {
             if event.keystroke.key == KEY_ESCAPE {
                 cx.stop_propagation();
             }
-            if let Some(filter) = edited_filter(this.shown().filter(), &event.keystroke) {
+            if let Some(filter) = edited_filter(this.shown().filter(), &event.keystroke, cx) {
                 this.shown_mut().set_filter(filter);
                 cx.notify();
             }
@@ -4208,7 +4208,7 @@ impl RepositoryView {
             cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&focus_target, cx)),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if let Some(text) = edited_text(this.source.content(), &event.keystroke, true) {
+            if let Some(text) = edited_text(this.source.content(), &event.keystroke, true, cx) {
                 this.source.edit(text);
                 cx.notify();
             }
@@ -4685,7 +4685,7 @@ impl RepositoryView {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if let Some(query) = edited_query(&this.filter, &event.keystroke) {
+                if let Some(query) = edited_query(&this.filter, &event.keystroke, cx) {
                     this.filter = query;
                     cx.notify();
                 }
@@ -4724,7 +4724,7 @@ impl RepositoryView {
                 KEY_DOWN => this.step_find(true, cx),
                 KEY_UP => this.step_find(false, cx),
                 _ => {
-                    if let Some(query) = edited_query(this.find.query(), keystroke) {
+                    if let Some(query) = edited_query(this.find.query(), keystroke, cx) {
                         this.find.set_query(query);
                         this.step_find(true, cx);
                     }
@@ -4819,7 +4819,8 @@ impl RepositoryView {
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == KEY_ENTER {
                 this.run_code_search(cx);
-            } else if let Some(pattern) = edited_query(this.code_search.pattern(), &event.keystroke)
+            } else if let Some(pattern) =
+                edited_query(this.code_search.pattern(), &event.keystroke, cx)
             {
                 this.code_search.edit(pattern);
                 cx.notify();
@@ -4841,7 +4842,7 @@ impl RepositoryView {
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == KEY_ENTER {
                 this.run_code_search(cx);
-            } else if let Some(path) = edited_query(this.code_search.path(), &event.keystroke) {
+            } else if let Some(path) = edited_query(this.code_search.path(), &event.keystroke, cx) {
                 this.code_search.edit_path(path);
                 cx.notify();
             }

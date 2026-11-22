@@ -1,36 +1,20 @@
 use gpui::prelude::*;
 use gpui::{App, ElementId, Keystroke, SharedString, Stateful, div, rgb};
 
-use crate::atoms::edited_query;
+use crate::atoms::search_field::edit;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 
 const LINE_BREAK: char = '\n';
-const PASTE_KEY: &str = "v";
 
-pub fn pasted_text(text: &str, keystroke: &Keystroke, multiline: bool, cx: &App) -> Option<String> {
-    let is_paste =
-        keystroke.key == PASTE_KEY && (keystroke.modifiers.platform || keystroke.modifiers.control);
-    if !is_paste {
-        return None;
-    }
-    let pasted = cx.read_from_clipboard()?.text()?;
-    let accepted: String = if multiline {
-        pasted
-    } else {
-        pasted.chars().filter(|character| !character.is_control()).collect()
-    };
-    Some(format!("{text}{accepted}"))
-}
-
-pub fn edited_text(text: &str, keystroke: &Keystroke, multiline: bool) -> Option<String> {
+pub fn edited_text(text: &str, keystroke: &Keystroke, multiline: bool, cx: &App) -> Option<String> {
     if multiline && keystroke.key == KEY_ENTER {
         let mut edited = text.to_owned();
         edited.push(LINE_BREAK);
         return Some(edited);
     }
-    edited_query(text, keystroke)
+    edit(text.to_owned(), keystroke, multiline, cx)
 }
 
 pub enum FieldKey {
@@ -41,12 +25,12 @@ pub enum FieldKey {
     Idle,
 }
 
-pub fn field_key(text: &str, keystroke: &Keystroke, multiline: bool) -> FieldKey {
+pub fn field_key(text: &str, keystroke: &Keystroke, multiline: bool, cx: &App) -> FieldKey {
     match keystroke.key.as_str() {
         KEY_ENTER if !multiline => FieldKey::Submit,
         KEY_TAB => FieldKey::Next,
         KEY_ESCAPE => FieldKey::Leave,
-        _ => match edited_text(text, keystroke, multiline) {
+        _ => match edited_text(text, keystroke, multiline, cx) {
             Some(edited) => FieldKey::Edit(edited),
             None => FieldKey::Idle,
         },

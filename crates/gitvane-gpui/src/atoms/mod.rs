@@ -45,7 +45,7 @@ pub(crate) use lane_canvas::{arrowhead, stroke};
 pub use markdown_text::markdown_text;
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, HoverHandler, MouseDownHandler, MoveHandler,
-    action_click, control_chrome, focus_ring, pressable,
+    action_click, control_chrome, focus_ring, named, pressable,
 };
 pub use progress_bar::{progress_bar, progress_bar_indeterminate};
 pub use rail_item::rail_item;

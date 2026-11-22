@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, MouseDownEvent, MouseMoveEvent, SharedString,
-    Stateful, Window, rgb,
+    App, ClickEvent, Div, ElementId, FocusHandle, MouseDownEvent, MouseMoveEvent, Role,
+    SharedString, Stateful, Window, rgb,
 };
 
 use crate::theme;
@@ -26,6 +26,10 @@ pub fn pressable(
         .id(id)
         .when(enabled, |element| element.cursor_pointer().on_click(on_click))
         .when(!enabled, |element| element.opacity(theme::DISABLED_OPACITY))
+}
+
+pub fn named(element: Stateful<Div>, role: Role, name: impl Into<SharedString>) -> Stateful<Div> {
+    element.role(role).aria_label(name)
 }
 
 pub fn action_click<A: Clone + 'static>(

@@ -3,13 +3,13 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Decorations, Div, MouseButton, MouseDownEvent, Pixels, SharedString,
-    Stateful, Window, div, px, rgb,
+    AnyElement, App, Bounds, Decorations, Div, MouseButton, MouseDownEvent, Pixels, Role,
+    SharedString, Stateful, Window, div, px, rgb,
 };
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, IconSize, TooltipExt, action_click, icon, icon_button,
-    icon_sized, pressable,
+    icon_sized, named, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -233,29 +233,35 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
 
 fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
     let palette = theme::palette();
-    pressable(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .flex_shrink_1()
-            .min_w_0()
-            .w(px(theme::SEARCH_TRIGGER_WIDTH_PX))
-            .h(px(theme::CHROME_BUTTON_PX))
-            .rounded(px(theme::CHROME_RADIUS_PX))
-            .bg(rgb(palette.surface_raised))
-            .text_sm()
-            .text_color(rgb(palette.text_secondary))
-            .child(icon(IconName::Search, palette.text_secondary))
-            .child(div().flex_1().min_w_0().truncate().child(copy::SEARCH_TRIGGER))
-            .children(
-                hint.map(|hint| div().flex_none().font_family(theme::MONO_FONT_FAMILY).child(hint)),
-            ),
-        SEARCH_TRIGGER_ID,
-        true,
-        |_, window, cx| window.dispatch_action(Box::new(OpenCommandPalette), cx),
+    let shortcut = hint.clone();
+    named(
+        pressable(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .flex_shrink_1()
+                .min_w_0()
+                .w(px(theme::SEARCH_TRIGGER_WIDTH_PX))
+                .h(px(theme::CHROME_BUTTON_PX))
+                .rounded(px(theme::CHROME_RADIUS_PX))
+                .bg(rgb(palette.surface_raised))
+                .text_sm()
+                .text_color(rgb(palette.text_secondary))
+                .child(icon(IconName::Search, palette.text_secondary))
+                .child(div().flex_1().min_w_0().truncate().child(copy::SEARCH_TRIGGER))
+                .children(hint.map(|hint| {
+                    div().flex_none().font_family(theme::MONO_FONT_FAMILY).child(hint)
+                })),
+            SEARCH_TRIGGER_ID,
+            true,
+            |_, window, cx| window.dispatch_action(Box::new(OpenCommandPalette), cx),
+        ),
+        Role::Button,
+        copy::SEARCH_TRIGGER,
     )
+    .when_some(shortcut, |trigger, shortcut| trigger.aria_keyshortcuts(shortcut))
     .debug_selector(|| SEARCH_TRIGGER_ID.to_owned())
     .hint(copy::SEARCH_TRIGGER)
 }

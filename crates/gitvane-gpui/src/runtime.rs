@@ -16,9 +16,9 @@ use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
-    compare_inventories, configured_settings, detail_from, diff_scope, diff_summary,
-    inventory_detail, matched_inventory, online_selectors, require_online, routed_pair,
-    scan_prepared,
+    ReleaseFetch, compare_inventories, configured_settings, detail_from, diff_scope, diff_summary,
+    fetch_release_rows, inventory_detail, matched_inventory, online_selectors, require_online,
+    routed_pair, scan_prepared,
 };
 use gitvane_core::flow_start;
 use gitvane_core::issue_intake::{
@@ -53,6 +53,7 @@ use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::advisory::FirstRequestAnnouncer;
 use providers::git_config_credentials::GitConfigCredentials;
+use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, Result};
 use shared_types::ContextTargetState;
@@ -157,6 +158,7 @@ const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const DEPENDENCY_DETAIL_OPERATION: &str = "dependency_detail";
 const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
+const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
@@ -2782,6 +2784,29 @@ impl RepositoryRuntime {
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let read = |operation| session.load(path.clone(), operation);
             matched_inventory(&read, &source.store, &source.directory, head).await
+        })
+    }
+
+    pub fn dependency_releases(&self, path: PathBuf, head: String) -> RuntimeFuture<ReleaseFetch> {
+        let source = self.dependencies.clone();
+        let providers = self.providers();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let cache = providers?.cache;
+            let read = |operation| session.load(path.clone(), operation);
+            let DependencyInventoryOutcome::Ready(inventory) =
+                matched_inventory(&read, &source.store, &source.directory, head).await?
+            else {
+                return Ok(ReleaseFetch { rows: Vec::new(), failures: Vec::new() });
+            };
+            let store = Arc::clone(&source.store);
+            let settings =
+                run_blocking(DEPENDENCY_RELEASE_OPERATION, move || configured_settings(&store))
+                    .await?;
+            let transport = RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?);
+            fetch_release_rows(&inventory.direct, &settings, &cache, &transport).await
         })
     }
 

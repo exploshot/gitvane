@@ -15,7 +15,8 @@ use std::pin::Pin;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
     DependencyIdentity, DependencyInsightSettings, Ecosystem, MAX_DEPENDENCY_NAME_BYTES,
-    MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState, TransmittablePackageName,
+    MAX_DEPENDENCY_VERSION_BYTES, RegistryReleases, ReleaseAvailability, ReleaseState,
+    TransmittablePackageName,
 };
 
 pub struct ReleaseRequest {
@@ -75,8 +76,21 @@ impl ReleaseRequest {
 
 pub type ReleaseFuture<'a> = Pin<Box<dyn Future<Output = Result<ReleaseAvailability>> + Send + 'a>>;
 
+pub type DatedReleaseFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<RegistryReleases>> + Send + 'a>>;
+
 pub trait ReleaseTransport: Send + Sync {
     fn lookup(&self, request: ReleaseRequest) -> ReleaseFuture<'_>;
+
+    fn lookup_dated(&self, request: ReleaseRequest) -> DatedReleaseFuture<'_> {
+        let lookup = self.lookup(request);
+        Box::pin(async move {
+            lookup.await.map(|availability| RegistryReleases {
+                availability,
+                ..RegistryReleases::default()
+            })
+        })
+    }
 }
 
 pub async fn lookup_release(
@@ -86,17 +100,32 @@ pub async fn lookup_release(
     installed: Option<&str>,
     transport: &dyn ReleaseTransport,
 ) -> Result<ReleaseAvailability> {
+    lookup_release_dated(settings, identity, constraint, installed, transport)
+        .await
+        .map(|releases| releases.availability)
+}
+
+pub async fn lookup_release_dated(
+    settings: &DependencyInsightSettings,
+    identity: &DependencyIdentity,
+    constraint: &str,
+    installed: Option<&str>,
+    transport: &dyn ReleaseTransport,
+) -> Result<RegistryReleases> {
     let request = ReleaseRequest::authorized(settings, identity, constraint, installed)?;
     if matches!(request.constraint, ReleaseConstraint::Unsupported(_)) {
-        return Ok(ReleaseAvailability {
-            state: ReleaseState::Unsupported,
-            ..ReleaseAvailability::default()
+        return Ok(RegistryReleases {
+            availability: ReleaseAvailability {
+                state: ReleaseState::Unsupported,
+                ..ReleaseAvailability::default()
+            },
+            ..RegistryReleases::default()
         });
     }
     if request.installed.is_none() {
-        return Ok(ReleaseAvailability::default());
+        return Ok(RegistryReleases::default());
     }
-    transport.lookup(request).await
+    transport.lookup_dated(request).await
 }
 
 fn rejected(reason: DependencyInsightsRejection) -> Error {

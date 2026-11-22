@@ -12,8 +12,9 @@ use shared_types::{
     DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
     DependencyInsightSelector, DependencyInsightSettings, DependencyInsightStatus,
     DependencyInventory, DependencyInventoryDiff, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyReadLimit, DependencyRevision, DependencyUnavailable,
-    Ecosystem, PackageSource, ReleaseState,
+    DependencyInventoryRead, DependencyReadLimit, DependencyReleaseRow, DependencyRevision,
+    DependencyUnavailable, Ecosystem, PackageSource, RegistryReleases, ReleaseAvailability,
+    ReleaseState,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::fetch_dependency_inventory;
@@ -31,6 +32,7 @@ const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifes
 const OID_HEX_LENGTH: usize = 40;
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
+const RELEASE_CACHE_MAX_AGE_SECONDS: u64 = 24 * 60 * 60;
 pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
     "package.json",
     "Cargo.toml",
@@ -118,9 +120,15 @@ pub fn online_selectors(
 }
 
 pub fn is_outdated(row: &DependencyInsight) -> bool {
-    match (&row.releases.latest_stable_overall, &row.resolved) {
-        (Some(latest), Some(resolved)) if row.releases.state == ReleaseState::Known => {
-            match (semver::Version::parse(latest), semver::Version::parse(&resolved.version)) {
+    row.resolved
+        .as_ref()
+        .is_some_and(|resolved| release_is_newer(&row.releases, &resolved.version))
+}
+
+pub fn release_is_newer(releases: &ReleaseAvailability, resolved: &str) -> bool {
+    match &releases.latest_stable_overall {
+        Some(latest) if releases.state == ReleaseState::Known => {
+            match (semver::Version::parse(latest), semver::Version::parse(resolved)) {
                 (Ok(latest), Ok(resolved)) => latest > resolved,
                 _ => false,
             }
@@ -791,4 +799,77 @@ where
     require_online_with_host(&load_settings().await?, host_network_allowed)?;
     checkpoint()?;
     Ok(report(scope, head)?)
+}
+
+pub struct ReleaseFetch {
+    pub rows: Vec<DependencyReleaseRow>,
+    pub failures: Vec<Error>,
+}
+
+pub async fn fetch_release_rows(
+    inventory: &[DependencyInsight],
+    settings: &DependencyInsightSettings,
+    cache: &store::StoreHandle,
+    transport: &dyn providers::release::ReleaseTransport,
+) -> Result<ReleaseFetch> {
+    let mut fetch = ReleaseFetch { rows: Vec::new(), failures: Vec::new() };
+    if !online_scan_available(settings) {
+        return Ok(fetch);
+    }
+    require_online(settings)?;
+    let now = u64::try_from(now_millis()? / 1000).map_err(|error| invalid(&error.to_string()))?;
+    let (selectors, _) = registry_selectors(inventory);
+    let mut fetched: BTreeMap<String, RegistryReleases> = BTreeMap::new();
+    for selector in selectors {
+        let Some(row) = inventory.iter().find(|row| selector.matches(row)) else { continue };
+        let Some(resolved) = &row.resolved else { continue };
+        let key = store::registry_release_cache_key(
+            row.identity.ecosystem.name(),
+            &row.identity.name,
+            &row.declared.raw,
+            &resolved.version,
+        );
+        let releases = match fetched.get(&key) {
+            Some(releases) => releases.clone(),
+            None => {
+                let cached = store::get_registry_release_cache(
+                    cache,
+                    &key,
+                    now,
+                    RELEASE_CACHE_MAX_AGE_SECONDS,
+                )?;
+                let releases = match cached {
+                    Some(releases) => releases,
+                    None => {
+                        let looked_up = providers::release::lookup_release_dated(
+                            settings,
+                            &row.identity,
+                            &row.declared.raw,
+                            Some(&resolved.version),
+                            transport,
+                        )
+                        .await;
+                        match looked_up {
+                            Ok(releases) => {
+                                store::put_registry_release_cache(cache, &key, now, &releases)?;
+                                releases
+                            }
+                            Err(error) => {
+                                fetch.failures.push(error);
+                                continue;
+                            }
+                        }
+                    }
+                };
+                fetched.insert(key, releases.clone());
+                releases
+            }
+        };
+        fetch.rows.push(DependencyReleaseRow {
+            identity: row.identity.clone(),
+            resolved_version: resolved.version.clone(),
+            releases,
+        });
+    }
+    Ok(fetch)
 }

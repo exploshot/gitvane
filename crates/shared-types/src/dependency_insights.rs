@@ -380,6 +380,21 @@ pub struct ReleaseAvailability {
     pub state: ReleaseState,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegistryReleases {
+    pub availability: ReleaseAvailability,
+    pub published: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyReleaseRow {
+    pub identity: DependencyIdentity,
+    pub resolved_version: String,
+    pub releases: RegistryReleases,
+}
+
 impl Default for ReleaseAvailability {
     fn default() -> Self {
         Self {

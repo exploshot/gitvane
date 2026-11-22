@@ -57,7 +57,7 @@ impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {
         self.start_dependency_refresh(cx);
         let load = self.dependencies_mut(DiffSlot::History).begin_inventory();
-        let reading = self.runtime.dependency_inventory(self.path.clone(), load.head);
+        let reading = self.runtime.dependency_inventory(self.path.clone(), load.head.clone());
         let generation = load.generation;
         self.spawn_tracked(
             copy::JOB_LOADING_DEPENDENCY_INVENTORY,
@@ -74,6 +74,31 @@ impl RepositoryView {
                     move |model| model.fail_inventory(generation),
                     cx,
                 )
+            },
+        );
+        let fetching = self.runtime.dependency_releases(self.path.clone(), load.head.clone());
+        self.spawn_tracked(
+            copy::JOB_FETCHING_DEPENDENCY_RELEASES,
+            fetching,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(fetch) => {
+                        view.dependencies_mut(DiffSlot::History)
+                            .apply_releases(generation, fetch.rows);
+                        for error in &fetch.failures {
+                            view.report_operation_error(
+                                copy::DEPENDENCY_RELEASES_FAILED,
+                                error,
+                                cx,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
+                    }
+                }
+                cx.notify();
             },
         );
         self.load_dependency_compare(cx);

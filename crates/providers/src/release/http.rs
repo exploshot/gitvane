@@ -5,11 +5,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
 use reqwest::{StatusCode, Url};
 use shared_errors::{DependencyInsightsRejection, Result};
-use shared_types::dependency_insights::Ecosystem;
+use shared_types::dependency_insights::{Ecosystem, RegistryReleases};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use super::{ReleaseFuture, ReleaseRequest, ReleaseTransport, rejected};
+use super::{DatedReleaseFuture, ReleaseFuture, ReleaseRequest, ReleaseTransport, rejected};
 use crate::retry_after::{ParsedRetryAfter, parse_retry_after};
 
 pub const RELEASE_ORIGIN_ALLOWLIST: [&str; 2] = ["https://crates.io", "https://registry.npmjs.org"];
@@ -22,7 +22,6 @@ const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 const MAX_RETRY_DELAY_SECONDS: u64 = 86_400;
 const FALLBACK_RETRY_DELAY_SECONDS: u64 = 60;
 const JSON_ACCEPT: &str = "application/json";
-const NPM_ACCEPT: &str = "application/vnd.npm.install-v1+json";
 const CRATES_PATH: &str = "/api/v1/crates/";
 static NEXT_CRATES_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NPM_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
@@ -74,18 +73,12 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         Self { http }
     }
 
-    async fn fetch(&self, request: ReleaseRequest) -> Result<shared_types::ReleaseAvailability> {
+    async fn fetch(&self, request: ReleaseRequest) -> Result<RegistryReleases> {
         let ecosystem = request.ecosystem();
         let url = request_url(&request)?;
         let mut headers = HeaderMap::new();
         headers.insert(USER_AGENT, HeaderValue::from_static(RELEASE_USER_AGENT));
-        headers.insert(
-            ACCEPT,
-            HeaderValue::from_static(match ecosystem {
-                Ecosystem::CratesIo => JSON_ACCEPT,
-                Ecosystem::Npm => NPM_ACCEPT,
-            }),
-        );
+        headers.insert(ACCEPT, HeaderValue::from_static(JSON_ACCEPT));
         let mut next = self.http.request_schedule(ecosystem).lock().await;
         if let Some(deadline) = *next {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -130,6 +123,11 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
 
 impl<H: ReleaseHttp> ReleaseTransport for RegistryReleaseTransport<H> {
     fn lookup(&self, request: ReleaseRequest) -> ReleaseFuture<'_> {
+        let dated = self.lookup_dated(request);
+        Box::pin(async move { dated.await.map(|releases| releases.availability) })
+    }
+
+    fn lookup_dated(&self, request: ReleaseRequest) -> DatedReleaseFuture<'_> {
         Box::pin(async move {
             let ecosystem = request.ecosystem();
             tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS), self.fetch(request))

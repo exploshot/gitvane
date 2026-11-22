@@ -4,7 +4,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    Ecosystem, MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState,
+    Ecosystem, MAX_DEPENDENCY_VERSION_BYTES, RegistryReleases, ReleaseAvailability, ReleaseState,
 };
 
 use super::{ReleaseRequest, rejected};
@@ -38,12 +38,14 @@ struct CrateIdentity {
 struct CrateVersion {
     num: String,
     yanked: bool,
+    created_at: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct NpmPayload {
     name: String,
     versions: UniqueVersions,
+    time: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -83,7 +85,7 @@ impl<'de> Deserialize<'de> for UniqueVersions {
     }
 }
 
-pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAvailability> {
+pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<RegistryReleases> {
     let ecosystem = request.ecosystem();
     check_depth(bytes, RELEASE_JSON_BUDGETS.depth)
         .map_err(|violation| bounds_error(ecosystem, violation))?;
@@ -92,6 +94,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
     check_value(&value, RELEASE_JSON_BUDGETS)
         .map_err(|violation| bounds_error(ecosystem, violation))?;
     let mut versions = Vec::new();
+    let mut published = BTreeMap::new();
     match ecosystem {
         Ecosystem::CratesIo => {
             let payload: CratePayload = serde_json::from_slice(bytes)
@@ -109,6 +112,10 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                     return Err(invalid(ecosystem, "duplicate release"));
                 }
                 if !record.yanked && version.pre.is_empty() {
+                    if let Some(date) = &record.created_at {
+                        published
+                            .insert(version.to_string(), normalize_timestamp(ecosystem, date)?);
+                    }
                     versions.push(version);
                 }
             }
@@ -125,13 +132,17 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                 }
                 let version = parse_version(ecosystem, &record.version)?;
                 if version.pre.is_empty() {
+                    if let Some(date) = payload.time.as_ref().and_then(|time| time.get(&key)) {
+                        published
+                            .insert(version.to_string(), normalize_timestamp(ecosystem, date)?);
+                    }
                     versions.push(version);
                 }
             }
         }
     }
     let Some(installed) = &request.installed else {
-        return Ok(ReleaseAvailability::default());
+        return Ok(RegistryReleases::default());
     };
     let mut within = None;
     for version in &versions {
@@ -140,8 +151,8 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
         }
     }
     let latest = versions.iter().max();
-    match latest {
-        Some(version) => Ok(ReleaseAvailability {
+    let availability = match latest {
+        Some(version) => ReleaseAvailability {
             latest_stable_overall: Some(version.to_string()),
             latest_within_constraint: within.map(ToString::to_string),
             major_upgrade: version.major > installed.major
@@ -152,9 +163,16 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                             && version.minor == installed.minor
                             && version.patch > installed.patch))),
             state: ReleaseState::Known,
-        }),
-        None => Ok(ReleaseAvailability::default()),
-    }
+        },
+        None => ReleaseAvailability::default(),
+    };
+    Ok(RegistryReleases { availability, published })
+}
+
+fn normalize_timestamp(ecosystem: Ecosystem, value: &str) -> Result<String> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .map(|time| time.to_utc().to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .map_err(|_| invalid(ecosystem, "invalid release timestamp"))
 }
 
 pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver::Version> {

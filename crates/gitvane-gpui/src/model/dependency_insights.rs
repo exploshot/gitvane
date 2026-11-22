@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, DependencyFileSummary, is_dependency_source,
-    summarize_file,
+    is_outdated, release_is_newer, summarize_file,
 };
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
@@ -12,7 +12,8 @@ use shared_types::{
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryDiff,
     DependencyInventoryOutcome, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
-    DependencyRelation, DependencyUnavailable, Ecosystem, ReleaseAvailability, ReleaseState,
+    DependencyRelation, DependencyReleaseRow, DependencyUnavailable, Ecosystem,
+    ReleaseAvailability, ReleaseState,
 };
 
 use super::LoadGate;
@@ -628,6 +629,7 @@ struct NodeFacts {
 struct InventoryData {
     nodes: Vec<DependencyNode>,
     facts: Vec<NodeFacts>,
+    releases: Vec<DependencyReleaseRow>,
     truncated: bool,
 }
 
@@ -768,14 +770,7 @@ fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts 
         None => DependencyInsightStatus::Unknown,
     };
     NodeFacts {
-        outdated: insight.is_some_and(|insight| {
-            insight.releases.state == ReleaseState::Known
-                && insight
-                    .releases
-                    .latest_stable_overall
-                    .as_deref()
-                    .is_some_and(|latest| latest != node.resolved_version)
-        }),
+        outdated: insight.is_some_and(is_outdated),
         vulnerable: status == DependencyInsightStatus::Vulnerable,
         status: status_copy(Some(status)),
         search: node.identity.name.to_lowercase(),
@@ -912,6 +907,7 @@ impl DependencyInsightsModel {
                 InventoryLoad::Ready(InventoryData {
                     nodes: read.inventory.nodes,
                     facts,
+                    releases: Vec::new(),
                     truncated,
                 })
             }
@@ -919,6 +915,40 @@ impl DependencyInsightsModel {
                 InventoryLoad::Unavailable(reason)
             }
         };
+    }
+
+    pub fn apply_releases(&mut self, generation: u64, rows: Vec<DependencyReleaseRow>) {
+        if !self.inventory.loads.admits(generation) {
+            return;
+        }
+        let InventoryLoad::Ready(data) = &mut self.inventory.load else {
+            return;
+        };
+        for (node, facts) in data.nodes.iter().zip(&mut data.facts) {
+            let row = rows.iter().find(|row| {
+                matches!(node.relation, DependencyRelation::Direct)
+                    && row.identity == node.identity
+                    && row.resolved_version == node.resolved_version
+            });
+            if let Some(row) = row {
+                facts.outdated =
+                    release_is_newer(&row.releases.availability, &node.resolved_version);
+            }
+        }
+        data.releases = rows;
+    }
+
+    pub fn release_dates(
+        &self,
+        identity: &DependencyIdentity,
+    ) -> Option<&BTreeMap<String, String>> {
+        let InventoryLoad::Ready(data) = &self.inventory.load else {
+            return None;
+        };
+        data.releases
+            .iter()
+            .find(|row| &row.identity == identity)
+            .map(|row| &row.releases.published)
     }
 
     pub fn fail_inventory(&mut self, generation: u64) -> bool {

@@ -1,8 +1,10 @@
 pub const DEPENDENCIES_OPEN: &str = "Dependencies";
 pub const JOB_LOADING_DEPENDENCY_INVENTORY: &str = "Loading dependency inventory";
+pub const JOB_FETCHING_DEPENDENCY_RELEASES: &str = "Fetching dependency releases";
 pub const JOB_COMPARING_DEPENDENCIES: &str = "Comparing dependency lockfiles";
 pub const JOB_LOADING_DEPENDENCY_ORIGIN: &str = "Finding where the dependency entered";
 pub const DEPENDENCY_INVENTORY_FAILED: &str = "Dependency inventory could not be loaded";
+pub const DEPENDENCY_RELEASES_FAILED: &str = "Dependency releases could not be fetched";
 pub const DEPENDENCY_COMPARE_FAILED: &str = "Lockfile comparison failed";
 pub const DEPENDENCY_ORIGIN_FAILED: &str = "Dependency origin could not be found";
 pub const DEPENDENCY_REVISION_HEAD: &str = "HEAD";

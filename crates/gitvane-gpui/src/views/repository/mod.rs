@@ -353,7 +353,7 @@ pub struct RepositoryView {
     dependency_search_focus: FocusHandle,
     dependency_form_focus: FocusHandle,
     dependency_policy_focus: FocusRing,
-    dependency_policy_focus_pending: Cell<bool>,
+    dependency_policy_focus_pending: bool,
     dependency_scroll: ScrollHandle,
     dependency_config: Option<DependencyConfigDialog>,
     dependency_config_focus: FocusHandle,
@@ -564,7 +564,7 @@ impl RepositoryView {
             dependency_search_focus: cx.focus_handle(),
             dependency_form_focus: cx.focus_handle(),
             dependency_policy_focus: FocusRing::default(),
-            dependency_policy_focus_pending: Cell::new(false),
+            dependency_policy_focus_pending: false,
             dependency_scroll: ScrollHandle::new(),
             dependency_config: None,
             dependency_config_focus: cx.focus_handle(),
@@ -5573,6 +5573,11 @@ impl Render for RepositoryView {
         if self.find_focus_pending {
             self.find_focus_pending = false;
             window.focus(&self.find_focus, cx);
+        }
+        if std::mem::take(&mut self.dependency_policy_focus_pending)
+            && self.dependencies_in(DiffSlot::History).policy_field_text().is_some()
+        {
+            window.focus(&self.dependency_form_focus, cx);
         }
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.graph.set_wip(self.graph_worktrees());

@@ -355,7 +355,7 @@ impl RepositoryView {
                     return;
                 };
                 let opened = model.open_policy_form(kind);
-                self.dependency_policy_focus_pending.set(opened.is_ok());
+                self.dependency_policy_focus_pending = opened.is_ok();
                 self.load_dependency_selection(selection, false, cx);
                 if let Err(error) = opened {
                     self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
@@ -384,7 +384,7 @@ impl RepositoryView {
             DependencyAction::OpenPolicyForm(kind) => {
                 let was_open =
                     self.dependencies_in(DiffSlot::History).policy_field_text().is_some();
-                self.dependency_policy_focus_pending.set(!was_open);
+                self.dependency_policy_focus_pending = !was_open;
                 if let Err(error) = self.dependencies_mut(DiffSlot::History).open_policy_form(kind)
                 {
                     self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
@@ -610,12 +610,7 @@ impl RepositoryView {
         )
     }
 
-    pub(super) fn dependencies_panel(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        if self.dependency_policy_focus_pending.take()
-            && self.dependencies_in(DiffSlot::History).policy_field_text().is_some()
-        {
-            window.focus(&self.dependency_form_focus, cx);
-        }
+    pub(super) fn dependencies_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let handler = self.dependency_handler(cx);
         let model = self.dependencies_in(DiffSlot::History);
         let scroll = &self.dependency_scroll;

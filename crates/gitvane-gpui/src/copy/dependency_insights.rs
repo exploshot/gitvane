@@ -264,10 +264,6 @@ pub fn dependency_changelog_update(current: &str, latest: &str, kind: &str) -> S
     format!("{current} \u{2192} {latest} \u{b7} {kind} update")
 }
 
-pub const DEPENDENCY_UPDATE_MAJOR: &str = "major";
-pub const DEPENDENCY_UPDATE_MINOR: &str = "minor";
-pub const DEPENDENCY_UPDATE_PATCH: &str = "patch";
-
 pub fn dependency_policy_until(date: &str, days: i64) -> String {
     format!("Until {date} \u{b7} {days} d")
 }

@@ -221,10 +221,8 @@ pub(super) fn insight_state(
 }
 
 fn file_state(file: &DependencyFileSummary) -> (DependencyStatus, String) {
-    let state = match file.status {
-        Some(state) => insight_state(state, file.freshness),
-        None => status_copy(None),
-    };
+    let state =
+        file.status.map_or_else(|| status_copy(None), |state| insight_state(state, file.freshness));
     let clear = file.status == Some(DependencyInsightStatus::Clear)
         && file.freshness == AdvisoryFreshness::Fresh;
     (state, copy::dependency_summary_line(file.dependencies, file.advisories, clear))
@@ -388,17 +386,29 @@ fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
     lines
 }
 
-fn detail_view(detail: &DependencyDetail, name: &str) -> DependencyDetailView {
-    let own: Vec<DependencyInsight> =
-        detail.insights.iter().filter(|insight| insight.identity.name == name).cloned().collect();
-    let (status, summary) = file_state(&summarize_file(&detail.path, &own));
+fn detail_view(
+    detail: &DependencyDetail,
+    name: &str,
+    version: Option<&str>,
+) -> DependencyDetailView {
+    let own: Vec<&DependencyInsight> = detail
+        .insights
+        .iter()
+        .filter(|insight| {
+            insight.identity.name == name
+                && version
+                    .is_none_or(|version| insight.identity.version.as_deref() == Some(version))
+        })
+        .collect();
+    let (status, summary) = file_state(&summarize_file(&detail.path, own.iter().copied()));
+    let unknown = status_copy(Some(DependencyInsightStatus::Unknown));
     DependencyDetailView {
         name: name.to_owned(),
         origin: None,
-        status,
+        status: if own.is_empty() { unknown } else { status },
         summary,
         online: detail.online,
-        rows: own.iter().map(detail_row).collect(),
+        rows: own.into_iter().map(detail_row).collect(),
         comparison: comparison_lines(&detail.comparison),
         evidence: evidence_lines(
             copy::DEPENDENCY_BASE_EVIDENCE,
@@ -613,7 +623,7 @@ impl DependencyInsightsModel {
     pub fn detail_view(&self, selected: &str) -> Option<DependencyDetailView> {
         let (_, name) = self.detail_for.as_ref().filter(|(path, _)| path == selected)?;
         let detail = self.slots.get(selected)?.detail.as_ref()?;
-        Some(detail_view(detail, name))
+        Some(detail_view(detail, name, None))
     }
 }
 
@@ -684,7 +694,7 @@ enum OriginLoad {
 #[derive(Debug)]
 struct TabDetail {
     key: usize,
-    name: String,
+    identity: DependencyIdentity,
     generation: u64,
     scanned: bool,
     detail: Option<DependencyDetail>,
@@ -729,7 +739,6 @@ pub struct DependencyCompareLoad {
 pub struct DependencySelection {
     pub generation: u64,
     pub origin_generation: u64,
-    pub name: String,
     pub manifest: String,
     pub identity: DependencyIdentity,
     pub head: String,
@@ -1024,25 +1033,21 @@ impl DependencyInsightsModel {
             return None;
         };
         let node = data.nodes.get(key)?;
-        let (name, manifest, identity) =
-            (node.identity.name.clone(), node.manifest.clone(), node.identity.clone());
+        let (manifest, identity) = (node.manifest.clone(), node.identity.clone());
         let head = self.inventory.loaded_head.clone();
         let base = self.compare_base().map(str::to_owned);
         let state = &mut self.inventory;
         let generation = state.details.begin();
         let origin_generation = state.origins.begin();
         state.origin = OriginLoad::Loading;
-        state.selected =
-            Some(TabDetail { key, name: name.clone(), generation, scanned: false, detail: None });
-        Some(DependencySelection {
+        state.selected = Some(TabDetail {
+            key,
+            identity: identity.clone(),
             generation,
-            origin_generation,
-            name,
-            manifest,
-            identity,
-            head,
-            base,
-        })
+            scanned: false,
+            detail: None,
+        });
+        Some(DependencySelection { generation, origin_generation, manifest, identity, head, base })
     }
 
     pub fn reload_selection(&mut self, scan: bool) -> Option<DependencySelection> {
@@ -1111,30 +1116,23 @@ impl DependencyInsightsModel {
     pub fn selection_view(&self) -> Option<DependencyDetailView> {
         let selected = self.inventory.selected.as_ref()?;
         let detail = selected.detail.as_ref()?;
-        let mut view = detail_view(detail, &selected.name);
-        view.origin = match &self.inventory.origin {
-            OriginLoad::Idle => None,
-            OriginLoad::Loading => Some(DependencyOriginView {
-                line: copy::DEPENDENCY_LOADING.to_owned(),
-                openable: false,
-            }),
-            OriginLoad::Found(origin) => Some(DependencyOriginView {
-                line: copy::dependency_origin_found(
+        let mut view =
+            detail_view(detail, &selected.identity.name, selected.identity.version.as_deref());
+        let (line, openable) = match &self.inventory.origin {
+            OriginLoad::Idle => return Some(view),
+            OriginLoad::Loading => (copy::DEPENDENCY_LOADING.to_owned(), false),
+            OriginLoad::Found(origin) => (
+                copy::dependency_origin_found(
                     &super::rebase::short_oid(&origin.commit_oid),
                     &origin.summary,
                     origin.truncated,
                 ),
-                openable: true,
-            }),
-            OriginLoad::Absent => Some(DependencyOriginView {
-                line: copy::DEPENDENCY_ORIGIN_ABSENT.to_owned(),
-                openable: false,
-            }),
-            OriginLoad::Unavailable => Some(DependencyOriginView {
-                line: copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned(),
-                openable: false,
-            }),
+                true,
+            ),
+            OriginLoad::Absent => (copy::DEPENDENCY_ORIGIN_ABSENT.to_owned(), false),
+            OriginLoad::Unavailable => (copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned(), false),
         };
+        view.origin = Some(DependencyOriginView { line, openable });
         Some(view)
     }
 

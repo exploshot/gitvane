@@ -220,9 +220,12 @@ pub fn online_scan_available(settings: &DependencyInsightSettings) -> bool {
     !settings.offline_only && settings.online_scan_enabled
 }
 
-pub fn summarize_file(path: &str, head: &[DependencyInsight]) -> DependencyFileSummary {
+pub fn summarize_file<'a>(
+    path: &str,
+    head: impl IntoIterator<Item = &'a DependencyInsight>,
+) -> DependencyFileSummary {
     let own: Vec<&DependencyInsight> =
-        head.iter().filter(|insight| belongs_to_file(insight, path)).collect();
+        head.into_iter().filter(|insight| belongs_to_file(insight, path)).collect();
     DependencyFileSummary {
         path: path.to_owned(),
         status: STATUS_PRIORITY

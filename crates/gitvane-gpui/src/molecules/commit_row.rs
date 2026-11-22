@@ -166,8 +166,9 @@ pub fn commit_row(
     let CommitRowState { hover, selected, member, cursor, now, issue_binding, reorder, found } =
         state;
     let selector = commit_row_selector(&view.sha);
-    let hover =
-        hover.map(|hover| if selected { hover.exempting(view.index) } else { hover.clone() });
+    let editing = name_field.is_some();
+    let hover = hover
+        .map(|hover| if selected || editing { hover.exempting(view.index) } else { hover.clone() });
     let dim = hover.as_ref().is_some_and(|hover| hover.dims_row(view.index));
     let shown = view
         .refs
@@ -183,7 +184,6 @@ pub fn commit_row(
         .overflow_hidden()
         .children(shown)
         .children((hidden > 0).then(|| overflow_pill(&view.sha, hidden)));
-    let editing = name_field.is_some();
     let refs = (!view.refs.is_empty() && !editing).then(|| {
         popover_host(
             menu_trigger(&view.sha, refs, handlers.menu),

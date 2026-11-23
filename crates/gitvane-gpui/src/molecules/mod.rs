@@ -131,7 +131,7 @@ pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{centred_empty_state, empty_state, icon_empty_state, searched_empty_state};
 pub use file_selector::{RowContext, file_selector};
-pub use find_bar::{FindBarHandlers, find_bar};
+pub use find_bar::{FindBarHandlers, FindKey, find_bar, find_key};
 pub use flow_node_card::{FlowNodeCard, flow_node_card};
 pub use flow_port_chip::{FlowPortChip, flow_port_chip};
 pub use flow_rail_row::{RailRowView, flow_rail_row};

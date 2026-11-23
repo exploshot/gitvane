@@ -11,9 +11,9 @@ use gpui::{
 };
 use shared_errors::{Error, ReviewCaptureRejection};
 
-use crate::atoms::{edited_query, edited_text, split_pane_handle};
+use crate::atoms::{edited_text, split_pane_handle};
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
+use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
@@ -24,7 +24,7 @@ use crate::model::{
     ownership_window_start,
 };
 use crate::model::{CardNote, CardRows, LineAnchor};
-use crate::molecules::{CardReview, DiffScrolls, GapAction};
+use crate::molecules::{CardReview, DiffScrolls, FindKey, GapAction, find_key};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
     LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
@@ -1056,36 +1056,28 @@ impl ReviewView {
             self.open_check_url(index, cx);
             return;
         };
-        self.check_log_generation += 1;
-        self.check_log = Some(CheckLog::new(
-            job_id,
-            check.name.clone(),
-            check.url.clone(),
-            self.check_log_generation,
-        ));
+        let watching = self.model.check_running(&job_id);
+        self.check_log =
+            Some(CheckLog::new(job_id, check.name.clone(), check.url.clone(), watching));
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
-        self.load_check_log(cx);
+        self.reload_check_log(None, cx);
     }
 
     fn refresh_check_log(&mut self, cx: &mut Context<Self>) {
-        self.check_log_generation += 1;
-        let generation = self.check_log_generation;
-        if let Some(log) = self.check_log.as_mut() {
-            log.reload(generation);
-        }
-        self.load_check_log(cx);
+        let query = self.check_log.as_ref().and_then(CheckLog::search_query);
+        self.reload_check_log(query, cx);
     }
 
-    fn load_check_log(&mut self, cx: &mut Context<Self>) {
-        let Some(log) = self.check_log.as_ref() else {
+    fn reload_check_log(&mut self, searched: Option<String>, cx: &mut Context<Self>) {
+        let Some(log) = self.check_log.as_mut() else {
             return;
         };
-        let generation = log.generation();
-        let job_id = log.job_id().to_owned();
-        let searched = log.search_query();
+        log.reload();
+        self.check_log_generation += 1;
+        let generation = self.check_log_generation;
         let loading = self.runtime.provider_job_log(
             self.model.target().repository(),
-            job_id.clone(),
+            log.job_id().to_owned(),
             searched.clone(),
         );
         let messages = self.messages.clone();
@@ -1095,28 +1087,29 @@ impl ReviewView {
             let Some(view) = this.upgrade() else {
                 return;
             };
-            let refresh = view.update(cx, |view, cx| {
-                let current = view.check_log.as_mut().filter(|log| log.generation() == generation);
-                let refresh = match (current, outcome) {
-                    (Some(log), Ok(job_log)) => {
-                        log.apply(generation, searched, job_log);
-                        view.model.check_running(&job_id)
-                    }
+            let watching = view.update(cx, |view, cx| {
+                let current = view.check_log_generation == generation;
+                let watching = match (view.check_log.as_mut().filter(|_| current), outcome) {
+                    (Some(log), Ok(job_log)) => log.apply(searched.clone(), job_log),
                     (Some(log), Err(error)) => {
-                        log.fail(generation);
+                        log.fail();
                         view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
                         false
                     }
                     (None, _) => false,
                 };
                 cx.notify();
-                refresh
+                watching
             });
-            if refresh {
-                cx.background_executor().timer(theme::CHECK_LOG_REFRESH_INTERVAL).await;
+            drop(view);
+            if !watching {
+                return;
+            }
+            cx.background_executor().timer(theme::CHECK_LOG_REFRESH_INTERVAL).await;
+            if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    if view.check_log.as_ref().is_some_and(|log| log.generation() == generation) {
-                        view.refresh_check_log(cx);
+                    if view.check_log_generation == generation {
+                        view.reload_check_log(searched, cx);
                     }
                 });
             }
@@ -1151,55 +1144,37 @@ impl ReviewView {
             self.step_check_log_find(forward);
             return;
         }
-        self.check_log_generation += 1;
-        let generation = self.check_log_generation;
-        if let Some(log) = self.check_log.as_mut() {
-            log.reload(generation);
-        }
-        self.load_check_log(cx);
+        self.refresh_check_log(cx);
     }
 
     fn check_log_find_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
-        match keystroke.key.as_str() {
-            KEY_ESCAPE => self.close_check_log_find(),
-            KEY_ENTER => self.submit_check_log_find(!keystroke.modifiers.shift, cx),
-            _ => {
-                let edited = self
-                    .check_log
-                    .as_ref()
-                    .and_then(|log| edited_query(log.find().query(), keystroke, cx));
-                if let (Some(query), Some(log)) = (edited, self.check_log.as_mut()) {
-                    log.find_mut().set_query(query);
-                }
-            }
+        let Some(log) = self.check_log.as_mut() else {
+            return;
+        };
+        match find_key(log.find().query(), keystroke, cx) {
+            Some(FindKey::Close) => log.find_mut().close(),
+            Some(FindKey::Step(forward)) => self.submit_check_log_find(forward, cx),
+            Some(FindKey::Edit(query)) => log.find_mut().set_query(query),
+            None => {}
         }
-        cx.notify();
     }
 
-    fn open_url_or_report(&self, url: Option<&str>, cx: &mut Context<Self>) {
+    fn open_url_or_report(&self, url: Option<&str>, failure: &'static str, cx: &mut Context<Self>) {
         match url {
             Some(url) if is_browsable(url) => cx.open_url(url),
             _ => self.messages.update(cx, |messages, cx| {
-                messages.push(
-                    copy::REVIEW_CHECK_OPEN_FAILED,
-                    Some(self.model.target().tab_title()),
-                    cx,
-                )
+                messages.push(failure, Some(self.model.target().tab_title()), cx)
             }),
         }
     }
 
     fn open_check_url(&self, index: usize, cx: &mut Context<Self>) {
-        self.open_url_or_report(self.model.check_url(index), cx);
+        self.open_url_or_report(self.model.check_url(index), copy::REVIEW_CHECK_OPEN_FAILED, cx);
     }
 
     fn open_provider(&self, cx: &mut Context<Self>) {
-        match self.model.request().map(|request| request.web_url.as_str()) {
-            Some(url) if is_browsable(url) => cx.open_url(url),
-            _ => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::REVIEW_OPEN_FAILED, Some(self.model.target().tab_title()), cx)
-            }),
-        }
+        let url = self.model.request().map(|request| request.web_url.as_str());
+        self.open_url_or_report(url, copy::REVIEW_OPEN_FAILED, cx);
     }
 
     fn layout(&mut self, side: SplitSide) -> &mut SplitLayout {
@@ -1284,7 +1259,7 @@ impl ReviewView {
             ReviewAction::RefreshCheckLog => self.refresh_check_log(cx),
             ReviewAction::OpenCheckLogUrl => {
                 let url = self.check_log.as_ref().and_then(CheckLog::url);
-                self.open_url_or_report(url, cx);
+                self.open_url_or_report(url, copy::REVIEW_CHECK_OPEN_FAILED, cx);
             }
             ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
             ReviewAction::CloseCheckLogFind => self.close_check_log_find(),

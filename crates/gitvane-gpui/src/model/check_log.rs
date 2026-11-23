@@ -1,6 +1,7 @@
 use gpui::SharedString;
 use shared_types::provider::ProviderJobLog;
 
+use crate::messages::needs_escape;
 use crate::model::{FindState, next_hit};
 use crate::theme;
 
@@ -16,31 +17,33 @@ pub struct CheckLog {
     job_id: String,
     name: SharedString,
     url: Option<String>,
-    generation: u64,
+    watching: bool,
+    byte_length: Option<u64>,
     phase: CheckLogPhase,
     lines: Vec<SharedString>,
     truncated: bool,
     find: FindState,
     searched: Option<String>,
-    hits: Vec<usize>,
+    hits: Vec<u64>,
     position: Option<usize>,
 }
 
 fn displayed(text: &str) -> SharedString {
     text.chars()
         .take(theme::CHECK_LOG_LINE_MAX_CHARS)
-        .map(|character| if character.is_control() { ' ' } else { character })
+        .map(|character| if needs_escape(character) { ' ' } else { character })
         .collect::<String>()
         .into()
 }
 
 impl CheckLog {
-    pub fn new(job_id: String, name: SharedString, url: Option<String>, generation: u64) -> Self {
+    pub fn new(job_id: String, name: SharedString, url: Option<String>, watching: bool) -> Self {
         Self {
             job_id,
             name,
             url,
-            generation,
+            watching,
+            byte_length: None,
             phase: CheckLogPhase::Loading,
             lines: Vec::new(),
             truncated: false,
@@ -61,10 +64,6 @@ impl CheckLog {
 
     pub fn url(&self) -> Option<&str> {
         self.url.as_deref()
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation
     }
 
     pub fn phase(&self) -> CheckLogPhase {
@@ -105,37 +104,36 @@ impl CheckLog {
         self.position
     }
 
-    pub fn reload(&mut self, generation: u64) {
-        self.generation = generation;
-        self.phase = CheckLogPhase::Loading;
+    pub fn reload(&mut self) {
+        if self.phase == CheckLogPhase::Failed {
+            self.phase = CheckLogPhase::Loading;
+        }
     }
 
-    pub fn step(&mut self, forward: bool) -> Option<usize> {
+    pub fn step(&mut self, forward: bool) -> Option<u64> {
         self.position = next_hit(self.position, self.hits.len(), forward);
         self.position.and_then(|rank| self.hits.get(rank).copied())
     }
 
-    pub fn apply(&mut self, generation: u64, searched: Option<String>, log: ProviderJobLog) {
-        if self.generation != generation {
-            return;
-        }
+    pub fn apply(&mut self, searched: Option<String>, log: ProviderJobLog) -> bool {
+        self.watching =
+            self.byte_length.map_or(self.watching, |previous| previous != log.byte_length);
+        self.byte_length = Some(log.byte_length);
         self.lines = log.lines.iter().map(|line| displayed(&line.text)).collect();
-        self.hits = log
-            .search_hits
-            .iter()
-            .filter_map(|hit| usize::try_from(hit.line).ok()?.checked_sub(1))
-            .collect();
-        self.position = None;
+        self.hits = log.search_hits.iter().map(|hit| hit.line.saturating_sub(1)).collect();
+        if self.searched != searched {
+            self.position = None;
+        }
+        self.position = self.position.filter(|rank| *rank < self.hits.len());
         self.searched = searched;
         self.truncated = log.truncated;
         self.phase = CheckLogPhase::Ready;
+        self.watching
     }
 
-    pub fn fail(&mut self, generation: u64) -> bool {
-        let admitted = self.generation == generation;
-        if admitted {
+    pub fn fail(&mut self) {
+        if self.lines.is_empty() {
             self.phase = CheckLogPhase::Failed;
         }
-        admitted
     }
 }

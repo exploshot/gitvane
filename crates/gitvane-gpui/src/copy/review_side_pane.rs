@@ -50,8 +50,6 @@ pub fn review_confidence(percent: u8) -> String {
 pub const JOB_LOADING_CHECK_LOG: &str = "Loading the check log";
 pub const REVIEW_CHECK_LOG_FAILED: &str = "Could not load the check log";
 pub const REVIEW_CHECK_LOG_BACK: &str = "Back to checks";
-pub const REVIEW_CHECK_LOG_REFRESH: &str = "Refresh";
-pub const REVIEW_CHECK_LOG_BROWSER: &str = "Open in browser";
 pub const REVIEW_CHECK_LOG_TRUNCATED: &str = "The log was cut at the size limit";
 pub const REVIEW_CHECK_LOG_EMPTY: &str = "This check produced no log output";
 pub const REVIEW_CHECK_LOG_FIND: &str = "Find";

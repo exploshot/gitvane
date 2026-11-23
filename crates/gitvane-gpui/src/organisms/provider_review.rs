@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div, px,
-    relative, rgb,
+    AnyElement, App, ClickEvent, Div, Keystroke, ScrollHandle, SharedString, Stateful, Window, div,
+    px, relative, rgb,
 };
 
 use crate::atoms::{
@@ -27,8 +27,6 @@ use crate::model::{
     DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewMode,
     ReviewRow, ReviewSideTab, ReviewVerdict,
 };
-use gpui::Keystroke;
-
 use crate::molecules::{
     DropdownAlign, changed_file_row, directory_row, dropdown_host, empty_state, menu_row,
     mode_pill, review_mark_toggle,

@@ -1,8 +1,9 @@
-use gpui::prelude::*;
 use std::rc::Rc;
 
+use gpui::prelude::*;
 use gpui::{
-    AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Stateful, div, px, rgb,
+    AnyElement, Div, FocusHandle, KeyDownEvent, MouseButton, ScrollHandle, SharedString, Stateful,
+    div, px, rgb,
 };
 
 use crate::atoms::{
@@ -252,7 +253,7 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
             .children(check.url.is_some().then(|| {
                 text_action(
                     review_check_browser_id(index),
-                    copy::REVIEW_CHECK_LOG_BROWSER,
+                    copy::REPO_PR_OPEN_BROWSER,
                     true,
                     action_click(on_action, ReviewAction::OpenCheckUrl(index)),
                 )
@@ -277,7 +278,7 @@ fn check_log_toolbar(log: &CheckLog, on_action: &ReviewHandler) -> Div {
         .child(button(
             ButtonKind::Secondary,
             REVIEW_CHECK_LOG_REFRESH_ID,
-            copy::REVIEW_CHECK_LOG_REFRESH,
+            copy::REFRESH,
             true,
             action_click(on_action, ReviewAction::RefreshCheckLog),
         ))
@@ -291,7 +292,7 @@ fn check_log_toolbar(log: &CheckLog, on_action: &ReviewHandler) -> Div {
         .child(button(
             ButtonKind::Secondary,
             REVIEW_CHECK_LOG_BROWSER_ID,
-            copy::REVIEW_CHECK_LOG_BROWSER,
+            copy::REPO_PR_OPEN_BROWSER,
             log.url().is_some(),
             action_click(on_action, ReviewAction::OpenCheckLogUrl),
         ))
@@ -299,6 +300,7 @@ fn check_log_toolbar(log: &CheckLog, on_action: &ReviewHandler) -> Div {
 
 fn check_log_find(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let key_handler = Rc::clone(on_action);
+    let focus = props.check_log_find_focus.clone();
     let input = search_field(
         REVIEW_CHECK_LOG_FIND_INPUT_ID,
         log.find().query(),
@@ -308,6 +310,7 @@ fn check_log_find(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHand
     .flex_1()
     .min_w_0()
     .track_focus(props.check_log_find_focus)
+    .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
     .on_key_down(move |event: &KeyDownEvent, _, cx| {
         cx.stop_propagation();
         key_handler(ReviewAction::CheckLogFindKey(event.keystroke.clone()), cx)
@@ -644,7 +647,9 @@ pub fn review_side_pane(
     on_action: &ReviewHandler,
 ) -> Div {
     let content = match (props.tab, props.check_log) {
-        (ReviewSideTab::Checks, Some(log)) => check_log_body(log, props, on_action),
+        (ReviewSideTab::Checks, Some(log)) => {
+            check_log_body(log, props, on_action).into_any_element()
+        }
         (tab, _) => {
             let body = match tab {
                 ReviewSideTab::Overview => overview,
@@ -653,7 +658,13 @@ pub fn review_side_pane(
                 ReviewSideTab::Pending => pending_body(props, on_action),
                 ReviewSideTab::Analysis => analysis_body(props, on_action),
             };
-            div().id(REVIEW_SIDE_BODY_ID).flex_1().min_h_0().overflow_y_scroll().child(body)
+            div()
+                .id(REVIEW_SIDE_BODY_ID)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(body)
+                .into_any_element()
         }
     };
     super::provider_review::pane(width)

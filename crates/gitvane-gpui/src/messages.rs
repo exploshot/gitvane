@@ -137,7 +137,7 @@ const INVISIBLE_FORMAT_RANGES: [RangeInclusive<char>; 4] = [
     '\u{2066}'..='\u{2069}',
 ];
 
-fn needs_escape(character: char) -> bool {
+pub(crate) fn needs_escape(character: char) -> bool {
     character.is_control() || INVISIBLE_FORMAT_RANGES.iter().any(|range| range.contains(&character))
 }
 

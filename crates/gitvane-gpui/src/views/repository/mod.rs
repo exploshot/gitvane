@@ -86,10 +86,10 @@ use crate::model::{
 use crate::model::{ComposerAction, ComposerTab, Unavailable};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
-    DismissHandler, DropdownAlign, FindBarHandlers, GapAction, HashAction, InsightsToggleAction,
-    IssueHover, IssueOpen, OverflowItem, OverflowMenu, RowContext, Segment, Switcher,
-    SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
-    file_selector, find_bar, hunk_actions, labelled_action, menu_row, overflow_menu,
+    DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction, HashAction,
+    InsightsToggleAction, IssueHover, IssueOpen, OverflowItem, OverflowMenu, RowContext, Segment,
+    Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
+    file_selector, find_bar, find_key, hunk_actions, labelled_action, menu_row, overflow_menu,
     segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
@@ -4938,18 +4938,14 @@ impl RepositoryView {
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             cx.stop_propagation();
-            let keystroke = &event.keystroke;
-            match keystroke.key.as_str() {
-                KEY_ESCAPE => this.close_find(window, cx),
-                KEY_ENTER => this.step_find(!keystroke.modifiers.shift, cx),
-                KEY_DOWN => this.step_find(true, cx),
-                KEY_UP => this.step_find(false, cx),
-                _ => {
-                    if let Some(query) = edited_query(this.find.query(), keystroke, cx) {
-                        this.find.set_query(query);
-                        this.step_find(true, cx);
-                    }
+            match find_key(this.find.query(), &event.keystroke, cx) {
+                Some(FindKey::Close) => this.close_find(window, cx),
+                Some(FindKey::Step(forward)) => this.step_find(forward, cx),
+                Some(FindKey::Edit(query)) => {
+                    this.find.set_query(query);
+                    this.step_find(true, cx);
                 }
+                None => {}
             }
         }));
         let find_panel = self.find.is_open().then(|| {

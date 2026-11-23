@@ -54,6 +54,7 @@ pub enum RiskGroup {
     DeferredOrSkipped,
     EvaluationFailed,
     UpToDate,
+    Unassessed,
 }
 
 pub(crate) fn is_active(policy: &DependencyPolicy, today: i64) -> bool {

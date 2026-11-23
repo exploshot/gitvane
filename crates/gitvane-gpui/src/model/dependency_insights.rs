@@ -1311,7 +1311,7 @@ fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts 
         DependencyInsightStatus::Clear => {
             (StatusFacet::UpToDate, RiskGroup::UpToDate, UP_TO_DATE_STATUS)
         }
-        other => (StatusFacet::Unassessed, RiskGroup::UpToDate, status_copy(Some(other))),
+        other => (StatusFacet::Unassessed, RiskGroup::Unassessed, status_copy(Some(other))),
     };
     let findings = insight.map_or_else(Vec::new, advisory_cards);
     NodeFacts {
@@ -1395,6 +1395,7 @@ fn risk_label(group: RiskGroup) -> &'static str {
         RiskGroup::DeferredOrSkipped => copy::DEPENDENCY_GROUP_DEFERRED,
         RiskGroup::EvaluationFailed => copy::DEPENDENCY_STATUS_POLICY_FAILED,
         RiskGroup::UpToDate => copy::DEPENDENCY_GROUP_UP_TO_DATE,
+        RiskGroup::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
     }
 }
 
@@ -1676,7 +1677,8 @@ impl DependencyInsightsModel {
         }
         let mut lines = Vec::new();
         for (group, keys) in groups {
-            let collapsed = (group == RiskGroup::UpToDate) != state.group_toggles.contains(&group);
+            let collapsed = matches!(group, RiskGroup::UpToDate | RiskGroup::Unassessed)
+                != state.group_toggles.contains(&group);
             lines.push(Line::Group { group, count: keys.len(), collapsed });
             if !collapsed {
                 lines.extend(keys.into_iter().map(Line::Row));

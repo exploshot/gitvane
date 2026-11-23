@@ -160,8 +160,8 @@ fn diffed(
     DependencyInventory,
     shared_types::DependencyInventoryDiff,
 )> {
-    let base_rows = revision::analyze(&base, &[Ecosystem::CratesIo])?;
-    let head_rows = revision::analyze(&head, &[Ecosystem::CratesIo])?;
+    let base_rows = revision::analyze(&base, &[Ecosystem::CratesIo]).map(|(rows, _)| rows)?;
+    let head_rows = revision::analyze(&head, &[Ecosystem::CratesIo]).map(|(rows, _)| rows)?;
     let base_inventory = cargo_inventory(base);
     let head_inventory = cargo_inventory(head);
     let diff =
@@ -296,7 +296,9 @@ fn npm_v1_tarball_url_direct_dependency_is_accepted() {
         &format!(r#"{{"dependencies":{{"t":"{url}"}}}}"#),
         &format!(r#"{{"lockfileVersion":1,"dependencies":{{"t":{{"version":"{url}"}}}}}}"#),
     );
-    let rows = revision::analyze(&documents, &[Ecosystem::Npm]).expect("tarball dependency");
+    let rows = revision::analyze(&documents, &[Ecosystem::Npm])
+        .map(|(rows, _)| rows)
+        .expect("tarball dependency");
     assert_eq!(rows.len(), 1);
     assert!(rows[0].resolved.is_none());
 }

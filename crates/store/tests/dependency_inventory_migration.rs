@@ -5,8 +5,8 @@ use store::engine::{
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const OLDEST_ENGINE_FORMAT: u32 = 2;
-const PREVIOUS_ENGINE_FORMAT: u32 = 4;
-const STALE_VALUE_FORMAT: u8 = 1;
+const PREVIOUS_ENGINE_FORMAT: u32 = 6;
+const STALE_VALUE_FORMAT: u8 = 4;
 const STALE_KEY_SUFFIX: [u8; 3] = [1, 2, 3];
 const UNRELATED_KEY_SUFFIX: [u8; 3] = [4, 5, 6];
 const RECORD_VERSION: u64 = 7;

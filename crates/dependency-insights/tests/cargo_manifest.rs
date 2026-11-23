@@ -54,6 +54,7 @@ fn analyze_virtual_workspace(lock: &str) -> shared_errors::Result<Vec<Dependency
         &documents,
         &[shared_types::dependency_insights::Ecosystem::CratesIo],
     )
+    .map(|(rows, _)| rows)
 }
 
 fn assert_virtual_workspace_rows(rows: &[DependencyInsight], member_count: usize) {
@@ -221,6 +222,7 @@ fn virtual_workspace_ignores_member_edges_without_workspace_inheritance() {
             &documents,
             &[shared_types::dependency_insights::Ecosystem::CratesIo],
         )
+        .map(|(rows, _)| rows)
         .expect("workspace without serde inheritance");
         assert_virtual_workspace_rows(&rows, member_count);
         let serde = rows
@@ -248,6 +250,7 @@ fn virtual_workspace_bounds_member_pattern_count_before_glob_matching() {
         &documents,
         &[shared_types::dependency_insights::Ecosystem::CratesIo],
     )
+    .map(|(rows, _)| rows)
     .expect("bounded member patterns");
     assert!(!rows.is_empty());
     let serde = rows.iter().find(|row| row.identity.name == "serde").expect("serde row");
@@ -277,6 +280,7 @@ fn virtual_workspace_globs_resolve_members_and_exclude_matching_directories() {
             &documents,
             &[shared_types::dependency_insights::Ecosystem::CratesIo],
         )
+        .map(|(rows, _)| rows)
         .expect("workspace glob resolution");
         assert_virtual_workspace_rows(&rows, VIRTUAL_MEMBER_DEPENDENCY_COUNT);
         let serde = rows
@@ -345,6 +349,7 @@ fn virtual_workspace_with_missing_member_manifest_is_unresolved() {
         &documents,
         &[shared_types::dependency_insights::Ecosystem::CratesIo],
     )
+    .map(|(rows, _)| rows)
     .expect("missing member manifest");
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row.resolution_state == ResolutionState::Unresolved));
@@ -361,6 +366,7 @@ fn virtual_workspace_with_unreadable_member_manifest_is_unresolved() {
         &documents,
         &[shared_types::dependency_insights::Ecosystem::CratesIo],
     )
+    .map(|(rows, _)| rows)
     .expect("unreadable member manifest");
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row.resolution_state == ResolutionState::Unresolved));
@@ -761,6 +767,7 @@ fn revision_workspace_and_member_anchors_point_into_their_own_manifests() {
     ]);
     let rows =
         dependency_insights::revision::analyze(&documents, &[shared_types::Ecosystem::CratesIo])
+            .map(|(rows, _)| rows)
             .expect("workspace revision");
     assert!(rows.len() >= MINIMUM_WORKSPACE_INSIGHTS);
     let root = rows

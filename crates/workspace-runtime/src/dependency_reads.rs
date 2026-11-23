@@ -197,7 +197,7 @@ enum Kind {
 }
 
 fn present_direct(documents: &Documents, identity: &DependencyIdentity) -> Result<bool> {
-    let rows = analyze(documents, &[identity.ecosystem])?;
+    let (rows, _) = analyze(documents, &[identity.ecosystem])?;
     Ok(rows.iter().any(|row| row.identity == *identity))
 }
 

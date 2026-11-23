@@ -34,6 +34,7 @@ fn scan_fixture()
         (".npmrc".to_owned(), b"registry=https://registry.npmjs.org/\n".to_vec()),
     ]);
     let mut rows = dependency_insights::revision::analyze(&documents, &[Ecosystem::Npm])
+        .map(|(rows, _)| rows)
         .expect("dependency rows");
     assert_eq!(rows.len(), 2);
     for row in &mut rows {

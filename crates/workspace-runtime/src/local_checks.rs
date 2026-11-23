@@ -654,7 +654,8 @@ async fn run_review_check_suite_with_sources_and_gate(
                     results.push(unavailable(lint_name, ECOSYSTEM_UNDETECTED));
                     continue;
                 }
-                let insights = revision::analyze(&documents, &[ecosystem]);
+                let insights =
+                    revision::analyze(&documents, &[ecosystem]).and_then(revision::reject_notices);
                 let needs: BTreeMap<String, ReviewDependencies> = manifests
                     .iter()
                     .map(|manifest| {

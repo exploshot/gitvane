@@ -61,6 +61,7 @@ fn cargo_revision_parses_each_workspace_document_once() {
     assert_eq!(documents.len(), manifest_count + LOCKFILE_COUNT);
     let mut parser = CountingCargoParser::default();
     let rows = revision::analyze_with_cargo_parser(&documents, &[Ecosystem::CratesIo], &mut parser)
+        .map(|(rows, _)| rows)
         .expect("workspace revision should analyze");
     assert_eq!(rows.len(), manifest_count);
     assert_eq!((parser.manifests, parser.lockfiles), (manifest_count, LOCKFILE_COUNT));
@@ -79,7 +80,9 @@ fn revision_resolves_nested_cargo_workspace_and_missing_lock_explicitly() {
                 .to_vec(),
         ),
     ]);
-    let rows = revision::analyze(&documents, &[Ecosystem::CratesIo]).expect("workspace parsed");
+    let rows = revision::analyze(&documents, &[Ecosystem::CratesIo])
+        .map(|(rows, _)| rows)
+        .expect("workspace parsed");
     assert!(!rows.is_empty());
     assert_eq!(rows.len(), 2);
     let member = rows
@@ -95,7 +98,9 @@ fn revision_resolves_nested_cargo_workspace_and_missing_lock_explicitly() {
 fn revision_emits_root_workspace_dependencies_with_exact_constraint_spans() {
     let manifest = "[workspace]\nmembers=['member']\n[workspace.dependencies]\nunicode-width='0.2'\nclap={version='4.5',features=['derive']}\n";
     let documents = BTreeMap::from([("Cargo.toml".to_owned(), manifest.as_bytes().to_vec())]);
-    let rows = revision::analyze(&documents, &[Ecosystem::CratesIo]).expect("workspace parsed");
+    let rows = revision::analyze(&documents, &[Ecosystem::CratesIo])
+        .map(|(rows, _)| rows)
+        .expect("workspace parsed");
     assert_eq!(rows.len(), 2);
     for (name, raw) in [("unicode-width", "'0.2'"), ("clap", "'4.5'")] {
         let row = rows.iter().find(|row| row.identity.name == name).expect("workspace row");
@@ -113,7 +118,9 @@ fn revision_registry_configuration_prevents_public_cargo_classification() {
         ),
         (".cargo/config.toml".to_owned(), b"[source.crates-io]\nreplace-with='private'\n".to_vec()),
     ]);
-    let rows = revision::analyze(&documents, &[Ecosystem::CratesIo]).expect("configured registry");
+    let rows = revision::analyze(&documents, &[Ecosystem::CratesIo])
+        .map(|(rows, _)| rows)
+        .expect("configured registry");
     assert!(!rows.is_empty());
     assert!(rows.iter().all(|row| row.identity.source != PackageSource::Registry
         && row.status == DependencyInsightStatus::Unsupported));
@@ -129,6 +136,7 @@ fn oversized_revision_registry_configuration_reports_unsupported_reason() {
         (".cargo/config.toml".to_owned(), vec![b'a'; revision::MAX_CONFIG_BYTES.saturating_add(1)]),
     ]);
     let rows = revision::analyze(&documents, &[Ecosystem::CratesIo])
+        .map(|(rows, _)| rows)
         .expect("oversized repository config should not abort analysis");
     assert!(!rows.is_empty());
     let dependency = row(&rows, "serde");
@@ -255,6 +263,7 @@ fn npm_configuration_redirects_only_the_target_scope_including_aliases() {
         &npm_documents(b"@company:registry=https://private.example/\nsave-exact=true\n"),
         &[Ecosystem::Npm],
     )
+    .map(|(rows, _)| rows)
     .expect("scoped config");
     assert!(rows.len() >= 5);
     assert_eq!(row(&rows, "public").identity.source, PackageSource::Registry);
@@ -274,8 +283,9 @@ fn npm_public_and_credential_only_configuration_preserves_public_lock_evidence()
     ];
     let mut parsed = 0;
     for config in configs {
-        let rows =
-            revision::analyze(&npm_documents(config), &[Ecosystem::Npm]).expect("public config");
+        let rows = revision::analyze(&npm_documents(config), &[Ecosystem::Npm])
+            .map(|(rows, _)| rows)
+            .expect("public config");
         assert!(rows.len() >= 5);
         assert_eq!(row(&rows, "public").identity.source, PackageSource::Registry);
         assert_eq!(row(&rows, "@company/internal").identity.source, PackageSource::Registry);
@@ -294,6 +304,7 @@ fn npm_explicit_public_scope_overrides_private_default_without_promoting_other_n
         ),
         &[Ecosystem::Npm],
     )
+    .map(|(rows, _)| rows)
     .expect("scoped public override");
     assert!(rows.len() >= 5);
     refused(row(&rows, "public"));
@@ -301,7 +312,9 @@ fn npm_explicit_public_scope_overrides_private_default_without_promoting_other_n
     assert_eq!(row(&rows, "@company/aliased").identity.source, PackageSource::Registry);
     let mut documents = npm_documents(b"registry=https://registry.npmjs.org/\n");
     documents.remove("package-lock.json").expect("fixture lock");
-    let rows = revision::analyze(&documents, &[Ecosystem::Npm]).expect("missing lock");
+    let rows = revision::analyze(&documents, &[Ecosystem::Npm])
+        .map(|(rows, _)| rows)
+        .expect("missing lock");
     assert!(rows.len() >= 5);
     assert_eq!(row(&rows, "public").identity.source, PackageSource::Registry);
     assert_eq!(row(&rows, "public").resolution_state, ResolutionState::LockfileMissing);
@@ -323,6 +336,7 @@ fn npm_invalid_registry_values_fail_closed_only_for_the_identified_scope() {
             &npm_documents(format!("@company:registry={value}\n").as_bytes()),
             &[Ecosystem::Npm],
         )
+        .map(|(rows, _)| rows)
         .expect("unknown scope registry");
         assert!(rows.len() >= 5);
         refused(row(&rows, "@company/internal"));
@@ -343,7 +357,9 @@ fn npm_nested_configuration_does_not_affect_sibling_manifests() {
     documents
         .insert("sibling/package.json".to_owned(), br#"{"dependencies":{"public":"1"}}"#.to_vec());
     documents.insert("nested/.npmrc".to_owned(), b"registry=https://private.example/\n".to_vec());
-    let rows = revision::analyze(&documents, &[Ecosystem::Npm]).expect("nested config");
+    let rows = revision::analyze(&documents, &[Ecosystem::Npm])
+        .map(|(rows, _)| rows)
+        .expect("nested config");
     assert!(rows.len() >= 7);
     let nested = rows
         .iter()
@@ -359,7 +375,7 @@ fn npm_nested_configuration_does_not_affect_sibling_manifests() {
 
 #[test]
 fn cargo_unrelated_sources_and_credentials_do_not_redirect_crates_io() {
-    let rows = revision::analyze(&cargo_documents(b"[build]\njobs=2\n[registries.company]\nindex='https://private.example/'\ntoken='SECRET_CG6'\n[source.unused]\ndirectory='../outside'\n"), &[Ecosystem::CratesIo]).expect("unrelated config");
+    let rows = revision::analyze(&cargo_documents(b"[build]\njobs=2\n[registries.company]\nindex='https://private.example/'\ntoken='SECRET_CG6'\n[source.unused]\ndirectory='../outside'\n"), &[Ecosystem::CratesIo]).map(|(rows, _)| rows).expect("unrelated config");
     assert!(rows.len() >= 4);
     assert_eq!(row(&rows, "serde").identity.source, PackageSource::Registry);
     assert_eq!(row(&rows, "other").identity.source, PackageSource::Registry);
@@ -393,6 +409,7 @@ fn cargo_source_replacement_chains_cycles_missing_targets_and_registry_indices_a
     let mut parsed = 0;
     for (config, redirected) in configurations {
         let rows = revision::analyze(&cargo_documents(config.as_bytes()), &[Ecosystem::CratesIo])
+            .map(|(rows, _)| rows)
             .expect("replacement config");
         assert!(rows.len() >= 4);
         if redirected {
@@ -413,6 +430,7 @@ fn cargo_config_patch_redirects_only_its_real_package_name() {
         &cargo_documents(b"[patch.crates-io]\nrenamed={package='serde',path='../../outside'}\n"),
         &[Ecosystem::CratesIo],
     )
+    .map(|(rows, _)| rows)
     .expect("targeted patch");
     assert!(rows.len() >= 4);
     refused(row(&rows, "serde"));
@@ -431,7 +449,9 @@ fn cargo_config_precedence_merges_replacements_and_uses_legacy_filename() {
         b"[source.mirror]\nregistry='sparse+https://index.crates.io/'\n".to_vec(),
     );
     documents.insert("member/.cargo/config.toml".to_owned(), b"INVALID SECRET_CG6".to_vec());
-    let rows = revision::analyze(&documents, &[Ecosystem::CratesIo]).expect("merged config");
+    let rows = revision::analyze(&documents, &[Ecosystem::CratesIo])
+        .map(|(rows, _)| rows)
+        .expect("merged config");
     assert!(rows.len() >= 8);
     let root = rows
         .iter()
@@ -454,8 +474,10 @@ fn invalid_or_oversized_configuration_never_leaks_credentials_or_becomes_public(
     let mut parsed = 0;
     for config in cases {
         let npm = revision::analyze(&npm_documents(config), &[Ecosystem::Npm])
+            .map(|(rows, _)| rows)
             .expect("npm invalid policy");
         let cargo = revision::analyze(&cargo_documents(config), &[Ecosystem::CratesIo])
+            .map(|(rows, _)| rows)
             .expect("cargo invalid policy");
         assert!(npm.len() >= 5);
         assert!(cargo.len() >= 4);
@@ -499,7 +521,9 @@ fn registry_configuration_count_depth_and_indirection_bounds_fail_closed() {
         } else {
             (cargo_documents(config.as_bytes()), Ecosystem::CratesIo, "serde")
         };
-        let rows = revision::analyze(&documents, &[ecosystem]).expect("bounded invalid policy");
+        let rows = revision::analyze(&documents, &[ecosystem])
+            .map(|(rows, _)| rows)
+            .expect("bounded invalid policy");
         assert!(rows.len() >= 4);
         refused(row(&rows, name));
         parsed += 1;
@@ -519,7 +543,9 @@ fn workspace_member_configuration_cannot_make_a_private_workspace_source_public(
         "member/.cargo/config.toml".to_owned(),
         b"[source.private]\nregistry='sparse+https://index.crates.io/'\n".to_vec(),
     );
-    let rows = revision::analyze(&cargo, &[Ecosystem::CratesIo]).expect("workspace policy");
+    let rows = revision::analyze(&cargo, &[Ecosystem::CratesIo])
+        .map(|(rows, _)| rows)
+        .expect("workspace policy");
     assert!(!rows.is_empty());
     refused(row(&rows, "serde"));
     let mut npm = npm_documents(b"registry=https://private.example/\n");
@@ -528,7 +554,9 @@ fn workspace_member_configuration_cannot_make_a_private_workspace_source_public(
         br#"{"dependencies":{"public":"1.0.0"}}"#.to_vec(),
     );
     npm.insert("member/.npmrc".to_owned(), b"registry=https://registry.npmjs.org/\n".to_vec());
-    let rows = revision::analyze(&npm, &[Ecosystem::Npm]).expect("npm workspace policy");
+    let rows = revision::analyze(&npm, &[Ecosystem::Npm])
+        .map(|(rows, _)| rows)
+        .expect("npm workspace policy");
     assert!(rows.len() >= 6);
     refused(
         rows.iter()

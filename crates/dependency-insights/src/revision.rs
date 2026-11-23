@@ -31,6 +31,7 @@ const CARGO_MANIFEST: &str = "Cargo.toml";
 const CARGO_LOCK: &str = "Cargo.lock";
 const CARGO_CONFIG: [&str; 2] = [".cargo/config", ".cargo/config.toml"];
 const INPUT_INVALID: &str = "revision documents exceed bounds or are not valid UTF-8";
+const LOCKFILE_NOTICE: &str = "lockfile is ambiguous or unreadable";
 const INPUT_ID: &str = "dependency revision";
 const NPM_LOCK_PRECEDENCE: [&str; 2] = [npm::SHRINKWRAP_LOCK, npm::PACKAGE_LOCK];
 const PNPM_MANAGER: &str = "pnpm";
@@ -59,23 +60,28 @@ struct ManifestManager {
 pub fn analyze(
     documents: &BTreeMap<String, Vec<u8>>,
     ecosystems: &[Ecosystem],
-) -> Result<Vec<DependencyInsight>> {
-    analyze_with_cargo_parser(documents, ecosystems, &mut cargo::StandardCargoDocumentParser)
-}
-
-pub fn analyze_with_notices(
-    documents: &BTreeMap<String, Vec<u8>>,
-    ecosystems: &[Ecosystem],
 ) -> Result<(Vec<DependencyInsight>, Vec<DependencyNotice>)> {
-    collect(documents, ecosystems, &mut cargo::StandardCargoDocumentParser, None)
+    analyze_with_cargo_parser(documents, ecosystems, &mut cargo::StandardCargoDocumentParser)
 }
 
 pub fn analyze_with_cargo_parser(
     documents: &BTreeMap<String, Vec<u8>>,
     ecosystems: &[Ecosystem],
     parser: &mut impl cargo::CargoDocumentParser,
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyNotice>)> {
+    collect(documents, ecosystems, parser, None)
+}
+
+pub fn reject_notices(
+    (rows, notices): (Vec<DependencyInsight>, Vec<DependencyNotice>),
 ) -> Result<Vec<DependencyInsight>> {
-    collect(documents, ecosystems, parser, None).map(|(rows, _)| rows)
+    match notices.first() {
+        None => Ok(rows),
+        Some(
+            DependencyNotice::AmbiguousLockfiles { manifest, .. }
+            | DependencyNotice::UnreadableLockfile { manifest, .. },
+        ) => Err(invalid_at(manifest, LOCKFILE_NOTICE)),
+    }
 }
 
 pub(crate) fn collect(

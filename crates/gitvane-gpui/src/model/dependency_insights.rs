@@ -954,6 +954,7 @@ impl NodeFacts {
             ReleaseStatus::Evaluated { status: UpdateStatus::UpToDate, .. } => {
                 if self.facet != StatusFacet::Vulnerable {
                     self.facet = StatusFacet::UpToDate;
+                    self.risk = RiskGroup::UpToDate;
                 }
             }
             ReleaseStatus::Evaluated { status, risk } => {

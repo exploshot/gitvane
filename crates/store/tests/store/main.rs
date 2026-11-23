@@ -29,6 +29,8 @@ mod commit_index;
 mod commit_index_layout_migration;
 #[path = "../commit_node_cache.rs"]
 mod commit_node_cache;
+#[path = "../dependency_inventory_cache.rs"]
+mod dependency_inventory_cache;
 #[path = "../dependency_inventory_migration.rs"]
 mod dependency_inventory_migration;
 #[path = "../dependency_policy_migration.rs"]

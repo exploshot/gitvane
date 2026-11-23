@@ -65,8 +65,8 @@ pub use conditional_validators::{
     load_conditional_validators, upsert_conditional_validator,
 };
 pub use db_models::{
-    StoredPullRequest, StoredPullRequestInboxEntry, StoredPullRequestSyncState, StoredReviewDraft,
-    StoredSavedPrView,
+    PullRequestRefreshFacts, StoredPullRequest, StoredPullRequestInboxEntry,
+    StoredPullRequestSyncState, StoredReviewDraft, StoredSavedPrView,
 };
 pub use error::REJECTED_VALUE_PREFIX_CHARS;
 pub use filter::{

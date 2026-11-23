@@ -315,20 +315,12 @@ pub(crate) fn list_matching_scoped(
             truncated: false,
         });
     }
-    let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })?;
-    let evaluator = QueryEvaluator::new(snapshot)?;
+    let limit = list_limit()?;
     let mut matched: Vec<(StoredPullRequest, ProviderRepositoryRecord)> = Vec::new();
-    for repository in provider_repository::list_active(snapshot)? {
-        if scope.is_some_and(|accounts| !accounts.contains(&repository.provider_account_id)) {
-            continue;
-        }
-        for stored in pull_request::stored_for_provider_repository(snapshot, &repository.id)? {
-            if evaluator.matches(&repository, &stored, filter)? {
-                matched.push((stored, repository.clone()));
-            }
-        }
-    }
+    visit_matching(snapshot, scope, filter, |stored, repository| {
+        matched.push((stored, repository.clone()));
+        Ok(())
+    })?;
     matched.sort_by(|(left, _), (right, _)| {
         right.number.cmp(&left.number).then_with(|| right.id.cmp(&left.id))
     });
@@ -351,8 +343,41 @@ pub(crate) fn count_matching_scoped(
     scope: Option<&[RecordId]>,
     filter: &PrQuery,
 ) -> Result<SavedPrViewMatchCount> {
-    let matches = list_matching_scoped(snapshot, scope, filter)?;
-    let matched = i64::try_from(matches.pull_requests.len())
+    filter.validated()?;
+    let limit = list_limit()?;
+    let mut counted: usize = 0;
+    if !scope.is_some_and(<[RecordId]>::is_empty) {
+        visit_matching(snapshot, scope, filter, |_, _| {
+            counted += 1;
+            Ok(())
+        })?;
+    }
+    let matched = i64::try_from(counted.min(limit))
         .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })?;
-    Ok(SavedPrViewMatchCount { matched, truncated: matches.truncated })
+    Ok(SavedPrViewMatchCount { matched, truncated: counted > limit })
+}
+
+fn list_limit() -> Result<usize> {
+    usize::try_from(PULL_REQUEST_LIST_LIMIT)
+        .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })
+}
+
+fn visit_matching(
+    snapshot: &Snapshot,
+    scope: Option<&[RecordId]>,
+    filter: &PrQuery,
+    mut visit: impl FnMut(StoredPullRequest, &ProviderRepositoryRecord) -> Result<()>,
+) -> Result<()> {
+    let evaluator = QueryEvaluator::new(snapshot)?;
+    for repository in provider_repository::list_active(snapshot)? {
+        if scope.is_some_and(|accounts| !accounts.contains(&repository.provider_account_id)) {
+            continue;
+        }
+        for stored in pull_request::stored_for_provider_repository(snapshot, &repository.id)? {
+            if evaluator.matches(&repository, &stored, filter)? {
+                visit(stored, &repository)?;
+            }
+        }
+    }
+    Ok(())
 }

@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::durable_engine::DurableEngine;
 use crate::engine::{Snapshot, WriteSet};
-use crate::sql::db_models::StoredPullRequest;
+use crate::sql::db_models::{PullRequestRefreshFacts, StoredPullRequest};
 use crate::sql::error::bounded_value;
 use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT};
 use crate::sql::pull_request_sync::{self, PullRequestSyncScope, PullRequestSyncState};
@@ -193,7 +193,7 @@ pub struct PullRequestCacheTargets {
 }
 
 fn stored_needs_fact_refresh(
-    rows: &[StoredPullRequest],
+    rows: &[PullRequestRefreshFacts],
     provider_kind: StoredProviderKind,
     now: i64,
 ) -> bool {
@@ -228,10 +228,13 @@ fn repository_needs_fact_refresh(
     provider_kind: StoredProviderKind,
     now: i64,
 ) -> Result<bool> {
-    let rows = pull_request::stored_for_provider_repository(snapshot, repository_id)?;
     let refresh_pending = pull_request_sync::find_stored_state(snapshot, repository_id)?
         .is_some_and(|state| state.fact_refresh_pending);
-    Ok(refresh_pending || stored_needs_fact_refresh(&rows, provider_kind, now))
+    if refresh_pending {
+        return Ok(true);
+    }
+    let rows = pull_request::refresh_facts_for_provider_repository(snapshot, repository_id)?;
+    Ok(stored_needs_fact_refresh(&rows, provider_kind, now))
 }
 
 pub fn next_conflict_retry_after(
@@ -241,7 +244,7 @@ pub fn next_conflict_retry_after(
     let mut earliest: Option<i64> = None;
     let mut unscheduled = false;
     for repository in provider_repository::all_for_account(snapshot, provider_account_id)? {
-        for row in pull_request::stored_for_provider_repository(snapshot, &repository.id)? {
+        for row in pull_request::refresh_facts_for_provider_repository(snapshot, &repository.id)? {
             let waiting = row.state == PullRequestState::Open
                 && row.has_conflict.is_none()
                 && row.conflict_attempt_head_oid.as_ref() == Some(&row.head_oid);

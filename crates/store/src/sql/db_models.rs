@@ -1,12 +1,58 @@
 use shared_errors::Result;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
+use crate::engine::RecordKey;
 use crate::sql::filter::{SavedPrViewRecord, parse_persisted_filter, validate_supported};
 use crate::sql::pull_request_sync::PullRequestSyncState;
 use crate::sql::records::{
     PullRequestRecord, ReviewDraftRecord, deserialize_labels, serialize_labels,
 };
 use crate::sql::types::{CommitOid, PullRequestReviewDecision, PullRequestState, RecordId};
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PullRequestRefreshFacts {
+    pub(crate) id: RecordId,
+    pub(crate) provider_repository_id: RecordId,
+    pub(crate) state: PullRequestState,
+    pub(crate) head_oid: CommitOid,
+    pub(crate) base_oid: Option<CommitOid>,
+    pub(crate) has_conflict: Option<bool>,
+    pub(crate) conflict_attempt_head_oid: Option<CommitOid>,
+    pub(crate) conflict_retry_after: Option<i64>,
+    pub(crate) facts_refreshed_at: Option<i64>,
+    pub(crate) change_size_status: Option<String>,
+    pub(crate) change_size_head_oid: Option<CommitOid>,
+    pub(crate) change_size_base_oid: Option<CommitOid>,
+}
+
+impl PullRequestRefreshFacts {
+    pub(crate) fn key(&self) -> RecordKey {
+        Self::repository_prefix(&self.provider_repository_id).text(self.id.as_str())
+    }
+
+    pub(crate) fn repository_prefix(provider_repository_id: &RecordId) -> RecordKey {
+        RecordKey::new().text(provider_repository_id.as_str())
+    }
+}
+
+impl From<&StoredPullRequest> for PullRequestRefreshFacts {
+    fn from(stored: &StoredPullRequest) -> Self {
+        Self {
+            id: stored.id.clone(),
+            provider_repository_id: stored.provider_repository_id.clone(),
+            state: stored.state,
+            head_oid: stored.head_oid.clone(),
+            base_oid: stored.base_oid.clone(),
+            has_conflict: stored.has_conflict,
+            conflict_attempt_head_oid: stored.conflict_attempt_head_oid.clone(),
+            conflict_retry_after: stored.conflict_retry_after,
+            facts_refreshed_at: stored.facts_refreshed_at,
+            change_size_status: stored.change_size_status.clone(),
+            change_size_head_oid: stored.change_size_head_oid.clone(),
+            change_size_base_oid: stored.change_size_base_oid.clone(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredPullRequest {

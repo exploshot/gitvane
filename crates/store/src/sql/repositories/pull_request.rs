@@ -3,10 +3,10 @@ use std::collections::{HashMap, HashSet};
 use shared_errors::{Error, Result};
 
 use crate::engine::{
-    PULL_REQUEST_CACHE_REVISIONS, PULL_REQUESTS, PULL_REQUESTS_BY_REMOTE_ID,
-    PULL_REQUESTS_BY_REPOSITORY, RecordKey, Snapshot, WriteSet,
+    PULL_REQUEST_CACHE_REVISIONS, PULL_REQUEST_REFRESH_FACTS, PULL_REQUESTS,
+    PULL_REQUESTS_BY_REMOTE_ID, PULL_REQUESTS_BY_REPOSITORY, RecordKey, Snapshot, WriteSet,
 };
-use crate::sql::db_models::StoredPullRequest;
+use crate::sql::db_models::{PullRequestRefreshFacts, StoredPullRequest};
 use crate::sql::error::{bounded_value, list_limit_exceeded};
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::records::PullRequestRecord;
@@ -152,6 +152,13 @@ pub(crate) fn cache_revision(
         .value)
 }
 
+fn stage_put(writes: &mut WriteSet, row: &StoredPullRequest) -> Result<()> {
+    writes.put(&PULL_REQUESTS, &pull_request_key(&row.id), row)?;
+    let facts = PullRequestRefreshFacts::from(row);
+    writes.put(&PULL_REQUEST_REFRESH_FACTS, &facts.key(), &facts)?;
+    Ok(())
+}
+
 fn stage_store(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
@@ -165,8 +172,10 @@ fn stage_store(
             &remote_key(&previous.provider_repository_id, &previous.remote_pull_request_id),
         )?;
         writes.delete(&PULL_REQUESTS_BY_REPOSITORY, &repository_key(previous))?;
+        writes
+            .delete(&PULL_REQUEST_REFRESH_FACTS, &PullRequestRefreshFacts::from(previous).key())?;
     }
-    writes.put(&PULL_REQUESTS, &pull_request_key(&next.id), next)?;
+    stage_put(writes, next)?;
     revisions.record_row(next);
     writes.put(
         &PULL_REQUESTS_BY_REMOTE_ID,
@@ -210,6 +219,20 @@ pub(crate) fn find_stored_by_remote_id(
         Some(owner) => indexed(snapshot, &owner).map(Some),
         None => Ok(None),
     }
+}
+
+pub(crate) fn refresh_facts_for_provider_repository(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+) -> Result<Vec<PullRequestRefreshFacts>> {
+    Ok(snapshot
+        .scan_prefix(
+            &PULL_REQUEST_REFRESH_FACTS,
+            &PullRequestRefreshFacts::repository_prefix(provider_repository_id),
+        )?
+        .into_iter()
+        .map(|(_, entry)| entry.value)
+        .collect())
 }
 
 pub(crate) fn stored_for_provider_repository(
@@ -557,7 +580,7 @@ pub(crate) fn stage_recompute_stack_membership(
         };
         if stacked != member.is_stacked {
             let updated = StoredPullRequest { is_stacked: stacked, ..member.clone() };
-            writes.put(&PULL_REQUESTS, &pull_request_key(&updated.id), &updated)?;
+            stage_put(writes, &updated)?;
             revisions.record_row(&updated);
             revisions.bump(snapshot, writes, &updated.provider_repository_id)?;
         }
@@ -579,7 +602,7 @@ pub(crate) fn stage_reconcile_head(
     let head_changed = previous.head_oid != *head_oid;
     let updated =
         StoredPullRequest { head_oid: head_oid.clone(), fetched_at: observed_at, ..previous };
-    writes.put(&PULL_REQUESTS, &pull_request_key(pull_request_id), &updated)?;
+    stage_put(writes, &updated)?;
     revisions.bump(snapshot, writes, &updated.provider_repository_id)?;
     let drafts = if head_changed {
         review_draft::stage_reconcile_head(

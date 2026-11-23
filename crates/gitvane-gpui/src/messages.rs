@@ -95,6 +95,7 @@ impl MessageKind {
             | Self::AmendNotice
             | Self::IdentityNotice
             | Self::DependencyComparePartial
+            | Self::DependencyLockfileNotice
             | Self::WorktreeStatusFailed
             | Self::WorkingStatsFailed
             | Self::RemoteRecentMalformed

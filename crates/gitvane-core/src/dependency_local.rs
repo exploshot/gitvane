@@ -27,6 +27,7 @@ use crate::dependency_policy::MILLIS_PER_DAY;
 use crate::dependency_requests::{begin_request, requests};
 
 const INVALID_REPOSITORY: &str = "repository identity is not UTF-8";
+const LOCKFILE_NOTICES: &str = "lockfile notices make the revision comparison unreliable";
 const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
 const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count budget";
 const MISSING_DOCUMENT: &str = "listed revision document is unavailable";
@@ -340,7 +341,11 @@ pub fn read_at(
             }
             documents.insert(path, bytes);
         }
-        revision::analyze(&documents, &scope.ecosystems)
+        let (rows, notices) = revision::analyze_with_notices(&documents, &scope.ecosystems)?;
+        if !notices.is_empty() {
+            return Err(revision::invalid(LOCKFILE_NOTICES));
+        }
+        Ok(rows)
     };
     let head = parse(&scope.head_revision)?;
     let base = match &scope.base_revision {

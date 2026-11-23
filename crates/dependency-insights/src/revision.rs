@@ -63,6 +63,13 @@ pub fn analyze(
     analyze_with_cargo_parser(documents, ecosystems, &mut cargo::StandardCargoDocumentParser)
 }
 
+pub fn analyze_with_notices(
+    documents: &BTreeMap<String, Vec<u8>>,
+    ecosystems: &[Ecosystem],
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyNotice>)> {
+    collect(documents, ecosystems, &mut cargo::StandardCargoDocumentParser, None)
+}
+
 pub fn analyze_with_cargo_parser(
     documents: &BTreeMap<String, Vec<u8>>,
     ecosystems: &[Ecosystem],

@@ -1,9 +1,10 @@
 use shared_types::{
-    DependencyInventoryRead, DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions,
-    RepositorySettings, agent_tooling::ToolApprovalScope, repository_insights::HistorySizeReport,
+    DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
+    agent_tooling::ToolApprovalScope, repository_insights::HistorySizeReport,
 };
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
+use crate::dependency_inventory_cache::CachedDependencyInventory;
 use crate::sql::review_analysis_records::{
     StoredReviewAnalysis, StoredReviewAnalysisChunk, StoredReviewAnalysisSection,
     StoredReviewComparison, StoredReviewNodeExpansion, StoredReviewPublicationState,
@@ -60,8 +61,8 @@ pub const LEASE_LEDGER: Keyspace<LeaseLedger> =
 pub const HISTORY_SIZE_REPORT: Keyspace<HistorySizeReport> =
     Keyspace::new("cache.history_size_report", &[0x20, 0x01], 1, DurabilityClass::Relaxed);
 
-pub const DEPENDENCY_INVENTORY: Keyspace<DependencyInventoryRead> =
-    Keyspace::new("cache.dependency_inventory", &[0x20, 0x02], 4, DurabilityClass::Relaxed);
+pub const DEPENDENCY_INVENTORY: Keyspace<CachedDependencyInventory> =
+    Keyspace::new("cache.dependency_inventory", &[0x20, 0x02], 5, DurabilityClass::Relaxed);
 
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
     Keyspace::new("durable.repository_settings", &[0x30, 0x01], 2, DurabilityClass::Synced);

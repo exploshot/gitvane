@@ -22,7 +22,7 @@ use crate::{
     sql::network_mount::is_local_filesystem,
 };
 
-pub const ENGINE_FORMAT: u32 = 6;
+pub const ENGINE_FORMAT: u32 = 7;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -40,6 +40,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     migrate_repository_settings,
     clear_dependency_inventory,
     migrate_dependency_policies,
+    clear_dependency_inventory,
     clear_dependency_inventory,
     clear_dependency_inventory,
 ];

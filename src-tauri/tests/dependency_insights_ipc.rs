@@ -459,7 +459,7 @@ async fn configured_private_names_never_reach_release_transport_and_report_stays
         ("Cargo.toml".to_owned(), b"[package]\nname='app'\nversion='1.0.0'\n[dependencies]\nprivate_crate='1'\n".to_vec()),
         (".cargo/config.toml".to_owned(), b"[source.crates-io]\nreplace-with='private'\n[registries.private]\nindex='https://private.example/'\ntoken='SECRET_CG6'\n".to_vec()),
     ]);
-    let rows =
+    let (rows, _) =
         dependency_insights::revision::analyze(&documents, &[Ecosystem::Npm, Ecosystem::CratesIo])
             .expect("configured analysis");
     assert!(rows.len() >= 5);
@@ -510,7 +510,7 @@ fn release_result_cache_is_keyed_by_constraint_and_installed_version() {
         "package.json".to_owned(),
         br#"{"dependencies":{"example":"^1"}}"#.to_vec(),
     )]);
-    let rows =
+    let (rows, _) =
         dependency_insights::revision::analyze(&documents, &[Ecosystem::Npm]).expect("parsed row");
     assert!(!rows.is_empty());
     let mut row = rows.into_iter().next().expect("public row");

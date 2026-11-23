@@ -94,7 +94,7 @@ pub const DEPENDENCY_ORIGIN_TITLE: &str = "Introduced in";
 pub const DEPENDENCY_ORIGIN_TRUNCATED: &str = "Older than the searched history window";
 pub const DEPENDENCY_ORIGIN_ABSENT: &str = "No origin commit found";
 pub const DEPENDENCY_ORIGIN_UNKNOWN: &str =
-    "Origin unknown: a revision could not be read completely";
+    "Origin unknown: the history could not be searched completely";
 pub const DEPENDENCY_ORIGIN_UNAVAILABLE: &str = "Origin unavailable";
 pub const DEPENDENCY_PARTIAL_TITLE: &str = "Dependency comparison is partial";
 pub const DEPENDENCY_PARTIAL: &str = "Partial comparison: a read limit was reached";

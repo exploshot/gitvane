@@ -32,6 +32,7 @@ const NPM_LEGACY_EDGE_SECTIONS: [&str; 1] = ["requires"];
 const NPM_ALIAS_PREFIX: &str = "npm:";
 const NODE_MODULES: &str = "node_modules/";
 const NESTED_NODE_MODULES: &str = "/node_modules/";
+const PARENT_SEGMENT: &str = "..";
 const PNPM_PEER_SEPARATOR: char = '(';
 const PNPM_LEGACY_PEER_SEPARATOR: char = '_';
 const PUBLIC_NPM_HOST: &str = "registry.npmjs.org";
@@ -206,30 +207,32 @@ impl<'a> ParsedLockfile<'a> {
         truncated: &mut bool,
     ) -> Result<LockGraph> {
         let document = self.document;
-        let keys: BTreeMap<&str, Arc<str>> =
-            entries.iter().map(|(key, _)| (key.as_str(), Arc::from(key.as_str()))).collect();
-        if keys.keys().any(|key| key.len() > MAX_DEPENDENCY_PATH_BYTES) {
+        let by_key: BTreeMap<&str, (Arc<str>, &serde_json::Map<String, Value>)> = entries
+            .iter()
+            .map(|(key, entry)| (key.as_str(), (Arc::from(key.as_str()), *entry)))
+            .collect();
+        if by_key.keys().any(|key| key.len() > MAX_DEPENDENCY_PATH_BYTES) {
             return Err(document.error(LOCK_LIMIT));
         }
-        let by_key: BTreeMap<&str, &serde_json::Map<String, Value>> =
-            entries.iter().map(|(key, entry)| (key.as_str(), *entry)).collect();
         let mut probed = 0usize;
         let mut graph = LockGraph::new();
-        for (key, entry) in &entries {
+        for (key, (id, entry)) in &by_key {
             let Some((_, alias)) = key.rsplit_once(NODE_MODULES) else { continue };
-            let (entry, origin, parent): (_, &str, fn(&str) -> &str) =
+            let (entry, origin, parent, linked): (_, &str, fn(&str) -> &str, bool) =
                 match linked_target(document, entry)? {
                     Some(target) => match by_key.get(target) {
-                        Some(target_entry) => (*target_entry, target, importer_parent),
+                        Some((_, target_entry)) => (*target_entry, target, importer_parent, true),
                         None => {
                             *truncated = true;
                             continue;
                         }
                     },
-                    None => (*entry, key.as_str(), package_parent),
+                    None => (*entry, *key, package_parent, false),
                 };
-            let linked = origin != key.as_str();
-            let Some(raw) = document.optional_string(entry, "version")? else { continue };
+            let Some(raw) = document.optional_string(entry, "version")? else {
+                *truncated |= linked;
+                continue;
+            };
             let (alias_target, raw) = match raw.strip_prefix(NPM_ALIAS_PREFIX) {
                 Some(spec) => {
                     let (target, version) =
@@ -270,15 +273,16 @@ impl<'a> ParsedLockfile<'a> {
                             if probed > MAX_LOCATE_BYTES {
                                 return Err(document.error(LOCK_LIMIT));
                             }
-                            Ok(keys.get(candidate.as_str()).cloned())
+                            Ok(by_key.get(candidate.as_str()).map(|(found, _)| found.clone()))
                         })?;
                         dependencies.extend(found);
                     }
                 }
             }
-            let id =
-                keys.get(key.as_str()).cloned().ok_or_else(|| document.error(INVALID_ENTRY))?;
-            graph.insert(id, LockNode { name: name.to_owned(), version, source, dependencies });
+            graph.insert(
+                id.clone(),
+                LockNode { name: name.to_owned(), version, source, dependencies },
+            );
         }
         Ok(graph)
     }
@@ -529,11 +533,15 @@ fn hoist<T>(
         if let Some(found) = find(key)? {
             return Ok(Some(found));
         }
-        if directory.is_empty() {
+        if leaves_root(directory) {
             return Ok(None);
         }
         directory = parent(directory);
     }
+}
+
+fn leaves_root(directory: &str) -> bool {
+    directory.split('/').all(|segment| segment.is_empty() || segment == PARENT_SEGMENT)
 }
 
 fn importer_parent(directory: &str) -> &str {

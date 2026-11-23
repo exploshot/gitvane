@@ -7,7 +7,7 @@ use gpui::{
     MouseDownEvent, Stateful, Window, div, point, px,
 };
 use shared_errors::{Error, Result};
-use shared_types::{DependencyInsight, PolicyGroup};
+use shared_types::{DependencyInsight, DependencyInventoryOutcome, PolicyGroup};
 
 use super::insights::draft_field;
 use super::{DiffSlot, RepositoryState, RepositoryView};
@@ -43,6 +43,14 @@ impl RepositoryView {
             reading,
             cx,
             move |view, outcome, cx| {
+                let notices = match &outcome {
+                    Ok(DependencyInventoryOutcome::Ready(read))
+                        if view.history_deps().inventory_admits(generation) =>
+                    {
+                        read.notices.iter().map(copy::dependency_notice_line).collect()
+                    }
+                    _ => Vec::new(),
+                };
                 let mut direct = None;
                 view.settle_dependency_load(
                     outcome,
@@ -54,6 +62,7 @@ impl RepositoryView {
                     move |model| model.fail_inventory(generation),
                     cx,
                 );
+                view.report_dependency_notices(&notices, cx);
                 if let Some(direct) = direct {
                     view.load_dependency_releases(generation, direct, cx);
                 }

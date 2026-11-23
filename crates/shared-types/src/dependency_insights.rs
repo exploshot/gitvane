@@ -3,7 +3,7 @@ use specta::Type;
 
 use crate::WorkspaceReview;
 
-pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 3;
+pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 4;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const DEPENDENCY_INSIGHT_STATUS_COUNT: usize = 7;
 pub const PACKAGE_SOURCE_COUNT: usize = 5;
@@ -647,6 +647,14 @@ pub struct DependencyInventoryRead {
     pub inventory: DependencyInventory,
     pub direct: Vec<DependencyInsight>,
     pub incomplete: Option<DependencyReadLimit>,
+    pub notices: Vec<DependencyNotice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum DependencyNotice {
+    AmbiguousLockfiles { manifest: String, lockfiles: Vec<String> },
+    UnreadableLockfile { manifest: String, lockfile: String, detail: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

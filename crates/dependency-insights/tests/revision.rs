@@ -2,8 +2,11 @@ use dependency_insights::cargo::{
     CargoDocumentParser, CargoLockfile, ParsedCargoLockfile, ParsedCargoManifest,
     StandardCargoDocumentParser,
 };
+use dependency_insights::inventory::inventory_with_direct;
 use dependency_insights::revision;
-use shared_types::{DependencyInsightStatus, Ecosystem, PackageSource, ResolutionState};
+use shared_types::{
+    DependencyInsightStatus, DependencyNotice, Ecosystem, PackageSource, ResolutionState,
+};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -136,13 +139,47 @@ fn oversized_revision_registry_configuration_reports_unsupported_reason() {
 }
 
 #[test]
-fn revision_rejects_competing_npm_lockfiles() {
+fn competing_npm_lockfiles_degrade_only_their_manifest() {
     let documents = BTreeMap::from([
-        ("package.json".to_owned(), b"{}".to_vec()),
+        ("package.json".to_owned(), br#"{"dependencies":{"left":"1.0.0"}}"#.to_vec()),
         ("package-lock.json".to_owned(), b"{}".to_vec()),
         ("pnpm-lock.yaml".to_owned(), b"{}".to_vec()),
+        (
+            "Cargo.toml".to_owned(),
+            b"[package]\nname='app'\nversion='1.0.0'\n[dependencies]\nserde='1'\n".to_vec(),
+        ),
     ]);
-    assert!(revision::analyze(&documents, &[Ecosystem::Npm]).is_err());
+    let read = inventory_with_direct(documents, &[Ecosystem::Npm, Ecosystem::CratesIo], "rev")
+        .expect("a lockfile tie must not abort the inventory");
+    assert_eq!(
+        read.notices,
+        vec![DependencyNotice::AmbiguousLockfiles {
+            manifest: "package.json".to_owned(),
+            lockfiles: vec!["package-lock.json".to_owned(), "pnpm-lock.yaml".to_owned()],
+        }]
+    );
+    let names: Vec<&str> = read.direct.iter().map(|row| row.identity.name.as_str()).collect();
+    assert_eq!(names.len(), 2);
+    assert!(names.contains(&"left") && names.contains(&"serde"));
+    assert!(read.direct.iter().all(|row| row.resolved.is_none()));
+}
+
+#[test]
+fn package_manager_field_and_shrinkwrap_pick_the_lockfile() {
+    let tied = |manifest: &str, locks: &[&str]| {
+        let mut documents =
+            BTreeMap::from([("package.json".to_owned(), manifest.as_bytes().to_vec())]);
+        for lock in locks {
+            documents.insert((*lock).to_owned(), b"{}".to_vec());
+        }
+        inventory_with_direct(documents, &[Ecosystem::Npm], "rev").map(|read| read.notices)
+    };
+    let bare = r#"{"dependencies":{}}"#;
+    let npm = r#"{"packageManager":"npm@10.0.0","dependencies":{}}"#;
+    let pnpm = r#"{"packageManager":"pnpm@9.0.0","dependencies":{}}"#;
+    assert!(tied(pnpm, &["package-lock.json", "pnpm-lock.yaml"]).expect("pnpm").is_empty());
+    assert!(tied(npm, &["package-lock.json", "pnpm-lock.yaml"]).expect("npm").is_empty());
+    assert_eq!(tied(bare, &["package-lock.json", "pnpm-lock.yaml"]).expect("tie").len(), 1);
 }
 
 fn npm_documents(config: &[u8]) -> BTreeMap<String, Vec<u8>> {

@@ -57,6 +57,7 @@ pub struct LockInventory {
     pub inventory: DependencyInventory,
     pub direct: Vec<DependencyInsight>,
     pub omitted: bool,
+    pub notices: Vec<DependencyNotice>,
 }
 
 pub fn inventory_with_direct(
@@ -66,7 +67,7 @@ pub fn inventory_with_direct(
 ) -> Result<LockInventory> {
     let mut truncated = truncate(&mut documents);
     let mut graphs = LockGraphs::default();
-    let rows =
+    let (rows, notices) =
         collect(&documents, ecosystems, &mut StandardCargoDocumentParser, Some(&mut graphs))?;
     truncated |= graphs.truncated;
     let mut edges_dropped = false;
@@ -94,7 +95,7 @@ pub fn inventory_with_direct(
         nodes,
         truncated: truncated || edges_dropped,
     };
-    Ok(LockInventory { inventory, direct: rows, omitted: truncated })
+    Ok(LockInventory { inventory, direct: rows, omitted: truncated, notices })
 }
 
 pub fn diff_inventories(

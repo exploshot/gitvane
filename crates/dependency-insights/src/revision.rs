@@ -3,7 +3,7 @@ mod registry;
 use std::collections::BTreeMap;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
-use shared_types::{DependencyInsight, Ecosystem, MAX_DEPENDENCY_INSIGHTS};
+use shared_types::{DependencyInsight, DependencyNotice, Ecosystem, MAX_DEPENDENCY_INSIGHTS};
 
 use crate::inventory::LockGraphs;
 use crate::{cargo, npm};
@@ -31,16 +31,30 @@ const CARGO_MANIFEST: &str = "Cargo.toml";
 const CARGO_LOCK: &str = "Cargo.lock";
 const CARGO_CONFIG: [&str; 2] = [".cargo/config", ".cargo/config.toml"];
 const INPUT_INVALID: &str = "revision documents exceed bounds or are not valid UTF-8";
-const AMBIGUOUS_LOCK: &str = "multiple lockfiles apply to the same manifest";
 const INPUT_ID: &str = "dependency revision";
+const PNPM_LOCK: &str = "pnpm-lock.yaml";
+const NPM_LOCK_PRECEDENCE: [&str; 2] = ["npm-shrinkwrap.json", "package-lock.json"];
+const PNPM_MANAGER: &str = "pnpm";
+const NPM_MANAGER: &str = "npm";
+const MANAGER_VERSION_SEPARATOR: char = '@';
 
 pub fn invalid(detail: &str) -> Error {
+    invalid_at(INPUT_ID, detail)
+}
+
+pub fn invalid_at(manifest: &str, detail: &str) -> Error {
     Error::DependencyInsights {
         reason: DependencyInsightsRejection::ManifestParseFailed {
-            manifest: INPUT_ID.to_owned(),
+            manifest: manifest.to_owned(),
             detail: detail.to_owned(),
         },
     }
+}
+
+#[derive(serde::Deserialize)]
+struct ManifestManager {
+    #[serde(rename = "packageManager")]
+    package_manager: Option<String>,
 }
 
 pub fn analyze(
@@ -55,7 +69,7 @@ pub fn analyze_with_cargo_parser(
     ecosystems: &[Ecosystem],
     parser: &mut impl cargo::CargoDocumentParser,
 ) -> Result<Vec<DependencyInsight>> {
-    collect(documents, ecosystems, parser, None)
+    collect(documents, ecosystems, parser, None).map(|(rows, _)| rows)
 }
 
 pub(crate) fn collect(
@@ -63,7 +77,7 @@ pub(crate) fn collect(
     ecosystems: &[Ecosystem],
     parser: &mut impl cargo::CargoDocumentParser,
     mut graphs: Option<&mut LockGraphs>,
-) -> Result<Vec<DependencyInsight>> {
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyNotice>)> {
     if documents.len() > MAX_REVISION_DOCUMENTS {
         return Err(invalid(INPUT_INVALID));
     }
@@ -75,7 +89,7 @@ pub(crate) fn collect(
             || path.contains(['\\', ':'])
             || path.chars().any(char::is_control)
         {
-            return Err(invalid(INPUT_INVALID));
+            return Err(invalid_at(path, INPUT_INVALID));
         }
         bytes = bytes.checked_add(content.len()).ok_or_else(|| invalid(INPUT_INVALID))?;
         if bytes > MAX_REVISION_BYTES {
@@ -83,6 +97,7 @@ pub(crate) fn collect(
         }
     }
     let mut result = Vec::new();
+    let mut notices = Vec::new();
     let mut cargo_cache = cargo::CargoDocumentCache::default();
     for (path, bytes) in documents {
         let name = path.rsplit('/').next();
@@ -91,13 +106,13 @@ pub(crate) fn collect(
             if cargo_cache.unreadable_member(path) {
                 continue;
             }
-            let text = text(bytes)?;
+            let text = text(path, bytes)?;
             let mut root = directory(path);
             let mut workspace = None;
             for ancestor in ancestors(path) {
                 let candidate = join(ancestor, CARGO_MANIFEST);
                 if let Some(content) = documents.get(&candidate) {
-                    let content = self::text(content)?;
+                    let content = self::text(&candidate, content)?;
                     if cargo_cache.has_workspace(content, &candidate, parser)? {
                         root = ancestor;
                         workspace = Some(content);
@@ -106,7 +121,8 @@ pub(crate) fn collect(
                 }
             }
             let lock_path = join(root, CARGO_LOCK);
-            let lock = documents.get(&lock_path).map(|bytes| self::text(bytes)).transpose()?;
+            let lock =
+                documents.get(&lock_path).map(|bytes| self::text(&lock_path, bytes)).transpose()?;
             let mut rows = cargo::analyze_cargo_cached(
                 cargo::CargoAnalysisInput {
                     manifest_path: path,
@@ -130,30 +146,42 @@ pub(crate) fn collect(
             }
             rows
         } else if name == Some(npm::NPM_MANIFEST_NAME) && ecosystems.contains(&Ecosystem::Npm) {
-            let mut lock = None;
-            for ancestor in ancestors(path) {
-                for name in npm::NPM_LOCKFILE_NAMES {
-                    let candidate = join(ancestor, name);
-                    if let Some((path, bytes)) = documents.get_key_value(&candidate) {
-                        if lock.is_some() {
-                            return Err(invalid(AMBIGUOUS_LOCK));
-                        }
-                        lock = Some(npm::NpmLockfile { path, bytes });
-                    }
+            let lock = match npm_lock(documents, path, npm_manager(path, bytes)?.as_deref()) {
+                Ok(lock) => lock,
+                Err(lockfiles) => {
+                    notices.push(DependencyNotice::AmbiguousLockfiles {
+                        manifest: path.clone(),
+                        lockfiles,
+                    });
+                    None
                 }
-                if lock.is_some() {
-                    break;
-                }
-            }
+            };
             let configured = Configuration::from_result(npm_configuration(documents, path));
             let context = registry_context(&configured);
+            let (mut rows, parsed_lock, lock) =
+                match npm::parse_manifest_locked(path, bytes, lock, &context) {
+                    Ok((rows, parsed)) => (rows, parsed, lock),
+                    Err(Error::DependencyInsights {
+                        reason:
+                            DependencyInsightsRejection::LockfileParseFailed { lockfile, detail },
+                    }) => {
+                        notices.push(DependencyNotice::UnreadableLockfile {
+                            manifest: path.clone(),
+                            lockfile,
+                            detail,
+                        });
+                        let (rows, parsed) =
+                            npm::parse_manifest_locked(path, bytes, None, &context)?;
+                        (rows, parsed, None)
+                    }
+                    Err(error) => return Err(error),
+                };
             let workspace_path = match lock {
                 Some(lock) => join(directory(lock.path), npm::NPM_MANIFEST_NAME),
                 None => path.to_owned(),
             };
             let workspace_configured =
                 Configuration::from_result(npm_configuration(documents, &workspace_path));
-            let (mut rows, parsed_lock) = npm::parse_manifest_locked(path, bytes, lock, &context)?;
             registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
             if let (Some(graphs), Some(parsed)) = (graphs.as_deref_mut(), &parsed_lock) {
                 graphs.record(&rows, |truncated| parsed.graph(&context, truncated))?;
@@ -163,15 +191,57 @@ pub(crate) fn collect(
             continue;
         };
         if rows.len() > MAX_DEPENDENCY_INSIGHTS.saturating_sub(result.len()) {
-            return Err(invalid(INPUT_INVALID));
+            return Err(invalid_at(path, INPUT_INVALID));
         }
         result.append(&mut rows);
     }
-    Ok(result)
+    Ok((result, notices))
 }
 
-pub(crate) fn text(bytes: &[u8]) -> Result<&str> {
-    std::str::from_utf8(bytes).map_err(|_| invalid(INPUT_INVALID))
+fn npm_manager(path: &str, bytes: &[u8]) -> Result<Option<String>> {
+    let manifest: ManifestManager =
+        serde_json::from_slice(bytes).map_err(|error| invalid_at(path, &error.to_string()))?;
+    Ok(manifest
+        .package_manager
+        .and_then(|value| value.split(MANAGER_VERSION_SEPARATOR).next().map(str::to_owned)))
+}
+
+fn choose_lock(present: &[&'static str], manager: Option<&str>) -> Option<&'static str> {
+    let npm_lock = NPM_LOCK_PRECEDENCE.into_iter().find(|name| present.contains(name));
+    let pnpm = present.contains(&PNPM_LOCK);
+    match (manager, npm_lock, pnpm) {
+        (Some(PNPM_MANAGER), _, true) => Some(PNPM_LOCK),
+        (Some(NPM_MANAGER), Some(name), _) | (_, Some(name), false) => Some(name),
+        (_, None, true) => Some(PNPM_LOCK),
+        _ => None,
+    }
+}
+
+fn npm_lock<'a>(
+    documents: &'a BTreeMap<String, Vec<u8>>,
+    path: &str,
+    manager: Option<&str>,
+) -> std::result::Result<Option<npm::NpmLockfile<'a>>, Vec<String>> {
+    for ancestor in ancestors(path) {
+        let present: Vec<&'static str> = npm::NPM_LOCKFILE_NAMES
+            .into_iter()
+            .filter(|name| documents.contains_key(&join(ancestor, name)))
+            .collect();
+        if present.is_empty() {
+            continue;
+        }
+        return match choose_lock(&present, manager) {
+            Some(name) => Ok(documents
+                .get_key_value(&join(ancestor, name))
+                .map(|(path, bytes)| npm::NpmLockfile { path, bytes })),
+            None => Err(present.iter().map(|name| join(ancestor, name)).collect()),
+        };
+    }
+    Ok(None)
+}
+
+pub(crate) fn text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str> {
+    std::str::from_utf8(bytes).map_err(|_| invalid_at(path, INPUT_INVALID))
 }
 
 fn directory(path: &str) -> &str {

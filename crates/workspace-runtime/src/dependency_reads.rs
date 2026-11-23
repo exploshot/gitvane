@@ -128,10 +128,10 @@ fn inventory_at(
     } else {
         None
     };
-    let LockInventory { inventory: mut computed, direct, .. } =
+    let LockInventory { inventory: mut computed, direct, notices, .. } =
         inventory_with_direct(documents, ecosystems, &oid)?;
     computed.truncated |= incomplete.is_some();
-    let read = DependencyInventoryRead { inventory: computed, direct, incomplete };
+    let read = DependencyInventoryRead { inventory: computed, direct, incomplete, notices };
     if let Some(engine) = cache {
         store::put_dependency_inventory(engine, &repository_id, &oid, ecosystems, &read)?;
     }

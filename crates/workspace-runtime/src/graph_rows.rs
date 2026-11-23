@@ -115,6 +115,9 @@ fn open_segment(
 }
 
 pub(crate) fn open_lanes_valid(page: &GraphPage) -> bool {
+    if page.open_lanes.is_empty() {
+        return true;
+    }
     let parent_total: usize = page.nodes.iter().map(|node| node.parents.len()).sum();
     let rows: HashMap<&str, (&CommitNode, &GraphLayoutRow)> =
         page.nodes.iter().zip(&page.layout).map(|pair| (pair.0.sha.as_str(), pair)).collect();

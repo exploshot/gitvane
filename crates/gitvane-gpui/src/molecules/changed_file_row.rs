@@ -73,28 +73,29 @@ fn trailing_slot(
 ) -> Option<gpui::Div> {
     let stats = stats_cell(file);
     (stats.is_some() || reveal.is_some()).then(|| {
-        let slot = div().relative().flex().flex_none().items_center().justify_center();
+        let slot = div().flex().flex_none().items_center().gap(px(theme::FILE_ROW_GAP_PX));
         let Some(RowReveal { revealed, action }) = reveal else {
             return slot.children(stats);
         };
-        let shell = div().absolute().size_full().flex().items_center().justify_center();
-        slot.min_w(px(theme::WORKING_ROW_ACTION_PX))
-            .children(stats.map(|stats| {
-                reveal_spring(
-                    stats,
-                    ElementId::from((row_id.clone(), STATS_FADE_ANIMATION)),
-                    revealed,
-                    |stats, shown| stats.opacity(1.0 - shown),
-                )
-            }))
-            .child(reveal_spring(
-                shell,
-                ElementId::from((row_id.clone(), ACTION_REVEAL_ANIMATION)),
+        let shell = div().flex().flex_none().items_center().justify_center().overflow_hidden();
+        slot.children(stats.map(|stats| {
+            reveal_spring(
+                stats,
+                ElementId::from((row_id.clone(), STATS_FADE_ANIMATION)),
                 revealed,
-                move |shell, shown| {
-                    shell.opacity(shown).when(shown > 0.0, |shell| shell.child(action()))
-                },
-            ))
+                |stats, shown| stats.opacity(1.0 - shown),
+            )
+        }))
+        .child(reveal_spring(
+            shell,
+            ElementId::from((row_id.clone(), ACTION_REVEAL_ANIMATION)),
+            revealed,
+            move |shell, shown| {
+                shell
+                    .w(px(theme::WORKING_ROW_ACTION_PX * shown))
+                    .when(shown > 0.0, |shell| shell.child(action()))
+            },
+        ))
     })
 }
 

@@ -160,6 +160,7 @@ mod settings;
 mod sidebar;
 mod stack;
 mod tracked;
+use tracked::LoadKind;
 mod workers;
 mod worktree_inspection;
 mod write_queue;
@@ -292,6 +293,7 @@ pub struct RepositoryView {
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
     worktree_loads: BTreeMap<u64, (Task<()>, Option<JobId>)>,
+    flights: BTreeMap<LoadKind, (u64, Task<()>)>,
     worktree_queue: VecDeque<String>,
     coupling_paths: Vec<String>,
     ownership: OwnershipGapsModel,
@@ -504,6 +506,7 @@ impl RepositoryView {
             worktree_counts: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
             worktree_loads: BTreeMap::new(),
+            flights: BTreeMap::new(),
             worktree_queue: VecDeque::new(),
             coupling_paths: Vec::new(),
             ownership: OwnershipGapsModel::default(),
@@ -768,31 +771,37 @@ impl RepositoryView {
     fn load_subtrees(&mut self, cx: &mut Context<Self>) {
         let generation = self.subtree_loads.begin();
         let loading = self.runtime.load_subtrees(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_SUBTREES, loading, cx, move |view, outcome, cx| {
-            if !view.subtree_loads.admits(generation) {
-                return;
-            }
-            let listing = Listing::from_read(outcome);
-            if listing.superseded() {
-                return;
-            }
-            let repository = Some(view.repository_label.clone());
-            view.messages.update(cx, |messages, cx| {
-                messages.report_listing(
-                    SUBTREES_MESSAGE_GROUP,
-                    MessageKind::RepositorySubtreesFailed,
-                    repository,
-                    copy::SUBTREES_LOAD_FAILED,
-                    listing.failure(),
-                    cx,
-                )
-            });
-            view.management.set_subtrees(listing.clone());
-            if let RepositoryState::Ready(data) = &mut view.state {
-                data.subtrees = listing;
-            }
-            cx.notify();
-        });
+        self.spawn_single_flight(
+            LoadKind::Subtrees,
+            copy::JOB_LOADING_SUBTREES,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.subtree_loads.admits(generation) {
+                    return;
+                }
+                let listing = Listing::from_read(outcome);
+                if listing.superseded() {
+                    return;
+                }
+                let repository = Some(view.repository_label.clone());
+                view.messages.update(cx, |messages, cx| {
+                    messages.report_listing(
+                        SUBTREES_MESSAGE_GROUP,
+                        MessageKind::RepositorySubtreesFailed,
+                        repository,
+                        copy::SUBTREES_LOAD_FAILED,
+                        listing.failure(),
+                        cx,
+                    )
+                });
+                view.management.set_subtrees(listing.clone());
+                if let RepositoryState::Ready(data) = &mut view.state {
+                    data.subtrees = listing;
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn load_listings(&mut self, cx: &mut Context<Self>) {
@@ -1288,6 +1297,7 @@ impl RepositoryView {
         });
         self.selection_checks.cancel();
         self.cancel_worktree_loads(cx);
+        self.cancel_flights(cx);
         self.close_panels();
         self.close_subviews();
         self.subview = RepositorySubview::History;
@@ -2350,9 +2360,14 @@ impl RepositoryView {
             }
         };
         let loading = self.runtime.status(path, lane);
-        self.spawn_tracked(copy::JOB_LOADING_WORKING, loading, cx, move |view, outcome, cx| {
-            view.apply_working(generation, target, outcome, cx)
-        });
+        let inspected = target == WorkingTarget::Inspected;
+        self.spawn_single_flight(
+            LoadKind::Working { inspected },
+            copy::JOB_LOADING_WORKING,
+            loading,
+            cx,
+            move |view, outcome, cx| view.apply_working(generation, target, outcome, cx),
+        );
     }
 
     fn load_working_stats(
@@ -2372,34 +2387,46 @@ impl RepositoryView {
             let applied = Rc::clone(&applied);
             let target_count = targets.len();
             let loading = self.runtime.diff_stats(path.clone(), diff.clone());
-            self.spawn_tracked(copy::JOB_LOADING_STATS, loading, cx, move |view, outcome, cx| {
-                let effect = view.working_model_mut(target).apply_stats(generation, &diff, outcome);
-                if matches!(effect, WorkingEffect::Applied) {
-                    applied.set(applied.get() + 1);
-                    if applied.get() == target_count {
-                        view.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+            let kind = LoadKind::Stats {
+                inspected: target == WorkingTarget::Inspected,
+                staged: matches!(diff, DiffTarget::IndexToHead),
+            };
+            self.spawn_single_flight(
+                kind,
+                copy::JOB_LOADING_STATS,
+                loading,
+                cx,
+                move |view, outcome, cx| {
+                    let effect =
+                        view.working_model_mut(target).apply_stats(generation, &diff, outcome);
+                    if matches!(effect, WorkingEffect::Applied) {
+                        applied.set(applied.get() + 1);
+                        if applied.get() == target_count {
+                            view.messages
+                                .update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+                        }
                     }
-                }
-                if let WorkingEffect::Failed(error) = effect {
-                    let key = MessageKey {
-                        group: group.clone(),
-                        kind: MessageKind::WorkingStatsFailed,
-                        code: None,
-                    };
-                    let repository = Some(view.repository_label.clone());
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_keyed_in(
-                            key,
-                            MessageSeverity::Error,
-                            repository,
-                            copy::DETAIL_STATS_FAILED,
-                            Some(error.to_string()),
-                            cx,
-                        )
-                    });
-                }
-                cx.notify();
-            });
+                    if let WorkingEffect::Failed(error) = effect {
+                        let key = MessageKey {
+                            group: group.clone(),
+                            kind: MessageKind::WorkingStatsFailed,
+                            code: None,
+                        };
+                        let repository = Some(view.repository_label.clone());
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_keyed_in(
+                                key,
+                                MessageSeverity::Error,
+                                repository,
+                                copy::DETAIL_STATS_FAILED,
+                                Some(error.to_string()),
+                                cx,
+                            )
+                        });
+                    }
+                    cx.notify();
+                },
+            );
         }
     }
 
@@ -2510,6 +2537,7 @@ impl RepositoryView {
 
     pub fn retire_worktree_messages(&mut self, cx: &mut Context<Self>) {
         self.cancel_worktree_loads(cx);
+        self.cancel_flights(cx);
         let shown = [self.shown_path().display().to_string()];
         self.dismiss_worktree_messages(&shown, cx);
         self.report_unavailable_worktrees(&[], cx);

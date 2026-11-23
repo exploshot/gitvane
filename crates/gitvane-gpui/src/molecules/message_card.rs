@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized, pressable};
+use crate::copy;
 use crate::theme;
 
 pub struct MessageCardProps {
@@ -36,6 +37,7 @@ pub fn message_card(props: MessageCardProps) -> Div {
                         .flex_1()
                         .min_w_0()
                         .font_weight(props.headline_weight)
+                        .line_clamp(theme::MESSAGE_HEADLINE_MAX_LINES)
                         .child(props.headline),
                 )
                 .children(props.header_extra)
@@ -43,6 +45,13 @@ pub fn message_card(props: MessageCardProps) -> Div {
         )
         .children(props.body)
         .children(props.footer)
+}
+
+pub fn repeat_badge(count: usize) -> Div {
+    div()
+        .font_family(theme::MONO_FONT_FAMILY)
+        .text_color(rgb(theme::palette().text_muted))
+        .child(SharedString::from(format!("{count}{}", copy::REPEAT_SUFFIX)))
 }
 
 pub fn message_text(text: SharedString) -> Div {

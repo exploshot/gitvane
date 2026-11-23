@@ -160,7 +160,7 @@ pub use menu_row::{
     menu_separator, reason_menu_row,
 };
 pub use message_card::{
-    MessageCardProps, message_card, message_detail, message_dismiss, message_text,
+    MessageCardProps, message_card, message_detail, message_dismiss, message_text, repeat_badge,
 };
 pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;

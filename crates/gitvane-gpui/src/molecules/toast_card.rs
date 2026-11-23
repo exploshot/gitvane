@@ -9,7 +9,9 @@ use crate::element_ids::{
     MESSAGE_TOAST_SELECTOR, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, toast_card_id, toast_details_id,
     toast_details_selector, toast_dismiss_id, toast_dismiss_selector,
 };
-use crate::molecules::{MessageCardProps, message_card, message_detail, message_dismiss};
+use crate::molecules::{
+    MessageCardProps, message_card, message_detail, message_dismiss, repeat_badge,
+};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,14 +99,8 @@ pub fn toast_card(
         .map(|text| technical_details(&props, text, on_toggle_details))
         .into_iter()
         .collect();
-    let count = (props.count > 1).then(|| {
-        div()
-            .font_family(theme::MONO_FONT_FAMILY)
-            .text_color(rgb(palette.text_muted))
-            .child(SharedString::from(format!("{}{}", props.count, copy::REPEAT_SUFFIX)))
-            .into_any_element()
-    });
-    let header_extra = count
+    let header_extra = (props.count > 1)
+        .then(|| repeat_badge(props.count).into_any_element())
         .into_iter()
         .chain(props.action.map(|action| action.flex_none().underline().into_any_element()))
         .collect();

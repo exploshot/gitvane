@@ -124,6 +124,12 @@ pub struct MessageKey {
     pub code: Option<String>,
 }
 
+impl MessageKey {
+    pub fn bare(group: impl Into<String>, kind: MessageKind) -> Self {
+        Self { group: group.into(), kind, code: None }
+    }
+}
+
 const INVISIBLE_FORMAT_RANGES: [RangeInclusive<char>; 4] = [
     '\u{200E}'..='\u{200F}',
     '\u{2028}'..='\u{2029}',
@@ -377,19 +383,13 @@ impl MessageCentre {
     }
 
     fn expire(&mut self, id: u64, generation: u64, cx: &mut Context<Self>) {
-        let current =
-            self.toasts.iter().any(|toast| toast.id == id && toast.generation == generation);
-        if current {
+        if self.toasts.iter().any(|toast| toast.id == id && toast.generation == generation) {
             self.dismiss_toast(id, cx);
         }
     }
 
     fn report_missing_toast(&mut self, cx: &mut Context<Self>) {
-        let key = MessageKey {
-            group: TOAST_GROUP.to_owned(),
-            kind: MessageKind::ToastUnavailable,
-            code: None,
-        };
+        let key = MessageKey::bare(TOAST_GROUP, MessageKind::ToastUnavailable);
         self.push_keyed(key, copy::TOAST_UNAVAILABLE, None, cx);
     }
 
@@ -451,9 +451,8 @@ impl MessageCentre {
     }
 
     fn next_toast_id(&mut self) -> u64 {
-        let id = self.next_id;
         self.next_id += 1;
-        id
+        self.next_id - 1
     }
 
     pub fn push(
@@ -481,9 +480,7 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if matches!(error, Error::JobQueueDeadlineExceeded { .. }) {
-            self.record_without_toast(summary.into(), failure_detail(error), cx);
-        } else if !is_superseded(error) {
+        if !is_superseded(error) {
             self.push_severity(
                 MessageSeverity::Error,
                 summary,
@@ -492,18 +489,6 @@ impl MessageCentre {
                 cx,
             );
         }
-    }
-
-    fn record_without_toast(
-        &mut self,
-        summary: SharedString,
-        detail: String,
-        cx: &mut Context<Self>,
-    ) {
-        let origin =
-            MessageOrigin { key: None, source: copy::MESSAGE_SOURCE_OPERATION, repository: None };
-        self.insert(MessageSeverity::Error, summary, Some(escape_control(&detail)), origin, None);
-        cx.notify();
     }
 
     pub fn push_skipped_pull_requests(&mut self, skipped: usize, cx: &mut Context<Self>) {
@@ -668,7 +653,7 @@ impl MessageCentre {
     ) {
         match failure {
             Some(error) => {
-                let key = MessageKey { group: group.to_owned(), kind, code: None };
+                let key = MessageKey::bare(group, kind);
                 self.push_keyed_in(
                     key,
                     MessageSeverity::Error,
@@ -728,11 +713,8 @@ impl MessageCentre {
             cx,
         );
         for (line, paths) in groups {
-            let key = MessageKey {
-                group: format!("{prefix}{line}"),
-                kind: MessageKind::WorktreeStatusFailed,
-                code: None,
-            };
+            let key =
+                MessageKey::bare(format!("{prefix}{line}"), MessageKind::WorktreeStatusFailed);
             let detail = join_lines(paths);
             if self.acknowledged.contains(&key) {
                 continue;
@@ -872,11 +854,7 @@ impl MessageCentre {
     }
 
     pub fn copy_detail(&mut self, id: u64, cx: &mut Context<Self>) {
-        let key = MessageKey {
-            group: CLIPBOARD_GROUP.to_owned(),
-            kind: MessageKind::CopyUnavailable,
-            code: None,
-        };
+        let key = MessageKey::bare(CLIPBOARD_GROUP, MessageKind::CopyUnavailable);
         let text =
             self.entries.iter().find(|message| message.id == id).map(|message| {
                 match &message.detail {
@@ -963,6 +941,8 @@ impl Render for MessageCentre {
             .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
             .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .w(px(width))
+            .max_h(px(height - theme::TOAST_BOTTOM_OFFSET_PX - theme::TOAST_VIEWPORT_MARGIN_PX))
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(theme::TOAST_GAP_PX))

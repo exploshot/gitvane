@@ -14,7 +14,8 @@ use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::MessageRow;
 use crate::model::times::message_label;
 use crate::molecules::{
-    MessageCardProps, icon_empty_state, message_card, message_detail, message_dismiss, message_text,
+    MessageCardProps, icon_empty_state, message_card, message_detail, message_dismiss,
+    message_text, repeat_badge,
 };
 use crate::theme;
 
@@ -40,14 +41,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
     let bare_source = row.head.source;
     let summary = row.head.summary.clone();
     let header_extra = (count > 1)
-        .then(|| {
-            div()
-                .debug_selector(move || count_selector)
-                .font_family(theme::MONO_FONT_FAMILY)
-                .text_color(rgb(palette.text_muted))
-                .child(SharedString::from(format!("{count}{}", copy::REPEAT_SUFFIX)))
-                .into_any_element()
-        })
+        .then(|| repeat_badge(count).debug_selector(move || count_selector).into_any_element())
         .into_iter()
         .collect();
     let summary_text = (summary.as_ref() != source.as_ref() && summary.as_ref() != bare_source)

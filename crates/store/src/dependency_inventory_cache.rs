@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::Result;
-use shared_types::{DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyInventoryRead, Ecosystem};
+use shared_types::{
+    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_RESOLVER_VERSION, DependencyInventoryRead,
+    Ecosystem,
+};
 
 use crate::engine::{DEPENDENCY_INVENTORY, Engine, RecordKey, WriteSet};
 use crate::error::store_err;
@@ -19,6 +22,7 @@ fn inventory_key(repository_id: &str, commit_oid: &str, ecosystems: &[Ecosystem]
         .text(repository_id)
         .text(commit_oid)
         .u32(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)
+        .u32(DEPENDENCY_RESOLVER_VERSION)
         .text(&names.join(ECOSYSTEM_SEPARATOR))
 }
 

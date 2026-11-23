@@ -289,17 +289,17 @@ impl RepositoryView {
             preview,
             cx,
             move |view, outcome, cx| {
-                if view.dependency_config_generation != generation {
-                    return;
-                }
+                let current = view.dependency_config_generation == generation;
                 match outcome {
                     Ok(preview) => {
-                        if let Some(dialog) = view.dependency_config.as_mut() {
+                        if current && let Some(dialog) = view.dependency_config.as_mut() {
                             dialog.load(preview);
                         }
                     }
                     Err(error) => {
-                        view.dismiss_dependency_config();
+                        if current {
+                            view.dismiss_dependency_config();
+                        }
                         view.report_operation_error(
                             copy::DEPENDENCY_CONFIG_PREVIEW_FAILED,
                             &error,

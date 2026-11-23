@@ -53,6 +53,14 @@ pub struct PolicyGroup {
     pub manifest: Option<String>,
 }
 
+pub fn waiver_cap<'a>(members: impl IntoIterator<Item = &'a DependencyPolicy>) -> Option<i64> {
+    members
+        .into_iter()
+        .filter(|policy| policy.kind == PolicyKind::Waiver)
+        .map(|policy| policy.set_at_day.saturating_add(WAIVER_MAX_DAYS))
+        .min()
+}
+
 impl DependencyPolicy {
     pub fn in_group(&self, group: &PolicyGroup) -> bool {
         self.head_kind == group.kind

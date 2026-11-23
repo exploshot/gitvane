@@ -4,7 +4,7 @@ use semver::Version;
 use shared_errors::{Error, Result};
 use shared_types::{
     DependencyPolicy, DependencyPolicyState, EXTEND_DAYS, Ecosystem, MAX_POLICY_HORIZON_DAYS,
-    MAX_POLICY_REASON_BYTES, PolicyKind, PolicyScope, WAIVER_MAX_DAYS,
+    MAX_POLICY_REASON_BYTES, PolicyKind, PolicyScope, WAIVER_MAX_DAYS, waiver_cap,
 };
 
 const REASON_REQUIRED: &str = "a dependency policy needs a reason";
@@ -274,13 +274,7 @@ pub fn extended_until(group: &[&DependencyPolicy], today: i64) -> Result<i64> {
     if days_between(extended, today)? > MAX_POLICY_HORIZON_DAYS {
         return Err(invalid(EXPIRY_TOO_FAR));
     }
-    let cap = group
-        .iter()
-        .filter(|policy| policy.kind == PolicyKind::Waiver)
-        .map(|policy| policy.set_at_day.checked_add(WAIVER_MAX_DAYS).ok_or_else(overflow))
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .min();
+    let cap = waiver_cap(group.iter().copied());
     if cap.is_some_and(|cap| extended > cap) {
         return Err(invalid(EXTEND_PAST_CAP));
     }

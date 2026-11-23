@@ -21,7 +21,7 @@ use shared_types::{
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryOutcome,
     DependencyNode, DependencyOrigin, DependencyOriginOutcome, DependencyPolicy,
     DependencyPolicyDraft, DependencyPolicyState, DependencyRelation, DependencyUnavailable,
-    Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState,
+    Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState, waiver_cap,
 };
 
 use super::LoadGate;
@@ -35,7 +35,6 @@ use super::dependency_facets::{
 };
 use super::dependency_policy_form::{
     PackageFactsView, PolicyDraft, PolicyField, PolicyTarget, VersionRowView, policy_card,
-    waiver_cap,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use crate::atoms::{BadgeTone, IconName};
@@ -1826,7 +1825,8 @@ impl DependencyInsightsModel {
             .enumerate()
             .filter(|(_, policy)| policy_applies(policy, node))
             .map(|(index, policy)| {
-                let cap = waiver_cap(&state.policies, &policy.group());
+                let group = policy.group();
+                let cap = waiver_cap(state.policies.iter().filter(|other| other.in_group(&group)));
                 policy_card(index, policy, cap, state.today)
             })
             .collect();

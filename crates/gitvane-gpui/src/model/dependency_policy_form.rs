@@ -1,6 +1,6 @@
 use shared_types::{
     DependencyIdentity, DependencyPolicy, DependencyPolicyDraft, DependencyWaiverDraft,
-    EXTEND_DAYS, MAX_POLICY_HORIZON_DAYS, PolicyGroup, PolicyKind, PolicyScope, WAIVER_MAX_DAYS,
+    EXTEND_DAYS, MAX_POLICY_HORIZON_DAYS, PolicyKind, PolicyScope, WAIVER_MAX_DAYS,
 };
 
 use super::day_label;
@@ -191,14 +191,6 @@ pub struct PackageFactsView {
     pub can_set: bool,
     pub stay_enabled: bool,
     pub form: Option<PolicyFormView>,
-}
-
-pub fn waiver_cap(policies: &[DependencyPolicy], group: &PolicyGroup) -> Option<i64> {
-    policies
-        .iter()
-        .filter(|policy| policy.kind == PolicyKind::Waiver && policy.in_group(group))
-        .map(|policy| policy.set_at_day.saturating_add(WAIVER_MAX_DAYS))
-        .min()
 }
 
 pub fn policy_card(

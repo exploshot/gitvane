@@ -379,14 +379,6 @@ impl Drop for AbortOnDrop {
     }
 }
 
-struct AbortOnDrop(tokio::task::AbortHandle);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
 fn spawned<T: Send + 'static>(
     handle: &Handle,
     task: impl Future<Output = Result<T>> + Send + 'static,
@@ -1710,7 +1702,7 @@ impl RepositoryRuntime {
         seed_filter: Option<GraphSeedFilter>,
     ) -> RuntimeFuture<GraphPage> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             session
                 .load(path, ReadOperation::FirstWindowPreview { seed_filter })
                 .await?
@@ -1775,10 +1767,9 @@ impl RepositoryRuntime {
         wanted: Option<String>,
     ) -> RuntimeFuture<StackPanelData> {
         let session = Arc::clone(&self.session);
-        run_on(
-            &self.handle,
-            async move { stack_panel::read_stack_panel(&session, path, wanted).await },
-        )
+        run_read_on(&self.handle, async move {
+            stack_panel::read_stack_panel(&session, path, wanted).await
+        })
     }
 
     pub fn read_stack_listing(&self, path: PathBuf) -> RuntimeFuture<StackListing> {
@@ -2082,7 +2073,7 @@ impl RepositoryRuntime {
 
     pub fn command_options(&self, path: PathBuf) -> RuntimeFuture<RepositoryCommandOptions> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             local_path(&path)?;
             session.command_options(path).await
         })
@@ -2643,7 +2634,7 @@ impl RepositoryRuntime {
         message: Option<String>,
     ) -> RuntimeFuture<shared_types::MessageInsights> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let mut attempt = 0;
             loop {
                 let insights = session
@@ -3112,7 +3103,7 @@ impl RepositoryRuntime {
     }
 
     pub fn agent_leases(&self, path: PathBuf) -> RuntimeFuture<Vec<AgentWorktreeLease>> {
-        run_on(&self.handle, read_agent_leases(path))
+        run_read_on(&self.handle, read_agent_leases(path))
     }
 
     pub fn break_agent_lease(&self, path: PathBuf, lease_id: String) -> RuntimeFuture<()> {

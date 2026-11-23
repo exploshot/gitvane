@@ -7,7 +7,7 @@ use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::MutationResult;
 
-use super::{LEASES_MESSAGE_GROUP, RepositoryEvent, RepositoryState, RepositoryView};
+use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{FieldKey, field_key};
 use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity};
@@ -325,11 +325,17 @@ impl RepositoryView {
         let generation = self.lease_loads.begin();
         self.management.begin_lease_read();
         let reading = self.runtime.agent_leases(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_LEASES, reading, cx, move |view, outcome, cx| {
-            if view.lease_loads.admits(generation) {
-                view.apply_leases(outcome, cx);
-            }
-        });
+        self.spawn_single_flight(
+            LoadKind::Leases,
+            copy::JOB_LOADING_LEASES,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                if view.lease_loads.admits(generation) {
+                    view.apply_leases(outcome, cx);
+                }
+            },
+        );
     }
 
     fn apply_leases(&mut self, outcome: Result<Vec<AgentWorktreeLease>>, cx: &mut Context<Self>) {

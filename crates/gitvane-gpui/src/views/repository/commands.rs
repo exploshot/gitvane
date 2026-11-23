@@ -7,7 +7,7 @@ use shared_types::{JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
 use workspace_runtime::jobs::named_job_for_scope;
 use workspace_runtime::transport::TransportResult;
 
-use super::{RepositoryState, RepositoryView};
+use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, is_endpoint_unsupported, is_superseded, settle, track,
@@ -22,7 +22,8 @@ const PULL_SCHEDULER_JOB: &str = "repository-pull";
 impl RepositoryView {
     pub(super) fn load_command_options(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.command_options(self.path.clone());
-        self.spawn_tracked(
+        self.spawn_single_flight(
+            LoadKind::CommandOptions,
             copy::JOB_LOADING_COMMAND_OPTIONS,
             loading,
             cx,

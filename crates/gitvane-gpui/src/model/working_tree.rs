@@ -308,6 +308,10 @@ fn sections_of(
 }
 
 impl WorkingTreeModel {
+    pub fn generation(&self) -> u64 {
+        self.gate.current()
+    }
+
     pub fn begin(&mut self) -> u64 {
         self.gate.begin()
     }

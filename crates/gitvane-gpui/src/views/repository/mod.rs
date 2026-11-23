@@ -1293,6 +1293,7 @@ impl RepositoryView {
         });
         self.selection_checks.cancel();
         self.cancel_flights(cx);
+        self.watch_refresh = None;
         self.forget_worktree_reads(cx);
         self.divergence_requested.clear();
         self.diff.reset();
@@ -2411,19 +2412,23 @@ impl RepositoryView {
         };
         let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead);
         let unstaged = self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex);
-        let loading = async move { Ok::<_, Error>((staged.await, unstaged.await)) };
+        let loading = async move {
+            match (staged.await, unstaged.await) {
+                (Err(error), Err(_)) => Err(error),
+                (staged, unstaged) => Ok((staged, unstaged)),
+            }
+        };
         self.spawn_single_flight(
             LoadKind::Stats,
             copy::JOB_LOADING_STATS,
             loading,
             cx,
             move |view, outcome, cx| {
-                match outcome {
-                    Ok((staged, unstaged)) => {
-                        view.apply_working_stats(generation, target, &path, [staged, unstaged], cx)
-                    }
-                    Err(error) => view.report_read_error(copy::DETAIL_STATS_FAILED, &error, cx),
-                }
+                let outcomes = match outcome {
+                    Ok((staged, unstaged)) => [staged, unstaged],
+                    Err(error) => [Err(error.clone()), Err(error)],
+                };
+                view.apply_working_stats(generation, target, &path, outcomes, cx);
                 cx.notify();
             },
         );
@@ -2559,7 +2564,7 @@ impl RepositoryView {
     }
 
     pub fn retire_worktree_messages(&mut self, cx: &mut Context<Self>) {
-        self.cancel_flights(cx);
+        self.cancel_all_flights(cx);
         self.forget_worktree_reads(cx);
         let shown = [self.shown_path().display().to_string()];
         self.dismiss_worktree_messages(&shown, cx);
@@ -2758,7 +2763,8 @@ impl RepositoryView {
             return;
         }
         let loading = self.runtime.message_insights(self.path.clone(), message);
-        self.spawn_tracked(
+        self.spawn_single_flight(
+            LoadKind::MessageInsights,
             copy::JOB_LOADING_MESSAGE_INSIGHTS,
             loading,
             cx,

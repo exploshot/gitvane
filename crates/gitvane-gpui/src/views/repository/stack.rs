@@ -9,7 +9,7 @@ use gpui::{
 
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
-use super::{RepositoryState, RepositoryView};
+use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
@@ -369,51 +369,48 @@ impl RepositoryView {
         let generation = self.stack.begin_load();
         let retry_target = wanted.clone();
         let reading = self.runtime.read_stacks(self.path.clone(), wanted);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_STACKS, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if !view.stack.admits(generation) {
-                        return;
-                    }
-                    match outcome {
-                        Ok(data) => {
-                            let available = !matches!(
-                                data.listing.discovery_state,
-                                StackDiscoveryState::RepositoryUnavailable
-                            );
-                            view.stack.set_data(data, epoch_seconds(SystemTime::now()));
-                            view.warn_unavailable_trunk(cx);
-                            for detail in view.stack.take_failures() {
-                                view.warn(copy::STACK_OPERATION_FAILED_LINE, Some(detail), cx);
-                            }
-                            if let Some(target) = view.stack.pending_agent_probe() {
-                                view.probe_conflict_agent(generation, target, cx);
-                            }
-                            if available && !view.stack.imports_detected() {
-                                view.load_stack_imports(generation, cx);
-                            }
-                            view.sync_stack_jobs(cx);
+        self.spawn_single_flight(
+            LoadKind::Stacks,
+            copy::JOB_LOADING_STACKS,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.stack.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(data) => {
+                        let available = !matches!(
+                            data.listing.discovery_state,
+                            StackDiscoveryState::RepositoryUnavailable
+                        );
+                        view.stack.set_data(data, epoch_seconds(SystemTime::now()));
+                        view.warn_unavailable_trunk(cx);
+                        for detail in view.stack.take_failures() {
+                            view.warn(copy::STACK_OPERATION_FAILED_LINE, Some(detail), cx);
                         }
-                        Err(error) => {
-                            let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
-                                view.load_stacks(retry_target.clone(), cx)
-                            });
-                            view.report_operation_error_with_action(
-                                copy::STACK_LOAD_FAILED,
-                                &error,
-                                Some(retry),
-                                cx,
-                            );
+                        if let Some(target) = view.stack.pending_agent_probe() {
+                            view.probe_conflict_agent(generation, target, cx);
                         }
+                        if available && !view.stack.imports_detected() {
+                            view.load_stack_imports(generation, cx);
+                        }
+                        view.sync_stack_jobs(cx);
                     }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                    Err(error) => {
+                        let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
+                            view.load_stacks(retry_target.clone(), cx)
+                        });
+                        view.report_operation_error_with_action(
+                            copy::STACK_LOAD_FAILED,
+                            &error,
+                            Some(retry),
+                            cx,
+                        );
+                    }
+                }
+            },
+        );
     }
 
     fn probe_conflict_agent(

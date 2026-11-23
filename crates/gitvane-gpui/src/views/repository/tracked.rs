@@ -19,6 +19,10 @@ pub(super) enum LoadKind {
     Working,
     Stats,
     WorktreeStatus,
+    CommandOptions,
+    MessageInsights,
+    Stacks,
+    Leases,
 }
 
 impl RepositoryView {
@@ -95,7 +99,12 @@ impl RepositoryView {
             LoadKind::Identity => self.load_identity(cx),
             LoadKind::Subtrees => self.load_subtrees(cx),
             LoadKind::WorktreeStatus => self.pump_worktree_reads(cx),
-            LoadKind::Working | LoadKind::Stats => self.load_working(self.working_target(), cx),
+            LoadKind::Working => self.load_working(self.working_target(), cx),
+            LoadKind::Stats => {
+                let target = self.working_target();
+                let generation = self.working_model_mut(target).generation();
+                self.load_working_stats(generation, target, cx);
+            }
             LoadKind::Diff { .. } => {
                 if let Some(side) = self.working_side {
                     self.load_working_diff(side, cx);
@@ -104,7 +113,11 @@ impl RepositoryView {
             LoadKind::Coupling
             | LoadKind::Divergence
             | LoadKind::Preview
-            | LoadKind::Inspection => {}
+            | LoadKind::Inspection
+            | LoadKind::CommandOptions
+            | LoadKind::MessageInsights
+            | LoadKind::Stacks
+            | LoadKind::Leases => {}
         }
     }
 
@@ -121,6 +134,12 @@ impl RepositoryView {
         }
         self.pending.retain(|kind| *kind == LoadKind::Repository);
         self.flights.extend(kept.map(|flight| (LoadKind::Repository, flight)));
+    }
+
+    pub(super) fn cancel_all_flights(&mut self, cx: &mut Context<Self>) {
+        self.cancel_flights(cx);
+        self.cancel_flight(LoadKind::Repository, cx);
+        self.pending.clear();
     }
 
     fn finish_cancelled(&self, id: u64, cx: &mut Context<Self>) {

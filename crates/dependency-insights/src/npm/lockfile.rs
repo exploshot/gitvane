@@ -211,10 +211,24 @@ impl<'a> ParsedLockfile<'a> {
         if keys.keys().any(|key| key.len() > MAX_DEPENDENCY_PATH_BYTES) {
             return Err(document.error(LOCK_LIMIT));
         }
+        let by_key: BTreeMap<&str, &serde_json::Map<String, Value>> =
+            entries.iter().map(|(key, entry)| (key.as_str(), *entry)).collect();
         let mut probed = 0usize;
         let mut graph = LockGraph::new();
         for (key, entry) in &entries {
             let Some((_, alias)) = key.rsplit_once(NODE_MODULES) else { continue };
+            let (entry, origin, parent): (_, &str, fn(&str) -> &str) =
+                match linked_target(document, entry)? {
+                    Some(target) => match by_key.get(target) {
+                        Some(target_entry) => (*target_entry, target, importer_parent),
+                        None => {
+                            *truncated = true;
+                            continue;
+                        }
+                    },
+                    None => (*entry, key.as_str(), package_parent),
+                };
+            let linked = origin != key.as_str();
             let Some(raw) = document.optional_string(entry, "version")? else { continue };
             let (alias_target, raw) = match raw.strip_prefix(NPM_ALIAS_PREFIX) {
                 Some(spec) => {
@@ -236,18 +250,22 @@ impl<'a> ParsedLockfile<'a> {
                 (Some(name), _) | (None, Some(name)) => name,
                 (None, None) => alias,
             };
-            let source = match document.optional_string(entry, "resolved")? {
-                Some(resolved) => location_source(document, resolved)?,
-                None => match source_from_specifier(raw) {
-                    Some(source) => source,
-                    None => registry.source(name),
-                },
+            let source = if linked {
+                PackageSource::Path
+            } else {
+                match document.optional_string(entry, "resolved")? {
+                    Some(resolved) => location_source(document, resolved)?,
+                    None => match source_from_specifier(raw) {
+                        Some(source) => source,
+                        None => registry.source(name),
+                    },
+                }
             };
             let mut dependencies = Vec::new();
             for section in sections {
                 if let Some(declared) = entry.get(*section) {
                     for dependency in document.object(declared)?.keys() {
-                        let found = hoist(key, dependency, package_parent, |candidate| {
+                        let found = hoist(origin, dependency, parent, |candidate| {
                             probed = probed.saturating_add(candidate.len());
                             if probed > MAX_LOCATE_BYTES {
                                 return Err(document.error(LOCK_LIMIT));
@@ -478,6 +496,20 @@ impl<'a> ParsedLockfile<'a> {
             }
         }
         Ok(Some(Locked { name: name.to_owned(), version: Some(version), source }))
+    }
+}
+
+fn linked_target<'v>(
+    document: Document<'_>,
+    entry: &'v serde_json::Map<String, Value>,
+) -> Result<Option<&'v str>> {
+    match entry.get("link") {
+        Some(Value::Bool(true)) => document
+            .optional_string(entry, "resolved")?
+            .map(Some)
+            .ok_or_else(|| document.error(INVALID_ENTRY)),
+        Some(Value::Bool(false)) | None => Ok(None),
+        Some(_) => Err(document.error(INVALID_ENTRY)),
     }
 }
 

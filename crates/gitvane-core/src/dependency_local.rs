@@ -927,6 +927,7 @@ where
         today: now_ms.div_euclid(MILLIS_PER_DAY),
         fetched_at_millis: now_ms,
     };
+    let mut failed_lookups = std::collections::BTreeSet::new();
     for (row, resolved) in candidates.into_iter().take(MAX_ONLINE_SCAN_ROWS) {
         checkpoint()?;
         let ecosystem = row.identity.ecosystem;
@@ -944,6 +945,10 @@ where
         let availability = match cached {
             Some(availability) => availability,
             None => {
+                if failed_lookups.contains(&parts) {
+                    *fetch.failed.entry(ecosystem).or_insert(0) += 1;
+                    continue;
+                }
                 let looked_up = providers::release::lookup_release(
                     &current,
                     &row.identity,
@@ -953,6 +958,7 @@ where
                 )
                 .await;
                 let Ok(availability) = looked_up else {
+                    failed_lookups.insert(parts);
                     *fetch.failed.entry(ecosystem).or_insert(0) += 1;
                     continue;
                 };

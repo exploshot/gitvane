@@ -255,7 +255,7 @@ fn origin_at(
     let source = RevisionBlobSource::open(path)?;
     let paths = origin_documents(manifest);
     let mut introduced = None;
-    let mut truncated = window.truncated;
+    let mut window_truncated = window.truncated;
     let mut kind = None;
     let mut previous: Option<(Documents, Option<bool>)> = None;
     for commit in &window.commits {
@@ -271,17 +271,14 @@ fn origin_at(
         match verdict {
             Some(true) => introduced = Some(commit),
             Some(false) => {
-                truncated = false;
+                window_truncated = false;
                 break;
             }
-            None => {
-                truncated = true;
-                break;
-            }
+            None => return Ok(DependencyOriginOutcome::Unknown),
         }
     }
     let Some(commit) = introduced else {
-        return Ok(if truncated {
+        return Ok(if window_truncated {
             DependencyOriginOutcome::Unknown
         } else {
             DependencyOriginOutcome::Absent
@@ -293,6 +290,6 @@ fn origin_at(
         summary: commit.summary.clone(),
         author_time: u64::try_from(commit.author_time)
             .map_err(|_| Error::Validation { reason: ORIGIN_TIMESTAMP_INVALID.to_owned() })?,
-        truncated,
+        truncated: window_truncated,
     }))
 }

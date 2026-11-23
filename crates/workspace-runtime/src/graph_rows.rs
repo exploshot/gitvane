@@ -11,6 +11,8 @@ const DUPLICATE_COMMIT: &str = "history page repeats a loaded commit";
 const LAYOUT_MISMATCH: &str = "history page layout does not match its commits";
 const ROW_OUTSIDE_PAGE: &str = "history page layout row lies outside its page";
 const REACH_BLOCK_ROWS: usize = 256;
+const MAX_GRAPH_LANES: usize = u16::MAX as usize;
+const LANE_OVERFLOW: &str = "history page lane exceeds the graph lane limit";
 const OPEN_LANES_INVALID: &str = "history page open lanes do not match its commits";
 const PREPEND_MISALIGNED: &str = "history page does not end where the loaded rows begin";
 
@@ -311,14 +313,22 @@ impl GraphRows {
         Ok(())
     }
 
-    fn widen(&mut self, rows: &[GraphLayoutRow]) {
+    fn widen(&mut self, rows: &[GraphLayoutRow]) -> Result<()> {
         for row in rows {
-            self.lane_count = self.lane_count.max(row.lane + 1);
+            let widest = row.edges.iter().map(|edge| edge.parent_lane).fold(row.lane, usize::max);
+            if widest >= MAX_GRAPH_LANES {
+                return Err(Error::Validation { reason: LANE_OVERFLOW.to_owned() });
+            }
+            self.lane_count = self.lane_count.max(widest + 1);
         }
+        Ok(())
     }
 
     pub fn prepend(&mut self, page: GraphPage, node_limit: usize) -> Result<()> {
         self.admit(&page, node_limit)?;
+        if !open_lanes_valid(&page) {
+            return Err(Error::Validation { reason: OPEN_LANES_INVALID.to_owned() });
+        }
         let count = page.nodes.len();
         let start = self
             .origin
@@ -331,7 +341,7 @@ impl GraphRows {
             .enumerate()
             .map(|(offset, row)| placed(row, start + offset, start))
             .collect::<Result<Vec<_>>>()?;
-        self.widen(&rows);
+        self.widen(&rows)?;
         for row in &rows {
             for edge in &row.edges {
                 raise_reach(&mut self.block_reach, row.row, edge.parent_row);
@@ -360,7 +370,7 @@ impl GraphRows {
             .enumerate()
             .map(|(offset, row)| placed(row, origin + first + offset, origin))
             .collect::<Result<Vec<_>>>()?;
-        self.widen(&rows);
+        self.widen(&rows)?;
         for row in &rows {
             for edge in &row.edges {
                 raise_reach(&mut self.block_reach, row.row, edge.parent_row);

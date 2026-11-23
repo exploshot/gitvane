@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-use gitvane_core::dependency_local::ReleaseFetch;
+use gitvane_core::dependency_local::{MatchedInventory, ReleaseFetch};
 use gpui::{
     App, ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
     MouseDownEvent, Stateful, Window, div, point, px,
@@ -45,9 +45,10 @@ impl RepositoryView {
             cx,
             move |view, outcome, cx| {
                 let notices = match &outcome {
-                    Ok(DependencyInventoryOutcome::Ready(read))
-                        if view.history_deps().inventory_admits(generation) =>
-                    {
+                    Ok(MatchedInventory {
+                        outcome: DependencyInventoryOutcome::Ready(read),
+                        ..
+                    }) if view.history_deps().inventory_admits(generation) => {
                         read.notices.iter().map(copy::dependency_notice_line).collect()
                     }
                     _ => Vec::new(),

@@ -12,12 +12,14 @@ use dependency_insights::policy::{
 use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
-    AdvisoryFreshness, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyAnalysisScope,
-    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
-    DependencyInsightSelector, DependencyInsightSettings, DependencyInsightStatus,
-    DependencyInventory, DependencyInventoryDiff, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyPolicyState, DependencyReadLimit, DependencyRevision,
+    AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
+    DeclaredConstraint, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
+    DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
+    DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
+    DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
+    DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyRevision,
     DependencyUnavailable, Ecosystem, PackageSource, ReleaseAvailability, ReleaseState,
+    ResolutionState, ResolvedVersion,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::fetch_dependency_inventory;
@@ -58,6 +60,8 @@ const STATUS_PRIORITY: [DependencyInsightStatus; 7] = [
 const DIFF_SELECTION_ID: &str = "gitvane-diff";
 const DIFF_GENERATION: u32 = 1;
 const INVENTORY_OPERATION: &str = "dependency_inventory";
+const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
+const TRANSITIVE_VERSION_UNSUPPORTED: &str = "locked version is not valid semver";
 const MATCH_WORKER: &str = "dependency matching worker failed";
 const INVALID_VISIBLE_SELECTION: &str =
     "online scan requires distinct dependencies visible in the diff";
@@ -464,13 +468,13 @@ pub async fn matched_inventory<R, F>(
     state: &Arc<store::SqlStore>,
     directory: &Path,
     revision: String,
-) -> Result<DependencyInventoryOutcome>
+) -> Result<MatchedInventory>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
     let settings = settings_blocking(state).await?;
-    matched_with(read, directory, &settings, revision).await
+    match_revision(read, directory, &settings, revision, true).await
 }
 
 async fn settings_blocking(state: &Arc<store::SqlStore>) -> Result<DependencyInsightSettings> {
@@ -488,20 +492,92 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
+    Ok(match_revision(read, directory, settings, revision, false).await?.outcome)
+}
+
+async fn match_revision<R, F>(
+    read: &R,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    revision: String,
+    with_transitive: bool,
+) -> Result<MatchedInventory>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
     let typed = DependencyRevision::try_new(revision)?;
     let outcome =
         fetch_dependency_inventory(read, typed, settings.enabled_ecosystems.clone()).await?;
     let DependencyInventoryOutcome::Ready(mut inventory) = outcome else {
-        return Ok(outcome);
+        return Ok(MatchedInventory { outcome, transitive: Vec::new() });
+    };
+    let (matchable, rejected) = if with_transitive {
+        transitive_rows(&inventory.inventory.nodes)?
+    } else {
+        (Vec::new(), Vec::new())
     };
     let (directory, settings) = (directory.to_path_buf(), settings.clone());
     let direct = std::mem::take(&mut inventory.direct);
-    let (_, matched) = run_blocking(INVENTORY_OPERATION, move || {
-        match_read_pair(&directory, &settings, &[], &direct)
+    let (mut transitive, matched) = run_blocking(INVENTORY_OPERATION, move || {
+        match_read_pair(&directory, &settings, &matchable, &direct)
     })
     .await?;
+    transitive.extend(rejected);
     inventory.direct = matched;
-    Ok(DependencyInventoryOutcome::Ready(inventory))
+    Ok(MatchedInventory { outcome: DependencyInventoryOutcome::Ready(inventory), transitive })
+}
+
+fn transitive_rows(
+    nodes: &[DependencyNode],
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
+    let rows = nodes
+        .iter()
+        .filter(|node| node.relation != DependencyRelation::Direct)
+        .map(transitive_insight)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(rows.into_iter().partition(dependency_insights::matcher::is_matchable))
+}
+
+fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
+    let lockfile_path = node.lockfile.clone().ok_or_else(|| Error::DependencyInsights {
+        reason: DependencyInsightsRejection::LockfileParseFailed {
+            lockfile: node.manifest.clone(),
+            detail: TRANSITIVE_LOCKFILE_MISSING.to_owned(),
+        },
+    })?;
+    let mut row = DependencyInsight {
+        identity: node.identity.clone(),
+        declared: DeclaredConstraint {
+            raw: node.resolved_version.clone(),
+            span: None,
+            kind: ConstraintKind::Exact,
+        },
+        resolved: None,
+        resolution_state: ResolutionState::Unresolved,
+        unsupported_reason: Some(TRANSITIVE_VERSION_UNSUPPORTED.to_owned()),
+        failure_reason: None,
+        findings: Vec::new(),
+        releases: ReleaseAvailability::default(),
+        provenance: AdvisoryProvenance::default(),
+        status: DependencyInsightStatus::Unsupported,
+    };
+    if semver::Version::parse(&node.resolved_version).is_ok() {
+        row.resolved = Some(ResolvedVersion {
+            version: node.resolved_version.clone(),
+            span: None,
+            lockfile_path,
+        });
+        row.resolution_state = ResolutionState::Resolved;
+        row.unsupported_reason = None;
+        row.status = DependencyInsightStatus::Unknown;
+    }
+    Ok(row)
+}
+
+pub struct MatchedInventory {
+    pub outcome: DependencyInventoryOutcome,
+    pub transitive: Vec<DependencyInsight>,
 }
 
 pub async fn compare_inventories<R, F>(

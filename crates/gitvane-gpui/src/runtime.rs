@@ -17,9 +17,9 @@ use gitvane_core::dependency_config::{self, ConfigPreview};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
-    ReleaseFetch, compare_inventories, configured_settings, detail_from, diff_scope, diff_summary,
-    fetch_release_rows, inventory_detail, matched_inventory, online_selectors, require_online,
-    routed_pair, scan_prepared,
+    MatchedInventory, ReleaseFetch, compare_inventories, configured_settings, detail_from,
+    diff_scope, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
+    online_selectors, require_online, routed_pair, scan_prepared,
 };
 use gitvane_core::dependency_policy::{self, read as read_policies};
 use gitvane_core::flow_start;
@@ -102,8 +102,7 @@ use shared_types::{
     RepositoryTrackerBinding, TrackerIssueOutcome,
 };
 use shared_types::{
-    DependencyIdentity, DependencyInsight, DependencyInventoryOutcome, DependencyOriginOutcome,
-    DependencyRevision,
+    DependencyIdentity, DependencyInsight, DependencyOriginOutcome, DependencyRevision,
 };
 use shared_types::{SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
@@ -2856,7 +2855,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         head: String,
-    ) -> RuntimeFuture<DependencyInventoryOutcome> {
+    ) -> RuntimeFuture<MatchedInventory> {
         let source = self.dependencies.clone();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {

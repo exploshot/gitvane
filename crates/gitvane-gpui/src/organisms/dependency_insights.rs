@@ -8,8 +8,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID,
-    DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_SURFACE_ROW,
-    dependency_row_selector,
+    DEPENDENCIES_NOTICE_ACTION_ID, DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID,
+    DEPENDENCY_SURFACE_ROW, dependency_row_selector,
 };
 use crate::model::{
     DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyLineView,
@@ -152,6 +152,28 @@ fn footer(view: &DependencyInventoryView) -> Div {
         .child(muted_text(copy::DEPENDENCY_KEYBOARD_HINT))
 }
 
+fn assessment_notice(
+    view: &DependencyInventoryView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    let (text, label, action) = if view.online {
+        (
+            copy::DEPENDENCY_CORPUS_ABSENT_NOTICE,
+            copy::DEPENDENCY_DATA_REFRESH_ADVISORIES,
+            DependencyAction::SyncCorpus,
+        )
+    } else {
+        (copy::DEPENDENCY_OFFLINE_NOTICE, copy::DEPENDENCY_SETTINGS, DependencyAction::OpenSettings)
+    };
+    div().flex().items_center().gap_2().child(muted_text(text)).child(button(
+        ButtonKind::Secondary,
+        DEPENDENCIES_NOTICE_ACTION_ID,
+        label,
+        true,
+        action_click(on_action, action),
+    ))
+}
+
 pub fn dependency_inventory_panel(
     props: DependencyInventoryPanel,
     on_action: &ActionHandler<DependencyAction>,
@@ -171,6 +193,7 @@ pub fn dependency_inventory_panel(
         .child(toolbar)
         .child(dependency_chips(view, on_action))
         .children(view.omission.map(muted_text))
+        .children(view.advisories_offline.then(|| assessment_notice(view, on_action)))
         .child(
             div()
                 .flex()

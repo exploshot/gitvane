@@ -1655,6 +1655,7 @@ pub const DEPENDENCIES_GROUP_SWITCH_ID: &str = "dependencies-group-switch";
 pub const DEPENDENCIES_COMPARE_SWITCH_ID: &str = "dependencies-compare-switch";
 pub const DEPENDENCIES_SCAN_MANIFESTS_ID: &str = "dependencies-scan-manifests";
 pub const DEPENDENCIES_REFRESH_ADVISORIES_ID: &str = "dependencies-refresh-advisories";
+pub const DEPENDENCIES_NOTICE_ACTION_ID: &str = "dependencies-notice-action";
 pub const DEPENDENCIES_CONFIG_OPEN_ID: &str = "dependencies-config-open";
 pub const DEPENDENCIES_CONFIG_SELECTOR: &str = "dependencies-config";
 pub const DEPENDENCIES_CONFIG_BODY_ID: &str = "dependencies-config-body";

@@ -8,8 +8,8 @@ use std::time::SystemTime;
 use gitvane_core::dependency_config;
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
-    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, ReleaseFetch, ReleaseStatus,
-    is_dependency_source, summarize_file,
+    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, MatchedInventory, ReleaseFetch,
+    ReleaseStatus, is_dependency_source, summarize_file,
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
@@ -1032,6 +1032,7 @@ struct InventoryData {
     facts: Vec<NodeFacts>,
     manifests: Vec<String>,
     releases_offline: bool,
+    advisories_offline: bool,
     releases_checked_millis: Option<i64>,
     omission: Option<&'static str>,
     advisory_npm_packages: BTreeSet<String>,
@@ -1057,6 +1058,7 @@ impl InventoryData {
         view.manifests = self.manifests.len();
         view.omission = self.omission;
         view.online = !self.releases_offline;
+        view.advisories_offline = self.advisories_offline;
         view.advisories_status = if self.releases_offline {
             Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
         } else {
@@ -1293,18 +1295,20 @@ pub struct DependencyInventoryView {
     pub sort: DependencySort,
     pub omission: Option<&'static str>,
     pub online: bool,
+    pub advisories_offline: bool,
     pub advisories_status: Option<String>,
     pub manifests: usize,
     pub packages: usize,
 }
 
-fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts {
-    let insight = match node.relation {
-        DependencyRelation::Direct => {
-            direct.iter().find(|insight| insight.identity == node.identity)
-        }
-        DependencyRelation::Transitive { .. } => None,
-    };
+fn node_facts(
+    node: &DependencyNode,
+    insights: &HashMap<&str, Vec<&DependencyInsight>>,
+) -> NodeFacts {
+    let insight = insights
+        .get(node.identity.name.as_str())
+        .and_then(|named| named.iter().find(|insight| insight.identity == node.identity))
+        .copied();
     let status = insight.map_or(DependencyInsightStatus::Unknown, |insight| insight.status);
     let (facet, risk, shown) = match status {
         DependencyInsightStatus::Vulnerable => {
@@ -1388,7 +1392,7 @@ fn inventory_row_view(
     }
 }
 
-fn risk_label(group: RiskGroup) -> &'static str {
+fn risk_label(group: RiskGroup, offline: bool) -> &'static str {
     match group {
         RiskGroup::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
         RiskGroup::MajorBehind => copy::DEPENDENCY_GROUP_MAJOR,
@@ -1397,6 +1401,7 @@ fn risk_label(group: RiskGroup) -> &'static str {
         RiskGroup::DeferredOrSkipped => copy::DEPENDENCY_GROUP_DEFERRED,
         RiskGroup::EvaluationFailed => copy::DEPENDENCY_STATUS_POLICY_FAILED,
         RiskGroup::UpToDate => copy::DEPENDENCY_GROUP_UP_TO_DATE,
+        RiskGroup::Unassessed if offline => copy::DEPENDENCY_FACET_UNASSESSED_OFFLINE,
         RiskGroup::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
     }
 }
@@ -1779,11 +1784,12 @@ impl DependencyInsightsModel {
     pub fn apply_inventory(
         &mut self,
         generation: u64,
-        outcome: DependencyInventoryOutcome,
+        matched: MatchedInventory,
     ) -> Option<Vec<DependencyInsight>> {
         if !self.inventory.loads.admits(generation) {
             return None;
         }
+        let MatchedInventory { outcome, transitive } = matched;
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(read) => {
                 let omission = match read.incomplete {
@@ -1796,12 +1802,17 @@ impl DependencyInsightsModel {
                     None if read.inventory.truncated => Some(copy::DEPENDENCY_OMITTED_PACKAGES),
                     None => None,
                 };
-                let facts = read
-                    .inventory
-                    .nodes
+                let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
+                for insight in read.direct.iter().chain(&transitive) {
+                    insights.entry(insight.identity.name.as_str()).or_default().push(insight);
+                }
+                let advisories_offline = read
+                    .direct
                     .iter()
-                    .map(|node| node_facts(node, &read.direct))
-                    .collect();
+                    .chain(&transitive)
+                    .any(|insight| insight.status == DependencyInsightStatus::Offline);
+                let facts =
+                    read.inventory.nodes.iter().map(|node| node_facts(node, &insights)).collect();
                 self.inventory.facets.retain(|value| match value {
                     FacetValue::Ecosystem(ecosystem) => read
                         .inventory
@@ -1825,6 +1836,7 @@ impl DependencyInsightsModel {
                     facts,
                     manifests,
                     releases_offline: false,
+                    advisories_offline,
                     releases_checked_millis: None,
                     omission,
                 };
@@ -2212,7 +2224,10 @@ impl DependencyInsightsModel {
                             Line::Group { group, count, collapsed } => {
                                 Some(DependencyLineView::Group(DependencyGroupView {
                                     group,
-                                    label: risk_label(group),
+                                    label: risk_label(
+                                        group,
+                                        data.advisories_offline && data.releases_offline,
+                                    ),
                                     count,
                                     collapsed,
                                 }))

@@ -221,6 +221,10 @@ fn validate_provenance_bounds(provenance: &AdvisoryProvenance) -> Result<()> {
     Ok(())
 }
 
+pub fn is_matchable(input: &DependencyInsight) -> bool {
+    validate_input(input).is_ok()
+}
+
 fn validate_input(input: &DependencyInsight) -> Result<()> {
     validate_identity(&input.identity)?;
     validate_provenance_bounds(&input.provenance)?;

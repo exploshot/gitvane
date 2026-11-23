@@ -586,7 +586,7 @@ impl ReadOperation {
             | Self::BranchIntegrationConflicts { .. } => GitOperationKind::Read,
             Self::Worktrees { .. } => GitOperationKind::Read,
             Self::WorktreeState { .. } => GitOperationKind::Read,
-            Self::WorktreeStates { .. } => GitOperationKind::HeavyRead,
+            Self::WorktreeStates { .. } => GitOperationKind::BackgroundRead,
             Self::Submodules { .. } => GitOperationKind::Read,
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
             Self::Subtrees { .. } => GitOperationKind::BackgroundRead,

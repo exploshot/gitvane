@@ -4619,76 +4619,88 @@ pub fn get_worktree_states_with_hook(
         .into_iter()
         .map(|record| (record.path.clone(), record))
         .collect();
-    let prepared = paths
-        .iter()
-        .map(|path| {
-            let resolved = match current.as_deref() {
-                Some(root) => resolve_state_read_path(Path::new(root), path),
-                None => PathBuf::from(path.as_str()),
-            };
-            let mut resolved = path_as_string(&resolved, STATE_OPERATION)?;
-            if records
-                .get(&resolved)
-                .is_some_and(|record| !record.prunable && record.unavailable_reason.is_none())
-            {
-                match Path::new(&resolved).canonicalize() {
-                    Ok(canonical) => resolved = path_as_string(&canonical, STATE_OPERATION)?,
-                    Err(error) => {
-                        return Ok(PreparedStateRead::Settled(WorktreeStateRead {
-                            path: resolved.clone(),
-                            state: None,
-                            error: Some(
-                                worktree_err(STATE_OPERATION, &error.to_string()).to_string(),
-                            ),
-                            unavailable_reason: Some(worktree_unavailable_reason(Path::new(
-                                &resolved,
-                            ))),
-                        }));
-                    }
-                }
-            }
-            before_status(Path::new(&resolved))?;
-            Ok(PreparedStateRead::Pending(resolved))
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let pending: Vec<&String> = prepared
-        .iter()
-        .filter_map(|item| match item {
-            PreparedStateRead::Pending(resolved) => Some(resolved),
-            PreparedStateRead::Settled(_) => None,
-        })
-        .collect();
     let records = &records;
     let current = current.as_deref();
-    let mut read = Vec::with_capacity(pending.len());
-    for batch in pending.chunks(WORKTREE_STATE_PARALLELISM) {
-        let batch_reads = thread::scope(|scope| {
-            batch
+    let binding = crate::repository::capture_repository_binding();
+    let mut states = Vec::with_capacity(paths.len());
+    for batch in paths.chunks(WORKTREE_STATE_PARALLELISM) {
+        let prepared = batch
+            .iter()
+            .map(|path| {
+                let prepared = prepare_state_read(path, records, current)?;
+                if let PreparedStateRead::Pending(resolved) = &prepared {
+                    before_status(Path::new(resolved))?;
+                }
+                Ok(prepared)
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let joined = thread::scope(|scope| {
+            prepared
                 .iter()
+                .filter_map(|item| match item {
+                    PreparedStateRead::Pending(resolved) => Some(resolved),
+                    PreparedStateRead::Settled(_) => None,
+                })
                 .map(|resolved| {
-                    scope.spawn(move || read_worktree_state(records, current, resolved))
+                    let binding = binding.clone();
+                    scope.spawn(move || {
+                        crate::repository::enter_repository_binding(binding);
+                        let read = read_worktree_state(records, current, resolved);
+                        (read, crate::repository::take_read_open_time())
+                    })
                 })
                 .collect::<Vec<_>>()
                 .into_iter()
-                .map(|handle| {
-                    handle
-                        .join()
-                        .map_err(|_| worktree_err(STATE_OPERATION, WORKTREE_STATE_THREAD_FAILED))?
-                })
-                .collect::<Result<Vec<_>, Error>>()
-        })?;
-        read.extend(batch_reads);
+                .map(|handle| handle.join())
+                .collect::<Vec<_>>()
+        });
+        let mut reads = Vec::with_capacity(joined.len());
+        for outcome in joined {
+            let (read, open_time) =
+                outcome.map_err(|_| worktree_err(STATE_OPERATION, WORKTREE_STATE_THREAD_FAILED))?;
+            crate::repository::add_read_open_time(open_time);
+            reads.push(read);
+        }
+        let mut reads = reads.into_iter();
+        for item in prepared {
+            states.push(match item {
+                PreparedStateRead::Settled(state) => state,
+                PreparedStateRead::Pending(_) => reads
+                    .next()
+                    .ok_or_else(|| worktree_err(STATE_OPERATION, WORKTREE_STATE_THREAD_FAILED))??,
+            });
+        }
     }
-    let mut read = read.into_iter();
-    prepared
-        .into_iter()
-        .map(|item| match item {
-            PreparedStateRead::Settled(state) => Ok(state),
-            PreparedStateRead::Pending(_) => read
-                .next()
-                .ok_or_else(|| worktree_err(STATE_OPERATION, WORKTREE_STATE_THREAD_FAILED)),
-        })
-        .collect()
+    Ok(states)
+}
+
+fn prepare_state_read(
+    path: &str,
+    records: &HashMap<String, Worktree>,
+    current: Option<&str>,
+) -> Result<PreparedStateRead, Error> {
+    let resolved = match current {
+        Some(root) => resolve_state_read_path(Path::new(root), path),
+        None => PathBuf::from(path),
+    };
+    let mut resolved = path_as_string(&resolved, STATE_OPERATION)?;
+    if records
+        .get(&resolved)
+        .is_some_and(|record| !record.prunable && record.unavailable_reason.is_none())
+    {
+        match Path::new(&resolved).canonicalize() {
+            Ok(canonical) => resolved = path_as_string(&canonical, STATE_OPERATION)?,
+            Err(error) => {
+                return Ok(PreparedStateRead::Settled(WorktreeStateRead {
+                    path: resolved.clone(),
+                    state: None,
+                    error: Some(worktree_err(STATE_OPERATION, &error.to_string()).to_string()),
+                    unavailable_reason: Some(worktree_unavailable_reason(Path::new(&resolved))),
+                }));
+            }
+        }
+    }
+    Ok(PreparedStateRead::Pending(resolved))
 }
 
 enum PreparedStateRead {

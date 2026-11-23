@@ -784,7 +784,7 @@ struct RepositorySelection {
 static REPOSITORY_SELECTION: OnceLock<RepositorySelection> = OnceLock::new();
 
 #[derive(Clone)]
-struct RepositoryBinding {
+pub(crate) struct RepositoryBinding {
     workdir: PathBuf,
     resolved_workdir: PathBuf,
     workdir_identity: RepositoryFileIdentity,
@@ -1478,6 +1478,20 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
     let result = open_repository_at_inner(path);
     READ_OPEN_TIME.with(|time| time.set(time.get() + started.elapsed()));
     result
+}
+
+pub(crate) fn capture_repository_binding() -> Option<RepositoryBinding> {
+    REPOSITORY_BINDING.with(|binding| binding.borrow().clone())
+}
+
+pub(crate) fn enter_repository_binding(captured: Option<RepositoryBinding>) {
+    REPOSITORY_BINDING.with(|binding| {
+        binding.replace(captured);
+    });
+}
+
+pub(crate) fn add_read_open_time(elapsed: Duration) {
+    READ_OPEN_TIME.with(|time| time.set(time.get() + elapsed));
 }
 
 pub fn take_read_open_time() -> Duration {

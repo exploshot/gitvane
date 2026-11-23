@@ -1129,6 +1129,7 @@ enum OriginLoad {
     Loading,
     Found(DependencyOrigin),
     Absent,
+    Unknown,
     Unavailable,
 }
 
@@ -2103,6 +2104,7 @@ impl DependencyInsightsModel {
         let load = match outcome {
             DependencyOriginOutcome::Found(origin) => OriginLoad::Found(origin),
             DependencyOriginOutcome::Absent => OriginLoad::Absent,
+            DependencyOriginOutcome::Unknown => OriginLoad::Unknown,
             DependencyOriginOutcome::Unavailable { .. } => OriginLoad::Unavailable,
         };
         let state = &mut self.inventory;
@@ -2142,6 +2144,7 @@ impl DependencyInsightsModel {
                 true,
             ),
             OriginLoad::Absent => (copy::DEPENDENCY_ORIGIN_ABSENT.to_owned(), false),
+            OriginLoad::Unknown => (copy::DEPENDENCY_ORIGIN_UNKNOWN.to_owned(), false),
             OriginLoad::Unavailable => (copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned(), false),
         };
         view.origin = Some(DependencyOriginView { line, openable });

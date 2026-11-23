@@ -1,11 +1,12 @@
 use redb::{Database, ReadableDatabase, TableDefinition};
 use store::engine::{
-    DEFAULT_COMMIT_LIMITS, DEPENDENCY_INVENTORY, Engine, MigrationBackup, REPOSITORY_SETTINGS,
+    DEFAULT_COMMIT_LIMITS, DEPENDENCY_INVENTORY, ENGINE_FORMAT, Engine, MigrationBackup,
+    REPOSITORY_SETTINGS,
 };
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const OLDEST_ENGINE_FORMAT: u32 = 2;
-const PREVIOUS_ENGINE_FORMAT: u32 = 8;
+const PREVIOUS_ENGINE_FORMAT: u32 = ENGINE_FORMAT - 1;
 const STALE_VALUE_FORMAT: u8 = 4;
 const STALE_KEY_SUFFIX: [u8; 3] = [1, 2, 3];
 const UNRELATED_KEY_SUFFIX: [u8; 3] = [4, 5, 6];

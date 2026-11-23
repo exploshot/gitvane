@@ -678,6 +678,7 @@ pub enum DependencyInventoryOutcome {
 pub enum DependencyOriginOutcome {
     Found(DependencyOrigin),
     Absent,
+    Unknown,
     Unavailable { reason: DependencyUnavailable },
 }
 

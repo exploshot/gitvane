@@ -281,7 +281,11 @@ fn origin_at(
         }
     }
     let Some(commit) = introduced else {
-        return Ok(DependencyOriginOutcome::Absent);
+        return Ok(if truncated {
+            DependencyOriginOutcome::Unknown
+        } else {
+            DependencyOriginOutcome::Absent
+        });
     };
     Ok(DependencyOriginOutcome::Found(DependencyOrigin {
         identity: identity.clone(),

@@ -268,7 +268,9 @@ fn walk<'g>(
     let roots = reached.len();
     while let Some((id, node, identity, depth)) = queue.pop_front() {
         if depth >= MAX_WALK_DEPTH {
-            *truncated |= !node.dependencies.is_empty();
+            *truncated |= node.dependencies.iter().any(|dependency| {
+                graph.contains_key(&**dependency) && !reached.contains_key(&**dependency)
+            });
             continue;
         }
         for dependency in &node.dependencies {

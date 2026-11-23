@@ -80,7 +80,7 @@ pub const DEPENDENCY_OMITTED_TREE_LISTING: &str =
 pub const DEPENDENCY_OMITTED_DOCUMENTS: &str =
     "Packages omitted: the manifest and lockfile document limit was reached";
 pub const DEPENDENCY_OMITTED_PACKAGES: &str =
-    "Packages omitted: the package or dependency depth limit was reached";
+    "Packages omitted: a package, version size or dependency depth limit was reached";
 pub const DEPENDENCY_INVENTORY_EMPTY: &str = "No packages match these filters";
 pub const DEPENDENCY_INVENTORY_EMPTY_DETAIL: &str = "Clear the search or the selected filters.";
 pub const DEPENDENCY_INVENTORY_NONE: &str = "No dependency manifests at this revision";
@@ -93,6 +93,7 @@ pub const DEPENDENCY_UNAVAILABLE_DETAIL: &str = "Check the repository path and t
 pub const DEPENDENCY_ORIGIN_TITLE: &str = "Introduced in";
 pub const DEPENDENCY_ORIGIN_TRUNCATED: &str = "Older than the searched history window";
 pub const DEPENDENCY_ORIGIN_ABSENT: &str = "No origin commit found";
+pub const DEPENDENCY_ORIGIN_UNKNOWN: &str = "Origin unknown: a file was too large to read";
 pub const DEPENDENCY_ORIGIN_UNAVAILABLE: &str = "Origin unavailable";
 pub const DEPENDENCY_PARTIAL_TITLE: &str = "Dependency comparison is partial";
 pub const DEPENDENCY_PARTIAL: &str = "Partial comparison: a read limit was reached";

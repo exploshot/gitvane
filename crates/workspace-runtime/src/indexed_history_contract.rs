@@ -697,6 +697,7 @@ impl ReadResult {
                         sha(&origin.commit_oid) && origin.summary.len() <= SUBJECT_BYTES
                     }
                     DependencyOriginOutcome::Absent
+                    | DependencyOriginOutcome::Unknown
                     | DependencyOriginOutcome::Unavailable { .. } => true,
                 }
             }

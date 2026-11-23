@@ -201,7 +201,34 @@ impl GraphRows {
                 }
             }
         }
+        self.extend_open_lanes(&mut rails, first_row, last_row);
         rails
+    }
+
+    fn extend_open_lanes(&self, rails: &mut [RowRail], first_row: usize, last_row: usize) {
+        let beyond = self.origin + self.layout.len();
+        let open = self.pending.iter().flat_map(|(sha, children)| {
+            children
+                .iter()
+                .filter(move |child| self.nodes[*child - self.origin].parents.first() == Some(sha))
+                .map(move |child| (sha, *child))
+        });
+        for (sha, child_row) in open.filter(|(_, child)| *child <= last_row) {
+            let child = &self.layout[child_row - self.origin];
+            let edge = GraphLayoutEdge {
+                parent_sha: sha.clone(),
+                parent_lane: child.lane,
+                parent_row: beyond,
+            };
+            for row in child_row.max(first_row)..=last_row {
+                rails[row - first_row].segments.extend(edge_segment(
+                    child,
+                    &edge,
+                    row,
+                    self.origin,
+                ));
+            }
+        }
     }
 
     fn admit(&self, page: &GraphPage, node_limit: usize) -> Result<()> {

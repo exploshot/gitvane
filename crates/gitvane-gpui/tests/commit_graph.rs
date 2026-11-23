@@ -1588,6 +1588,23 @@ fn a_lane_changing_edge_is_one_continuous_curve_across_every_row_it_spans() {
 }
 
 #[test]
+fn an_edge_to_a_parent_beyond_the_loaded_rows_runs_to_the_last_row() {
+    let mut chain = page(SNAPSHOT, 0, EDGE_ROWS, true);
+    chain.layout[0].lane = 1;
+    chain.nodes[0].parents = vec![sha(EDGE_ROWS + 5)];
+    chain.layout[0].edges = Vec::new();
+    let mut rows = GraphRows::default();
+    rows.append(chain, HUGE_HISTORY).unwrap();
+    let rails = rows.rails(1..EDGE_ROWS);
+    assert_eq!(rails.len(), EDGE_ROWS - 1);
+    assert!(rails.iter().all(|rail| {
+        rail.segments
+            .iter()
+            .any(|segment| segment.child_row == 0 && segment.from_lane == 1 && segment.to_lane == 1)
+    }));
+}
+
+#[test]
 fn a_same_lane_edge_stays_a_vertical_slice_per_row() {
     let height = theme::COMMIT_ROW_HEIGHT_PX;
     let rails = edge_rails(0, 0);

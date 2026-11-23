@@ -272,6 +272,7 @@ impl<'a> ParsedLockfile<'a> {
                             }
                             Ok(by_key.get(candidate.as_str()).map(|(found, _)| found.clone()))
                         })?;
+                        *truncated |= found.is_none() && outside_root(origin);
                         dependencies.extend(found);
                     }
                 }
@@ -530,11 +531,16 @@ fn hoist<T>(
         if let Some(found) = find(key)? {
             return Ok(Some(found));
         }
-        if leaves_root(directory) {
+        let next = parent(directory);
+        if leaves_root(directory) || (outside_root(start) && next.is_empty()) {
             return Ok(None);
         }
-        directory = parent(directory);
+        directory = next;
     }
+}
+
+fn outside_root(directory: &str) -> bool {
+    directory.split('/').next() == Some(PARENT_SEGMENT)
 }
 
 fn leaves_root(directory: &str) -> bool {

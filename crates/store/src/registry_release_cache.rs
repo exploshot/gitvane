@@ -10,6 +10,7 @@ use crate::error::store_err;
 use crate::schema::REGISTRY_RELEASE_CACHE_TABLE;
 
 const CACHE_SCOPE: &[u8] = b"registry_release_cache";
+const CACHE_FORMAT_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct CachedReleases {
@@ -19,6 +20,7 @@ struct CachedReleases {
 
 fn cache_key(parts: &[&str]) -> Vec<u8> {
     let mut digest = Sha256::new();
+    digest.update(CACHE_FORMAT_VERSION.to_le_bytes());
     for part in parts {
         digest.update((part.len() as u64).to_le_bytes());
         digest.update(part.as_bytes());

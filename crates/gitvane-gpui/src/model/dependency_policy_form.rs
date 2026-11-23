@@ -187,6 +187,7 @@ pub struct VersionRowView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimelineEntryView {
     pub version: String,
+    pub released: Option<String>,
     pub age_days: Option<i64>,
     pub tags: Vec<(String, BadgeTone)>,
     pub current: bool,

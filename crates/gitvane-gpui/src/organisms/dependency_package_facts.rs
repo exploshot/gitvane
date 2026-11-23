@@ -53,6 +53,7 @@ fn timeline_entry(entry: &TimelineEntryView) -> AnyElement {
         .gap_2()
         .child(dot.flex_none())
         .child(mono_text(SharedString::from(entry.version.clone()), palette.text_secondary))
+        .children(entry.released.clone().map(|date| mono_text(date, palette.text_faint)))
         .children(entry.age_days.map(|days| meta_text(copy::dependency_age_ago(days))))
         .children(
             entry

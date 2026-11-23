@@ -248,6 +248,10 @@ pub fn dependency_policy_advisory_summary(first: &str, more: usize) -> String {
     }
 }
 
+pub fn dependency_timeline_cooldown_ends(date: &str) -> String {
+    format!("cooldown ends {date}")
+}
+
 pub fn dependency_timeline_fixes(id: &str) -> String {
     format!("fixes {id}")
 }

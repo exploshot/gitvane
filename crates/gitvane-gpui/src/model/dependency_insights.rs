@@ -1,5 +1,5 @@
 use std::cmp::Ordering as Compare;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -40,6 +40,7 @@ use super::dependency_policy_form::{
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
+use crate::model::insights::day_label;
 use crate::model::times::{epoch_seconds, fetched_label, relative_short};
 
 const MILLIS_PER_SECOND: i64 = 1000;
@@ -796,6 +797,9 @@ struct ReleaseFacts {
     wanted: Option<String>,
     update: Option<UpdateKind>,
     age_days: Option<i64>,
+    release_days: BTreeMap<String, i64>,
+    today: i64,
+    cooldown_ends_day: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -831,12 +835,23 @@ fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<TimelineEntryView> 
         }))
         .chain([(current, neutral(copy::DEPENDENCY_VERSION_CURRENT))]);
     let mut entries: Vec<TimelineEntryView> = Vec::new();
-    for (version, tag) in tagged {
+    let cooldown = facts
+        .release
+        .as_ref()
+        .and_then(|release| release.cooldown_ends_day)
+        .zip(facts.latest())
+        .and_then(|(day, latest)| {
+            day_label(day).map(|date| {
+                (latest, (copy::dependency_timeline_cooldown_ends(&date), BadgeTone::Teal))
+            })
+        });
+    for (version, tag) in tagged.chain(cooldown) {
         match entries.iter_mut().find(|entry| entry.version == version) {
             Some(entry) => entry.tags.push(tag),
             None => entries.push(TimelineEntryView {
                 version: version.to_owned(),
-                age_days: (facts.latest() == Some(version)).then_some(facts.age()).flatten(),
+                released: facts.release_day(version).and_then(day_label),
+                age_days: facts.release_age(version),
                 tags: vec![tag],
                 current: version == current,
             }),
@@ -899,6 +914,16 @@ impl NodeFacts {
 
     fn update(&self) -> Option<UpdateKind> {
         self.release.as_ref().and_then(|release| release.update)
+    }
+
+    fn release_day(&self, version: &str) -> Option<i64> {
+        self.release.as_ref().and_then(|release| release.release_days.get(version).copied())
+    }
+
+    fn release_age(&self, version: &str) -> Option<i64> {
+        self.release.as_ref().and_then(|release| {
+            release.release_days.get(version).map(|day| release.today.saturating_sub(*day))
+        })
     }
 
     fn age(&self) -> Option<i64> {
@@ -1060,6 +1085,15 @@ impl InventoryData {
                         age_days: row
                             .latest_release_day
                             .map(|day| fetched.today.saturating_sub(day)),
+                        release_days: row.release_days.clone(),
+                        today: fetched.today,
+                        cooldown_ends_day: match &row.status {
+                            ReleaseStatus::Evaluated {
+                                status: UpdateStatus::Cooling { days_left },
+                                ..
+                            } => Some(fetched.today.saturating_add(*days_left)),
+                            _ => None,
+                        },
                     });
                     facts.apply_status(&row.status, fetched.today);
                 }

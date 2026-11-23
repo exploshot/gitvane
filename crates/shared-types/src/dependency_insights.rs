@@ -379,6 +379,7 @@ pub struct ReleaseAvailability {
     pub major_upgrade: bool,
     pub state: ReleaseState,
     pub latest_release_day: Option<i64>,
+    pub release_days: std::collections::BTreeMap<String, i64>,
 }
 
 impl Default for ReleaseAvailability {
@@ -389,6 +390,7 @@ impl Default for ReleaseAvailability {
             major_upgrade: false,
             state: ReleaseState::Unknown,
             latest_release_day: None,
+            release_days: std::collections::BTreeMap::new(),
         }
     }
 }

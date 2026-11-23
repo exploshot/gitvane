@@ -22,6 +22,7 @@ impl ReleaseTransport for RecordingTransport {
                 major_upgrade: false,
                 state: ReleaseState::Known,
                 latest_release_day: None,
+                release_days: Default::default(),
             })
         })
     }

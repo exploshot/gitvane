@@ -828,6 +828,7 @@ pub struct DependencyReleaseRow {
     pub update: Option<UpdateKind>,
     pub status: ReleaseStatus,
     pub latest_release_day: Option<i64>,
+    pub release_days: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1003,6 +1004,7 @@ where
             update,
             status,
             latest_release_day: availability.latest_release_day,
+            release_days: availability.release_days.clone(),
         });
     }
     Ok(ReleaseFetch::Fetched(fetch))

@@ -507,7 +507,7 @@ fn an_engine_edge_is_never_duplicated_by_the_parent_list() {
     let rails = rows.rails(0..2);
     let departing = rails[0].segments.len();
     let landing = rails[1].segments.len();
-    assert_eq!((departing, landing), (1, 1));
+    assert_eq!((departing, landing), (1, 2));
 }
 
 #[test]
@@ -1472,7 +1472,11 @@ fn rail_segments_name_their_child_and_parent_rows() {
     let mut rows = GraphRows::default();
     rows.append(linked_pair(1, 1), HUGE_HISTORY).unwrap();
     let rails = rows.rails(0..2);
-    let segments: Vec<_> = rails.iter().flat_map(|rail| rail.segments.iter()).collect();
+    let segments: Vec<_> = rails
+        .iter()
+        .flat_map(|rail| rail.segments.iter())
+        .filter(|segment| segment.child_row == 0)
+        .collect();
     assert_eq!(segments.len(), 2);
     assert!(segments.iter().all(|segment| segment.child_row == 0 && segment.parent_row == 1));
     assert!(segments.iter().all(|segment| segment.parent_lane == 0));

@@ -162,6 +162,9 @@ impl GraphRows {
             }
         }
         lineage.extend(descendants);
+        if lineage.iter().any(|row| self.is_open(*row)) {
+            lineage.insert(self.layout.len());
+        }
         Some(lineage)
     }
 
@@ -201,8 +204,16 @@ impl GraphRows {
                 }
             }
         }
-        self.extend_open_lanes(&mut rails, first_row, last_row);
+        if !rails.is_empty() {
+            self.extend_open_lanes(&mut rails, first_row, last_row);
+        }
         rails
+    }
+
+    fn is_open(&self, row: usize) -> bool {
+        self.pending.iter().any(|(sha, children)| {
+            children.contains(&(self.origin + row)) && self.nodes[row].parents.first() == Some(sha)
+        })
     }
 
     fn extend_open_lanes(&self, rails: &mut [RowRail], first_row: usize, last_row: usize) {
@@ -220,7 +231,9 @@ impl GraphRows {
                 parent_lane: child.lane,
                 parent_row: beyond,
             };
-            for row in child_row.max(first_row)..=last_row {
+            let free_rows = (child_row + 1..=last_row)
+                .take_while(|row| self.layout[row - self.origin].lane != child.lane);
+            for row in (child_row..child_row + 1).chain(free_rows).filter(|row| *row >= first_row) {
                 rails[row - first_row].segments.extend(edge_segment(
                     child,
                     &edge,

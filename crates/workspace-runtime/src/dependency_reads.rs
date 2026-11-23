@@ -196,9 +196,10 @@ enum Kind {
     Transitive,
 }
 
-fn present_direct(documents: &Documents, identity: &DependencyIdentity) -> Result<bool> {
-    let (rows, _) = analyze(documents, &[identity.ecosystem])?;
-    Ok(rows.iter().any(|row| row.identity == *identity))
+fn present_direct(documents: &Documents, identity: &DependencyIdentity) -> Result<Option<bool>> {
+    let (rows, notices) = analyze(documents, &[identity.ecosystem])?;
+    let found = rows.iter().any(|row| row.identity == *identity);
+    Ok((found || notices.is_empty()).then_some(found))
 }
 
 fn present_transitive(
@@ -221,18 +222,19 @@ fn presence(
     kind: &mut Option<Kind>,
 ) -> Result<Option<bool>> {
     let present = match *kind {
-        Some(Kind::Direct) => present_direct(documents, identity).map(Some),
+        Some(Kind::Direct) => present_direct(documents, identity),
         Some(Kind::Transitive) => present_transitive(documents, sha, identity),
         None => present_direct(documents, identity).and_then(|direct| {
-            if direct {
+            if direct == Some(true) {
                 *kind = Some(Kind::Direct);
-                return Ok(Some(true));
+                return Ok(direct);
             }
             let found = present_transitive(documents, sha, identity)?;
             if found == Some(true) {
                 *kind = Some(Kind::Transitive);
+                return Ok(found);
             }
-            Ok(found)
+            Ok(direct.and(found))
         }),
     };
     match present {

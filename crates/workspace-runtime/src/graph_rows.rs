@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
 use shared_errors::{Error, Result};
@@ -11,6 +11,7 @@ const DUPLICATE_COMMIT: &str = "history page repeats a loaded commit";
 const LAYOUT_MISMATCH: &str = "history page layout does not match its commits";
 const ROW_OUTSIDE_PAGE: &str = "history page layout row lies outside its page";
 const REACH_BLOCK_ROWS: usize = 256;
+const OPEN_LANES_INVALID: &str = "history page open lanes do not match its commits";
 const PREPEND_MISALIGNED: &str = "history page does not end where the loaded rows begin";
 
 #[derive(Debug, Default)]
@@ -23,7 +24,7 @@ pub struct GraphRows {
     layout: VecDeque<GraphLayoutRow>,
     index: HashMap<String, usize>,
     pending: HashMap<String, Vec<usize>>,
-    open_lanes: HashMap<String, usize>,
+    open_lanes: BTreeMap<usize, BTreeMap<String, usize>>,
     block_reach: Vec<usize>,
     lane_count: usize,
     scanned: Cell<usize>,
@@ -96,7 +97,8 @@ fn open_segment(
     child: &GraphLayoutRow,
     lane: usize,
     row: usize,
-    (beyond, origin): (usize, usize),
+    origin: usize,
+    parent_row: usize,
 ) -> RailSegment {
     let at_child = row == child.row;
     RailSegment {
@@ -107,9 +109,24 @@ fn open_segment(
         to: RailLevel::Bottom,
         color_lane: child.lane,
         child_row: child.row - origin,
-        parent_row: beyond - origin,
+        parent_row: parent_row - origin,
         parent_lane: lane,
     }
+}
+
+pub(crate) fn open_lanes_valid(page: &GraphPage) -> bool {
+    let parent_total: usize = page.nodes.iter().map(|node| node.parents.len()).sum();
+    let rows: HashMap<&str, (&CommitNode, &GraphLayoutRow)> =
+        page.nodes.iter().zip(&page.layout).map(|pair| (pair.0.sha.as_str(), pair)).collect();
+    page.open_lanes.iter().all(|(child, parents)| {
+        rows.get(child.as_str()).is_some_and(|(node, row)| {
+            parents.iter().all(|(parent, lane)| {
+                node.parents.iter().skip(1).any(|candidate| candidate == parent)
+                    && !row.edges.iter().any(|edge| edge.parent_sha == *parent)
+                    && *lane <= parent_total
+            })
+        })
+    })
 }
 
 fn placed(row: GraphLayoutRow, row_number: usize, floor: usize) -> Result<GraphLayoutRow> {
@@ -184,7 +201,7 @@ impl GraphRows {
         }
         lineage.extend(descendants);
         let open_rows: HashSet<usize> =
-            self.open_edges().map(|(_, child_row, _)| child_row - self.origin).collect();
+            self.open_edges().map(|(child_row, _)| child_row - self.origin).collect();
         if lineage.iter().any(|row| open_rows.contains(row)) {
             lineage.insert(self.layout.len());
         }
@@ -233,23 +250,23 @@ impl GraphRows {
         rails
     }
 
-    fn open_edges(&self) -> impl Iterator<Item = (&String, usize, usize)> {
-        self.pending.iter().flat_map(move |(sha, children)| {
-            children.iter().filter_map(move |&child_row| {
-                let index = child_row - self.origin;
-                let lane = if self.nodes[index].parents.first() == Some(sha) {
-                    self.layout[index].lane
-                } else {
-                    *self.open_lanes.get(sha)?
-                };
-                Some((sha, child_row, lane))
-            })
-        })
+    fn open_edges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let first_parent = self.pending.iter().flat_map(move |(sha, children)| {
+            children
+                .iter()
+                .filter(move |child| self.nodes[**child - self.origin].parents.first() == Some(sha))
+                .map(|child| (*child, self.layout[*child - self.origin].lane))
+        });
+        let later_parent = self
+            .open_lanes
+            .iter()
+            .flat_map(|(row, parents)| parents.values().map(|lane| (*row, *lane)));
+        first_parent.chain(later_parent)
     }
 
     fn extend_open_lanes(&self, rails: &mut [RowRail], first_row: usize, last_row: usize) {
         let beyond = self.origin + self.layout.len();
-        for (_, child_row, lane) in self.open_edges().filter(|(_, child, _)| *child <= last_row) {
+        for (child_row, lane) in self.open_edges().filter(|(child, _)| *child <= last_row) {
             let child = &self.layout[child_row - self.origin];
             let free_rows = (child_row + 1..=last_row).take_while(|row| {
                 self.scanned.set(self.scanned.get() + 1);
@@ -260,7 +277,8 @@ impl GraphRows {
                     child,
                     lane,
                     row,
-                    (beyond, self.origin),
+                    self.origin,
+                    beyond,
                 ));
             }
         }
@@ -326,8 +344,11 @@ impl GraphRows {
         Ok(())
     }
 
-    pub fn append(&mut self, page: GraphPage, node_limit: usize) -> Result<()> {
+    pub fn append(&mut self, mut page: GraphPage, node_limit: usize) -> Result<()> {
         self.admit(&page, node_limit)?;
+        if !open_lanes_valid(&page) {
+            return Err(Error::Validation { reason: OPEN_LANES_INVALID.to_owned() });
+        }
         let first = self.nodes.len();
         let origin = self.origin;
         let rows = page
@@ -343,20 +364,27 @@ impl GraphRows {
             }
         }
         for (index, node) in page.nodes.iter().enumerate() {
+            if let Some(parents) = page.open_lanes.remove(&node.sha) {
+                for lane in parents.values() {
+                    self.lane_count = self.lane_count.max(lane + 1);
+                }
+                self.open_lanes.insert(origin + first + index, parents);
+            }
             for parent in &node.parents {
                 if !rows[index].edges.iter().any(|edge| edge.parent_sha == *parent) {
                     self.pending.entry(parent.clone()).or_default().push(origin + first + index);
                 }
             }
         }
-        self.open_lanes.extend(page.open_lanes);
         self.layout.extend(rows);
         for (index, node) in page.nodes.iter().enumerate() {
             let parent_row = origin + first + index;
             let parent_lane = self.layout[first + index].lane;
-            self.open_lanes.remove(&node.sha);
             if let Some(children) = self.pending.remove(&node.sha) {
                 for child in children {
+                    if let Some(parents) = self.open_lanes.get_mut(&child) {
+                        parents.remove(&node.sha);
+                    }
                     raise_reach(&mut self.block_reach, child, parent_row);
                     self.layout[child - origin].edges.push(GraphLayoutEdge {
                         parent_sha: node.sha.clone(),

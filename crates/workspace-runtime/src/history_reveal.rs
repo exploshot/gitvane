@@ -262,13 +262,14 @@ pub fn first_window_preview(
     let mut layout = git_engine::IncrementalGraphLayout::default();
     let (mut rows, resolved) = layout.push_batch(0, &nodes, &|_| Ok(true))?;
     crate::history_index::attach_resolved_edges(&nodes, &mut rows, resolved)?;
+    let open_lanes = layout.open_lanes(&rows)?;
     Ok(GraphPage {
         snapshot_id: String::new(),
         refs,
         nodes,
         layout: rows,
         opening_rails: Vec::new(),
-        open_lanes: layout.open_lanes(),
+        open_lanes,
         next_cursor: None,
         has_more: false,
         truncation: None,

@@ -1224,7 +1224,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_graph_date_selection: unavailableQaCommand,
   get_graph_heat_range: unavailableQaCommand,
   get_commit_graph_page: (): GraphPage => ({
-    snapshotId: HEAD_SHA, refs: [], nodes: commits, layout: graphLayout, openingRails: [], nextCursor: null, hasMore: false, truncation: null,
+    snapshotId: HEAD_SHA, refs: [], nodes: commits, layout: graphLayout, openingRails: [], openLanes: {}, nextCursor: null, hasMore: false, truncation: null,
   }),
   get_commit_graph_refs_page: (): GraphRefsPage => ({ snapshotId: HEAD_SHA, refs: [], totalRefs: 0, nextOffset: null }),
   get_history_size: () => ({ status: 'unavailable', data: { reason: 'repository' } }),

@@ -95,6 +95,7 @@ fn first_window_preview(value: &shared_types::GraphPage) -> bool {
         && value.next_cursor.is_none()
         && !value.has_more
         && value.nodes.iter().all(|node| sha(&node.sha) && node.parents.iter().all(|p| sha(p)))
+        && crate::graph_rows::open_lanes_valid(value)
         && value
             .layout
             .iter()

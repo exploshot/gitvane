@@ -6,7 +6,7 @@ use crate::engine::{
     PULL_REQUEST_CACHE_REVISIONS, PULL_REQUEST_REFRESH_FACTS, PULL_REQUESTS,
     PULL_REQUESTS_BY_REMOTE_ID, PULL_REQUESTS_BY_REPOSITORY, RecordKey, Snapshot, WriteSet,
 };
-use crate::sql::db_models::{PullRequestRefreshFacts, StoredPullRequest};
+use crate::sql::db_models::{PullRequestFilterView, PullRequestRefreshFacts, StoredPullRequest};
 use crate::sql::error::{bounded_value, list_limit_exceeded};
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::records::PullRequestRecord;
@@ -199,7 +199,7 @@ fn stage_store(
     Ok(())
 }
 
-fn indexed(snapshot: &Snapshot, id: &RecordId) -> Result<StoredPullRequest> {
+pub(crate) fn indexed(snapshot: &Snapshot, id: &RecordId) -> Result<StoredPullRequest> {
     find_stored(snapshot, id)?.ok_or_else(|| Error::RecordNotFound {
         table: PULL_REQUEST_TABLE,
         detail: format!("{DANGLING_INDEX}: {id}"),
@@ -233,6 +233,25 @@ pub(crate) fn refresh_facts_for_provider_repository(
         .into_iter()
         .map(|(_, entry)| entry.value)
         .collect())
+}
+
+pub(crate) fn filter_views_for_provider_repository(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+) -> Result<Vec<PullRequestFilterView>> {
+    snapshot
+        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
+        .into_iter()
+        .map(|(_, entry)| {
+            snapshot
+                .get_projected(&PULL_REQUESTS, &pull_request_key(&entry.value))?
+                .map(|record| record.value)
+                .ok_or_else(|| Error::RecordNotFound {
+                    table: PULL_REQUEST_TABLE,
+                    detail: format!("{DANGLING_INDEX}: {}", entry.value),
+                })
+        })
+        .collect()
 }
 
 pub(crate) fn stored_for_provider_repository(
@@ -478,36 +497,38 @@ fn stage_metadata(
         facts_refreshed_at
     };
     let next = StoredPullRequest {
-        id: record.id.clone(),
-        provider_repository_id: record.provider_repository_id.clone(),
-        remote_pull_request_id: record.remote_pull_request_id.clone(),
-        number: record.number,
-        title: record.title.clone(),
-        state: record.state,
-        head_oid: record.head_oid.clone(),
-        fetched_at: record.fetched_at,
-        base_oid: record.base_oid.clone(),
-        author: record.author.clone(),
-        labels_json,
-        review_decision: record.review_decision,
-        provider_updated_at: record.provider_updated_at,
-        assignees_json,
-        ci_status,
-        has_conflict,
-        conflict_target_oid,
-        conflict_attempt_head_oid,
-        conflict_retry_after,
-        is_stacked: provider_is_stacked,
-        provider_is_stacked,
-        additions,
-        deletions,
-        change_size_head_oid,
-        change_size_base_oid,
-        change_size_status,
-        changes_count,
-        facts_refreshed_at,
-        head_ref_name,
-        base_ref_name,
+        view: PullRequestFilterView {
+            id: record.id.clone(),
+            provider_repository_id: record.provider_repository_id.clone(),
+            remote_pull_request_id: record.remote_pull_request_id.clone(),
+            number: record.number,
+            title: record.title.clone(),
+            state: record.state,
+            head_oid: record.head_oid.clone(),
+            fetched_at: record.fetched_at,
+            base_oid: record.base_oid.clone(),
+            author: record.author.clone(),
+            labels_json,
+            review_decision: record.review_decision,
+            provider_updated_at: record.provider_updated_at,
+            assignees_json,
+            ci_status,
+            has_conflict,
+            conflict_target_oid,
+            conflict_attempt_head_oid,
+            conflict_retry_after,
+            is_stacked: provider_is_stacked,
+            provider_is_stacked,
+            additions,
+            deletions,
+            change_size_head_oid,
+            change_size_base_oid,
+            change_size_status,
+            changes_count,
+            facts_refreshed_at,
+            head_ref_name,
+            base_ref_name,
+        },
         created_at,
         closed_at,
         first_review_at,
@@ -579,7 +600,8 @@ pub(crate) fn stage_recompute_stack_membership(
             }
         };
         if stacked != member.is_stacked {
-            let updated = StoredPullRequest { is_stacked: stacked, ..member.clone() };
+            let mut updated = member.clone();
+            updated.is_stacked = stacked;
             stage_put(writes, &updated)?;
             revisions.record_row(&updated);
             revisions.bump(snapshot, writes, &updated.provider_repository_id)?;
@@ -600,8 +622,9 @@ pub(crate) fn stage_reconcile_head(
         reason: format!("{UNKNOWN_PULL_REQUEST}: {pull_request_id}"),
     })?;
     let head_changed = previous.head_oid != *head_oid;
-    let updated =
-        StoredPullRequest { head_oid: head_oid.clone(), fetched_at: observed_at, ..previous };
+    let mut updated = previous;
+    updated.head_oid = head_oid.clone();
+    updated.fetched_at = observed_at;
     stage_put(writes, &updated)?;
     revisions.bump(snapshot, writes, &updated.provider_repository_id)?;
     let drafts = if head_changed {

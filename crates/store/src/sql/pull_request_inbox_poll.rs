@@ -54,6 +54,19 @@ fn write(key: &str, next_poll_at: i64, expected: RecordVersion) -> Result<WriteS
     Ok(writes)
 }
 
+pub fn unclaimable_pull_request_inbox_poll(
+    snapshot: &Snapshot,
+    account: &RecordId,
+    now: i64,
+) -> Result<Option<PullRequestInboxPollClaim>> {
+    if now < 0 {
+        return Err(Error::Validation { reason: NEGATIVE_TIMESTAMP.to_owned() });
+    }
+    Ok(read(snapshot, &key(account))?
+        .filter(|(next_poll_at, _)| now < *next_poll_at)
+        .map(|(next_poll_at, _)| PullRequestInboxPollClaim { claimed: false, next_poll_at }))
+}
+
 pub fn claim_pull_request_inbox_poll(
     durable: &DurableEngine,
     account: &RecordId,

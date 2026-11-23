@@ -139,6 +139,15 @@ impl<V: Serialize> Keyspace<V> {
 
 impl<V: DeserializeOwned> Keyspace<V> {
     pub(super) fn decode_record(&self, stored: &[u8]) -> Result<Record<V>, Error> {
+        self.decode_projection(stored)
+    }
+}
+
+impl<V> Keyspace<V> {
+    pub(super) fn decode_projection<P: DeserializeOwned>(
+        &self,
+        stored: &[u8],
+    ) -> Result<Record<P>, Error> {
         let (version, value) = split_record(stored, self.name())?;
         let (format, payload) = value
             .split_first()

@@ -1,4 +1,4 @@
-use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableDatabase};
+use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable};
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 
@@ -28,6 +28,18 @@ impl Snapshot {
         key: &RecordKey,
     ) -> Result<Option<Record<V>>, Error> {
         typed_record(&self.records()?, keyspace, key)
+    }
+
+    pub fn get_projected<V, P: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+        key: &RecordKey,
+    ) -> Result<Option<Record<P>>, Error> {
+        self.records()?
+            .get(keyspace.physical_key(key).as_slice())
+            .map_err(store_err("get", keyspace.name()))?
+            .map(|stored| keyspace.decode_projection(stored.value()))
+            .transpose()
     }
 
     pub fn version<V>(

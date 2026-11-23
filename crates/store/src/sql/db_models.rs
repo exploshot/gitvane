@@ -55,7 +55,7 @@ impl From<&StoredPullRequest> for PullRequestRefreshFacts {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct StoredPullRequest {
+pub(crate) struct PullRequestFilterView {
     pub(crate) id: RecordId,
     pub(crate) provider_repository_id: RecordId,
     pub(crate) remote_pull_request_id: String,
@@ -86,11 +86,30 @@ pub struct StoredPullRequest {
     pub(crate) facts_refreshed_at: Option<i64>,
     pub(crate) head_ref_name: Option<String>,
     pub(crate) base_ref_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoredPullRequest {
+    pub(crate) view: PullRequestFilterView,
     pub(crate) created_at: Option<i64>,
     pub(crate) closed_at: Option<i64>,
     pub(crate) first_review_at: Option<i64>,
     pub(crate) review_rounds: Option<i64>,
     pub(crate) display_json: Option<String>,
+}
+
+impl std::ops::Deref for StoredPullRequest {
+    type Target = PullRequestFilterView;
+
+    fn deref(&self) -> &Self::Target {
+        &self.view
+    }
+}
+
+impl std::ops::DerefMut for StoredPullRequest {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.view
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -124,61 +143,67 @@ pub struct StoredPullRequestSyncState {
 
 impl StoredPullRequest {
     pub(crate) fn into_record(self) -> Result<PullRequestRecord> {
-        let labels = match self.labels_json {
+        let labels = match self.view.labels_json {
             Some(raw) => Some(deserialize_labels(&raw)?),
             None => None,
         };
         let record = PullRequestRecord {
-            id: self.id,
-            provider_repository_id: self.provider_repository_id,
-            remote_pull_request_id: self.remote_pull_request_id,
-            number: self.number,
-            title: self.title,
-            state: self.state,
-            head_oid: self.head_oid,
-            fetched_at: self.fetched_at,
-            base_oid: self.base_oid,
-            author: self.author,
+            id: self.view.id,
+            provider_repository_id: self.view.provider_repository_id,
+            remote_pull_request_id: self.view.remote_pull_request_id,
+            number: self.view.number,
+            title: self.view.title,
+            state: self.view.state,
+            head_oid: self.view.head_oid,
+            fetched_at: self.view.fetched_at,
+            base_oid: self.view.base_oid,
+            author: self.view.author,
             labels,
-            review_decision: self.review_decision,
-            provider_updated_at: self.provider_updated_at,
+            review_decision: self.view.review_decision,
+            provider_updated_at: self.view.provider_updated_at,
             facts: crate::sql::records::PullRequestFacts {
                 created_at: self.created_at,
                 closed_at: self.closed_at,
                 first_review_at: self.first_review_at,
                 review_rounds: self.review_rounds,
                 presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
-                    assignees: self.assignees_json.is_some(),
-                    ci_status: self.ci_status.is_some(),
-                    has_conflict: self.has_conflict.is_some()
-                        || self.conflict_attempt_head_oid.is_some()
-                        || self.conflict_retry_after.is_some(),
-                    is_stacked: self.provider_is_stacked.is_some(),
-                    additions: self.additions.is_some() || self.change_size_head_oid.is_some(),
-                    deletions: self.deletions.is_some() || self.change_size_head_oid.is_some(),
-                    changes_count: self.changes_count.is_some(),
-                    head_ref_name: self.head_ref_name.is_some(),
-                    base_ref_name: self.base_ref_name.is_some(),
+                    assignees: self.view.assignees_json.is_some(),
+                    ci_status: self.view.ci_status.is_some(),
+                    has_conflict: self.view.has_conflict.is_some()
+                        || self.view.conflict_attempt_head_oid.is_some()
+                        || self.view.conflict_retry_after.is_some(),
+                    is_stacked: self.view.provider_is_stacked.is_some(),
+                    additions: self.view.additions.is_some()
+                        || self.view.change_size_head_oid.is_some(),
+                    deletions: self.view.deletions.is_some()
+                        || self.view.change_size_head_oid.is_some(),
+                    changes_count: self.view.changes_count.is_some(),
+                    head_ref_name: self.view.head_ref_name.is_some(),
+                    base_ref_name: self.view.base_ref_name.is_some(),
                 },
-                assignees: self.assignees_json.map(|raw| deserialize_labels(&raw)).transpose()?,
-                ci_status: self.ci_status,
-                has_conflict: self.has_conflict,
-                conflict_target_oid: self.conflict_target_oid,
-                conflict_attempt_head_oid: self.conflict_attempt_head_oid,
-                conflict_retry_after: self.conflict_retry_after,
-                is_stacked: self.is_stacked,
-                additions: self.additions,
-                deletions: self.deletions,
-                change_size_head_oid: self.change_size_head_oid,
-                change_size_base_oid: self.change_size_base_oid,
+                assignees: self
+                    .view
+                    .assignees_json
+                    .map(|raw| deserialize_labels(&raw))
+                    .transpose()?,
+                ci_status: self.view.ci_status,
+                has_conflict: self.view.has_conflict,
+                conflict_target_oid: self.view.conflict_target_oid,
+                conflict_attempt_head_oid: self.view.conflict_attempt_head_oid,
+                conflict_retry_after: self.view.conflict_retry_after,
+                is_stacked: self.view.is_stacked,
+                additions: self.view.additions,
+                deletions: self.view.deletions,
+                change_size_head_oid: self.view.change_size_head_oid,
+                change_size_base_oid: self.view.change_size_base_oid,
                 change_size_status: self
                     .change_size_status
                     .as_deref()
                     .map(ChangeSizeStatus::parse)
                     .transpose()?,
-                changes_count: self.changes_count,
-                head_ref_name: self.head_ref_name,
-                base_ref_name: self.base_ref_name,
+                changes_count: self.view.changes_count,
+                head_ref_name: self.view.head_ref_name,
+                base_ref_name: self.view.base_ref_name,
             },
             display: match self.display_json {
                 Some(raw) => crate::sql::records::deserialize_pull_request_display(&raw)?,
@@ -197,44 +222,48 @@ impl StoredPullRequest {
             None => None,
         };
         Ok(Self {
-            id: record.id.clone(),
-            provider_repository_id: record.provider_repository_id.clone(),
-            remote_pull_request_id: record.remote_pull_request_id.clone(),
-            number: record.number,
-            title: record.title.clone(),
-            state: record.state,
-            head_oid: record.head_oid.clone(),
-            fetched_at: record.fetched_at,
-            base_oid: record.base_oid.clone(),
-            author: record.author.clone(),
-            labels_json,
-            review_decision: record.review_decision,
-            provider_updated_at: record.provider_updated_at,
-            assignees_json: record
-                .facts
-                .assignees
-                .as_ref()
-                .map(|names| serialize_labels(names))
-                .transpose()?,
-            ci_status: record.facts.ci_status.clone(),
-            has_conflict: record.facts.has_conflict,
-            conflict_target_oid: record.facts.conflict_target_oid.clone(),
-            conflict_attempt_head_oid: record.facts.conflict_attempt_head_oid.clone(),
-            conflict_retry_after: record.facts.conflict_retry_after,
-            is_stacked: record.facts.is_stacked,
-            provider_is_stacked: record.facts.is_stacked,
-            additions: record.facts.additions,
-            deletions: record.facts.deletions,
-            change_size_head_oid: record.facts.change_size_head_oid.clone(),
-            change_size_base_oid: record.facts.change_size_base_oid.clone(),
-            change_size_status: record
-                .facts
-                .change_size_status
-                .map(|status| status.as_str().to_owned()),
-            changes_count: record.facts.changes_count,
-            facts_refreshed_at: record.facts.refresh_marker_at(record.fetched_at, &record.head_oid),
-            head_ref_name: record.facts.head_ref_name.clone(),
-            base_ref_name: record.facts.base_ref_name.clone(),
+            view: PullRequestFilterView {
+                id: record.id.clone(),
+                provider_repository_id: record.provider_repository_id.clone(),
+                remote_pull_request_id: record.remote_pull_request_id.clone(),
+                number: record.number,
+                title: record.title.clone(),
+                state: record.state,
+                head_oid: record.head_oid.clone(),
+                fetched_at: record.fetched_at,
+                base_oid: record.base_oid.clone(),
+                author: record.author.clone(),
+                labels_json,
+                review_decision: record.review_decision,
+                provider_updated_at: record.provider_updated_at,
+                assignees_json: record
+                    .facts
+                    .assignees
+                    .as_ref()
+                    .map(|names| serialize_labels(names))
+                    .transpose()?,
+                ci_status: record.facts.ci_status.clone(),
+                has_conflict: record.facts.has_conflict,
+                conflict_target_oid: record.facts.conflict_target_oid.clone(),
+                conflict_attempt_head_oid: record.facts.conflict_attempt_head_oid.clone(),
+                conflict_retry_after: record.facts.conflict_retry_after,
+                is_stacked: record.facts.is_stacked,
+                provider_is_stacked: record.facts.is_stacked,
+                additions: record.facts.additions,
+                deletions: record.facts.deletions,
+                change_size_head_oid: record.facts.change_size_head_oid.clone(),
+                change_size_base_oid: record.facts.change_size_base_oid.clone(),
+                change_size_status: record
+                    .facts
+                    .change_size_status
+                    .map(|status| status.as_str().to_owned()),
+                changes_count: record.facts.changes_count,
+                facts_refreshed_at: record
+                    .facts
+                    .refresh_marker_at(record.fetched_at, &record.head_oid),
+                head_ref_name: record.facts.head_ref_name.clone(),
+                base_ref_name: record.facts.base_ref_name.clone(),
+            },
             created_at: record.facts.created_at,
             closed_at: record.facts.closed_at,
             first_review_at: record.facts.first_review_at,

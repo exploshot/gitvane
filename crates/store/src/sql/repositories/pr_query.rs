@@ -6,7 +6,7 @@ use shared_errors::{Error, Result};
 use shared_types::{PR_QUERY_EMPTY_GROUP, PrQuery};
 
 use crate::engine::Snapshot;
-use crate::sql::db_models::StoredPullRequest;
+use crate::sql::db_models::PullRequestFilterView;
 use crate::sql::filter::stored_pull_request_state;
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::presets::CURRENT_ACCOUNT_IDENTITY;
@@ -49,7 +49,7 @@ pub struct SavedPrViewMatchCount {
 pub(crate) struct QueryEvaluator<'a> {
     snapshot: &'a Snapshot,
     local_branches: BTreeMap<RecordId, BTreeSet<String>>,
-    siblings: RefCell<BTreeMap<RecordId, Rc<Vec<StoredPullRequest>>>>,
+    siblings: RefCell<BTreeMap<RecordId, Rc<Vec<PullRequestFilterView>>>>,
 }
 
 impl<'a> QueryEvaluator<'a> {
@@ -64,18 +64,20 @@ impl<'a> QueryEvaluator<'a> {
     pub(crate) fn matches(
         &self,
         repository: &ProviderRepositoryRecord,
-        pull_request: &StoredPullRequest,
+        pull_request: &PullRequestFilterView,
         query: &PrQuery,
     ) -> Result<bool> {
         self.evaluate(repository, pull_request, query, true)
     }
 
-    fn siblings_of(&self, repository_id: &RecordId) -> Result<Rc<Vec<StoredPullRequest>>> {
+    fn siblings_of(&self, repository_id: &RecordId) -> Result<Rc<Vec<PullRequestFilterView>>> {
         if let Some(cached) = self.siblings.borrow().get(repository_id) {
             return Ok(Rc::clone(cached));
         }
-        let loaded =
-            Rc::new(pull_request::stored_for_provider_repository(self.snapshot, repository_id)?);
+        let loaded = Rc::new(pull_request::filter_views_for_provider_repository(
+            self.snapshot,
+            repository_id,
+        )?);
         self.siblings.borrow_mut().insert(repository_id.clone(), Rc::clone(&loaded));
         Ok(loaded)
     }
@@ -83,7 +85,7 @@ impl<'a> QueryEvaluator<'a> {
     fn evaluate(
         &self,
         repository: &ProviderRepositoryRecord,
-        pull_request: &StoredPullRequest,
+        pull_request: &PullRequestFilterView,
         query: &PrQuery,
         positive: bool,
     ) -> Result<bool> {
@@ -163,7 +165,7 @@ impl<'a> QueryEvaluator<'a> {
     fn group(
         &self,
         repository: &ProviderRepositoryRecord,
-        pull_request: &StoredPullRequest,
+        pull_request: &PullRequestFilterView,
         children: &[PrQuery],
         positive: bool,
         all: bool,
@@ -187,7 +189,7 @@ impl<'a> QueryEvaluator<'a> {
     fn review_requested(
         &self,
         repository: &ProviderRepositoryRecord,
-        pull_request: &StoredPullRequest,
+        pull_request: &PullRequestFilterView,
         login: &str,
     ) -> Result<bool> {
         let current = login == CURRENT_ACCOUNT_IDENTITY;
@@ -241,7 +243,7 @@ impl<'a> QueryEvaluator<'a> {
     fn stacked_on(
         &self,
         repository: &ProviderRepositoryRecord,
-        pull_request: &StoredPullRequest,
+        pull_request: &PullRequestFilterView,
         login: &str,
         base: &str,
     ) -> Result<bool> {
@@ -316,9 +318,9 @@ pub(crate) fn list_matching_scoped(
         });
     }
     let limit = list_limit()?;
-    let mut matched: Vec<(StoredPullRequest, ProviderRepositoryRecord)> = Vec::new();
+    let mut matched: Vec<(PullRequestFilterView, ProviderRepositoryRecord)> = Vec::new();
     visit_matching(snapshot, scope, filter, |stored, repository| {
-        matched.push((stored, repository.clone()));
+        matched.push((stored.clone(), repository.clone()));
         Ok(())
     })?;
     matched.sort_by(|(left, _), (right, _)| {
@@ -329,7 +331,7 @@ pub(crate) fn list_matching_scoped(
     let mut pull_requests = Vec::with_capacity(matched.len());
     let mut repositories = Vec::with_capacity(matched.len());
     for (stored, repository) in matched {
-        pull_requests.push(stored.into_record()?);
+        pull_requests.push(pull_request::indexed(snapshot, &stored.id)?.into_record()?);
         repositories.push(SavedPrViewRepository {
             remote_id: repository.remote_repository_id,
             full_path: repository.full_path,
@@ -366,16 +368,17 @@ fn visit_matching(
     snapshot: &Snapshot,
     scope: Option<&[RecordId]>,
     filter: &PrQuery,
-    mut visit: impl FnMut(StoredPullRequest, &ProviderRepositoryRecord) -> Result<()>,
+    mut visit: impl FnMut(&PullRequestFilterView, &ProviderRepositoryRecord) -> Result<()>,
 ) -> Result<()> {
     let evaluator = QueryEvaluator::new(snapshot)?;
     for repository in provider_repository::list_active(snapshot)? {
         if scope.is_some_and(|accounts| !accounts.contains(&repository.provider_account_id)) {
             continue;
         }
-        for stored in pull_request::stored_for_provider_repository(snapshot, &repository.id)? {
+        for stored in pull_request::filter_views_for_provider_repository(snapshot, &repository.id)?
+        {
             if evaluator.matches(&repository, &stored, filter)? {
-                visit(stored, &repository)?;
+                visit(&stored, &repository)?;
             }
         }
     }

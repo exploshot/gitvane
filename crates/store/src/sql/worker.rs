@@ -3097,6 +3097,20 @@ impl SqlStore {
         minimum_delay_seconds: u32,
     ) -> Result<PullRequestInboxPollClaim> {
         let durable = self.durable_handle();
+        let peek_durable = durable.clone();
+        let peek_account = account.clone();
+        let refused = self
+            .read(move || {
+                pull_request_inbox_poll::unclaimable_pull_request_inbox_poll(
+                    &peek_durable.snapshot()?,
+                    &peek_account,
+                    now,
+                )
+            })
+            .await?;
+        if let Some(claim) = refused {
+            return Ok(claim);
+        }
         self.write(payload_bytes_of(&(&account, &minimum_delay_seconds, &now))?, move || {
             pull_request_inbox_poll::claim_pull_request_inbox_poll(
                 &durable,

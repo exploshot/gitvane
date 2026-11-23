@@ -27,6 +27,8 @@ use crate::model::{
     DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewMode,
     ReviewRow, ReviewSideTab, ReviewVerdict,
 };
+use gpui::Keystroke;
+
 use crate::molecules::{
     DropdownAlign, changed_file_row, directory_row, dropdown_host, empty_state, menu_row,
     mode_pill, review_mark_toggle,
@@ -54,9 +56,14 @@ pub enum ReviewAction {
     SelectSideTab(ReviewSideTab),
     RevealThread(usize),
     OpenCheck(usize),
+    OpenCheckUrl(usize),
     CloseCheckLog,
     RefreshCheckLog,
-    OpenCheckInBrowser,
+    OpenCheckLogUrl,
+    OpenCheckLogFind,
+    CloseCheckLogFind,
+    StepCheckLogFind(bool),
+    CheckLogFindKey(Keystroke),
     SetMode(ReviewMode),
     SaveDraftComment,
     CancelDraftComment,

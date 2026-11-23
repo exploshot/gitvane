@@ -127,6 +127,7 @@ pub use agent_runs::{
     RunControl, RunFact, RunGroup, RunGroupView, RunRow, Selection,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
+pub use check_log::{CheckLog, CheckLogPhase};
 pub use ci_insights::{
     CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendPoint, ci_attempts, ci_percent,
     ci_seconds, ci_unavailable_line,
@@ -327,7 +328,6 @@ pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
     ownership_window_start,
 };
-pub use check_log::{CheckLog, CheckLogPhase};
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,

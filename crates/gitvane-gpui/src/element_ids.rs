@@ -1937,6 +1937,8 @@ pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
 pub const REVIEW_CHECK_LOG_LIST_ID: &str = "review-check-log-list";
 pub const REVIEW_CHECK_LOG_BACK_ID: &str = "review-check-log-back";
 pub const REVIEW_CHECK_LOG_REFRESH_ID: &str = "review-check-log-refresh";
+pub const REVIEW_CHECK_LOG_FIND_ID: &str = "review-check-log-find";
+pub const REVIEW_CHECK_LOG_FIND_INPUT_ID: &str = "review-check-log-find-input";
 pub const REVIEW_CHECK_LOG_BROWSER_ID: &str = "review-check-log-browser";
 pub const REVIEW_CHECK_LOG_EMPTY_SELECTOR: &str = "review-check-log-empty";
 pub const REVIEW_SIDE_TAB_OVERVIEW_ID: &str = "review-side-tab-overview";
@@ -1956,6 +1958,7 @@ pub const REVIEW_THREADS_EMPTY_SELECTOR: &str = "review-threads-empty";
 pub const REVIEW_CHECKS_EMPTY_SELECTOR: &str = "review-checks-empty";
 const REVIEW_THREAD_PREFIX: &str = "review-thread-";
 const REVIEW_CHECK_PREFIX: &str = "review-check-";
+const REVIEW_CHECK_BROWSER_PREFIX: &str = "review-check-browser-";
 
 pub fn review_thread_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_THREAD_PREFIX}{index}"))
@@ -1975,6 +1978,10 @@ pub fn review_pending_recovery_id(index: usize) -> SharedString {
 
 pub fn review_stack_layer_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_STACK_LAYER_PREFIX}{index}"))
+}
+
+pub fn review_check_browser_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_CHECK_BROWSER_PREFIX}{index}"))
 }
 
 pub fn review_check_id(index: usize) -> SharedString {

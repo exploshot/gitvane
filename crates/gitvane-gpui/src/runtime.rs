@@ -1059,12 +1059,13 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         check_id: String,
+        search_query: Option<String>,
     ) -> RuntimeFuture<ProviderJobLog> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             get_provider_job_log_impl(
                 providers?.environment.provider().as_ref(),
-                ProviderJobLogRequest { repository, check_id, search_query: None },
+                ProviderJobLogRequest { repository, check_id, search_query },
             )
             .await
         })

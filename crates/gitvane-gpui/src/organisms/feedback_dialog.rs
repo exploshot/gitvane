@@ -3,7 +3,7 @@ use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
 use shared_types::{FeedbackAttachment, FeedbackAttachmentKind};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, meta_text,
+    ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, log_row, meta_text,
     muted_text, scrolled_rows, section_title, text_action, toggle, virtual_list,
 };
 use crate::copy;
@@ -145,17 +145,10 @@ fn attachment_rows(form: &FeedbackForm, props: &FeedbackDialogProps) -> Vec<AnyE
 
 fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
     let lines = form.log_lines();
-    let window = scrolled_rows(props.log_scroll, lines.len(), theme::FEEDBACK_LOG_ROW_PX);
+    let window = scrolled_rows(props.log_scroll, lines.len(), theme::LOG_ROW_PX);
     let rows = lines[window.clone()]
         .iter()
-        .map(|line| {
-            div()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_xs()
-                .child(SharedString::from(line.clone()))
-                .into_any_element()
-        })
+        .map(|line| log_row(SharedString::from(line.clone())).into_any_element())
         .collect();
     div().flex().flex_col().gap_1().child(meta_text(copy::FEEDBACK_LOG_PREVIEW)).child(
         div()
@@ -172,7 +165,7 @@ fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
                 props.log_scroll,
                 lines.len(),
                 window,
-                theme::FEEDBACK_LOG_ROW_PX,
+                theme::LOG_ROW_PX,
                 rows,
             )),
     )

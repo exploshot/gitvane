@@ -7,6 +7,7 @@ mod icon;
 mod icon_button;
 mod label;
 mod lane_canvas;
+mod log_row;
 mod markdown_text;
 mod pressable;
 mod progress_bar;
@@ -43,6 +44,7 @@ pub use icon_button::{IconButtonKind, icon_button};
 pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
 pub(crate) use lane_canvas::{arrowhead, stroke};
+pub use log_row::log_row;
 pub use markdown_text::markdown_text;
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, FocusWire, HoverHandler, MouseDownHandler, MoveHandler,

@@ -3,7 +3,7 @@ use shared_errors::Result;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::jobs::{JobOutcome, is_cancelled, settle, track};
+use crate::jobs::{JobOutcome, discard, is_cancelled, settle, track};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum LoadKind {
@@ -16,8 +16,8 @@ pub(super) enum LoadKind {
     Inspection,
     Diff { review: bool },
     Subtrees,
-    Working { inspected: bool },
-    Stats { inspected: bool, staged: bool },
+    Working,
+    Stats,
 }
 
 impl RepositoryView {
@@ -69,11 +69,41 @@ impl RepositoryView {
                 view.update(cx, |view, cx| {
                     view.flights.remove(&kind);
                     apply(view, outcome, cx);
+                    if view.pending.remove(&kind) {
+                        view.rerun(kind, cx);
+                    }
                     cx.notify();
                 });
             }
         });
         self.flights.insert(kind, (id, task));
+    }
+
+    pub(super) fn coalesced(&mut self, kind: LoadKind) -> bool {
+        let busy = self.flights.contains_key(&kind);
+        if busy {
+            self.pending.insert(kind);
+        }
+        busy
+    }
+
+    fn rerun(&mut self, kind: LoadKind, cx: &mut Context<Self>) {
+        match kind {
+            LoadKind::Repository => self.reload(cx),
+            LoadKind::Listings => self.load_listings(cx),
+            LoadKind::Identity => self.load_identity(cx),
+            LoadKind::Subtrees => self.load_subtrees(cx),
+            LoadKind::Working | LoadKind::Stats => self.load_working(self.working_target(), cx),
+            LoadKind::Diff { .. } => {
+                if let Some(side) = self.working_side {
+                    self.load_working_diff(side, cx);
+                }
+            }
+            LoadKind::Coupling
+            | LoadKind::Divergence
+            | LoadKind::Preview
+            | LoadKind::Inspection => {}
+        }
     }
 
     fn cancel_flight(&mut self, kind: LoadKind, cx: &mut Context<Self>) {
@@ -87,6 +117,7 @@ impl RepositoryView {
         for (_, (id, _task)) in std::mem::take(&mut self.flights) {
             self.finish_cancelled(id, cx);
         }
+        self.pending.retain(|kind| *kind == LoadKind::Repository);
         self.flights.extend(kept.map(|flight| (LoadKind::Repository, flight)));
     }
 
@@ -97,21 +128,5 @@ impl RepositoryView {
                 messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
             });
         }
-    }
-}
-
-fn discard(
-    jobs: &gpui::Entity<crate::jobs::BackgroundJobs>,
-    messages: &gpui::Entity<crate::messages::MessageCentre>,
-    id: u64,
-    cx: &mut AsyncApp,
-) {
-    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.discard(id, cx)) {
-        crate::messages::deliver_from_task(
-            messages,
-            copy::JOB_UNTRACKED,
-            Some(error.to_string()),
-            cx,
-        );
     }
 }

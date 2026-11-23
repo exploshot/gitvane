@@ -383,6 +383,28 @@ pub fn run_on<T: Send + 'static>(
     })
 }
 
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+pub fn run_read_on<T: Send + 'static>(
+    handle: &Handle,
+    task: impl Future<Output = Result<T>> + Send + 'static,
+) -> RuntimeFuture<T> {
+    let joined = handle.spawn(task);
+    let abort = AbortOnDrop(joined.abort_handle());
+    Box::pin(async move {
+        let _held = abort;
+        joined
+            .await
+            .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
+    })
+}
+
 async fn read_superseding(
     session: &Arc<DashboardSession>,
     path: PathBuf,
@@ -1615,7 +1637,7 @@ impl RepositoryRuntime {
     pub fn load(&self, path: PathBuf, clock: StartupClock) -> RuntimeFuture<RepositoryData> {
         let session = Arc::clone(&self.session);
         session.invalidate_reads();
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
             let branches = read_retried(
                 &session,
@@ -1687,7 +1709,7 @@ impl RepositoryRuntime {
 
     pub fn load_listings(&self, path: PathBuf) -> RuntimeFuture<DeferredListings> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let (tags, worktrees, submodules) = tokio::join!(
                 read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags),
                 read_worktree_listing(&session, &path),
@@ -1704,14 +1726,14 @@ impl RepositoryRuntime {
 
     pub fn load_subtrees(&self, path: PathBuf) -> RuntimeFuture<SubtreeListing> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             session.load(path, ReadOperation::Subtrees {}).await?.into_list_subtrees()
         })
     }
 
     pub fn branch_divergence(&self, path: PathBuf) -> RuntimeFuture<Vec<BranchRef>> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             local_path(&path)?;
             let mut retries = 0;
             loop {
@@ -2218,7 +2240,7 @@ impl RepositoryRuntime {
         file: String,
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let target = commit_diff_target(&sha, &parents);
             let read = ReadOperation::DiffFile { target, path: file };
             Ok(vec![session.load(path, read).await?.into_diff_file()?])
@@ -2288,7 +2310,7 @@ impl RepositoryRuntime {
         target: DiffTarget,
     ) -> RuntimeFuture<Vec<DiffFileStats>> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             session
                 .load(
                     path,
@@ -2305,7 +2327,7 @@ impl RepositoryRuntime {
         request: InspectionRequest,
     ) -> RuntimeFuture<FileInspection> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let InspectionRequest { mode, path: file, revision, .. } = request;
             let revision = Some(revision);
             match mode {
@@ -2325,7 +2347,7 @@ impl RepositoryRuntime {
 
     pub fn status(&self, path: PathBuf, lane: JobLane) -> RuntimeFuture<RepositoryStatus> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             retry_superseded(|| {
                 let session = Arc::clone(&session);
                 let path = path.clone();
@@ -2360,7 +2382,7 @@ impl RepositoryRuntime {
 
     pub fn working_diff(&self, path: PathBuf, target: DiffTarget) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             session.load(path, ReadOperation::Diff { target }).await?.into_diff()
         })
     }
@@ -2396,7 +2418,7 @@ impl RepositoryRuntime {
 
     pub fn commit_identity(&self, path: PathBuf) -> RuntimeFuture<Option<CommitIdentity>> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             session.load(path, ReadOperation::CommitIdentity {}).await?.into_get_commit_identity()
         })
     }
@@ -2581,7 +2603,7 @@ impl RepositoryRuntime {
         paths: Vec<String>,
     ) -> RuntimeFuture<shared_types::repository_insights::CouplingReport> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             session
                 .load(path, ReadOperation::Coupling { paths: paths.clone() })
                 .await?

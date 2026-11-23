@@ -221,12 +221,17 @@ impl BackgroundJobs {
     }
 
     pub fn discard(&mut self, id: u64, cx: &mut Context<Self>) -> Result<()> {
+        self.retire(id)?;
+        cx.notify();
+        Ok(())
+    }
+
+    fn retire(&mut self, id: u64) -> Result<ActiveJob> {
         let index = self.active.iter().position(|job| job.id == id).ok_or_else(Self::untracked)?;
         let job = self.active.remove(index);
         self.cancellers.remove(&job.id);
         self.actions.remove(&job.id);
-        cx.notify();
-        Ok(())
+        Ok(job)
     }
 
     pub fn finish(&mut self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) -> Result<()> {
@@ -240,10 +245,7 @@ impl BackgroundJobs {
         openable: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let index = self.active.iter().position(|job| job.id == id).ok_or_else(Self::untracked)?;
-        let job = self.active.remove(index);
-        self.cancellers.remove(&job.id);
-        self.actions.remove(&job.id);
+        let job = self.retire(id)?;
         let elapsed = job.elapsed(Instant::now());
         self.finished.push(FinishedJob {
             id: job.id,
@@ -272,7 +274,22 @@ pub fn settle(
     outcome: JobOutcome,
     cx: &mut AsyncApp,
 ) {
-    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
+    let finished = jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx));
+    report_untracked(messages, finished, cx);
+}
+
+pub fn discard(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    id: u64,
+    cx: &mut AsyncApp,
+) {
+    let discarded = jobs.update(cx, |jobs, cx| jobs.discard(id, cx));
+    report_untracked(messages, discarded, cx);
+}
+
+fn report_untracked(messages: &Entity<MessageCentre>, outcome: Result<()>, cx: &mut AsyncApp) {
+    if let Err(error) = outcome {
         deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
     }
 }

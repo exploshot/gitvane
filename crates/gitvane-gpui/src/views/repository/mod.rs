@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
@@ -121,7 +121,7 @@ use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
 const WORKTREE_STATUS_BATCH_PATHS: usize = 4;
-const WORKTREE_STATUS_MAX_IN_FLIGHT: usize = 2;
+const WORKTREE_STATUS_MAX_IN_FLIGHT: usize = 1;
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
 const LEASES_MESSAGE_GROUP: &str = "repository-leases";
@@ -216,7 +216,6 @@ pub struct RepositoryView {
     reorder_loads: LoadGate,
     reorder_due: bool,
     open_deferred: bool,
-    reload_queued: bool,
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
     subtree_loads: LoadGate,
@@ -294,7 +293,8 @@ pub struct RepositoryView {
     worktree_health: WorktreeHealth,
     worktree_loads: BTreeMap<u64, (Task<()>, Option<JobId>)>,
     flights: BTreeMap<LoadKind, (u64, Task<()>)>,
-    watch_debounce: Option<Task<()>>,
+    pending: BTreeSet<LoadKind>,
+    watch_refresh: Option<(Instant, Task<()>)>,
     worktree_queue: VecDeque<String>,
     coupling_paths: Vec<String>,
     ownership: OwnershipGapsModel,
@@ -429,7 +429,6 @@ impl RepositoryView {
             reorder_loads: LoadGate::default(),
             reorder_due: false,
             open_deferred: true,
-            reload_queued: false,
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
             subtree_loads: LoadGate::default(),
@@ -508,7 +507,8 @@ impl RepositoryView {
             worktree_health: WorktreeHealth::default(),
             worktree_loads: BTreeMap::new(),
             flights: BTreeMap::new(),
-            watch_debounce: None,
+            pending: BTreeSet::new(),
+            watch_refresh: None,
             worktree_queue: VecDeque::new(),
             coupling_paths: Vec::new(),
             ownership: OwnershipGapsModel::default(),
@@ -630,8 +630,7 @@ impl RepositoryView {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        if self.loads.in_flight() {
-            self.reload_queued = true;
+        if self.coalesced(LoadKind::Repository) {
             return;
         }
         let generation = self.loads.begin();
@@ -642,12 +641,7 @@ impl RepositoryView {
             copy::JOB_LOADING_REPOSITORY,
             loading,
             cx,
-            move |view, outcome, cx| {
-                view.apply_load(generation, outcome, cx);
-                if std::mem::take(&mut view.reload_queued) {
-                    view.reload(cx);
-                }
-            },
+            move |view, outcome, cx| view.apply_load(generation, outcome, cx),
         );
     }
 
@@ -778,6 +772,9 @@ impl RepositoryView {
     }
 
     fn load_subtrees(&mut self, cx: &mut Context<Self>) {
+        if self.coalesced(LoadKind::Subtrees) {
+            return;
+        }
         let generation = self.subtree_loads.begin();
         let loading = self.runtime.load_subtrees(self.path.clone());
         self.spawn_single_flight(
@@ -814,6 +811,9 @@ impl RepositoryView {
     }
 
     fn load_listings(&mut self, cx: &mut Context<Self>) {
+        if self.coalesced(LoadKind::Listings) {
+            return;
+        }
         let generation = self.listing_loads.begin();
         let loading = self.runtime.load_listings(self.path.clone());
         self.spawn_single_flight(
@@ -1315,6 +1315,11 @@ impl RepositoryView {
         self.selection_checks.cancel();
         self.cancel_worktree_loads(cx);
         self.cancel_flights(cx);
+        self.divergence_requested.clear();
+        self.diff.reset();
+        self.review_diff.reset();
+        self.preview.reset();
+        self.detail.inspection_mut().close();
         self.close_panels();
         self.close_subviews();
         self.subview = RepositorySubview::History;
@@ -1344,16 +1349,22 @@ impl RepositoryView {
                 messages.push(copy::REPOSITORY_WATCH_FAILED, Some(detail), cx)
             });
         } else {
-            self.watch_debounce =
-                Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                    cx.background_executor().timer(theme::WATCH_REFRESH_DEBOUNCE).await;
-                    if let Some(view) = this.upgrade() {
-                        view.update(cx, |view, cx| {
-                            view.refresh(cx);
-                            cx.emit(RepositoryEvent::WorkingTreeChanged);
-                        });
-                    }
-                }));
+            let since = self.watch_refresh.as_ref().map_or_else(Instant::now, |(since, _)| *since);
+            let wait = theme::WATCH_REFRESH_DEBOUNCE
+                .min(theme::WATCH_REFRESH_MAX_WAIT.saturating_sub(since.elapsed()));
+            let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(wait).await;
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| {
+                        if let Some((_, task)) = view.watch_refresh.take() {
+                            task.detach();
+                        }
+                        view.refresh(cx);
+                        cx.emit(RepositoryEvent::WorkingTreeChanged);
+                    });
+                }
+            });
+            self.watch_refresh = Some((since, task));
         }
     }
 
@@ -2240,9 +2251,8 @@ impl RepositoryView {
     ) {
         let generation = self.slot_diff_mut(slot).begin(subject);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        let kind = LoadKind::Diff { review: slot == DiffSlot::Review };
         self.spawn_single_flight(
-            kind,
+            LoadKind::Diff { review: slot == DiffSlot::Review },
             copy::JOB_LOADING_DIFF,
             loading,
             cx,
@@ -2386,6 +2396,9 @@ impl RepositoryView {
     }
 
     fn load_working(&mut self, target: WorkingTarget, cx: &mut Context<Self>) {
+        if self.coalesced(LoadKind::Working) {
+            return;
+        }
         let (generation, path, lane) = match target {
             WorkingTarget::Current => {
                 (self.working.begin(), self.path.clone(), JobLane::Interactive)
@@ -2395,9 +2408,8 @@ impl RepositoryView {
             }
         };
         let loading = self.runtime.status(path, lane);
-        let inspected = target == WorkingTarget::Inspected;
         self.spawn_single_flight(
-            LoadKind::Working { inspected },
+            LoadKind::Working,
             copy::JOB_LOADING_WORKING,
             loading,
             cx,
@@ -2411,57 +2423,71 @@ impl RepositoryView {
         target: WorkingTarget,
         cx: &mut Context<Self>,
     ) {
+        if self.coalesced(LoadKind::Stats) {
+            return;
+        }
         let path = match target {
             WorkingTarget::Current => self.path.clone(),
             WorkingTarget::Inspected => self.shown_path(),
         };
-        let targets = [DiffTarget::IndexToHead, DiffTarget::WorkdirToIndex];
-        let applied = Rc::new(Cell::new(0usize));
-        for diff in targets.clone() {
-            let group = working_stats_group(&path);
-            let applied = Rc::clone(&applied);
-            let target_count = targets.len();
-            let loading = self.runtime.diff_stats(path.clone(), diff.clone());
-            let kind = LoadKind::Stats {
-                inspected: target == WorkingTarget::Inspected,
-                staged: matches!(diff, DiffTarget::IndexToHead),
-            };
-            self.spawn_single_flight(
-                kind,
-                copy::JOB_LOADING_STATS,
-                loading,
-                cx,
-                move |view, outcome, cx| {
-                    let effect =
-                        view.working_model_mut(target).apply_stats(generation, &diff, outcome);
-                    if matches!(effect, WorkingEffect::Applied) {
-                        applied.set(applied.get() + 1);
-                        if applied.get() == target_count {
-                            view.messages
-                                .update(cx, |messages, cx| messages.dismiss_group(&group, cx));
-                        }
+        let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead);
+        let unstaged = self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex);
+        let loading = async move { Ok::<_, Error>((staged.await, unstaged.await)) };
+        self.spawn_single_flight(
+            LoadKind::Stats,
+            copy::JOB_LOADING_STATS,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok((staged, unstaged)) => {
+                        view.apply_working_stats(generation, target, &path, [staged, unstaged], cx)
                     }
-                    if let WorkingEffect::Failed(error) = effect {
-                        let key = MessageKey {
-                            group: group.clone(),
-                            kind: MessageKind::WorkingStatsFailed,
-                            code: None,
-                        };
-                        let repository = Some(view.repository_label.clone());
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_keyed_in(
-                                key,
-                                MessageSeverity::Error,
-                                repository,
-                                copy::DETAIL_STATS_FAILED,
-                                Some(error.to_string()),
-                                cx,
-                            )
-                        });
-                    }
-                    cx.notify();
-                },
-            );
+                    Err(error) => view.report_read_error(copy::DETAIL_STATS_FAILED, &error, cx),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn apply_working_stats(
+        &mut self,
+        generation: u64,
+        target: WorkingTarget,
+        path: &Path,
+        outcomes: [Result<Vec<shared_types::DiffFileStats>>; 2],
+        cx: &mut Context<Self>,
+    ) {
+        let group = working_stats_group(path);
+        let total = outcomes.len();
+        let mut applied = 0;
+        let diffs = [DiffTarget::IndexToHead, DiffTarget::WorkdirToIndex];
+        for (diff, outcome) in diffs.into_iter().zip(outcomes) {
+            match self.working_model_mut(target).apply_stats(generation, &diff, outcome) {
+                WorkingEffect::Applied => applied += 1,
+                WorkingEffect::Failed(error) => {
+                    let key = MessageKey {
+                        group: group.clone(),
+                        kind: MessageKind::WorkingStatsFailed,
+                        code: None,
+                    };
+                    let repository = Some(self.repository_label.clone());
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push_keyed_in(
+                            key,
+                            MessageSeverity::Error,
+                            repository,
+                            copy::DETAIL_STATS_FAILED,
+                            Some(error.to_string()),
+                            cx,
+                        )
+                    });
+                }
+                _ => {}
+            }
+        }
+        if applied == total {
+            self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
         }
     }
 
@@ -2731,6 +2757,9 @@ impl RepositoryView {
     }
 
     fn load_identity(&mut self, cx: &mut Context<Self>) {
+        if self.coalesced(LoadKind::Identity) {
+            return;
+        }
         let loading = self.runtime.commit_identity(self.path.clone());
         self.spawn_single_flight(
             LoadKind::Identity,
@@ -2852,9 +2881,8 @@ impl RepositoryView {
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
-        let kind = LoadKind::Diff { review: false };
         self.spawn_single_flight(
-            kind,
+            LoadKind::Diff { review: false },
             copy::JOB_LOADING_WORKING_DIFF,
             loading,
             cx,
@@ -3394,7 +3422,9 @@ impl RepositoryView {
 
     fn refresh_working(&mut self, cx: &mut Context<Self>) {
         self.load_working(self.working_target(), cx);
-        if let Some(side) = self.working_side {
+        if let Some(side) = self.working_side
+            && !self.coalesced(LoadKind::Diff { review: false })
+        {
             self.load_working_diff(side, cx);
         }
     }

@@ -36,14 +36,13 @@ impl BadgeTone {
         }
     }
 
-    fn tinted(self, border_percent: u32, background_percent: u32) -> (Rgba, Rgba) {
-        let color = self.color();
-        (theme::tint(color, border_percent).rgba(), theme::tint(color, background_percent).rgba())
-    }
-
     fn tinted_colors(self, border_percent: u32, background_percent: u32) -> PillColors {
-        let (border, background) = self.tinted(border_percent, background_percent);
-        PillColors { text: self.color(), border, background }
+        let color = self.color();
+        PillColors {
+            text: color,
+            border: theme::tint(color, border_percent).rgba(),
+            background: theme::tint(color, background_percent).rgba(),
+        }
     }
 
     fn colors(self) -> PillColors {

@@ -15,7 +15,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     DependencyAction, DependencyDeltaDetailView, DependencyDetailView, DependencyInventoryRowView,
-    DependencyOriginView,
+    DependencyOriginView, StatusNote,
 };
 use crate::molecules::{dependency_entry, dependency_status_pills};
 use crate::theme;
@@ -160,7 +160,11 @@ pub fn dependency_detail_pane(
     pane_frame()
         .child(heading)
         .children(view.row.as_ref().map(chip_row))
-        .children(view.row.as_ref().map(|row| dependency_status_pills(row, true)))
+        .child(dependency_status_pills(
+            view.status,
+            view.row.as_ref().map_or(&StatusNote::None, |row| &row.status_note),
+            view.row.as_ref().and_then(|row| row.update),
+        ))
         .child(muted_text(SharedString::from(view.summary.clone())))
         .child(actions)
         .children(view.origin.as_ref().map(|origin| origin_row(origin, on_action)))

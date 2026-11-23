@@ -819,9 +819,15 @@ fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<TimelineEntryView> 
         .into_iter()
         .chain(facts.wanted().map(|version| (version, neutral(copy::DEPENDENCY_VERSION_WANTED))))
         .chain(facts.findings.iter().flat_map(|card| {
-            card.fixed_in.iter().map(move |version| {
-                (version.as_str(), (copy::dependency_timeline_fixes(&card.id), BadgeTone::Success))
-            })
+            card.fixed_in
+                .iter()
+                .filter(|version| compare_versions(version, current) == Compare::Greater)
+                .map(move |version| {
+                    (
+                        version.as_str(),
+                        (copy::dependency_timeline_fixes(&card.id), BadgeTone::Success),
+                    )
+                })
         }))
         .chain([(current, neutral(copy::DEPENDENCY_VERSION_CURRENT))]);
     let mut entries: Vec<TimelineEntryView> = Vec::new();

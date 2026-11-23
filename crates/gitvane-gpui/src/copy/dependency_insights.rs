@@ -166,9 +166,9 @@ pub fn dependency_policy_days_left(days: i64) -> String {
     format!("{days} d left")
 }
 
-pub const DEPENDENCY_VERSION_CURRENT: &str = "current";
-pub const DEPENDENCY_VERSION_WANTED: &str = "wanted";
-pub const DEPENDENCY_VERSION_LATEST: &str = "latest";
+pub const DEPENDENCY_VERSION_CURRENT: &str = "Current";
+pub const DEPENDENCY_VERSION_WANTED: &str = "Wanted";
+pub const DEPENDENCY_VERSION_LATEST: &str = "Latest";
 pub const DEPENDENCY_VERSIONS_TITLE: &str = "Versions";
 pub const DEPENDENCY_TIMELINE_TITLE: &str = "Release timeline";
 pub const DEPENDENCY_ADVISORIES_TITLE: &str = "Advisories";

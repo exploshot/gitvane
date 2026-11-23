@@ -72,7 +72,6 @@ pub const DEPENDENCY_COMPARE_PICK_BASE_DETAIL: &str =
 pub const DEPENDENCY_COMPARE_IDENTICAL: &str = "No dependency changes";
 pub const DEPENDENCY_COMPARE_IDENTICAL_DETAIL: &str =
     "Base and head resolve to the same dependencies.";
-pub const DEPENDENCY_TAG_JOIN: &str = " / ";
 pub const DEPENDENCY_DETAIL_TRANSITIVE: &str = "Transitive";
 pub const DEPENDENCY_DETAIL_DIRECT: &str = "Direct";
 pub const DEPENDENCY_INVENTORY_TRUNCATED: &str = "Inventory truncated at the dependency limit";

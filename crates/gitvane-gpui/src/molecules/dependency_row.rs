@@ -182,7 +182,9 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
             |(label, tone)| div().child(tinted_badge(label, tone)),
         )),
         DependencyColumn::Advisories => advisory_cell(frame.flex().items_center(), row),
-        DependencyColumn::Status => frame.child(dependency_status_pills(row, false)),
+        DependencyColumn::Status => {
+            frame.child(dependency_status_pills(row.status, &row.status_note, None))
+        }
     }
 }
 

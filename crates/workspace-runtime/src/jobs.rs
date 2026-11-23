@@ -2144,7 +2144,7 @@ impl Drop for JoinGuard {
                 if state.joiners == 0 {
                     state.result = None;
                 }
-                let cancel = state.subscribers.is_empty() && !state.finished;
+                let cancel = state.joiners == 0 && state.subscribers.is_empty() && !state.finished;
                 drop(state);
                 if cancel {
                     if let Err(error) = request_cancellation(

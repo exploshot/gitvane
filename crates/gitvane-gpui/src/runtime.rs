@@ -126,7 +126,7 @@ use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, reveal_window, unreachable_commits,
 };
-use workspace_runtime::jobs::{JobLane, MutationInterruption, named_job_for_request};
+use workspace_runtime::jobs::{JobLane, MutationInterruption};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -371,16 +371,12 @@ async fn run_mutations(
     results
 }
 
-pub fn run_on<T: Send + 'static>(
-    handle: &Handle,
-    task: impl Future<Output = Result<T>> + Send + 'static,
-) -> RuntimeFuture<T> {
-    let joined = handle.spawn(task);
-    Box::pin(async move {
-        joined
-            .await
-            .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
-    })
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 struct AbortOnDrop(tokio::task::AbortHandle);
@@ -391,18 +387,33 @@ impl Drop for AbortOnDrop {
     }
 }
 
-pub fn run_read_on<T: Send + 'static>(
+fn spawned<T: Send + 'static>(
     handle: &Handle,
     task: impl Future<Output = Result<T>> + Send + 'static,
+    abort_on_drop: bool,
 ) -> RuntimeFuture<T> {
     let joined = handle.spawn(task);
-    let abort = AbortOnDrop(joined.abort_handle());
+    let abort = abort_on_drop.then(|| AbortOnDrop(joined.abort_handle()));
     Box::pin(async move {
         let _held = abort;
         joined
             .await
             .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
     })
+}
+
+pub fn run_on<T: Send + 'static>(
+    handle: &Handle,
+    task: impl Future<Output = Result<T>> + Send + 'static,
+) -> RuntimeFuture<T> {
+    spawned(handle, task, false)
+}
+
+pub fn run_read_on<T: Send + 'static>(
+    handle: &Handle,
+    task: impl Future<Output = Result<T>> + Send + 'static,
+) -> RuntimeFuture<T> {
+    spawned(handle, task, true)
 }
 
 async fn read_superseding(
@@ -2361,23 +2372,15 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         paths: Vec<String>,
-    ) -> (Option<JobId>, RuntimeFuture<Vec<WorktreeStateRead>>) {
-        let operation = ReadOperation::WorktreeStates { paths };
+    ) -> RuntimeFuture<Vec<WorktreeStateRead>> {
         let session = Arc::clone(&self.session);
-        match named_job_for_request(operation.command_name(), &path, &operation) {
-            Ok(job) => {
-                let reading = job.clone();
-                let read = run_on(&self.handle, async move {
-                    local_path(&path)?;
-                    session
-                        .read_as(path, operation, Some(reading))
-                        .await?
-                        .into_get_worktree_states()
-                });
-                (Some(job), read)
-            }
-            Err(error) => (None, Box::pin(async move { Err(error) })),
-        }
+        run_read_on(&self.handle, async move {
+            local_path(&path)?;
+            session
+                .read(path, ReadOperation::WorktreeStates { paths })
+                .await?
+                .into_get_worktree_states()
+        })
     }
 
     pub fn working_diff(&self, path: PathBuf, target: DiffTarget) -> RuntimeFuture<Vec<DiffFile>> {

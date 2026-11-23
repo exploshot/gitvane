@@ -18,6 +18,7 @@ pub(super) enum LoadKind {
     Subtrees,
     Working,
     Stats,
+    WorktreeStatus,
 }
 
 impl RepositoryView {
@@ -93,6 +94,7 @@ impl RepositoryView {
             LoadKind::Listings => self.load_listings(cx),
             LoadKind::Identity => self.load_identity(cx),
             LoadKind::Subtrees => self.load_subtrees(cx),
+            LoadKind::WorktreeStatus => self.pump_worktree_reads(cx),
             LoadKind::Working | LoadKind::Stats => self.load_working(self.working_target(), cx),
             LoadKind::Diff { .. } => {
                 if let Some(side) = self.working_side {

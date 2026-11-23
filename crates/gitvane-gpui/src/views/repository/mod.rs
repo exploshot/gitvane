@@ -15,7 +15,7 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    HistorySearchMode, ImageBlobRead, JobId, MessageInsights, RefKind, RepositoryStatus,
+    HistorySearchMode, ImageBlobRead, MessageInsights, RefKind, RepositoryStatus,
     RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
     WorktreeStateRead, WorktreeUnavailableReason,
 };
@@ -53,9 +53,7 @@ use crate::instrumentation::{
     REPOSITORY_PAGE_RESULT_EVENT, REPOSITORY_PREVIEW_APPLIED_EVENT, REPOSITORY_REFS_LOADED_EVENT,
     RepositoryOpenProbe,
 };
-use crate::jobs::{
-    BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
-};
+use crate::jobs::{BackgroundJobs, JobOutcome, is_cancelled, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::SidebarFocus;
 use crate::model::times::epoch_seconds;
@@ -121,7 +119,6 @@ use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
 const WORKTREE_STATUS_BATCH_PATHS: usize = 4;
-const WORKTREE_STATUS_MAX_IN_FLIGHT: usize = 1;
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
 const LEASES_MESSAGE_GROUP: &str = "repository-leases";
@@ -218,8 +215,6 @@ pub struct RepositoryView {
     open_deferred: bool,
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
-    subtree_loads: LoadGate,
-    listing_loads: LoadGate,
     divergence_requested: Vec<DivergenceKey<String>>,
     selection_checks: SelectionChecks,
     filter: String,
@@ -291,7 +286,6 @@ pub struct RepositoryView {
     inspected_working: WorkingTreeModel,
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
-    worktree_loads: BTreeMap<u64, (Task<()>, Option<JobId>)>,
     flights: BTreeMap<LoadKind, (u64, Task<()>)>,
     pending: BTreeSet<LoadKind>,
     watch_refresh: Option<(Instant, Task<()>)>,
@@ -431,8 +425,6 @@ impl RepositoryView {
             open_deferred: true,
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
-            subtree_loads: LoadGate::default(),
-            listing_loads: LoadGate::default(),
             divergence_requested: Vec::new(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
@@ -505,7 +497,6 @@ impl RepositoryView {
             inspected_working: WorkingTreeModel::default(),
             worktree_counts: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
-            worktree_loads: BTreeMap::new(),
             flights: BTreeMap::new(),
             pending: BTreeSet::new(),
             watch_refresh: None,
@@ -775,17 +766,13 @@ impl RepositoryView {
         if self.coalesced(LoadKind::Subtrees) {
             return;
         }
-        let generation = self.subtree_loads.begin();
         let loading = self.runtime.load_subtrees(self.path.clone());
         self.spawn_single_flight(
             LoadKind::Subtrees,
             copy::JOB_LOADING_SUBTREES,
             loading,
             cx,
-            move |view, outcome, cx| {
-                if !view.subtree_loads.admits(generation) {
-                    return;
-                }
+            |view, outcome, cx| {
                 let listing = Listing::from_read(outcome);
                 if listing.superseded() {
                     return;
@@ -814,24 +801,16 @@ impl RepositoryView {
         if self.coalesced(LoadKind::Listings) {
             return;
         }
-        let generation = self.listing_loads.begin();
         let loading = self.runtime.load_listings(self.path.clone());
         self.spawn_single_flight(
             LoadKind::Listings,
             copy::JOB_LOADING_LISTINGS,
             loading,
             cx,
-            move |view, outcome, cx| {
-                if !view.listing_loads.admits(generation) {
-                    return;
-                }
-                match outcome {
-                    Ok(listings) => view.apply_listings(listings, cx),
-                    Err(error) if is_superseded(&error) => {}
-                    Err(error) => {
-                        view.report_operation_error(copy::LISTINGS_LOAD_FAILED, &error, cx)
-                    }
-                }
+            |view, outcome, cx| match outcome {
+                Ok(listings) => view.apply_listings(listings, cx),
+                Err(error) if is_superseded(&error) => {}
+                Err(error) => view.report_operation_error(copy::LISTINGS_LOAD_FAILED, &error, cx),
             },
         );
     }
@@ -1313,8 +1292,8 @@ impl RepositoryView {
             messages.dismiss_group_except(&group, unavailable_line(reason), cx)
         });
         self.selection_checks.cancel();
-        self.cancel_worktree_loads(cx);
         self.cancel_flights(cx);
+        self.forget_worktree_reads(cx);
         self.divergence_requested.clear();
         self.diff.reset();
         self.review_diff.reset();
@@ -2572,33 +2551,16 @@ impl RepositoryView {
         self.read_worktree_states(&pending, cx);
     }
 
-    fn cancel_worktree_loads(&mut self, cx: &mut Context<Self>) {
+    fn forget_worktree_reads(&mut self, cx: &mut Context<Self>) {
         self.worktree_queue.clear();
-        for (id, (_, job)) in std::mem::take(&mut self.worktree_loads) {
-            let cancelling = job.map(|job| self.runtime.cancel_job(job));
-            let jobs = self.jobs.clone();
-            let messages = self.messages.clone();
-            cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-                let cancelled = match cancelling {
-                    Some(cancelling) => cancelling.await.map(drop),
-                    None => Ok(()),
-                };
-                settle(&jobs, &messages, id, JobOutcome::Cancelled, cx);
-                if let Err(error) = cancelled {
-                    let detail = Some(error.to_string());
-                    deliver_from_task(&messages, copy::WORKTREE_LOAD_CANCEL_FAILED, detail, cx);
-                }
-            })
-            .detach();
-        }
         let mut departed = self.worktree_health.reset();
         departed.push(self.path.display().to_string());
         self.dismiss_worktree_messages(&departed, cx);
     }
 
     pub fn retire_worktree_messages(&mut self, cx: &mut Context<Self>) {
-        self.cancel_worktree_loads(cx);
         self.cancel_flights(cx);
+        self.forget_worktree_reads(cx);
         let shown = [self.shown_path().display().to_string()];
         self.dismiss_worktree_messages(&shown, cx);
         self.report_unavailable_worktrees(&[], cx);
@@ -2618,51 +2580,40 @@ impl RepositoryView {
     }
 
     fn pump_worktree_reads(&mut self, cx: &mut Context<Self>) {
-        while self.worktree_loads.len() < WORKTREE_STATUS_MAX_IN_FLIGHT {
-            let mut batch = Vec::new();
-            while batch.len() < WORKTREE_STATUS_BATCH_PATHS {
-                let Some(path) = self.worktree_queue.pop_front() else {
-                    break;
-                };
-                if self.worktree_health.is_target(&path) {
-                    batch.push(path);
-                } else {
-                    self.worktree_health.finish_read(&path);
-                }
-            }
-            if batch.is_empty() {
-                return;
-            }
-            let (job, loading) = self.runtime.worktree_states(self.path.clone(), batch.clone());
-            let jobs = self.jobs.clone();
-            let messages = self.messages.clone();
-            let id = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_WORKTREE_STATUS, cx));
-            let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                let outcome = loading.await;
-                let settled =
-                    outcome.as_ref().map_or_else(failure_outcome, |_| JobOutcome::Finished);
-                settle(&jobs, &messages, id, settled, cx);
-                if let Some(view) = this.upgrade() {
-                    view.update(cx, |view, cx| view.apply_worktree_states(id, batch, outcome, cx));
-                }
-            });
-            self.worktree_loads.insert(id, (task, job));
+        if self.coalesced(LoadKind::WorktreeStatus) {
+            return;
         }
+        let mut batch = Vec::new();
+        while batch.len() < WORKTREE_STATUS_BATCH_PATHS {
+            let Some(path) = self.worktree_queue.pop_front() else {
+                break;
+            };
+            if self.worktree_health.is_target(&path) {
+                batch.push(path);
+            } else {
+                self.worktree_health.finish_read(&path);
+            }
+        }
+        if batch.is_empty() {
+            return;
+        }
+        let loading = self.runtime.worktree_states(self.path.clone(), batch.clone());
+        self.spawn_single_flight(
+            LoadKind::WorktreeStatus,
+            copy::JOB_LOADING_WORKTREE_STATUS,
+            loading,
+            cx,
+            move |view, outcome, cx| view.apply_worktree_states(batch, outcome, cx),
+        );
     }
 
     fn apply_worktree_states(
         &mut self,
-        id: u64,
         batch: Vec<String>,
         outcome: Result<Vec<WorktreeStateRead>>,
         cx: &mut Context<Self>,
     ) {
         batch.iter().for_each(|path| self.worktree_health.finish_read(path));
-        let Some((task, _)) = self.worktree_loads.remove(&id) else {
-            self.messages.update(cx, |messages, cx| messages.push(copy::JOB_UNTRACKED, None, cx));
-            return;
-        };
-        task.detach();
         self.pump_worktree_reads(cx);
         let paired = outcome.and_then(|reads| {
             if reads.len() == batch.len() {

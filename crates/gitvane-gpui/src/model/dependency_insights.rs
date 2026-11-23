@@ -20,8 +20,9 @@ use shared_types::{
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryOutcome,
     DependencyNode, DependencyOrigin, DependencyOriginOutcome, DependencyPolicy,
-    DependencyPolicyDraft, DependencyPolicyState, DependencyRelation, DependencyUnavailable,
-    Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState, waiver_cap,
+    DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit, DependencyRelation,
+    DependencyUnavailable, Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability,
+    ReleaseState, waiver_cap,
 };
 
 use super::LoadGate;
@@ -1030,7 +1031,7 @@ struct InventoryData {
     manifests: Vec<String>,
     releases_offline: bool,
     releases_checked_millis: Option<i64>,
-    truncated: bool,
+    omission: Option<&'static str>,
     advisory_npm_packages: BTreeSet<String>,
 }
 
@@ -1052,7 +1053,7 @@ impl InventoryData {
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
         view.policies = policy_views(&state.policies, state.today, &self.nodes);
         view.manifests = self.manifests.len();
-        view.truncated = self.truncated;
+        view.omission = self.omission;
         view.online = !self.releases_offline;
         view.advisories_status = if self.releases_offline {
             Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
@@ -1287,7 +1288,7 @@ pub struct DependencyInventoryView {
     pub filtered: bool,
     pub summary: Option<DependencyCompareSummary>,
     pub sort: DependencySort,
-    pub truncated: bool,
+    pub omission: Option<&'static str>,
     pub online: bool,
     pub advisories_status: Option<String>,
     pub manifests: usize,
@@ -1780,7 +1781,16 @@ impl DependencyInsightsModel {
         }
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(read) => {
-                let truncated = read.inventory.truncated || read.incomplete.is_some();
+                let omission = match read.incomplete {
+                    Some(DependencyReadLimit::TreeListing) => {
+                        Some(copy::DEPENDENCY_OMITTED_TREE_LISTING)
+                    }
+                    Some(DependencyReadLimit::Documents) => {
+                        Some(copy::DEPENDENCY_OMITTED_DOCUMENTS)
+                    }
+                    None if read.inventory.truncated => Some(copy::DEPENDENCY_OMITTED_PACKAGES),
+                    None => None,
+                };
                 let facts = read
                     .inventory
                     .nodes
@@ -1811,7 +1821,7 @@ impl DependencyInsightsModel {
                     manifests,
                     releases_offline: false,
                     releases_checked_millis: None,
-                    truncated,
+                    omission,
                 };
                 (InventoryLoad::Ready(data), Some(read.direct))
             }

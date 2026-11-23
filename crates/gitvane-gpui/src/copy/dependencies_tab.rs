@@ -75,7 +75,12 @@ pub const DEPENDENCY_COMPARE_IDENTICAL_DETAIL: &str =
     "Base and head resolve to the same dependencies.";
 pub const DEPENDENCY_DETAIL_TRANSITIVE: &str = "Transitive";
 pub const DEPENDENCY_DETAIL_DIRECT: &str = "Direct";
-pub const DEPENDENCY_INVENTORY_TRUNCATED: &str = "Inventory truncated at the dependency limit";
+pub const DEPENDENCY_OMITTED_TREE_LISTING: &str =
+    "Packages omitted: the repository tree listing limit was reached";
+pub const DEPENDENCY_OMITTED_DOCUMENTS: &str =
+    "Packages omitted: the manifest and lockfile document limit was reached";
+pub const DEPENDENCY_OMITTED_PACKAGES: &str =
+    "Packages omitted: the package or dependency depth limit was reached";
 pub const DEPENDENCY_INVENTORY_EMPTY: &str = "No packages match these filters";
 pub const DEPENDENCY_INVENTORY_EMPTY_DETAIL: &str = "Clear the search or the selected filters.";
 pub const DEPENDENCY_INVENTORY_NONE: &str = "No dependency manifests at this revision";

@@ -176,7 +176,7 @@ pub fn dependency_inventory_panel(
         .p(px(theme::PANEL_PADDING_X_PX))
         .child(toolbar)
         .child(dependency_chips(view, on_action))
-        .when(view.truncated, |panel| panel.child(muted_text(copy::DEPENDENCY_INVENTORY_TRUNCATED)))
+        .children(view.omission.map(muted_text))
         .child(
             div()
                 .flex()

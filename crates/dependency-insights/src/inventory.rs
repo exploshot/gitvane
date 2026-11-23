@@ -70,7 +70,6 @@ pub fn inventory_with_direct(
     let (rows, notices) =
         collect(&documents, ecosystems, &mut StandardCargoDocumentParser, Some(&mut graphs))?;
     truncated |= graphs.truncated;
-    let mut edges_dropped = false;
     let mut nodes = Vec::new();
     let mut groups: BTreeMap<&str, Vec<&DependencyInsight>> = BTreeMap::new();
     for row in &rows {
@@ -87,13 +86,13 @@ pub fn inventory_with_direct(
     for (path, group) in groups {
         let graph = graphs.graphs.get(path).ok_or_else(|| invalid(MISSING_LOCKFILE))?;
         let limit = MAX_DEPENDENCY_INSIGHTS.saturating_sub(nodes.len());
-        nodes.extend(walk(graph, path, &group, limit, &mut truncated, &mut edges_dropped));
+        nodes.extend(walk(graph, path, &group, limit, &mut truncated));
     }
     let inventory = DependencyInventory {
         revision_oid: revision_oid.to_owned(),
         ecosystems: ecosystems.to_vec(),
         nodes,
-        truncated: truncated || edges_dropped,
+        truncated,
     };
     Ok(LockInventory { inventory, direct: rows, omitted: truncated, notices })
 }
@@ -233,7 +232,6 @@ fn walk<'g>(
     group: &[&DependencyInsight],
     limit: usize,
     truncated: &mut bool,
-    edges_dropped: &mut bool,
 ) -> Vec<DependencyNode> {
     let mut packages: BTreeMap<(&str, &str), Vec<(&str, &'g LockNode)>> = BTreeMap::new();
     for (id, node) in graph {
@@ -282,9 +280,7 @@ fn walk<'g>(
                     if known.depth == 0 || known.parents.iter().any(|(parent, _)| *parent == id) {
                         continue;
                     }
-                    if known.parents.len() >= MAX_NODE_PARENTS {
-                        *edges_dropped = true;
-                    } else {
+                    if known.parents.len() < MAX_NODE_PARENTS {
                         known.parents.push((id, identity.clone()));
                     }
                 }

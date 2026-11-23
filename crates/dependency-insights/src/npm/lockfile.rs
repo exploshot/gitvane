@@ -229,10 +229,7 @@ impl<'a> ParsedLockfile<'a> {
                     },
                     None => (*entry, *key, package_parent, false),
                 };
-            let Some(raw) = document.optional_string(entry, "version")? else {
-                *truncated |= linked;
-                continue;
-            };
+            let Some(raw) = document.optional_string(entry, "version")? else { continue };
             let (alias_target, raw) = match raw.strip_prefix(NPM_ALIAS_PREFIX) {
                 Some(spec) => {
                     let (target, version) =

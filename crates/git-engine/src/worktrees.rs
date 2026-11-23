@@ -42,6 +42,8 @@ use crate::{
     validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
+const WORKTREE_STATE_PARALLELISM: usize = 8;
+const WORKTREE_STATE_THREAD_FAILED: &str = "worktree state read thread failed";
 const ADD_OPERATION: &str = "add";
 const ALREADY_LOCKED: &str = "worktree is already locked";
 const BLOCKER_SEPARATOR: &str = "; ";
@@ -4617,7 +4619,7 @@ pub fn get_worktree_states_with_hook(
         .into_iter()
         .map(|record| (record.path.clone(), record))
         .collect();
-    paths
+    let prepared = paths
         .iter()
         .map(|path| {
             let resolved = match current.as_deref() {
@@ -4632,7 +4634,7 @@ pub fn get_worktree_states_with_hook(
                 match Path::new(&resolved).canonicalize() {
                     Ok(canonical) => resolved = path_as_string(&canonical, STATE_OPERATION)?,
                     Err(error) => {
-                        return Ok(WorktreeStateRead {
+                        return Ok(PreparedStateRead::Settled(WorktreeStateRead {
                             path: resolved.clone(),
                             state: None,
                             error: Some(
@@ -4641,69 +4643,114 @@ pub fn get_worktree_states_with_hook(
                             unavailable_reason: Some(worktree_unavailable_reason(Path::new(
                                 &resolved,
                             ))),
-                        });
+                        }));
                     }
                 }
             }
             before_status(Path::new(&resolved))?;
-            let result = match records.get(&resolved) {
-                Some(record) => {
-                    let status = if record.prunable || record.unavailable_reason.is_some() {
-                        Ok(unavailable_status())
-                    } else {
-                        directory_missing(Path::new(&resolved), STATE_OPERATION).and_then(
-                            |missing| {
-                                if missing {
-                                    Err(Error::RepositoryPathUnavailable {
-                                        path: PathBuf::from(&resolved),
-                                    })
-                                } else {
-                                    with_admitted_worktree(
-                                        Path::new(&resolved),
-                                        STATE_OPERATION,
-                                        || get_repository_status(&resolved),
-                                    )
-                                }
-                            },
-                        )
-                    };
-                    status.map(|status| WorktreeState {
-                        cleanup_recovery: Vec::new(),
-                        worktree: Worktree {
-                            is_current: current.as_deref() == Some(resolved.as_str()),
-                            ..record.clone()
-                        },
-                        status,
-                    })
-                }
-                None => Err(invalid_worktree(STATE_OPERATION, NO_MATCHING_WORKTREE)),
-            };
-            match result {
-                Ok(state) => Ok(WorktreeStateRead {
-                    path: resolved.clone(),
-                    state: Some(state),
-                    error: None,
-                    unavailable_reason: None,
-                }),
-                Err(error @ Error::RepositoryMetadataChanged { .. }) => Err(error),
-                Err(error) => Ok(WorktreeStateRead {
-                    path: resolved.clone(),
-                    state: None,
-                    error: Some(error.to_string()),
-                    unavailable_reason: (error.is_repository_unavailable()
-                        || matches!(
-                            error,
-                            Error::RepositoryPathUnavailable { .. }
-                                | Error::PreviewSourceUnavailable { .. }
-                                | Error::Repo { .. }
-                                | Error::Validation { .. }
-                                | Error::Git { .. }
-                        ))
-                    .then(|| worktree_unavailable_reason(Path::new(&resolved))),
-                }),
-            }
+            Ok(PreparedStateRead::Pending(resolved))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let pending: Vec<&String> = prepared
+        .iter()
+        .filter_map(|item| match item {
+            PreparedStateRead::Pending(resolved) => Some(resolved),
+            PreparedStateRead::Settled(_) => None,
+        })
+        .collect();
+    let records = &records;
+    let current = current.as_deref();
+    let mut read = Vec::with_capacity(pending.len());
+    for batch in pending.chunks(WORKTREE_STATE_PARALLELISM) {
+        let batch_reads = thread::scope(|scope| {
+            batch
+                .iter()
+                .map(|resolved| {
+                    scope.spawn(move || read_worktree_state(records, current, resolved))
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .map_err(|_| worktree_err(STATE_OPERATION, WORKTREE_STATE_THREAD_FAILED))?
+                })
+                .collect::<Result<Vec<_>, Error>>()
+        })?;
+        read.extend(batch_reads);
+    }
+    let mut read = read.into_iter();
+    prepared
+        .into_iter()
+        .map(|item| match item {
+            PreparedStateRead::Settled(state) => Ok(state),
+            PreparedStateRead::Pending(_) => read
+                .next()
+                .ok_or_else(|| worktree_err(STATE_OPERATION, WORKTREE_STATE_THREAD_FAILED)),
         })
         .collect()
+}
+
+enum PreparedStateRead {
+    Settled(WorktreeStateRead),
+    Pending(String),
+}
+
+fn read_worktree_state(
+    records: &HashMap<String, Worktree>,
+    current: Option<&str>,
+    resolved: &String,
+) -> Result<WorktreeStateRead, Error> {
+    let result = match records.get(resolved) {
+        Some(record) => {
+            let status = if record.prunable || record.unavailable_reason.is_some() {
+                Ok(unavailable_status())
+            } else {
+                directory_missing(Path::new(&resolved), STATE_OPERATION).and_then(|missing| {
+                    if missing {
+                        Err(Error::RepositoryPathUnavailable { path: PathBuf::from(&resolved) })
+                    } else {
+                        with_admitted_worktree(Path::new(&resolved), STATE_OPERATION, || {
+                            get_repository_status(&resolved)
+                        })
+                    }
+                })
+            };
+            status.map(|status| WorktreeState {
+                cleanup_recovery: Vec::new(),
+                worktree: Worktree {
+                    is_current: current == Some(resolved.as_str()),
+                    ..record.clone()
+                },
+                status,
+            })
+        }
+        None => Err(invalid_worktree(STATE_OPERATION, NO_MATCHING_WORKTREE)),
+    };
+    match result {
+        Ok(state) => Ok(WorktreeStateRead {
+            path: resolved.clone(),
+            state: Some(state),
+            error: None,
+            unavailable_reason: None,
+        }),
+        Err(error @ Error::RepositoryMetadataChanged { .. }) => Err(error),
+        Err(error) => Ok(WorktreeStateRead {
+            path: resolved.clone(),
+            state: None,
+            error: Some(error.to_string()),
+            unavailable_reason: (error.is_repository_unavailable()
+                || matches!(
+                    error,
+                    Error::RepositoryPathUnavailable { .. }
+                        | Error::PreviewSourceUnavailable { .. }
+                        | Error::Repo { .. }
+                        | Error::Validation { .. }
+                        | Error::Git { .. }
+                ))
+            .then(|| worktree_unavailable_reason(Path::new(&resolved))),
+        }),
+    }
 }
 
 fn resolve_state_read_path(root: &Path, input: &str) -> PathBuf {

@@ -3,8 +3,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, dialog_panel, muted_text,
-    pressable, section_title, tab_pill,
+    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, dialog_actions,
+    dialog_panel, muted_text, pressable, section_title, tab_pill,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -113,25 +113,20 @@ pub fn dependency_config_dialog(
         )
         .child(tabs(dialog, on_action))
         .child(body(dialog))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap_2()
-                .child(button(
-                    ButtonKind::Secondary,
-                    DEPENDENCIES_CONFIG_CANCEL_ID,
-                    copy::DEPENDENCY_CONFIG_CANCEL,
-                    true,
-                    action_click(on_action, DependencyAction::CloseConfig),
-                ))
-                .child(button(
-                    ButtonKind::Primary,
-                    DEPENDENCIES_CONFIG_WRITE_ID,
-                    copy::DEPENDENCY_CONFIG_WRITE,
-                    ready,
-                    action_click(on_action, DependencyAction::WriteConfig),
-                )),
-        )
+        .child(dialog_actions(
+            button(
+                ButtonKind::Secondary,
+                DEPENDENCIES_CONFIG_CANCEL_ID,
+                copy::DEPENDENCY_CONFIG_CANCEL,
+                true,
+                action_click(on_action, DependencyAction::CloseConfig),
+            ),
+            button(
+                ButtonKind::Primary,
+                DEPENDENCIES_CONFIG_WRITE_ID,
+                copy::DEPENDENCY_CONFIG_WRITE,
+                ready,
+                action_click(on_action, DependencyAction::WriteConfig),
+            ),
+        ))
 }

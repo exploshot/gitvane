@@ -81,6 +81,10 @@ pub fn dialog_panel(border: u32) -> Div {
         .bg(rgb(theme::palette().surface_raised))
 }
 
+pub fn dialog_actions(secondary: impl IntoElement, primary: impl IntoElement) -> Div {
+    div().flex().items_center().justify_end().gap_2().child(secondary).child(primary)
+}
+
 pub fn toolbar_divider() -> Div {
     div()
         .flex_none()

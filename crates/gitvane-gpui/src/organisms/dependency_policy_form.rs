@@ -3,8 +3,8 @@ use gpui::{Div, SharedString, Stateful, div, rgb};
 use shared_types::{PolicyKind, PolicyScope, WAIVER_MAX_DAYS};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusWire, action_click, button, caps_title, meta_text, muted_text,
-    stepper, text_input, toggle,
+    ActionHandler, ButtonKind, FocusWire, action_click, button, caps_title, dialog_actions,
+    meta_text, muted_text, stepper, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -200,33 +200,28 @@ pub fn dependency_policy_form(
             }),
         )
         .child(meta_text(SharedString::from(form.hint.clone())))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap_2()
-                .child(ring.wrap_static(
-                    button(
-                        ButtonKind::Ghost,
-                        DEPENDENCY_POLICY_CANCEL_ID,
-                        copy::DEPENDENCY_POLICY_CANCEL,
-                        true,
-                        action_click(on_action, DependencyAction::CancelPolicyForm),
-                    ),
+        .child(dialog_actions(
+            ring.wrap_static(
+                button(
+                    ButtonKind::Ghost,
                     DEPENDENCY_POLICY_CANCEL_ID,
-                    app,
-                ))
-                .child(ring.wrap_static(
-                    button(
-                        ButtonKind::Primary,
-                        DEPENDENCY_POLICY_SAVE_ID,
-                        copy::DEPENDENCY_POLICY_SAVE,
-                        form.ready,
-                        action_click(on_action, DependencyAction::SavePolicy),
-                    ),
+                    copy::DEPENDENCY_POLICY_CANCEL,
+                    true,
+                    action_click(on_action, DependencyAction::CancelPolicyForm),
+                ),
+                DEPENDENCY_POLICY_CANCEL_ID,
+                app,
+            ),
+            ring.wrap_static(
+                button(
+                    ButtonKind::Primary,
                     DEPENDENCY_POLICY_SAVE_ID,
-                    app,
-                )),
-        )
+                    copy::DEPENDENCY_POLICY_SAVE,
+                    form.ready,
+                    action_click(on_action, DependencyAction::SavePolicy),
+                ),
+                DEPENDENCY_POLICY_SAVE_ID,
+                app,
+            ),
+        ))
 }

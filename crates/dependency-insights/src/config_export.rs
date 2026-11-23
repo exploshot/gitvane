@@ -142,10 +142,9 @@ impl ExportContext {
     }
 
     fn readable(&self, path: &str) -> Section<()> {
-        match self.unreadable.get(path) {
-            Some(cause) => Err(Unavailable::Unreadable { cause: cause.clone() }),
-            None => Ok(()),
-        }
+        self.unreadable
+            .get(path)
+            .map_or(Ok(()), |cause| Err(Unavailable::Unreadable { cause: cause.clone() }))
     }
 
     fn text(&self, path: &str) -> &str {
@@ -219,10 +218,6 @@ fn ecosystem_key(ecosystem: Ecosystem) -> &'static str {
     }
 }
 
-fn is_header(row: &str) -> bool {
-    row.trim_start().starts_with(SECTION_OPEN)
-}
-
 fn top_level(row: &str, separator: char, key: &str) -> bool {
     !row.starts_with(char::is_whitespace)
         && row
@@ -253,11 +248,6 @@ fn inline_value(row: &str, separator: char) -> bool {
         let value = value.trim();
         !value.is_empty() && !value.starts_with(YAML_COMMENT_LINE)
     })
-}
-
-fn quoted_item(indent: usize, name: &str) -> Section<String> {
-    let quoted = serde_json::to_string(name).map_err(|_| Unavailable::Invalid)?;
-    Ok(format!("{:indent$}{LIST_ITEM_PREFIX}{quoted}", ""))
 }
 
 fn list_indent<'a>(rows: impl Iterator<Item = &'a String>) -> Section<usize> {
@@ -292,7 +282,10 @@ fn merged_list(head: &str, existing: &[String], items: &BTreeSet<String>) -> Sec
     let owned = items
         .iter()
         .filter(|item| !present.contains(item.as_str()))
-        .map(|item| quoted_item(indent, item).map(|row| format!("{row}{OWNED_ITEM_MARK}")))
+        .map(|item| {
+            let quoted = serde_json::to_string(item).map_err(|_| Unavailable::Invalid)?;
+            Ok(format!("{:indent$}{LIST_ITEM_PREFIX}{quoted}{OWNED_ITEM_MARK}", ""))
+        })
         .collect::<Section<Vec<_>>>()?;
     let rows = kept.cloned().chain(owned).collect::<Vec<_>>();
     if rows.is_empty() {
@@ -310,7 +303,7 @@ fn upsert_text(
 ) -> Section<String> {
     let ini = separator == NPMRC_SEPARATOR;
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let scope = lines.iter().take_while(|row| !is_header(row)).count();
+    let scope = lines.iter().take_while(|row| !row.trim_start().starts_with(SECTION_OPEN)).count();
     let flow = lines
         .iter()
         .map(|row| row.trim())
@@ -490,10 +483,6 @@ fn ignored_id(item: &Value) -> Option<&str> {
     item.as_str().or_else(|| item.as_inline_table()?.get("id")?.as_str())
 }
 
-fn owned_reason(reason: &str, until: Datetime) -> String {
-    format!("{reason}{OWNED_REASON_PREFIX}{until}{OWNED_REASON_SUFFIX}")
-}
-
 fn exported_entry(item: &Value) -> bool {
     item.as_inline_table()
         .and_then(|entry| entry.get("reason")?.as_str())
@@ -527,15 +516,20 @@ fn deny_config(context: &ExportContext, waivers: &[Waiver<'_>]) -> Section<Optio
             }
             let mut entry = InlineTable::new();
             entry.insert("id", waiver.advisory.into());
-            entry.insert("reason", owned_reason(&waiver.policy.reason, waiver.until).into());
+            entry.insert(
+                "reason",
+                format!(
+                    "{}{OWNED_REASON_PREFIX}{}{OWNED_REASON_SUFFIX}",
+                    waiver.policy.reason, waiver.until
+                )
+                .into(),
+            );
             ignore.push(Value::InlineTable(entry));
         }
     }
     let content = document.to_string();
-    let unchanged = match context.existing.get(DENY_CONFIG_PATH) {
-        Some(text) => *text == content,
-        None => waivers.is_empty(),
-    };
+    let unchanged =
+        context.existing.get(DENY_CONFIG_PATH).map_or(waivers.is_empty(), |text| *text == content);
     (!unchanged).then(|| context.file(DENY_CONFIG_PATH, content, &DENY_NOTES)).transpose()
 }
 
@@ -553,12 +547,15 @@ fn active_waivers(state: &DependencyPolicyState, today: i64) -> Section<Vec<Waiv
 }
 
 fn refuse_scoped(state: &DependencyPolicyState, today: i64) -> Section<()> {
-    match state.policies.iter().find(|policy| {
-        policy.manifest.is_some() && policy.kind != PolicyKind::Defer && is_active(policy, today)
-    }) {
-        Some(policy) => Err(Unavailable::Scoped { package: policy.package.clone() }),
-        None => Ok(()),
-    }
+    state
+        .policies
+        .iter()
+        .find(|policy| {
+            policy.manifest.is_some()
+                && policy.kind != PolicyKind::Defer
+                && is_active(policy, today)
+        })
+        .map_or(Ok(()), |policy| Err(Unavailable::Scoped { package: policy.package.clone() }))
 }
 
 fn section(tool: ConfigTool, files: Section<Vec<ConfigFile>>) -> ConfigSection {

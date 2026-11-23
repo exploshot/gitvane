@@ -31,9 +31,10 @@ use crate::molecules::{
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::theme;
 
-pub type LayoutAction = Rc<dyn Fn(DiffLayout, &mut App)>;
-pub type ModeAction = Rc<dyn Fn(DiffMode, &mut App)>;
-pub type InspectAction = Rc<dyn Fn(InspectionMode, &mut App)>;
+pub type ChoiceAction<T> = Rc<dyn Fn(T, &mut App)>;
+pub type LayoutAction = ChoiceAction<DiffLayout>;
+pub type ModeAction = ChoiceAction<DiffMode>;
+pub type InspectAction = ChoiceAction<InspectionMode>;
 pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
@@ -319,7 +320,7 @@ fn breadcrumb(paths: FilePaths) -> Div {
 fn choice_switch<T: Copy + PartialEq + 'static>(
     current: Option<T>,
     options: [(T, &'static str, &'static str); 2],
-    action: &Rc<dyn Fn(T, &mut App)>,
+    action: &ChoiceAction<T>,
 ) -> Div {
     segmented_control(
         options

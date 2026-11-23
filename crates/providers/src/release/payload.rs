@@ -144,15 +144,15 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
             within = Some(version);
         }
     }
+    let latest = versions.iter().max_by(|left, right| left.0.cmp(&right.0));
     let mut release_days = BTreeMap::new();
     for (version, stamp) in &versions {
         if let Some(stamp) = stamp
-            && version >= installed
+            && (version >= installed || latest.is_some_and(|(top, _)| top == version))
         {
             release_days.insert(version.to_string(), release_day(ecosystem, stamp)?);
         }
     }
-    let latest = versions.iter().max_by(|left, right| left.0.cmp(&right.0));
     match latest {
         Some((version, stamp)) => {
             let latest_release_day =

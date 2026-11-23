@@ -996,6 +996,16 @@ where
                 ReleaseStatus::PolicyEvaluationFailed
             }
         };
+        let release_days = availability
+            .release_days
+            .into_iter()
+            .filter(|(version, _)| {
+                *version == resolved.version
+                    || *version == latest
+                    || availability.latest_within_constraint.as_ref() == Some(version)
+                    || row.findings.iter().any(|finding| finding.fixed_versions.contains(version))
+            })
+            .collect();
         fetch.rows.push(DependencyReleaseRow {
             identity: row.identity.clone(),
             resolved_version: resolved.version.clone(),
@@ -1004,7 +1014,7 @@ where
             update,
             status,
             latest_release_day: availability.latest_release_day,
-            release_days: availability.release_days.clone(),
+            release_days,
         });
     }
     Ok(ReleaseFetch::Fetched(fetch))

@@ -16,3 +16,11 @@ pub fn color_swatch(color: u32, selected: bool) -> Div {
 pub fn status_dot(color: u32) -> Div {
     div().size(px(theme::STATUS_DOT_PX)).rounded_full().bg(rgb(color))
 }
+
+pub fn hollow_dot(color: u32) -> Div {
+    div()
+        .size(px(theme::STATUS_DOT_PX))
+        .rounded_full()
+        .border(px(theme::DEPENDENCY_DOT_HOLLOW_BORDER_PX))
+        .border_color(rgb(color))
+}

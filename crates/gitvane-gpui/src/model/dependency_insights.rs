@@ -218,8 +218,17 @@ pub struct DependencyOriginView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDetailHeadView {
+    pub version: String,
+    pub ecosystem: &'static str,
+    pub manifest: String,
+    pub direct: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDetailView {
     pub name: String,
+    pub head: Option<DependencyDetailHeadView>,
     pub origin: Option<DependencyOriginView>,
     pub status: DependencyStatus,
     pub summary: String,
@@ -512,6 +521,7 @@ fn detail_view(
     let unknown = status_copy(Some(DependencyInsightStatus::Unknown));
     DependencyDetailView {
         name: name.to_owned(),
+        head: None,
         origin: None,
         status: if own.is_empty() { unknown } else { status },
         summary,
@@ -847,23 +857,23 @@ fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, 
             cooldown_bypassed.then(|| copy::DEPENDENCY_STATUS_COOLDOWN_BYPASSED.to_owned()),
         ),
         UpdateStatus::Waived { expires_day } => (
-            status_badge(copy::DEPENDENCY_STATUS_WAIVED, BadgeTone::Neutral, IconName::EyeOff),
+            status_badge(copy::DEPENDENCY_STATUS_WAIVED, BadgeTone::Accent, IconName::EyeOff),
             days_left(*expires_day),
         ),
         UpdateStatus::Cooling { days_left } => (
-            status_badge(copy::DEPENDENCY_STATUS_COOLING, BadgeTone::Neutral, IconName::Clock),
+            status_badge(copy::DEPENDENCY_STATUS_COOLING, BadgeTone::Teal, IconName::Clock),
             Some(copy::dependency_status_days_left(*days_left)),
         ),
         UpdateStatus::Deferred { days_left: remaining } => (
-            status_badge(copy::DEPENDENCY_STATUS_DEFERRED, BadgeTone::Neutral, IconName::Clock),
+            status_badge(copy::DEPENDENCY_STATUS_DEFERRED, BadgeTone::Info, IconName::Clock),
             remaining.map(copy::dependency_status_days_left),
         ),
         UpdateStatus::Skipped { version, .. } => (
-            status_badge(copy::DEPENDENCY_STATUS_SKIPPED, BadgeTone::Neutral, IconName::EyeOff),
+            status_badge(copy::DEPENDENCY_STATUS_SKIPPED, BadgeTone::Accent, IconName::EyeOff),
             Some(version.clone()),
         ),
         UpdateStatus::Stayed { version, .. } => (
-            status_badge(copy::DEPENDENCY_STATUS_STAYED, BadgeTone::Neutral, IconName::EyeOff),
+            status_badge(copy::DEPENDENCY_STATUS_STAYED, BadgeTone::Accent, IconName::EyeOff),
             Some(version.clone()),
         ),
         UpdateStatus::Outdated { lapsed } => (
@@ -1075,7 +1085,6 @@ pub struct DependencyInventoryRowView {
     pub name: String,
     pub version: String,
     pub ecosystem: &'static str,
-    pub via: Option<String>,
     pub manifest: String,
     pub direct: bool,
     pub wanted: Option<String>,
@@ -1196,17 +1205,11 @@ fn inventory_row_view(
     facts: &NodeFacts,
     state: &InventoryState,
 ) -> DependencyInventoryRowView {
-    let via = match &node.relation {
-        DependencyRelation::Transitive { parents, .. } => parents
-            .first()
-            .map(|parent| copy::dependency_via(&parent.name, parents.len().saturating_sub(1))),
-        DependencyRelation::Direct => None,
-    };
     let update = facts.update().map(|update| {
         let tone = match update {
-            UpdateKind::Patch => BadgeTone::Neutral,
-            UpdateKind::Minor => BadgeTone::Warning,
-            UpdateKind::Major => BadgeTone::Danger,
+            UpdateKind::Patch => BadgeTone::Info,
+            UpdateKind::Minor => BadgeTone::Accent,
+            UpdateKind::Major => BadgeTone::Pink,
         };
         (update_name(update), tone)
     });
@@ -1215,7 +1218,6 @@ fn inventory_row_view(
         name: node.identity.name.clone(),
         version: node.resolved_version.clone(),
         ecosystem: ecosystem_tag(node.identity.ecosystem),
-        via,
         manifest: node.manifest.clone(),
         direct: matches!(node.relation, DependencyRelation::Direct),
         wanted: facts.wanted().map(str::to_owned),
@@ -1969,7 +1971,14 @@ impl DependencyInsightsModel {
         let detail = selected.detail.as_ref()?;
         let mut view =
             detail_view(detail, &selected.identity.name, selected.identity.version.as_deref());
-        view.status = self.selected_node()?.1.status;
+        let (node, facts) = self.selected_node()?;
+        view.status = facts.status;
+        view.head = Some(DependencyDetailHeadView {
+            version: node.resolved_version.clone(),
+            ecosystem: ecosystem_tag(node.identity.ecosystem),
+            manifest: node.manifest.clone(),
+            direct: matches!(node.relation, DependencyRelation::Direct),
+        });
         view.facts = self.package_facts();
         let (line, openable) = match &self.inventory.origin {
             OriginLoad::Idle => return Some(view),

@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    muted_text, section_title, virtual_list,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, button,
+    icon_button, muted_text, surface, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -59,7 +59,7 @@ fn toolbar(
             IconButtonKind::Toggle { pressed: sidebar_open },
             action_click(on_action, DependencyAction::ToggleSidebar),
         ))
-        .child(div().w(px(theme::DEPENDENCY_SEARCH_WIDTH_PX)).child(search))
+        .child(div().flex_1().min_w_0().child(search))
 }
 
 fn empty(line: &'static str, detail: &'static str) -> Div {
@@ -174,7 +174,6 @@ pub fn dependency_inventory_panel(
         .min_h_0()
         .gap_2()
         .p(px(theme::PANEL_PADDING_X_PX))
-        .child(section_title(copy::DEPENDENCY_INVENTORY_HEADING))
         .child(toolbar)
         .child(dependency_chips(view, on_action))
         .when(view.truncated, |panel| panel.child(muted_text(copy::DEPENDENCY_INVENTORY_TRUNCATED)))
@@ -183,9 +182,18 @@ pub fn dependency_inventory_panel(
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .children(sidebar)
-                .child(div().flex().flex_col().flex_1().min_w_0().child(table))
-                .children(detail),
+                .gap(px(theme::ISLAND_GAP_PX))
+                .children(
+                    sidebar
+                        .map(|sidebar| surface(SurfaceVariant::Island).flex_none().child(sidebar)),
+                )
+                .child(surface(SurfaceVariant::Island).flex_1().min_w_0().child(table))
+                .children(detail.map(|detail| {
+                    surface(SurfaceVariant::Island)
+                        .flex_none()
+                        .w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX))
+                        .child(detail.w_full())
+                })),
         )
         .when(view.packages > 0, |panel| panel.child(footer(view)))
 }

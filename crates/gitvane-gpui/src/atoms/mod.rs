@@ -29,7 +29,7 @@ mod tooltip;
 mod virtual_list;
 
 pub use avatar::avatar;
-pub use badge::{BadgeTone, badge, health_dot, icon_badge};
+pub use badge::{BadgeTone, badge, health_dot, icon_badge, outline_chip, tinted_badge};
 pub use button::{ButtonKind, back_action, button, chevron_action, control_button, text_action};
 pub use count_badge::count_badge;
 pub use diff_line::{
@@ -40,7 +40,7 @@ pub use icon::{
     IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,
 };
 pub use icon_button::{IconButtonKind, icon_button};
-pub use label::{caps_title, heading, meta_text, muted_text, section_title};
+pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
 pub(crate) use lane_canvas::{arrowhead, stroke};
 pub use markdown_text::markdown_text;
@@ -61,7 +61,7 @@ pub use skeleton::skeleton_line;
 pub use slider::{percent_slider, slider_percent, slider_state};
 pub use split_handle::{split_gutter, split_handle, split_pane_handle};
 pub use status_code::status_code;
-pub use status_dot::{color_swatch, status_dot};
+pub use status_dot::{color_swatch, hollow_dot, status_dot};
 pub use stepper::stepper;
 pub use surface::{
     SurfaceStyle, SurfaceVariant, dialog_panel, opaque_surface, surface, surface_style,

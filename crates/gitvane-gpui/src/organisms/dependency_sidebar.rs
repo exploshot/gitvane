@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
@@ -236,8 +236,6 @@ pub fn dependency_sidebar(
         .w(px(theme::DEPENDENCY_SIDEBAR_WIDTH_PX))
         .h_full()
         .p(px(theme::PANEL_PADDING_X_PX))
-        .border_r_1()
-        .border_color(rgb(theme::palette().border))
         .id(DEPENDENCIES_SIDEBAR_SELECTOR)
         .overflow_y_scroll()
         .child(view_section(&props, on_action))

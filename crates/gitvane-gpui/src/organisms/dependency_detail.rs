@@ -5,7 +5,7 @@ use super::dependency_package_facts::{dependency_package_facts, lines};
 use super::dependency_policy_form::PolicyHost;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click,
-    badge, button, icon_button, muted_text, pressable, section_title,
+    badge, button, icon_button, mono_text, muted_text, outline_chip, pressable, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,7 +14,8 @@ use crate::element_ids::{
     DEPENDENCY_SURFACE_PANE, DEPENDENCY_SYNC_ID,
 };
 use crate::model::{
-    DependencyAction, DependencyDeltaDetailView, DependencyDetailView, DependencyOriginView,
+    DependencyAction, DependencyDeltaDetailView, DependencyDetailHeadView, DependencyDetailView,
+    DependencyOriginView,
 };
 use crate::molecules::{dependency_entry, dependency_status_icon};
 use crate::theme;
@@ -48,6 +49,27 @@ fn online_pill(online: bool) -> impl IntoElement {
         .child(badge(label, tone))
 }
 
+fn chip_row(head: &DependencyDetailHeadView) -> Div {
+    let ecosystem = if head.ecosystem == copy::DEPENDENCY_ECOSYSTEM_NPM {
+        BadgeTone::Teal
+    } else {
+        BadgeTone::Warning
+    };
+    let relation = if head.direct {
+        copy::DEPENDENCY_DETAIL_DIRECT
+    } else {
+        copy::DEPENDENCY_DETAIL_TRANSITIVE
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1()
+        .child(outline_chip(head.ecosystem, ecosystem))
+        .child(outline_chip(relation, BadgeTone::Neutral))
+        .child(outline_chip(SharedString::from(head.manifest.clone()), BadgeTone::Neutral))
+}
+
 fn close_button(on_action: &ActionHandler<DependencyAction>) -> impl IntoElement {
     icon_button(
         DEPENDENCY_DETAIL_CLOSE_ID,
@@ -64,14 +86,9 @@ fn pane_frame() -> Stateful<Div> {
         .id(DEPENDENCY_DETAIL_SELECTOR)
         .flex()
         .flex_col()
-        .flex_none()
         .gap_2()
-        .w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX))
         .h_full()
         .p(px(theme::PANEL_PADDING_X_PX))
-        .border_l_1()
-        .border_color(rgb(theme::palette().border))
-        .bg(rgb(theme::palette().surface_raised))
         .overflow_y_scroll()
 }
 
@@ -102,6 +119,9 @@ pub fn dependency_detail_pane(
         .gap_2()
         .child(dependency_status_icon(DEPENDENCY_SURFACE_PANE, &view.name, view.status))
         .child(div().min_w_0().truncate().child(SharedString::from(view.name.clone())))
+        .children(view.head.as_ref().map(|head| {
+            mono_text(SharedString::from(head.version.clone()), theme::palette().text_muted)
+        }))
         .child(
             div()
                 .ml_auto()
@@ -145,6 +165,8 @@ pub fn dependency_detail_pane(
         ));
     pane_frame()
         .child(heading)
+        .children(view.head.as_ref().map(chip_row))
+        .child(div().flex().child(badge(view.status.text, view.status.tone)))
         .child(muted_text(SharedString::from(view.summary.clone())))
         .child(actions)
         .children(view.origin.as_ref().map(|origin| origin_row(origin, on_action)))

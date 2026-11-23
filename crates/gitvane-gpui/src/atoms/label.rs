@@ -26,3 +26,11 @@ pub fn muted_text(text: impl Into<SharedString>) -> Div {
 pub fn meta_text(text: impl Into<SharedString>) -> Div {
     div().text_xs().text_color(rgb(theme::palette().text_muted)).child(text.into())
 }
+
+pub fn mono_text(text: impl Into<SharedString>, color: u32) -> Div {
+    div()
+        .text_size(px(theme::TYPE_MONO_PX))
+        .font_family(theme::MONO_FONT_FAMILY)
+        .text_color(rgb(color))
+        .child(text.into())
+}

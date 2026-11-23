@@ -5,7 +5,7 @@ use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, ClickEvent, Context, Deferred, Div, Entity,
     EventEmitter, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, Pixels,
-    Point, Stateful, Styled, Window, deferred,
+    Point, Stateful, Styled, Window, deferred, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
@@ -137,7 +137,15 @@ impl RepositoryView {
     pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let selected = self.dependency_path()?;
         let view = self.dependencies_in(self.shown_slot()).detail_view(selected)?;
-        Some(dependency_detail_pane(&view, None, &self.dependency_handler(cx)))
+        let palette = theme::palette();
+        Some(
+            dependency_detail_pane(&view, None, &self.dependency_handler(cx))
+                .flex_none()
+                .w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX))
+                .border_l_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.surface_raised)),
+        )
     }
 
     fn open_dependency_detail(&mut self, name: &str, cx: &mut Context<Self>) {

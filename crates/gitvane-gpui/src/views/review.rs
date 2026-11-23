@@ -1401,6 +1401,7 @@ impl Render for ReviewView {
                 on_close: &on_close,
                 close_focus: &self.close_focus,
                 on_edit: None,
+                tools: None,
                 on_context: &no_context,
                 on_less_all: &no_less,
                 on_hunk_step: &on_hunk_step,

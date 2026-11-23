@@ -153,7 +153,11 @@ async fn apply_hunk(id: String, target: &Target, staged: bool) -> Result<Output,
 async fn read_hunk_file(path: &str, target: &Target, staged: bool) -> Result<DiffFile, Failure> {
     let diff_target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
     let result =
-        target.read(ReadOperation::DiffFile { target: diff_target, path: path.to_owned() }).await?;
+        target.read(ReadOperation::DiffFile {
+                target: diff_target,
+                path: path.to_owned(),
+                ignore_whitespace: false,
+            }).await?;
     let command = if staged { UNSTAGE_COMMAND } else { STAGE_COMMAND };
     let ReadResult::DiffFile(file) = result else {
         return Err(crate::reply::result_mismatch(command));

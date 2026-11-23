@@ -2257,12 +2257,28 @@ impl RepositoryRuntime {
         sha: String,
         parents: Vec<String>,
         file: String,
+        ignore_whitespace: bool,
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
             let target = commit_diff_target(&sha, &parents);
-            let read = ReadOperation::DiffFile { target, path: file };
+            let read = ReadOperation::DiffFile { target, path: file, ignore_whitespace };
             Ok(vec![session.load(path, read).await?.into_diff_file()?])
+        })
+    }
+
+    pub fn file_at_revision(
+        &self,
+        path: PathBuf,
+        file: String,
+        revision: String,
+    ) -> RuntimeFuture<Vec<u8>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::FileAtRevision { path: file, revision })
+                .await?
+                .into_file_at_revision()
         })
     }
 

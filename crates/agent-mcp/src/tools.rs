@@ -119,7 +119,7 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
             let file = source
                 .read(
                     grant,
-                    ReadOperation::DiffFile { target, path: path.to_owned() },
+                    ReadOperation::DiffFile { target, path: path.to_owned(), ignore_whitespace: false },
                     checkpoint.clone(),
                 )
                 .await?
@@ -134,7 +134,11 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
             source
                 .read(
                     grant,
-                    ReadOperation::DiffFile { target, path: request.path.as_str().to_owned() },
+                    ReadOperation::DiffFile {
+                        target,
+                        path: request.path.as_str().to_owned(),
+                        ignore_whitespace: false,
+                    },
                     checkpoint.clone(),
                 )
                 .await?

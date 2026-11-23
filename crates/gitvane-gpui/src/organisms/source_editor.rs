@@ -12,15 +12,20 @@ use crate::theme;
 
 pub type SourceAction = Rc<dyn Fn(&mut App)>;
 
+#[derive(Clone, Copy)]
+pub struct SourceActions<'a> {
+    pub on_save: &'a SourceAction,
+    pub on_cancel: &'a SourceAction,
+    pub on_reload: &'a SourceAction,
+}
+
 pub struct SourceEditor<'a> {
     pub path: &'a str,
     pub input: Stateful<Div>,
     pub dirty: bool,
     pub saving: bool,
     pub stale: bool,
-    pub on_save: &'a SourceAction,
-    pub on_cancel: &'a SourceAction,
-    pub on_reload: &'a SourceAction,
+    pub actions: Option<SourceActions<'a>>,
 }
 
 fn action(
@@ -39,15 +44,19 @@ pub fn source_editor(props: SourceEditor) -> Div {
         (false, true) => Some(copy::SOURCE_DIRTY),
         (false, false) => None,
     };
-    let mut actions = div().flex().gap_3();
-    if props.stale {
-        actions =
-            actions.child(action(SOURCE_RELOAD_ID, copy::SOURCE_RELOAD, true, props.on_reload));
-    }
-    let can_save = props.dirty && !props.saving;
-    actions = actions
-        .child(action(SOURCE_SAVE_ID, copy::SOURCE_SAVE, can_save, props.on_save))
-        .child(action(SOURCE_CANCEL_ID, copy::SOURCE_CANCEL, !props.saving, props.on_cancel));
+    let actions = props.actions.map(|handlers| {
+        let can_save = props.dirty && !props.saving;
+        div()
+            .flex()
+            .gap_3()
+            .children(
+                props.stale.then(|| {
+                    action(SOURCE_RELOAD_ID, copy::SOURCE_RELOAD, true, handlers.on_reload)
+                }),
+            )
+            .child(action(SOURCE_SAVE_ID, copy::SOURCE_SAVE, can_save, handlers.on_save))
+            .child(action(SOURCE_CANCEL_ID, copy::SOURCE_CANCEL, !props.saving, handlers.on_cancel))
+    });
     div()
         .debug_selector(|| SOURCE_EDITOR_SELECTOR.to_owned())
         .flex()
@@ -72,6 +81,6 @@ pub fn source_editor(props: SourceEditor) -> Div {
                 .justify_between()
                 .text_color(rgb(theme::palette().text_muted))
                 .child(div().children(note))
-                .child(actions),
+                .children(actions),
         )
 }

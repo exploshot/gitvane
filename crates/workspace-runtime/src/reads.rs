@@ -297,6 +297,7 @@ pub enum ReadOperation {
     DiffFile {
         target: DiffTarget,
         path: String,
+        ignore_whitespace: bool,
     },
     ImageBlob {
         oid: String,
@@ -1672,9 +1673,15 @@ fn dispatch_read(
                 checkpoint,
             )?))
         }
-        ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
-            git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
-        )),
+        ReadOperation::DiffFile { target, path: file, ignore_whitespace } => {
+            Ok(ReadResult::DiffFile(git_engine::get_diff_file_with_checkpoint(
+                path,
+                &target,
+                &file,
+                ignore_whitespace,
+                checkpoint,
+            )?))
+        }
         ReadOperation::ImageBlob { oid } => {
             Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
         }

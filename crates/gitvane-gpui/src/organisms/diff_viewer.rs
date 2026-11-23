@@ -13,14 +13,16 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR,
-    DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID,
-    DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR,
-    DIFF_PREVIOUS_HUNK_ID, diff_agent_marker_id, diff_line_id, diff_line_selector,
+    DIFF_BLAME_ID, DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID,
+    DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID,
+    DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_DIFF_ID,
+    DIFF_MODE_FILE_ID, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID,
+    DIFF_WHITESPACE_ID, diff_agent_marker_id, diff_line_id, diff_line_selector,
 };
 use crate::model::{
-    AgentSuggestionRow, DependencyInsightsModel, DiffLayout, DiffLineView, DiffModel, DiffRow,
-    DiffStatus, Emphasis, FileHeader, FilePaths, ImagePreview, LineAnchor, LineToken,
+    AgentSuggestionRow, DependencyInsightsModel, DiffLayout, DiffLineView, DiffMode, DiffModel,
+    DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths, ImagePreview, InspectionMode, LineAnchor,
+    LineToken,
 };
 use crate::molecules::{
     GapAction, HunkStep, HunkStepper, Segment, context_gap, empty_state, hunk_header, hunk_stepper,
@@ -29,6 +31,8 @@ use crate::molecules::{
 use crate::theme;
 
 pub type LayoutAction = Rc<dyn Fn(DiffLayout, &mut App)>;
+pub type ModeAction = Rc<dyn Fn(DiffMode, &mut App)>;
+pub type InspectAction = Rc<dyn Fn(InspectionMode, &mut App)>;
 pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
@@ -54,6 +58,13 @@ pub struct DependencyLens<'a> {
     pub on_token: &'a TokenHover,
 }
 
+#[derive(Clone, Copy)]
+pub struct DiffTools<'a> {
+    pub on_mode: &'a ModeAction,
+    pub on_inspect: &'a InspectAction,
+    pub on_whitespace: &'a FocusAction,
+}
+
 pub struct DiffViewer<'a> {
     pub model: &'a DiffModel,
     pub scroll: &'a ScrollHandle,
@@ -64,6 +75,7 @@ pub struct DiffViewer<'a> {
     pub on_close: &'a CloseAction,
     pub close_focus: &'a FocusHandle,
     pub on_edit: Option<&'a FocusAction>,
+    pub tools: Option<DiffTools<'a>>,
     pub on_context: &'a GapAction,
     pub on_less_all: &'a FocusAction,
     pub on_hunk_step: &'a HunkStepAction,
@@ -296,22 +308,70 @@ fn breadcrumb(paths: FilePaths) -> Div {
         }))
 }
 
+fn choice_switch<T: Copy + PartialEq + 'static>(
+    current: T,
+    options: [(T, &'static str, &'static str); 2],
+    action: &Rc<dyn Fn(T, &mut App)>,
+) -> Div {
+    segmented_control(
+        options
+            .into_iter()
+            .map(|(choice, id, label)| {
+                let action = Rc::clone(action);
+                Segment {
+                    id: SharedString::from(id),
+                    label: SharedString::from(label),
+                    active: current == choice,
+                    enabled: true,
+                    focus: None,
+                    on_click: Box::new(move |_, _, cx| action(choice, cx)),
+                }
+            })
+            .collect(),
+    )
+}
+
 fn layout_switch(current: DiffLayout, on_layout: &LayoutAction) -> Div {
-    let option = |layout: DiffLayout, id: &'static str| {
-        let action = Rc::clone(on_layout);
-        Segment {
-            id: SharedString::from(id),
-            label: SharedString::from(layout.label()),
-            active: current == layout,
-            enabled: true,
-            focus: None,
-            on_click: Box::new(move |_, _, cx| action(layout, cx)),
-        }
-    };
-    segmented_control(vec![
-        option(DiffLayout::Unified, DIFF_LAYOUT_UNIFIED_ID),
-        option(DiffLayout::Split, DIFF_LAYOUT_SPLIT_ID),
-    ])
+    choice_switch(
+        current,
+        [
+            (DiffLayout::Unified, DIFF_LAYOUT_UNIFIED_ID, DiffLayout::Unified.label()),
+            (DiffLayout::Split, DIFF_LAYOUT_SPLIT_ID, DiffLayout::Split.label()),
+        ],
+        on_layout,
+    )
+}
+
+fn mode_switch(current: DiffMode, on_mode: &ModeAction) -> Div {
+    choice_switch(
+        current,
+        [
+            (DiffMode::File, DIFF_MODE_FILE_ID, DiffMode::File.label()),
+            (DiffMode::Diff, DIFF_MODE_DIFF_ID, DiffMode::Diff.label()),
+        ],
+        on_mode,
+    )
+}
+
+fn inspect_button(
+    mode: InspectionMode,
+    id: &'static str,
+    on_inspect: &InspectAction,
+) -> Stateful<Div> {
+    let inspect = Rc::clone(on_inspect);
+    button(ButtonKind::Secondary, id, mode.label(), true, move |_, _, cx| inspect(mode, cx))
+}
+
+fn whitespace_toggle(model: &DiffModel, on_whitespace: &FocusAction) -> Stateful<Div> {
+    let toggle = Rc::clone(on_whitespace);
+    let pressed = model.ignore_whitespace();
+    icon_button(
+        DIFF_WHITESPACE_ID,
+        IconName::EyeOff,
+        copy::DIFF_IGNORE_WHITESPACE,
+        IconButtonKind::Toggle { pressed },
+        move |_, _, cx| toggle(cx),
+    )
 }
 
 fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
@@ -330,16 +390,29 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
         .py_1()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(div().children(props.on_edit.map(|edit| {
-            let edit = Rc::clone(edit);
-            button(
-                ButtonKind::Secondary,
-                DIFF_EDIT_ID,
-                copy::DIFF_EDIT_IN_WORKING_DIRECTORY,
-                true,
-                move |_, _, cx| edit(cx),
-            )
-        })))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
+                .children(props.on_edit.map(|edit| {
+                    let edit = Rc::clone(edit);
+                    button(
+                        ButtonKind::Secondary,
+                        DIFF_EDIT_ID,
+                        copy::DIFF_EDIT_IN_WORKING_DIRECTORY,
+                        true,
+                        move |_, _, cx| edit(cx),
+                    )
+                }))
+                .children(props.tools.map(|tools| mode_switch(model.mode(), tools.on_mode)))
+                .children(props.tools.map(|tools| {
+                    inspect_button(InspectionMode::Blame, DIFF_BLAME_ID, tools.on_inspect)
+                }))
+                .children(props.tools.map(|tools| {
+                    inspect_button(InspectionMode::History, DIFF_HISTORY_ID, tools.on_inspect)
+                })),
+        )
         .child(
             div()
                 .flex()
@@ -356,6 +429,12 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                         move |_, _, cx| less(cx),
                     )
                 }))
+                .children(
+                    props
+                        .tools
+                        .filter(|_| model.mode() == DiffMode::Diff)
+                        .map(|tools| whitespace_toggle(model, tools.on_whitespace)),
+                )
                 .child(layout_switch(model.layout(), on_layout))
                 .child(icon_button(
                     DIFF_FOCUS_ID,
@@ -367,7 +446,7 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
         )
 }
 
-fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
+pub fn diff_header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let model = props.model;
     let close = Rc::clone(props.on_close);
     let top = scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX);
@@ -450,5 +529,12 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                 .into_any_element()
         }
     };
-    div().flex().flex_col().flex_1().min_w_0().min_h_0().child(header(props, on_layout)).child(body)
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(diff_header(props, on_layout))
+        .child(body)
 }

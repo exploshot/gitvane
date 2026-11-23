@@ -277,7 +277,7 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
         ReadOperation::Status {},
         ReadOperation::Diff { target: target.clone() },
         ReadOperation::DiffFiles { target: target.clone(), tracked_only: false },
-        ReadOperation::DiffFile { target, path: FIXTURE_FILE.to_owned() },
+        ReadOperation::DiffFile { target, path: FIXTURE_FILE.to_owned(), ignore_whitespace: false },
     ];
     for operation in operations.clone() {
         tokio::time::timeout(
@@ -401,6 +401,7 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
         ReadOperation::DiffFile {
             target: DiffTarget::WorkdirToIndex,
             path: FIXTURE_FILE.to_owned(),
+            ignore_whitespace: false,
         },
     ];
     let reads = timed.into_iter().map(|operation| {
@@ -432,6 +433,7 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
             ReadOperation::DiffFile {
                 target: DiffTarget::WorkdirToIndex,
                 path: ADDED_FILE.to_owned(),
+                ignore_whitespace: false,
             },
         ),
     )
@@ -451,6 +453,7 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
             ReadOperation::DiffFile {
                 target: DiffTarget::WorkdirToIndex,
                 path: FIXTURE_FILE.to_owned(),
+                ignore_whitespace: false,
             },
         ),
     )

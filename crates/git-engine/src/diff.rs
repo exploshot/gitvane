@@ -862,18 +862,19 @@ fn config_identity_value(config: &git2::Config, key: &str) -> Result<Option<Stri
 }
 
 pub fn get_diff_file(repo_path: &str, target: &DiffTarget, path: &str) -> Result<DiffFile, Error> {
-    get_diff_file_with_checkpoint(repo_path, target, path, &|| Ok(()))
+    get_diff_file_with_checkpoint(repo_path, target, path, false, &|| Ok(()))
 }
 
 pub fn get_diff_file_with_checkpoint(
     repo_path: &str,
     target: &DiffTarget,
     path: &str,
+    ignore_whitespace: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<DiffFile, Error> {
     checkpoint()?;
     validated_diff_path(path)?;
-    let files = get_diff_path_validated(repo_path, target, path, checkpoint)?;
+    let files = get_diff_path_validated(repo_path, target, path, ignore_whitespace, checkpoint)?;
     files
         .into_iter()
         .find(|file| {
@@ -890,13 +891,14 @@ pub fn get_diff_path_with_checkpoint(
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     validated_diff_path(path)?;
-    get_diff_path_validated(repo_path, target, path, checkpoint)
+    get_diff_path_validated(repo_path, target, path, false, checkpoint)
 }
 
 fn get_diff_path_validated(
     repo_path: &str,
     target: &DiffTarget,
     path: &str,
+    ignore_whitespace: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
@@ -915,7 +917,7 @@ fn get_diff_path_validated(
         } else {
             None
         };
-        let mut diff = pathspec_diff(repo, target, &[path])?;
+        let mut diff = pathspec_diff(repo, target, &[path], ignore_whitespace)?;
         if !path.ends_with('/')
             && let DiffTarget::TreeToWorkdir { sha } = target
             && let Some(index) = selected_delta_index(&diff, Some(path))?
@@ -935,7 +937,7 @@ fn get_diff_path_validated(
                     let mut paths = Vec::with_capacity(candidates.len() + 1);
                     paths.push(path);
                     paths.extend(candidates.iter().map(String::as_str));
-                    let candidate_diff = pathspec_diff(repo, target, &paths)?;
+                    let candidate_diff = pathspec_diff(repo, target, &paths, ignore_whitespace)?;
                     let candidate_index = selected_delta_index(&candidate_diff, Some(path))?;
                     if let Some(candidate_index) = candidate_index {
                         let candidate = candidate_diff
@@ -954,7 +956,7 @@ fn get_diff_path_validated(
                     }
                 }
                 if let Some(partner) = partner {
-                    diff = pathspec_diff(repo, target, &[path, &partner])?;
+                    diff = pathspec_diff(repo, target, &[path, &partner], ignore_whitespace)?;
                 }
             }
         }
@@ -994,6 +996,7 @@ fn get_diff_path_validated(
                     repo,
                     target,
                     &paths.iter().map(String::as_str).collect::<Vec<_>>(),
+                    ignore_whitespace,
                 )?;
             }
         }
@@ -1143,9 +1146,10 @@ fn pathspec_diff<'repo>(
     repo: &'repo Repository,
     target: &DiffTarget,
     paths: &[&str],
+    ignore_whitespace: bool,
 ) -> Result<Diff<'repo>, Error> {
     let mut options = DiffOptions::new();
-    options.disable_pathspec_match(true).show_binary(true);
+    options.disable_pathspec_match(true).show_binary(true).ignore_whitespace(ignore_whitespace);
     for path in paths {
         options.pathspec(crate::path_identity::decode(path)?);
     }

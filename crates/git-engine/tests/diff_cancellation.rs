@@ -48,7 +48,7 @@ fn callback_cancellation_returns_original_typed_error_and_uncancelled_output_is_
         matches!(result, Err(Error::JobCancelled { query_key, sequence: 7, .. }) if query_key == "diff-fixture")
     );
     let selected = Cell::new(0);
-    let result = git_engine::get_diff_file_with_checkpoint(path, &target, "file.txt", &|| {
+    let result = git_engine::get_diff_file_with_checkpoint(path, &target, "file.txt", false, &|| {
         selected.set(selected.get() + 1);
         if selected.get() == 6 { Err(cancelled()) } else { Ok(()) }
     });

@@ -512,6 +512,11 @@ pub fn split_hit_selector(handle_id: &str) -> String {
 pub const DIFF_FOCUS_ID: &str = "diff-focus";
 pub const DIFF_CLOSE_ID: &str = "diff-close";
 pub const DIFF_EDIT_ID: &str = "diff-edit";
+pub const DIFF_MODE_FILE_ID: &str = "diff-mode-file";
+pub const DIFF_MODE_DIFF_ID: &str = "diff-mode-diff";
+pub const DIFF_BLAME_ID: &str = "diff-blame";
+pub const DIFF_HISTORY_ID: &str = "diff-history";
+pub const DIFF_WHITESPACE_ID: &str = "diff-whitespace";
 pub const SOURCE_EDITOR_ID: &str = "source-editor";
 pub const SOURCE_EDITOR_SELECTOR: &str = "source-editor-panel";
 pub const SOURCE_SAVE_ID: &str = "source-save";

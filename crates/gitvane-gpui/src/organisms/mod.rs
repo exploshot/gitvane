@@ -111,8 +111,9 @@ pub use dependency_insights::{
 pub use dependency_policy_form::PolicyHost;
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
-    AgentMarkers, CloseAction, DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction,
-    LayoutAction, LineAction, diff_viewer, step_hunk,
+    AgentMarkers, CloseAction, DependencyLens, DiffTools, DiffViewer, FocusAction, HunkAction,
+    HunkStepAction, InspectAction, LayoutAction, LineAction, ModeAction, diff_header, diff_viewer,
+    step_hunk,
 };
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, discard_confirmation, modal_frame, modal_frame_sized,
@@ -198,7 +199,7 @@ pub use settings_tree::{
 };
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
-pub use source_editor::{SourceAction, SourceEditor, source_editor};
+pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor};
 pub use stack::{StackFormView, StackHandler, StackSide, stack_panel};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use submodule_inspector::submodule_inspector;

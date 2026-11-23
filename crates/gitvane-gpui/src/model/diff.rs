@@ -56,6 +56,22 @@ impl DiffLayout {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiffMode {
+    #[default]
+    Diff,
+    File,
+}
+
+impl DiffMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Diff => copy::DIFF_MODE_DIFF,
+            Self::File => copy::DIFF_MODE_FILE,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffStatus {
     Idle,
@@ -557,6 +573,8 @@ pub fn flatten(
 pub struct DiffModel {
     gate: LoadGate,
     layout: DiffLayout,
+    mode: DiffMode,
+    ignore_whitespace: bool,
     anchoring: Anchoring,
     status: DiffStatus,
     files: Vec<DiffFile>,
@@ -573,6 +591,8 @@ impl Default for DiffModel {
         Self {
             gate: LoadGate::default(),
             layout: DiffLayout::default(),
+            mode: DiffMode::default(),
+            ignore_whitespace: false,
             anchoring: Anchoring::default(),
             status: DiffStatus::Idle,
             files: Vec::new(),
@@ -742,6 +762,22 @@ impl DiffModel {
     pub fn set_layout(&mut self, layout: DiffLayout) {
         self.layout = layout;
         self.reflow();
+    }
+
+    pub fn mode(&self) -> DiffMode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: DiffMode) {
+        self.mode = mode;
+    }
+
+    pub fn ignore_whitespace(&self) -> bool {
+        self.ignore_whitespace
+    }
+
+    pub fn toggle_ignore_whitespace(&mut self) {
+        self.ignore_whitespace = !self.ignore_whitespace;
     }
 
     fn reflow(&mut self) {

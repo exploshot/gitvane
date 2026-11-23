@@ -34,7 +34,8 @@ use super::dependency_facets::{
     RelationFacet, StatusFacet, policy_applies, policy_views,
 };
 use super::dependency_policy_form::{
-    PackageFactsView, PolicyDraft, PolicyField, PolicyTarget, VersionRowView, policy_card,
+    AdvisoryCardView, ChangelogLineView, PackageFactsView, PolicyDraft, PolicyField, PolicyTarget,
+    TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use crate::atoms::{BadgeTone, IconName};
@@ -46,8 +47,17 @@ const MILLIS_PER_SECOND: i64 = 1000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DependencyStatus {
     pub text: &'static str,
+    pub label: &'static str,
     pub tone: BadgeTone,
     pub icon: IconName,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum StatusNote {
+    #[default]
+    None,
+    Inline(String),
+    Marker(String, BadgeTone),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +194,23 @@ pub fn ecosystem_tag(ecosystem: Ecosystem) -> &'static str {
     }
 }
 
+pub fn ecosystem_tone(ecosystem: Ecosystem) -> BadgeTone {
+    match ecosystem {
+        Ecosystem::Npm => BadgeTone::Teal,
+        Ecosystem::CratesIo => BadgeTone::Warning,
+    }
+}
+
+pub fn severity_style(band: Option<SeverityBand>) -> Option<(&'static str, BadgeTone)> {
+    match band? {
+        SeverityBand::None => None,
+        SeverityBand::Low => Some((copy::DEPENDENCY_SEVERITY_LOW, BadgeTone::Info)),
+        SeverityBand::Medium => Some((copy::DEPENDENCY_SEVERITY_MEDIUM, BadgeTone::Warning)),
+        SeverityBand::High => Some((copy::DEPENDENCY_SEVERITY_HIGH, BadgeTone::Danger)),
+        SeverityBand::Critical => Some((copy::DEPENDENCY_SEVERITY_CRITICAL, BadgeTone::Pink)),
+    }
+}
+
 pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
     match ecosystem {
         Ecosystem::Npm => copy::DEPENDENCY_ECOSYSTEM_NPM,
@@ -218,17 +245,9 @@ pub struct DependencyOriginView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DependencyDetailHeadView {
-    pub version: String,
-    pub ecosystem: &'static str,
-    pub manifest: String,
-    pub direct: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDetailView {
     pub name: String,
-    pub head: Option<DependencyDetailHeadView>,
+    pub row: Option<DependencyInventoryRowView>,
     pub origin: Option<DependencyOriginView>,
     pub status: DependencyStatus,
     pub summary: String,
@@ -293,29 +312,56 @@ pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyS
             BadgeTone::Danger,
             IconName::TriangleAlert,
         ),
-        Some(S::Unknown) => {
-            status_badge(copy::DEPENDENCY_STATUS_UNKNOWN, BadgeTone::Neutral, IconName::Search)
-        }
-        Some(S::Unsupported) => {
-            status_badge(copy::DEPENDENCY_STATUS_UNSUPPORTED, BadgeTone::Neutral, IconName::EyeOff)
-        }
-        Some(S::Stale) => {
-            status_badge(copy::DEPENDENCY_STATUS_STALE, BadgeTone::Warning, IconName::Clock)
-        }
-        Some(S::Offline) => {
-            status_badge(copy::DEPENDENCY_STATUS_OFFLINE, BadgeTone::Neutral, IconName::Globe)
-        }
-        Some(S::Failed) => {
-            status_badge(copy::DEPENDENCY_FAILED, BadgeTone::Danger, IconName::CircleX)
-        }
-        None => {
-            status_badge(copy::DEPENDENCY_STATUS_ABSENT, BadgeTone::Neutral, IconName::FileMinus)
-        }
+        Some(S::Unknown) => short_status(
+            copy::DEPENDENCY_STATUS_UNKNOWN,
+            copy::DEPENDENCY_LABEL_UNKNOWN,
+            BadgeTone::Neutral,
+            IconName::Search,
+        ),
+        Some(S::Unsupported) => short_status(
+            copy::DEPENDENCY_STATUS_UNSUPPORTED,
+            copy::DEPENDENCY_LABEL_UNSUPPORTED,
+            BadgeTone::Neutral,
+            IconName::EyeOff,
+        ),
+        Some(S::Stale) => short_status(
+            copy::DEPENDENCY_STATUS_STALE,
+            copy::DEPENDENCY_LABEL_STALE,
+            BadgeTone::Warning,
+            IconName::Clock,
+        ),
+        Some(S::Offline) => short_status(
+            copy::DEPENDENCY_STATUS_OFFLINE,
+            copy::DEPENDENCY_LABEL_OFFLINE,
+            BadgeTone::Neutral,
+            IconName::Globe,
+        ),
+        Some(S::Failed) => short_status(
+            copy::DEPENDENCY_FAILED,
+            copy::DEPENDENCY_LABEL_FAILED,
+            BadgeTone::Danger,
+            IconName::CircleX,
+        ),
+        None => short_status(
+            copy::DEPENDENCY_STATUS_ABSENT,
+            copy::DEPENDENCY_LABEL_ABSENT,
+            BadgeTone::Neutral,
+            IconName::FileMinus,
+        ),
     }
 }
 
+const fn short_status(
+    text: &'static str,
+    label: &'static str,
+    tone: BadgeTone,
+    icon: IconName,
+) -> DependencyStatus {
+    DependencyStatus { text, label, tone, icon }
+}
+
 const fn status_badge(text: &'static str, tone: BadgeTone, icon: IconName) -> DependencyStatus {
-    DependencyStatus { text, tone, icon }
+    short_status(text, text, tone, icon)
 }
 
 const VULNERABLE_STATUS: DependencyStatus =
@@ -330,9 +376,12 @@ pub(super) fn insight_state(
             status_copy(Some(DependencyInsightStatus::Stale))
         }
         (DependencyInsightStatus::Clear, AdvisoryFreshness::Absent) => status_copy(None),
-        (DependencyInsightStatus::Clear, AdvisoryFreshness::Invalid) => {
-            status_badge(copy::DEPENDENCY_STATUS_INVALID, BadgeTone::Danger, IconName::CircleDot)
-        }
+        (DependencyInsightStatus::Clear, AdvisoryFreshness::Invalid) => short_status(
+            copy::DEPENDENCY_STATUS_INVALID,
+            copy::DEPENDENCY_LABEL_INVALID,
+            BadgeTone::Danger,
+            IconName::CircleDot,
+        ),
         (state, _) => status_copy(Some(state)),
     }
 }
@@ -521,7 +570,7 @@ fn detail_view(
     let unknown = status_copy(Some(DependencyInsightStatus::Unknown));
     DependencyDetailView {
         name: name.to_owned(),
-        head: None,
+        row: None,
         origin: None,
         status: if own.is_empty() { unknown } else { status },
         summary,
@@ -753,20 +802,42 @@ struct ReleaseFacts {
 pub(super) struct NodeFacts {
     facet: StatusFacet,
     status: DependencyStatus,
-    meta: Option<String>,
+    note: StatusNote,
     risk: RiskGroup,
     severity: Option<SeverityBand>,
     release: Option<ReleaseFacts>,
     advisory_ids: Vec<String>,
+    findings: Vec<AdvisoryCardView>,
     pub(super) search: String,
 }
 
-fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<String> {
-    let latest = facts
+fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<TimelineEntryView> {
+    let neutral = |version: &'static str| (version.to_owned(), BadgeTone::Neutral);
+    let tagged = facts
         .latest()
-        .zip(facts.age())
-        .map(|(version, age)| copy::dependency_timeline_latest(version, age));
-    latest.into_iter().chain([copy::dependency_timeline_current(current)]).collect()
+        .map(|version| (version, neutral(copy::DEPENDENCY_VERSION_LATEST)))
+        .into_iter()
+        .chain(facts.wanted().map(|version| (version, neutral(copy::DEPENDENCY_VERSION_WANTED))))
+        .chain(facts.findings.iter().flat_map(|card| {
+            card.fixed_in.iter().map(move |version| {
+                (version.as_str(), (copy::dependency_timeline_fixes(&card.id), BadgeTone::Success))
+            })
+        }))
+        .chain([(current, neutral(copy::DEPENDENCY_VERSION_CURRENT))]);
+    let mut entries: Vec<TimelineEntryView> = Vec::new();
+    for (version, tag) in tagged {
+        match entries.iter_mut().find(|entry| entry.version == version) {
+            Some(entry) => entry.tags.push(tag),
+            None => entries.push(TimelineEntryView {
+                version: version.to_owned(),
+                age_days: (facts.latest() == Some(version)).then_some(facts.age()).flatten(),
+                tags: vec![tag],
+                current: version == current,
+            }),
+        }
+    }
+    entries.sort_by(|left, right| compare_versions(&right.version, &left.version));
+    entries
 }
 
 fn update_name(kind: UpdateKind) -> &'static str {
@@ -777,17 +848,33 @@ fn update_name(kind: UpdateKind) -> &'static str {
     }
 }
 
-fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<String> {
-    facts
-        .latest()
-        .zip(facts.update().map(update_name))
-        .map(|(latest, kind)| copy::dependency_changelog_update(current, latest, kind))
-        .into_iter()
-        .collect()
+fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<ChangelogLineView> {
+    let update = facts.latest().zip(facts.update().map(update_name)).map(|(latest, kind)| {
+        ChangelogLineView {
+            text: copy::dependency_changelog_update(current, latest, kind),
+            security: false,
+        }
+    });
+    let fixes = facts.findings.iter().filter_map(|card| {
+        let fixed = card
+            .fixed_in
+            .iter()
+            .filter(|version| compare_versions(version, current) == Compare::Greater)
+            .filter(|version| {
+                facts.latest().is_none_or(|latest| compare_versions(version, latest).is_le())
+            })
+            .min_by(|left, right| compare_versions(left, right))?;
+        let severity = severity_style(card.band).map(|(label, _)| label);
+        Some(ChangelogLineView {
+            text: copy::dependency_changelog_security(fixed, &card.id, severity),
+            security: true,
+        })
+    });
+    update.into_iter().chain(fixes).collect()
 }
 
 const UP_TO_DATE_STATUS: DependencyStatus =
-    status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Accent, IconName::Check);
+    status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Neutral, IconName::Check);
 
 const POLICY_FAILED_STATUS: DependencyStatus = status_badge(
     copy::DEPENDENCY_STATUS_POLICY_FAILED,
@@ -829,7 +916,7 @@ impl NodeFacts {
             ReleaseStatus::PolicyEvaluationFailed => {
                 self.facet = StatusFacet::Unassessed;
                 self.status = POLICY_FAILED_STATUS;
-                self.meta = None;
+                self.note = StatusNote::None;
                 self.risk = RiskGroup::EvaluationFailed;
             }
             ReleaseStatus::Evaluated { status: UpdateStatus::UpToDate, .. } => {
@@ -839,46 +926,60 @@ impl NodeFacts {
             }
             ReleaseStatus::Evaluated { status, risk } => {
                 self.facet = StatusFacet::of(status);
-                (self.status, self.meta) = update_status_parts(status, today);
+                (self.status, self.note) = update_status_parts(status, today);
                 self.risk = *risk;
             }
         }
     }
 }
 
-fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, Option<String>) {
-    let days_left = |expires: Option<i64>| {
-        expires.map(|day| copy::dependency_status_days_left(day.saturating_sub(today)))
+fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, StatusNote) {
+    let marker = |text: &str, tone| StatusNote::Marker(text.to_owned(), tone);
+    let version = |version: &str| marker(version, BadgeTone::Neutral);
+    let days = |days: i64| StatusNote::Inline(copy::dependency_status_days_left(days));
+    let waived = |expires: Option<i64>| {
+        expires.map_or(StatusNote::None, |day| {
+            marker(
+                &copy::dependency_status_days_left(day.saturating_sub(today)),
+                BadgeTone::Neutral,
+            )
+        })
     };
     match status {
-        UpdateStatus::UpToDate => (UP_TO_DATE_STATUS, None),
+        UpdateStatus::UpToDate => (UP_TO_DATE_STATUS, StatusNote::None),
         UpdateStatus::Vulnerable { cooldown_bypassed } => (
             VULNERABLE_STATUS,
-            cooldown_bypassed.then(|| copy::DEPENDENCY_STATUS_COOLDOWN_BYPASSED.to_owned()),
+            if *cooldown_bypassed {
+                marker(copy::DEPENDENCY_STATUS_COOLDOWN_BYPASSED, BadgeTone::Warning)
+            } else {
+                StatusNote::None
+            },
         ),
         UpdateStatus::Waived { expires_day } => (
             status_badge(copy::DEPENDENCY_STATUS_WAIVED, BadgeTone::Accent, IconName::EyeOff),
-            days_left(*expires_day),
+            waived(*expires_day),
         ),
         UpdateStatus::Cooling { days_left } => (
             status_badge(copy::DEPENDENCY_STATUS_COOLING, BadgeTone::Teal, IconName::Clock),
-            Some(copy::dependency_status_days_left(*days_left)),
+            days(*days_left),
         ),
-        UpdateStatus::Deferred { days_left: remaining } => (
+        UpdateStatus::Deferred { days_left } => (
             status_badge(copy::DEPENDENCY_STATUS_DEFERRED, BadgeTone::Info, IconName::Clock),
-            remaining.map(copy::dependency_status_days_left),
+            days_left.map_or(StatusNote::None, days),
         ),
-        UpdateStatus::Skipped { version, .. } => (
+        UpdateStatus::Skipped { version: skipped, .. } => (
             status_badge(copy::DEPENDENCY_STATUS_SKIPPED, BadgeTone::Accent, IconName::EyeOff),
-            Some(version.clone()),
+            version(skipped),
         ),
-        UpdateStatus::Stayed { version, .. } => (
+        UpdateStatus::Stayed { version: stayed, .. } => (
             status_badge(copy::DEPENDENCY_STATUS_STAYED, BadgeTone::Accent, IconName::EyeOff),
-            Some(version.clone()),
+            version(stayed),
         ),
         UpdateStatus::Outdated { lapsed } => (
             status_badge(copy::DEPENDENCY_FILTER_OUTDATED, BadgeTone::Warning, IconName::CircleDot),
-            lapsed.map(|_| copy::DEPENDENCY_STATUS_LAPSED.to_owned()),
+            lapsed.map_or(StatusNote::None, |_| {
+                marker(copy::DEPENDENCY_STATUS_LAPSED, BadgeTone::Warning)
+            }),
         ),
     }
 }
@@ -1095,7 +1196,8 @@ pub struct DependencyInventoryRowView {
     pub severity: Option<SeverityBand>,
     pub stay_allowed: bool,
     pub status: DependencyStatus,
-    pub status_meta: Option<String>,
+    pub ecosystem_tone: BadgeTone,
+    pub status_note: StatusNote,
     pub selected: bool,
     pub menu_open: bool,
 }
@@ -1169,14 +1271,16 @@ fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts 
         }
         other => (StatusFacet::Unassessed, RiskGroup::UpToDate, status_copy(Some(other))),
     };
+    let findings = insight.map_or_else(Vec::new, advisory_cards);
     NodeFacts {
         facet,
         status: shown,
-        meta: None,
+        note: StatusNote::None,
         risk,
         severity: insight.and_then(top_severity),
         release: None,
-        advisory_ids: insight.map_or_else(Vec::new, advisory_ids),
+        advisory_ids: findings.iter().map(|card| card.id.clone()).collect(),
+        findings,
         search: node.identity.name.to_lowercase(),
     }
 }
@@ -1190,12 +1294,17 @@ fn top_severity(insight: &DependencyInsight) -> Option<SeverityBand> {
         .max()
 }
 
-fn advisory_ids(insight: &DependencyInsight) -> Vec<String> {
+fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardView> {
     insight
         .findings
         .iter()
         .filter(|finding| !finding.withdrawn)
-        .map(|finding| finding.identifier.primary.clone())
+        .map(|finding| AdvisoryCardView {
+            id: finding.identifier.primary.clone(),
+            band: severity_band(&finding.severity),
+            summary: finding.summary.clone(),
+            fixed_in: finding.fixed_versions.clone(),
+        })
         .collect()
 }
 
@@ -1218,6 +1327,7 @@ fn inventory_row_view(
         name: node.identity.name.clone(),
         version: node.resolved_version.clone(),
         ecosystem: ecosystem_tag(node.identity.ecosystem),
+        ecosystem_tone: ecosystem_tone(node.identity.ecosystem),
         manifest: node.manifest.clone(),
         direct: matches!(node.relation, DependencyRelation::Direct),
         wanted: facts.wanted().map(str::to_owned),
@@ -1228,7 +1338,7 @@ fn inventory_row_view(
         severity: facts.severity,
         stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
         status: facts.status,
-        status_meta: facts.meta.clone(),
+        status_note: facts.note.clone(),
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
         menu_open: state.menu == Some(key),
     }
@@ -1799,21 +1909,16 @@ impl DependencyInsightsModel {
     fn package_facts(&self) -> Option<PackageFactsView> {
         let (node, facts) = self.selected_node()?;
         let state = &self.inventory;
-        let mut versions: Vec<VersionRowView> = Vec::new();
-        let tagged = [
-            (Some(node.resolved_version.as_str()), copy::DEPENDENCY_VERSION_CURRENT),
-            (facts.wanted(), copy::DEPENDENCY_VERSION_WANTED),
-            (facts.latest(), copy::DEPENDENCY_VERSION_LATEST),
-        ];
-        for (version, tag) in tagged {
-            let Some(version) = version else { continue };
-            match versions.iter_mut().find(|row| row.version == version) {
-                Some(row) => row.tags.push(tag),
-                None => {
-                    versions.push(VersionRowView { version: version.to_owned(), tags: vec![tag] })
-                }
-            }
-        }
+        let versions = [
+            (copy::DEPENDENCY_VERSION_CURRENT, Some(node.resolved_version.as_str()), None),
+            (copy::DEPENDENCY_VERSION_WANTED, facts.wanted(), None),
+            (copy::DEPENDENCY_VERSION_LATEST, facts.latest(), facts.age()),
+        ]
+        .into_iter()
+        .filter_map(|(tag, version, age_days)| {
+            version.map(|version| VersionRowView { tag, version: version.to_owned(), age_days })
+        })
+        .collect();
         let why = match &node.relation {
             DependencyRelation::Direct => vec![copy::dependency_why_direct(&node.manifest)],
             DependencyRelation::Transitive { parents, .. } => parents
@@ -1837,7 +1942,7 @@ impl DependencyInsightsModel {
         let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
         Some(PackageFactsView {
             versions,
-            advisories: facts.advisory_ids.clone(),
+            advisories: facts.findings.clone(),
             why,
             cards,
             timeline,
@@ -1973,12 +2078,7 @@ impl DependencyInsightsModel {
             detail_view(detail, &selected.identity.name, selected.identity.version.as_deref());
         let (node, facts) = self.selected_node()?;
         view.status = facts.status;
-        view.head = Some(DependencyDetailHeadView {
-            version: node.resolved_version.clone(),
-            ecosystem: ecosystem_tag(node.identity.ecosystem),
-            manifest: node.manifest.clone(),
-            direct: matches!(node.relation, DependencyRelation::Direct),
-        });
+        view.row = Some(inventory_row_view(selected.key, node, facts, &self.inventory));
         view.facts = self.package_facts();
         let (line, openable) = match &self.inventory.origin {
             OriginLoad::Idle => return Some(view),

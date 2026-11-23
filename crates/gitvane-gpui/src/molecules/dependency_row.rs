@@ -6,21 +6,23 @@ use gpui::{AnyElement, Div, MouseButton, SharedString, Stateful, div, px, rgb};
 use shared_types::PolicyKind;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconName, IconSize, action_click, badge, count_badge, hollow_dot,
-    icon_sized, meta_text, mono_text, outline_chip, pressable, status_dot, tinted_badge,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, badge, count_badge,
+    hollow_dot, icon_button, icon_sized, meta_text, mono_text, outline_chip, pressable, status_dot,
+    tinted_badge,
 };
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCIES_PART_GROUP, DEPENDENCIES_PART_HEADER, DEPENDENCIES_PART_MENU_COPY,
-    DEPENDENCIES_PART_MENU_OPEN, DEPENDENCIES_PART_MENU_POLICY, dependencies_part_id,
-    dependencies_row_id,
+    DEPENDENCIES_PART_GROUP, DEPENDENCIES_PART_HEADER, DEPENDENCIES_PART_MENU,
+    DEPENDENCIES_PART_MENU_COPY, DEPENDENCIES_PART_MENU_OPEN, DEPENDENCIES_PART_MENU_POLICY,
+    dependencies_part_id, dependencies_row_id,
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
-    DependencyInventoryRowView, DependencySort, POLICY_KINDS, SeverityBand,
+    DependencyInventoryRowView, DependencySort, POLICY_KINDS,
 };
 use crate::molecules::{
-    DropdownAlign, dropdown_host, fixed_column, graph_row_states, menu_row, name_column,
+    DropdownAlign, dependency_status_pills, dropdown_host, fixed_column, graph_row_states,
+    menu_row, name_column, severity_badge,
 };
 use crate::theme;
 
@@ -126,56 +128,15 @@ fn version_text(text: Option<&str>, color: u32) -> Div {
     mono_text(label, color)
 }
 
-fn ecosystem_tone(ecosystem: &str) -> BadgeTone {
-    if ecosystem == copy::DEPENDENCY_ECOSYSTEM_NPM { BadgeTone::Teal } else { BadgeTone::Warning }
-}
-
-fn severity_tone(band: SeverityBand) -> Option<(&'static str, BadgeTone)> {
-    match band {
-        SeverityBand::None => None,
-        SeverityBand::Low => Some((copy::DEPENDENCY_SEVERITY_LOW, BadgeTone::Info)),
-        SeverityBand::Medium => Some((copy::DEPENDENCY_SEVERITY_MEDIUM, BadgeTone::Warning)),
-        SeverityBand::High => Some((copy::DEPENDENCY_SEVERITY_HIGH, BadgeTone::Danger)),
-        SeverityBand::Critical => Some((copy::DEPENDENCY_SEVERITY_CRITICAL, BadgeTone::Pink)),
-    }
-}
-
 fn advisory_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
     let palette = theme::palette();
-    let severity = row.severity.and_then(severity_tone).filter(|_| row.advisories > 0);
+    let severity =
+        severity_badge(row.severity, Some(row.advisories)).filter(|_| row.advisories > 0);
     match severity {
-        Some((label, tone)) => {
-            frame.child(tinted_badge(copy::dependency_severity_count(label, row.advisories), tone))
-        }
+        Some(pill) => frame.child(pill),
         None if row.advisories > 0 => frame.child(count_badge(row.advisories.to_string())),
         None => frame.child(mono_text(row.advisories.to_string(), palette.text_faint)),
     }
-}
-
-fn carries_days_left(tone: BadgeTone) -> bool {
-    matches!(tone, BadgeTone::Teal | BadgeTone::Info)
-}
-
-fn status_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
-    let status = row.status;
-    let meta = row.status_meta.as_deref();
-    let frame = frame.flex().items_center().gap_2();
-    if status.tone == BadgeTone::Neutral {
-        return frame.child(meta_text(status.text));
-    }
-    let inline = meta.filter(|_| carries_days_left(status.tone));
-    let label = match inline {
-        Some(days) => copy::dependency_status_with_days(status.text, days),
-        None => status.text.to_owned(),
-    };
-    let tag = meta.filter(|_| inline.is_none());
-    let tag_tone = match status.tone {
-        BadgeTone::Danger | BadgeTone::Warning => BadgeTone::Warning,
-        _ => BadgeTone::Neutral,
-    };
-    frame
-        .child(tinted_badge(label, status.tone))
-        .children(tag.map(|tag| outline_chip(SharedString::from(tag.to_owned()), tag_tone)))
 }
 
 fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
@@ -193,7 +154,7 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
                 .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
         }
         DependencyColumn::Ecosystem => {
-            frame.child(div().child(outline_chip(row.ecosystem, ecosystem_tone(row.ecosystem))))
+            frame.child(div().child(outline_chip(row.ecosystem, row.ecosystem_tone)))
         }
         DependencyColumn::Manifest => {
             frame.child(mono_text(SharedString::from(row.manifest.clone()), palette.text_muted))
@@ -221,7 +182,7 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
             |(label, tone)| div().child(tinted_badge(label, tone)),
         )),
         DependencyColumn::Advisories => advisory_cell(frame.flex().items_center(), row),
-        DependencyColumn::Status => status_cell(frame, row),
+        DependencyColumn::Status => frame.child(dependency_status_pills(row, false)),
     }
 }
 
@@ -259,6 +220,30 @@ fn row_menu(
         .into_any_element()
 }
 
+fn menu_trigger(
+    row: &DependencyInventoryRowView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    let key = row.key;
+    let open = row.menu_open;
+    let toggle = Rc::clone(on_action);
+    div().w(px(theme::DEPENDENCY_COLUMN_ACTION_PX)).flex_none().child(icon_button(
+        dependencies_part_id(DEPENDENCIES_PART_MENU, key),
+        IconName::Ellipsis,
+        copy::DEPENDENCY_ROW_MENU_LABEL,
+        IconButtonKind::Compact { enabled: true },
+        move |_, _, cx| {
+            cx.stop_propagation();
+            let action = if open {
+                DependencyAction::CloseRowMenu
+            } else {
+                DependencyAction::OpenRowMenu(key)
+            };
+            toggle(action, cx)
+        },
+    ))
+}
+
 pub fn dependency_inventory_row(
     row: &DependencyInventoryRowView,
     on_action: &ActionHandler<DependencyAction>,
@@ -269,7 +254,8 @@ pub fn dependency_inventory_row(
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             context(DependencyAction::OpenRowMenu(key), cx)
         })
-        .children(INVENTORY_COLUMNS.map(|column| cell(&inventory_spec(column), row)));
+        .children(INVENTORY_COLUMNS.map(|column| cell(&inventory_spec(column), row)))
+        .child(menu_trigger(row, on_action));
     let pressed = pressable(
         body,
         dependencies_row_id(key),
@@ -291,8 +277,10 @@ pub fn dependency_table_header(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let palette = theme::palette();
-    row_frame().border_b_1().border_color(rgb(palette.border)).children(
-        INVENTORY_COLUMNS.map(inventory_spec).map(|spec| {
+    row_frame()
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        .children(INVENTORY_COLUMNS.map(inventory_spec).map(|spec| {
             let marker = (sort.column == spec.column).then(|| {
                 let name = if sort.ascending { IconName::ChevronUp } else { IconName::ChevronDown };
                 icon_sized(name, IconSize::Chip, palette.text_muted)
@@ -309,8 +297,8 @@ pub fn dependency_table_header(
                 true,
                 action_click(on_action, DependencyAction::SortBy(spec.column)),
             )
-        }),
-    )
+        }))
+        .child(div().w(px(theme::DEPENDENCY_COLUMN_ACTION_PX)).flex_none())
 }
 
 pub fn dependency_group_row(

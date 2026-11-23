@@ -209,6 +209,7 @@ pub const DEPENDENCY_GROUP_DEFERRED: &str = "Deferred or skipped";
 pub const DEPENDENCY_GROUP_UP_TO_DATE: &str = "Up to date";
 pub const DEPENDENCY_TAG_CARGO: &str = "cargo";
 pub const DEPENDENCY_CELL_EMPTY: &str = "\u{2013}";
+pub const DEPENDENCY_ROW_MENU_LABEL: &str = "Package actions";
 pub const DEPENDENCY_ROW_MENU_OPEN: &str = "Open in sidebar";
 pub const DEPENDENCY_ROW_MENU_COPY_URL: &str = "Copy package URL";
 pub const DEPENDENCY_KEYBOARD_HINT: &str = "Up and Down move the selection, Enter opens details";
@@ -226,6 +227,22 @@ pub fn dependency_age(days: i64) -> String {
     } else {
         format!("{} mo", (days + DEPENDENCY_AGE_MONTH_DAYS / 2) / DEPENDENCY_AGE_MONTH_DAYS)
     }
+}
+
+pub const DEPENDENCY_LABEL_UNKNOWN: &str = "Unknown";
+pub const DEPENDENCY_LABEL_UNSUPPORTED: &str = "Unsupported";
+pub const DEPENDENCY_LABEL_STALE: &str = "Stale";
+pub const DEPENDENCY_LABEL_OFFLINE: &str = "Offline";
+pub const DEPENDENCY_LABEL_ABSENT: &str = "Unavailable";
+pub const DEPENDENCY_LABEL_INVALID: &str = "Invalid";
+pub const DEPENDENCY_LABEL_FAILED: &str = "Failed";
+
+pub fn dependency_update_pill(kind: &str) -> String {
+    format!("{kind} update")
+}
+
+pub fn dependency_age_ago(days: i64) -> String {
+    format!("{} ago", dependency_age(days))
 }
 
 pub fn dependency_severity_count(label: &str, count: usize) -> String {

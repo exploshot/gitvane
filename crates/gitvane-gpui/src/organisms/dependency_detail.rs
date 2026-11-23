@@ -11,13 +11,13 @@ use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_ORIGIN_ID, DEPENDENCY_DETAIL_CLOSE_ID, DEPENDENCY_DETAIL_SELECTOR,
     DEPENDENCY_ONLINE_PILL_ID, DEPENDENCY_REFRESH_ID, DEPENDENCY_SCAN_ID, DEPENDENCY_SETTINGS_ID,
-    DEPENDENCY_SURFACE_PANE, DEPENDENCY_SYNC_ID,
+    DEPENDENCY_SYNC_ID,
 };
 use crate::model::{
-    DependencyAction, DependencyDeltaDetailView, DependencyDetailHeadView, DependencyDetailView,
+    DependencyAction, DependencyDeltaDetailView, DependencyDetailView, DependencyInventoryRowView,
     DependencyOriginView,
 };
-use crate::molecules::{dependency_entry, dependency_status_icon};
+use crate::molecules::{dependency_entry, dependency_status_pills};
 use crate::theme;
 
 fn origin_row(origin: &DependencyOriginView, on_action: &ActionHandler<DependencyAction>) -> Div {
@@ -49,13 +49,8 @@ fn online_pill(online: bool) -> impl IntoElement {
         .child(badge(label, tone))
 }
 
-fn chip_row(head: &DependencyDetailHeadView) -> Div {
-    let ecosystem = if head.ecosystem == copy::DEPENDENCY_ECOSYSTEM_NPM {
-        BadgeTone::Teal
-    } else {
-        BadgeTone::Warning
-    };
-    let relation = if head.direct {
+fn chip_row(row: &DependencyInventoryRowView) -> Div {
+    let relation = if row.direct {
         copy::DEPENDENCY_DETAIL_DIRECT
     } else {
         copy::DEPENDENCY_DETAIL_TRANSITIVE
@@ -65,9 +60,9 @@ fn chip_row(head: &DependencyDetailHeadView) -> Div {
         .flex_wrap()
         .items_center()
         .gap_1()
-        .child(outline_chip(head.ecosystem, ecosystem))
+        .child(outline_chip(row.ecosystem, row.ecosystem_tone))
         .child(outline_chip(relation, BadgeTone::Neutral))
-        .child(outline_chip(SharedString::from(head.manifest.clone()), BadgeTone::Neutral))
+        .child(outline_chip(SharedString::from(row.manifest.clone()), BadgeTone::Neutral))
 }
 
 fn close_button(on_action: &ActionHandler<DependencyAction>) -> impl IntoElement {
@@ -117,10 +112,9 @@ pub fn dependency_detail_pane(
         .flex()
         .items_center()
         .gap_2()
-        .child(dependency_status_icon(DEPENDENCY_SURFACE_PANE, &view.name, view.status))
         .child(div().min_w_0().truncate().child(SharedString::from(view.name.clone())))
-        .children(view.head.as_ref().map(|head| {
-            mono_text(SharedString::from(head.version.clone()), theme::palette().text_muted)
+        .children(view.row.as_ref().map(|row| {
+            mono_text(SharedString::from(row.version.clone()), theme::palette().text_muted)
         }))
         .child(
             div()
@@ -165,8 +159,8 @@ pub fn dependency_detail_pane(
         ));
     pane_frame()
         .child(heading)
-        .children(view.head.as_ref().map(chip_row))
-        .child(div().flex().child(badge(view.status.text, view.status.tone)))
+        .children(view.row.as_ref().map(chip_row))
+        .children(view.row.as_ref().map(|row| dependency_status_pills(row, true)))
         .child(muted_text(SharedString::from(view.summary.clone())))
         .child(actions)
         .children(view.origin.as_ref().map(|origin| origin_row(origin, on_action)))

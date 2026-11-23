@@ -171,8 +171,6 @@ pub const DEPENDENCY_VERSION_WANTED: &str = "wanted";
 pub const DEPENDENCY_VERSION_LATEST: &str = "latest";
 pub const DEPENDENCY_VERSIONS_TITLE: &str = "Versions";
 pub const DEPENDENCY_TIMELINE_TITLE: &str = "Release timeline";
-pub const DEPENDENCY_TIMELINE_UNAVAILABLE: &str =
-    "Release dates are not available for this package";
 pub const DEPENDENCY_ADVISORIES_TITLE: &str = "Advisories";
 pub const DEPENDENCY_ADVISORIES_NONE: &str = "No known advisories";
 pub const DEPENDENCY_CHANGELOG_TITLE: &str = "Changelog";
@@ -250,12 +248,24 @@ pub fn dependency_policy_advisory_summary(first: &str, more: usize) -> String {
     }
 }
 
-pub fn dependency_timeline_latest(version: &str, age_days: i64) -> String {
-    format!("{version} released {age_days} d ago")
+pub fn dependency_timeline_fixes(id: &str) -> String {
+    format!("fixes {id}")
 }
 
-pub fn dependency_timeline_current(version: &str) -> String {
-    format!("{version} is installed")
+pub fn dependency_changelog_security(version: &str, id: &str, severity: Option<&str>) -> String {
+    match severity {
+        Some(severity) => format!("{version} \u{b7} Security: fixes {id} ({severity})"),
+        None => format!("{version} \u{b7} Security: fixes {id}"),
+    }
+}
+
+pub fn dependency_advisory_meta(summary: &str, fixed: &[String]) -> String {
+    let fixed = (!fixed.is_empty()).then(|| format!("fixed in {}", fixed.join(", ")));
+    [Some(summary.to_owned()).filter(|summary| !summary.is_empty()), fixed]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
 }
 
 pub fn dependency_changelog_update(current: &str, latest: &str, kind: &str) -> String {

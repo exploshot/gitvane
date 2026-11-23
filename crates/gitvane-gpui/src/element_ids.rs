@@ -1625,7 +1625,6 @@ const DEPENDENCY_STATUS_PREFIX: &str = "dependency-insights-status-";
 
 pub const DEPENDENCY_SURFACE_ROW: &str = "row";
 pub const DEPENDENCY_SURFACE_CARD: &str = "card";
-pub const DEPENDENCY_SURFACE_PANE: &str = "pane";
 
 pub fn dependency_status_id(surface: &str, key: &str) -> SharedString {
     SharedString::from(format!("{DEPENDENCY_STATUS_PREFIX}{surface}-{key}"))
@@ -1726,6 +1725,7 @@ pub fn dependencies_row_id(key: PackageId) -> SharedString {
 pub const DEPENDENCIES_TABLE_ID: &str = "dependencies-table";
 pub const DEPENDENCIES_PART_HEADER: &str = "header";
 pub const DEPENDENCIES_PART_GROUP: &str = "group";
+pub const DEPENDENCIES_PART_MENU: &str = "menu";
 pub const DEPENDENCIES_PART_MENU_OPEN: &str = "menu-open";
 pub const DEPENDENCIES_PART_MENU_COPY: &str = "menu-copy";
 pub const DEPENDENCIES_PART_MENU_POLICY: &str = "menu-policy";

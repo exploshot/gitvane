@@ -3,111 +3,97 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
 use crate::atoms::{
-    ActionHandler, caps_title, hollow_dot, meta_text, mono_text, muted_text, status_dot,
+    ActionHandler, caps_title, hollow_dot, meta_text, mono_text, muted_text, outline_chip,
+    status_dot,
 };
 use crate::copy;
-use crate::model::{DependencyAction, PackageFactsView, VersionRowView};
-use crate::molecules::{dependency_policy_card, segmented_control};
+use crate::model::{
+    AdvisoryCardView, ChangelogLineView, DependencyAction, PackageFactsView, TimelineEntryView,
+    VersionRowView,
+};
+use crate::molecules::{dependency_policy_card, segmented_control, severity_badge};
 use crate::theme;
 
-pub(super) fn lines(title: &'static str, entries: &[String]) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(caps_title(title))
-        .children(entries.iter().map(|entry| muted_text(SharedString::from(entry.clone()))))
+fn section(title: &'static str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
+    let fallback =
+        empty.filter(|_| body.is_empty()).map(|text| muted_text(text).into_any_element());
+    div().flex().flex_col().gap_1().child(caps_title(title)).children(body).children(fallback)
 }
 
-fn version_row(row: &VersionRowView) -> Div {
-    let palette = theme::palette();
+pub(super) fn lines(title: &'static str, entries: &[String]) -> Div {
+    section(
+        title,
+        entries
+            .iter()
+            .map(|entry| muted_text(SharedString::from(entry.clone())).into_any_element())
+            .collect(),
+        None,
+    )
+}
+
+fn version_row(row: &VersionRowView) -> AnyElement {
     div()
         .flex()
         .items_center()
         .gap_2()
-        .child(
-            div()
-                .w(px(theme::DEPENDENCY_DETAIL_KEY_PX))
-                .flex_none()
-                .child(meta_text(SharedString::from(row.tags.join(copy::DEPENDENCY_TAG_JOIN)))),
-        )
-        .child(mono_text(SharedString::from(row.version.clone()), palette.text))
+        .child(div().w(px(theme::DEPENDENCY_DETAIL_KEY_PX)).flex_none().child(meta_text(row.tag)))
+        .child(mono_text(SharedString::from(row.version.clone()), theme::palette().text))
+        .children(row.age_days.map(|days| meta_text(copy::dependency_age_ago(days))))
+        .into_any_element()
 }
 
-fn timeline(entries: &[String]) -> Div {
+fn timeline_entry(entry: &TimelineEntryView) -> AnyElement {
     let palette = theme::palette();
-    let last = entries.len().saturating_sub(1);
-    div().flex().flex_col().gap_1().child(caps_title(copy::DEPENDENCY_TIMELINE_TITLE)).children(
-        entries.iter().enumerate().map(|(index, entry)| {
-            let dot = if index == last {
-                status_dot(palette.accent)
-            } else {
-                hollow_dot(palette.text_faint)
-            };
+    let dot =
+        if entry.current { status_dot(palette.accent) } else { hollow_dot(palette.text_faint) };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(dot.flex_none())
+        .child(mono_text(SharedString::from(entry.version.clone()), palette.text_secondary))
+        .children(entry.age_days.map(|days| meta_text(copy::dependency_age_ago(days))))
+        .children(
+            entry
+                .tags
+                .iter()
+                .map(|(label, tone)| outline_chip(SharedString::from(label.clone()), *tone)),
+        )
+        .into_any_element()
+}
+
+fn advisory_card(card: &AdvisoryCardView) -> AnyElement {
+    let palette = theme::palette();
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .rounded(px(theme::RADIUS_MD_PX))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.surface_sunken))
+        .child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(dot.flex_none())
-                .child(mono_text(SharedString::from(entry.clone()), palette.text_secondary))
-        }),
-    )
+                .children(severity_badge(card.band, None))
+                .child(mono_text(SharedString::from(card.id.clone()), palette.text)),
+        )
+        .child(muted_text(SharedString::from(copy::dependency_advisory_meta(
+            &card.summary,
+            &card.fixed_in,
+        ))))
+        .into_any_element()
 }
 
-fn advisory_cards(ids: &[String]) -> Div {
+fn changelog_line(line: &ChangelogLineView) -> AnyElement {
     let palette = theme::palette();
-    let body = if ids.is_empty() {
-        vec![muted_text(copy::DEPENDENCY_ADVISORIES_NONE).into_any_element()]
-    } else {
-        ids.iter()
-            .map(|id| {
-                div()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(theme::RADIUS_MD_PX))
-                    .border_1()
-                    .border_color(rgb(palette.border))
-                    .bg(rgb(palette.surface_sunken))
-                    .child(mono_text(SharedString::from(id.clone()), palette.text))
-                    .into_any_element()
-            })
-            .collect()
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(caps_title(copy::DEPENDENCY_ADVISORIES_TITLE))
-        .children(body)
-}
-
-fn changelog(entries: &[String]) -> Div {
-    let palette = theme::palette();
-    let body = if entries.is_empty() {
-        vec![muted_text(copy::DEPENDENCY_CHANGELOG_UNAVAILABLE).into_any_element()]
-    } else {
-        entries
-            .iter()
-            .map(|entry| {
-                mono_text(SharedString::from(entry.clone()), palette.text_secondary)
-                    .into_any_element()
-            })
-            .collect()
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(caps_title(copy::DEPENDENCY_CHANGELOG_TITLE))
-        .children(body)
-}
-
-fn timeline_or_unavailable(entries: &[String]) -> Div {
-    if entries.is_empty() {
-        lines(copy::DEPENDENCY_TIMELINE_TITLE, &[copy::DEPENDENCY_TIMELINE_UNAVAILABLE.to_owned()])
-    } else {
-        timeline(entries)
-    }
+    let color = if line.security { palette.danger } else { palette.text_secondary };
+    mono_text(SharedString::from(line.text.clone()), color).into_any_element()
 }
 
 fn policy_editor(
@@ -143,17 +129,26 @@ pub fn dependency_package_facts(
         .flex()
         .flex_col()
         .gap_2()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(caps_title(copy::DEPENDENCY_VERSIONS_TITLE))
-                .children(facts.versions.iter().map(version_row)),
-        )
-        .child(timeline_or_unavailable(&facts.timeline))
-        .child(advisory_cards(&facts.advisories))
-        .child(changelog(&facts.changelog))
+        .child(section(
+            copy::DEPENDENCY_VERSIONS_TITLE,
+            facts.versions.iter().map(version_row).collect(),
+            None,
+        ))
+        .child(section(
+            copy::DEPENDENCY_TIMELINE_TITLE,
+            facts.timeline.iter().map(timeline_entry).collect(),
+            None,
+        ))
+        .child(section(
+            copy::DEPENDENCY_ADVISORIES_TITLE,
+            facts.advisories.iter().map(advisory_card).collect(),
+            Some(copy::DEPENDENCY_ADVISORIES_NONE),
+        ))
+        .child(section(
+            copy::DEPENDENCY_CHANGELOG_TITLE,
+            facts.changelog.iter().map(changelog_line).collect(),
+            Some(copy::DEPENDENCY_CHANGELOG_UNAVAILABLE),
+        ))
         .child(lines(copy::DEPENDENCY_WHY_TITLE, &facts.why))
         .child(
             div()

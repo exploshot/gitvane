@@ -5,6 +5,9 @@ use shared_types::{
 
 use super::day_label;
 use super::dependency_facets::PolicyExpiry;
+use gitvane_core::dependency_policy::SeverityBand;
+
+use crate::atoms::BadgeTone;
 use crate::copy;
 
 pub const POLICY_DURATIONS: [i64; 4] = [7, 14, 30, 90];
@@ -176,18 +179,41 @@ pub struct PolicyCardView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionRowView {
+    pub tag: &'static str,
     pub version: String,
-    pub tags: Vec<&'static str>,
+    pub age_days: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimelineEntryView {
+    pub version: String,
+    pub age_days: Option<i64>,
+    pub tags: Vec<(String, BadgeTone)>,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvisoryCardView {
+    pub id: String,
+    pub band: Option<SeverityBand>,
+    pub summary: String,
+    pub fixed_in: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangelogLineView {
+    pub text: String,
+    pub security: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageFactsView {
     pub versions: Vec<VersionRowView>,
-    pub advisories: Vec<String>,
+    pub advisories: Vec<AdvisoryCardView>,
     pub why: Vec<String>,
     pub cards: Vec<PolicyCardView>,
-    pub timeline: Vec<String>,
-    pub changelog: Vec<String>,
+    pub timeline: Vec<TimelineEntryView>,
+    pub changelog: Vec<ChangelogLineView>,
     pub can_set: bool,
     pub stay_enabled: bool,
     pub form: Option<PolicyFormView>,

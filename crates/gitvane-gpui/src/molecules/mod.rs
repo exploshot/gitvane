@@ -23,6 +23,7 @@ mod dependency_hovercard;
 mod dependency_policy_card;
 mod dependency_policy_row;
 mod dependency_row;
+mod dependency_status_pills;
 mod derivation_editor;
 mod directory_row;
 mod ecosystem_editor;
@@ -124,6 +125,7 @@ pub use dependency_row::{
     advisory_chips, dependency_delta_header, dependency_delta_row, dependency_group_row,
     dependency_inventory_row, dependency_table_header,
 };
+pub use dependency_status_pills::{dependency_status_pills, severity_badge};
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;

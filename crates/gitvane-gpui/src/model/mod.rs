@@ -173,16 +173,17 @@ pub use dependency_facets::{
 };
 pub use dependency_insights::{
     DependencyAction, DependencyColumn, DependencyCompareLoad, DependencyCompareOutcome,
-    DependencyDetailHeadView, DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView,
-    DependencyFindingView, DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody,
-    DependencyInventoryLoad, DependencyInventoryRowView, DependencyInventoryView,
-    DependencyLineView, DependencyLoad, DependencyOriginView, DependencyRowView,
-    DependencySelection, DependencySort, DependencyStatus, DependencyStep, RiskGroup, SeverityBand,
-    ecosystem_label,
+    DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView, DependencyFindingView,
+    DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryLoad,
+    DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
+    DependencyOriginView, DependencyRowView, DependencySelection, DependencySort, DependencyStatus,
+    DependencyStep, RiskGroup, SeverityBand, StatusNote, ecosystem_label, ecosystem_tone,
+    severity_style,
 };
 pub use dependency_policy_form::{
-    POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS, POLICY_MIN_DAYS, POLICY_SCOPES,
-    PackageFactsView, PolicyCardView, PolicyField, PolicyFormView, VersionRowView,
+    AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,
+    POLICY_MIN_DAYS, POLICY_SCOPES, PackageFactsView, PolicyCardView, PolicyField, PolicyFormView,
+    TimelineEntryView, VersionRowView,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{

@@ -284,7 +284,9 @@ fn merged_list(head: &str, existing: &[String], items: &BTreeSet<String>) -> Sec
     let present: BTreeSet<&str> = kept
         .clone()
         .map(|row| {
-            row.trim_start().trim_start_matches(LIST_ITEM_MARK).trim().trim_matches(KEY_QUOTES)
+            let value = row.trim_start().trim_start_matches(LIST_ITEM_MARK);
+            let value = value.split_once(YAML_COMMENT_LINE).map_or(value, |(value, _)| value);
+            value.trim().trim_matches(KEY_QUOTES)
         })
         .collect();
     let owned = items

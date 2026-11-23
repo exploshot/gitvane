@@ -326,12 +326,12 @@ impl RepositoryView {
             writing,
             cx,
             move |view, outcome, cx| {
-                if view.dependency_config_generation != generation {
-                    return;
-                }
+                let current = view.dependency_config_generation == generation;
                 match outcome {
                     Ok(count) => {
-                        view.dismiss_dependency_config();
+                        if current {
+                            view.dismiss_dependency_config();
+                        }
                         view.messages.update(cx, |messages, cx| {
                             messages.push_severity(
                                 MessageSeverity::Info,
@@ -345,6 +345,7 @@ impl RepositoryView {
                     Err(error) => {
                         view.dependency_config
                             .iter_mut()
+                            .filter(|_| current)
                             .for_each(DependencyConfigDialog::end_write);
                         view.report_operation_error(
                             copy::DEPENDENCY_CONFIG_WRITE_FAILED,

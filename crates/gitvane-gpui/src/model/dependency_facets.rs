@@ -240,6 +240,14 @@ pub struct FacetGroupView {
     pub rows: Vec<FacetRowView>,
 }
 
+fn labelled<T: Copy>(
+    items: impl IntoIterator<Item = T>,
+    wrap: fn(T) -> FacetValue,
+    label: fn(T) -> &'static str,
+) -> Vec<(FacetValue, String)> {
+    items.into_iter().map(|item| (wrap(item), label(item).to_owned())).collect()
+}
+
 pub(super) struct FacetSubject<'a> {
     pub(super) ecosystem: Ecosystem,
     pub(super) manifest: &'a str,
@@ -268,32 +276,21 @@ impl FacetSelection<'_> {
 
     fn values(&self, group: FacetGroup, ecosystems: &[Ecosystem]) -> Vec<(FacetValue, String)> {
         match group {
-            FacetGroup::Change => DeltaKind::ALL
-                .into_iter()
-                .map(|kind| (FacetValue::Change(kind), kind.label().to_owned()))
-                .collect(),
-            FacetGroup::Status => STATUS_FACETS
-                .into_iter()
-                .map(|status| (FacetValue::Status(status), status.label().to_owned()))
-                .collect(),
-            FacetGroup::Update => UPDATE_FACETS
-                .into_iter()
-                .map(|kind| (FacetValue::Update(kind), update_label(kind).to_owned()))
-                .collect(),
-            FacetGroup::Ecosystem => ecosystems
-                .iter()
-                .map(|&value| (FacetValue::Ecosystem(value), ecosystem_label(value).to_owned()))
-                .collect(),
+            FacetGroup::Change => labelled(DeltaKind::ALL, FacetValue::Change, DeltaKind::label),
+            FacetGroup::Status => labelled(STATUS_FACETS, FacetValue::Status, StatusFacet::label),
+            FacetGroup::Update => labelled(UPDATE_FACETS, FacetValue::Update, update_label),
+            FacetGroup::Ecosystem => {
+                labelled(ecosystems.iter().copied(), FacetValue::Ecosystem, ecosystem_label)
+            }
             FacetGroup::Manifest => self
                 .manifests
                 .iter()
                 .enumerate()
                 .map(|(index, manifest)| (FacetValue::Manifest(index), manifest.clone()))
                 .collect(),
-            FacetGroup::Relation => RELATION_FACETS
-                .into_iter()
-                .map(|relation| (FacetValue::Relation(relation), relation.label().to_owned()))
-                .collect(),
+            FacetGroup::Relation => {
+                labelled(RELATION_FACETS, FacetValue::Relation, RelationFacet::label)
+            }
         }
     }
 

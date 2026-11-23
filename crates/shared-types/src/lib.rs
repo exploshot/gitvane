@@ -1213,6 +1213,7 @@ pub struct GraphPage {
     pub nodes: Vec<CommitNode>,
     pub layout: Vec<GraphLayoutRow>,
     pub opening_rails: Vec<Option<usize>>,
+    pub open_lanes: std::collections::HashMap<String, usize>,
     pub next_cursor: Option<GraphCursor>,
     pub has_more: bool,
     pub truncation: Option<GraphTruncation>,

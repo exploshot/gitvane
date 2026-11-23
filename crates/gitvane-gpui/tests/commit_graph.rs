@@ -115,6 +115,7 @@ fn page(snapshot: &str, first: usize, count: usize, has_more: bool) -> GraphPage
         nodes,
         layout,
         opening_rails: Vec::new(),
+        open_lanes: Default::default(),
         next_cursor: has_more.then(|| GraphCursor {
             snapshot_id: snapshot.to_owned(),
             position: sha(first + count),

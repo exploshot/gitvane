@@ -23,6 +23,7 @@ pub struct GraphRows {
     layout: VecDeque<GraphLayoutRow>,
     index: HashMap<String, usize>,
     pending: HashMap<String, Vec<usize>>,
+    open_lanes: HashMap<String, usize>,
     block_reach: Vec<usize>,
     lane_count: usize,
     scanned: Cell<usize>,
@@ -89,6 +90,26 @@ fn edge_segment(
         parent_row: edge.parent_row - origin,
         parent_lane: edge.parent_lane,
     })
+}
+
+fn open_segment(
+    child: &GraphLayoutRow,
+    lane: usize,
+    row: usize,
+    (beyond, origin): (usize, usize),
+) -> RailSegment {
+    let at_child = row == child.row;
+    RailSegment {
+        style: RailStyle::Committed,
+        from_lane: if at_child { child.lane } else { lane },
+        to_lane: lane,
+        from: if at_child { RailLevel::Center } else { RailLevel::Top },
+        to: RailLevel::Bottom,
+        color_lane: child.lane,
+        child_row: child.row - origin,
+        parent_row: beyond - origin,
+        parent_lane: lane,
+    }
 }
 
 fn placed(row: GraphLayoutRow, row_number: usize, floor: usize) -> Result<GraphLayoutRow> {
@@ -162,7 +183,9 @@ impl GraphRows {
             }
         }
         lineage.extend(descendants);
-        if lineage.iter().any(|row| self.is_open(*row)) {
+        let open_rows: HashSet<usize> =
+            self.open_edges().map(|(_, child_row, _)| child_row - self.origin).collect();
+        if lineage.iter().any(|row| open_rows.contains(row)) {
             lineage.insert(self.layout.len());
         }
         Some(lineage)
@@ -210,35 +233,34 @@ impl GraphRows {
         rails
     }
 
-    fn is_open(&self, row: usize) -> bool {
-        self.pending.iter().any(|(sha, children)| {
-            children.contains(&(self.origin + row)) && self.nodes[row].parents.first() == Some(sha)
+    fn open_edges(&self) -> impl Iterator<Item = (&String, usize, usize)> {
+        self.pending.iter().flat_map(move |(sha, children)| {
+            children.iter().filter_map(move |&child_row| {
+                let index = child_row - self.origin;
+                let lane = if self.nodes[index].parents.first() == Some(sha) {
+                    self.layout[index].lane
+                } else {
+                    *self.open_lanes.get(sha)?
+                };
+                Some((sha, child_row, lane))
+            })
         })
     }
 
     fn extend_open_lanes(&self, rails: &mut [RowRail], first_row: usize, last_row: usize) {
         let beyond = self.origin + self.layout.len();
-        let open = self.pending.iter().flat_map(|(sha, children)| {
-            children
-                .iter()
-                .filter(move |child| self.nodes[*child - self.origin].parents.first() == Some(sha))
-                .map(move |child| (sha, *child))
-        });
-        for (sha, child_row) in open.filter(|(_, child)| *child <= last_row) {
+        for (_, child_row, lane) in self.open_edges().filter(|(_, child, _)| *child <= last_row) {
             let child = &self.layout[child_row - self.origin];
-            let edge = GraphLayoutEdge {
-                parent_sha: sha.clone(),
-                parent_lane: child.lane,
-                parent_row: beyond,
-            };
-            let free_rows = (child_row + 1..=last_row)
-                .take_while(|row| self.layout[row - self.origin].lane != child.lane);
+            let free_rows = (child_row + 1..=last_row).take_while(|row| {
+                self.scanned.set(self.scanned.get() + 1);
+                self.layout[row - self.origin].lane != lane
+            });
             for row in (child_row..child_row + 1).chain(free_rows).filter(|row| *row >= first_row) {
-                rails[row - first_row].segments.extend(edge_segment(
+                rails[row - first_row].segments.push(open_segment(
                     child,
-                    &edge,
+                    lane,
                     row,
-                    self.origin,
+                    (beyond, self.origin),
                 ));
             }
         }
@@ -327,10 +349,12 @@ impl GraphRows {
                 }
             }
         }
+        self.open_lanes.extend(page.open_lanes);
         self.layout.extend(rows);
         for (index, node) in page.nodes.iter().enumerate() {
             let parent_row = origin + first + index;
             let parent_lane = self.layout[first + index].lane;
+            self.open_lanes.remove(&node.sha);
             if let Some(children) = self.pending.remove(&node.sha) {
                 for child in children {
                     raise_reach(&mut self.block_reach, child, parent_row);

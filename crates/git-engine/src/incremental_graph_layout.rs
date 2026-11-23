@@ -49,6 +49,13 @@ impl IncrementalGraphLayout {
         layout
     }
 
+    pub fn open_lanes(&self) -> HashMap<String, usize> {
+        self.occupied
+            .iter()
+            .filter_map(|(sha, lanes)| lanes.first().map(|lane| (sha.clone(), *lane)))
+            .collect()
+    }
+
     fn take_free_lane(&mut self) -> usize {
         match self.free.pop_first() {
             Some(lane) => lane,

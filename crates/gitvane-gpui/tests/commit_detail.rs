@@ -83,6 +83,7 @@ fn graph() -> GraphModel {
         nodes,
         layout,
         opening_rails: Vec::new(),
+        open_lanes: Default::default(),
         next_cursor: None,
         has_more: false,
         truncation: None,

@@ -164,22 +164,57 @@ fn competing_npm_lockfiles_degrade_only_their_manifest() {
     assert!(read.direct.iter().all(|row| row.resolved.is_none()));
 }
 
+const EMPTY_NPM_LOCK: &str = r#"{"lockfileVersion":3,"packages":{"":{}}}"#;
+
+fn lock_notices(manifest: &str, locks: &[(&str, &str)]) -> Vec<DependencyNotice> {
+    let mut documents = BTreeMap::from([("package.json".to_owned(), manifest.as_bytes().to_vec())]);
+    for (name, content) in locks {
+        documents.insert((*name).to_owned(), content.as_bytes().to_vec());
+    }
+    inventory_with_direct(documents, &[Ecosystem::Npm], "rev").expect("inventory loads").notices
+}
+
+fn unreadable_lockfile(notices: &[DependencyNotice]) -> Option<&str> {
+    match notices {
+        [DependencyNotice::UnreadableLockfile { lockfile, .. }] => Some(lockfile),
+        _ => None,
+    }
+}
+
 #[test]
 fn package_manager_field_and_shrinkwrap_pick_the_lockfile() {
-    let tied = |manifest: &str, locks: &[&str]| {
-        let mut documents =
-            BTreeMap::from([("package.json".to_owned(), manifest.as_bytes().to_vec())]);
-        for lock in locks {
-            documents.insert((*lock).to_owned(), b"{}".to_vec());
-        }
-        inventory_with_direct(documents, &[Ecosystem::Npm], "rev").map(|read| read.notices)
-    };
-    let bare = r#"{"dependencies":{}}"#;
     let npm = r#"{"packageManager":"npm@10.0.0","dependencies":{}}"#;
     let pnpm = r#"{"packageManager":"pnpm@9.0.0","dependencies":{}}"#;
-    assert!(tied(pnpm, &["package-lock.json", "pnpm-lock.yaml"]).expect("pnpm").is_empty());
-    assert!(tied(npm, &["package-lock.json", "pnpm-lock.yaml"]).expect("npm").is_empty());
-    assert_eq!(tied(bare, &["package-lock.json", "pnpm-lock.yaml"]).expect("tie").len(), 1);
+    let bare = r#"{"dependencies":{}}"#;
+    let tie = [("package-lock.json", EMPTY_NPM_LOCK), ("pnpm-lock.yaml", "{}")];
+    assert!(lock_notices(npm, &tie).is_empty());
+    assert_eq!(unreadable_lockfile(&lock_notices(pnpm, &tie)), Some("pnpm-lock.yaml"));
+    assert!(matches!(
+        lock_notices(bare, &tie).as_slice(),
+        [DependencyNotice::AmbiguousLockfiles { .. }]
+    ));
+    let both = [("npm-shrinkwrap.json", EMPTY_NPM_LOCK), ("package-lock.json", "{}")];
+    assert!(lock_notices(bare, &both).is_empty());
+}
+
+#[test]
+fn malformed_package_manager_field_does_not_abort_the_inventory() {
+    assert!(lock_notices(r#"{"packageManager":1,"dependencies":{}}"#, &[]).is_empty());
+}
+
+#[test]
+fn unreadable_cargo_lock_degrades_only_its_manifest() {
+    let documents = BTreeMap::from([
+        (
+            "Cargo.toml".to_owned(),
+            b"[package]\nname='app'\nversion='1.0.0'\n[dependencies]\nserde='1'\n".to_vec(),
+        ),
+        ("Cargo.lock".to_owned(), vec![0xff, 0xfe]),
+    ]);
+    let read = inventory_with_direct(documents, &[Ecosystem::CratesIo], "rev")
+        .expect("an unreadable lock must not abort the inventory");
+    assert_eq!(unreadable_lockfile(&read.notices), Some("Cargo.lock"));
+    assert_eq!(read.direct.len(), 1);
 }
 
 fn npm_documents(config: &[u8]) -> BTreeMap<String, Vec<u8>> {

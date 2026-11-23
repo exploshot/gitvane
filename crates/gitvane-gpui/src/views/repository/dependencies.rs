@@ -124,19 +124,6 @@ impl RepositoryView {
         self.messages.update(cx, |messages, cx| messages.push(copy::DEPENDENCY_FAILED, detail, cx));
     }
 
-    pub(super) fn report_dependency_notices(&mut self, lines: &[String], cx: &mut Context<Self>) {
-        if !lines.is_empty() {
-            self.messages.update(cx, |messages, cx| {
-                messages.push_lines(
-                    MessageSeverity::Warning,
-                    copy::DEPENDENCY_LOCKFILE_NOTICE,
-                    lines,
-                    cx,
-                );
-            });
-        }
-    }
-
     pub(super) fn dependency_handler(
         &self,
         cx: &mut Context<Self>,

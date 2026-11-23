@@ -32,8 +32,7 @@ const CARGO_LOCK: &str = "Cargo.lock";
 const CARGO_CONFIG: [&str; 2] = [".cargo/config", ".cargo/config.toml"];
 const INPUT_INVALID: &str = "revision documents exceed bounds or are not valid UTF-8";
 const INPUT_ID: &str = "dependency revision";
-const PNPM_LOCK: &str = "pnpm-lock.yaml";
-const NPM_LOCK_PRECEDENCE: [&str; 2] = ["npm-shrinkwrap.json", "package-lock.json"];
+const NPM_LOCK_PRECEDENCE: [&str; 2] = [npm::SHRINKWRAP_LOCK, npm::PACKAGE_LOCK];
 const PNPM_MANAGER: &str = "pnpm";
 const NPM_MANAGER: &str = "npm";
 const MANAGER_VERSION_SEPARATOR: char = '@';
@@ -54,7 +53,7 @@ pub fn invalid_at(manifest: &str, detail: &str) -> Error {
 #[derive(serde::Deserialize)]
 struct ManifestManager {
     #[serde(rename = "packageManager")]
-    package_manager: Option<String>,
+    package_manager: Option<serde_json::Value>,
 }
 
 pub fn analyze(
@@ -121,34 +120,41 @@ pub(crate) fn collect(
                 }
             }
             let lock_path = join(root, CARGO_LOCK);
-            let lock =
-                documents.get(&lock_path).map(|bytes| self::text(&lock_path, bytes)).transpose()?;
-            let mut rows = cargo::analyze_cargo_cached(
-                cargo::CargoAnalysisInput {
-                    manifest_path: path,
-                    manifest_text: text,
-                    workspace_root: root,
-                    workspace_manifest: workspace,
-                    lockfile: lock.map(|text| cargo::CargoLockfile { path: &lock_path, text }),
-                },
-                &mut cargo_cache,
-                parser,
-                Some(documents),
-            )?;
             let configured = Configuration::from_result(cargo_configuration(documents, path));
             let workspace_configured = Configuration::from_result(cargo_configuration(
                 documents,
                 &join(root, CARGO_MANIFEST),
             ));
-            registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
-            if let Some(graphs) = graphs.as_deref_mut() {
-                graphs.record(&rows, |_| cargo_cache.lock_graph(&lock_path))?;
-            }
-            rows
+            let mut attempt = |lock: Option<&str>| -> Result<Vec<DependencyInsight>> {
+                let mut rows = cargo::analyze_cargo_cached(
+                    cargo::CargoAnalysisInput {
+                        manifest_path: path,
+                        manifest_text: text,
+                        workspace_root: root,
+                        workspace_manifest: workspace,
+                        lockfile: lock.map(|text| cargo::CargoLockfile { path: &lock_path, text }),
+                    },
+                    &mut cargo_cache,
+                    parser,
+                    Some(documents),
+                )?;
+                registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
+                if let Some(graphs) = graphs.as_deref_mut() {
+                    graphs.record(&rows, |_| cargo_cache.lock_graph(&lock_path))?;
+                }
+                Ok(rows)
+            };
+            let first = documents
+                .get(&lock_path)
+                .map(|bytes| lock_text(&lock_path, bytes))
+                .transpose()
+                .and_then(&mut attempt);
+            unlocked_on_lock_failure(first, path, &mut notices, || attempt(None))?
         } else if name == Some(npm::NPM_MANIFEST_NAME) && ecosystems.contains(&Ecosystem::Npm) {
             let lock = match npm_lock(documents, path, npm_manager(path, bytes)?.as_deref()) {
-                Ok(lock) => lock,
-                Err(lockfiles) => {
+                LockChoice::Locked(lock) => Some(lock),
+                LockChoice::Unlocked => None,
+                LockChoice::Ambiguous(lockfiles) => {
                     notices.push(DependencyNotice::AmbiguousLockfiles {
                         manifest: path.clone(),
                         lockfiles,
@@ -158,35 +164,23 @@ pub(crate) fn collect(
             };
             let configured = Configuration::from_result(npm_configuration(documents, path));
             let context = registry_context(&configured);
-            let (mut rows, parsed_lock, lock) =
-                match npm::parse_manifest_locked(path, bytes, lock, &context) {
-                    Ok((rows, parsed)) => (rows, parsed, lock),
-                    Err(Error::DependencyInsights {
-                        reason:
-                            DependencyInsightsRejection::LockfileParseFailed { lockfile, detail },
-                    }) => {
-                        notices.push(DependencyNotice::UnreadableLockfile {
-                            manifest: path.clone(),
-                            lockfile,
-                            detail,
-                        });
-                        let (rows, parsed) =
-                            npm::parse_manifest_locked(path, bytes, None, &context)?;
-                        (rows, parsed, None)
+            let mut attempt =
+                |lock: Option<npm::NpmLockfile<'_>>| -> Result<Vec<DependencyInsight>> {
+                    let workspace_path = match lock {
+                        Some(lock) => join(directory(lock.path), npm::NPM_MANIFEST_NAME),
+                        None => path.to_owned(),
+                    };
+                    let workspace_configured =
+                        Configuration::from_result(npm_configuration(documents, &workspace_path));
+                    let (mut rows, parsed_lock) =
+                        npm::parse_manifest_locked(path, bytes, lock, &context)?;
+                    registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
+                    if let (Some(graphs), Some(parsed)) = (graphs.as_deref_mut(), &parsed_lock) {
+                        graphs.record(&rows, |truncated| parsed.graph(&context, truncated))?;
                     }
-                    Err(error) => return Err(error),
+                    Ok(rows)
                 };
-            let workspace_path = match lock {
-                Some(lock) => join(directory(lock.path), npm::NPM_MANIFEST_NAME),
-                None => path.to_owned(),
-            };
-            let workspace_configured =
-                Configuration::from_result(npm_configuration(documents, &workspace_path));
-            registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
-            if let (Some(graphs), Some(parsed)) = (graphs.as_deref_mut(), &parsed_lock) {
-                graphs.record(&rows, |truncated| parsed.graph(&context, truncated))?;
-            }
-            rows
+            unlocked_on_lock_failure(attempt(lock), path, &mut notices, || attempt(None))?
         } else {
             continue;
         };
@@ -203,16 +197,19 @@ fn npm_manager(path: &str, bytes: &[u8]) -> Result<Option<String>> {
         serde_json::from_slice(bytes).map_err(|error| invalid_at(path, &error.to_string()))?;
     Ok(manifest
         .package_manager
-        .and_then(|value| value.split(MANAGER_VERSION_SEPARATOR).next().map(str::to_owned)))
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.split(MANAGER_VERSION_SEPARATOR).next())
+        .map(str::to_owned))
 }
 
 fn choose_lock(present: &[&'static str], manager: Option<&str>) -> Option<&'static str> {
     let npm_lock = NPM_LOCK_PRECEDENCE.into_iter().find(|name| present.contains(name));
-    let pnpm = present.contains(&PNPM_LOCK);
+    let pnpm = present.contains(&npm::PNPM_LOCK);
     match (manager, npm_lock, pnpm) {
-        (Some(PNPM_MANAGER), _, true) => Some(PNPM_LOCK),
+        (Some(PNPM_MANAGER), _, true) => Some(npm::PNPM_LOCK),
         (Some(NPM_MANAGER), Some(name), _) | (_, Some(name), false) => Some(name),
-        (_, None, true) => Some(PNPM_LOCK),
+        (_, None, true) => Some(npm::PNPM_LOCK),
         _ => None,
     }
 }
@@ -221,7 +218,7 @@ fn npm_lock<'a>(
     documents: &'a BTreeMap<String, Vec<u8>>,
     path: &str,
     manager: Option<&str>,
-) -> std::result::Result<Option<npm::NpmLockfile<'a>>, Vec<String>> {
+) -> LockChoice<'a> {
     for ancestor in ancestors(path) {
         let present: Vec<&'static str> = npm::NPM_LOCKFILE_NAMES
             .into_iter()
@@ -231,13 +228,53 @@ fn npm_lock<'a>(
             continue;
         }
         return match choose_lock(&present, manager) {
-            Some(name) => Ok(documents
+            Some(name) => documents
                 .get_key_value(&join(ancestor, name))
-                .map(|(path, bytes)| npm::NpmLockfile { path, bytes })),
-            None => Err(present.iter().map(|name| join(ancestor, name)).collect()),
+                .map_or(LockChoice::Unlocked, |(path, bytes)| {
+                    LockChoice::Locked(npm::NpmLockfile { path, bytes })
+                }),
+            None => {
+                LockChoice::Ambiguous(present.iter().map(|name| join(ancestor, name)).collect())
+            }
         };
     }
-    Ok(None)
+    LockChoice::Unlocked
+}
+
+enum LockChoice<'a> {
+    Locked(npm::NpmLockfile<'a>),
+    Unlocked,
+    Ambiguous(Vec<String>),
+}
+
+fn unlocked_on_lock_failure(
+    first: Result<Vec<DependencyInsight>>,
+    manifest: &str,
+    notices: &mut Vec<DependencyNotice>,
+    unlocked: impl FnOnce() -> Result<Vec<DependencyInsight>>,
+) -> Result<Vec<DependencyInsight>> {
+    match first {
+        Err(Error::DependencyInsights {
+            reason: DependencyInsightsRejection::LockfileParseFailed { lockfile, detail },
+        }) => {
+            notices.push(DependencyNotice::UnreadableLockfile {
+                manifest: manifest.to_owned(),
+                lockfile,
+                detail,
+            });
+            unlocked()
+        }
+        other => other,
+    }
+}
+
+fn lock_text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str> {
+    std::str::from_utf8(bytes).map_err(|_| Error::DependencyInsights {
+        reason: DependencyInsightsRejection::LockfileParseFailed {
+            lockfile: path.to_owned(),
+            detail: INPUT_INVALID.to_owned(),
+        },
+    })
 }
 
 pub(crate) fn text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str> {

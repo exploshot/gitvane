@@ -14,9 +14,9 @@ use super::{
     exact_version, source_from_specifier,
 };
 
-const PACKAGE_LOCK: &str = "package-lock.json";
-const SHRINKWRAP_LOCK: &str = "npm-shrinkwrap.json";
-const PNPM_LOCK: &str = "pnpm-lock.yaml";
+pub(crate) const PACKAGE_LOCK: &str = "package-lock.json";
+pub(crate) const SHRINKWRAP_LOCK: &str = "npm-shrinkwrap.json";
+pub(crate) const PNPM_LOCK: &str = "pnpm-lock.yaml";
 const PNPM_SUPPORTED_MAJORS: [u64; 3] = [5, 6, 9];
 const NPM_SUPPORTED_MAJORS: [u64; 3] = [1, 2, 3];
 const NPM_LEGACY_MAJOR: u64 = 1;

@@ -30,6 +30,7 @@ use crate::runtime::{DependencyDetailRequest, PolicyChange, PolicyOutcome};
 use crate::theme;
 
 const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
+const DEPENDENCY_LOCKFILE_GROUP: &str = "repository-dependency-lockfile";
 const COMPARED_REVISIONS_SEPARATOR: &str = "..";
 
 impl RepositoryView {
@@ -70,6 +71,28 @@ impl RepositoryView {
         );
         self.load_dependency_compare(cx);
         self.load_dependency_policies(cx);
+    }
+
+    fn report_dependency_notices(&mut self, lines: &[String], cx: &mut Context<Self>) {
+        if lines.is_empty() {
+            return;
+        }
+        let key = MessageKey {
+            group: self.notice_group(DEPENDENCY_LOCKFILE_GROUP),
+            kind: MessageKind::DependencyLockfileNotice,
+            code: Some(lines.join("\n")),
+        };
+        let repository = Some(self.repository_label.clone());
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed_in(
+                key,
+                MessageSeverity::Warning,
+                repository,
+                copy::DEPENDENCY_LOCKFILE_NOTICE,
+                Some(lines.join("\n")),
+                cx,
+            )
+        });
     }
 
     fn load_dependency_policies(&mut self, cx: &mut Context<Self>) {

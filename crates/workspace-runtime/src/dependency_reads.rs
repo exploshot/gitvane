@@ -206,12 +206,12 @@ fn present_transitive(
     sha: &str,
     identity: &DependencyIdentity,
 ) -> Result<Option<bool>> {
-    let LockInventory { inventory: graph, omitted, .. } =
+    let LockInventory { inventory: graph, omitted, notices, .. } =
         inventory_with_direct(documents.clone(), &[identity.ecosystem], sha)?;
     let found = graph.nodes.iter().any(|node| {
         node.identity == *identity && matches!(node.relation, DependencyRelation::Transitive { .. })
     });
-    Ok((found || !omitted).then_some(found))
+    Ok((found || !(omitted || !notices.is_empty())).then_some(found))
 }
 
 fn presence(

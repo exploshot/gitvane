@@ -12,7 +12,7 @@ use shared_types::dependency_insights::{
 };
 
 use document::Document;
-pub(crate) use lockfile::ParsedLockfile;
+pub(crate) use lockfile::{PACKAGE_LOCK, PNPM_LOCK, ParsedLockfile, SHRINKWRAP_LOCK};
 
 pub use document::{
     MAX_NPM_DOCUMENT_BYTES, MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES, MAX_NPM_STRING_BYTES,

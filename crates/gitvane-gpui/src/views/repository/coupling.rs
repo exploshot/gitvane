@@ -3,6 +3,7 @@ use shared_errors::Result;
 use shared_types::repository_insights::CouplingReport;
 
 use super::RepositoryView;
+use super::tracked::LoadKind;
 use crate::copy;
 use crate::messages::MessageKind;
 use crate::model::coupling_notices;
@@ -33,9 +34,13 @@ impl RepositoryView {
             return;
         }
         let reading = self.runtime.coupling(self.path.clone(), paths.clone());
-        self.spawn_tracked(copy::JOB_ANALYZING_COUPLING, reading, cx, move |view, outcome, cx| {
-            view.apply_coupling(&paths, outcome, cx)
-        });
+        self.spawn_single_flight(
+            LoadKind::Coupling,
+            copy::JOB_ANALYZING_COUPLING,
+            reading,
+            cx,
+            move |view, outcome, cx| view.apply_coupling(&paths, outcome, cx),
+        );
     }
 
     fn apply_coupling(

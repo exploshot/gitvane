@@ -220,6 +220,15 @@ impl BackgroundJobs {
         Ok(())
     }
 
+    pub fn discard(&mut self, id: u64, cx: &mut Context<Self>) -> Result<()> {
+        let index = self.active.iter().position(|job| job.id == id).ok_or_else(Self::untracked)?;
+        let job = self.active.remove(index);
+        self.cancellers.remove(&job.id);
+        self.actions.remove(&job.id);
+        cx.notify();
+        Ok(())
+    }
+
     pub fn finish(&mut self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) -> Result<()> {
         self.finish_openable(id, outcome, None, cx)
     }

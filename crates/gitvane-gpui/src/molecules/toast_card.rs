@@ -45,6 +45,7 @@ pub struct ToastCardProps {
     pub details: Option<SharedString>,
     pub details_open: bool,
     pub details_max_height_px: f32,
+    pub count: usize,
     pub action: Option<Stateful<Div>>,
 }
 
@@ -96,10 +97,16 @@ pub fn toast_card(
         .map(|text| technical_details(&props, text, on_toggle_details))
         .into_iter()
         .collect();
-    let header_extra = props
-        .action
-        .map(|action| action.flex_none().underline().into_any_element())
+    let count = (props.count > 1).then(|| {
+        div()
+            .font_family(theme::MONO_FONT_FAMILY)
+            .text_color(rgb(palette.text_muted))
+            .child(SharedString::from(format!("{}{}", props.count, copy::REPEAT_SUFFIX)))
+            .into_any_element()
+    });
+    let header_extra = count
         .into_iter()
+        .chain(props.action.map(|action| action.flex_none().underline().into_any_element()))
         .collect();
     message_card(MessageCardProps {
         severity_color: props.kind.border(),

@@ -481,7 +481,9 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if !is_superseded(error) {
+        if matches!(error, Error::JobQueueDeadlineExceeded { .. }) {
+            self.record_without_toast(summary.into(), failure_detail(error), cx);
+        } else if !is_superseded(error) {
             self.push_severity(
                 MessageSeverity::Error,
                 summary,
@@ -490,6 +492,18 @@ impl MessageCentre {
                 cx,
             );
         }
+    }
+
+    fn record_without_toast(
+        &mut self,
+        summary: SharedString,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) {
+        let origin =
+            MessageOrigin { key: None, source: copy::MESSAGE_SOURCE_OPERATION, repository: None };
+        self.insert(MessageSeverity::Error, summary, Some(escape_control(&detail)), origin, None);
+        cx.notify();
     }
 
     pub fn push_skipped_pull_requests(&mut self, skipped: usize, cx: &mut Context<Self>) {
@@ -910,6 +924,7 @@ impl MessageCentre {
             details: toast.details,
             details_open: toast.details_open,
             details_max_height_px,
+            count: toast.entries.len(),
             action,
         };
         toast_card(
@@ -948,8 +963,6 @@ impl Render for MessageCentre {
             .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
             .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .w(px(width))
-            .max_h(px(height * theme::TOAST_HOST_MAX_HEIGHT_RATIO))
-            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(theme::TOAST_GAP_PX))

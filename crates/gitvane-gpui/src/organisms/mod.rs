@@ -111,8 +111,8 @@ pub use dependency_insights::{
 pub use dependency_policy_form::PolicyHost;
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
-    AgentMarkers, CloseAction, DependencyLens, DiffTools, DiffViewer, FocusAction, HunkAction,
-    HunkStepAction, InspectAction, LayoutAction, LineAction, ModeAction, diff_header, diff_viewer,
+    AgentMarkers, CloseAction, DependencyLens, DiffTools, DiffViewer, FileText, FocusAction,
+    HunkAction, HunkStepAction, InspectAction, LayoutAction, LineAction, ModeAction, diff_viewer,
     step_hunk,
 };
 pub use discard_confirmation::{

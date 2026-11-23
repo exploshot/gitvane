@@ -283,6 +283,7 @@ impl Render for DiffHost {
             on_close: &self.close,
             close_focus: &self.close_focus,
             on_edit: None,
+            tools: None,
             on_context: &self.context,
             on_less_all: &self.focus,
             on_hunk_step: &hunk_step,

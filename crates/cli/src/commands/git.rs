@@ -578,7 +578,7 @@ async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> 
             };
             let diff_target =
                 if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
-            let result = target.read(ReadOperation::DiffFile { target: diff_target, path, ignore_whitespace: false }).await?;
+            let result = target.read(ReadOperation::DiffFile { target: diff_target, path }).await?;
             let ReadResult::DiffFile(file) = result else {
                 return Err(result_mismatch(DIFF_FILE));
             };
@@ -619,11 +619,7 @@ async fn hunk(command: HunkCommand, target: &Target) -> Result<Output, Failure> 
     let parsed = parse_hunk_id(&id)?;
     let path = parsed.path.to_owned();
     let result = target
-        .read(ReadOperation::DiffFile {
-            target: DiffTarget::WorkdirToIndex,
-            path: path.clone(),
-            ignore_whitespace: false,
-        })
+        .read(ReadOperation::DiffFile { target: DiffTarget::WorkdirToIndex, path: path.clone() })
         .await?;
     let ReadResult::DiffFile(file) = result else {
         return Err(result_mismatch(HUNK_DISCARD));

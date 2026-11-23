@@ -64,25 +64,25 @@ use crate::model::{
     ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode,
     DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileInspection, FileLocation,
-    FileViewEffect, FileViewModel, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights,
-    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
-    HistoryReorder, HunkAction as HunkKind, ImageDimensions, InsightsModel, InspectionEffect,
-    InspectionMode, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
-    LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
-    ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
-    OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PaletteStep, Preview, PurgeAction,
-    RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SectionStates,
-    SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect, SourcePhase,
-    SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel, StashPart, StashPreview,
-    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, next_hit,
-    reorder_block, row_scroll_offset_px, scroll_into_view, short_oid, sidebar_sections,
-    sidebar_stops, stash_label, tracker_index, unavailable_line, watch_start_effect, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction,
+    GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder,
+    HunkAction as HunkKind, ImageDimensions, InsightsModel, InspectionEffect, InspectionMode,
+    IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
+    LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
+    MenuChoice, MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD,
+    PageEffect, PageRequest, PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView,
+    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
+    SECTION_COUNT, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
+    StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
+    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, commit_prefix, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    scroll_into_view, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
+    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab, Unavailable};
 use crate::molecules::{
@@ -97,7 +97,7 @@ use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
     CommandPanelState, CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph,
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
-    DetailActions, DetailIntent, DiffTools, DiffViewer, FileAction, FocusAction,
+    DetailActions, DetailIntent, DiffTools, DiffViewer, FileAction, FileText, FocusAction,
     GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, InspectAction,
     IntentAction, LayoutAction, LineAction, MenuHandler, ModeAction, PreviewDiff, RecoveryHandlers,
     RecoveryNotice, RefAct, SelectRef, SidebarActions, SidebarFrame, SidebarNavigation,
@@ -105,9 +105,9 @@ use crate::organisms::{
     ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
     WorkingRowContext, WorkingRowHover, WorkingTree, WorktreeOpen, code_search_panel,
     commit_composer, commit_detail, commit_graph, commit_rows_scope, compare_form_panel,
-    consequence_confirmation, diff_header, diff_viewer, inspector_panel, modal_frame,
-    repository_loading_body, repository_recovery, repository_sidebar, repository_toolbar_actions,
-    source_editor, step_hunk, submodule_inspector, working_tree,
+    consequence_confirmation, diff_viewer, inspector_panel, modal_frame, repository_loading_body,
+    repository_recovery, repository_sidebar, repository_toolbar_actions, source_editor, step_hunk,
+    submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
@@ -302,7 +302,8 @@ pub struct RepositoryView {
     pending_discard: Option<DiscardTarget>,
     composer: ComposerModel,
     source: SourceEditModel,
-    file_view: FileViewModel,
+    file_gate: LoadGate,
+    file_text: String,
     source_focus: FocusHandle,
     drafts: Rc<RefCell<CommitDrafts>>,
     working_focus: FocusHandle,
@@ -514,7 +515,8 @@ impl RepositoryView {
             pending_discard: None,
             composer,
             source: SourceEditModel::default(),
-            file_view: FileViewModel::default(),
+            file_gate: LoadGate::default(),
+            file_text: String::new(),
             source_focus: cx.focus_handle(),
             drafts,
             working_focus: cx.focus_handle(),
@@ -2017,7 +2019,7 @@ impl RepositoryView {
             sha,
             parent.into_iter().collect(),
             path,
-            self.preview.ignore_whitespace(),
+            false,
         );
         self.spawn_single_flight(
             LoadKind::Preview,
@@ -2201,7 +2203,7 @@ impl RepositoryView {
         };
         let parents = node.parents.clone();
         let short = short_oid(&sha);
-        if self.diff.mode() == DiffMode::File {
+        if self.diff.mode() == DiffMode::File && self.revision_file().is_some() {
             self.load_file_view(path.clone(), sha.clone(), cx);
         }
         let loading = self.runtime.commit_file_diff(
@@ -2220,13 +2222,20 @@ impl RepositoryView {
     }
 
     fn load_file_view(&mut self, path: String, revision: String, cx: &mut Context<Self>) {
-        let generation = self.file_view.begin(&path);
+        let generation = self.file_gate.begin();
+        self.file_text.clear();
         let loading = self.runtime.file_at_revision(self.path.clone(), path, revision);
         self.spawn_tracked(copy::JOB_LOADING_FILE_VIEW, loading, cx, move |view, outcome, cx| {
-            if let FileViewEffect::Failed(detail) = view.file_view.apply(generation, outcome) {
-                view.messages.update(cx, |messages, cx| {
-                    messages.push(copy::FILE_VIEW_FAILED, Some(detail), cx)
-                });
+            if view.file_gate.admits(generation) {
+                let decoded = outcome
+                    .map_err(|error| error.to_string())
+                    .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
+                match decoded {
+                    Ok(text) => view.file_text = text,
+                    Err(detail) => view.messages.update(cx, |messages, cx| {
+                        messages.push(copy::FILE_VIEW_FAILED, Some(detail), cx)
+                    }),
+                }
             }
             cx.notify();
         });
@@ -2236,7 +2245,10 @@ impl RepositoryView {
         self.diff.set_mode(mode);
         match (mode, self.revision_file()) {
             (DiffMode::File, Some((path, revision))) => self.load_file_view(path, revision, cx),
-            _ => self.file_view.clear(),
+            _ => {
+                self.file_gate.begin();
+                self.file_text.clear();
+            }
         }
         cx.notify();
     }
@@ -2250,13 +2262,13 @@ impl RepositoryView {
     }
 
     fn select_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.release_source(cx) {
+            return;
+        }
         let Some(file) = self.detail.select(index) else {
             return;
         };
         let (title, path) = (file.title.clone(), file.path.to_string());
-        if !self.release_source(cx) {
-            return;
-        }
         self.open_diff(cx);
         if self.comparing() {
             self.scroll_to_file(&title, cx);
@@ -4524,6 +4536,7 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.context_intent(file, gap, intent, cx));
             })
         };
+        let file_path = self.revision_file().map(|(path, _)| path);
         let revision_tools = history && !self.comparing() && self.revision_file().is_some();
         let on_mode: ModeAction = {
             let entity = entity.clone();
@@ -4574,7 +4587,8 @@ impl RepositoryView {
             on_close: &on_close,
             close_focus: &self.diff_close_focus,
             on_edit: on_edit.as_ref(),
-            tools: revision_tools.then_some(DiffTools {
+            tools: file_path.as_deref().filter(|_| revision_tools).map(|path| DiffTools {
+                file: FileText { path, content: &self.file_text },
                 on_mode: &on_mode,
                 on_inspect: &on_inspect,
                 on_whitespace: &on_whitespace,
@@ -4591,38 +4605,14 @@ impl RepositoryView {
                 on_open: &on_open_agent_tab,
             }),
         };
-        let file_view = revision_tools && self.diff.mode() == DiffMode::File;
-        let diff = match file_view {
-            true => div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(diff_header(&viewer, &on_layout))
-                .child(source_editor(SourceEditor {
-                    path: self.file_view.path(),
-                    input: text_input(
-                        SOURCE_EDITOR_ID,
-                        self.file_view.content(),
-                        copy::SOURCE_PLACEHOLDER,
-                        false,
-                        theme::SOURCE_EDITOR_MIN_HEIGHT_PX,
-                    ),
-                    dirty: false,
-                    saving: false,
-                    stale: false,
-                    actions: None,
-                })),
-            false => diff_viewer(&viewer, &on_layout),
-        }
-        .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
-            if this.dependency_card.open().is_some() {
-                this.dismiss_dependency_card();
-                cx.notify();
-            }
-        }))
-        .children(dependency_card);
+        let diff = diff_viewer(&viewer, &on_layout)
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                if this.dependency_card.open().is_some() {
+                    this.dismiss_dependency_card();
+                    cx.notify();
+                }
+            }))
+            .children(dependency_card);
         match self.source.path() {
             Some(path) if history && self.source.open_editor() => {
                 let on_save = self.source_action(RepositoryView::save_source, cx);

@@ -6,7 +6,7 @@ use gpui::{App, Div, SharedString, Stateful, div, px, rgb};
 use crate::atoms::{muted_text, text_action};
 use crate::copy;
 use crate::element_ids::{
-    SOURCE_CANCEL_ID, SOURCE_EDITOR_SELECTOR, SOURCE_RELOAD_ID, SOURCE_SAVE_ID,
+    FILE_VIEW_SELECTOR, SOURCE_CANCEL_ID, SOURCE_EDITOR_SELECTOR, SOURCE_RELOAD_ID, SOURCE_SAVE_ID,
 };
 use crate::theme;
 
@@ -57,8 +57,12 @@ pub fn source_editor(props: SourceEditor) -> Div {
             .child(action(SOURCE_SAVE_ID, copy::SOURCE_SAVE, can_save, handlers.on_save))
             .child(action(SOURCE_CANCEL_ID, copy::SOURCE_CANCEL, !props.saving, handlers.on_cancel))
     });
+    let selector = match props.actions {
+        Some(_) => SOURCE_EDITOR_SELECTOR,
+        None => FILE_VIEW_SELECTOR,
+    };
     div()
-        .debug_selector(|| SOURCE_EDITOR_SELECTOR.to_owned())
+        .debug_selector(|| selector.to_owned())
         .flex()
         .flex_col()
         .flex_1()

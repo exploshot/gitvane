@@ -421,7 +421,11 @@ async fn selected_files(
     path: &str,
 ) -> Result<Vec<DiffFile>, Failure> {
     let result = target
-        .read(ReadOperation::DiffPath { target: diff_target.clone(), path: path.to_owned() })
+        .read(ReadOperation::DiffPath {
+            target: diff_target.clone(),
+            path: path.to_owned(),
+            ignore_whitespace: false,
+        })
         .await?;
     let ReadResult::DiffPath(files) = result else {
         return Err(result_mismatch(COMMAND));

@@ -29,7 +29,6 @@ mod edge_router;
 mod engine;
 mod feedback;
 mod file_tree;
-mod file_view;
 mod find;
 mod flow_canvas;
 mod flow_edits;
@@ -209,7 +208,6 @@ pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, 
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
-pub use file_view::{FileViewEffect, FileViewModel};
 pub use find::{FindState, next_hit};
 pub use flow_canvas::{
     DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene, step_node,

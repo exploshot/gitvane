@@ -861,20 +861,22 @@ fn config_identity_value(config: &git2::Config, key: &str) -> Result<Option<Stri
     }
 }
 
+const WHITESPACE_LIVE_TARGET: &str =
+    "whitespace-insensitive diffs are not available for staging targets";
+
 pub fn get_diff_file(repo_path: &str, target: &DiffTarget, path: &str) -> Result<DiffFile, Error> {
-    get_diff_file_with_checkpoint(repo_path, target, path, false, &|| Ok(()))
+    get_diff_file_with_checkpoint(repo_path, target, path, &|| Ok(()))
 }
 
 pub fn get_diff_file_with_checkpoint(
     repo_path: &str,
     target: &DiffTarget,
     path: &str,
-    ignore_whitespace: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<DiffFile, Error> {
     checkpoint()?;
     validated_diff_path(path)?;
-    let files = get_diff_path_validated(repo_path, target, path, ignore_whitespace, checkpoint)?;
+    let files = get_diff_path_validated(repo_path, target, path, false, checkpoint)?;
     files
         .into_iter()
         .find(|file| {
@@ -889,9 +891,22 @@ pub fn get_diff_path_with_checkpoint(
     path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
+    get_diff_path_whitespace_with_checkpoint(repo_path, target, path, false, checkpoint)
+}
+
+pub fn get_diff_path_whitespace_with_checkpoint(
+    repo_path: &str,
+    target: &DiffTarget,
+    path: &str,
+    ignore_whitespace: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     validated_diff_path(path)?;
-    get_diff_path_validated(repo_path, target, path, false, checkpoint)
+    if ignore_whitespace && matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead) {
+        return Err(Error::Validation { reason: WHITESPACE_LIVE_TARGET.to_string() });
+    }
+    get_diff_path_validated(repo_path, target, path, ignore_whitespace, checkpoint)
 }
 
 fn get_diff_path_validated(

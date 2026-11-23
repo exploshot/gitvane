@@ -297,7 +297,6 @@ pub enum ReadOperation {
     DiffFile {
         target: DiffTarget,
         path: String,
-        ignore_whitespace: bool,
     },
     ImageBlob {
         oid: String,
@@ -305,6 +304,8 @@ pub enum ReadOperation {
     DiffPath {
         target: DiffTarget,
         path: String,
+        #[serde(default)]
+        ignore_whitespace: bool,
     },
     DiffContext {
         request: DiffContextRequest,
@@ -1673,8 +1674,14 @@ fn dispatch_read(
                 checkpoint,
             )?))
         }
-        ReadOperation::DiffFile { target, path: file, ignore_whitespace } => {
-            Ok(ReadResult::DiffFile(git_engine::get_diff_file_with_checkpoint(
+        ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
+            git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
+        )),
+        ReadOperation::ImageBlob { oid } => {
+            Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
+        }
+        ReadOperation::DiffPath { target, path: file, ignore_whitespace } => {
+            Ok(ReadResult::DiffPath(git_engine::get_diff_path_whitespace_with_checkpoint(
                 path,
                 &target,
                 &file,
@@ -1682,12 +1689,6 @@ fn dispatch_read(
                 checkpoint,
             )?))
         }
-        ReadOperation::ImageBlob { oid } => {
-            Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
-        }
-        ReadOperation::DiffPath { target, path: file } => Ok(ReadResult::DiffPath(
-            git_engine::get_diff_path_with_checkpoint(path, &target, &file, checkpoint)?,
-        )),
         ReadOperation::DiffContext { request } => {
             Ok(ReadResult::DiffContext(git_engine::get_diff_context(path, &request)?))
         }

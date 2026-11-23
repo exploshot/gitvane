@@ -55,5 +55,4 @@ pub const REVIEW_CHECK_LOG_EMPTY: &str = "This check produced no log output";
 pub const REVIEW_CHECK_LOG_FIND: &str = "Find";
 pub const REVIEW_CHECK_LOG_FIND_PLACEHOLDER: &str = "Find in log";
 pub const REVIEW_CHECK_LOG_PENDING: &str = "The log is not available yet; checking again";
-pub const REVIEW_CHECK_NO_JOB: &str = "This check has no job log";
 pub const REVIEW_CHECK_INVALID: &str = "The selected check is no longer listed";

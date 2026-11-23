@@ -241,12 +241,12 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
         .child(div().flex_1().min_w_0().truncate().child(check.name.clone()))
         .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
         .children(check.workflow.clone().map(meta_text));
-    match check.job_id {
-        Some(_) => pressable(
+    match &check.job_id {
+        Some(job_id) => pressable(
             row,
             review_check_id(index),
             true,
-            action_click(on_action, ReviewAction::OpenCheck(index)),
+            action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
         )
         .into_any_element(),
         None => row

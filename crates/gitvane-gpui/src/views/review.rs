@@ -1046,17 +1046,13 @@ impl ReviewView {
         }
     }
 
-    fn open_check(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(check) = self.model.check(index) else {
+    fn open_check(&mut self, job_id: &str, cx: &mut Context<Self>) {
+        let Some(check) = self.model.check_by_job(job_id) else {
             let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
             return;
         };
-        let Some(job_id) = check.job_id.clone() else {
-            let error = Error::Validation { reason: copy::REVIEW_CHECK_NO_JOB.to_owned() };
-            self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
-            return;
-        };
+        let job_id = job_id.to_owned();
         let running = self.model.check_running(&job_id);
         self.check_log =
             Some(CheckLog::new(job_id, check.name.clone(), check.url.clone(), running));
@@ -1076,11 +1072,18 @@ impl ReviewView {
         log.reload();
         self.check_log_generation += 1;
         let generation = self.check_log_generation;
-        let loading = self.runtime.provider_job_log(
+        let running = log.running();
+        let fetching = self.runtime.provider_job_log(
             self.model.target().repository(),
             log.job_id().to_owned(),
             searched.clone(),
         );
+        let loading = async move {
+            match fetching.await {
+                Err(Error::ProviderJobLogUnavailable) if running => Ok(None),
+                other => other.map(Some),
+            }
+        };
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -1091,10 +1094,8 @@ impl ReviewView {
             view.update(cx, |view, cx| {
                 if view.check_log_generation == generation {
                     match (view.check_log.as_mut(), outcome) {
-                        (Some(log), Ok(job_log)) => log.apply(searched, job_log),
-                        (Some(log), Err(Error::ProviderJobLogUnavailable)) if log.running() => {
-                            log.pend()
-                        }
+                        (Some(log), Ok(Some(job_log))) => log.apply(searched, job_log),
+                        (Some(log), Ok(None)) => log.pend(),
                         (Some(log), Err(error)) => {
                             log.fail();
                             view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
@@ -1113,6 +1114,8 @@ impl ReviewView {
     }
 
     fn schedule_check_log_tick(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(theme::CHECK_LOG_REFRESH_INTERVAL).await;
             let Some(view) = this.upgrade() else {
@@ -1132,7 +1135,9 @@ impl ReviewView {
                 Some(loading) => loading,
             };
             let detail = match loading {
-                Some(loading) => Some(loading.await),
+                Some(loading) => {
+                    Some(track(&jobs, &messages, copy::JOB_LOADING_REVIEW, loading, cx).await)
+                }
                 None => None,
             };
             view.update(cx, |view, cx| {
@@ -1299,7 +1304,7 @@ impl ReviewView {
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
             ReviewAction::SelectSideTab(tab) => self.model.set_side_tab(tab),
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
-            ReviewAction::OpenCheck(index) => self.open_check(index, cx),
+            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, cx),
             ReviewAction::CloseCheckLog => self.check_log = None,
             ReviewAction::OpenCheckUrl(index) => self.open_check_url(index, cx),
             ReviewAction::RefreshCheckLog => self.refresh_check_log(cx),

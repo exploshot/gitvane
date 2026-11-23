@@ -53,7 +53,7 @@ pub enum ReviewAction {
     CancelSubmit,
     SelectSideTab(ReviewSideTab),
     RevealThread(usize),
-    OpenCheck(usize),
+    OpenCheck(String),
     OpenCheckUrl(usize),
     CloseCheckLog,
     RefreshCheckLog,

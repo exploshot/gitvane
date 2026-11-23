@@ -297,6 +297,10 @@ impl ProviderReviewModel {
         })
     }
 
+    pub fn check_by_job(&self, job_id: &str) -> Option<&ReviewCheck> {
+        self.checks.iter().find(|check| check.job_id.as_deref() == Some(job_id))
+    }
+
     pub fn check_url(&self, index: usize) -> Option<&str> {
         self.checks.get(index)?.url.as_deref()
     }

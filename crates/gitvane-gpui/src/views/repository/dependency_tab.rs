@@ -313,14 +313,8 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            DependencyAction::ToggleFacet(value) => {
-                self.history_deps_mut().toggle_facet(value);
-                self.reset_dependency_scroll();
-            }
-            DependencyAction::ClearFilters => {
-                self.history_deps_mut().clear_filters();
-                self.reset_dependency_scroll();
-            }
+            DependencyAction::ToggleFacet(value) => self.edit_filters(|m| m.toggle_facet(value)),
+            DependencyAction::ClearFilters => self.edit_filters(|m| m.clear_filters()),
             DependencyAction::RevealRow(key) => {
                 if let Some(selection) = self.history_deps_mut().reveal_row(key) {
                     self.load_dependency_selection(selection, false, cx);
@@ -350,14 +344,8 @@ impl RepositoryView {
             DependencyAction::ToggleSidebar => self.history_deps_mut().toggle_sidebar(),
             DependencyAction::ToggleGroupByRisk => self.history_deps_mut().toggle_group_by_risk(),
             DependencyAction::ScanManifests => self.load_dependency_inventory(cx),
-            DependencyAction::SortBy(column) => {
-                self.history_deps_mut().sort_by(column);
-                self.reset_dependency_scroll();
-            }
-            DependencyAction::ToggleGroup(group) => {
-                self.history_deps_mut().toggle_group(group);
-                self.reset_dependency_scroll();
-            }
+            DependencyAction::SortBy(column) => self.edit_filters(|m| m.sort_by(column)),
+            DependencyAction::ToggleGroup(group) => self.edit_filters(|m| m.toggle_group(group)),
             DependencyAction::MoveSelection(step) => {
                 let model = self.history_deps_mut();
                 if model.comparing_deltas() {
@@ -557,7 +545,8 @@ impl RepositoryView {
         PolicyHost { element, focused, focus: (&self.dependency_policy_focus, app) }
     }
 
-    fn reset_dependency_scroll(&self) {
+    fn edit_filters(&mut self, edit: impl FnOnce(&mut DependencyInsightsModel)) {
+        edit(self.history_deps_mut());
         self.dependency_scroll.set_offset(point(px(0.0), px(0.0)));
     }
 
@@ -620,8 +609,7 @@ impl RepositoryView {
             move |this, event, cx| {
                 if let Some(draft) = edited_query(this.history_deps().query(), &event.keystroke, cx)
                 {
-                    this.history_deps_mut().set_query(draft);
-                    this.reset_dependency_scroll();
+                    this.edit_filters(|m| m.set_query(draft));
                     cx.notify();
                 }
             },

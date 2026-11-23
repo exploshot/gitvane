@@ -142,13 +142,7 @@ fn footer(view: &DependencyInventoryView) -> Div {
     let shown = match &view.body {
         DependencyInventoryBody::Rows { shown, .. } => *shown,
         DependencyInventoryBody::Delta { total, .. } => *total,
-        DependencyInventoryBody::Loading
-        | DependencyInventoryBody::Unavailable(_)
-        | DependencyInventoryBody::NoManifests
-        | DependencyInventoryBody::NoMatches
-        | DependencyInventoryBody::PickBase
-        | DependencyInventoryBody::SameRef
-        | DependencyInventoryBody::Identical => 0,
+        _ => 0,
     };
     div()
         .flex()

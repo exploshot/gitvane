@@ -348,6 +348,11 @@ fn check_log_body(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHand
             super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)
         }
         CheckLogPhase::Failed => div(),
+        CheckLogPhase::Pending => div().p_3().child(empty_state(
+            copy::REVIEW_CHECK_LOG_PENDING,
+            None,
+            REVIEW_CHECK_LOG_EMPTY_SELECTOR,
+        )),
         CheckLogPhase::Ready if lines.is_empty() => div().p_3().child(empty_state(
             copy::REVIEW_CHECK_LOG_EMPTY,
             None,

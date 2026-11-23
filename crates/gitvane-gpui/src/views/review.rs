@@ -19,8 +19,8 @@ use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
     AnalysisState, CanvasBounds, CheckLog, CommentTarget, ConstellationSession, DiffLayout,
     DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel, ProviderReviewModel,
-    Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewStackNav, ReviewTarget, ReviewVerdict,
-    SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
+    Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
     ownership_window_start,
 };
 use crate::model::{CardNote, CardRows, LineAnchor};
@@ -1053,12 +1053,13 @@ impl ReviewView {
             return;
         };
         let Some(job_id) = check.job_id.clone() else {
-            self.open_check_url(index, cx);
+            let error = Error::Validation { reason: copy::REVIEW_CHECK_NO_JOB.to_owned() };
+            self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
             return;
         };
-        let watching = self.model.check_running(&job_id);
+        let running = self.model.check_running(&job_id);
         self.check_log =
-            Some(CheckLog::new(job_id, check.name.clone(), check.url.clone(), watching));
+            Some(CheckLog::new(job_id, check.name.clone(), check.url.clone(), running));
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
         self.reload_check_log(None, cx);
     }
@@ -1087,35 +1088,80 @@ impl ReviewView {
             let Some(view) = this.upgrade() else {
                 return;
             };
-            let watching = view.update(cx, |view, cx| {
-                let current = view.check_log_generation == generation;
-                let watching = match (view.check_log.as_mut().filter(|_| current), outcome) {
-                    (Some(log), Ok(job_log)) => log.apply(searched.clone(), job_log),
-                    (Some(log), Err(error)) => {
-                        log.fail();
-                        view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
-                        false
+            view.update(cx, |view, cx| {
+                if view.check_log_generation == generation {
+                    match (view.check_log.as_mut(), outcome) {
+                        (Some(log), Ok(job_log)) => log.apply(searched, job_log),
+                        (Some(log), Err(Error::ProviderJobLogUnavailable)) if log.running() => {
+                            log.pend()
+                        }
+                        (Some(log), Err(error)) => {
+                            log.fail();
+                            view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
+                        }
+                        (None, _) => {}
                     }
-                    (None, _) => false,
-                };
+                    if view.check_log.as_ref().is_some_and(CheckLog::running) {
+                        view.schedule_check_log_tick(generation, cx);
+                    }
+                }
                 cx.notify();
-                watching
             });
-            drop(view);
-            if !watching {
-                return;
-            }
-            cx.background_executor().timer(theme::CHECK_LOG_REFRESH_INTERVAL).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.check_log_generation == generation {
-                        view.reload_check_log(searched, cx);
-                    }
-                });
-            }
         })
         .detach();
         cx.notify();
+    }
+
+    fn schedule_check_log_tick(&mut self, generation: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(theme::CHECK_LOG_REFRESH_INTERVAL).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            let target = view.update(cx, |view, _| {
+                let live = view.check_log_generation == generation
+                    && view.check_log.as_ref().is_some_and(CheckLog::running);
+                live.then(|| {
+                    let target = view.model.target();
+                    let shown = view.model.side_tab() == ReviewSideTab::Checks;
+                    shown.then(|| view.runtime.provider_review(target.repository(), target.number))
+                })
+            });
+            let loading = match target {
+                None => return,
+                Some(loading) => loading,
+            };
+            let detail = match loading {
+                Some(loading) => Some(loading.await),
+                None => None,
+            };
+            view.update(cx, |view, cx| {
+                if view.check_log_generation != generation {
+                    return;
+                }
+                match detail {
+                    Some(Ok(detail)) => {
+                        view.model.refresh_checks(&detail);
+                        let running = view
+                            .check_log
+                            .as_ref()
+                            .is_some_and(|log| view.model.check_running(log.job_id()));
+                        if let Some(log) = view.check_log.as_mut() {
+                            log.set_running(running);
+                        }
+                    }
+                    Some(Err(error)) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
+                    None => {
+                        view.schedule_check_log_tick(generation, cx);
+                        return;
+                    }
+                }
+                let searched =
+                    view.check_log.as_ref().and_then(|log| log.searched().map(str::to_owned));
+                view.reload_check_log(searched, cx);
+            });
+        })
+        .detach();
     }
 
     fn open_check_log_find(&mut self) {
@@ -1127,7 +1173,7 @@ impl ReviewView {
 
     fn close_check_log_find(&mut self) {
         if let Some(log) = self.check_log.as_mut() {
-            log.find_mut().close();
+            log.close_find();
         }
     }
 
@@ -1152,7 +1198,7 @@ impl ReviewView {
             return;
         };
         match find_key(log.find().query(), keystroke, cx) {
-            Some(FindKey::Close) => log.find_mut().close(),
+            Some(FindKey::Close) => log.close_find(),
             Some(FindKey::Step(forward)) => self.submit_check_log_find(forward, cx),
             Some(FindKey::Edit(query)) => log.find_mut().set_query(query),
             None => {}

@@ -8,6 +8,7 @@ use crate::theme;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckLogPhase {
     Loading,
+    Pending,
     Ready,
     Failed,
 }
@@ -17,8 +18,7 @@ pub struct CheckLog {
     job_id: String,
     name: SharedString,
     url: Option<String>,
-    watching: bool,
-    byte_length: Option<u64>,
+    running: bool,
     phase: CheckLogPhase,
     lines: Vec<SharedString>,
     truncated: bool,
@@ -37,13 +37,12 @@ fn displayed(text: &str) -> SharedString {
 }
 
 impl CheckLog {
-    pub fn new(job_id: String, name: SharedString, url: Option<String>, watching: bool) -> Self {
+    pub fn new(job_id: String, name: SharedString, url: Option<String>, running: bool) -> Self {
         Self {
             job_id,
             name,
             url,
-            watching,
-            byte_length: None,
+            running,
             phase: CheckLogPhase::Loading,
             lines: Vec::new(),
             truncated: false,
@@ -104,8 +103,33 @@ impl CheckLog {
         self.position
     }
 
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
+    pub fn set_running(&mut self, running: bool) {
+        self.running = running;
+    }
+
+    pub fn searched(&self) -> Option<&str> {
+        self.searched.as_deref()
+    }
+
+    pub fn close_find(&mut self) {
+        self.find.close();
+        self.searched = None;
+        self.hits.clear();
+        self.position = None;
+    }
+
+    pub fn pend(&mut self) {
+        if self.lines.is_empty() {
+            self.phase = CheckLogPhase::Pending;
+        }
+    }
+
     pub fn reload(&mut self) {
-        if self.phase == CheckLogPhase::Failed {
+        if matches!(self.phase, CheckLogPhase::Failed | CheckLogPhase::Pending) {
             self.phase = CheckLogPhase::Loading;
         }
     }
@@ -115,10 +139,7 @@ impl CheckLog {
         self.position.and_then(|rank| self.hits.get(rank).copied())
     }
 
-    pub fn apply(&mut self, searched: Option<String>, log: ProviderJobLog) -> bool {
-        self.watching =
-            self.byte_length.map_or(self.watching, |previous| previous != log.byte_length);
-        self.byte_length = Some(log.byte_length);
+    pub fn apply(&mut self, searched: Option<String>, log: ProviderJobLog) {
         self.lines = log.lines.iter().map(|line| displayed(&line.text)).collect();
         self.hits = log.search_hits.iter().map(|hit| hit.line.saturating_sub(1)).collect();
         if self.searched != searched {
@@ -128,7 +149,6 @@ impl CheckLog {
         self.searched = searched;
         self.truncated = log.truncated;
         self.phase = CheckLogPhase::Ready;
-        self.watching
     }
 
     pub fn fail(&mut self) {

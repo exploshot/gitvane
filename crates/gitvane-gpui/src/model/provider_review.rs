@@ -531,6 +531,13 @@ impl ProviderReviewModel {
         self.files.is_empty() && !self.files_unavailable
     }
 
+    pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) {
+        self.checks = check_rows(
+            detail.checks.items.iter().chain(&detail.statuses.items),
+            &detail.request.head_oid,
+        );
+    }
+
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
         if !self.gate.admits(generation) {
             return Ok(false);

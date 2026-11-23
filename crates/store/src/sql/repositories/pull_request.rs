@@ -298,7 +298,7 @@ pub(crate) fn stage_insert_for_review_identity(
         None => {
             let stored = StoredPullRequest::from_record(record)?;
             stage_store(snapshot, writes, revisions, None, &stored)?;
-            Ok(stored.id)
+            Ok(stored.view.id)
         }
     }
 }

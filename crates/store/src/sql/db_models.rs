@@ -55,7 +55,7 @@ impl From<&StoredPullRequest> for PullRequestRefreshFacts {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PullRequestFilterView {
+pub struct PullRequestFilterView {
     pub(crate) id: RecordId,
     pub(crate) provider_repository_id: RecordId,
     pub(crate) remote_pull_request_id: String,
@@ -197,6 +197,7 @@ impl StoredPullRequest {
                 change_size_head_oid: self.view.change_size_head_oid,
                 change_size_base_oid: self.view.change_size_base_oid,
                 change_size_status: self
+                    .view
                     .change_size_status
                     .as_deref()
                     .map(ChangeSizeStatus::parse)

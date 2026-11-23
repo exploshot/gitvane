@@ -17,7 +17,7 @@ use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_I
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
-    AnalysisState, CanvasBounds, CommentTarget, ConstellationSession, DiffLayout,
+    AnalysisState, CanvasBounds, CheckLog, CommentTarget, ConstellationSession, DiffLayout,
     DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel, ProviderReviewModel,
     Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewStackNav, ReviewTarget, ReviewVerdict,
     SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
@@ -79,6 +79,9 @@ pub struct ReviewView {
     stack: ReviewStackNav,
     ownership: OwnershipGapsModel,
     saving_marks: bool,
+    check_log: Option<CheckLog>,
+    check_log_scroll: ScrollHandle,
+    check_log_generation: u64,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -118,6 +121,9 @@ impl ReviewView {
             stack: ReviewStackNav::default(),
             ownership: OwnershipGapsModel::default(),
             saving_marks: false,
+            check_log: None,
+            check_log_scroll: ScrollHandle::new(),
+            check_log_generation: 0,
         };
         view.load(cx);
         view.load_constellation(cx);
@@ -1036,7 +1042,61 @@ impl ReviewView {
         }
     }
 
-    fn open_check(&self, index: usize, cx: &mut Context<Self>) {
+    fn open_check(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.check_log_generation += 1;
+        self.check_log = Some(CheckLog::new(index, self.check_log_generation));
+        self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.load_check_log(cx);
+    }
+
+    fn refresh_check_log(&mut self, cx: &mut Context<Self>) {
+        self.check_log_generation += 1;
+        let generation = self.check_log_generation;
+        if let Some(log) = self.check_log.as_mut() {
+            log.reload(generation);
+        }
+        self.load_check_log(cx);
+    }
+
+    fn load_check_log(&mut self, cx: &mut Context<Self>) {
+        let Some(log) = self.check_log.as_ref() else {
+            return;
+        };
+        let Some(check_id) = self.model.check_id(log.check()) else {
+            return;
+        };
+        let generation = self.check_log_generation;
+        let loading =
+            self.runtime.provider_job_log(self.model.target().repository(), check_id.to_owned());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CHECK_LOG, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(job_log) => {
+                            if let Some(log) = view.check_log.as_mut() {
+                                log.apply(generation, job_log);
+                            }
+                        }
+                        Err(error) => {
+                            let failed =
+                                view.check_log.as_mut().is_some_and(|log| log.fail(generation));
+                            if failed {
+                                view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn open_check_in_browser(&self, index: usize, cx: &mut Context<Self>) {
         match self.model.check_url(index) {
             Some(url) if is_browsable(url) => cx.open_url(url),
             _ => self.messages.update(cx, |messages, cx| {
@@ -1135,6 +1195,13 @@ impl ReviewView {
             ReviewAction::SelectSideTab(tab) => self.model.set_side_tab(tab),
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
             ReviewAction::OpenCheck(index) => self.open_check(index, cx),
+            ReviewAction::CloseCheckLog => self.check_log = None,
+            ReviewAction::RefreshCheckLog => self.refresh_check_log(cx),
+            ReviewAction::OpenCheckInBrowser => {
+                if let Some(index) = self.check_log.as_ref().map(CheckLog::check) {
+                    self.open_check_in_browser(index, cx);
+                }
+            }
             ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
             ReviewAction::CancelDraftComment => self.drafts.close_composer(),
             ReviewAction::EditDraftComment(index) => self.edit_draft_comment(index),
@@ -1371,6 +1438,8 @@ impl Render for ReviewView {
                     comments_unavailable: self.model.comments_unavailable(),
                     checks: self.model.checks(),
                     checks_unavailable: self.model.checks_unavailable(),
+                    check_log: self.check_log.as_ref(),
+                    check_log_scroll: &self.check_log_scroll,
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),
                     pending_controls,

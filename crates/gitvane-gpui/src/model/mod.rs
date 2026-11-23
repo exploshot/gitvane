@@ -1,6 +1,7 @@
 mod account_form;
 mod agent_runs;
 mod attention;
+mod check_log;
 mod ci_insights;
 mod code_search;
 mod command_palette;
@@ -326,6 +327,7 @@ pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
     ownership_window_start,
 };
+pub use check_log::{CheckLog, CheckLogPhase};
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,

@@ -1,23 +1,25 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge,
-    meta_text, pressable, section_title, text_action,
+    meta_text, pressable, scrolled_rows, section_title, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_GROUPS_TOGGLE_ID,
-    REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
-    REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
-    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
-    REVIEW_THREADS_EMPTY_SELECTOR, review_check_id, review_pending_delete_id,
-    review_pending_edit_id, review_pending_recovery_id, review_stack_layer_id, review_thread_id,
+    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECK_LOG_BACK_ID, REVIEW_CHECK_LOG_BROWSER_ID,
+    REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_REFRESH_ID,
+    REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR,
+    REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_ANALYSIS_ID,
+    REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_PENDING_ID,
+    REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR,
+    review_check_id, review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
+    review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    AnalysisState, DraftPhase, DraftRecovery, DraftRecoveryAction, OwnershipRows, PendingControls,
-    PendingRow, ReviewCheck, ReviewCheckState, ReviewIntent, ReviewSideTab, ReviewStackLayer,
-    ReviewStackNav, ReviewThread, ReviewThreadState,
+    AnalysisState, CheckLog, CheckLogPhase, DraftPhase, DraftRecovery, DraftRecoveryAction,
+    OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewIntent,
+    ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
 };
 use crate::molecules::{CentreTabView, centre_bar, centre_tab, empty_state, ownership_section};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -31,6 +33,8 @@ pub struct ReviewSide<'a> {
     pub comments_unavailable: bool,
     pub checks: &'a [ReviewCheck],
     pub checks_unavailable: bool,
+    pub check_log: Option<&'a CheckLog>,
+    pub check_log_scroll: &'a ScrollHandle,
     pub pending: &'a [PendingRow],
     pub pending_phase: DraftPhase,
     pub pending_controls: PendingControls,
@@ -229,10 +233,89 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
     pressable(
         row,
         review_check_id(index),
-        check.url.is_some(),
+        true,
         action_click(on_action, ReviewAction::OpenCheck(index)),
     )
     .into_any_element()
+}
+
+fn check_log_line(line: &SharedString) -> AnyElement {
+    div()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .font_family(theme::MONO_FONT_FAMILY)
+        .text_size(px(theme::TYPE_MONO_PX))
+        .child(line.clone())
+        .into_any_element()
+}
+
+fn check_log_toolbar(browsable: bool, on_action: &ReviewHandler) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(button(
+            ButtonKind::Secondary,
+            REVIEW_CHECK_LOG_BACK_ID,
+            copy::REVIEW_CHECK_LOG_BACK,
+            true,
+            action_click(on_action, ReviewAction::CloseCheckLog),
+        ))
+        .child(button(
+            ButtonKind::Secondary,
+            REVIEW_CHECK_LOG_REFRESH_ID,
+            copy::REVIEW_CHECK_LOG_REFRESH,
+            true,
+            action_click(on_action, ReviewAction::RefreshCheckLog),
+        ))
+        .child(button(
+            ButtonKind::Secondary,
+            REVIEW_CHECK_LOG_BROWSER_ID,
+            copy::REVIEW_CHECK_LOG_BROWSER,
+            browsable,
+            action_click(on_action, ReviewAction::OpenCheckInBrowser),
+        ))
+}
+
+fn check_log_body(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> AnyElement {
+    let check = props.checks.get(log.check());
+    let header = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .child(check_log_toolbar(check.is_some_and(|check| check.url.is_some()), on_action))
+        .children(check.map(|check| section_title(check.name.clone())))
+        .children(log.truncated().then(|| meta_text(copy::REVIEW_CHECK_LOG_TRUNCATED)));
+    let lines = log.lines();
+    let content = match log.phase() {
+        CheckLogPhase::Loading => {
+            super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)
+                .into_any_element()
+        }
+        CheckLogPhase::Failed => div().into_any_element(),
+        CheckLogPhase::Ready if lines.is_empty() => div()
+            .p_3()
+            .child(empty_state(copy::REVIEW_CHECK_LOG_EMPTY, None, REVIEW_CHECK_LOG_EMPTY_SELECTOR))
+            .into_any_element(),
+        CheckLogPhase::Ready => {
+            let window =
+                scrolled_rows(props.check_log_scroll, lines.len(), theme::CHECK_LOG_ROW_PX);
+            let rows = lines[window.clone()].iter().map(check_log_line).collect();
+            virtual_list(
+                REVIEW_CHECK_LOG_LIST_ID,
+                props.check_log_scroll,
+                lines.len(),
+                window,
+                theme::CHECK_LOG_ROW_PX,
+                rows,
+            )
+            .px_3()
+            .into_any_element()
+        }
+    };
+    div().flex().flex_col().flex_1().min_h_0().child(header).child(content).into_any_element()
 }
 
 fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
@@ -507,6 +590,12 @@ pub fn review_side_pane(
     overview: Div,
     on_action: &ReviewHandler,
 ) -> Div {
+    if let (ReviewSideTab::Checks, Some(log)) = (props.tab, props.check_log) {
+        return super::provider_review::pane(width)
+            .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
+            .child(tab_bar(props, on_action))
+            .child(check_log_body(log, props, on_action));
+    }
     let content = match props.tab {
         ReviewSideTab::Overview => overview,
         ReviewSideTab::Threads => threads_body(props, on_action),

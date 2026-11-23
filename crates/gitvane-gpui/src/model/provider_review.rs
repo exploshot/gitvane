@@ -99,6 +99,7 @@ impl ReviewCheckState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewCheck {
+    pub id: String,
     pub name: SharedString,
     pub state: ReviewCheckState,
     pub workflow: Option<SharedString>,
@@ -284,6 +285,10 @@ impl ProviderReviewModel {
 
     pub fn checks_unavailable(&self) -> bool {
         self.checks_unavailable
+    }
+
+    pub fn check_id(&self, index: usize) -> Option<&str> {
+        self.checks.get(index).map(|check| check.id.as_str())
     }
 
     pub fn check_url(&self, index: usize) -> Option<&str> {
@@ -776,6 +781,7 @@ fn check_rows<'a>(
 ) -> Vec<ReviewCheck> {
     let mut rows: Vec<ReviewCheck> = checks
         .map(|check| ReviewCheck {
+            id: check.id.clone(),
             name: SharedString::from(check.name.clone()),
             state: check_state_of(check),
             workflow: check.workflow.clone().map(SharedString::from),

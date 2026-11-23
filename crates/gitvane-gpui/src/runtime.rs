@@ -29,9 +29,10 @@ use gitvane_core::issue_intake::{
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
 use gitvane_core::provider_commands::{
-    change_request_browser_url_impl, get_provider_reference_impl, get_provider_review_impl,
-    list_provider_issues_impl, load_provider_review_page_impl, provider_issue_browser_url_impl,
-    run_provider_pull_request_action_impl, submit_provider_review_impl,
+    change_request_browser_url_impl, get_provider_job_log_impl, get_provider_reference_impl,
+    get_provider_review_impl, list_provider_issues_impl, load_provider_review_page_impl,
+    provider_issue_browser_url_impl, run_provider_pull_request_action_impl,
+    submit_provider_review_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
@@ -68,10 +69,10 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderIssuePage, ProviderIssueState, ProviderKind,
-    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewDetail, ProviderReviewPage, ProviderReviewReceipt, ProviderReviewSection,
-    ProviderReviewSubmit,
+    ProviderAccount, ProviderChangedFile, ProviderIssuePage, ProviderIssueState, ProviderJobLog,
+    ProviderJobLogRequest, ProviderKind, ProviderPullRequestActionReceipt,
+    ProviderPullRequestActionRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewPage,
+    ProviderReviewReceipt, ProviderReviewSection, ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -1051,6 +1052,21 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             get_provider_review_impl(providers?.environment.provider().as_ref(), repository, number)
                 .await
+        })
+    }
+
+    pub fn provider_job_log(
+        &self,
+        repository: ProviderRepository,
+        check_id: String,
+    ) -> RuntimeFuture<ProviderJobLog> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            get_provider_job_log_impl(
+                providers?.environment.provider().as_ref(),
+                ProviderJobLogRequest { repository, check_id, search_query: None },
+            )
+            .await
         })
     }
 

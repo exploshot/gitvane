@@ -4664,7 +4664,7 @@ pub fn get_worktree_states_with_hook(
         let mut reads = reads.into_iter();
         for item in prepared {
             states.push(match item {
-                PreparedStateRead::Settled(state) => state,
+                PreparedStateRead::Settled(state) => *state,
                 PreparedStateRead::Pending(_) => reads
                     .next()
                     .ok_or_else(|| worktree_err(STATE_OPERATION, WORKTREE_STATE_THREAD_FAILED))??,
@@ -4691,12 +4691,12 @@ fn prepare_state_read(
         match Path::new(&resolved).canonicalize() {
             Ok(canonical) => resolved = path_as_string(&canonical, STATE_OPERATION)?,
             Err(error) => {
-                return Ok(PreparedStateRead::Settled(WorktreeStateRead {
+                return Ok(PreparedStateRead::Settled(Box::new(WorktreeStateRead {
                     path: resolved.clone(),
                     state: None,
                     error: Some(worktree_err(STATE_OPERATION, &error.to_string()).to_string()),
                     unavailable_reason: Some(worktree_unavailable_reason(Path::new(&resolved))),
-                }));
+                })));
             }
         }
     }
@@ -4704,7 +4704,7 @@ fn prepare_state_read(
 }
 
 enum PreparedStateRead {
-    Settled(WorktreeStateRead),
+    Settled(Box<WorktreeStateRead>),
     Pending(String),
 }
 
@@ -4723,7 +4723,7 @@ fn read_worktree_state(
                         Err(Error::RepositoryPathUnavailable { path: PathBuf::from(&resolved) })
                     } else {
                         with_admitted_worktree(Path::new(&resolved), STATE_OPERATION, || {
-                            get_repository_status(&resolved)
+                            get_repository_status(resolved)
                         })
                     }
                 })

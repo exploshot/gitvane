@@ -4242,6 +4242,9 @@ impl RepositoryView {
         let Some((generation, request)) = self.source.begin_save() else {
             return;
         };
+        if let Some(editor) = &self.source_editor {
+            editor.lock(cx);
+        }
         let saving = self.runtime.save_working_file(self.shown_path(), request);
         self.spawn_tracked(copy::JOB_SAVING_FILE, saving, cx, move |view, outcome, cx| {
             view.apply_source_save(generation, outcome, cx)

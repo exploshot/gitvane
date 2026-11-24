@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, Stateful, div, rgb};
+use gpui::{App, Div, div, rgb};
 
 use crate::atoms::{ButtonKind, button};
 use crate::copy;
@@ -12,8 +12,8 @@ use crate::theme;
 pub type CompareRun = Rc<dyn Fn(&mut App)>;
 
 pub fn compare_form_panel(
-    old: Stateful<Div>,
-    new: Stateful<Div>,
+    old: Div,
+    new: Div,
     model: &CompareForm,
     run: &CompareRun,
 ) -> Div {

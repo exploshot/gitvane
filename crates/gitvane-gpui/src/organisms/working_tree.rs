@@ -229,7 +229,7 @@ fn sections(props: &WorkingTree, actions: &WorkingActions) -> Vec<AnyElement> {
         .collect()
 }
 
-pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &WorkingActions) -> Div {
+pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) -> Div {
     let body = match props.model.status() {
         WorkingStatus::Loading | WorkingStatus::Failed => div().into_any_element(),
         WorkingStatus::Unavailable(reason) => {

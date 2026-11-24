@@ -36,7 +36,7 @@ pub struct SearchInput {
 
 impl SearchInput {
     pub fn new<V: 'static>(
-        placeholder: &'static str,
+        placeholder: impl Into<SharedString>,
         window: &mut Window,
         cx: &mut Context<V>,
         on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
@@ -63,6 +63,15 @@ impl SearchInput {
         if self.state.read(cx).value().to_string() != text {
             self.set_value(text, window, cx);
         }
+    }
+
+    pub fn set_placeholder(
+        &self,
+        placeholder: &'static str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.state.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
     }
 
     pub fn set_value(&self, value: &str, window: &mut Window, cx: &mut App) {

@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
@@ -12,6 +12,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
     Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
 };
+use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
@@ -25,11 +26,10 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, FilterTrailer, FocusRing, IconButtonKind, IconName,
-    SurfaceVariant, button, counted_search_field, edited_filter, edited_query, edited_text,
-    icon_button, muted_text, scrolled_rows, scrolled_top, search_field, split_gutter,
-    split_pane_handle, surface, text_action, text_input, text_input_embedded, toolbar_divider,
-    viewport_rows,
+    ActionHandler, ButtonKind, ClickHandler, FocusRing, IconButtonKind, IconName, SearchInput,
+    SurfaceVariant, button, edited_text, icon_button, muted_text, scrolled_rows, scrolled_top,
+    split_gutter, split_pane_handle, surface, text_action, text_input, text_input_embedded,
+    toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -38,15 +38,15 @@ use crate::element_ids::{
     COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
     COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
     GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
-    HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN,
-    KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID,
+    HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
+    KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID,
     REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
     REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
     REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
     SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
-    WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
-    hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
+    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -155,6 +155,7 @@ mod pull_request_preview;
 mod pull_requests;
 mod ref_menu;
 mod release;
+mod searches;
 mod settings;
 mod sidebar;
 mod stack;
@@ -220,7 +221,6 @@ pub struct RepositoryView {
     divergence_requested: Vec<DivergenceKey<String>>,
     selection_checks: SelectionChecks,
     filter: String,
-    filter_focus: FocusHandle,
     selected: Option<String>,
     shown_stash: Option<StashPreview>,
     graph: GraphModel,
@@ -231,20 +231,14 @@ pub struct RepositoryView {
     history_job: Rc<Cell<Option<u64>>>,
     find: FindState,
     graph_insights: GraphInsights,
-    find_focus: FocusHandle,
-    find_focus_pending: bool,
     files_focus: FocusHandle,
     graph_selected: Option<String>,
     graph_members: CommitSelection,
     graph_columns: GraphColumns,
     code_search: CodeSearchModel,
-    code_search_focus: FocusHandle,
-    code_search_path_focus: FocusHandle,
     compare_form: CompareForm,
     compare_subject: Option<String>,
     compare_file: Option<usize>,
-    compare_old_focus: FocusHandle,
-    compare_new_focus: FocusHandle,
     card: CommitCard,
     issue_card: CommitCard,
     pill_card: CommitCard,
@@ -264,6 +258,8 @@ pub struct RepositoryView {
     toolbar_menu: Option<ToolbarMenu>,
     switcher_menu: Option<SwitcherMenu>,
     switcher_search: CommandPalette,
+    searches: HashMap<&'static str, SearchInput>,
+    search_focus_pending: Option<&'static str>,
     ref_mutations: u32,
     toolbar_focus: FocusRing,
     repository_label: SharedString,
@@ -429,7 +425,6 @@ impl RepositoryView {
             divergence_requested: Vec::new(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
-            filter_focus: cx.focus_handle(),
             selected: None,
             shown_stash: None,
             graph: GraphModel::default(),
@@ -441,20 +436,14 @@ impl RepositoryView {
             scroll_anchor: None,
             find: FindState::default(),
             graph_insights: GraphInsights::default(),
-            find_focus: cx.focus_handle(),
-            find_focus_pending: false,
             files_focus: cx.focus_handle(),
             graph_selected: None,
             graph_members: CommitSelection::default(),
             graph_columns: GraphColumns::default(),
             code_search: CodeSearchModel::default(),
-            code_search_focus: cx.focus_handle(),
-            code_search_path_focus: cx.focus_handle(),
             compare_form: CompareForm::default(),
             compare_subject: None,
             compare_file: None,
-            compare_old_focus: cx.focus_handle(),
-            compare_new_focus: cx.focus_handle(),
             card: CommitCard::default(),
             issue_card: CommitCard::default(),
             pill_card: CommitCard::default(),
@@ -474,6 +463,8 @@ impl RepositoryView {
             toolbar_menu: None,
             switcher_menu: None,
             switcher_search: CommandPalette::default(),
+            searches: HashMap::new(),
+            search_focus_pending: None,
             ref_mutations: 0,
             toolbar_focus: FocusRing::default(),
             repository_label: header.label,
@@ -1542,13 +1533,13 @@ impl RepositoryView {
         self.close_panels();
         self.show_subview(RepositorySubview::History, cx);
         self.find.open();
-        self.find_focus_pending = true;
+        self.focus_search(GRAPH_FIND_ID, cx);
         cx.notify();
     }
 
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find.close();
-        self.find_focus_pending = false;
+        self.search_focus_pending = None;
         window.focus(&self.rows_focus, cx);
         cx.notify();
     }
@@ -1666,7 +1657,7 @@ impl RepositoryView {
             self.compare_form.close();
         } else {
             self.compare_form.open();
-            window.focus(&self.compare_old_focus, cx);
+            self.search_focus_pending = Some(COMPARE_OLD_INPUT_ID);
         }
         cx.notify();
     }
@@ -1683,55 +1674,39 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn compare_input(
-        &self,
+    pub(super) fn edit_compare_field(
+        &mut self,
         field: CompareField,
-        window: &Window,
+        text: String,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let (id, placeholder, focus) = match field {
-            CompareField::Old => {
-                (COMPARE_OLD_INPUT_ID, copy::COMPARE_OLD_PLACEHOLDER, &self.compare_old_focus)
-            }
-            CompareField::New => {
-                (COMPARE_NEW_INPUT_ID, copy::COMPARE_NEW_PLACEHOLDER, &self.compare_new_focus)
-            }
+    ) {
+        if !self.compare_form.edit(field, text) {
+            let key = MessageKey {
+                group: COMPARE_MESSAGE_GROUP.to_owned(),
+                kind: MessageKind::CompareRevisionTooLong,
+                code: None,
+            };
+            self.messages.update(cx, |messages, cx| {
+                messages.push_keyed(key, copy::COMPARE_REVISION_TOO_LONG, None, cx)
+            });
+        }
+        cx.notify();
+    }
+
+    fn compare_input(&self, field: CompareField, cx: &mut Context<Self>) -> Div {
+        let id = match field {
+            CompareField::Old => COMPARE_OLD_INPUT_ID,
+            CompareField::New => COMPARE_NEW_INPUT_ID,
         };
-        search_field(id, self.compare_form.text(field), placeholder, focus.is_focused(window))
-            .track_focus(focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    let target = match field {
-                        CompareField::Old => &this.compare_old_focus,
-                        CompareField::New => &this.compare_new_focus,
-                    };
-                    window.focus(target, cx)
-                }),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == KEY_ENTER {
-                    this.run_compare_form(cx);
-                } else if event.keystroke.key == KEY_ESCAPE {
-                    this.compare_form.close();
-                    cx.stop_propagation();
-                    cx.notify();
-                } else if let Some(text) =
-                    edited_query(this.compare_form.text(field), &event.keystroke, cx)
-                {
-                    if !this.compare_form.edit(field, text) {
-                        let key = MessageKey {
-                            group: COMPARE_MESSAGE_GROUP.to_owned(),
-                            kind: MessageKind::CompareRevisionTooLong,
-                            code: None,
-                        };
-                        this.messages.update(cx, |messages, cx| {
-                            messages.push_keyed(key, copy::COMPARE_REVISION_TOO_LONG, None, cx)
-                        });
-                    }
-                    cx.notify();
-                }
-            }))
+        self.search_field(id).on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == KEY_ENTER {
+                this.run_compare_form(cx);
+            } else if event.keystroke.key == KEY_ESCAPE {
+                this.compare_form.close();
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
     }
 
     fn compare_with_current(&mut self, cx: &mut Context<Self>) {
@@ -3050,6 +3025,7 @@ impl RepositoryView {
         self.management.close_branch_form();
         self.switcher_search.clear();
         self.switcher_menu = (self.switcher_menu != Some(menu)).then_some(menu);
+        self.search_focus_pending = self.switcher_menu.map(|_| SWITCHER_SEARCH_ID);
         cx.notify();
     }
 
@@ -3149,10 +3125,7 @@ impl RepositoryView {
                 })
             })
             .collect();
-        let search =
-            search_field(SWITCHER_SEARCH_ID, self.switcher_search.query(), spec.placeholder, true)
-                .debug_selector(|| SWITCHER_SEARCH_ID.to_owned())
-                .into_any_element();
+        let search = self.search_field(SWITCHER_SEARCH_ID).into_any_element();
         SwitcherPanel {
             title: spec.title,
             search: Some(search),
@@ -3272,19 +3245,23 @@ impl RepositoryView {
         let Some(menu) = self.switcher_menu else {
             return false;
         };
-        let count = self.switcher_entries(menu).len();
         match keystroke.key.as_str() {
-            KEY_UP => self.switcher_search.step(PaletteStep::Previous, count),
-            KEY_DOWN => self.switcher_search.step(PaletteStep::Next, count),
             KEY_ENTER => self.switcher_enter(menu, cx),
             KEY_TAB => {}
-            _ => match edited_query(self.switcher_search.query(), keystroke, cx) {
-                Some(query) => self.switcher_search.set_query(query),
-                None => return false,
-            },
+            _ => return false,
         }
         cx.notify();
         true
+    }
+
+    fn step_switcher(&mut self, step: PaletteStep, cx: &mut Context<Self>) {
+        let Some(menu) = self.switcher_menu else {
+            return;
+        };
+        let count = self.switcher_entries(menu).len();
+        self.switcher_search.step(step, count);
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn switcher_enter(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
@@ -3810,43 +3787,19 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.bulk_working(group, cx));
             })
         };
-        let clear = entity.clone();
-        let filter = counted_search_field(
-            WORKING_FILTER_ID,
-            self.shown().filter(),
-            copy::WORKING_FILTER_PLACEHOLDER,
-            self.working_focus.is_focused(window),
-            FilterTrailer {
-                count: SharedString::from(copy::filter_count(
+        let filter = self
+            .counted_search_field(
+                WORKING_FILTER_ID,
+                SharedString::from(copy::filter_count(
                     self.shown().matched_count(),
                     self.shown().tracked_count(),
                 )),
-                clear_id: WORKING_FILTER_CLEAR_ID,
-                clear_tooltip: copy::SAVED_CLEAR_FILTER,
-            },
-            move |_, _, cx| {
-                clear.update(cx, |view, cx| {
-                    view.shown_mut().set_filter(String::new());
-                    cx.notify();
-                })
-            },
-        )
-        .track_focus(&self.working_focus)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                window.focus(&this.working_focus, cx)
-            }),
-        )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ESCAPE {
-                cx.stop_propagation();
-            }
-            if let Some(filter) = edited_filter(this.shown().filter(), &event.keystroke, cx) {
-                this.shown_mut().set_filter(filter);
-                cx.notify();
-            }
-        }));
+            )
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    cx.stop_propagation();
+                }
+            }));
         let tree = working_tree(
             &WorkingTree {
                 model: self.shown(),
@@ -4939,59 +4892,25 @@ impl RepositoryView {
         let on_toggle: ToggleSidebar = Rc::new(move |cx: &mut App| {
             toggle_entity.update(cx, |view, cx| view.toggle_sidebar(cx));
         });
-        let focused = self.filter_focus.is_focused(window);
-        let filter = div().debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned()).child(
-            search_field(
-                SIDEBAR_FILTER_ID,
-                &self.filter,
-                copy::SIDEBAR_FILTER_PLACEHOLDER,
-                focused,
-            )
-            .track_focus(&self.filter_focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    window.focus(&this.filter_focus, cx)
-                }),
-            )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if let Some(query) = edited_query(&this.filter, &event.keystroke, cx) {
-                    this.filter = query;
-                    cx.notify();
-                }
-            })),
-        );
+        let filter = div()
+            .debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned())
+            .child(self.search_field(SIDEBAR_FILTER_ID));
         let found = self.graph.find_hits(self.find.query());
         let find_counter: SharedString = if self.find.query().is_empty() {
             SharedString::default()
         } else {
             copy::find_counter(self.find_position(&found), found.len()).into()
         };
-        let find_input = search_field(
-            GRAPH_FIND_ID,
-            self.find.query(),
-            copy::HISTORY_FIND_PLACEHOLDER,
-            self.find_focus.is_focused(window),
-        )
-        .flex_1()
-        .min_w_0()
-        .track_focus(&self.find_focus)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.find_focus, cx)),
-        )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            cx.stop_propagation();
-            match find_key(this.find.query(), &event.keystroke, cx) {
-                Some(FindKey::Close) => this.close_find(window, cx),
-                Some(FindKey::Step(forward)) => this.step_find(forward, cx),
-                Some(FindKey::Edit(query)) => {
-                    this.find.set_query(query);
-                    this.step_find(true, cx);
+        let find_input = self.search_field(GRAPH_FIND_ID).flex_1().min_w_0().on_key_down(
+            cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                cx.stop_propagation();
+                match find_key(&event.keystroke) {
+                    Some(FindKey::Close) => this.close_find(window, cx),
+                    Some(FindKey::Step(forward)) => this.step_find(forward, cx),
+                    None => {}
                 }
-                None => {}
-            }
-        }));
+            }),
+        );
         let find_panel = self.find.is_open().then(|| {
             find_bar(
                 find_input,
@@ -5068,50 +4987,17 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.column_gesture(column, gesture, cx));
             })
         };
-        let code_input = search_field(
-            CODE_SEARCH_INPUT_ID,
-            self.code_search.pattern(),
-            copy::CODE_SEARCH_PLACEHOLDER,
-            self.code_search_focus.is_focused(window),
-        )
-        .track_focus(&self.code_search_focus)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                window.focus(&this.code_search_focus, cx)
-            }),
-        )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+        let run_search = |this: &mut Self, event: &KeyDownEvent, cx: &mut Context<Self>| {
             if event.keystroke.key == KEY_ENTER {
                 this.run_code_search(cx);
-            } else if let Some(pattern) =
-                edited_query(this.code_search.pattern(), &event.keystroke, cx)
-            {
-                this.code_search.edit(pattern);
-                cx.notify();
             }
-        }));
-        let path_input = search_field(
-            CODE_SEARCH_PATH_ID,
-            self.code_search.path(),
-            copy::CODE_SEARCH_PATH_PLACEHOLDER,
-            self.code_search_path_focus.is_focused(window),
-        )
-        .track_focus(&self.code_search_path_focus)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                window.focus(&this.code_search_path_focus, cx)
-            }),
-        )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ENTER {
-                this.run_code_search(cx);
-            } else if let Some(path) = edited_query(this.code_search.path(), &event.keystroke, cx) {
-                this.code_search.edit_path(path);
-                cx.notify();
-            }
-        }));
+        };
+        let code_input = self.search_field(CODE_SEARCH_INPUT_ID).on_key_down(
+            cx.listener(move |this, event: &KeyDownEvent, _, cx| run_search(this, event, cx)),
+        );
+        let path_input = self.search_field(CODE_SEARCH_PATH_ID).on_key_down(
+            cx.listener(move |this, event: &KeyDownEvent, _, cx| run_search(this, event, cx)),
+        );
         let code_handlers = CodeSearchHandlers {
             close: {
                 let entity = entity.clone();
@@ -5158,8 +5044,8 @@ impl RepositoryView {
         };
         let compare_panel = self.compare_form.is_open().then(|| {
             compare_form_panel(
-                self.compare_input(CompareField::Old, window, cx),
-                self.compare_input(CompareField::New, window, cx),
+                self.compare_input(CompareField::Old, cx),
+                self.compare_input(CompareField::New, cx),
                 &self.compare_form,
                 &compare_run,
             )
@@ -5618,10 +5504,7 @@ impl Render for RepositoryView {
             self.dependency_config_focus_pending = false;
             window.focus(&self.dependency_config_focus, cx);
         }
-        if self.find_focus_pending {
-            self.find_focus_pending = false;
-            window.focus(&self.find_focus, cx);
-        }
+        self.sync_searches(window, cx);
         if std::mem::take(&mut self.dependency_policy_focus_pending)
             && self.dependencies_in(DiffSlot::History).policy_field_text().is_some()
         {
@@ -5707,49 +5590,56 @@ impl Render for RepositoryView {
                 }
             }
         }
-        let view = div()
-            .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
-            .key_context(self.key_context())
-            .track_focus(&self.root_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let handled = if event.keystroke.key == KEY_ESCAPE {
-                    this.close_topmost_surface(cx)
-                } else if this.management.branch_form_open()
-                    && this.management_focus.is_focused(window)
-                {
-                    this.management_key(event, cx);
-                    true
-                } else {
-                    this.switcher_key(&event.keystroke, cx)
-                };
-                if handled {
-                    cx.stop_propagation();
-                }
-            }))
-            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
-            .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
-            .on_scroll(
-                cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_context_on_scroll(cx)),
-            )
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap(px(theme::ISLAND_GAP_PX))
-            .bg(rgb(theme::palette().background))
-            .on_mouse_move(
-                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
-            )
-            .child(self.toolbar(compact, cx))
-            .children(self.operations_toolbar(cx))
-            .children(self.management_toolbar(cx))
-            .child(body)
-            .children(self.context_panel(window, cx))
-            .children(self.discard_modal(cx))
-            .children(self.dependency_config_modal(cx));
+        let view =
+            div()
+                .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
+                .key_context(self.key_context())
+                .track_focus(&self.root_focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let handled = if event.keystroke.key == KEY_ESCAPE {
+                        this.close_topmost_surface(cx)
+                    } else if this.management.branch_form_open()
+                        && this.management_focus.is_focused(window)
+                    {
+                        this.management_key(event, cx);
+                        true
+                    } else {
+                        this.switcher_key(&event.keystroke, cx)
+                    };
+                    if handled {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                    this.step_switcher(PaletteStep::Previous, cx)
+                }))
+                .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                    this.step_switcher(PaletteStep::Next, cx)
+                }))
+                .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+                .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
+                .on_scroll(
+                    cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_context_on_scroll(cx)),
+                )
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap(px(theme::ISLAND_GAP_PX))
+                .bg(rgb(theme::palette().background))
+                .on_mouse_move(
+                    cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
+                )
+                .child(self.toolbar(compact, cx))
+                .children(self.operations_toolbar(cx))
+                .children(self.management_toolbar(cx))
+                .child(body)
+                .children(self.context_panel(window, cx))
+                .children(self.discard_modal(cx))
+                .children(self.dependency_config_modal(cx));
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
         }

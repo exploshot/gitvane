@@ -1,0 +1,253 @@
+use gpui::prelude::*;
+use gpui::{Context, Div, SharedString, Window, div};
+
+use super::{RepositoryView, switcher_spec};
+use crate::atoms::{SearchInput, counted_input_field, input_field};
+use crate::copy;
+use crate::element_ids::{
+    CODE_SEARCH_INPUT_ID, CODE_SEARCH_PATH_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
+    CONTEXT_PROMPT_ID, DEPENDENCIES_SEARCH_ID, GRAPH_FIND_ID, INSIGHTS_FROM_ID,
+    INSIGHTS_THROUGH_ID, ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
+    JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, REPO_PR_SEARCH_ID, SIDEBAR_FILTER_ID,
+    STACK_INPUT_ID, SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
+};
+use crate::model::{CompareField, StackField};
+
+type Read = for<'a> fn(&'a RepositoryView) -> &'a str;
+type Write = fn(&mut RepositoryView, String, &mut Window, &mut Context<RepositoryView>);
+
+pub(super) struct SearchSpec {
+    id: &'static str,
+    placeholder: Option<&'static str>,
+    read: Read,
+    write: Write,
+}
+
+pub(super) const SEARCHES: [SearchSpec; 19] = [
+    SearchSpec {
+        id: COMPARE_OLD_INPUT_ID,
+        placeholder: Some(copy::COMPARE_OLD_PLACEHOLDER),
+        read: |view| view.compare_form.text(CompareField::Old),
+        write: |view, text, _, cx| view.edit_compare_field(CompareField::Old, text, cx),
+    },
+    SearchSpec {
+        id: COMPARE_NEW_INPUT_ID,
+        placeholder: Some(copy::COMPARE_NEW_PLACEHOLDER),
+        read: |view| view.compare_form.text(CompareField::New),
+        write: |view, text, _, cx| view.edit_compare_field(CompareField::New, text, cx),
+    },
+    SearchSpec {
+        id: SIDEBAR_FILTER_ID,
+        placeholder: Some(copy::SIDEBAR_FILTER_PLACEHOLDER),
+        read: |view| &view.filter,
+        write: |view, text, _, cx| {
+            view.filter = text;
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: GRAPH_FIND_ID,
+        placeholder: Some(copy::HISTORY_FIND_PLACEHOLDER),
+        read: |view| view.find.query(),
+        write: |view, text, _, cx| {
+            view.find.set_query(text);
+            view.step_find(true, cx);
+        },
+    },
+    SearchSpec {
+        id: CODE_SEARCH_INPUT_ID,
+        placeholder: Some(copy::CODE_SEARCH_PLACEHOLDER),
+        read: |view| view.code_search.pattern(),
+        write: |view, text, _, cx| {
+            view.code_search.edit(text);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: CODE_SEARCH_PATH_ID,
+        placeholder: Some(copy::CODE_SEARCH_PATH_PLACEHOLDER),
+        read: |view| view.code_search.path(),
+        write: |view, text, _, cx| {
+            view.code_search.edit_path(text);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: SWITCHER_SEARCH_ID,
+        placeholder: None,
+        read: |view| view.switcher_search.query(),
+        write: |view, text, _, cx| {
+            view.switcher_search.set_query(text);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: WORKING_FILTER_ID,
+        placeholder: Some(copy::WORKING_FILTER_PLACEHOLDER),
+        read: |view| view.shown().filter(),
+        write: |view, text, _, cx| {
+            view.shown_mut().set_filter(text);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: INSIGHTS_FROM_ID,
+        placeholder: Some(copy::INSIGHTS_FROM_PLACEHOLDER),
+        read: |view| view.insights.from_draft(),
+        write: |view, text, _, cx| {
+            view.insights.set_from_draft(text);
+            view.insights_draft_edited(cx);
+        },
+    },
+    SearchSpec {
+        id: INSIGHTS_THROUGH_ID,
+        placeholder: Some(copy::INSIGHTS_THROUGH_PLACEHOLDER),
+        read: |view| view.insights.through_draft(),
+        write: |view, text, _, cx| {
+            view.insights.set_through_draft(text);
+            view.insights_draft_edited(cx);
+        },
+    },
+    SearchSpec {
+        id: ISSUES_PREFIX_INPUT_ID,
+        placeholder: Some(copy::ISSUES_PREFIX_PLACEHOLDER),
+        read: |view| view.issues.prefix(),
+        write: |view, text, _, cx| {
+            view.issues.set_prefix(text);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: ISSUES_INPUT_ID,
+        placeholder: Some(copy::ISSUES_PLACEHOLDER),
+        read: |view| view.issues.draft(),
+        write: |view, text, _, cx| {
+            view.issues.set_draft(text);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: JIRA_COMMENT_INPUT_ID,
+        placeholder: Some(copy::JIRA_COMMENT_PLACEHOLDER),
+        read: |view| view.issues.comment(),
+        write: |view, text, _, cx| {
+            view.issues.set_comment(text);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: JIRA_PR_URL_INPUT_ID,
+        placeholder: Some(copy::JIRA_PR_URL_PLACEHOLDER),
+        read: |view| view.issues.pull_request_url(),
+        write: |view, text, _, cx| {
+            view.issues.set_pull_request_url(text);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: JIRA_PR_TITLE_INPUT_ID,
+        placeholder: Some(copy::JIRA_PR_TITLE_PLACEHOLDER),
+        read: |view| view.issues.pull_request_title(),
+        write: |view, text, _, cx| {
+            view.issues.set_pull_request_title(text);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: STACK_INPUT_ID,
+        placeholder: Some(copy::STACK_NAME_PLACEHOLDER),
+        read: |view| view.stack.draft(StackField::Name),
+        write: |view, text, _, cx| {
+            view.stack.set_draft(StackField::Name, text);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: DEPENDENCIES_SEARCH_ID,
+        placeholder: Some(copy::DEPENDENCY_SEARCH_PLACEHOLDER),
+        read: |view| view.history_deps().query(),
+        write: |view, text, _, cx| {
+            view.edit_filters(|model| model.set_query(text));
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: REPO_PR_SEARCH_ID,
+        placeholder: Some(copy::REPO_PR_SEARCH_PLACEHOLDER),
+        read: |view| &view.repository_pull_requests.filter().query,
+        write: |view, text, _, cx| {
+            view.repository_pull_requests.set_query(text);
+            view.walk_repository_pull_request_search(cx);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: CONTEXT_PROMPT_ID,
+        placeholder: None,
+        read: |view| view.context.prompt_text(),
+        write: |view, text, _, cx| {
+            view.context.set_prompt_text(text);
+            cx.notify();
+        },
+    },
+];
+
+impl RepositoryView {
+    pub(super) fn sync_searches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.searches.is_empty() {
+            for spec in &SEARCHES {
+                let placeholder: SharedString = match spec.placeholder {
+                    Some(text) => text.into(),
+                    None => SharedString::default(),
+                };
+                self.searches
+                    .insert(spec.id, SearchInput::new(placeholder, window, cx, spec.write));
+            }
+        }
+        for spec in &SEARCHES {
+            if let Some(search) = self.searches.get(spec.id) {
+                search.sync((spec.read)(self), window, cx);
+            }
+        }
+        let switcher_placeholder = self.switcher_menu.map(|menu| switcher_spec(menu).placeholder);
+        self.retitle_search(SWITCHER_SEARCH_ID, switcher_placeholder, window, cx);
+        self.retitle_search(CONTEXT_PROMPT_ID, self.context.prompt_label(), window, cx);
+        if let Some(search) = self.search_focus_pending.take().and_then(|id| self.searches.get(id))
+        {
+            search.focus(window, cx);
+        }
+    }
+
+    fn retitle_search(
+        &self,
+        id: &'static str,
+        placeholder: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(search), Some(placeholder)) = (self.searches.get(id), placeholder) {
+            search.set_placeholder(placeholder, window, cx);
+        }
+    }
+
+    pub(super) fn counted_search_field(&self, id: &'static str, count: SharedString) -> Div {
+        match self.searches.get(id) {
+            Some(search) => {
+                counted_input_field(search.state(), count).debug_selector(move || id.to_owned())
+            }
+            None => div(),
+        }
+    }
+
+    pub(super) fn search_field(&self, id: &'static str) -> Div {
+        match self.searches.get(id) {
+            Some(search) => input_field(search.state()).debug_selector(move || id.to_owned()),
+            None => div(),
+        }
+    }
+
+    pub(super) fn focus_search(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.search_focus_pending = Some(id);
+        cx.notify();
+    }
+}

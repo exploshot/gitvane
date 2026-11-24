@@ -26,10 +26,10 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, FocusRing, IconButtonKind, IconName, SearchInput,
-    SurfaceVariant, button, edited_text, icon_button, muted_text, scrolled_rows, scrolled_top,
-    split_gutter, split_pane_handle, surface, text_action, text_input, text_input_embedded,
-    toolbar_divider, viewport_rows,
+    ActionHandler, ButtonKind, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName,
+    SearchInput, SurfaceVariant, button, edited_text, icon_button, muted_text, scrolled_rows,
+    scrolled_top, split_gutter, split_pane_handle, surface, text_action, text_input,
+    text_input_embedded, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -43,10 +43,10 @@ use crate::element_ids::{
     REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
     REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
-    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id, view_menu_item_id,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID,
+    STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -300,7 +300,7 @@ pub struct RepositoryView {
     source: SourceEditModel,
     file_gate: LoadGate,
     file_text: String,
-    source_focus: FocusHandle,
+    source_editor: Option<CodeEditor>,
     drafts: Rc<RefCell<CommitDrafts>>,
     discard_focus: FocusHandle,
     summary_focus: FocusHandle,
@@ -495,7 +495,7 @@ impl RepositoryView {
             source: SourceEditModel::default(),
             file_gate: LoadGate::default(),
             file_text: String::new(),
-            source_focus: cx.focus_handle(),
+            source_editor: None,
             drafts,
             discard_focus: cx.focus_handle(),
             summary_focus: cx.focus_handle(),
@@ -4233,6 +4233,7 @@ impl RepositoryView {
         let Some(file) = self.source_file() else {
             return;
         };
+        self.source_editor = None;
         let generation = self.source.begin_open(&file);
         let loading = self.runtime.working_file(self.shown_path(), file);
         self.spawn_tracked(copy::JOB_OPENING_FILE, loading, cx, move |view, outcome, cx| {
@@ -4295,27 +4296,31 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn source_input(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let handle = self.source_focus.clone();
-        let focus_target = handle.clone();
-        text_input(
-            SOURCE_EDITOR_ID,
-            self.source.content(),
-            copy::SOURCE_PLACEHOLDER,
-            handle.is_focused(window),
-            theme::SOURCE_EDITOR_MIN_HEIGHT_PX,
-        )
-        .track_focus(&handle)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&focus_target, cx)),
-        )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if let Some(text) = edited_text(this.source.content(), &event.keystroke, true, cx) {
-                this.source.edit(text);
+    fn sync_source_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.source.phase(), SourcePhase::Editing | SourcePhase::Saving) {
+            self.source_editor = None;
+            return;
+        }
+        if self.source_editor.is_some() {
+            return;
+        }
+        let Some(path) = self.source.path().map(str::to_owned) else {
+            return;
+        };
+        self.source_editor =
+            Some(CodeEditor::new(&path, self.source.content(), window, cx, |view, text, _, cx| {
+                view.source.edit(text);
                 cx.notify();
+            }));
+    }
+
+    fn source_input(&self) -> AnyElement {
+        match &self.source_editor {
+            Some(editor) => {
+                editor.element(self.source.phase() == SourcePhase::Saving).into_any_element()
             }
-        }))
+            None => div().into_any_element(),
+        }
     }
 
     fn edit_action(&self, cx: &mut Context<Self>) -> Option<FocusAction> {
@@ -4495,7 +4500,7 @@ impl RepositoryView {
                 let on_reload = self.source_action(RepositoryView::open_source, cx);
                 source_editor(SourceEditor {
                     path,
-                    input: self.source_input(window, cx),
+                    input: self.source_input(),
                     dirty: self.source.dirty(),
                     saving: self.source.phase() == SourcePhase::Saving,
                     stale: self.source.stale(),
@@ -5482,6 +5487,7 @@ impl Render for RepositoryView {
             window.focus(&self.dependency_config_focus, cx);
         }
         self.sync_searches(window, cx);
+        self.sync_source_editor(window, cx);
         if std::mem::take(&mut self.dependency_policy_focus_pending)
             && self.dependencies_in(DiffSlot::History).policy_field_text().is_some()
         {

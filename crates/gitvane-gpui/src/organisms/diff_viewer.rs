@@ -513,7 +513,8 @@ fn file_body(file: FileText<'_>) -> AnyElement {
             copy::SOURCE_PLACEHOLDER,
             false,
             theme::SOURCE_EDITOR_MIN_HEIGHT_PX,
-        ),
+        )
+        .into_any_element(),
         dirty: false,
         saving: false,
         stale: false,

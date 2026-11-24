@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{muted_text, text_action};
 use crate::copy;
@@ -21,7 +21,7 @@ pub struct SourceActions<'a> {
 
 pub struct SourceEditor<'a> {
     pub path: &'a str,
-    pub input: Stateful<Div>,
+    pub input: AnyElement,
     pub dirty: bool,
     pub saving: bool,
     pub stale: bool,

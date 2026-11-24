@@ -518,7 +518,6 @@ pub const DIFF_HISTORY_ID: &str = "diff-history";
 pub const DIFF_WHITESPACE_ID: &str = "diff-whitespace";
 pub const FILE_VIEW_ID: &str = "file-view";
 pub const FILE_VIEW_SELECTOR: &str = "file-view-panel";
-pub const SOURCE_EDITOR_ID: &str = "source-editor";
 pub const SOURCE_EDITOR_SELECTOR: &str = "source-editor-panel";
 pub const SOURCE_SAVE_ID: &str = "source-save";
 pub const SOURCE_CANCEL_ID: &str = "source-cancel";

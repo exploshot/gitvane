@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::GitEnvironmentPolicy;
 use crate::branch_fast_forward_tip::{STALE_BRANCH, confirm_up_to_date};
 use crate::merge::fast_forward_merge;
-use crate::merge_cleanup::linked_worktree_is_dirty;
+use crate::merge_cleanup::linked_worktree_has_tracked_changes;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_admitted_linked_worktree, open_repository};
 use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
@@ -136,7 +136,7 @@ fn fast_forward_occupied(
     if repository_operation_in_progress(&linked) {
         return Err(refused(name, &format!("{OPERATION_IN_PROGRESS}: {path}")));
     }
-    if linked_worktree_is_dirty(&linked, GitEnvironmentPolicy::HonourCaller)? {
+    if linked_worktree_has_tracked_changes(&linked, GitEnvironmentPolicy::HonourCaller)? {
         return Err(refused(name, &format!("{DIRTY_WORKTREE}: {path}")));
     }
     if !fast_forward_merge(path, branch_ref, previous, target, GitEnvironmentPolicy::HonourCaller)?

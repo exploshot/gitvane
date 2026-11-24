@@ -60,6 +60,7 @@ const DELETE_REF: &str = "-d";
 const STATUS: &str = "status";
 const PORCELAIN: &str = "--porcelain=v1";
 const UNTRACKED_ALL: &str = "--untracked-files=all";
+const UNTRACKED_NO: &str = "--untracked-files=no";
 const INCLUDE_SUBMODULES: &str = "--ignore-submodules=none";
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
 const CONFIG: &str = "-c";
@@ -890,12 +891,27 @@ pub(crate) fn linked_worktree_is_dirty(
     linked: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
+    status_reports_changes(linked, environment, UNTRACKED_ALL)
+}
+
+pub(crate) fn linked_worktree_has_tracked_changes(
+    linked: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<bool, Error> {
+    status_reports_changes(linked, environment, UNTRACKED_NO)
+}
+
+fn status_reports_changes(
+    linked: &Repository,
+    environment: GitEnvironmentPolicy,
+    untracked: &str,
+) -> Result<bool, Error> {
     let output = command(linked, environment)?
         .arg(CONFIG)
         .arg(STATUS_CONFIG)
         .arg(STATUS)
         .arg(PORCELAIN)
-        .arg(UNTRACKED_ALL)
+        .arg(untracked)
         .arg(INCLUDE_SUBMODULES)
         .output()
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;

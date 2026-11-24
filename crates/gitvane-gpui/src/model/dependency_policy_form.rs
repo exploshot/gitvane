@@ -39,7 +39,7 @@ pub struct PolicyTarget<'a> {
     pub manifest: &'a str,
     pub current: &'a str,
     pub latest: &'a str,
-    pub advisories: &'a [String],
+    pub advisories: &'a [AdvisoryCardView],
 }
 
 impl PolicyDraft {
@@ -131,13 +131,18 @@ impl PolicyDraft {
             next_version: None,
             waiver: advisories.then(|| DependencyWaiverDraft {
                 reason: self.waiver_reason.trim().to_owned(),
-                advisories: target.advisories.to_vec(),
+                advisories: target.advisories.iter().map(|card| card.id.clone()).collect(),
                 acknowledged: self.accepted,
             }),
         }
     }
 
-    pub fn view(&self, advisories: &[String], stay_enabled: bool, today: i64) -> PolicyFormView {
+    pub fn view(
+        &self,
+        advisories: &[AdvisoryCardView],
+        stay_enabled: bool,
+        today: i64,
+    ) -> PolicyFormView {
         let has_advisories = !advisories.is_empty();
         let missing = self.missing(has_advisories);
         PolicyFormView {
@@ -145,7 +150,7 @@ impl PolicyDraft {
             shows_days: self.expires(has_advisories),
             until: day_label(today + self.days)
                 .map(|date| copy::dependency_policy_until(&date, self.days)),
-            advisories: advisories.to_vec(),
+            advisories: advisories.iter().map(|card| card.id.clone()).collect(),
             stay_enabled,
             max_days: if has_advisories { WAIVER_MAX_DAYS } else { MAX_POLICY_HORIZON_DAYS },
             ready: missing.is_empty(),

@@ -158,7 +158,7 @@ impl DependencyColumn {
             Self::Latest => compare_optional_versions(left.latest(), right.latest()),
             Self::Age => left.age().cmp(&right.age()),
             Self::Update => right.update().cmp(&left.update()),
-            Self::Advisories => left.advisory_ids.len().cmp(&right.advisory_ids.len()),
+            Self::Advisories => left.findings.len().cmp(&right.findings.len()),
             Self::Status => left.risk.cmp(&right.risk),
         }
     }
@@ -811,7 +811,6 @@ pub(super) struct NodeFacts {
     risk: RiskGroup,
     severity: Option<SeverityBand>,
     release: Option<ReleaseFacts>,
-    advisory_ids: Vec<String>,
     findings: Vec<AdvisoryCardView>,
     pub(super) search: String,
 }
@@ -1327,7 +1326,6 @@ fn node_facts(
         risk,
         severity: insight.and_then(top_severity),
         release: None,
-        advisory_ids: findings.iter().map(|card| card.id.clone()).collect(),
         findings,
         search: node.identity.name.to_lowercase(),
     }
@@ -1382,7 +1380,7 @@ fn inventory_row_view(
         latest: facts.latest().map(str::to_owned),
         age_days: facts.age(),
         update,
-        advisories: facts.advisory_ids.len(),
+        advisories: facts.findings.len(),
         severity: facts.severity,
         stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
         status: facts.status,
@@ -1969,7 +1967,7 @@ impl DependencyInsightsModel {
             manifest: &node.manifest,
             current: &node.resolved_version,
             latest: facts.latest()?,
-            advisories: &facts.advisory_ids,
+            advisories: &facts.findings,
         })
     }
 
@@ -2019,7 +2017,7 @@ impl DependencyInsightsModel {
             form: state
                 .form
                 .as_ref()
-                .map(|form| form.view(&facts.advisory_ids, stay_enabled, state.today)),
+                .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
         })
     }
 

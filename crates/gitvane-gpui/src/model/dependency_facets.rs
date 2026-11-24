@@ -49,15 +49,7 @@ pub enum FacetGroup {
     Relation,
 }
 
-pub const FACET_GROUPS: [FacetGroup; 5] = [
-    FacetGroup::Status,
-    FacetGroup::Update,
-    FacetGroup::Ecosystem,
-    FacetGroup::Manifest,
-    FacetGroup::Relation,
-];
-
-pub const DELTA_FACET_GROUPS: [FacetGroup; 6] = [
+pub const DELTA_FACET_GROUPS: &[FacetGroup] = &[
     FacetGroup::Change,
     FacetGroup::Status,
     FacetGroup::Update,
@@ -65,6 +57,8 @@ pub const DELTA_FACET_GROUPS: [FacetGroup; 6] = [
     FacetGroup::Manifest,
     FacetGroup::Relation,
 ];
+
+pub const FACET_GROUPS: &[FacetGroup] = DELTA_FACET_GROUPS.split_at(1).1;
 
 impl FacetGroup {
     pub fn title(self) -> &'static str {
@@ -334,7 +328,7 @@ pub struct FacetFilter<'a> {
 
 impl FacetFilter<'_> {
     fn selection(&self) -> FacetSelection<'_> {
-        FacetSelection { selected: self.selected, manifests: self.manifests, groups: &FACET_GROUPS }
+        FacetSelection { selected: self.selected, manifests: self.manifests, groups: FACET_GROUPS }
     }
 
     pub fn passes(&self, node: &DependencyNode, facts: &NodeFacts) -> bool {

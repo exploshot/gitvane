@@ -183,7 +183,7 @@ impl DeltaFilter<'_> {
         FacetSelection {
             selected: self.selected,
             manifests: self.manifests,
-            groups: &DELTA_FACET_GROUPS,
+            groups: DELTA_FACET_GROUPS,
         }
     }
 

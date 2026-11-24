@@ -4370,7 +4370,7 @@ impl RepositoryView {
         self.slot_diff_mut(self.shown_slot())
     }
 
-    fn diff_surface(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn diff_surface(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_layout: LayoutAction = {
             let entity = entity.clone();
@@ -5311,7 +5311,7 @@ impl RepositoryView {
         } else {
             DiffDock::Docked(self.diff_height)
         };
-        let centre = self.workbench(bar, body, dock, window, cx);
+        let centre = self.workbench(bar, body, dock, cx);
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         let layout = div().flex().flex_1().min_h_0();
@@ -5357,7 +5357,7 @@ impl RepositoryView {
                     self.history_columns(data, window, cx).into_any_element()
                 }
                 RepositorySubview::PullRequests => {
-                    self.pull_requests_surface(&data.branches, window, cx).into_any_element()
+                    self.pull_requests_surface(&data.branches, cx).into_any_element()
                 }
                 RepositorySubview::Stacks => {
                     Self::subview_body(self.subview, self.stack_panel(cx)).into_any_element()
@@ -5415,17 +5415,16 @@ impl RepositoryView {
         bar: Div,
         body: Div,
         dock: DiffDock,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let column = surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
             .flex_1();
         match dock {
-            DiffDock::Focused => column.child(self.diff_surface(window, cx)),
+            DiffDock::Focused => column.child(self.diff_surface(cx)),
             DiffDock::Closed => column.child(bar).child(body),
             DiffDock::Docked(height) => {
-                let diff = self.diff_surface(window, cx);
+                let diff = self.diff_surface(cx);
                 let handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
                 column.child(bar).child(body).child(handle).child(diff.flex_none().h(px(height)))
             }

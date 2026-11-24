@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, AsyncApp, Context, Div, KeyDownEvent, ParentElement, Pixels, Point, SharedString, Styled,
-    WeakEntity, Window, div,
+    WeakEntity, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::{BranchRef, LocalPullRequestId};
@@ -356,7 +356,7 @@ impl RepositoryView {
         true
     }
 
-    fn local_review_workspace(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn local_review_workspace(&self, cx: &mut Context<Self>) -> Div {
         let files = (self.review_diff.status() == DiffStatus::Ready)
             .then(|| self.review_diff.file_titles().cloned().collect());
         let view = self.local_review.view(files);
@@ -367,7 +367,7 @@ impl RepositoryView {
             });
         let shown =
             view.is_some() && !self.diff_pane.is_closed() && self.review_diff.subject().is_some();
-        let diff = shown.then(|| self.diff_surface(window, cx));
+        let diff = shown.then(|| self.diff_surface(cx));
         let gutters = ReviewGutters {
             tree: self.split_handle(REVIEW_TREE_HANDLE_ID, SplitSide::ReviewTree, cx),
             side: self.split_handle(REVIEW_SIDE_HANDLE_ID, SplitSide::ReviewSide, cx),
@@ -397,11 +397,10 @@ impl RepositoryView {
     pub(super) fn pull_requests_surface(
         &self,
         branches: &[BranchRef],
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         if self.local_review.is_open() {
-            return self.local_review_workspace(window, cx);
+            return self.local_review_workspace(cx);
         }
         let panel = Self::subview_body(self.subview, self.pull_requests_panel(branches, cx));
         let list = div().flex().flex_col().flex_1().min_w_0().min_h_0().child(panel);

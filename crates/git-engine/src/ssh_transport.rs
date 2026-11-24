@@ -874,10 +874,7 @@ pub(super) fn push(
     let TransportTarget { repo_path, url, environment } = target;
     let PushRefs { local_oid, source_ref, destination_ref, is_tag } = refs;
     let branch_name = push_target.destination_branch;
-    let policy = authorize(source, url, RemoteIntent::Push)?;
-    if matches!(&policy, SshTransport::UserConfig) {
-        prepare(repo, url)?;
-    }
+    let policy = authorize_prepared(repo, source, url, RemoteIntent::Push)?;
     sweep_stale_staging_if_idle(repo)?;
     let interactive = source.interactive_credentials();
     let advertised_oid = advertised(
@@ -975,6 +972,19 @@ pub(super) fn push(
     })
 }
 
+fn authorize_prepared(
+    repo: &Repository,
+    source: &dyn CredentialSource,
+    url: &str,
+    intent: RemoteIntent,
+) -> Result<SshTransport, Error> {
+    let policy = authorize(source, url, intent)?;
+    if matches!(&policy, SshTransport::UserConfig) {
+        prepare(repo, url)?;
+    }
+    Ok(policy)
+}
+
 pub(super) fn tip(
     repo: &Repository,
     target: TransportTarget<'_>,
@@ -982,10 +992,7 @@ pub(super) fn tip(
     branch_ref: &str,
     source: &dyn CredentialSource,
 ) -> Result<Option<Oid>, Error> {
-    let policy = authorize(source, target.url, RemoteIntent::Fetch)?;
-    if matches!(&policy, SshTransport::UserConfig) {
-        prepare(repo, target.url)?;
-    }
+    let policy = authorize_prepared(repo, source, target.url, RemoteIntent::Fetch)?;
     let interactive = source.interactive_credentials();
     let observed = advertised(
         repo,
@@ -1012,10 +1019,7 @@ pub(super) fn delete(
     let branch_name = branch_ref
         .strip_prefix(crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX)
         .ok_or(Error::RemoteTransport { reason: STAGING_FAILED })?;
-    let policy = authorize(source, url, RemoteIntent::Push)?;
-    if matches!(&policy, SshTransport::UserConfig) {
-        prepare(repo, url)?;
-    }
+    let policy = authorize_prepared(repo, source, url, RemoteIntent::Push)?;
     sweep_stale_staging_if_idle(repo)?;
     let interactive = source.interactive_credentials();
     let observed = advertised(

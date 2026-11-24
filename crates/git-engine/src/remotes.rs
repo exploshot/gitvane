@@ -822,19 +822,8 @@ fn fetch_remote_inner(
     };
     let tag_policy = fetch_tag_policy(&repo, &remote_name, request.download_tags, environment)?;
     let prune = request.prune || configured_fetch_prune(&repo, &remote_name, environment)?;
-    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?
-    } else {
-        let remote = configured_remote
-            .as_ref()
-            .ok_or_else(|| Error::Validation { reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned() })?;
-        let configured_url = fetch_url(remote)?;
-        if ssh_transport::is_ssh(configured_url)? {
-            ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?
-        } else {
-            configured_url.to_owned()
-        }
-    };
+    let effective_url =
+        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
     if ssh_transport::is_ssh(&effective_url)? {
         let mut effective_request = request.clone();
         effective_request.prune = prune;
@@ -1223,17 +1212,8 @@ fn push_named_branch_with_checkpoint(
         if is_tag { format!("{LOCAL_TAG_REF_PREFIX}{branch_name}") } else { branch_ref };
     let refspec =
         validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{destination_ref}"))?;
-    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        ssh_transport::effective_push_url(repo_path, &remote_name, environment)?
-    } else {
-        let remote = find_remote(&repo, &remote_name)?;
-        let configured_url = push_url(&remote)?;
-        if ssh_transport::is_ssh(configured_url)? {
-            ssh_transport::effective_push_url(repo_path, &remote_name, environment)?
-        } else {
-            configured_url.to_owned()
-        }
-    };
+    let effective_url =
+        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
     if ssh_transport::is_ssh(&effective_url)? {
         let mut outcome = ssh_transport::push(
             &repo,
@@ -1651,6 +1631,32 @@ fn local_tag_target(repo: &Repository, tag_name: &str) -> Result<(String, Oid, b
     Ok((tag_ref, oid, true))
 }
 
+fn effective_remote_url(
+    repo: &Repository,
+    repo_path: &str,
+    remote_name: &str,
+    environment: crate::GitEnvironmentPolicy,
+    url_intent: RemoteIntent,
+) -> Result<String, Error> {
+    let ssh_url = || match url_intent {
+        RemoteIntent::Fetch => {
+            ssh_transport::effective_fetch_url(repo_path, remote_name, environment)
+        }
+        RemoteIntent::Push => {
+            ssh_transport::effective_push_url(repo_path, remote_name, environment)
+        }
+    };
+    if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        return ssh_url();
+    }
+    let remote = find_remote(repo, remote_name)?;
+    let configured_url = match url_intent {
+        RemoteIntent::Fetch => fetch_url(&remote)?,
+        RemoteIntent::Push => push_url(&remote)?,
+    };
+    if ssh_transport::is_ssh(configured_url)? { ssh_url() } else { Ok(configured_url.to_owned()) }
+}
+
 pub fn remote_tip(
     repo_path: &str,
     remote_name: &str,
@@ -1662,17 +1668,8 @@ pub fn remote_tip(
     let remote_name = validated_remote_name(remote_name)?;
     let branch_name = validated_branch_name(branch_name)?;
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?
-    } else {
-        let remote = find_remote(&repo, &remote_name)?;
-        let configured_url = fetch_url(&remote)?;
-        if ssh_transport::is_ssh(configured_url)? {
-            ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?
-        } else {
-            configured_url.to_owned()
-        }
-    };
+    let effective_url =
+        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
     let advertised_oid = if ssh_transport::is_ssh(&effective_url)? {
         ssh_transport::tip(
             &repo,
@@ -1730,17 +1727,8 @@ pub fn delete_remote_branch_with_checkpoint(
     };
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
-    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        ssh_transport::effective_push_url(repo_path, &remote_name, environment)?
-    } else {
-        let remote = find_remote(&repo, &remote_name)?;
-        let configured_url = push_url(&remote)?;
-        if ssh_transport::is_ssh(configured_url)? {
-            ssh_transport::effective_push_url(repo_path, &remote_name, environment)?
-        } else {
-            configured_url.to_owned()
-        }
-    };
+    let effective_url =
+        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
     if ssh_transport::is_ssh(&effective_url)? {
         return ssh_transport::delete(
             &repo,

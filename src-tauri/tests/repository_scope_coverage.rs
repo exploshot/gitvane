@@ -513,7 +513,7 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 31] = [
 const CUSTOM_ADMITTED_MUTATIONS: [&str; 2] = ["MergeLocalPullRequest", "CleanupBranch"];
 const IPC_TRANSPORT_VARIANTS: [&str; 5] =
     ["Fetch", "PullAbortingConflicts", "Push", "PushRefspec", "DeleteRemoteBranch"];
-const CLI_DAEMON_ONLY_TRANSPORT: [&str; 2] = ["Pull", "UpdateSubmodule"];
+const CLI_DAEMON_ONLY_TRANSPORT: [&str; 3] = ["Pull", "UpdateSubmodule", "RemoteTip"];
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const RUN_LOCAL_CHECKS_COMMAND: &str = "run_local_checks";
 const RUN_LOCAL_CHECKS_DELEGATE: &str = "run_local_checks_with_runtime";

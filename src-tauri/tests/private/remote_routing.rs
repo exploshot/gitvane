@@ -249,6 +249,9 @@ impl Script {
     ) -> TransportResult {
         match operation {
             TransportOperation::UpdateSubmodule { .. } => TransportResult::UpdateSubmodule(()),
+            TransportOperation::RemoteTip { .. } => {
+                TransportResult::RemoteTip(COMMIT_SHA.to_owned())
+            }
             TransportOperation::Fetch { request } => TransportResult::Fetch(FetchOutcome {
                 remote_name: request.remote_name,
                 updates: vec![RefUpdate {
@@ -576,6 +579,7 @@ fn rotated(operation: TransportOperation) -> TransportOperation {
         TransportOperation::PushRefspec { .. } => pull(PullPolicy::FastForwardOnly),
         TransportOperation::DeleteRemoteBranch { .. } => push(),
         TransportOperation::UpdateSubmodule { .. } => fetch(),
+        TransportOperation::RemoteTip { .. } => fetch(),
     }
 }
 fn delete_remote() -> TransportOperation {

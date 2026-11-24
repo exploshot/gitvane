@@ -1318,7 +1318,7 @@ impl ReviewView {
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let check_log_find = self.check_log_find.get_or_insert_with(|| {
-            SearchInput::new(
+            SearchInput::with_enter(
                 copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,
                 window,
                 cx,
@@ -1328,11 +1328,11 @@ impl Render for ReviewView {
                     }
                     cx.notify();
                 },
+                |view, forward, cx| {
+                    view.submit_check_log_find(forward, cx);
+                    cx.notify();
+                },
             )
-            .on_enter(window, cx, |view, forward, cx| {
-                view.submit_check_log_find(forward, cx);
-                cx.notify();
-            })
         });
         if let Some(log) = &self.check_log {
             check_log_find.sync(log.find().query(), window, cx);

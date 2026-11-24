@@ -9,9 +9,8 @@ use crate::copy;
 use crate::element_ids::{
     REVIEW_SUBMIT_BODY_ID, REVIEW_SUBMIT_CANCEL_ID, REVIEW_SUBMIT_CONFIRM_ID,
 };
-use crate::organisms::discard_confirmation::modal_frame;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::shortcuts::TEXT_FIELD_TAB_OWNER_CONTEXT;
+use crate::organisms::{FocusTrap, modal_frame};
 use crate::theme;
 
 const DIALOG_PRIORITY: usize = 1;
@@ -58,6 +57,7 @@ pub fn review_submit_dialog(
                         edit_action(on_action, ReviewAction::TypeBody),
                     )
                     .multiline(theme::REVIEW_BODY_MIN_HEIGHT_PX)
+                    .tab_navigates()
                     .autofocus(true),
                 )
                 .child(div().flex().gap_2().child(submit).child(button(
@@ -68,8 +68,7 @@ pub fn review_submit_dialog(
                     action_click(on_action, dialog.cancel.clone()),
                 ))),
         )
-        .track_focus(focus)
-        .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
+        .trap_focus(focus)
         .on_key_down(on_key),
     )
     .with_priority(DIALOG_PRIORITY)

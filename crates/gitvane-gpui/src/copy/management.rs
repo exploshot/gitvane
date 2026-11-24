@@ -259,7 +259,6 @@ pub const HEALTH_REMOVE: &str = "Remove branch";
 pub const HEALTH_REMOVE_SELECTED: &str = "Remove selected";
 pub const HEALTH_SELECT: &str = "Select";
 pub const HEALTH_DESELECT: &str = "Deselect";
-pub const HEALTH_SELECTED: &str = "Selected";
 pub const HEALTH_OPEN_GRAPH: &str = "Open in graph";
 pub const HEALTH_NO_TIP: &str = "This branch has no tip commit to show";
 pub const HEALTH_BASE_UNKNOWN: &str = "The base branch is not a local branch";

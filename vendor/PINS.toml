@@ -13,7 +13,7 @@ repository = "https://github.com/longbridge/gpui-component"
 rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "45bbfdba0efa392190f2fd446ec311325302eb047d5ce45dc1bcf189cb18f5eb"
-local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-2274)"
+local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-3206)"
 
 [[crate]]
 name = "gpui-component-macros"
@@ -47,7 +47,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "8c0bea8ffa563d3a1ada533e148bb55be7fb873c178979e889a3d1204f8e1b91"
-local_patch = "build script selects Apple targets from CARGO_CFG_TARGET_OS, not the host cfg, so Linux cross-builds stitch the Metal shaders (NGG-2274)"
+local_patch = "build script selects Apple targets from CARGO_CFG_TARGET_OS, not the host cfg, so Linux cross-builds stitch the Metal shaders (NGG-3206)"
 
 [[crate]]
 name = "gpui-pre-collections"

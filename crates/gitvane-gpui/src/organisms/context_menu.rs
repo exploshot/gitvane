@@ -17,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{ContextAction, ContextItem, HighlightStep, ManagementConfirmation, Picker};
 use crate::molecules::{menu_highlight, menu_row, menu_separator, reason_menu_row};
-use crate::organisms::{discard_confirmation, modal_frame};
+use crate::organisms::{FocusTrap, discard_confirmation, modal_frame};
 use crate::theme;
 
 pub type ContextHandler = ActionHandler<ContextAction>;
@@ -181,7 +181,7 @@ pub fn context_menu(
                 .overflow_y_scroll()
                 .on_mouse_down_out(move |_, _, cx| dismiss(ContextAction::Dismiss, cx))
                 .when(navigable, |menu| {
-                    menu.track_focus(props.focus).on_key_down(move |event, _, cx| {
+                    menu.trap_focus(props.focus).on_key_down(move |event, _, cx| {
                         if let Some(action) = key_action(&event.keystroke.key, enter) {
                             keyed(action, cx);
                             cx.stop_propagation();
@@ -227,11 +227,11 @@ pub fn confirmation_modal(
         Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),
     );
-    deferred(modal_frame(panel).track_focus(focus).on_key_down(move |event, _, cx| {
-        if event.keystroke.key == KEY_ESCAPE {
-            escape(ContextAction::Dismiss, cx);
-        }
-    }))
+    deferred(
+        modal_frame(panel)
+            .trap_focus(focus)
+            .on_escape(move |_, _, cx| escape(ContextAction::Dismiss, cx)),
+    )
     .with_priority(1)
     .into_any_element()
 }

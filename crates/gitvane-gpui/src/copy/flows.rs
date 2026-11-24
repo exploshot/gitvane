@@ -26,7 +26,6 @@ pub const FLOW_RESTORE: &str = "Restore";
 pub const FLOW_STATE_ACTIVE: &str = "Active";
 pub const FLOW_STATE_ARCHIVED: &str = "Archived";
 pub const FLOW_VERSION_PREFIX: &str = "v";
-pub const FLOW_STATE_SEPARATOR: &str = " · ";
 pub const FLOWS_LOAD_GROUP: &str = "flows-load";
 pub const FLOWS_ACTION_GROUP: &str = "flows-action";
 pub const FLOWS_LOAD_FAILED: &str = "Flow library unavailable";

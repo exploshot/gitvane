@@ -12,7 +12,6 @@ use shared_types::AdvisoryCorpusSyncOutcome;
 
 use crate::atoms::{ActionHandler, HoverHandler, TokenHover};
 use crate::copy;
-use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::{BackgroundJobs, JobOutcome, settle};
 use crate::messages::MessageCentre;
 use crate::messages::MessageSeverity;
@@ -20,7 +19,9 @@ use crate::model::{
     DependencyAction, DependencyConfigDialog, DependencyInsightsModel, TokenPointer, epoch_day,
 };
 use crate::molecules::{dependency_hovercard, hovercard_host};
-use crate::organisms::{dependency_config_dialog, dependency_detail_pane, modal_frame_sized};
+use crate::organisms::{
+    FocusTrap, dependency_config_dialog, dependency_detail_pane, modal_frame_sized,
+};
 use crate::runtime::{CorpusRefreshEvent, DependencyDetailRequest, RuntimeFuture};
 use crate::theme;
 
@@ -377,13 +378,10 @@ impl RepositoryView {
             deferred(
                 modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
                     .bg(theme::MODAL_SCRIM.rgba())
-                    .track_focus(&self.dependency_config_focus)
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == KEY_ESCAPE {
-                            this.dismiss_dependency_config();
-                            cx.stop_propagation();
-                            cx.notify();
-                        }
+                    .trap_focus(&self.dependency_config_focus)
+                    .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
+                        this.dismiss_dependency_config();
+                        cx.notify();
                     })),
             )
             .with_priority(1)

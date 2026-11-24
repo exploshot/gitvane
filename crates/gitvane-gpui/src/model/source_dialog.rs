@@ -424,10 +424,6 @@ impl SourceForm {
         Some((self.listing_generation, parent))
     }
 
-    pub fn completion_current(&self, generation: u64) -> bool {
-        self.listing_generation == generation
-    }
-
     pub fn open_directory(&mut self, index: usize) -> Option<String> {
         let child = self.child_path(index)?;
         let repository = self.directories().get(index)?.is_git_repository;

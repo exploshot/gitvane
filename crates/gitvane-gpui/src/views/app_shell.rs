@@ -32,9 +32,9 @@ use crate::model::{
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
-    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
-    TabScroll, TabStrip, command_palette, dismissable_overlay, icon_rail, repository_recovery,
-    shortcuts_modal, source_dialog, tab_strip,
+    FocusTrap, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction,
+    TabPressHandler, TabScroll, TabStrip, command_palette, dismissable_overlay, icon_rail,
+    repository_recovery, shortcuts_modal, source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;
@@ -1252,13 +1252,6 @@ impl AppShell {
         cx.notify();
     }
 
-    fn source_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if event.keystroke.key.as_str() == KEY_ESCAPE {
-            self.source_dialog = None;
-            cx.notify();
-        }
-    }
-
     fn submit_source(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.source_dialog.as_mut() else {
             return;
@@ -1956,10 +1949,11 @@ impl Render for AppShell {
                         this.source_action(SourceDialogAction::Cancel, cx)
                     }),
                 )
-                .track_focus(&self.source_focus)
-                .on_key_down(
-                    cx.listener(|this, event: &KeyDownEvent, _, cx| this.source_key(event, cx)),
-                ),
+                .trap_focus(&self.source_focus)
+                .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
+                    this.source_dialog = None;
+                    cx.notify();
+                })),
             )
         });
         div()

@@ -49,6 +49,7 @@ fn feedback_field_row(
         edit_action(props.on_action, move |text| FeedbackAction::Edit(field, text)),
     )
     .on_enter_action(props.on_action, FeedbackAction::Submit)
+    .tab_navigates()
     .autofocus(field == FeedbackField::Summary)
     .invalid(field == FeedbackField::Email && form.email_invalid())
     .multiline_when(field.multiline(), theme::FEEDBACK_DESCRIPTION_MIN_HEIGHT_PX);

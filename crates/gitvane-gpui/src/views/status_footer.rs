@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent,
-    Pixels, Render, SharedString, Task, WeakEntity, Window, div,
+    AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent,
+    MouseDownEvent, Pixels, Render, SharedString, Task, WeakEntity, Window, div,
 };
 use gpui_component::input::InputState;
 use shared_errors::Result;
@@ -19,7 +19,7 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{FooterBranch, group_messages, unread_rows};
 use crate::molecules::{MessagesTrigger, messages_trigger, profile_writer_badge};
 use crate::organisms::{
-    FooterWidgets, JobsTrigger, StatusBarState, jobs_panel, jobs_trigger, message_list,
+    FocusTrap, FooterWidgets, JobsTrigger, StatusBarState, jobs_panel, jobs_trigger, message_list,
     repository_label, status_bar,
 };
 use crate::runtime::run_on;
@@ -60,12 +60,6 @@ impl Popover {
     fn close_on_outside(&mut self, event: &MouseDownEvent) {
         if !self.trigger_bounds.get().contains(&event.position) {
             self.open = false;
-        }
-    }
-
-    fn close_on_escape(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
-        if event.keystroke.key == KEY_ESCAPE {
-            self.close_restoring_focus(window, cx);
         }
     }
 
@@ -255,6 +249,25 @@ impl StatusFooter {
         cx.notify();
     }
 
+    fn dismissable(
+        panel: impl InteractiveElement + IntoElement,
+        popover: &Popover,
+        select: fn(&mut Self) -> &mut Popover,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        panel
+            .trap_focus(&popover.panel_focus)
+            .on_escape(cx.listener(move |this, _: &KeyDownEvent, window, cx| {
+                select(this).close_restoring_focus(window, cx);
+                cx.notify();
+            }))
+            .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                select(this).close_on_outside(event);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     pub fn shortcuts_key(
         &mut self,
         event: &KeyDownEvent,
@@ -353,22 +366,13 @@ impl Render for StatusFooter {
             - theme::MESSAGE_POPOVER_GAP_PX
             - theme::MESSAGE_VIEWPORT_MARGIN_PX;
         let panel = messages_open.then(|| {
-            message_list(
+            let list = message_list(
                 &rows,
                 &self.messages,
                 &self.messages_popover.panel_focus,
                 panel_max_height.max(0.0),
-            )
-            .track_focus(&self.messages_popover.panel_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.messages_popover.close_on_escape(event, window, cx);
-                cx.notify();
-            }))
-            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.messages_popover.close_on_outside(event);
-                cx.notify();
-            }))
-            .into_any_element()
+            );
+            Self::dismissable(list, &self.messages_popover, |this| &mut this.messages_popover, cx)
         });
         let trigger = MessagesTrigger {
             unread,
@@ -397,18 +401,8 @@ impl Render for StatusFooter {
         });
         let jobs = self.jobs.read(cx);
         let jobs_panel_element = self.jobs_popover.open.then(|| {
-            jobs_panel(jobs, &cancel_job, &open_job)
-                .id(JOBS_PANEL_SELECTOR)
-                .track_focus(&self.jobs_popover.panel_focus)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    this.jobs_popover.close_on_escape(event, window, cx);
-                    cx.notify();
-                }))
-                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.jobs_popover.close_on_outside(event);
-                    cx.notify();
-                }))
-                .into_any_element()
+            let panel = jobs_panel(jobs, &cancel_job, &open_job).id(JOBS_PANEL_SELECTOR);
+            Self::dismissable(panel, &self.jobs_popover, |this| &mut this.jobs_popover, cx)
         });
         let widgets = FooterWidgets {
             jobs: jobs_trigger(

@@ -9,7 +9,6 @@ pub const STACK_EMPTY_CANDIDATES_REASON: &str =
     "Local stack candidates are ready to adopt. You can also create or import a stack.";
 pub const STACK_EMPTY_IMPORTABLE_REASON: &str =
     "An importable stack was detected. Review its metadata or create a native stack.";
-pub const STACK_ACTION_IMPORT_STACK: &str = "Import stack";
 pub const STACK_ACTION_DISMISS_IMPORT: &str = "Not now";
 pub const STACK_REIMPORT_OFFER: &str =
     "The foreign stack changed. Review the updated import preview.";

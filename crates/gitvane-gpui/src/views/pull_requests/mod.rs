@@ -16,11 +16,12 @@ use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::atoms::{ClickHandler, SearchInput, split_gutter, split_pane_handle, typing_in_field};
-use crate::copy;
-use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, KEY_TAB, PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID,
+use crate::atoms::{
+    ClickHandler, SearchInput, SearchKey, search_key, split_gutter, split_pane_handle,
+    typing_in_field,
 };
+use crate::copy;
+use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
@@ -535,14 +536,13 @@ impl PullRequestPanel {
         let Some(search) = self.search.as_ref().filter(|_| self.search_focused(window, cx)) else {
             return false;
         };
-        match event.keystroke.key.as_str() {
-            KEY_ENTER | KEY_TAB => window.focus(&self.focus, cx),
-            KEY_ESCAPE if self.query.is_empty() => window.focus(&self.focus, cx),
-            KEY_ESCAPE => {
+        match search_key(event.keystroke.key.as_str(), self.query.is_empty()) {
+            SearchKey::Release => window.focus(&self.focus, cx),
+            SearchKey::Clear => {
                 search.set_value("", window, cx);
                 self.query.clear();
             }
-            _ => {}
+            SearchKey::Ignore => {}
         }
         cx.notify();
         true

@@ -7,8 +7,9 @@ use gpui::{App, Context, Div, Entity, SharedString, Subscription, Window, div, r
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState, TabSize};
 
-use super::text_field::field_frame;
+use super::text_field::{field_frame, sync_value};
 use crate::atoms::{IconName, icon};
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::theme;
 
 pub fn input_field(state: &Entity<InputState>) -> Div {
@@ -23,6 +24,21 @@ pub fn search_counter(count: SharedString) -> Div {
     div().flex_none().text_color(rgb(theme::palette().text_muted)).child(count)
 }
 
+pub enum SearchKey {
+    Release,
+    Clear,
+    Ignore,
+}
+
+pub fn search_key(key: &str, query_empty: bool) -> SearchKey {
+    match key {
+        KEY_ENTER | KEY_TAB => SearchKey::Release,
+        KEY_ESCAPE if query_empty => SearchKey::Release,
+        KEY_ESCAPE => SearchKey::Clear,
+        _ => SearchKey::Ignore,
+    }
+}
+
 fn search_input(state: &Entity<InputState>) -> Input {
     Input::new(state)
         .prefix(icon(IconName::Search, theme::palette().text_muted))
@@ -32,23 +48,29 @@ fn search_input(state: &Entity<InputState>) -> Input {
         .text_sm()
 }
 
+type NoEnter<V> = fn(&mut V, bool, &mut Context<V>);
+
 fn subscribe_text<V: 'static, M: InputModeKind>(
     state: &Entity<InputBaseState<M>>,
     window: &mut Window,
     cx: &mut Context<V>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
+    on_enter: Option<impl Fn(&mut V, bool, &mut Context<V>) + 'static>,
 ) -> Subscription {
-    cx.subscribe_in(state, window, move |view, state, event: &InputEvent, window, cx| {
-        if matches!(event, InputEvent::Change) {
-            on_change(view, state.read(cx).text().to_string(), window, cx);
+    cx.subscribe_in(state, window, move |view, state, event: &InputEvent, window, cx| match event {
+        InputEvent::Change => on_change(view, state.read(cx).text().to_string(), window, cx),
+        InputEvent::PressEnter { shift, .. } => {
+            if let Some(on_enter) = &on_enter {
+                on_enter(view, !shift, cx);
+            }
         }
+        _ => {}
     })
 }
 
 pub struct SearchInput {
     state: Entity<InputState>,
     _subscription: Subscription,
-    _enter: Option<Subscription>,
     placeholder: RefCell<SharedString>,
 }
 
@@ -59,33 +81,30 @@ impl SearchInput {
         cx: &mut Context<V>,
         on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        let placeholder = placeholder.into();
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.clone()));
-        let subscription = subscribe_text(&state, window, cx, on_change);
-        Self {
-            state,
-            _subscription: subscription,
-            _enter: None,
-            placeholder: RefCell::new(placeholder),
-        }
+        Self::build(placeholder, window, cx, on_change, None::<NoEnter<V>>)
     }
 
-    pub fn on_enter<V: 'static>(
-        mut self,
+    pub fn with_enter<V: 'static>(
+        placeholder: impl Into<SharedString>,
         window: &mut Window,
         cx: &mut Context<V>,
+        on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
         on_enter: impl Fn(&mut V, bool, &mut Context<V>) + 'static,
     ) -> Self {
-        self._enter = Some(cx.subscribe_in(
-            &self.state,
-            window,
-            move |view, _, event: &InputEvent, _, cx| {
-                if let InputEvent::PressEnter { shift, .. } = event {
-                    on_enter(view, !shift, cx);
-                }
-            },
-        ));
-        self
+        Self::build(placeholder, window, cx, on_change, Some(on_enter))
+    }
+
+    fn build<V: 'static>(
+        placeholder: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
+        on_enter: Option<impl Fn(&mut V, bool, &mut Context<V>) + 'static>,
+    ) -> Self {
+        let placeholder = placeholder.into();
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.clone()));
+        let subscription = subscribe_text(&state, window, cx, on_change, on_enter);
+        Self { state, _subscription: subscription, placeholder: RefCell::new(placeholder) }
     }
 
     pub fn state(&self) -> &Entity<InputState> {
@@ -97,9 +116,7 @@ impl SearchInput {
     }
 
     pub fn sync(&self, text: &str, window: &mut Window, cx: &mut App) {
-        if *self.state.read(cx).value() != *text {
-            self.set_value(text, window, cx);
-        }
+        sync_value(&self.state, text, None, window, cx);
     }
 
     pub fn set_placeholder(&self, placeholder: &'static str, window: &mut Window, cx: &mut App) {
@@ -127,9 +144,9 @@ const SOURCE_KINDS: &[SourceKind] = &[
     (&["c", "h"], "c", SPACES_4),
     (&["cpp", "cc", "cxx", "hpp", "hh", "hxx"], "cpp", SPACES_4),
     (&["go"], "go", HARD_TAB),
-    (&["makefile", "gnumakefile", "mk", "make"], "make", HARD_TAB),
+    (&["makefile", "gnumakefile", "mk", "make", "makefile.am", "makefile.in"], "make", HARD_TAB),
     (&["js", "jsx", "mjs", "cjs"], "javascript", SPACES_2),
-    (&["ts"], "typescript", SPACES_2),
+    (&["ts", "mts", "cts"], "typescript", SPACES_2),
     (&["tsx"], "tsx", SPACES_2),
     (&["htm", "html"], "html", SPACES_2),
     (&["css", "scss"], "css", SPACES_2),
@@ -137,18 +154,19 @@ const SOURCE_KINDS: &[SourceKind] = &[
     (&["json", "jsonc"], "json", SPACES_2),
     (&["toml"], "toml", SPACES_2),
     (&["yaml", "yml"], "yaml", SPACES_2),
-    (&["md", "markdown"], "markdown", SPACES_2),
+    (&["md", "mdx", "markdown"], "markdown", SPACES_2),
 ];
 
 fn source_kind(path: &str) -> Option<&'static SourceKind> {
     let path = Path::new(path);
-    let keys: Vec<String> = [path.file_name(), path.extension()]
-        .into_iter()
-        .flatten()
-        .filter_map(OsStr::to_str)
-        .map(str::to_ascii_lowercase)
-        .collect();
-    SOURCE_KINDS.iter().find(|(names, ..)| keys.iter().any(|key| names.contains(&key.as_str())))
+    let name = path.file_name().and_then(OsStr::to_str);
+    let extension = path.extension().and_then(OsStr::to_str);
+    SOURCE_KINDS.iter().find(|(names, ..)| {
+        [name, extension]
+            .into_iter()
+            .flatten()
+            .any(|key| names.iter().any(|candidate| candidate.eq_ignore_ascii_case(key)))
+    })
 }
 
 pub struct CodeEditor {
@@ -173,7 +191,7 @@ impl CodeEditor {
             }
         });
         state.update(cx, |state, cx| state.focus(window, cx));
-        let subscription = subscribe_text(&state, window, cx, on_change);
+        let subscription = subscribe_text(&state, window, cx, on_change, None::<NoEnter<V>>);
         Self { state, _subscription: subscription }
     }
 

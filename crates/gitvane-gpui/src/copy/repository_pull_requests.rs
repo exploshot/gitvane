@@ -99,7 +99,6 @@ pub const REPO_PR_FILTERED_OUT_DETAIL: &str =
 pub const REPO_PR_LOCAL_CANCEL: &str = "Cancel";
 pub const REPO_PR_NEVER_SYNCED: &str = "Not synced yet";
 pub const REPO_PR_OPEN_REVIEW: &str = "Open review";
-pub const REPO_PR_REVIEWERS_PREFIX: &str = "Reviewers: ";
 pub const REPO_PR_MERGEABLE: &str = "Mergeable";
 pub const REPO_PR_NO_CONFLICTS: &str = "No conflicts";
 pub const REPO_PR_CONFLICTING: &str = "Has conflicts";

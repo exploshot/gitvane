@@ -42,6 +42,7 @@ mod layer_build;
 mod local_review;
 mod management;
 mod message_list;
+mod modal_overlay;
 mod model_provider_form;
 mod multiplan;
 mod multiplan_panel;
@@ -115,10 +116,7 @@ pub use diff_viewer::{
     FocusAction, HunkAction, HunkStepAction, InspectAction, LayoutAction, LineAction, ModeAction,
     diff_viewer, step_hunk,
 };
-pub use discard_confirmation::{
-    consequence_confirmation, danger_panel, discard_confirmation, dismissable_overlay, modal_frame,
-    modal_frame_sized,
-};
+pub use discard_confirmation::{consequence_confirmation, danger_panel, discard_confirmation};
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;
 pub use flow_designer::{FlowDesigner, flow_designer};
@@ -142,6 +140,7 @@ pub use management::{
     management_page, management_panel, management_toolbar,
 };
 pub use message_list::message_list;
+pub use modal_overlay::{FocusTrap, dismissable_overlay, modal_frame, modal_frame_sized};
 pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
 pub use multiplan_panel::PanelHandlers;

@@ -30,7 +30,6 @@ pub const REVIEW_OPEN_FAILED: &str = "Could not open the pull request in the bro
 pub const REVIEW_UNAVAILABLE: &str = "The pull request review is not available";
 pub const REVIEW_BACK: &str = "Back";
 pub const REVIEW_REFRESH: &str = "Refresh";
-pub const REVIEW_OPEN_PROVIDER: &str = "Open in provider";
 pub const REVIEW_COPY_OID: &str = "Copy head commit";
 pub const REVIEW_FORK: &str = "Fork";
 pub const REVIEW_OPEN_BROWSER: &str = "Browser";

@@ -621,15 +621,6 @@ pub fn flow_version_label(version: u32) -> String {
     format!("{}{version}", copy::FLOW_VERSION_PREFIX)
 }
 
-pub fn flow_state_label(summary: &FlowSummary) -> String {
-    format!(
-        "{}{}{}",
-        flow_state_name(summary),
-        copy::FLOW_STATE_SEPARATOR,
-        flow_version_label(summary.latest_version)
-    )
-}
-
 pub fn flow_state_name(summary: &FlowSummary) -> &'static str {
     if summary.archived { copy::FLOW_STATE_ARCHIVED } else { copy::FLOW_STATE_ACTIVE }
 }

@@ -1,7 +1,5 @@
 use gpui::prelude::*;
-use gpui::{
-    App, Div, IntoElement, MouseButton, MouseDownEvent, SharedString, Window, div, px, rgb,
-};
+use gpui::{Div, SharedString, div, rgb};
 
 use crate::atoms::{ButtonKind, ClickHandler, button, muted_text, section_title};
 use crate::copy;
@@ -18,43 +16,6 @@ pub fn danger_panel() -> Div {
         .rounded_md()
         .border_1()
         .border_color(rgb(theme::palette().danger))
-}
-
-pub fn modal_frame(content: Div) -> Div {
-    modal_frame_sized(content, theme::CONFIRM_MODAL_WIDTH_PX)
-}
-
-pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(div().w(px(width_px)).child(content))
-}
-
-pub fn dismissable_overlay(
-    content: impl IntoElement,
-    on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    div()
-        .absolute()
-        .size_full()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            on_dismiss(event, window, cx);
-            window.prevent_default();
-        })
-        .child(
-            div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content),
-        )
 }
 
 pub fn discard_confirmation(

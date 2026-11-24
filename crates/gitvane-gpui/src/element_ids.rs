@@ -304,7 +304,6 @@ pub fn summary_tab_id(filter: ViewFilter) -> SharedString {
 }
 
 pub const PR_EMPTY_SELECTOR: &str = "pull-request-empty";
-pub const PR_VIEW_SELECTOR: &str = "pull-request-view";
 pub const PR_BROWSER_ID: &str = "pull-request-browser";
 pub const PR_SEARCH_ID: &str = "pull-request-search";
 pub const PR_SAVED_SCROLL_ID: &str = "pull-request-saved-scroll";

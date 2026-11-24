@@ -164,15 +164,6 @@ impl ComposerModel {
         self.field = field;
     }
 
-    pub fn active_text(&self) -> &str {
-        match self.field {
-            ComposerField::Summary => self.summary(),
-            ComposerField::Description => self.description(),
-            ComposerField::AuthorName => &self.author_name,
-            ComposerField::AuthorEmail => &self.author_email,
-        }
-    }
-
     pub fn set_active_text(&mut self, text: String) {
         match (self.field, self.tab) {
             (ComposerField::Summary, ComposerTab::Commit) => self.summary = text,

@@ -104,7 +104,6 @@ pub const MULTIPLAN_APPROVAL_CONFIRM: &str =
 pub const MULTIPLAN_APPROVE_ACTION: &str = "Approve PR";
 pub const MULTIPLAN_START_ACTION: &str = "Start approved build";
 pub const MULTIPLAN_REFRESH_ACTION: &str = "Refresh queued builds";
-pub const MULTIPLAN_TARGET_BRANCH: &str = "Target branch";
 pub const MULTIPLAN_REVISION: &str = "Multiplan revision";
 pub const MULTIPLAN_CONTENT_HASH: &str = "Content being approved";
 pub const MULTIPLAN_DECISION_SUMMARY: &str = "Decision summary";

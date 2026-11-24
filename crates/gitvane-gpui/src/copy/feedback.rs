@@ -34,7 +34,6 @@ pub const FEEDBACK_UNCERTAIN: &str = "Submission could not be confirmed. It may 
 pub const FEEDBACK_UNCERTAIN_MARKER: &str = "could not be confirmed";
 pub const FEEDBACK_IMAGES_FAILED: &str = "Could not add the selected image.";
 pub const FEEDBACK_LOGS_FAILED: &str = "Could not load the redacted logs.";
-pub const FEEDBACK_RECEIVED: &str = "Thanks, feedback received";
 pub const FEEDBACK_RECEIVED_WITH_ID: &str = "Thanks, feedback received:";
 pub const FEEDBACK_RAIL_TOOLTIP: &str = "Send feedback";
 pub const FEEDBACK_DEFAULT_KIND: &str = "Question";

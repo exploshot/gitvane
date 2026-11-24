@@ -13,11 +13,10 @@ use tokio::runtime::Handle;
 
 use crate::atoms::{ActionHandler, FocusRing};
 use crate::copy;
-use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{FeedbackAction, FeedbackForm, FeedbackPending};
-use crate::organisms::{FeedbackDialogProps, dismissable_overlay, feedback_dialog};
+use crate::organisms::{FeedbackDialogProps, FocusTrap, dismissable_overlay, feedback_dialog};
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::run_on;
 use crate::theme;
@@ -288,12 +287,6 @@ impl FeedbackView {
         }
         cx.notify();
     }
-
-    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if event.keystroke.key == KEY_ESCAPE {
-            self.close(cx);
-        }
-    }
 }
 
 impl Render for FeedbackView {
@@ -323,8 +316,8 @@ impl Render for FeedbackView {
                 cx.listener(|this, _: &MouseDownEvent, _, cx| this.close(cx)),
             )
             .bg(theme::MODAL_SCRIM.rgba())
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
+            .trap_focus(&self.focus)
+            .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| this.close(cx)))
             .on_scroll(cx.listener(|_, _: &ScrollEvent, _, cx| cx.notify())),
         )
         .into_any_element()

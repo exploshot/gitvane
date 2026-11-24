@@ -60,7 +60,6 @@ pub const COMPOSER_OPTIONS: &str = "Commit options";
 pub const COMPOSER_PUSH_AFTER: &str = "Push after committing";
 pub const COMPOSER_SKIP_HOOKS: &str = "Skip Git hooks";
 pub const COMPOSER_STAGE_TO_COMMIT: &str = "Stage changes to commit";
-pub const COMPOSER_STASH_TITLE_PLACEHOLDER: &str = "Stash title";
 pub const COMPOSER_STASH_ACTION: &str = "Stash changes";
 const COMPOSER_COMMIT_LEAD: &str = "Commit changes to ";
 pub const COMPOSER_COMMITTING: &str = "Committing…";

@@ -3,14 +3,16 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, ElementId, Entity, FocusHandle, Focusable, Global, IntoElement, MouseButton,
+    Action, App, Div, ElementId, Entity, FocusHandle, Focusable, Global, IntoElement, MouseButton,
     SharedString, Subscription, Window, div, px, rgb,
 };
 use gpui_base::input::{InputBaseState, InputModeKind};
-use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::input::{
+    IndentInline, Input, InputEvent, InputState, OutdentInline, Textarea, TextareaState,
+};
 
 use super::pressable::ActionHandler;
-use crate::shortcuts::TEXT_FIELD_CONTEXT;
+use crate::shortcuts::{FocusNext, FocusPrev, TEXT_FIELD_CONTEXT};
 use crate::theme;
 
 type EditHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -37,7 +39,7 @@ pub fn typing_in_field(window: &Window, cx: &App) -> bool {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Caret {
+pub(crate) struct Caret {
     start: usize,
     end: usize,
     reversed: bool,
@@ -49,13 +51,16 @@ fn caret_of<M: InputModeKind>(state: &Entity<InputBaseState<M>>, cx: &App) -> Ca
     Caret { start: range.start, end: range.end, reversed: state.is_selection_reversed() }
 }
 
-fn replace_value<M: InputModeKind>(
+pub(crate) fn sync_value<M: InputModeKind>(
     state: &Entity<InputBaseState<M>>,
     text: &str,
     restore: Option<Caret>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    if *state.read(cx).value() == *text {
+        return;
+    }
     state.update(cx, |state, cx| {
         state.set_value(text, window, cx);
         if let Some(caret) = restore {
@@ -70,33 +75,26 @@ enum Surface {
     Area(Entity<TextareaState>),
 }
 
+macro_rules! on_surface {
+    ($surface:expr, $state:ident => $body:expr) => {
+        match $surface {
+            Surface::Line($state) => $body,
+            Surface::Area($state) => $body,
+        }
+    };
+}
+
 impl Surface {
     fn value(&self, cx: &App) -> SharedString {
-        match self {
-            Self::Line(state) => state.read(cx).value(),
-            Self::Area(state) => state.read(cx).value(),
-        }
-    }
-
-    fn set_value(&self, text: &str, restore: Option<Caret>, window: &mut Window, cx: &mut App) {
-        match self {
-            Self::Line(state) => replace_value(state, text, restore, window, cx),
-            Self::Area(state) => replace_value(state, text, restore, window, cx),
-        }
+        on_surface!(self, state => state.read(cx).value())
     }
 
     fn caret(&self, cx: &App) -> Caret {
-        match self {
-            Self::Line(state) => caret_of(state, cx),
-            Self::Area(state) => caret_of(state, cx),
-        }
+        on_surface!(self, state => caret_of(state, cx))
     }
 
     fn focus(&self, window: &mut Window, cx: &mut App) {
-        match self {
-            Self::Line(state) => state.update(cx, |state, cx| state.focus(window, cx)),
-            Self::Area(state) => state.update(cx, |state, cx| state.focus(window, cx)),
-        }
+        on_surface!(self, state => state.update(cx, |state, cx| state.focus(window, cx)))
     }
 }
 
@@ -123,7 +121,7 @@ fn dispatch(
     let handlers = shared.handlers.borrow().clone();
     match event {
         InputEvent::Change => {
-            shared.restore.set(Some(shared.last_caret.get()));
+            shared.restore.set(shared.restore.get().or(Some(shared.last_caret.get())));
             (handlers.edit)(value, window, cx);
         }
         InputEvent::PressEnter { .. } => {
@@ -141,16 +139,16 @@ fn dispatch(
     }
 }
 
-fn watch<M: InputModeKind>(
-    state: &Entity<InputBaseState<M>>,
+fn watch(
+    surface: &Surface,
     shared: &Rc<Shared>,
-    ignore_enter: bool,
     window: &mut Window,
     cx: &mut gpui::Context<FieldState>,
 ) -> [Subscription; 2] {
     let edits = shared.clone();
     let carets = shared.clone();
-    [
+    let ignore_enter = matches!(surface, Surface::Area(_));
+    on_surface!(surface, state => [
         cx.subscribe_in(state, window, move |_, state, event: &InputEvent, window, cx| {
             if ignore_enter && matches!(event, InputEvent::PressEnter { .. }) {
                 return;
@@ -159,19 +157,7 @@ fn watch<M: InputModeKind>(
             dispatch(&edits, handle, state.read(cx).value().to_string(), event, window, cx);
         }),
         cx.observe(state, move |_, state, cx| carets.last_caret.set(caret_of(&state, cx))),
-    ]
-}
-
-fn watch_edits(
-    surface: &Surface,
-    shared: &Rc<Shared>,
-    window: &mut Window,
-    cx: &mut gpui::Context<FieldState>,
-) -> [Subscription; 2] {
-    match surface {
-        Surface::Line(state) => watch(state, shared, false, window, cx),
-        Surface::Area(state) => watch(state, shared, true, window, cx),
-    }
+    ])
 }
 
 #[derive(IntoElement)]
@@ -186,6 +172,7 @@ pub struct TextInput {
     embedded: bool,
     masked: bool,
     readonly: bool,
+    tab_navigates: bool,
     handlers: Handlers,
 }
 
@@ -206,6 +193,7 @@ pub fn text_input(
         embedded: false,
         masked: false,
         readonly: false,
+        tab_navigates: false,
         handlers: Handlers { edit: Rc::new(on_edit), enter: None, focus: None },
     }
 }
@@ -242,6 +230,11 @@ impl TextInput {
 
     pub fn readonly(mut self, readonly: bool) -> Self {
         self.readonly = readonly;
+        self
+    }
+
+    pub fn tab_navigates(mut self) -> Self {
+        self.tab_navigates = true;
         self
     }
 
@@ -292,7 +285,7 @@ impl RenderOnce for TextInput {
                 last_caret: Cell::new(Caret::default()),
                 restore: Cell::new(None),
             });
-            let subscriptions = watch_edits(&surface, &shared, window, cx);
+            let subscriptions = watch(&surface, &shared, window, cx);
             if autofocus {
                 surface.focus(window, cx);
             }
@@ -305,9 +298,7 @@ impl RenderOnce for TextInput {
             surface.focus(window, cx);
         }
         let restore = shared.restore.take();
-        if *surface.value(cx) != *self.text {
-            surface.set_value(&self.text, restore, window, cx);
-        }
+        on_surface!(&surface, state => sync_value(state, &self.text, restore, window, cx));
         shared.last_caret.set(surface.caret(cx));
         let palette = theme::palette();
         let surface_bg = rgb(palette.surface);
@@ -328,9 +319,21 @@ impl RenderOnce for TextInput {
                 .text_sm()
                 .into_any_element(),
         };
-        field_frame(control).when(self.invalid, |frame| {
-            frame.border_1().border_color(rgb(palette.danger)).rounded_md()
-        })
+        field_frame(control)
+            .when(self.tab_navigates, |frame| {
+                frame
+                    .capture_action(|_: &IndentInline, window, cx| {
+                        window.dispatch_action(FocusNext.boxed_clone(), cx);
+                        cx.stop_propagation();
+                    })
+                    .capture_action(|_: &OutdentInline, window, cx| {
+                        window.dispatch_action(FocusPrev.boxed_clone(), cx);
+                        cx.stop_propagation();
+                    })
+            })
+            .when(self.invalid, |frame| {
+                frame.border_1().border_color(rgb(palette.danger)).rounded_md()
+            })
     }
 }
 

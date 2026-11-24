@@ -98,16 +98,16 @@ use crate::organisms::{
     CommandPanelState, CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph,
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
     DetailActions, DetailIntent, DiffTools, DiffViewer, FileAction, FileText, FocusAction,
-    GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, InspectAction,
-    IntentAction, LayoutAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers,
-    RecoveryNotice, RefAct, SelectRef, SidebarActions, SidebarFrame, SidebarNavigation,
-    SourceAction, SourceActions, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
-    ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
-    WorkingRowContext, WorkingRowHover, WorkingTree, WorktreeOpen, code_search_panel,
-    commit_composer, commit_detail, commit_graph, commit_rows_scope, compare_form_panel,
-    consequence_confirmation, diff_viewer, inspector_panel, modal_frame, repository_loading_body,
-    repository_recovery, repository_sidebar, repository_toolbar_actions, source_editor, step_hunk,
-    submodule_inspector, working_tree,
+    FocusTrap, GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear,
+    InspectAction, IntentAction, LayoutAction, LineAction, MenuHandler, ModeAction,
+    RecoveryHandlers, RecoveryNotice, RefAct, SelectRef, SidebarActions, SidebarFrame,
+    SidebarNavigation, SourceAction, SourceActions, SourceEditor, ToggleSidebar, ToolbarHandler,
+    ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction,
+    WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree, WorktreeOpen,
+    code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
+    compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel, modal_frame,
+    repository_loading_body, repository_recovery, repository_sidebar, repository_toolbar_actions,
+    source_editor, step_hunk, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
@@ -3417,7 +3417,7 @@ impl RepositoryView {
                     cancel.update(cx, |view, cx| view.cancel_discard(window, cx))
                 }),
             );
-            deferred(modal_frame(panel).track_focus(&self.discard_focus).on_key_down(cx.listener(
+            deferred(modal_frame(panel).trap_focus(&self.discard_focus).on_key_down(cx.listener(
                 |this, event: &KeyDownEvent, window, cx| {
                     if matches!(event.keystroke.key.as_str(), KEY_ESCAPE | KEY_ENTER | KEY_SPACE) {
                         this.cancel_discard(window, cx);

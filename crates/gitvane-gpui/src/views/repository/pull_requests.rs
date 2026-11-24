@@ -9,9 +9,9 @@ use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, CiInsights, RefKind};
 
 use super::{RepositoryEvent, RepositoryView};
-use crate::atoms::typing_in_field;
+use crate::atoms::{SearchKey, search_key, typing_in_field};
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, REPO_PR_SEARCH_ID};
+use crate::element_ids::{KEY_ESCAPE, REPO_PR_SEARCH_ID};
 use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
@@ -302,14 +302,14 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if self.pull_request_search_focused(window, cx) {
-            if matches!(event.keystroke.key.as_str(), KEY_ENTER | KEY_TAB)
-                || (event.keystroke.key == KEY_ESCAPE
-                    && self.repository_pull_requests.filter().query.is_empty())
-            {
-                window.focus(&self.pull_requests_focus, cx);
-            } else if event.keystroke.key == KEY_ESCAPE {
-                self.repository_pull_requests.set_query(String::new());
-                self.walk_repository_pull_request_search(cx);
+            let query_empty = self.repository_pull_requests.filter().query.is_empty();
+            match search_key(event.keystroke.key.as_str(), query_empty) {
+                SearchKey::Release => window.focus(&self.pull_requests_focus, cx),
+                SearchKey::Clear => {
+                    self.repository_pull_requests.set_query(String::new());
+                    self.walk_repository_pull_request_search(cx);
+                }
+                SearchKey::Ignore => {}
             }
             cx.notify();
             return;

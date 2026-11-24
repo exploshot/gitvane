@@ -85,10 +85,6 @@ macro_rules! on_surface {
 }
 
 impl Surface {
-    fn value(&self, cx: &App) -> SharedString {
-        on_surface!(self, state => state.read(cx).value())
-    }
-
     fn caret(&self, cx: &App) -> Caret {
         on_surface!(self, state => caret_of(state, cx))
     }

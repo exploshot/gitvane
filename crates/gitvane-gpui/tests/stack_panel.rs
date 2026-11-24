@@ -223,6 +223,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempD
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
     let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
     let shell_dashboard = dashboard.clone();
+    cx.update(gpui_component::init);
     let (shell, window_cx) = cx.add_window_view(move |_, cx| {
         AppShell::new(shell_dashboard, messages, cx)
             .with_repository(runtime, cx)

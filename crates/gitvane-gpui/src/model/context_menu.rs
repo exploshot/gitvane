@@ -1637,6 +1637,13 @@ impl ContextMenu {
         Some((prompt.command, prompt.text.as_deref()))
     }
 
+    pub fn prompt_text(&self) -> &str {
+        match self.prompt() {
+            Some((_, Some(text))) => text,
+            _ => "",
+        }
+    }
+
     pub fn prompt_label(&self) -> Option<&'static str> {
         let open = self.open.as_ref()?;
         let prompt = open.prompt.as_ref()?;

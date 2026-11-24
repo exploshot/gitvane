@@ -231,6 +231,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
     let shell_dashboard = dashboard.clone();
     let retained = messages.clone();
     let shell_messages = messages;
+    cx.update(gpui_component::init);
     let (_, window_cx) = cx.add_window_view(move |_, cx| {
         AppShell::new(shell_dashboard, shell_messages, cx).with_repository(runtime, cx)
     });

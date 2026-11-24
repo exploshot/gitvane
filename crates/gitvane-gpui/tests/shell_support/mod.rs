@@ -31,6 +31,7 @@ pub fn mount_shell<'a>(
     let dashboard = cx.new(|cx| DashboardView::new(runtime, messages.clone(), probe, cx));
     let shell_dashboard = dashboard.clone();
     let shell_messages = messages.clone();
+    cx.update(gpui_component::init);
     let (shell, window_cx) = cx.add_window_view(move |_, cx| {
         let shell = AppShell::new(shell_dashboard, shell_messages, cx);
         match repository {

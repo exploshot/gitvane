@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use shared_types::repository_insights::ActivityGrouping;
 
 use crate::atoms::{
@@ -33,7 +33,7 @@ pub struct InsightsDashboard<'a> {
     pub grouping: ActivityGrouping,
     pub range: String,
     pub body: &'a InsightsBody,
-    pub fields: (Stateful<Div>, Stateful<Div>),
+    pub fields: (Div, Div),
     pub stacked: bool,
     pub paired: bool,
     pub updated: Option<String>,
@@ -111,7 +111,7 @@ fn range_tabs(preset: Option<InsightsPreset>, on_action: &InsightsHandler) -> Di
 
 fn dashboard_bar(
     preset: Option<InsightsPreset>,
-    fields: (Stateful<Div>, Stateful<Div>),
+    fields: (Div, Div),
     updated: Option<String>,
     on_action: &InsightsHandler,
 ) -> Div {

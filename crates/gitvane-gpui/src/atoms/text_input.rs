@@ -264,17 +264,6 @@ pub fn edited_text(text: &str, keystroke: &Keystroke, multiline: bool, cx: &App)
     edited.filter(|edited| edited != text)
 }
 
-pub fn edited_query(query: &str, keystroke: &Keystroke, cx: &App) -> Option<String> {
-    edited_text(query, keystroke, false, cx)
-}
-
-pub fn edited_filter(query: &str, keystroke: &Keystroke, cx: &App) -> Option<String> {
-    if keystroke.key == KEY_ESCAPE {
-        return (!query.is_empty()).then(String::new);
-    }
-    edited_query(query, keystroke, cx)
-}
-
 pub enum FieldKey {
     Submit,
     Next,

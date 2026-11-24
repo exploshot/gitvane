@@ -39,9 +39,9 @@ pub struct IssueCard<'a> {
 }
 
 pub struct JiraInputs {
-    pub comment: Stateful<Div>,
-    pub pull_request_url: Stateful<Div>,
-    pub pull_request_title: Stateful<Div>,
+    pub comment: Div,
+    pub pull_request_url: Div,
+    pub pull_request_title: Div,
     pub busy: bool,
     pub can_comment: bool,
     pub can_link: bool,
@@ -63,7 +63,7 @@ pub struct IssuesPanel<'a> {
     pub sort: IssueSort,
     pub source: &'static str,
     pub scope: &'static str,
-    pub input: Stateful<Div>,
+    pub input: Div,
     pub list: Stateful<Div>,
     pub scroll: &'a ScrollHandle,
     pub more: bool,

@@ -342,9 +342,6 @@ pub struct RepositoryView {
     insights: InsightsModel,
     dependencies: [DependencyInsightsModel; 2],
     dependency_refresh_subscribed: bool,
-    insights_from_focus: FocusHandle,
-    insights_through_focus: FocusHandle,
-    dependency_search_focus: FocusHandle,
     dependency_form_focus: FocusHandle,
     dependency_policy_focus: FocusRing,
     dependency_policy_focus_pending: bool,
@@ -359,16 +356,10 @@ pub struct RepositoryView {
     release: ReleaseModel,
     stack: StackModel,
     stack_jobs: Vec<(u64, StackAttention)>,
-    stack_focus: FocusHandle,
     issues: IssuesModel,
-    issues_focus: FocusHandle,
     issues_list_focus: FocusHandle,
     issues_scroll: ScrollHandle,
     pull_requests_scroll: ScrollHandle,
-    issues_prefix_focus: FocusHandle,
-    issue_comment_focus: FocusHandle,
-    issue_pull_request_url_focus: FocusHandle,
-    issue_pull_request_title_focus: FocusHandle,
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
     repository_pull_requests: RepositoryPullRequestsModel,
@@ -547,9 +538,6 @@ impl RepositoryView {
             insights: InsightsModel::default(),
             dependencies: Default::default(),
             dependency_refresh_subscribed: false,
-            insights_from_focus: cx.focus_handle(),
-            insights_through_focus: cx.focus_handle(),
-            dependency_search_focus: cx.focus_handle(),
             dependency_form_focus: cx.focus_handle(),
             dependency_policy_focus: FocusRing::default(),
             dependency_policy_focus_pending: false,
@@ -564,16 +552,10 @@ impl RepositoryView {
             release: ReleaseModel::default(),
             stack: StackModel::default(),
             stack_jobs: Vec::new(),
-            stack_focus: cx.focus_handle(),
             issues: IssuesModel::default(),
-            issues_focus: cx.focus_handle(),
             issues_list_focus: cx.focus_handle(),
             issues_scroll: ScrollHandle::new(),
             pull_requests_scroll: ScrollHandle::new(),
-            issues_prefix_focus: cx.focus_handle(),
-            issue_comment_focus: cx.focus_handle(),
-            issue_pull_request_url_focus: cx.focus_handle(),
-            issue_pull_request_title_focus: cx.focus_handle(),
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(cx.focus_handle()),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
@@ -5377,11 +5359,10 @@ impl RepositoryView {
                     self.pull_requests_surface(&data.branches, window, cx).into_any_element()
                 }
                 RepositorySubview::Stacks => {
-                    Self::subview_body(self.subview, self.stack_panel(window, cx))
-                        .into_any_element()
+                    Self::subview_body(self.subview, self.stack_panel(cx)).into_any_element()
                 }
                 RepositorySubview::Issues => {
-                    Self::subview_body(self.subview, self.issues_panel(&data.branches, window, cx))
+                    Self::subview_body(self.subview, self.issues_panel(&data.branches, cx))
                         .into_any_element()
                 }
                 RepositorySubview::Insights => {

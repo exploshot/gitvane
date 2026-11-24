@@ -323,6 +323,7 @@ fn mount<'a>(
     let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
     let shell_dashboard = dashboard.clone();
     let messages_for_shell = messages.clone();
+    cx.update(gpui_component::init);
     let (shell, window_cx) = cx.add_window_view(move |_, cx| {
         AppShell::new(shell_dashboard, messages_for_shell, cx).with_repository(runtime, cx)
     });

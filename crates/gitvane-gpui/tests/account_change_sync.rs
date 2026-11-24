@@ -283,6 +283,7 @@ fn mount<'a>(
             .with_pull_requests(panel, cx)
     });
     let shell_dashboard = dashboard.clone();
+    cx.update(gpui_component::init);
     let (shell, window) = cx.add_window_view(move |_, cx| {
         AppShell::new(shell_dashboard, messages, cx)
             .with_repository(runtime, cx)

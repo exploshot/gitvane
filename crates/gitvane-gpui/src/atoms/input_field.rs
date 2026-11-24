@@ -65,12 +65,7 @@ impl SearchInput {
         }
     }
 
-    pub fn set_placeholder(
-        &self,
-        placeholder: &'static str,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    pub fn set_placeholder(&self, placeholder: &'static str, window: &mut Window, cx: &mut App) {
         self.state.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
     }
 

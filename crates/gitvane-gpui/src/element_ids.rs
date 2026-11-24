@@ -794,7 +794,6 @@ const WORKING_ACTION_PREFIX: &str = "working-action-";
 const WORKING_GROUP_PREFIX: &str = "working-group-";
 const WORKING_BULK_PREFIX: &str = "working-bulk-";
 pub const WORKING_FILTER_ID: &str = "working-filter";
-pub const WORKING_FILTER_CLEAR_ID: &str = "working-filter-clear";
 const HUNK_STAGE_PREFIX: &str = "hunk-stage-";
 const HUNK_UNSTAGE_PREFIX: &str = "hunk-unstage-";
 const HUNK_DISCARD_PREFIX: &str = "hunk-discard-";

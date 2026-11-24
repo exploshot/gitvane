@@ -335,6 +335,7 @@ fn mount(cx: &mut TestAppContext, runtime: RepositoryRuntime) -> Mounted {
     let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
     let (shared_messages, shared_jobs) = (messages.clone(), jobs.clone());
     install_shortcuts(cx);
+    cx.update(gpui_component::init);
     let view = cx.new(|cx| {
         RepositoryView::new(
             runtime,
@@ -520,6 +521,7 @@ fn mount_with_recents(
     let jobs = cx.new(|_| BackgroundJobs::new());
     let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
     let (shared_messages, shared_jobs) = (messages.clone(), jobs.clone());
+    cx.update(gpui_component::init);
     let (view, window) = cx.add_window_view(|_, cx| {
         RepositoryView::new(
             runtime,

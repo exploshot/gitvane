@@ -2,23 +2,19 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::prelude::*;
-use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent,
-    Stateful, WeakEntity, Window,
-};
+use gpui::{App, AsyncApp, ClipboardItem, Context, Div, WeakEntity};
 
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
 use super::{LoadKind, RepositoryState, RepositoryView};
-use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::jobs::{JobAction, JobOutcome, track};
 use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, SplitSide, StackAction, StackField, StackOutcome, StackPlan, StackRefusal,
-    import_issues, submission_notice,
+    ConflictScope, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal, import_issues,
+    submission_notice,
 };
 use crate::organisms::{
     DetailIntent, IntentAction, StackFormView, StackHandler, StackSide, stack_panel,
@@ -629,15 +625,11 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn stack_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn stack_panel(&self, cx: &mut Context<Self>) -> Div {
         let form = self.stack.form().map(|kind| StackFormView {
             kind,
             subject: self.stack.form_subject(),
-            inputs: kind
-                .fields()
-                .iter()
-                .map(|field| self.stack_input(*field, window, cx))
-                .collect(),
+            inputs: kind.fields().iter().map(|_| self.search_field(STACK_INPUT_ID)).collect(),
             selects: self.stack.create_selects(),
         });
         stack_panel(
@@ -647,33 +639,6 @@ impl RepositoryView {
             self.stack_side(cx),
             &self.stack_handler(cx),
         )
-    }
-
-    fn stack_input(
-        &self,
-        field: StackField,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let focus = &self.stack_focus;
-        let target = focus.clone();
-        search_field(
-            STACK_INPUT_ID,
-            self.stack.draft(field),
-            copy::STACK_NAME_PLACEHOLDER,
-            focus.is_focused(window),
-        )
-        .track_focus(focus)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
-        )
-        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-            if let Some(draft) = edited_query(this.stack.draft(field), &event.keystroke, cx) {
-                this.stack.set_draft(field, draft);
-                cx.notify();
-            }
-        }))
     }
 
     fn stack_side(&self, cx: &mut Context<Self>) -> StackSide<'_> {

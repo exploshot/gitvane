@@ -186,7 +186,6 @@ pub struct PullRequestFilter {
     needle: String,
     pub state: PullRequestStateFilter,
     pub sort: PullRequestSort,
-    pub search_focused: bool,
 }
 
 impl PullRequestFilter {
@@ -271,7 +270,6 @@ pub enum RepositoryPullRequestsAction {
     Select(u64),
     RefreshCi,
     FocusLocal(LocalPullRequestField),
-    FocusSearch,
     SetStateFilter(PullRequestStateFilter),
     CycleSort,
     CreateLocal,
@@ -349,15 +347,6 @@ impl RepositoryPullRequestsModel {
 
     pub fn filter(&self) -> &PullRequestFilter {
         &self.filter
-    }
-
-    pub fn focus_search(&mut self) {
-        self.local_form.focus(None);
-        self.filter.search_focused = true;
-    }
-
-    pub fn blur_search(&mut self) {
-        self.filter.search_focused = false;
     }
 
     pub fn set_query(&mut self, query: String) {

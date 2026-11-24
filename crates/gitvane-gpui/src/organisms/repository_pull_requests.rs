@@ -3,15 +3,15 @@ use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ClickHandler, TooltipExt, action_click, button, muted_text,
-    pressable, search_field, section_title, status_dot, tab_pill, text_action,
+    pressable, section_title, status_dot, tab_pill, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     REPO_PR_LOAD_MORE_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID,
     REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
     REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
-    REPO_PR_SEARCH_ID, REPO_PR_SHOW_ALL_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID,
-    local_pull_request_row_id, repo_pr_state_id,
+    REPO_PR_SHOW_ALL_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
+    repo_pr_state_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -203,55 +203,47 @@ fn local_list(
         .child(local_form(form, branches, on_action))
 }
 
-fn filter_toolbar(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            search_field(
-                REPO_PR_SEARCH_ID,
-                &filter.query,
-                copy::REPO_PR_SEARCH_PLACEHOLDER,
-                filter.search_focused,
-            )
-            .on_click(action_click(on_action, RepositoryPullRequestsAction::FocusSearch)),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .children(PullRequestStateFilter::ORDERED.into_iter().enumerate().map(
-                    |(index, state)| {
-                        tab_pill(
-                            div().child(text_action(
-                                repo_pr_state_id(index),
-                                state.label(),
-                                true,
-                                action_click(
-                                    on_action,
-                                    RepositoryPullRequestsAction::SetStateFilter(state),
-                                ),
-                            )),
-                            filter.state == state,
-                        )
-                    },
-                ))
-                .child(button(
-                    ButtonKind::Secondary,
-                    REPO_PR_SORT_ID,
-                    filter.sort.label(),
-                    true,
-                    action_click(on_action, RepositoryPullRequestsAction::CycleSort),
-                )),
-        )
+fn filter_toolbar(
+    filter: &PullRequestFilter,
+    search: Div,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
+    div().flex().flex_col().gap_2().child(search).child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(PullRequestStateFilter::ORDERED.into_iter().enumerate().map(
+                |(index, state)| {
+                    tab_pill(
+                        div().child(text_action(
+                            repo_pr_state_id(index),
+                            state.label(),
+                            true,
+                            action_click(
+                                on_action,
+                                RepositoryPullRequestsAction::SetStateFilter(state),
+                            ),
+                        )),
+                        filter.state == state,
+                    )
+                },
+            ))
+            .child(button(
+                ButtonKind::Secondary,
+                REPO_PR_SORT_ID,
+                filter.sort.label(),
+                true,
+                action_click(on_action, RepositoryPullRequestsAction::CycleSort),
+            )),
+    )
 }
 
 fn linked(
     view: &LinkedView,
     selected: Option<&str>,
     filter: &PullRequestFilter,
+    search: Div,
     scroll: &ScrollHandle,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
@@ -261,7 +253,7 @@ fn linked(
         .flex_col()
         .gap_1()
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
-        .child(filter_toolbar(filter, on_action))
+        .child(filter_toolbar(filter, search, on_action))
         .child(if view.loading && visible.is_empty() {
             skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
         } else if view.rows.is_empty() {
@@ -302,12 +294,16 @@ fn linked(
         }))
 }
 
-fn unloaded(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
+fn unloaded(
+    filter: &PullRequestFilter,
+    search: Div,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(filter_toolbar(filter, on_action))
+        .child(filter_toolbar(filter, search, on_action))
         .child(skeleton_rows(theme::PR_SKELETON_ROWS))
 }
 
@@ -316,6 +312,7 @@ fn body_content(
     selected: Option<&str>,
     form: &LocalPullRequestForm,
     filter: &PullRequestFilter,
+    search: Div,
     scroll: &ScrollHandle,
     branches: &[&str],
     on_action: &RepositoryPullRequestsHandler,
@@ -326,7 +323,7 @@ fn body_content(
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
         RepositoryPullRequestsBody::Local(rows) => local_list(rows, form, branches, on_action),
         RepositoryPullRequestsBody::Linked(view) => {
-            linked(view, selected, filter, scroll, on_action)
+            linked(view, selected, filter, search, scroll, on_action)
         }
     }
 }
@@ -363,6 +360,7 @@ fn sync_control(
 
 pub fn repository_pull_requests_panel(
     view: &RepositoryPullRequestsView<'_>,
+    search: Div,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let freshness = match view.body {
@@ -406,10 +404,11 @@ pub fn repository_pull_requests_panel(
                 view.selected,
                 view.local_form,
                 view.filter,
+                search,
                 view.scroll,
                 &view.branches,
                 on_action,
             ),
-            None => unloaded(view.filter, on_action),
+            None => unloaded(view.filter, search, on_action),
         })
 }

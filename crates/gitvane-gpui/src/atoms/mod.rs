@@ -16,7 +16,6 @@ mod rail_item;
 mod ref_chip;
 mod reveal;
 mod row_state;
-mod search_field;
 mod skeleton;
 mod slider;
 mod split_handle;
@@ -57,9 +56,6 @@ pub use rail_item::rail_item;
 pub use ref_chip::{ChipColors, ref_chip, ref_count_pill, ref_glyph, tone_colors};
 pub use reveal::reveal_spring;
 pub use row_state::{hover_wash, selected_row, selected_wash};
-pub use search_field::{
-    FilterTrailer, counted_search_field, placeholder_field, search_counter, search_field,
-};
 pub use skeleton::skeleton_line;
 pub use slider::{percent_slider, slider_percent, slider_state};
 pub use split_handle::{split_gutter, split_handle, split_pane_handle};
@@ -72,8 +68,8 @@ pub use surface::{
 };
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab};
 pub use text_input::{
-    FieldKey, editable_text, edited_filter, edited_query, edited_text, field_key, text_input,
-    text_input_embedded, text_input_flagged,
+    FieldKey, editable_text, edited_text, field_key, text_input, text_input_embedded,
+    text_input_flagged,
 };
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;

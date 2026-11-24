@@ -2,16 +2,16 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, WeakEntity,
+    App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, CiInsights, RefKind};
 
 use super::{RepositoryEvent, RepositoryView};
-use crate::atoms::{edited_filter, edited_text};
+use crate::atoms::edited_text;
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, REPO_PR_SEARCH_ID};
 use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
@@ -62,12 +62,7 @@ impl RepositoryView {
             }
             RepositoryPullRequestsAction::FocusLocal(field) => {
                 self.local_review.focus(None);
-                self.repository_pull_requests.blur_search();
                 self.repository_pull_requests.local_form_mut().focus(Some(field));
-            }
-            RepositoryPullRequestsAction::FocusSearch => {
-                self.local_review.focus(None);
-                self.repository_pull_requests.focus_search();
             }
             RepositoryPullRequestsAction::SetStateFilter(state) => {
                 if self.repository_pull_requests.set_state_filter(state) {
@@ -80,7 +75,6 @@ impl RepositoryView {
                 self.repository_pull_requests.local_form_mut().clear();
             }
             RepositoryPullRequestsAction::SetLocalMenu(menu) => {
-                self.repository_pull_requests.blur_search();
                 self.repository_pull_requests.local_form_mut().set_menu(menu);
             }
             RepositoryPullRequestsAction::PickLocal(field, branch) => {
@@ -190,7 +184,7 @@ impl RepositoryView {
         }
     }
 
-    fn walk_repository_pull_request_search(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn walk_repository_pull_request_search(&mut self, cx: &mut Context<Self>) {
         if let Some(next) = self.repository_pull_requests.begin_search_walk() {
             self.spawn_repository_pull_requests_page(next, cx);
         }
@@ -294,21 +288,30 @@ impl RepositoryView {
         });
     }
 
-    fn pull_requests_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn pull_request_search_focused(&self, window: &Window, cx: &App) -> bool {
+        self.searches
+            .get(REPO_PR_SEARCH_ID)
+            .is_some_and(|search| search.state().focus_handle(cx).is_focused(window))
+    }
+
+    fn pull_requests_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.local_review_key(event, cx) {
             return;
         }
-        if self.repository_pull_requests.filter().search_focused {
-            let query = &self.repository_pull_requests.filter().query;
-            match event.keystroke.key.as_str() {
-                KEY_ENTER | KEY_TAB => self.repository_pull_requests.blur_search(),
-                KEY_ESCAPE if query.is_empty() => self.repository_pull_requests.blur_search(),
-                _ => {
-                    if let Some(edited) = edited_filter(query, &event.keystroke, cx) {
-                        self.repository_pull_requests.set_query(edited);
-                        self.walk_repository_pull_request_search(cx);
-                    }
-                }
+        if self.pull_request_search_focused(window, cx) {
+            if matches!(event.keystroke.key.as_str(), KEY_ENTER | KEY_TAB)
+                || (event.keystroke.key == KEY_ESCAPE
+                    && self.repository_pull_requests.filter().query.is_empty())
+            {
+                window.focus(&self.pull_requests_focus, cx);
+            } else if event.keystroke.key == KEY_ESCAPE {
+                self.repository_pull_requests.set_query(String::new());
+                self.walk_repository_pull_request_search(cx);
             }
             cx.notify();
             return;
@@ -365,7 +368,7 @@ impl RepositoryView {
                     self.load_ci_insights(repository, number, cx);
                 }
             }
-            PullRequestKey::FocusSearch => self.repository_pull_requests.focus_search(),
+            PullRequestKey::FocusSearch => self.focus_search(REPO_PR_SEARCH_ID, cx),
         }
         cx.notify();
     }
@@ -427,6 +430,7 @@ impl RepositoryView {
                     .map(|branch| branch.name.as_str())
                     .collect(),
             },
+            self.search_field(REPO_PR_SEARCH_ID),
             &self.pull_requests_handler(cx),
         )
         .track_focus(&self.pull_requests_focus)
@@ -436,8 +440,8 @@ impl RepositoryView {
                 window.focus(&this.pull_requests_focus, cx)
             }),
         )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            this.pull_requests_key(event, cx);
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            this.pull_requests_key(event, window, cx);
             if event.keystroke.key == KEY_ESCAPE {
                 cx.stop_propagation();
             }

@@ -16,7 +16,7 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::{edited_text, placeholder_field, search_field, text_input};
+use crate::atoms::{edited_text, text_input};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
@@ -788,9 +788,13 @@ impl RepositoryView {
                 (item, chord)
             })
             .collect();
+        let multiline = self.context.multiline_prompt();
         if self.context_focus_pending {
-            window.focus(&self.context_focus, cx);
             self.context_focus_pending = false;
+            match (self.context.prompt(), self.searches.get(CONTEXT_PROMPT_ID)) {
+                (Some(_), Some(search)) if !multiline => search.focus(window, cx),
+                _ => window.focus(&self.context_focus, cx),
+            }
         }
         let handler = self.context_handler(cx);
         if let Some(confirmation) = self.context.confirmation() {
@@ -798,20 +802,26 @@ impl RepositoryView {
         }
         let focused = self.context_focus.is_focused(window);
         let label = self.context.prompt_label();
-        let multiline = self.context.multiline_prompt();
-        let field = self.context.prompt().and_then(|(_, text)| {
+        let field = self.context.prompt().and_then(|_| {
             let label = label?;
-            let field = match (text, multiline) {
-                (Some(text), true) => text_input(
-                    CONTEXT_PROMPT_ID,
-                    text,
-                    label,
-                    focused,
-                    theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
-                ),
-                (Some(text), false) => search_field(CONTEXT_PROMPT_ID, text, label, focused),
-                (None, _) => placeholder_field(CONTEXT_PROMPT_ID, label, focused),
-            };
+            if !multiline {
+                return Some(
+                    self.search_field(CONTEXT_PROMPT_ID)
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                            if event.keystroke.key == KEY_ENTER {
+                                this.context_action(ContextAction::Submit, cx);
+                            }
+                        }))
+                        .into_any_element(),
+                );
+            }
+            let field = text_input(
+                CONTEXT_PROMPT_ID,
+                self.context.prompt_text(),
+                label,
+                focused,
+                theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
+            );
             Some(
                 field
                     .track_focus(&self.context_focus)
@@ -822,17 +832,13 @@ impl RepositoryView {
                         }),
                     )
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == KEY_ENTER && !multiline {
-                            this.context_action(ContextAction::Submit, cx);
-                        } else {
-                            let edited = this.context.prompt().and_then(|(_, text)| match text {
-                                Some(text) => edited_text(text, &event.keystroke, multiline, cx),
-                                None => edited_text("", &event.keystroke, multiline, cx),
-                            });
-                            if let Some(edited) = edited {
-                                this.context.set_prompt_text(edited);
-                                cx.notify();
-                            }
+                        let edited = this.context.prompt().and_then(|(_, text)| match text {
+                            Some(text) => edited_text(text, &event.keystroke, true, cx),
+                            None => edited_text("", &event.keystroke, true, cx),
+                        });
+                        if let Some(edited) = edited {
+                            this.context.set_prompt_text(edited);
+                            cx.notify();
                         }
                     }))
                     .into_any_element(),

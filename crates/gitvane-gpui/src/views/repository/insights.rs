@@ -2,43 +2,17 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::prelude::*;
-use gpui::{
-    App, AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Stateful,
-    WeakEntity, Window, px,
-};
+use gpui::{App, AsyncApp, Context, Div, WeakEntity, Window, px};
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
 use super::{DiffSlot, RepositoryView, finish_orphaned_history_job};
-use crate::atoms::{edited_query, search_field};
-use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::jobs::JobOutcome;
-use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, RepositorySubview, epoch_day};
+use crate::model::{InsightsAction, POLL_INTERVAL, RepositorySubview, epoch_day};
 use crate::molecules::InsightsHandler;
 use crate::organisms::{InsightsDashboard, insights_panel};
 use crate::theme;
-
-struct FieldSpec {
-    id: &'static str,
-    placeholder: &'static str,
-    read: fn(&InsightsModel) -> &str,
-    write: fn(&mut InsightsModel, String),
-}
-
-static FROM_FIELD: FieldSpec = FieldSpec {
-    id: INSIGHTS_FROM_ID,
-    placeholder: copy::INSIGHTS_FROM_PLACEHOLDER,
-    read: InsightsModel::from_draft,
-    write: InsightsModel::set_from_draft,
-};
-
-static THROUGH_FIELD: FieldSpec = FieldSpec {
-    id: INSIGHTS_THROUGH_ID,
-    placeholder: copy::INSIGHTS_THROUGH_PLACEHOLDER,
-    read: InsightsModel::through_draft,
-    write: InsightsModel::set_through_draft,
-};
 
 impl RepositoryView {
     pub(super) fn insights_action(&mut self, action: InsightsAction, cx: &mut Context<Self>) {
@@ -182,10 +156,7 @@ impl RepositoryView {
 
     pub(super) fn insights_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let handler = self.insights_handler(cx);
-        let fields = (
-            self.insights_field(&FROM_FIELD, &self.insights_from_focus, window, cx),
-            self.insights_field(&THROUGH_FIELD, &self.insights_through_focus, window, cx),
-        );
+        let fields = (self.search_field(INSIGHTS_FROM_ID), self.search_field(INSIGHTS_THROUGH_ID));
         let body = self.insights.body(epoch_day(SystemTime::now()));
         let dependency_model = self.dependencies_in(DiffSlot::History);
         let dependencies = dependency_model.changed_rows();
@@ -207,24 +178,11 @@ impl RepositoryView {
         insights_panel(props, &handler)
     }
 
-    fn insights_field(
-        &self,
-        spec: &'static FieldSpec,
-        focus: &FocusHandle,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let FieldSpec { id, placeholder, read, write } = *spec;
-        let text = read(&self.insights);
-        draft_field(id, text, placeholder, focus, window, cx, move |this, event, cx| {
-            if let Some(draft) = edited_query(read(&this.insights), &event.keystroke, cx) {
-                write(&mut this.insights, draft);
-                if this.insights.preset().is_none() {
-                    this.load_insights(cx);
-                }
-                cx.notify();
-            }
-        })
+    pub(super) fn insights_draft_edited(&mut self, cx: &mut Context<Self>) {
+        if self.insights.preset().is_none() {
+            self.load_insights(cx);
+        }
+        cx.notify();
     }
 
     fn insights_handler(&self, cx: &mut Context<Self>) -> InsightsHandler {
@@ -233,24 +191,4 @@ impl RepositoryView {
             entity.update(cx, |view, cx| view.insights_action(action, cx))
         })
     }
-}
-
-pub(super) fn draft_field(
-    id: &'static str,
-    text: &str,
-    placeholder: &'static str,
-    focus: &FocusHandle,
-    window: &Window,
-    cx: &mut Context<RepositoryView>,
-    on_key: impl Fn(&mut RepositoryView, &KeyDownEvent, &mut Context<RepositoryView>) + 'static,
-) -> Stateful<Div> {
-    let target = focus.clone();
-    search_field(id, text, placeholder, focus.is_focused(window))
-        .debug_selector(move || id.to_owned())
-        .track_focus(focus)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
-        )
-        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| on_key(this, event, cx)))
 }

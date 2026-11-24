@@ -9,9 +9,8 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::{DependencyInsight, DependencyInventoryOutcome, PolicyGroup};
 
-use super::insights::draft_field;
 use super::{DiffSlot, RepositoryState, RepositoryView};
-use crate::atoms::{FieldKey, edited_query, field_key, scrolled_rows, scrolled_top, viewport_rows};
+use crate::atoms::{FieldKey, field_key, scrolled_rows, scrolled_top, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID, DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER,
@@ -296,7 +295,7 @@ impl RepositoryView {
         std::iter::once(copy::DEPENDENCY_REVISION_HEAD).chain(named).map(str::to_owned).collect()
     }
 
-    fn history_deps(&self) -> &DependencyInsightsModel {
+    pub(super) fn history_deps(&self) -> &DependencyInsightsModel {
         self.dependencies_in(DiffSlot::History)
     }
 
@@ -546,7 +545,7 @@ impl RepositoryView {
         PolicyHost { element, focused, focus: (&self.dependency_policy_focus, app) }
     }
 
-    fn edit_filters(&mut self, edit: impl FnOnce(&mut DependencyInsightsModel)) {
+    pub(super) fn edit_filters(&mut self, edit: impl FnOnce(&mut DependencyInsightsModel)) {
         edit(self.history_deps_mut());
         self.dependency_scroll.set_offset(point(px(0.0), px(0.0)));
     }
@@ -598,25 +597,6 @@ impl RepositoryView {
             }))
     }
 
-    fn dependency_search_field(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let text = self.history_deps().query();
-        draft_field(
-            DEPENDENCIES_SEARCH_ID,
-            text,
-            copy::DEPENDENCY_SEARCH_PLACEHOLDER,
-            &self.dependency_search_focus,
-            window,
-            cx,
-            move |this, event, cx| {
-                if let Some(draft) = edited_query(this.history_deps().query(), &event.keystroke, cx)
-                {
-                    this.edit_filters(|m| m.set_query(draft));
-                    cx.notify();
-                }
-            },
-        )
-    }
-
     pub(super) fn dependencies_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let handler = self.dependency_handler(cx);
         let model = self.history_deps();
@@ -624,7 +604,7 @@ impl RepositoryView {
         let view = model
             .inventory_view(|total| scrolled_rows(scroll, total, theme::DEPENDENCY_ROW_HEIGHT_PX));
         let comparing = model.comparing_refs();
-        let search = self.dependency_search_field(window, cx);
+        let search = self.search_field(DEPENDENCIES_SEARCH_ID);
         let detail = match model.delta_detail_view() {
             Some(delta) => Some(dependency_delta_pane(&delta, &handler)),
             None => model.selection_view().map(|selection| {

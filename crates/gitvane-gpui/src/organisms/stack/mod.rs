@@ -34,7 +34,7 @@ pub type StackHandler = ActionHandler<StackAction>;
 pub struct StackFormView {
     pub kind: StackFormKind,
     pub subject: Option<String>,
-    pub inputs: Vec<Stateful<Div>>,
+    pub inputs: Vec<Div>,
     pub selects: Vec<StackSelect>,
 }
 

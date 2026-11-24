@@ -38,16 +38,12 @@ pub struct DependencyInventoryPanel<'a> {
     pub view: &'a DependencyInventoryView,
     pub scroll: &'a ScrollHandle,
     pub table: Stateful<Div>,
-    pub search: Stateful<Div>,
+    pub search: Div,
     pub sidebar: Option<Stateful<Div>>,
     pub detail: Option<Stateful<Div>>,
 }
 
-fn toolbar(
-    search: Stateful<Div>,
-    sidebar_open: bool,
-    on_action: &ActionHandler<DependencyAction>,
-) -> Div {
+fn toolbar(search: Div, sidebar_open: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
     div()
         .flex()
         .items_center()

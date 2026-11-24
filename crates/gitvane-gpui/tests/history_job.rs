@@ -72,6 +72,7 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
     let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
     let shell_dashboard = dashboard.clone();
     let shell_messages = messages.clone();
+    cx.update(gpui_component::init);
     let (_shell, window) = cx.add_window_view(move |_, cx| {
         AppShell::new(shell_dashboard, shell_messages, cx).with_repository(runtime, cx)
     });

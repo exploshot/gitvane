@@ -5,8 +5,7 @@ use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
-    Stateful, Window, div,
+    App, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Stateful, div,
 };
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
@@ -14,7 +13,6 @@ use shared_types::{BranchRef, RefKind};
 use workspace_runtime::mutations::MutationOperation;
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{
     ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
@@ -31,14 +29,6 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
 
 type JiraWritten = (&'static str, fn(&mut IssuesModel));
-
-struct IssuesInput {
-    id: &'static str,
-    placeholder: &'static str,
-    focus: FocusHandle,
-    read: fn(&IssuesModel) -> &str,
-    write: fn(&mut IssuesModel, String),
-}
 
 fn local_branch_names(branches: &[BranchRef]) -> Vec<String> {
     branches
@@ -404,37 +394,12 @@ impl RepositoryView {
         );
     }
 
-    pub(super) fn issues_panel(
-        &self,
-        branches: &[BranchRef],
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn issues_panel(&self, branches: &[BranchRef], cx: &mut Context<Self>) -> Div {
         let body = self.issues.body();
         let input = if matches!(body, IssuesBody::Unlinked(_)) {
-            self.issues_input(
-                window,
-                cx,
-                IssuesInput {
-                    id: ISSUES_PREFIX_INPUT_ID,
-                    placeholder: copy::ISSUES_PREFIX_PLACEHOLDER,
-                    focus: self.issues_prefix_focus.clone(),
-                    read: IssuesModel::prefix,
-                    write: IssuesModel::set_prefix,
-                },
-            )
+            self.search_field(ISSUES_PREFIX_INPUT_ID)
         } else {
-            self.issues_input(
-                window,
-                cx,
-                IssuesInput {
-                    id: ISSUES_INPUT_ID,
-                    placeholder: copy::ISSUES_PLACEHOLDER,
-                    focus: self.issues_focus.clone(),
-                    read: IssuesModel::draft,
-                    write: IssuesModel::set_draft,
-                },
-            )
+            self.search_field(ISSUES_INPUT_ID)
         };
         let names = local_branch_names(branches);
         let visible = self.issues.visible();
@@ -443,7 +408,7 @@ impl RepositoryView {
         let card_view =
             self.issue_card.open().and_then(|id| self.issues.index_of(id)).and_then(indexed_view);
         let detail_view = self.issues.selected_index().and_then(indexed_view);
-        let jira = self.issue_jira_inputs(window, cx);
+        let jira = self.issue_jira_inputs();
         let props = IssuesPanel {
             body: &body,
             previews: &visible,
@@ -532,68 +497,15 @@ impl RepositoryView {
         }
     }
 
-    fn issue_jira_inputs(&self, window: &Window, cx: &mut Context<Self>) -> JiraInputs {
+    fn issue_jira_inputs(&self) -> JiraInputs {
         JiraInputs {
-            comment: self.issues_input(
-                window,
-                cx,
-                IssuesInput {
-                    id: JIRA_COMMENT_INPUT_ID,
-                    placeholder: copy::JIRA_COMMENT_PLACEHOLDER,
-                    focus: self.issue_comment_focus.clone(),
-                    read: IssuesModel::comment,
-                    write: IssuesModel::set_comment,
-                },
-            ),
-            pull_request_url: self.issues_input(
-                window,
-                cx,
-                IssuesInput {
-                    id: JIRA_PR_URL_INPUT_ID,
-                    placeholder: copy::JIRA_PR_URL_PLACEHOLDER,
-                    focus: self.issue_pull_request_url_focus.clone(),
-                    read: IssuesModel::pull_request_url,
-                    write: IssuesModel::set_pull_request_url,
-                },
-            ),
+            comment: self.search_field(JIRA_COMMENT_INPUT_ID),
+            pull_request_url: self.search_field(JIRA_PR_URL_INPUT_ID),
             busy: self.issues.write_busy(),
             can_comment: self.issues.comment_body().is_some(),
             can_link: self.issues.pull_request_link().is_some(),
-            pull_request_title: self.issues_input(
-                window,
-                cx,
-                IssuesInput {
-                    id: JIRA_PR_TITLE_INPUT_ID,
-                    placeholder: copy::JIRA_PR_TITLE_PLACEHOLDER,
-                    focus: self.issue_pull_request_title_focus.clone(),
-                    read: IssuesModel::pull_request_title,
-                    write: IssuesModel::set_pull_request_title,
-                },
-            ),
+            pull_request_title: self.search_field(JIRA_PR_TITLE_INPUT_ID),
         }
-    }
-
-    fn issues_input(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-        input: IssuesInput,
-    ) -> Stateful<Div> {
-        let IssuesInput { id, placeholder, focus, read, write } = input;
-        let focused = focus.is_focused(window);
-        let target = focus.clone();
-        search_field(id, read(&self.issues), placeholder, focused)
-            .track_focus(&focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if let Some(value) = edited_query(read(&this.issues), &event.keystroke, cx) {
-                    write(&mut this.issues, value);
-                    cx.notify();
-                }
-            }))
     }
 
     fn issues_handler(&self, cx: &mut Context<Self>) -> IssuesHandler {

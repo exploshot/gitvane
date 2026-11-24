@@ -5,7 +5,7 @@ use crate::views;
 use clap::Args;
 use git_engine::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
-use shared_types::{DiffFile, DiffTarget, HunkSelection};
+use shared_types::{DiffFile, DiffTarget, HunkSelection, WorkingTreeStatus};
 use std::future::Future;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_refreshed_selection, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -16,6 +16,7 @@ const UNSTAGE_COMMAND: &str = "unstage";
 const PATH_HELP: &str = "File path relative to the current directory";
 pub const ALL_HELP: &str = "Stage the whole worktree, like . from the repository root";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
+pub const UPDATE_HELP: &str = "Stage modifications and deletions of tracked files only";
 pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore";
 pub const EXACT_HELP: &str = "Treat one path as a literal file name";
 const EXACT_PATH_REQUIRED: &str = "--exact requires exactly one path";
@@ -40,11 +41,15 @@ struct StageOutcome {
 pub async fn stage(
     args: PathsArgs,
     all: bool,
+    update: bool,
     exact: bool,
     force: bool,
     target: &Target,
 ) -> Result<Output, Failure> {
     let PathsArgs { paths, hunk } = args;
+    if update {
+        return stage_tracked(target).await;
+    }
     if let Some(id) = hunk {
         return apply_hunk(id, target, false).await;
     }
@@ -70,6 +75,29 @@ pub async fn stage(
         .join("\n");
     let warning = if warning.is_empty() { None } else { Some(warning) };
     Ok(Output::new(STAGE_COMMAND, &outcome, text)?.with_warning(warning))
+}
+
+async fn stage_tracked(target: &Target) -> Result<Output, Failure> {
+    let ReadResult::Status(status) = target.read(ReadOperation::Status {}).await? else {
+        return Err(crate::reply::result_mismatch(STAGE_COMMAND));
+    };
+    let mut paths = Vec::new();
+    for entry in status.entries {
+        if !matches!(
+            entry.worktree_status,
+            WorkingTreeStatus::Modified | WorkingTreeStatus::Deleted
+        ) {
+            continue;
+        }
+        let staged =
+            target.mutate(MutationOperation::StageFile { path: entry.path.clone() }).await?;
+        if !matches!(staged, MutationResult::StageFile(())) {
+            return Err(crate::reply::result_mismatch(STAGE_COMMAND));
+        }
+        paths.push(entry.path);
+    }
+    let text = views::staged(&paths);
+    Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)
 }
 
 async fn stage_pathspecs(

@@ -295,6 +295,7 @@ pub enum Command {
         #[arg(long, value_name = "PATH", help = LOG_PATH_HELP, conflicts_with = "follow", value_parser = crate::parse_text)]
         path: Option<String>,
         #[arg(
+            short = 'n',
             long,
             value_name = "N",
             help = LOG_LIMIT_HELP,
@@ -456,6 +457,8 @@ pub enum Command {
         args: stage::PathsArgs,
         #[arg(short = 'A', long, help = stage::ALL_HELP, group = "PathsArgs")]
         all: bool,
+        #[arg(short = 'u', long, help = stage::UPDATE_HELP, group = "PathsArgs")]
+        update: bool,
         #[arg(long, help = stage::EXACT_HELP, requires = "paths", conflicts_with = "hunk")]
         exact: bool,
         #[arg(short = 'f', long, help = stage::FORCE_HELP, conflicts_with_all = ["hunk", "exact"])]
@@ -1066,8 +1069,8 @@ async fn dispatch(
         Command::Tag { command } => tag::run(command, target).await,
         Command::Ref { command } => refs::run(command, target).await,
         Command::Stash { command } => stash::run(command, target).await,
-        Command::Stage { args, all, exact, force } => {
-            stage::stage(args, all, exact, force, target).await
+        Command::Stage { args, all, update, exact, force } => {
+            stage::stage(args, all, update, exact, force, target).await
         }
         Command::Unstage { args, exact } => stage::unstage(args, exact, target).await,
         Command::Commit { args } => commit::run(args, target).await,

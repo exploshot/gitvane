@@ -25,6 +25,10 @@ const JSON_HELP: &str = "Emit versioned JSON; complete logs stream one response 
 const REMOTE_HELP: &str = "Private runtime directory of a running gitvane-daemon";
 const GRANT_HELP: &str = "Label of the daemon repository grant to target";
 const DAEMON_HELP: &str = "Private runtime directory of the live job controller";
+const LOG_COMMAND: &str = "log";
+const LIMIT_FLAG: &str = "--limit";
+const ARGUMENT_SEPARATOR: &str = "--";
+const VALUE_FLAGS: [&str; 4] = ["--repo", "--remote", "--daemon", "--grant"];
 const EMPTY_ARGUMENT: &str = "argument must not be empty";
 
 #[derive(Debug, Parser, PartialEq, Eq)]
@@ -82,6 +86,35 @@ pub struct GlobalArgs {
         requires = "remote"
     )]
     pub grant: Option<String>,
+}
+
+pub fn expand_log_count(arguments: &mut [OsString]) {
+    let mut index = 1;
+    while index < arguments.len() {
+        let argument = arguments[index].to_str();
+        if argument.is_some_and(|argument| VALUE_FLAGS.contains(&argument)) {
+            index += 2;
+        } else if argument.is_some_and(|argument| argument.starts_with('-')) {
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    if arguments.get(index).and_then(|argument| argument.to_str()) != Some(LOG_COMMAND) {
+        return;
+    }
+    for argument in &mut arguments[index + 1..] {
+        let Some(text) = argument.to_str() else { continue };
+        if text == ARGUMENT_SEPARATOR {
+            return;
+        }
+        let count = text
+            .strip_prefix('-')
+            .filter(|count| !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()));
+        if let Some(count) = count {
+            *argument = OsString::from(format!("{LIMIT_FLAG}={count}"));
+        }
+    }
 }
 
 pub fn parse_path(value: &str) -> Result<PathBuf, Error> {

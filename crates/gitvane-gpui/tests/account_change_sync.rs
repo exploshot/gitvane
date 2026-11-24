@@ -376,12 +376,11 @@ fn sign_in(mounted: &mut Mounted<'_>) {
         shell.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
     });
     redraw(mounted.window);
-    mounted.settings.update_in(mounted.window, |settings, window, cx| {
-        settings.focus(window, cx);
-        settings.account_action(AccountAction::Focus(AccountField::Token), cx);
+    mounted.settings.update(mounted.window, |settings, cx| {
+        settings
+            .account_action(AccountAction::Edit(AccountField::Token, TEST_TOKEN.to_owned()), cx);
+        settings.account_action(AccountAction::Submit, cx);
     });
-    mounted.window.simulate_input(TEST_TOKEN);
-    mounted.window.simulate_keystrokes("enter");
 }
 
 fn connection_id(mounted: &Mounted<'_>) -> String {

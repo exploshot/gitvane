@@ -12,7 +12,8 @@ use shared_types::remote_clone::{
 };
 use shared_types::remote_connect::RemoteLossLimit;
 use shared_types::remote_events::{
-    InvalidationOrder, MAX_INVALIDATION_BYTES, RepositoryInvalidation, ServerMessage,
+    InvalidationKind, InvalidationOrder, MAX_INVALIDATION_BYTES, RepositoryInvalidation,
+    ServerMessage,
 };
 use shared_types::remote_leases::LeaseControlOperation;
 use shared_types::remote_workers::{
@@ -59,6 +60,7 @@ const WIDEST_PROVISIONAL_REQUEST_ID: u64 = u64::MAX;
 const OUTCOME_UNKNOWN: &str =
     "Request outcome is unknown; inspect repository state before retrying";
 const MAX_PARKED_INVALIDATIONS: usize = 64;
+const PARKED_GRANTS_EXHAUSTED: &str = "unadmitted invalidation grants exhausted";
 const GRANT_REFUSED: &str = "remote grant is not an admissible repository grant";
 const GRANTS_UNAVAILABLE: &str = "granted repositories unavailable";
 const SOCKET_READ_FAILED: &str = "remote socket read failed";
@@ -307,7 +309,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         params: P,
         id_sender: Option<oneshot::Sender<RequestId>>,
     ) -> Result<RpcResponse<R>> {
-        if self.sender.is_closed() || self.terminal.borrow().is_some() {
+        if self.ended() {
             return Err(self.closed_error().await);
         }
         let slot = match Arc::clone(&self.slots).try_acquire_owned() {
@@ -405,6 +407,10 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             Err(_) if self.sender.is_closed() => Err(self.closed_error().await),
             Err(_) => Err(transport(ADMISSION_TIMED_OUT)),
         }
+    }
+
+    pub fn ended(&self) -> bool {
+        self.sender.is_closed() || self.terminal.borrow().is_some()
     }
 
     async fn closed_error(&self) -> Error {
@@ -623,10 +629,16 @@ fn release_admitted(
             held.push(event);
         }
     }
-    while held.len() > MAX_PARKED_INVALIDATIONS {
-        let orphan = held[0].grant_id.clone();
-        held.retain(|event| event.grant_id != orphan);
-        tracing::warn!(grant = orphan.as_str(), "dropped invalidations of a never-admitted grant");
+    if held.len() > MAX_PARKED_INVALIDATIONS {
+        let mut latest = BTreeMap::new();
+        for mut event in held {
+            event.kind = InvalidationKind::ResyncRequired;
+            latest.insert(event.grant_id.clone(), event);
+        }
+        held = latest.into_values().collect();
+        if held.len() > MAX_PARKED_INVALIDATIONS {
+            return Err(transport(PARKED_GRANTS_EXHAUSTED));
+        }
     }
     *parked = held;
     Ok(())

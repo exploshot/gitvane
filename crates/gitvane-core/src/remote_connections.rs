@@ -368,6 +368,10 @@ impl HeadlessRemoteConnection {
         self.owned.client().map_err(|_| Error::RemotePeerClosed)?.admit_grant(grant)
     }
 
+    pub fn ended(&self) -> bool {
+        !self.owned.client().is_ok_and(|client| !client.ended())
+    }
+
     pub fn daemon_exit_report(&self) -> Result<String, RemoteConnectError> {
         self.owned.daemon_exit_report()
     }

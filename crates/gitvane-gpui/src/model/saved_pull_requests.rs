@@ -866,6 +866,7 @@ impl SavedPullRequests {
     }
 
     pub fn begin_naming(&mut self) {
+        self.editor = None;
         self.naming = Some(String::new());
         self.focus.set(Some(SavedField::FilterName));
     }
@@ -908,6 +909,7 @@ impl SavedPullRequests {
         let sort_order = i32::try_from(self.snapshot.views.len())
             .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE))?;
         self.editor = Some(ViewEditor::seeded(sort_order, seed)?);
+        self.naming = None;
         self.focus.set(Some(SavedField::ViewName));
         Ok(())
     }

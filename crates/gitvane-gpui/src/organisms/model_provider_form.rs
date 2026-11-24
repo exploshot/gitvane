@@ -28,6 +28,7 @@ fn field_row(
         field.placeholder(form.lane()),
         edit_action(on_action, move |text| ModelFormAction::Edit(field, text)),
     )
+    .autofocus(field == ModelField::Label)
     .on_enter_action(on_action, ModelFormAction::Submit);
     div().flex().flex_col().gap_1().child(section_title(label)).child(input)
 }

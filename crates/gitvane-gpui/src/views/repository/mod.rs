@@ -114,7 +114,7 @@ use crate::runtime::{
     DeferredListings, RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop,
 };
 use crate::shortcuts::{
-    FocusNext, FocusPrev, REPOSITORY_CONTEXT, ShortcutRegistry, TEXT_FIELD_CONTEXT,
+    REPOSITORY_CONTEXT, ShortcutRegistry, TEXT_FIELD_CONTEXT,
 };
 use crate::theme;
 use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
@@ -5564,8 +5564,6 @@ impl Render for RepositoryView {
                 .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
                     this.step_switcher(PaletteStep::Next, cx)
                 }))
-                .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
-                .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
                 .on_scroll(
                     cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_context_on_scroll(cx)),
                 )

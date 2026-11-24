@@ -51,8 +51,16 @@ impl Surface {
 
     fn set_value(&self, text: &str, window: &mut Window, cx: &mut App) {
         match self {
-            Self::Line(state) => state.update(cx, |state, cx| state.set_value(text, window, cx)),
-            Self::Area(state) => state.update(cx, |state, cx| state.set_value(text, window, cx)),
+            Self::Line(state) => state.update(cx, |state, cx| {
+                let range = state.selected_range();
+                state.set_value(text, window, cx);
+                state.set_selected_range(range, cx);
+            }),
+            Self::Area(state) => state.update(cx, |state, cx| {
+                let range = state.selected_range();
+                state.set_value(text, window, cx);
+                state.set_selected_range(range, cx);
+            }),
         }
     }
 

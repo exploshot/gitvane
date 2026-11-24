@@ -42,8 +42,8 @@ use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, is_remote_path};
 use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
-    FindInHistory, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight, NewTab,
-    OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
+    FindInHistory, FocusNext, FocusPrev, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
+    NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
     PullRepository, PushRepository, RefreshRepositories, ReviewNextFile, ReviewPreviousFile,
     ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository, StageSelected,
     TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
@@ -2017,6 +2017,8 @@ impl Render for AppShell {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.tab_drag_finished(cx)),
             )
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.toggle_palette(window, cx)
             }))

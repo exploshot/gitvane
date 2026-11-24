@@ -1001,7 +1001,7 @@ pub(super) fn tip(
         target,
         remote_name,
         AdvertisedRef { name: branch_ref, is_tag: false },
-        RemoteIntent::Fetch,
+        RemoteIntent::Push,
         source,
     )?;
     Ok(observed)

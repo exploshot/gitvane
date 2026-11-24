@@ -1674,7 +1674,7 @@ pub fn remote_tip(
             source,
         )?
     } else {
-        advertise(&repo, &effective_url, &branch_ref, RemoteIntent::Fetch, source)?.2
+        advertise(&repo, &effective_url, &branch_ref, RemoteIntent::Push, source)?.2
     };
     advertised_oid
         .map(|oid| oid.to_string())

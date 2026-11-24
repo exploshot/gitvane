@@ -309,21 +309,19 @@ fn unloaded(
 
 fn body_content(
     body: &RepositoryPullRequestsBody,
-    selected: Option<&str>,
-    form: &LocalPullRequestForm,
-    filter: &PullRequestFilter,
+    view: &RepositoryPullRequestsView<'_>,
     search: Div,
-    scroll: &ScrollHandle,
-    branches: &[&str],
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     match body {
         RepositoryPullRequestsBody::Notice { line, detail } => div()
             .child(empty_state(line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
-        RepositoryPullRequestsBody::Local(rows) => local_list(rows, form, branches, on_action),
-        RepositoryPullRequestsBody::Linked(view) => {
-            linked(view, selected, filter, search, scroll, on_action)
+        RepositoryPullRequestsBody::Local(rows) => {
+            local_list(rows, view.local_form, &view.branches, on_action)
+        }
+        RepositoryPullRequestsBody::Linked(linked_view) => {
+            linked(linked_view, view.selected, view.filter, search, view.scroll, on_action)
         }
     }
 }
@@ -399,16 +397,7 @@ pub fn repository_pull_requests_panel(
                 ),
         )
         .child(match view.body {
-            Some(body) => body_content(
-                body,
-                view.selected,
-                view.local_form,
-                view.filter,
-                search,
-                view.scroll,
-                &view.branches,
-                on_action,
-            ),
+            Some(body) => body_content(body, view, search, on_action),
             None => unloaded(view.filter, search, on_action),
         })
 }

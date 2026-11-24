@@ -60,7 +60,7 @@ impl SearchInput {
     }
 
     pub fn sync(&self, text: &str, window: &mut Window, cx: &mut App) {
-        if self.state.read(cx).value().to_string() != text {
+        if *self.state.read(cx).value() != *text {
             self.set_value(text, window, cx);
         }
     }

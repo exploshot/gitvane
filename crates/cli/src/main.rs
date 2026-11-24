@@ -222,14 +222,9 @@ async fn run() -> Result<ExitCode, Error> {
             Ok(ExitCode::from(output.exit_code()))
         }
         Ok(output) => {
-            if output.raw_text {
-                write_output(std::io::stdout().lock(), &output.text)?;
-            } else {
-                write_output(
-                    std::io::stdout().lock(),
-                    gitvane_cli::output::terminal_safe(&output.text),
-                )?;
-            }
+            let safe = gitvane_cli::output::terminal_safe(&output.text);
+            let text = if output.raw_text { &output.text } else { &safe };
+            write_output(std::io::stdout().lock(), text)?;
             if let Some(stderr) = output.stderr() {
                 write_error(std::io::stderr().lock(), gitvane_cli::output::terminal_safe(stderr))?;
             }

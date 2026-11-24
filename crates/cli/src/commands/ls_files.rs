@@ -1,13 +1,11 @@
-use crate::reply::{Failure, OperationResult, Output, result_mismatch};
+use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use std::io::IsTerminal;
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "ls-files";
 const NUL: char = '\0';
 const NEWLINE: char = '\n';
-const QUOTE: char = '"';
-const BACKSLASH: char = '\\';
 
 pub async fn run(
     target: &Target,
@@ -15,14 +13,16 @@ pub async fn run(
     pathspecs: Vec<String>,
     nul: bool,
 ) -> Result<Output, Failure> {
-    let result = target.read(ReadOperation::ListFiles { revision, pathspecs }).await?;
-    let ReadResult::ListFiles(paths) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    let paths =
+        target.read(ReadOperation::ListFiles { revision, pathspecs }).await?.into_list_files()?;
     let separator = if nul { NUL } else { NEWLINE };
     let mut text = String::new();
     for path in &paths {
-        text.push_str(&if nul { path.clone() } else { quoted(path) });
+        if nul {
+            text.push_str(path);
+        } else {
+            push_quoted(&mut text, path);
+        }
         text.push(separator);
     }
     let mut output =
@@ -31,19 +31,17 @@ pub async fn run(
     Ok(output)
 }
 
-fn quoted(path: &str) -> String {
-    if !path.chars().any(|c| c.is_control() || c == QUOTE || c == BACKSLASH) {
-        return path.to_owned();
+fn push_quoted(text: &mut String, path: &str) {
+    let start = text.len();
+    for byte in path.bytes() {
+        match byte {
+            b'"' | b'\\' => text.extend(['\\', char::from(byte)]),
+            b' '..=b'~' => text.push(char::from(byte)),
+            _ => text.push_str(&format!("\\{byte:03o}")),
+        }
     }
-    let escaped = path
-        .chars()
-        .flat_map(|c| {
-            if c.is_control() || c == QUOTE || c == BACKSLASH {
-                c.escape_default().collect::<Vec<_>>()
-            } else {
-                vec![c]
-            }
-        })
-        .collect::<String>();
-    format!("{QUOTE}{escaped}{QUOTE}")
+    if text[start..] != *path {
+        text.insert(start, '"');
+        text.push('"');
+    }
 }

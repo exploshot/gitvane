@@ -153,9 +153,7 @@ pub fn list_files(
             .map_err(|error| git_err(OPERATION, error))?;
         tree.walk(TreeWalkMode::PreOrder, |root, entry| {
             if entry.kind() != Some(ObjectType::Tree) {
-                let mut path = root.as_bytes().to_vec();
-                path.extend_from_slice(entry.name_bytes());
-                raw_paths.push(path);
+                raw_paths.push([root.as_bytes(), entry.name_bytes()].concat());
             }
             TreeWalkResult::Ok
         })
@@ -165,12 +163,13 @@ pub fn list_files(
         raw_paths.extend(index.iter().map(|entry| entry.path));
     }
     let mut selected = BTreeSet::new();
-    for raw in &raw_paths {
+    let matching = raw_paths.iter().filter(|raw| {
+        pathspec.matches_path(Path::new(&*String::from_utf8_lossy(raw)), PathspecFlags::USE_CASE)
+    });
+    for raw in matching {
         let path = std::str::from_utf8(raw)
             .map_err(|_| refused(&String::from_utf8_lossy(raw), NON_UTF8_PATH))?;
-        if pathspec.matches_path(Path::new(path), PathspecFlags::USE_CASE) {
-            selected.insert(path.to_owned());
-        }
+        selected.insert(path.to_owned());
     }
     Ok(selected.into_iter().collect())
 }

@@ -27,6 +27,8 @@ const STAGED_PATHS: usize = 10_000;
 const STAGED_PATH_BYTES: usize = 4096;
 const INSIGHT_SNAPSHOT_BYTES: usize = 64;
 const FILE_PATH_BYTES: usize = 4096;
+const DIRECTORY_SEPARATOR: char = '/';
+const PATHSPEC_NEGATION: char = '!';
 const SHA_LENGTHS: [usize; 2] = [40, 64];
 const REF_PREFIX: &str = "refs/";
 const LOCAL_REF_PREFIX: &str = "refs/heads/";
@@ -271,7 +273,10 @@ impl ReadOperation {
             }
             Self::ListFiles { revision, pathspecs } => {
                 pathspecs.len() <= STAGED_PATHS
-                    && pathspecs.iter().all(|spec| file_path(spec.trim_end_matches('/')))
+                    && pathspecs.iter().all(|spec| {
+                        file_path(spec.trim_end_matches(DIRECTORY_SEPARATOR))
+                            && !spec.starts_with(PATHSPEC_NEGATION)
+                    })
                     && optional_revision(revision.as_deref())
             }
             Self::GraphRefsPage { request } => {
@@ -720,6 +725,9 @@ impl ReadResult {
                         .len()
                         == value.hits.len()
             }
+            (Self::ListFiles(paths), ReadOperation::ListFiles { .. }) => {
+                paths.iter().all(|path| file_path(path))
+            }
             (
                 Self::Remotes(_)
                 | Self::ResolveRepositoryProviderLink(_)
@@ -768,7 +776,6 @@ impl ReadResult {
                 | Self::WorkingFile(_)
                 | Self::FileHistory(_)
                 | Self::FileAtRevision(_)
-                | Self::ListFiles(_)
                 | Self::FileBlame(_)
                 | Self::Stashes(_)
                 | Self::StashShowConfig(_)

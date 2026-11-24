@@ -20,6 +20,7 @@ pub const ATTENTION_ROW_MISSING: &str = "The repository is no longer in the rece
 pub const ATTENTION_OPEN_FAILED: &str = "The repository could not be opened for review";
 pub const REOPEN_FAILED: &str = "Could not reopen this remote repository";
 pub const REOPEN_CONSENT: &str = "Remote deployment needs consent before reopening";
+pub const REOPEN_ARTIFACT_MISMATCH: &str = "The remote daemon artifact does not match this client";
 pub const REOPEN_ABANDONED: &str = "Reopen was interrupted";
 pub const REOPEN_ALREADY: &str = "This repository is already reopening";
 pub const REMOVE_FAILED: &str = "Could not remove the repository from recents";

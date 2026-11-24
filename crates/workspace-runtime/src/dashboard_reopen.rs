@@ -57,6 +57,7 @@ pub enum ReopenOutcome {
     Reopened { endpoint: String },
     AlreadyReopening,
     ConsentRequired(ConsentRequirement),
+    ArtifactMismatch(DashboardFailure),
     Abandoned(DashboardFailure),
     Failed(DashboardFailure),
 }
@@ -187,6 +188,9 @@ impl RemoteReopen {
             Ok(endpoint) => endpoint,
             Err(error) if error.is_cancelled() => {
                 return ReopenOutcome::Abandoned(connect_failure(&error));
+            }
+            Err(error) if error.is_artifact_mismatch() => {
+                return ReopenOutcome::ArtifactMismatch(connect_failure(&error));
             }
             Err(error) => {
                 return match consent_requirement(&error) {

@@ -953,6 +953,9 @@ fn finish_reopen(runtime: &DashboardRuntime, outcome: Result<ReopenOutcome>) -> 
         }
         Ok(ReopenOutcome::AlreadyReopening) => Some(Notice::reopen(copy::REOPEN_ALREADY, None)),
         Ok(ReopenOutcome::ConsentRequired(_)) => Some(Notice::reopen(copy::REOPEN_CONSENT, None)),
+        Ok(ReopenOutcome::ArtifactMismatch(failure)) => {
+            Some(Notice::reopen(copy::REOPEN_ARTIFACT_MISMATCH, Some(failure.detail)))
+        }
         Ok(ReopenOutcome::Abandoned(failure)) => {
             Some(Notice::reopen(copy::REOPEN_ABANDONED, Some(failure.detail)))
         }

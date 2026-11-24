@@ -146,6 +146,21 @@ impl RemoteConnectError {
             _ => false,
         }
     }
+    pub fn is_artifact_mismatch(&self) -> bool {
+        match self {
+            Self::VersionMismatch
+            | Self::Protocol(
+                crate::Error::RemoteProtocolVersionMismatch { .. }
+                | crate::Error::RemoteDaemonArtifactIncompatible { .. },
+            ) => true,
+            Self::CleanupFailed { primary, .. } => primary.is_artifact_mismatch(),
+            Self::StagingCleanup { source, .. } | Self::Diagnosed { source, .. } => {
+                source.is_artifact_mismatch()
+            }
+            Self::ResourceStagingFailed { source, .. } => source.is_artifact_mismatch(),
+            _ => false,
+        }
+    }
     pub fn is_cancelled(&self) -> bool {
         match self {
             Self::Cancelled => true,

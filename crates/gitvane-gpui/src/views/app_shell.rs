@@ -1450,7 +1450,7 @@ impl AppShell {
                     .is_some_and(|target| matches!(target, Ok(RemoteRecentTarget::Session)))
                 && *open.label == *name
         };
-        let replaced = self.tabs.iter().position(|open| {
+        let replaced = self.tabs.tabs().iter().position(|open| {
             open.reconnect.as_deref() == Some(reconnect.as_str())
                 || open.path.to_str() == Some(reconnect.as_str())
                 || stale(open)

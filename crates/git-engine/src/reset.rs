@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::process::{Command, Output, Stdio};
 
-use git2::{BranchType, Commit, Diff, Oid, Repository, Sort};
+use git2::{Commit, Diff, Oid, Repository, Revwalk, Sort};
 use shared_errors::Error;
 use shared_types::{
     CommitNode, CommitOutcome, DestructiveOperation, OperationConsequence, ResetMode, ResetRequest,
@@ -100,39 +100,17 @@ fn require_dropped_commits_unpushed(
     request: &ResetRequest,
     target: Oid,
 ) -> Result<(), Error> {
-    let tip = repo
-        .find_branch(&request.branch_name, BranchType::Local)
-        .map_err(|err| git_err(RESET, err))?
-        .get()
-        .peel_to_commit()
-        .map_err(|err| git_err(RESET, err))?
-        .id();
-    let dropped = commit_walk(repo, tip, target, false)?;
-    let unpushed: BTreeSet<Oid> = commit_walk(repo, tip, target, true)?.into_iter().collect();
-    match dropped.into_iter().find(|oid| !unpushed.contains(oid)) {
-        Some(pushed) => Err(refused(
-            &request.branch_name,
-            &request.target_oid,
-            format!("{PUSHED_COMMIT}: {pushed}"),
-        )),
-        None => Ok(()),
+    let dropped = walk_count(dropped_walk(repo, target, RESET)?)?;
+    let mut unpushed = dropped_walk(repo, target, RESET)?;
+    unpushed.hide_glob(REMOTE_REFS_GLOB).map_err(|err| git_err(RESET, err))?;
+    if dropped == walk_count(unpushed)? {
+        return Ok(());
     }
+    Err(refused(&request.branch_name, &request.target_oid, PUSHED_COMMIT.to_string()))
 }
 
-fn commit_walk(
-    repo: &Repository,
-    tip: Oid,
-    target: Oid,
-    hide_remotes: bool,
-) -> Result<Vec<Oid>, Error> {
-    let mut walk = repo.revwalk().map_err(|err| git_err(RESET, err))?;
-    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err(RESET, err))?;
-    walk.push(tip).map_err(|err| git_err(RESET, err))?;
-    walk.hide(target).map_err(|err| git_err(RESET, err))?;
-    if hide_remotes {
-        walk.hide_glob(REMOTE_REFS_GLOB).map_err(|err| git_err(RESET, err))?;
-    }
-    walk.map(|oid| oid.map_err(|err| git_err(RESET, err))).collect()
+fn walk_count(walk: Revwalk<'_>) -> Result<usize, Error> {
+    walk.try_fold(0, |count, oid| oid.map(|_| count + 1)).map_err(|err| git_err(RESET, err))
 }
 
 fn require_reset_success(output: &Output) -> Result<(), Error> {
@@ -156,12 +134,8 @@ pub fn reset_hard_consequence(
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo, branch_name, target_oid)?;
     require_checked_out_branch(&repo, repo_path, branch_name, target_oid)?;
-    let branch = repo
-        .find_branch(branch_name, BranchType::Local)
-        .map_err(|err| git_err(RESET_CONSEQUENCE, err))?;
-    let tip = branch.get().peel_to_commit().map_err(|err| git_err(RESET_CONSEQUENCE, err))?.id();
     let target = resolve_commit(&repo, target_oid, RESET_CONSEQUENCE)?;
-    let (discarded_commits, commits_truncated) = unreachable_commits(&repo, tip, target.id())?;
+    let (discarded_commits, commits_truncated) = unreachable_commits(&repo, target.id())?;
     let diff = workdir_diff(&repo, target_oid)?;
     let (discarded_paths, paths_truncated) = bounded_diff_paths(&diff)?;
     Ok(OperationConsequence {
@@ -216,15 +190,20 @@ const fn reset_flag(mode: ResetMode) -> &'static str {
     }
 }
 
-fn unreachable_commits(
-    repo: &Repository,
-    tip: Oid,
+fn dropped_walk<'r>(
+    repo: &'r Repository,
     target: Oid,
-) -> Result<(Vec<CommitNode>, bool), Error> {
-    let mut walk = repo.revwalk().map_err(|err| git_err(RESET_CONSEQUENCE, err))?;
+    operation: &'static str,
+) -> Result<Revwalk<'r>, Error> {
+    let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
+    walk.push_head().map_err(|err| git_err(operation, err))?;
+    walk.hide(target).map_err(|err| git_err(operation, err))?;
+    Ok(walk)
+}
+
+fn unreachable_commits(repo: &Repository, target: Oid) -> Result<(Vec<CommitNode>, bool), Error> {
+    let mut walk = dropped_walk(repo, target, RESET_CONSEQUENCE)?;
     walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err(RESET_CONSEQUENCE, err))?;
-    walk.push(tip).map_err(|err| git_err(RESET_CONSEQUENCE, err))?;
-    walk.hide(target).map_err(|err| git_err(RESET_CONSEQUENCE, err))?;
     let mut commits = Vec::new();
     for oid in walk {
         if commits.len() >= MAX_CONSEQUENCE_ENTRIES {

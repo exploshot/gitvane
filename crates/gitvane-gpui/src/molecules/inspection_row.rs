@@ -13,7 +13,7 @@ pub struct InspectionRowHandlers {
 }
 
 fn shrinking(column: Div, width_px: f32) -> Div {
-    column.truncate().flex_shrink().min_w_0().w(px(width_px))
+    column.truncate().flex_shrink_1().min_w_0().w(px(width_px))
 }
 
 pub fn inspection_row(index: usize, row: &InspectionRow, handlers: InspectionRowHandlers) -> Div {

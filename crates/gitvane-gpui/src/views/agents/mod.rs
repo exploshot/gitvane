@@ -35,7 +35,7 @@ use crate::organisms::{
     flow_side_panel, flow_workspace,
 };
 use crate::runtime::RuntimeFuture;
-use crate::shortcuts::TEXT_FIELD_CONTEXT;
+use crate::shortcuts::{TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT};
 use crate::theme;
 use reload_state::{ReloadState, RunsJob};
 use shared_types::AgentRunId;
@@ -1158,7 +1158,13 @@ impl Render for AgentsView {
             .size_full()
             .debug_selector(|| AGENTS_VIEW_SELECTOR.to_owned())
             .track_focus(&self.focus)
-            .when(self.model.focused().is_some(), |view| view.key_context(TEXT_FIELD_CONTEXT))
+            .when_some(self.model.focused(), |view, field| {
+                view.key_context(if matches!(field, FlowField::NodeLabel | FlowField::NodeRole) {
+                    TEXT_FIELD_TAB_OWNER_CONTEXT
+                } else {
+                    TEXT_FIELD_CONTEXT
+                })
+            })
             .capture_any_mouse_down(
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
             )

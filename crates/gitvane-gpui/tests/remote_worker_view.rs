@@ -37,10 +37,15 @@ use gitvane_gpui::model::{
 use gitvane_gpui::molecules::switcher_item_id;
 use gitvane_gpui::remote::{HostSpecsProbe, RemoteRuntime};
 use gitvane_gpui::runtime::RepositoryRuntime;
-use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
+use gitvane_gpui::shortcuts::{
+    APP_SHELL_CONTEXT, FocusNext, FocusPrev, Platform, ShortcutRegistry,
+};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{RepositoryEvent, RepositoryHeader, RepositoryView};
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, px};
+use gpui::prelude::*;
+use gpui::{
+    AppContext, Context, Entity, Render, TestAppContext, VisualTestContext, Window, div, px,
+};
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
@@ -509,6 +514,22 @@ fn recent_row(path: &str, title: &str) -> RowView {
     }
 }
 
+struct ShellFrame {
+    child: Entity<RepositoryView>,
+}
+
+impl Render for ShellFrame {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .key_context(APP_SHELL_CONTEXT)
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
+            .child(self.child.clone())
+    }
+}
+
 fn mount_with_recents(
     cx: &mut TestAppContext,
     runtime: RepositoryRuntime,
@@ -522,17 +543,20 @@ fn mount_with_recents(
     let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
     let (shared_messages, shared_jobs) = (messages.clone(), jobs.clone());
     cx.update(gpui_component::init);
-    let (view, window) = cx.add_window_view(|_, cx| {
-        RepositoryView::new(
-            runtime,
-            path,
-            header(recents),
-            shared_messages,
-            shared_jobs,
-            drafts,
-            cx,
-        )
+    let (frame, window) = cx.add_window_view(|_, cx| ShellFrame {
+        child: cx.new(|cx| {
+            RepositoryView::new(
+                runtime,
+                path,
+                header(recents),
+                shared_messages,
+                shared_jobs,
+                drafts,
+                cx,
+            )
+        }),
     });
+    let view = frame.read_with(window, |frame, _| frame.child.clone());
     (Mounted { view, messages, jobs }, window)
 }
 

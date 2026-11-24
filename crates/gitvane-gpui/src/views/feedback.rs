@@ -20,7 +20,7 @@ use crate::model::{FeedbackAction, FeedbackForm, FeedbackPending};
 use crate::organisms::{FeedbackDialogProps, feedback_dialog};
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::run_on;
-use crate::shortcuts::TEXT_FIELD_CONTEXT;
+use crate::shortcuts::TEXT_FIELD_TAB_OWNER_CONTEXT;
 use crate::theme;
 
 pub struct FeedbackView {
@@ -327,7 +327,7 @@ impl Render for FeedbackView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .key_context(TEXT_FIELD_CONTEXT)
+                .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
                 .on_mouse_down(

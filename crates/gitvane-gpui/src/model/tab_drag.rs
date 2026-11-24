@@ -77,6 +77,10 @@ impl<K: Clone + PartialEq> TabDrag<K> {
         self.active
     }
 
+    pub fn owns_pointer(&self) -> bool {
+        self.active || self.cancelled
+    }
+
     pub fn cancel(&mut self) {
         self.cancelled = true;
         self.active = false;

@@ -54,7 +54,7 @@ use crate::organisms::{
     TypedEditHandler, setting_row, setting_sections, settings_live_effect, settings_page,
     settings_shell, settings_tree, signing_effective_group, signing_row, skeleton_rows,
 };
-use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
+use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::theme;
 use shared_types::durable::KeyboardSettings;
 
@@ -1428,6 +1428,9 @@ impl Render for SettingsView {
         )
         .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
         .track_focus(&self.focus)
+        .when(self.recording.is_some() || self.editing.is_some(), |view| {
+            view.key_context(TAB_OWNER_CONTEXT)
+        })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _: &MouseDownEvent, window, cx| {

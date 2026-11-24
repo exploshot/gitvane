@@ -42,6 +42,7 @@ use crate::organisms::{
     pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
+use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::{pull_request_command_work, spawn_pull_request_command};
 
 mod multiplan;
@@ -519,18 +520,21 @@ impl PullRequestPanel {
         }
     }
 
+    fn search_focused(&self, window: &Window, cx: &App) -> bool {
+        self.search
+            .as_ref()
+            .is_some_and(|search| search.state().focus_handle(cx).is_focused(window))
+    }
+
     fn search_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(search) = &self.search else {
+        let Some(search) = self.search.as_ref().filter(|_| self.search_focused(window, cx)) else {
             return false;
         };
-        if !search.state().focus_handle(cx).is_focused(window) {
-            return false;
-        }
         match event.keystroke.key.as_str() {
             KEY_ENTER | KEY_TAB => window.focus(&self.focus, cx),
             KEY_ESCAPE if self.query.is_empty() => window.focus(&self.focus, cx),
@@ -866,6 +870,7 @@ impl Render for PullRequestPanel {
             .flex()
             .size_full()
             .track_focus(&self.focus)
+            .when(self.search_focused(window, cx), |view| view.key_context(TAB_OWNER_CONTEXT))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),

@@ -289,7 +289,7 @@ impl RepositoryView {
         });
     }
 
-    fn pull_request_search_focused(&self, window: &Window, cx: &App) -> bool {
+    pub(super) fn pull_request_search_focused(&self, window: &Window, cx: &App) -> bool {
         self.searches
             .get(REPO_PR_SEARCH_ID)
             .is_some_and(|search| search.state().focus_handle(cx).is_focused(window))

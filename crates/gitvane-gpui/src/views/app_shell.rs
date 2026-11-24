@@ -46,7 +46,7 @@ use crate::shortcuts::{
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
     PullRepository, PushRepository, RefreshRepositories, ReviewNextFile, ReviewPreviousFile,
     ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository, StageSelected,
-    TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    TEXT_FIELD_TAB_OWNER_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -953,8 +953,8 @@ impl AppShell {
     }
 
     fn chrome_action(&mut self, action: ChromeAction, cx: &mut Context<Self>) {
-        let tab_drag_active = self.tab_drag.as_ref().is_some_and(TabDrag::is_active);
-        if tab_drag_active
+        let tab_drag_owns_pointer = self.tab_drag.as_ref().is_some_and(TabDrag::owns_pointer);
+        if tab_drag_owns_pointer
             && matches!(action, ChromeAction::SelectTab(_) | ChromeAction::CloseTab(_))
         {
             return;
@@ -1931,7 +1931,7 @@ impl Render for AppShell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .key_context(TEXT_FIELD_CONTEXT)
+                    .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         this.palette_key(event, window, cx)
                     }))
@@ -1975,7 +1975,7 @@ impl Render for AppShell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .key_context(TEXT_FIELD_CONTEXT)
+                    .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
                     .track_focus(&self.source_focus)
                     .on_key_down(
                         cx.listener(|this, event: &KeyDownEvent, _, cx| this.source_key(event, cx)),

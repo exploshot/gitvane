@@ -114,7 +114,7 @@ use crate::runtime::{
     DeferredListings, RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop,
 };
 use crate::shortcuts::{
-    REPOSITORY_CONTEXT, ShortcutRegistry, TEXT_FIELD_CONTEXT,
+    REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
 };
 use crate::theme;
 use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
@@ -3196,11 +3196,14 @@ impl RepositoryView {
         }
     }
 
-    fn key_context(&self) -> KeyContext {
+    fn key_context(&self, window: &Window, cx: &App) -> KeyContext {
         let mut context = KeyContext::default();
         context.add(REPOSITORY_CONTEXT);
         if self.switcher_menu.is_some() {
             context.add(TEXT_FIELD_CONTEXT);
+        }
+        if self.switcher_menu.is_some() || self.pull_request_search_focused(window, cx) {
+            context.add(TAB_OWNER_CONTEXT);
         }
         context
     }
@@ -5546,7 +5549,7 @@ impl Render for RepositoryView {
         let view =
             div()
                 .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
-                .key_context(self.key_context())
+                .key_context(self.key_context(window, cx))
                 .track_focus(&self.root_focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     let handled = if event.keystroke.key == KEY_ESCAPE {

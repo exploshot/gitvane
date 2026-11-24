@@ -11,7 +11,7 @@ use crate::element_ids::{
 };
 use crate::organisms::discard_confirmation::modal_frame;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::shortcuts::TEXT_FIELD_CONTEXT;
+use crate::shortcuts::TEXT_FIELD_TAB_OWNER_CONTEXT;
 use crate::theme;
 
 const DIALOG_PRIORITY: usize = 1;
@@ -69,7 +69,7 @@ pub fn review_submit_dialog(
                 ))),
         )
         .track_focus(focus)
-        .key_context(TEXT_FIELD_CONTEXT)
+        .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
         .on_key_down(on_key),
     )
     .with_priority(DIALOG_PRIORITY)

@@ -1,8 +1,7 @@
-use super::sanitize;
+use super::{sanitize, short_sha};
 use shared_types::{CommitNode, GraphPage};
 use std::collections::HashMap;
 
-const SHORT_SHA_LEN: usize = 7;
 const NO_COMMITS: &str = "No commits.\n";
 const NEXT_PREFIX: &str = "next ";
 const LABEL_SEPARATOR: &str = ", ";
@@ -35,8 +34,4 @@ fn line(node: &CommitNode, decorations: &HashMap<String, Vec<String>>) -> String
     text.push_str(&sanitize(&node.summary));
     text.push('\n');
     text
-}
-
-fn short_sha(sha: &str) -> String {
-    sha.chars().take(SHORT_SHA_LEN).collect()
 }

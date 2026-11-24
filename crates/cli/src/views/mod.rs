@@ -87,6 +87,16 @@ const COLUMN_GAP: &str = "  ";
 const REPORT_TRUNCATION_NOTICE: &str =
     "\n[report truncated; use --json to inspect the structured result]\n";
 
+const SHORT_SHA_LEN: usize = 7;
+
+pub fn short_sha(sha: &str) -> String {
+    sha.chars().take(SHORT_SHA_LEN).collect()
+}
+
+pub fn sanitized_line<const N: usize>(fields: [&str; N]) -> String {
+    format!("{}\n", fields.map(sanitize).join(" "))
+}
+
 pub fn sanitize(value: &str) -> String {
     let mut safe = String::new();
     for character in value.chars() {

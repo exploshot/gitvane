@@ -1,9 +1,8 @@
-use super::sanitize;
+use super::{sanitize, short_sha};
 use shared_errors::Error;
 use shared_types::{BranchRef, CommitNode, GraphLayoutRow};
 use std::collections::HashMap;
 
-const SHORT_SHA_LEN: usize = 7;
 const NO_COMMITS: &str = "No commits.\n";
 const INVALID_LAYOUT: &str = "graph layout contains an invalid lane index";
 const LANE_SPACING: usize = 2;
@@ -62,7 +61,7 @@ pub fn render(
         rails[row.lane * LANE_SPACING] = '*';
         output.push_str(rails.iter().collect::<String>().trim_end());
         output.push(' ');
-        output.push_str(&sanitize(&commit.sha.chars().take(SHORT_SHA_LEN).collect::<String>()));
+        output.push_str(&sanitize(&short_sha(&commit.sha)));
         let labels: Vec<_> = refs_by_sha
             .get(commit.sha.as_str())
             .into_iter()

@@ -1,7 +1,7 @@
 use crate::commands::revision::resolve_revision;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
-use crate::views;
+use crate::views::{self, short_sha};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -9,28 +9,29 @@ use shared_errors::Error;
 use shared_types::{
     BranchRef, GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation, RefKind,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_operation::RepositoryOperation;
 
 const COMMAND: &str = "log";
 pub const DEFAULT_LIMIT: u32 = 50;
 const BLAME_COMMAND: &str = "blame";
-const SHORT_FILE_SHA: usize = 8;
 
 pub async fn follow(target: &Target, path: &str) -> Result<Output, Failure> {
     let path = target.path_argument(path)?;
     let result = target.read(ReadOperation::FileHistory { path, revision: None }).await?;
     let ReadResult::FileHistory(entries) = result else { return Err(result_mismatch(COMMAND)) };
-    let mut text = String::new();
-    for entry in &entries {
-        text.push_str(&format!(
-            "{} {} {}\n",
-            entry.sha.chars().take(SHORT_FILE_SHA).collect::<String>(),
-            views::sanitize(&entry.path),
-            views::sanitize(&entry.summary)
-        ));
-    }
+    let text = entries
+        .iter()
+        .map(|entry| {
+            views::sanitized_line([
+                &short_sha(&entry.sha),
+                &entry.author,
+                &entry.path,
+                &entry.summary,
+            ])
+        })
+        .collect::<String>();
     Output::new(COMMAND, &ReadResult::FileHistory(entries), text)
 }
 
@@ -40,15 +41,18 @@ pub async fn blame(target: &Target, path: &str, revision: Option<&str>) -> Resul
         .read(ReadOperation::FileBlame { path, revision: revision.map(str::to_owned) })
         .await?;
     let ReadResult::FileBlame(blame) = result else { return Err(result_mismatch(BLAME_COMMAND)) };
-    let mut text = String::new();
-    for line in &blame.lines {
-        text.push_str(&format!(
-            "{} {} {}\n",
-            line.sha.chars().take(SHORT_FILE_SHA).collect::<String>(),
-            line.number,
-            views::sanitize(&line.content)
-        ));
-    }
+    let text = blame
+        .lines
+        .iter()
+        .map(|line| {
+            views::sanitized_line([
+                &short_sha(&line.sha),
+                &line.author,
+                &line.number.to_string(),
+                &line.content,
+            ])
+        })
+        .collect::<String>();
     Output::new(BLAME_COMMAND, &ReadResult::FileBlame(blame), text)
 }
 const CURSOR_SEPARATOR: char = ':';
@@ -58,10 +62,10 @@ const LIMIT_NOT_A_NUMBER: &str = "limit must be a positive integer";
 const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
+const MALFORMED_SELECTION: &str = "malformed log selection";
 const NEXT_PREFIX: &str = "next ";
 const TRUNCATED_PREFIX: &str = "truncated: ";
 const SEARCH_TRUNCATED: &str = "search stopped at its commit or hit bound\n";
-const SEARCH_SHORT_SHA_CHARS: usize = 7;
 const PATH_CURSOR_KIND: &str = "path-history";
 const PATH_HISTORY_OPERATION: &str = "log";
 const PATH_CURSOR_INVALID: &str = "path history cursor is invalid";
@@ -77,6 +81,22 @@ const REFS_DIGEST_HEX_BYTES: usize = 64;
 const GRAPH_SNAPSHOT_ID_HEX_BYTES: usize = 32;
 const LOG_REMOTE_ENVELOPE_BUDGET_BYTES: usize = shared_types::remote_protocol::MIN_FRAME_BYTES;
 
+fn cursor_rejected(snapshot_id: &str, detail: &str) -> Error {
+    Error::GraphCursorRejected { snapshot_id: snapshot_id.to_owned(), detail: detail.to_owned() }
+}
+
+fn validation(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}
+
+fn encode_json(value: &(impl Serialize + ?Sized), failure: &str) -> Result<Vec<u8>, Error> {
+    serde_json::to_vec(value).map_err(|error| validation(&format!("{failure}: {error}")))
+}
+
+fn commit_sha(sha: &str, oneline: bool) -> String {
+    if oneline { short_sha(sha) } else { sha.to_owned() }
+}
+
 pub async fn search(
     target: &Target,
     request: shared_types::HistorySearchRequest,
@@ -86,18 +106,11 @@ pub async fn search(
     let ReadResult::HistorySearch(outcome) = &result else {
         return Err(result_mismatch(COMMAND));
     };
-    let mut text = String::new();
-    for hit in &outcome.hits {
-        let sha = if oneline {
-            hit.sha.chars().take(SEARCH_SHORT_SHA_CHARS).collect::<String>()
-        } else {
-            hit.sha.clone()
-        };
-        text.push_str(&views::sanitize(&sha));
-        text.push(' ');
-        text.push_str(&views::sanitize(&hit.summary));
-        text.push('\n');
-    }
+    let mut text = outcome
+        .hits
+        .iter()
+        .map(|hit| views::sanitized_line([&commit_sha(&hit.sha, oneline), &hit.summary]))
+        .collect::<String>();
     if outcome.truncated {
         text.push_str(SEARCH_TRUNCATED);
     }
@@ -151,8 +164,7 @@ struct WalkOptions {
 }
 
 pub fn parse_limit(value: &str) -> Result<u32, Error> {
-    let limit: u32 =
-        value.parse().map_err(|_| Error::Validation { reason: LIMIT_NOT_A_NUMBER.to_owned() })?;
+    let limit: u32 = value.parse().map_err(|_| validation(LIMIT_NOT_A_NUMBER))?;
     let bound = git_engine::GraphPageLimits::default().max_page_nodes;
     if limit == 0 || limit > bound {
         return Err(Error::Validation { reason: format!("{LIMIT_OUT_OF_RANGE} (1..={bound})") });
@@ -161,11 +173,10 @@ pub fn parse_limit(value: &str) -> Result<u32, Error> {
 }
 
 pub fn parse_cursor(value: &str) -> Result<GraphCursor, Error> {
-    let (snapshot_id, position) = value
-        .split_once(CURSOR_SEPARATOR)
-        .ok_or_else(|| Error::Validation { reason: MALFORMED_CURSOR.to_owned() })?;
+    let (snapshot_id, position) =
+        value.split_once(CURSOR_SEPARATOR).ok_or_else(|| validation(MALFORMED_CURSOR))?;
     if snapshot_id.is_empty() || position.is_empty() {
-        return Err(Error::Validation { reason: MALFORMED_CURSOR.to_owned() });
+        return Err(validation(MALFORMED_CURSOR));
     }
     Ok(GraphCursor { snapshot_id: snapshot_id.to_owned(), position: position.to_owned() })
 }
@@ -243,7 +254,7 @@ async fn path_history(
     for reference in &refs {
         if let Some(reference) = reference.strip_prefix(HIDDEN_REF_PREFIX) {
             if reference.is_empty() {
-                return Err(Error::Validation { reason: EMPTY_HIDDEN_REF.to_owned() }.into());
+                return Err(validation(EMPTY_HIDDEN_REF).into());
             }
             hidden.push(resolve_revision(target, COMMAND, reference).await?);
         } else {
@@ -261,10 +272,10 @@ async fn path_history(
             positive.extend(branches.into_iter().map(|branch| branch.target_sha));
         }
     }
-    let history =
-        serde_json::to_vec(&(target.repository_path()?, &positive, &hidden)).map_err(|error| {
-            Error::Validation { reason: format!("{PATH_CURSOR_SERIALIZATION_FAILED}: {error}") }
-        })?;
+    let history = encode_json(
+        &(target.repository_path()?, &positive, &hidden),
+        PATH_CURSOR_SERIALIZATION_FAILED,
+    )?;
     let selection = PathLogSelection {
         refs,
         paths: paths.clone(),
@@ -273,64 +284,37 @@ async fn path_history(
     let offset = match cursor {
         Some(cursor) => {
             if cursor.snapshot_id != PATH_CURSOR_KIND {
-                return Err(Error::GraphCursorRejected {
-                    snapshot_id: cursor.snapshot_id,
-                    detail: PATH_CURSOR_INVALID.to_owned(),
-                }
-                .into());
+                return Err(cursor_rejected(&cursor.snapshot_id, PATH_CURSOR_INVALID).into());
             }
             if cursor_hint(&cursor).len() > target.request_limit() {
-                return Err(Error::Validation { reason: PATH_CURSOR_INPUT_BOUND.to_owned() }.into());
+                return Err(validation(PATH_CURSOR_INPUT_BOUND).into());
             }
-            let (offset, encoded) =
-                cursor.position.split_once(SELECTION_SEPARATOR).ok_or_else(|| {
-                    Error::GraphCursorRejected {
-                        snapshot_id: cursor.snapshot_id.clone(),
-                        detail: PATH_CURSOR_MALFORMED.to_owned(),
-                    }
-                })?;
-            let decoded =
-                URL_SAFE_NO_PAD.decode(encoded).map_err(|_| Error::GraphCursorRejected {
-                    snapshot_id: cursor.snapshot_id.clone(),
-                    detail: PATH_CURSOR_MALFORMED.to_owned(),
-                })?;
-            let previous = serde_json::from_slice::<PathLogSelection>(&decoded).map_err(|_| {
-                Error::GraphCursorRejected {
-                    snapshot_id: cursor.snapshot_id.clone(),
-                    detail: PATH_CURSOR_MALFORMED.to_owned(),
-                }
-            })?;
+            let (offset, encoded) = cursor
+                .position
+                .split_once(SELECTION_SEPARATOR)
+                .ok_or_else(|| cursor_rejected(&cursor.snapshot_id, PATH_CURSOR_MALFORMED))?;
+            let decoded = URL_SAFE_NO_PAD
+                .decode(encoded)
+                .map_err(|_| cursor_rejected(&cursor.snapshot_id, PATH_CURSOR_MALFORMED))?;
+            let previous = serde_json::from_slice::<PathLogSelection>(&decoded)
+                .map_err(|_| cursor_rejected(&cursor.snapshot_id, PATH_CURSOR_MALFORMED))?;
             if previous.refs != selection.refs || previous.paths != selection.paths {
-                return Err(Error::GraphCursorRejected {
-                    snapshot_id: cursor.snapshot_id,
-                    detail: PATH_CURSOR_SELECTION_CHANGED.to_owned(),
-                }
-                .into());
+                return Err(
+                    cursor_rejected(&cursor.snapshot_id, PATH_CURSOR_SELECTION_CHANGED).into()
+                );
             }
             if previous.history_digest != selection.history_digest {
-                return Err(Error::GraphCursorRejected {
-                    snapshot_id: cursor.snapshot_id,
-                    detail: PATH_CURSOR_HISTORY_CHANGED.to_owned(),
-                }
-                .into());
+                return Err(
+                    cursor_rejected(&cursor.snapshot_id, PATH_CURSOR_HISTORY_CHANGED).into()
+                );
             }
-            offset.parse::<usize>().map_err(|_| Error::GraphCursorRejected {
-                snapshot_id: PATH_CURSOR_KIND.to_owned(),
-                detail: PATH_CURSOR_POSITION_INVALID.to_owned(),
-            })?
+            offset
+                .parse::<usize>()
+                .map_err(|_| cursor_rejected(PATH_CURSOR_KIND, PATH_CURSOR_POSITION_INVALID))?
         }
         None => 0,
     };
-    let mut commits = HashMap::new();
-    for revision in &positive {
-        for path in &paths {
-            let path = target.repository_tree_path_argument(path)?;
-            let entries = path_history_entries(target, path, revision).await?;
-            for entry in entries {
-                commits.entry(entry.sha.clone()).or_insert(entry);
-            }
-        }
-    }
+    let commits = histories_of(target, &positive, &paths).await?;
     if commits.is_empty()
         && let (Some(revision), Some(path)) = (positive.first(), paths.first())
     {
@@ -338,60 +322,39 @@ async fn path_history(
             Error::RevisionFileNotFound { revision: revision.clone(), path: path.clone() }.into()
         );
     }
-    let mut excluded = HashSet::new();
-    for revision in &hidden {
-        for path in &paths {
-            let path = target.repository_tree_path_argument(path)?;
-            let entries = path_history_entries(target, path, revision).await?;
-            excluded.extend(entries.into_iter().map(|entry| entry.sha));
-        }
-    }
+    let excluded = histories_of(target, &hidden, &paths).await?;
     let mut commits = commits
         .into_iter()
-        .filter_map(|(sha, entry)| (!excluded.contains(&sha)).then_some(entry))
+        .filter_map(|(sha, entry)| (!excluded.contains_key(&sha)).then_some(entry))
         .collect::<Vec<_>>();
     commits.sort_by(|left, right| {
         right.timestamp.cmp(&left.timestamp).then_with(|| left.sha.cmp(&right.sha))
     });
     if offset > commits.len() {
-        return Err(Error::GraphCursorRejected {
-            snapshot_id: PATH_CURSOR_KIND.to_owned(),
-            detail: PATH_CURSOR_OUT_OF_RANGE.to_owned(),
-        }
-        .into());
+        return Err(cursor_rejected(PATH_CURSOR_KIND, PATH_CURSOR_OUT_OF_RANGE).into());
     }
     let end = limit
         .map_or(commits.len(), |value| offset.saturating_add(value as usize).min(commits.len()));
     let page = commits[offset..end].to_vec();
     let next_cursor = (end < commits.len())
         .then(|| {
-            let bytes = serde_json::to_vec(&selection).map_err(|error| Error::Validation {
-                reason: format!("{PATH_CURSOR_SERIALIZATION_FAILED}: {error}"),
-            })?;
+            let bytes = encode_json(&selection, PATH_CURSOR_SERIALIZATION_FAILED)?;
             if bytes.len() > target.request_limit() {
-                return Err(Error::Validation { reason: PATH_CURSOR_INPUT_BOUND.to_owned() }.into());
+                return Err(validation(PATH_CURSOR_INPUT_BOUND).into());
             }
             let position =
                 format!("{}{}{}", end, SELECTION_SEPARATOR, URL_SAFE_NO_PAD.encode(bytes));
             let cursor = GraphCursor { snapshot_id: PATH_CURSOR_KIND.to_owned(), position };
             if cursor_hint(&cursor).len() > target.request_limit() {
-                return Err(Error::Validation { reason: PATH_CURSOR_INPUT_BOUND.to_owned() }.into());
+                return Err(validation(PATH_CURSOR_INPUT_BOUND).into());
             }
             Ok::<_, Failure>(cursor)
         })
         .transpose()?;
-    let mut text = String::new();
-    for entry in &page {
-        let sha = if oneline {
-            entry.sha.chars().take(SEARCH_SHORT_SHA_CHARS).collect::<String>()
-        } else {
-            entry.sha.clone()
-        };
-        text.push_str(&views::sanitize(&sha));
-        text.push(' ');
-        text.push_str(&views::sanitize(&entry.summary));
-        text.push('\n');
-    }
+    let mut text = page
+        .iter()
+        .map(|entry| views::sanitized_line([&commit_sha(&entry.sha, oneline), &entry.summary]))
+        .collect::<String>();
     let cursor_line = next_cursor.as_ref().map(cursor_line);
     if !oneline && let Some(line) = cursor_line.as_deref() {
         text.push_str(line);
@@ -416,6 +379,23 @@ async fn path_history(
 
 fn cursor_line(cursor: &GraphCursor) -> String {
     format!("{NEXT_PREFIX}{}\n", views::sanitize(&cursor_hint(cursor)))
+}
+
+async fn histories_of(
+    target: &Target,
+    revisions: &[String],
+    paths: &[String],
+) -> Result<HashMap<String, shared_types::FileHistoryEntry>, Failure> {
+    let mut commits = HashMap::new();
+    for revision in revisions {
+        for path in paths {
+            let path = target.repository_tree_path_argument(path)?;
+            for entry in path_history_entries(target, path, revision).await? {
+                commits.entry(entry.sha.clone()).or_insert(entry);
+            }
+        }
+    }
+    Ok(commits)
 }
 
 async fn path_history_entries(
@@ -480,11 +460,7 @@ async fn walk(
     let (mut selection, cursor) = if let Some(cursor) = cursor {
         let (selection, cursor) = decode_selection(cursor, target.request_limit())?;
         if selection.refs_digest != refs_digest(&refs)? {
-            return Err(Error::GraphCursorRejected {
-                snapshot_id: cursor.snapshot_id.clone(),
-                detail: "log selection changed".to_owned(),
-            }
-            .into());
+            return Err(cursor_rejected(&cursor.snapshot_id, "log selection changed").into());
         }
         (selection, Some(cursor))
     } else {
@@ -607,9 +583,7 @@ fn checked_log_operation(
     let request = RepositoryOperation::Read(operation.clone());
     let (bytes, bound) = log_operation_size(target, &request)?;
     if bytes > bound {
-        return Err(
-            Error::Validation { reason: "log request exceeds the input bound".to_owned() }.into()
-        );
+        return Err(validation("log request exceeds the input bound").into());
     }
     Ok(operation)
 }
@@ -622,9 +596,7 @@ fn log_operation_size(
     let (bytes, bound) = match remote_bytes {
         Some(bytes) => (bytes, target.request_limit()),
         None => {
-            let bytes = serde_json::to_vec(request).map_err(|error| Error::Validation {
-                reason: format!("log request serialization failed: {error}"),
-            })?;
+            let bytes = encode_json(request, "log request serialization failed")?;
             (bytes.len(), target.request_limit() - LOG_REMOTE_ENVELOPE_BUDGET_BYTES)
         }
     };
@@ -656,9 +628,9 @@ fn log_cursor_budget(
         cursor_budget_bytes: usize::MAX,
     };
     let (bytes, bound) = log_operation_size(target, &RepositoryOperation::Read(probe))?;
-    let available = bound.checked_sub(bytes).ok_or_else(|| Error::Validation {
-        reason: "log request exceeds the input bound".to_owned(),
-    })?;
+    let available = bound
+        .checked_sub(bytes)
+        .ok_or_else(|| validation("log request exceeds the input bound"))?;
     Ok(available.min(git_engine::MAX_STREAMED_LOG_CURSOR_BYTES))
 }
 
@@ -681,9 +653,7 @@ fn encode_selection(
         position: format!("{}{SELECTION_SEPARATOR}{}", cursor.position, selection.refs_digest),
     };
     if cursor_hint(&encoded).len() > bound {
-        return Err(
-            Error::Validation { reason: "log cursor exceeds the input bound".to_owned() }.into()
-        );
+        return Err(validation("log cursor exceeds the input bound").into());
     }
     Ok(encoded)
 }
@@ -693,23 +663,15 @@ fn decode_selection(
     bound: usize,
 ) -> Result<(LogSelection, GraphCursor), Failure> {
     if cursor_hint(&cursor).len() > bound {
-        return Err(Error::GraphCursorRejected {
-            snapshot_id: cursor.snapshot_id,
-            detail: "log selection exceeds the input bound".to_owned(),
-        }
-        .into());
+        return Err(
+            cursor_rejected(&cursor.snapshot_id, "log selection exceeds the input bound").into()
+        );
     }
-    let (position, refs_digest) =
-        cursor.position.rsplit_once(SELECTION_SEPARATOR).ok_or_else(|| {
-            Error::GraphCursorRejected {
-                snapshot_id: cursor.snapshot_id.clone(),
-                detail: "malformed log selection".to_owned(),
-            }
-        })?;
-    let malformed = || Error::GraphCursorRejected {
-        snapshot_id: cursor.snapshot_id.clone(),
-        detail: "malformed log selection".to_owned(),
-    };
+    let (position, refs_digest) = cursor
+        .position
+        .rsplit_once(SELECTION_SEPARATOR)
+        .ok_or_else(|| cursor_rejected(&cursor.snapshot_id, MALFORMED_SELECTION))?;
+    let malformed = || cursor_rejected(&cursor.snapshot_id, MALFORMED_SELECTION);
     if position.is_empty()
         || refs_digest.len() != REFS_DIGEST_HEX_BYTES
         || !refs_digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -725,9 +687,7 @@ fn decode_selection(
 }
 
 fn refs_digest(refs: &[String]) -> Result<String, Failure> {
-    let bytes = serde_json::to_vec(refs).map_err(|error| Error::Validation {
-        reason: format!("log selection serialization failed: {error}"),
-    })?;
+    let bytes = encode_json(refs, "log selection serialization failed")?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
@@ -746,7 +706,7 @@ async fn seed_filter(
             Some(rest) if !rest.is_empty() => {
                 hidden.push(resolve_revision(target, COMMAND, rest).await?);
             }
-            Some(_) => return Err(Error::Validation { reason: EMPTY_HIDDEN_REF.to_owned() }.into()),
+            Some(_) => return Err(validation(EMPTY_HIDDEN_REF).into()),
             None => positive.push(resolve_revision(target, COMMAND, reference).await?),
         }
     }

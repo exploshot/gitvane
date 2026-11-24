@@ -12,6 +12,10 @@ pub struct InspectionRowHandlers {
     pub before: Option<ClickHandler>,
 }
 
+fn shrinking(column: Div, width_px: f32) -> Div {
+    column.truncate().flex_shrink().min_w_0().w(px(width_px))
+}
+
 pub fn inspection_row(index: usize, row: &InspectionRow, handlers: InspectionRowHandlers) -> Div {
     div()
         .flex()
@@ -31,25 +35,19 @@ pub fn inspection_row(index: usize, row: &InspectionRow, handlers: InspectionRow
                 .w(px(theme::INSPECTION_SHA_WIDTH_PX))
                 .font_family(theme::MONO_FONT_FAMILY),
         )
+        .child(shrinking(div().child(row.author.clone()), theme::INSPECTION_AUTHOR_WIDTH_PX))
+        .child(shrinking(muted_text(row.date.clone()), theme::INSPECTION_DATE_WIDTH_PX))
         .child(
-            div()
-                .truncate()
-                .flex_none()
-                .w(px(theme::INSPECTION_AUTHOR_WIDTH_PX))
-                .child(row.author.clone()),
-        )
-        .child(muted_text(row.date.clone()).flex_none().w(px(theme::INSPECTION_DATE_WIDTH_PX)))
-        .child(
-            div()
-                .truncate()
-                .when(row.content.is_some(), |summary| {
-                    summary.flex_none().w(px(theme::INSPECTION_SUMMARY_WIDTH_PX))
-                })
-                .when(row.content.is_none(), |summary| summary.flex_1().min_w_0())
-                .child(row.summary.clone()),
+            shrinking(div().child(row.summary.clone()), theme::INSPECTION_SUMMARY_WIDTH_PX)
+                .when(row.content.is_none(), |summary| summary.flex_1()),
         )
         .children(row.content.clone().map(|content| {
-            div().flex_1().min_w_0().truncate().font_family(theme::MONO_FONT_FAMILY).child(content)
+            div()
+                .flex_1()
+                .min_w(px(theme::INSPECTION_CONTENT_MIN_WIDTH_PX))
+                .truncate()
+                .font_family(theme::MONO_FONT_FAMILY)
+                .child(content)
         }))
         .children(handlers.before.map(|before| {
             text_action(

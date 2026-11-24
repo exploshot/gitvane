@@ -81,7 +81,7 @@ fn unrelated() -> RepositoryResult {
 const DAEMON_VERSION: &str = "test-daemon";
 
 impl RemoteSession for ScriptedSession {
-    fn endpoints(&self) -> Result<Vec<String>, Error> {
+    fn endpoints(&self) -> Result<Vec<String>> {
         Ok(vec![ENDPOINT.to_owned()])
     }
 

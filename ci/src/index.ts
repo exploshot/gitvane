@@ -985,7 +985,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private async cargoLockBody(source: Directory): Promise<File> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withoutEnvVariable(CARGO_NET_OFFLINE)
-      .withExec(['cargo', 'generate-lockfile'])
+      .withExec(['cargo', 'update', '--workspace'])
       .withExec([
         'sh',
         '-ec',
@@ -1758,7 +1758,17 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.licenseAuditBody(source, runId, cargoJobs)
   }
 
+  @func()
+  async licenseNotices(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<File> {
+    await this.fetchCargoRegistry(source)
+    return (await this.licenseNoticesContainer(source, runId, cargoJobs, ['--write'])).file('/src/THIRD_PARTY_NOTICES.txt')
+  }
+
   private async licenseAuditBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+    return (await this.licenseNoticesContainer(source, runId, cargoJobs, [])).stdout()
+  }
+
+  private async licenseNoticesContainer(source: Directory, runId: string, cargoJobs: number, inventoryFlags: string[]): Promise<Container> {
     await dag.container().from(RUST_IMAGE)
       .withMountedCache(CARGO_DENY_HOME_PATH, dag.cacheVolume(CARGO_DENY_HOME_VOLUME), { sharing: CacheSharingMode.Locked })
       .withEnvVariable('CARGO_HOME', CARGO_DENY_HOME_PATH)
@@ -1781,8 +1791,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/src/tools/ci/license_inventory.py', source.file('tools/ci/license_inventory.py'))
       .withFile('/tmp/cargo-license-metadata.json', rust.file('/tmp/cargo-license-metadata.json'))
       .withFile('/tmp/npm-license-audit.json', npm.file('/tmp/npm-license-audit.json'))
-      .withExec(['python3', 'tools/ci/license_inventory.py', 'Cargo.lock', '/tmp/cargo-license-metadata.json', '/tmp/npm-license-audit.json', 'THIRD_PARTY_NOTICES.txt'])
-      .stdout()
+      .withExec(['python3', 'tools/ci/license_inventory.py', 'Cargo.lock', '/tmp/cargo-license-metadata.json', '/tmp/npm-license-audit.json', 'THIRD_PARTY_NOTICES.txt', ...inventoryFlags])
   }
 
   @func()

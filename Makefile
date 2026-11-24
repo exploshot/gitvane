@@ -96,7 +96,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint test generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile test-store-sql lint-musl generate-tauri-mcp-lockfile generate-tauri-mcp-cargo-lockfile test-tauri-mcp check-tauri-mcp test-history-index test-package soak test-desktop-leases test-review-integration test-review-scale test-tauri-wdio test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-fe test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-fast test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus typecheck lint-fe verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures build tauri-build _tauri-build tauri-macos-experimental-build _tauri-macos-experimental-build tauri-bundle gpui-macos-binary gpui-linux-binary
+override GATED_TARGETS := install-cli build-cli fmt lint test generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-license-notices test-store-sql lint-musl generate-tauri-mcp-lockfile generate-tauri-mcp-cargo-lockfile test-tauri-mcp check-tauri-mcp test-history-index test-package soak test-desktop-leases test-review-integration test-review-scale test-tauri-wdio test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-fe test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-fast test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus typecheck lint-fe verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures build tauri-build _tauri-build tauri-macos-experimental-build _tauri-macos-experimental-build tauri-bundle gpui-macos-binary gpui-linux-binary
 override GATE_WRAP :=
 ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)
 ifneq ($(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held),held)
@@ -110,7 +110,7 @@ $(MAKECMDGOALS): gate-wrapped
 gate-wrapped:
 	@python3 $(GATE_SCRIPT) locked-shell --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --wait "$${TE_GATE_LOCK_WAIT}" --goal "$(MAKECMDGOALS)" --log "$(if $(filter verify-fast,$(MAKECMDGOALS)),$(GATE_FAST_LOG),$(GATE_LOG))" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- -eu -o pipefail -c '$(MAKE) --no-print-directory $(MAKECMDGOALS)'
 else
-.PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe test-repository-leases build _tauri-build _tauri-macos-experimental-build
+.PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-license-notices lint-musl typecheck lint-fe test-repository-leases build _tauri-build _tauri-macos-experimental-build
 
 .PHONY: repin
 repin:
@@ -232,6 +232,9 @@ generate-web-lockfile:
 
 generate-cargo-lockfile:
 	$(call export-lockfile,Cargo.lock,cargo-lock)
+
+generate-license-notices:
+	$(call export-lockfile,THIRD_PARTY_NOTICES.txt,license-notices --run-id="$$($(GATE_PRECOMMAND) python3 -c 'import uuid; print(uuid.uuid4())')")
 
 .PHONY: test-store-sql
 test-store-sql:

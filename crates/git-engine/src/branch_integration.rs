@@ -173,7 +173,8 @@ fn local_branch_ref(value: &str) -> Result<String, Error> {
     let name = short_branch_name(value)
         .ok_or_else(|| Error::Validation { reason: LOCAL_BRANCH_REQUIRED.to_owned() })?;
     let qualified = format!("{LOCAL_BRANCH_REF_PREFIX}{name}");
-    branch_name(&qualified).map(|_| qualified)
+    branch_name(&qualified)?;
+    Ok(qualified)
 }
 
 fn merge_message(request: &BranchIntegrationRequest) -> Result<String, Error> {

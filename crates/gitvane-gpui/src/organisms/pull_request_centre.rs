@@ -1,8 +1,9 @@
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, MouseDownEvent, ScrollHandle, Window, div, px, rgb};
+use gpui::{AnyElement, App, Div, Entity, MouseDownEvent, ScrollHandle, Window, div, px, rgb};
+use gpui_component::input::InputState;
 
-use crate::atoms::{ButtonKind, ClickHandler, button, count_badge, muted_text, search_field};
+use crate::atoms::{ButtonKind, ClickHandler, button, count_badge, input_field, muted_text};
 use crate::copy;
 use crate::element_ids::{
     PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID,
@@ -27,9 +28,8 @@ pub struct PullRequestCentreHandlers<'a> {
     pub on_chip: &'a dyn Fn(FilterChipTarget) -> ClickHandler,
     pub filters_panel: Option<AnyElement>,
     pub on_row: &'a dyn Fn(&PullRequestRowView) -> ClickHandler,
-    pub on_search: ClickHandler,
     pub query: &'a str,
-    pub search_focused: bool,
+    pub search: &'a Entity<InputState>,
     pub selected: Option<&'a str>,
     pub scroll: &'a ScrollHandle,
     pub multiplan_body: Option<AnyElement>,
@@ -141,26 +141,20 @@ fn filters_control(
 }
 
 struct Toolbar<'a> {
-    query: &'a str,
-    search_focused: bool,
+    search: &'a Entity<InputState>,
     syncing: bool,
-    on_search: ClickHandler,
     on_sync: ClickHandler,
     filters: Div,
 }
 
 fn toolbar(inputs: Toolbar<'_>) -> Div {
-    let Toolbar { query, search_focused, syncing, on_search, on_sync, filters } = inputs;
+    let Toolbar { search, syncing, on_sync, filters } = inputs;
     div()
         .flex()
         .items_center()
         .justify_end()
         .gap_2()
-        .child(
-            search_field(PR_SEARCH_ID, query, copy::PR_SEARCH_PLACEHOLDER, search_focused)
-                .w(px(theme::PR_SEARCH_WIDTH_PX))
-                .on_click(on_search),
-        )
+        .child(div().id(PR_SEARCH_ID).w(px(theme::PR_SEARCH_WIDTH_PX)).child(input_field(search)))
         .child(filters)
         .child(button(
             ButtonKind::Secondary,
@@ -184,9 +178,8 @@ pub fn pull_request_centre(
         on_chip,
         filters_panel,
         on_row,
-        on_search,
         query,
-        search_focused,
+        search,
         selected,
         scroll,
         multiplan_body,
@@ -221,10 +214,8 @@ pub fn pull_request_centre(
         ),
         None => frame
             .child(toolbar(Toolbar {
-                query,
-                search_focused,
+                search,
                 syncing,
-                on_search,
                 on_sync,
                 filters: filters_control(active, on_filters, filters_panel, on_dismiss_filters),
             }))

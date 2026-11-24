@@ -16,7 +16,7 @@ use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::atoms::{ClickHandler, edited_filter, split_gutter, split_pane_handle};
+use crate::atoms::{ClickHandler, SearchInput, split_gutter, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, KEY_TAB, PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID,
@@ -95,7 +95,7 @@ pub struct PullRequestPanel {
     multiplan: MultiplanTab,
     multiplan_generation: u64,
     query: String,
-    search_focused: bool,
+    search: Option<SearchInput>,
     selected: Option<String>,
     scroll: ScrollHandle,
     detail: SplitLayout,
@@ -128,7 +128,7 @@ impl PullRequestPanel {
             multiplan: MultiplanTab::default(),
             multiplan_generation: 0,
             query: String::new(),
-            search_focused: false,
+            search: None,
             selected: None,
             scroll: ScrollHandle::new(),
             detail: SplitLayout::new(SplitSide::PullRequest),
@@ -445,7 +445,6 @@ impl PullRequestPanel {
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
         self.selected = Some(key.to_owned());
         self.bar.reset();
-        self.search_focused = false;
         cx.notify();
     }
 
@@ -520,18 +519,26 @@ impl PullRequestPanel {
         }
     }
 
-    fn search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        if !self.search_focused {
+    fn search_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(search) = &self.search else {
+            return false;
+        };
+        if !search.state().focus_handle(cx).is_focused(window) {
             return false;
         }
         match event.keystroke.key.as_str() {
-            KEY_ENTER | KEY_TAB => self.search_focused = false,
-            KEY_ESCAPE if self.query.is_empty() => self.search_focused = false,
-            _ => {
-                if let Some(edited) = edited_filter(&self.query, &event.keystroke, cx) {
-                    self.query = edited;
-                }
+            KEY_ENTER | KEY_TAB => window.focus(&self.focus, cx),
+            KEY_ESCAPE if self.query.is_empty() => window.focus(&self.focus, cx),
+            KEY_ESCAPE => {
+                search.set_value("", window, cx);
+                self.query.clear();
             }
+            _ => {}
         }
         cx.notify();
         true
@@ -568,7 +575,7 @@ impl PullRequestPanel {
         reveal_row(&self.visible_groups(), key, &self.scroll);
     }
 
-    fn list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = PullRequestKey::of(&event.keystroke) else {
             return;
         };
@@ -580,12 +587,18 @@ impl PullRequestPanel {
                 }
             }
             PullRequestKey::FocusSearch => {
-                self.search_focused = true;
-                cx.notify();
+                if let Some(search) = &self.search {
+                    search.focus(window, cx);
+                }
             }
             PullRequestKey::Escape => {
                 match escape_step(!self.query.is_empty(), self.selected.is_some()) {
-                    EscapeStep::ClearQuery => self.query.clear(),
+                    EscapeStep::ClearQuery => {
+                        self.query.clear();
+                        if let Some(search) = &self.search {
+                            search.set_value("", window, cx);
+                        }
+                    }
                     EscapeStep::ClearSelection => self.selected = None,
                     EscapeStep::Leave => return,
                 }
@@ -637,7 +650,17 @@ pub struct AccountsSettingsRequested;
 impl EventEmitter<AccountsSettingsRequested> for PullRequestPanel {}
 
 impl Render for PullRequestPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let search_state = self
+            .search
+            .get_or_insert_with(|| {
+                SearchInput::new(copy::PR_SEARCH_PLACEHOLDER, window, cx, |view, query, _, cx| {
+                    view.query = query;
+                    cx.notify()
+                })
+            })
+            .state()
+            .clone();
         let on_filter = |filter: DashboardPullRequestFilter| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_filter(filter, cx)))
         };
@@ -740,12 +763,8 @@ impl Render for PullRequestPanel {
                 &on_action,
             ),
             on_row: &on_row,
-            on_search: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.search_focused = true;
-                cx.notify()
-            })),
             query: &self.query,
-            search_focused: self.search_focused,
+            search: &search_state,
             selected: self.selected.as_deref(),
             scroll: &self.scroll,
             multiplan_body: multiplan,
@@ -851,14 +870,14 @@ impl Render for PullRequestPanel {
                     cx.notify()
                 }),
             )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if this.search_key(event, cx) || this.multiplan_key(event, cx) {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.search_key(event, window, cx) || this.multiplan_key(event, cx) {
                     return;
                 }
                 if this.saved.focused().is_some() {
                     this.saved_key(event, cx)
                 } else {
-                    this.list_key(event, cx)
+                    this.list_key(event, window, cx)
                 }
             }))
             .children(nav)

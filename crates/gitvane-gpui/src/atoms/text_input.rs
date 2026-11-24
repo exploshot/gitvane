@@ -1,60 +1,55 @@
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
-use std::thread::LocalKey;
 
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, Div, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, Global, HighlightStyle, Keystroke, Modifiers, MouseButton, Pixels, Point,
-    SharedString, Stateful, StyledText, TextLayout, UTF16Selection, Window, canvas, div, px, rgb,
-    size,
+    EntityInputHandler, HighlightStyle, Keystroke, Modifiers, MouseButton, Pixels, Point,
+    SharedString, Stateful, StyledText, TextLayout, UTF16Selection, Window, canvas, div, fill, px,
+    rgb, size,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+use crate::element_ids::{
+    KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RIGHT,
+    KEY_TAB,
+};
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 
 const LINE_BREAK: &str = "\n";
-const AT_END: usize = usize::MAX;
 const WORD_CLICKS: usize = 2;
 const LINE_CLICKS: usize = 3;
 const CARET_WIDTH_PX: f32 = 1.0;
-const KEY_BACKSPACE: &str = "backspace";
-const KEY_DELETE: &str = "delete";
-const KEY_LEFT: &str = "left";
-const KEY_RIGHT: &str = "right";
-const KEY_HOME: &str = "home";
-const KEY_END: &str = "end";
 const KEY_SELECT_ALL: &str = "a";
 const KEY_COPY: &str = "c";
 const KEY_CUT: &str = "x";
 const KEY_PASTE: &str = "v";
 
-#[derive(Clone, Copy)]
-struct Caret {
-    field: u64,
-    anchor: usize,
-    cursor: usize,
-}
+struct TextEditor;
 
-const UNCLAIMED: Caret = Caret { field: 0, anchor: AT_END, cursor: AT_END };
+#[derive(Default)]
+struct State {
+    selections: HashMap<u64, (usize, usize)>,
+    active: u64,
+    snapshot: Rc<str>,
+    echo: Rc<str>,
+    preedit: Rc<str>,
+    layout: Option<TextLayout>,
+    editor: Option<Entity<TextEditor>>,
+    dragging: bool,
+}
 
 thread_local! {
-    static CARET: Cell<Caret> = const { Cell::new(UNCLAIMED) };
-    static DRAGGING: Cell<bool> = const { Cell::new(false) };
-    static ECHO: Cell<Rc<str>> = Cell::new(Rc::from(""));
-    static PREEDIT: Cell<Rc<str>> = Cell::new(Rc::from(""));
-    static SNAPSHOT: Cell<Rc<str>> = Cell::new(Rc::from(""));
-    static LAYOUT: Cell<Option<TextLayout>> = const { Cell::new(None) };
+    static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-fn peek<T: Default + Clone + 'static>(key: &'static LocalKey<Cell<T>>) -> T {
-    let value = key.take();
-    key.set(value.clone());
-    value
+fn state<R>(access: impl FnOnce(&mut State) -> R) -> R {
+    STATE.with_borrow_mut(access)
 }
 
 fn field_hash(id: &ElementId) -> u64 {
@@ -64,9 +59,11 @@ fn field_hash(id: &ElementId) -> u64 {
 }
 
 fn claim(field: u64) {
-    if CARET.get().field != field {
-        CARET.set(Caret { field, anchor: AT_END, cursor: AT_END });
-    }
+    state(|current| current.active = field);
+}
+
+fn repaint(cx: &App) {
+    cx.spawn(async |cx| cx.update(|cx| cx.refresh_windows())).detach();
 }
 
 fn boundary(text: &str, index: usize) -> usize {
@@ -78,30 +75,37 @@ fn boundary(text: &str, index: usize) -> usize {
 }
 
 fn previous_boundary(text: &str, index: usize) -> usize {
-    text[..index].char_indices().next_back().map_or(0, |(start, _)| start)
+    text[..index].grapheme_indices(true).next_back().map_or(0, |(start, _)| start)
 }
 
 fn next_boundary(text: &str, index: usize) -> usize {
-    text[index..].chars().next().map_or(index, |next| index + next.len_utf8())
+    text[index..].graphemes(true).next().map_or(index, |next| index + next.len())
 }
 
 fn selection(text: &str) -> (usize, usize) {
-    let caret = CARET.get();
-    (boundary(text, caret.anchor), boundary(text, caret.cursor))
+    state(|current| match current.selections.get(&current.active) {
+        Some(&(anchor, cursor)) if *current.snapshot == *text => {
+            (boundary(text, anchor), boundary(text, cursor))
+        }
+        _ => (text.len(), text.len()),
+    })
 }
 
-fn select(text_len: usize, anchor: usize, cursor: usize) {
-    let normalised = |index: usize| if index >= text_len { AT_END } else { index };
-    CARET.set(Caret { anchor: normalised(anchor), cursor: normalised(cursor), ..CARET.get() });
+fn select(text: &str, anchor: usize, cursor: usize) {
+    state(|current| {
+        current.snapshot = Rc::from(text);
+        current.selections.insert(current.active, (anchor, cursor));
+    });
+}
+
+fn spliced(text: &str, range: Range<usize>, insert: &str) -> String {
+    [&text[..range.start], insert, &text[range.end..]].concat()
 }
 
 fn replaced(text: &str, range: Range<usize>, insert: &str) -> String {
-    let mut edited = String::with_capacity(text.len() + insert.len());
-    edited.push_str(&text[..range.start]);
-    edited.push_str(insert);
-    edited.push_str(&text[range.end..]);
     let end = range.start + insert.len();
-    select(edited.len(), end, end);
+    let edited = spliced(text, range, insert);
+    select(&edited, end, end);
     edited
 }
 
@@ -134,16 +138,16 @@ fn press(field: u64, text: &str, index: usize, click_count: usize, extend: bool)
     } else {
         (index, index)
     };
-    select(text.len(), anchor, cursor);
-    DRAGGING.set(true);
+    select(text, anchor, cursor);
+    state(|current| current.dragging = true);
 }
 
 fn drag(field: u64, text: &str, index: usize) -> bool {
-    if !DRAGGING.get() || CARET.get().field != field {
+    if !state(|current| current.dragging && current.active == field) {
         return false;
     }
     let (anchor, _) = selection(text);
-    select(text.len(), anchor, boundary(text, index));
+    select(text, anchor, boundary(text, index));
     true
 }
 
@@ -167,8 +171,9 @@ fn clipboard_edit(
 ) -> Option<String> {
     match key {
         KEY_SELECT_ALL => {
-            select(text.len(), 0, text.len());
-            Some(text.to_owned())
+            select(text, 0, text.len());
+            repaint(cx);
+            None
         }
         KEY_COPY => {
             copy_selection(text, &selected, cx);
@@ -208,7 +213,7 @@ fn moved(
     (anchor, cursor): (usize, usize),
     selected: &Range<usize>,
     extend: bool,
-) -> Option<String> {
+) -> bool {
     let collapse = !extend && !selected.is_empty();
     let target = match key {
         KEY_LEFT if collapse => selected.start,
@@ -217,43 +222,45 @@ fn moved(
         KEY_RIGHT => next_boundary(text, cursor),
         KEY_HOME => 0,
         KEY_END => text.len(),
-        _ => return None,
+        _ => return false,
     };
-    select(text.len(), if extend { anchor } else { target }, target);
-    Some(text.to_owned())
+    select(text, if extend { anchor } else { target }, target);
+    true
 }
 
-pub(crate) fn edit(text: &str, keystroke: &Keystroke, multiline: bool, cx: &App) -> Option<String> {
-    ECHO.take();
+pub fn edited_text(text: &str, keystroke: &Keystroke, multiline: bool, cx: &App) -> Option<String> {
+    state(|current| current.echo = Rc::from(""));
     let (anchor, cursor) = selection(text);
     let selected = anchor.min(cursor)..anchor.max(cursor);
     let key = keystroke.key.as_str();
-    if keystroke.modifiers.platform || keystroke.modifiers.control {
-        return clipboard_edit(text, selected, key, multiline, cx);
-    }
-    match key {
-        KEY_BACKSPACE => Some(erased(text, selected, false)),
-        KEY_DELETE => Some(erased(text, selected, true)),
-        KEY_ENTER if multiline => Some(replaced(text, selected, LINE_BREAK)),
-        _ => {
-            let extend = keystroke.modifiers.shift;
-            if let Some(moved) = moved(text, key, (anchor, cursor), &selected, extend) {
-                return Some(moved);
+    let edited = if keystroke.modifiers.platform || keystroke.modifiers.control {
+        clipboard_edit(text, selected, key, multiline, cx)
+    } else {
+        match key {
+            KEY_BACKSPACE => Some(erased(text, selected, false)),
+            KEY_DELETE => Some(erased(text, selected, true)),
+            KEY_ENTER if multiline => Some(replaced(text, selected, LINE_BREAK)),
+            _ if moved(text, key, (anchor, cursor), &selected, keystroke.modifiers.shift) => {
+                repaint(cx);
+                None
             }
-            let inserted = keystroke.key_char.as_deref()?;
-            if inserted.is_empty() || inserted.chars().any(char::is_control) {
-                return None;
+            _ => {
+                let inserted = keystroke.key_char.as_deref()?;
+                if inserted.is_empty() || inserted.chars().any(char::is_control) {
+                    return None;
+                }
+                if !key.is_empty() {
+                    state(|current| current.echo = Rc::from(inserted));
+                }
+                Some(replaced(text, selected, inserted))
             }
-            if !key.is_empty() {
-                ECHO.set(Rc::from(inserted));
-            }
-            Some(replaced(text, selected, inserted))
         }
-    }
+    };
+    edited.filter(|edited| edited != text)
 }
 
 pub fn edited_query(query: &str, keystroke: &Keystroke, cx: &App) -> Option<String> {
-    edit(query, keystroke, false, cx)
+    edited_text(query, keystroke, false, cx)
 }
 
 pub fn edited_filter(query: &str, keystroke: &Keystroke, cx: &App) -> Option<String> {
@@ -261,10 +268,6 @@ pub fn edited_filter(query: &str, keystroke: &Keystroke, cx: &App) -> Option<Str
         return (!query.is_empty()).then(String::new);
     }
     edited_query(query, keystroke, cx)
-}
-
-pub fn edited_text(text: &str, keystroke: &Keystroke, multiline: bool, cx: &App) -> Option<String> {
-    edit(text, keystroke, multiline, cx)
 }
 
 pub enum FieldKey {
@@ -310,27 +313,17 @@ fn utf16_range(text: &str, bytes: Range<usize>) -> Range<usize> {
     utf16_at(text, bytes.start)..utf16_at(text, bytes.end)
 }
 
-fn commit_keystroke(text: &str) -> Keystroke {
-    Keystroke {
-        modifiers: Modifiers::default(),
-        key: String::new(),
-        key_char: Some(text.to_owned()),
-    }
-}
-
-struct TextEditor;
-
-struct TextEditorHandle(Entity<TextEditor>);
-
-impl Global for TextEditorHandle {}
-
 fn text_editor(cx: &mut App) -> Entity<TextEditor> {
-    if let Some(handle) = cx.try_global::<TextEditorHandle>() {
-        return handle.0.clone();
+    if let Some(editor) = state(|current| current.editor.clone()) {
+        return editor;
     }
     let created = cx.new(|_| TextEditor);
-    cx.set_global(TextEditorHandle(created.clone()));
+    state(|current| current.editor = Some(created.clone()));
     created
+}
+
+fn snapshot() -> Rc<str> {
+    state(|current| current.snapshot.clone())
 }
 
 impl EntityInputHandler for TextEditor {
@@ -341,7 +334,7 @@ impl EntityInputHandler for TextEditor {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
-        let text = peek(&SNAPSHOT);
+        let text = snapshot();
         let bytes = byte_range(&text, range);
         adjusted_range.replace(utf16_range(&text, bytes.clone()));
         text.get(bytes).map(str::to_owned)
@@ -353,7 +346,7 @@ impl EntityInputHandler for TextEditor {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let text = peek(&SNAPSHOT);
+        let text = snapshot();
         let (anchor, cursor) = selection(&text);
         Some(UTF16Selection {
             range: utf16_range(&text, anchor.min(cursor)..anchor.max(cursor)),
@@ -366,18 +359,18 @@ impl EntityInputHandler for TextEditor {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        let preedit = peek(&PREEDIT);
+        let preedit = state(|current| current.preedit.clone());
         if preedit.is_empty() {
             return None;
         }
-        let text = peek(&SNAPSHOT);
+        let text = snapshot();
         let (_, cursor) = selection(&text);
         let start = utf16_at(&text, cursor);
         Some(start..start + preedit.encode_utf16().count())
     }
 
     fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        PREEDIT.set(Rc::from(""));
+        state(|current| current.preedit = Rc::from(""));
     }
 
     fn replace_text_in_range(
@@ -387,18 +380,25 @@ impl EntityInputHandler for TextEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let composed = !peek(&PREEDIT).is_empty();
-        PREEDIT.set(Rc::from(""));
-        let echoed = ECHO.take();
+        let (composed, echoed) = state(|current| {
+            let composed = !current.preedit.is_empty();
+            current.preedit = Rc::from("");
+            (composed, std::mem::take(&mut current.echo))
+        });
         if !composed && !text.is_empty() && *echoed == *text {
             return;
         }
         if let (false, Some(range)) = (composed, range) {
-            let snapshot = peek(&SNAPSHOT);
+            let snapshot = snapshot();
             let bytes = byte_range(&snapshot, range);
-            select(snapshot.len(), bytes.start, bytes.end);
+            select(&snapshot, bytes.start, bytes.end);
         }
-        window.dispatch_keystroke(commit_keystroke(text), cx);
+        let commit = Keystroke {
+            modifiers: Modifiers::default(),
+            key: String::new(),
+            key_char: Some(text.to_owned()),
+        };
+        window.dispatch_keystroke(commit, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -409,7 +409,7 @@ impl EntityInputHandler for TextEditor {
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
-        PREEDIT.set(Rc::from(new_text));
+        state(|current| current.preedit = Rc::from(new_text));
         window.refresh();
     }
 
@@ -420,8 +420,8 @@ impl EntityInputHandler for TextEditor {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let layout = peek(&LAYOUT)?;
-        let text = peek(&SNAPSHOT);
+        let layout = state(|current| current.layout.clone())?;
+        let text = snapshot();
         let origin = layout.position_for_index(byte_range(&text, range_utf16).start)?;
         Some(Bounds::new(origin, size(px(CARET_WIDTH_PX), layout.line_height())))
     }
@@ -432,8 +432,8 @@ impl EntityInputHandler for TextEditor {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let layout = peek(&LAYOUT)?;
-        Some(utf16_at(&peek(&SNAPSHOT), index_at(&layout, point)))
+        let layout = state(|current| current.layout.clone())?;
+        Some(utf16_at(&snapshot(), index_at(&layout, point)))
     }
 
     fn set_selected_text_range(
@@ -442,19 +442,31 @@ impl EntityInputHandler for TextEditor {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
-        let text = peek(&SNAPSHOT);
+        let text = snapshot();
         let bytes = byte_range(&text, range_utf16);
-        select(text.len(), bytes.start, bytes.end);
+        select(&text, bytes.start, bytes.end);
     }
 }
 
-fn input_registration(text: &str, layout: Option<TextLayout>) -> impl IntoElement {
-    let snapshot: Rc<str> = Rc::from(text);
+fn input_registration(
+    text: &str,
+    layout: Option<TextLayout>,
+    caret: Option<usize>,
+) -> impl IntoElement {
+    let text: Rc<str> = Rc::from(text);
     canvas(
         |bounds, _, _| bounds,
         move |_, bounds, window, cx| {
-            SNAPSHOT.set(snapshot);
-            LAYOUT.set(layout);
+            state(|current| {
+                current.snapshot = text;
+                current.layout = layout.clone();
+            });
+            if let Some(origin) = layout.as_ref().zip(caret).and_then(|(layout, index)| {
+                Some((layout.position_for_index(index)?, layout.line_height()))
+            }) {
+                let caret_bounds = Bounds::new(origin.0, size(px(CARET_WIDTH_PX), origin.1));
+                window.paint_quad(fill(caret_bounds, rgb(theme::palette().text)));
+            }
             if let Some(focus) = window.focused(cx) {
                 let editor = text_editor(cx);
                 window.handle_input(&focus, ElementInputHandler::new(bounds, editor), cx);
@@ -479,16 +491,8 @@ fn pointer_handlers(surface: Div, field: u64, text: &str, layout: TextLayout) ->
                 window.refresh();
             }
         })
-        .on_mouse_up(MouseButton::Left, |_, _, _| DRAGGING.set(false))
-        .on_mouse_up_out(MouseButton::Left, |_, _, _| DRAGGING.set(false))
-}
-
-fn composed(text: &str, cursor: usize, preedit: &str) -> String {
-    let mut shown = String::with_capacity(text.len() + preedit.len());
-    shown.push_str(&text[..cursor]);
-    shown.push_str(preedit);
-    shown.push_str(&text[cursor..]);
-    shown
+        .on_mouse_up(MouseButton::Left, |_, _, _| state(|current| current.dragging = false))
+        .on_mouse_up_out(MouseButton::Left, |_, _, _| state(|current| current.dragging = false))
 }
 
 pub fn editable_text(id: &ElementId, text: &str, placeholder: &'static str, focused: bool) -> Div {
@@ -497,19 +501,20 @@ pub fn editable_text(id: &ElementId, text: &str, placeholder: &'static str, focu
         claim(field);
     }
     let palette = theme::palette();
-    let (anchor, cursor) = selection(text);
-    let preedit = if focused { peek(&PREEDIT) } else { Rc::from("") };
-    let shown = composed(text, cursor, &preedit);
+    let (anchor, cursor) = if focused { selection(text) } else { (0, 0) };
+    let preedit = if focused { state(|current| current.preedit.clone()) } else { Rc::from("") };
+    let shown = spliced(text, cursor..cursor, &preedit);
+    let marked = if preedit.is_empty() {
+        anchor.min(cursor)..anchor.max(cursor)
+    } else {
+        cursor..cursor + preedit.len()
+    };
+    let caret = (focused && marked.is_empty()).then_some(cursor + preedit.len());
     let mut surface = div().relative();
     let mut layout = None;
     if shown.is_empty() {
         surface = surface.text_color(rgb(palette.text_muted)).child(placeholder);
     } else {
-        let marked = if preedit.is_empty() {
-            anchor.min(cursor)..anchor.max(cursor)
-        } else {
-            cursor..cursor + preedit.len()
-        };
         let highlight = HighlightStyle {
             background_color: Some(palette.accent_bg.rgba().into()),
             ..HighlightStyle::default()
@@ -524,7 +529,7 @@ pub fn editable_text(id: &ElementId, text: &str, placeholder: &'static str, focu
         layout = Some(measured);
     }
     if focused {
-        surface = surface.child(input_registration(text, layout));
+        surface = surface.child(input_registration(text, layout, caret));
     }
     surface
 }

@@ -5410,13 +5410,7 @@ enum DiffDock {
 }
 
 impl RepositoryView {
-    fn workbench(
-        &self,
-        bar: Div,
-        body: Div,
-        dock: DiffDock,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn workbench(&self, bar: Div, body: Div, dock: DiffDock, cx: &mut Context<Self>) -> Div {
         let column = surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
             .flex_1();

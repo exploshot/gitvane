@@ -11,7 +11,7 @@ use gpui::{
 };
 use shared_errors::{Error, ReviewCaptureRejection};
 
-use crate::atoms::{edited_text, split_pane_handle};
+use crate::atoms::{SearchInput, edited_text, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
@@ -82,7 +82,7 @@ pub struct ReviewView {
     check_log: Option<CheckLog>,
     check_log_scroll: ScrollHandle,
     check_log_generation: u64,
-    check_log_find_focus: FocusHandle,
+    check_log_find: Option<SearchInput>,
     check_log_find_focus_pending: bool,
 }
 
@@ -126,7 +126,7 @@ impl ReviewView {
             check_log: None,
             check_log_scroll: ScrollHandle::new(),
             check_log_generation: 0,
-            check_log_find_focus: cx.focus_handle(),
+            check_log_find: None,
             check_log_find_focus_pending: false,
         };
         view.load(cx);
@@ -1202,10 +1202,9 @@ impl ReviewView {
         let Some(log) = self.check_log.as_mut() else {
             return;
         };
-        match find_key(log.find().query(), keystroke, cx) {
+        match find_key(keystroke) {
             Some(FindKey::Close) => log.close_find(),
             Some(FindKey::Step(forward)) => self.submit_check_log_find(forward, cx),
-            Some(FindKey::Edit(query)) => log.find_mut().set_query(query),
             None => {}
         }
     }
@@ -1339,9 +1338,26 @@ impl ReviewView {
 
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.check_log_find_focus_pending) {
-            window.focus(&self.check_log_find_focus, cx);
+        let check_log_find = self.check_log_find.get_or_insert_with(|| {
+            SearchInput::new(
+                copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,
+                window,
+                cx,
+                |view, query, _, cx| {
+                    if let Some(log) = view.check_log.as_mut() {
+                        log.find_mut().set_query(query);
+                    }
+                    cx.notify();
+                },
+            )
+        });
+        if let Some(log) = &self.check_log {
+            check_log_find.sync(log.find().query(), window, cx);
         }
+        if std::mem::take(&mut self.check_log_find_focus_pending) {
+            check_log_find.focus(window, cx);
+        }
+        let check_log_find = check_log_find.state().clone();
         let entity = cx.entity();
         let on_action: ReviewHandler = {
             let entity = entity.clone();
@@ -1558,8 +1574,7 @@ impl Render for ReviewView {
                     checks_unavailable: self.model.checks_unavailable(),
                     check_log: self.check_log.as_ref(),
                     check_log_scroll: &self.check_log_scroll,
-                    check_log_find_focus: &self.check_log_find_focus,
-                    check_log_find_focused: self.check_log_find_focus.is_focused(window),
+                    check_log_find: &check_log_find,
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),
                     pending_controls,

@@ -1,13 +1,10 @@
 use gpui::prelude::*;
-use gpui::{App, Div, Keystroke, SharedString, Stateful, div, px};
+use gpui::{Div, Keystroke, SharedString, div, px};
 
-use crate::atoms::{
-    ClickHandler, IconButtonKind, IconName, edited_query, icon_button, search_counter,
-};
+use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button, search_counter};
 use crate::copy;
 use crate::element_ids::{
-    FIND_BAR_SELECTOR, FIND_CLOSE_ID, FIND_NEXT_ID, FIND_PREVIOUS_ID, KEY_DOWN, KEY_ENTER,
-    KEY_ESCAPE, KEY_UP,
+    FIND_BAR_SELECTOR, FIND_CLOSE_ID, FIND_NEXT_ID, FIND_PREVIOUS_ID, KEY_ENTER, KEY_ESCAPE,
 };
 use crate::theme;
 
@@ -20,21 +17,18 @@ pub struct FindBarHandlers {
 pub enum FindKey {
     Close,
     Step(bool),
-    Edit(String),
 }
 
-pub fn find_key(query: &str, keystroke: &Keystroke, cx: &App) -> Option<FindKey> {
+pub fn find_key(keystroke: &Keystroke) -> Option<FindKey> {
     match keystroke.key.as_str() {
         KEY_ESCAPE => Some(FindKey::Close),
         KEY_ENTER => Some(FindKey::Step(!keystroke.modifiers.shift)),
-        KEY_DOWN => Some(FindKey::Step(true)),
-        KEY_UP => Some(FindKey::Step(false)),
-        _ => edited_query(query, keystroke, cx).map(FindKey::Edit),
+        _ => None,
     }
 }
 
 pub fn find_bar(
-    input: Stateful<Div>,
+    input: Div,
     counter: SharedString,
     stepping: bool,
     handlers: FindBarHandlers,

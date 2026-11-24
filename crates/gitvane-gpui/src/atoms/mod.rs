@@ -42,7 +42,7 @@ pub use icon::{
     IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,
 };
 pub use icon_button::{IconButtonKind, icon_button};
-pub use input_field::{SearchInput, input_field};
+pub use input_field::{SearchInput, counted_input_field, input_field, search_counter};
 pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
 pub(crate) use lane_canvas::{arrowhead, stroke};

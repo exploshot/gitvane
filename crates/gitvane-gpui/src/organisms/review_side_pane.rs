@@ -2,24 +2,25 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Div, FocusHandle, KeyDownEvent, MouseButton, ScrollHandle, SharedString, Stateful,
-    div, px, rgb,
+    AnyElement, Div, Entity, KeyDownEvent, ScrollHandle, SharedString, Stateful, div, px, rgb,
 };
+use gpui_component::input::InputState;
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge, log_row,
-    meta_text, pressable, scrolled_rows, search_field, section_title, text_action, virtual_list,
+    BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge,
+    input_field, log_row, meta_text, pressable, scrolled_rows, section_title, text_action,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECK_LOG_BACK_ID, REVIEW_CHECK_LOG_BROWSER_ID,
-    REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FIND_ID, REVIEW_CHECK_LOG_FIND_INPUT_ID,
-    REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_REFRESH_ID, REVIEW_CHECKS_EMPTY_SELECTOR,
-    REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID,
-    REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID,
-    REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID,
-    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id,
-    review_check_id, review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
+    REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FIND_ID, REVIEW_CHECK_LOG_LIST_ID,
+    REVIEW_CHECK_LOG_REFRESH_ID, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_GROUPS_TOGGLE_ID,
+    REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
+    REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
+    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
+    REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id, review_check_id,
+    review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
     review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
@@ -44,8 +45,7 @@ pub struct ReviewSide<'a> {
     pub checks_unavailable: bool,
     pub check_log: Option<&'a CheckLog>,
     pub check_log_scroll: &'a ScrollHandle,
-    pub check_log_find_focus: &'a FocusHandle,
-    pub check_log_find_focused: bool,
+    pub check_log_find: &'a Entity<InputState>,
     pub pending: &'a [PendingRow],
     pub pending_phase: DraftPhase,
     pub pending_controls: PendingControls,
@@ -300,21 +300,12 @@ fn check_log_toolbar(log: &CheckLog, on_action: &ReviewHandler) -> Div {
 
 fn check_log_find(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let key_handler = Rc::clone(on_action);
-    let focus = props.check_log_find_focus.clone();
-    let input = search_field(
-        REVIEW_CHECK_LOG_FIND_INPUT_ID,
-        log.find().query(),
-        copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,
-        props.check_log_find_focused,
-    )
-    .flex_1()
-    .min_w_0()
-    .track_focus(props.check_log_find_focus)
-    .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
-    .on_key_down(move |event: &KeyDownEvent, _, cx| {
-        cx.stop_propagation();
-        key_handler(ReviewAction::CheckLogFindKey(event.keystroke.clone()), cx)
-    });
+    let input = input_field(props.check_log_find).flex_1().min_w_0().on_key_down(
+        move |event: &KeyDownEvent, _, cx| {
+            cx.stop_propagation();
+            key_handler(ReviewAction::CheckLogFindKey(event.keystroke.clone()), cx)
+        },
+    );
     let counter: SharedString = if log.query_pending() {
         SharedString::default()
     } else {

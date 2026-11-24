@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, Context, Div, Entity, Subscription, Window, div};
+use gpui::{App, Context, Div, Entity, SharedString, Subscription, Window, div, rgb};
 use gpui_component::input::{Input, InputEvent, InputState};
 
 use crate::atoms::{IconName, icon};
@@ -7,13 +7,26 @@ use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 
 pub fn input_field(state: &Entity<InputState>) -> Div {
-    div().key_context(TEXT_FIELD_CONTEXT).w_full().child(
-        Input::new(state)
-            .prefix(icon(IconName::Search, theme::palette().text_muted))
-            .cleanable(true)
-            .w_full()
-            .text_sm(),
-    )
+    div().key_context(TEXT_FIELD_CONTEXT).w_full().child(search_input(state))
+}
+
+pub fn counted_input_field(state: &Entity<InputState>, count: SharedString) -> Div {
+    div()
+        .key_context(TEXT_FIELD_CONTEXT)
+        .w_full()
+        .child(search_input(state).suffix(search_counter(count)))
+}
+
+pub fn search_counter(count: SharedString) -> Div {
+    div().flex_none().text_color(rgb(theme::palette().text_muted)).child(count)
+}
+
+fn search_input(state: &Entity<InputState>) -> Input {
+    Input::new(state)
+        .prefix(icon(IconName::Search, theme::palette().text_muted))
+        .cleanable(true)
+        .w_full()
+        .text_sm()
 }
 
 pub struct SearchInput {
@@ -44,6 +57,12 @@ impl SearchInput {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.state.update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    pub fn sync(&self, text: &str, window: &mut Window, cx: &mut App) {
+        if self.state.read(cx).value().to_string() != text {
+            self.set_value(text, window, cx);
+        }
     }
 
     pub fn set_value(&self, value: &str, window: &mut Window, cx: &mut App) {

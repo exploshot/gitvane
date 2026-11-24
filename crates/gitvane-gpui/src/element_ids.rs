@@ -1931,7 +1931,6 @@ pub const REVIEW_CHECK_LOG_LIST_ID: &str = "review-check-log-list";
 pub const REVIEW_CHECK_LOG_BACK_ID: &str = "review-check-log-back";
 pub const REVIEW_CHECK_LOG_REFRESH_ID: &str = "review-check-log-refresh";
 pub const REVIEW_CHECK_LOG_FIND_ID: &str = "review-check-log-find";
-pub const REVIEW_CHECK_LOG_FIND_INPUT_ID: &str = "review-check-log-find-input";
 pub const REVIEW_CHECK_LOG_BROWSER_ID: &str = "review-check-log-browser";
 pub const REVIEW_CHECK_LOG_EMPTY_SELECTOR: &str = "review-check-log-empty";
 pub const REVIEW_SIDE_TAB_OVERVIEW_ID: &str = "review-side-tab-overview";

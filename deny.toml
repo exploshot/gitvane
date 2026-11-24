@@ -111,4 +111,5 @@ wrappers = [
   "daemon-binding",
   "gitvane-daemon",
   "gitvane-cli",
+  "gitvane-gpui",
 ]

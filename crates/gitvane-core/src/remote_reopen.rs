@@ -443,10 +443,6 @@ impl HeadlessSession {
         Ok(self.catalog_state()?.clone())
     }
 
-    fn catalog_holds_grant(&self, grant_id: &RemoteGrantId) -> Result<bool> {
-        Ok(self.catalog_state()?.repositories().iter().any(|known| known.grant_id() == grant_id))
-    }
-
     fn attach_registered(
         &self,
         connection: &HeadlessRemoteConnection,
@@ -569,16 +565,20 @@ impl RemoteSession for HeadlessSession {
             let grant_id = registered.grant_id.clone().ok_or(RemoteConnectError::InvalidCatalog)?;
             let attached = self.attach_registered(connection, &grant_id, registered);
             let Err(primary) = attached else { return attached };
-            if self.catalog_holds_grant(&grant_id)? {
+            let held = self
+                .catalog_state()?
+                .repositories()
+                .iter()
+                .any(|known| known.grant_id() == &grant_id);
+            if held {
                 return Err(primary);
             }
             let release = RepositoryOperation::LiveControl(LiveOperation::ReleaseRepository {
                 grant_id: grant_id.clone(),
             });
             let released = connection.request_host(release).await.and_then(settle_response);
-            connection.release_grant(&grant_id)?;
-            match released {
-                Ok(_) => Err(primary),
+            match released.map(drop).and(connection.release_grant(&grant_id)) {
+                Ok(()) => Err(primary),
                 Err(cleanup) => Err(RemoteConnectError::CleanupFailed {
                     primary: Box::new(primary),
                     cleanup: Box::new(cleanup.into()),
@@ -909,10 +909,7 @@ impl SessionRemoteReopener {
                 });
             }
         }
-        match failure {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
+        failure.map_or(Ok(()), Err)
     }
 
     fn live_endpoint(&self, path: String) -> std::result::Result<String, RemoteConnectError> {
@@ -1057,15 +1054,12 @@ impl SessionRemoteReopener {
         &self,
         location: &RemoteRecentLocation,
     ) -> std::result::Result<Option<Arc<dyn RemoteSession>>, RemoteConnectError> {
+        let host = host_key(location);
         Ok(self
             .state()?
             .sessions
             .iter()
-            .find(|(known, _)| {
-                known.host == location.host
-                    && known.user == location.user
-                    && known.port == location.port
-            })
+            .find(|(known, _)| host_key(known) == host)
             .map(|(_, live)| Arc::clone(&live.session)))
     }
 

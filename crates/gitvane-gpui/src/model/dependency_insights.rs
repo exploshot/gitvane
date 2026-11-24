@@ -104,7 +104,6 @@ pub enum DependencyAction {
     SetPolicyScope(PolicyScope),
     SetPolicyDays(i64),
     TogglePolicyAcknowledged,
-    FocusPolicyField(PolicyField),
     SavePolicy,
     ExtendPolicy(usize),
     RemovePolicy(usize),
@@ -2050,23 +2049,9 @@ impl DependencyInsightsModel {
         self.inventory.form.iter_mut().for_each(|form| form.accepted = !form.accepted);
     }
 
-    pub fn focus_policy_field(&mut self, field: PolicyField) {
-        self.inventory.form.iter_mut().for_each(|form| form.field = field);
-    }
-
-    pub fn advance_policy_field(&mut self) -> bool {
-        let advisories = self.policy_target().is_some_and(|target| !target.advisories.is_empty());
-        self.inventory.form.as_mut().is_some_and(|form| form.next_field(advisories))
-    }
-
-    pub fn policy_field_text(&self) -> Option<&str> {
-        let form = self.inventory.form.as_ref()?;
-        Some(form.text(form.field))
-    }
-
-    pub fn write_policy_field(&mut self, text: String) {
+    pub fn write_policy_field(&mut self, field: PolicyField, text: String) {
         if let Some(form) = self.inventory.form.as_mut() {
-            form.write(form.field, text);
+            form.write(field, text);
         }
     }
 

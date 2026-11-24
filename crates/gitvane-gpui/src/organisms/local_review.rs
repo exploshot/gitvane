@@ -7,7 +7,7 @@ use super::provider_review::{
 };
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, action_click, badge, button,
-    muted_text, pressable, section_title, text_action,
+    edit_action, muted_text, pressable, section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -126,15 +126,18 @@ fn field(
         LocalReviewField::Target => view.target,
         LocalReviewField::Reply => view.reply,
     };
-    labeled_input(
+    let input = text_input(
         local_review_field_id(index),
-        field.label(),
         text,
         field.placeholder(),
-        view.focused == Some(field),
-        theme::FIELD_MIN_HEIGHT_PX,
-        action_click(on_action, LocalReviewAction::Focus(field)),
-    )
+        edit_action(on_action, move |text| LocalReviewAction::Edit(field, text)),
+    );
+    let input = if field == LocalReviewField::Reply {
+        input.on_enter_action(on_action, LocalReviewAction::SendReply)
+    } else {
+        input
+    };
+    labeled_input(field.label(), input)
 }
 
 fn suggestion(

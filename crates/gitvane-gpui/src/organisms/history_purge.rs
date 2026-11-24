@@ -4,7 +4,7 @@ use shared_types::history_purge::{PurgeManifest, PurgeReport};
 use shared_types::repository_insights::HistorySizeReport;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edited_text, muted_text, section_title,
+    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, section_title,
     text_action, text_input, toggle,
 };
 use crate::copy;
@@ -22,15 +22,6 @@ use crate::molecules::{muted_row, option_row, panel_frame};
 use crate::theme;
 
 pub type PurgeHandler = ActionHandler<PurgeAction>;
-
-pub fn purge_typed_text(
-    model: &HistoryPurgeModel,
-    keystroke: &gpui::Keystroke,
-    cx: &gpui::App,
-) -> Option<String> {
-    let field = model.focused()?;
-    edited_text(model.text(field), keystroke, field.multiline(), cx)
-}
 
 fn field_slug(field: PurgeField) -> &'static str {
     match field {
@@ -66,10 +57,9 @@ fn labelled_field(
                 purge_field_id(field_slug(field)),
                 model.text(field),
                 placeholder,
-                model.focused() == Some(field),
-                theme::PURGE_FIELD_MIN_HEIGHT_PX,
+                edit_action(on_action, move |text| PurgeAction::Type(field, text)),
             )
-            .on_click(action_click(on_action, PurgeAction::Focus(field))),
+            .multiline_when(field.multiline(), theme::PURGE_FIELD_MIN_HEIGHT_PX),
         )
         .child(muted_text(help))
 }
@@ -286,16 +276,12 @@ fn preview_step(
         .child(muted_text(copy::HISTORY_PURGE_LFS))
         .child(section_title(copy::HISTORY_PURGE_CONFIRM_LABEL))
         .child(muted_text(copy::history_purge_confirm_hint(name)))
-        .child(
-            text_input(
-                purge_field_id(PURGE_SLUG_CONFIRM),
-                model.text(PurgeField::Confirm),
-                copy::HISTORY_PURGE_CONFIRM_PLACEHOLDER,
-                model.focused() == Some(PurgeField::Confirm),
-                theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
-            )
-            .on_click(action_click(on_action, PurgeAction::Focus(PurgeField::Confirm))),
-        )
+        .child(text_input(
+            purge_field_id(PURGE_SLUG_CONFIRM),
+            model.text(PurgeField::Confirm),
+            copy::HISTORY_PURGE_CONFIRM_PLACEHOLDER,
+            edit_action(on_action, |text| PurgeAction::Type(PurgeField::Confirm, text)),
+        ))
         .children(model.busy().then(|| muted_text(copy::HISTORY_PURGE_RUNNING)))
         .child(
             div()

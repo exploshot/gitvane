@@ -3,8 +3,8 @@ use gpui::{AnyElement, Div, div};
 use shared_types::provider::{ProviderKind, ProviderSignInStatus};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, muted_text, provider_descriptor,
-    section_title, text_action,
+    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, provider_descriptor,
+    section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -38,20 +38,25 @@ fn field_row(
     field: AccountField,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
-    let height = if field.multiline() {
-        theme::TRUSTED_ROOT_MIN_HEIGHT_PX
-    } else {
-        theme::FIELD_MIN_HEIGHT_PX
-    };
     labeled_input(
-        account_field_id(field.label()),
         field.label(),
-        &shown(form, field),
-        field.placeholder(),
-        form.focused() == Some(field),
-        height,
-        action_click(on_action, AccountAction::Focus(field)),
+        text_input(
+            account_field_id(field.label()),
+            &shown(form, field),
+            field.placeholder(),
+            edit_action(on_action, move |text| AccountAction::Edit(field, text)),
+        )
+        .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
+        .on_enter_action(on_action, enter_action(field)),
     )
+}
+
+fn enter_action(field: AccountField) -> AccountAction {
+    if field == AccountField::Prefixes {
+        AccountAction::BindPrefixes
+    } else {
+        AccountAction::Submit
+    }
 }
 
 fn menu_action(open: bool, menu: AccountMenu) -> AccountAction {

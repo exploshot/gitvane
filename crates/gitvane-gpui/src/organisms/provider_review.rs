@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, Keystroke, ScrollHandle, SharedString, Stateful, Window, div,
-    px, relative, rgb,
+    AnyElement, App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div, px,
+    relative, rgb,
 };
 
 use crate::atoms::{
@@ -51,6 +51,7 @@ pub enum ReviewAction {
     OpenSubmit(ReviewVerdict),
     SubmitReview,
     CancelSubmit,
+    TypeBody(String),
     SelectSideTab(ReviewSideTab),
     RevealThread(usize),
     OpenCheck(String),
@@ -61,7 +62,6 @@ pub enum ReviewAction {
     OpenCheckLogFind,
     CloseCheckLogFind,
     StepCheckLogFind(bool),
-    CheckLogFindKey(Keystroke),
     SetMode(ReviewMode),
     SaveDraftComment,
     CancelDraftComment,

@@ -6,17 +6,13 @@ use gitvane_core::remote_workers::{
     RemoteWorkerLaunch, RemoteWorkerOutputEvent, RemoteWorkerProfile,
 };
 use gpui::prelude::*;
-use gpui::{
-    AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity,
-    Window, div,
-};
+use gpui::{AsyncApp, Context, Div, WeakEntity, div};
 use shared_errors::{Error, Result};
 use shared_types::remote_consent::ResourceBundleStatus;
 use shared_types::remote_workers::MAX_WORKER_TASK_INPUT_BYTES;
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
 
 use super::RepositoryView;
-use crate::atoms::edited_text;
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{RemoteWorkersModel, SessionKey};
@@ -34,11 +30,10 @@ pub(super) struct WorkersState {
     truncation_reported: Option<String>,
     blocked: bool,
     bundle: ResourceBundleStatus,
-    pub(super) focus: FocusHandle,
 }
 
 impl WorkersState {
-    pub(super) fn new(focus: FocusHandle) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             model: RemoteWorkersModel::default(),
             session: None,
@@ -47,7 +42,6 @@ impl WorkersState {
             truncation_reported: None,
             blocked: false,
             bundle: ResourceBundleStatus::Unknown,
-            focus,
         }
     }
 }
@@ -289,6 +283,11 @@ impl RepositoryView {
                 }
             }
             WorkerAction::PickProfile(_) => self.workers.profile_menu_open = false,
+            WorkerAction::Type(text) => {
+                if text.len() <= MAX_WORKER_TASK_INPUT_BYTES {
+                    self.workers.input = text;
+                }
+            }
             WorkerAction::Launch => {
                 self.workers.profile_menu_open = false;
                 self.launch_worker(&endpoint, cx);
@@ -363,7 +362,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub(super) fn workers_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn workers_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let endpoint = self.worker_endpoint()?;
         let entity = cx.entity();
         let on_action: WorkerHandler =
@@ -376,7 +375,6 @@ impl RepositoryView {
             selected,
             menu_open: self.workers.profile_menu_open,
             input: &self.workers.input,
-            input_focused: self.workers.focus.is_focused(window),
             loading: model.profiles_loading(&endpoint),
             load_failed: model.profiles_error(&endpoint).is_some(),
             pending: model.pending(&endpoint),
@@ -390,24 +388,6 @@ impl RepositoryView {
             ),
             run: model.run(&endpoint),
         };
-        Some(
-            div()
-                .track_focus(&self.workers.focus)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                        window.focus(&this.workers.focus, cx)
-                    }),
-                )
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if let Some(text) = edited_text(&this.workers.input, &event.keystroke, true, cx)
-                        && text.len() <= MAX_WORKER_TASK_INPUT_BYTES
-                    {
-                        this.workers.input = text;
-                        cx.notify();
-                    }
-                }))
-                .child(remote_worker_panel(&panel, &on_action)),
-        )
+        Some(div().child(remote_worker_panel(&panel, &on_action)))
     }
 }

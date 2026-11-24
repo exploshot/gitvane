@@ -24,11 +24,14 @@ use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 
 pub type BeginEditHandler = Rc<dyn Fn(&'static str, &mut App)>;
+pub type TypedEditHandler = Rc<dyn Fn(&'static str, String, &mut App)>;
 
 #[derive(Clone)]
 pub struct SettingRowHandlers {
     pub edit: ActionHandler<SettingEdit>,
     pub begin: BeginEditHandler,
+    pub typed: TypedEditHandler,
+    pub commit: ActionHandler<()>,
     pub shortcut: ShortcutHandler,
 }
 
@@ -90,7 +93,7 @@ fn editable_field(
     enabled: bool,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    let begin = Rc::clone(&handlers.begin);
+    let typed = Rc::clone(&handlers.typed);
     let shown = match editing {
         Some(buffer) => buffer,
         None => current,
@@ -99,15 +102,13 @@ fn editable_field(
         setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER),
         shown,
         copy::SETTINGS_TEXT_PLACEHOLDER,
-        editing.is_some(),
-        theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
+        move |text, _, cx| {
+            if enabled {
+                typed(key, text, cx);
+            }
+        },
     )
-    .cursor_text()
-    .on_click(move |_, _, cx| {
-        if enabled {
-            begin(key, cx);
-        }
-    });
+    .on_enter_action(&handlers.commit, ());
     div()
         .debug_selector(move || {
             setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER).to_string()

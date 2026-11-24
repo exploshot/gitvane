@@ -2,26 +2,26 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent, Window, div};
+use gpui::{App, ClipboardItem, Context, Div, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::MutationResult;
 
 use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::{FieldKey, field_key};
+use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
-    BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction, ManagementBatch,
-    ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab, MenuAction,
-    RepositorySettingsTab, RepositorySubview, SubtreeMode, branch_busy_blocker,
+    BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
+    ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
+    ManagementTab, MenuAction, RepositorySettingsTab, RepositorySubview, SubtreeMode,
+    branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
     management_toolbar, submodule_inspector,
 };
 use crate::runtime::RuntimeFuture;
-use crate::shortcuts::TEXT_FIELD_CONTEXT;
 
 impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
@@ -167,7 +167,6 @@ impl RepositoryView {
                     }
                 }
             }
-            ManagementAction::FocusField(field) => self.management.focus_field(field),
             ManagementAction::ToggleOption => self.management.toggle_option(),
             ManagementAction::OpenWorktree(index) => {
                 match self.management.worktree_path(index).map(PathBuf::from) {
@@ -458,7 +457,7 @@ impl RepositoryView {
         Some(management_toolbar(Some(active), enabled, &self.management_handler(cx)))
     }
 
-    pub(super) fn management_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn management_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
@@ -469,7 +468,7 @@ impl RepositoryView {
             .base_label()
             .filter(|_| tab == ManagementTab::BranchHealth)
             .map(|label| health_base_picker(label, self.management.base_choices(), &handler));
-        let form = self.management_form(window, cx).or_else(|| {
+        let form = self.management_form(cx).or_else(|| {
             (tab == ManagementTab::Submodules).then(|| self.submodule_inspector(&handler)).flatten()
         });
         let form = match picker {
@@ -508,42 +507,31 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn management_form(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn management_form(&self, cx: &mut Context<Self>) -> Option<Div> {
         let spec = self.form_spec()?;
-        let focus = self.management_focus.clone();
-        let focused = self.management.focused_field().filter(|_| focus.is_focused(window));
-        let shell = div().track_focus(&focus).key_context(TEXT_FIELD_CONTEXT).on_key_down(
-            cx.listener(|this, event: &KeyDownEvent, _, cx| this.management_key(event, cx)),
-        );
+        let shell = div().track_focus(&self.management_focus);
         let form = ManagementForm {
             spec,
             drafts: self.management.drafts(),
-            focused,
             option_enabled: self.management.option_enabled(),
-            focus,
         };
-        Some(management_form(form, shell, &self.management_handler(cx)))
+        Some(management_form(
+            form,
+            shell,
+            &self.management_handler(cx),
+            &self.draft_edit_handler(cx),
+        ))
     }
 
-    pub(super) fn management_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(spec) = self.form_spec() else {
-            return;
-        };
-        let Some(text) = self.management.focused_text() else {
-            return;
-        };
-        match field_key(text, &event.keystroke, false, cx) {
-            FieldKey::Submit => self.management_action(spec.submit, cx),
-            FieldKey::Next => {
-                self.management.focus_next(spec.fields.len());
+    pub(super) fn draft_edit_handler(&self, cx: &mut Context<Self>) -> ActionHandler<DraftEdit> {
+        let entity = cx.entity();
+        Rc::new(move |edit: DraftEdit, cx: &mut App| {
+            entity.update(cx, |view, cx| {
+                view.management.focus_field(edit.index);
+                view.management.edit_focused(|_| Some(edit.text));
                 cx.notify();
-            }
-            FieldKey::Edit(edited) => {
-                self.management.edit_focused(|_| Some(edited));
-                cx.notify();
-            }
-            FieldKey::Leave | FieldKey::Idle => {}
-        }
+            })
+        })
     }
 
     pub(super) fn management_handler(&self, cx: &mut Context<Self>) -> ManagementHandler {

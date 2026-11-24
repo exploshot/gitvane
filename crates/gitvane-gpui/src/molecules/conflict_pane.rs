@@ -1,12 +1,12 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, ElementId, SharedString, div, px, rgb};
 
-use crate::atoms::{diff_line, muted_text, section_title};
+use crate::atoms::{TextInput, diff_line, muted_text, section_title};
 use crate::copy;
 use crate::model::{Emphasis, PaneText};
 use crate::theme;
 
-pub fn conflict_editor_pane(id: SharedString, title: &'static str, field: Stateful<Div>) -> Div {
+pub fn conflict_editor_pane(id: SharedString, title: &'static str, field: TextInput) -> Div {
     pane_frame(id, title, field)
 }
 

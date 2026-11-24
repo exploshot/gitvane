@@ -6,7 +6,6 @@ use shared_types::{
 };
 use workspace_runtime::local_agent_review::ReviewCancel;
 
-use super::form_focus::FieldFocus;
 use super::provider_review::ReviewAvailability;
 use super::rebase::short_oid;
 use super::repository::LoadGate;
@@ -52,8 +51,6 @@ pub enum LocalReviewField {
 }
 
 impl LocalReviewField {
-    pub const ORDERED: [Self; 3] = [Self::Head, Self::Target, Self::Reply];
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Head => copy::LOCAL_REVIEW_HEAD_LABEL,
@@ -95,7 +92,7 @@ impl LocalReviewTab {
 pub enum LocalReviewAction {
     SelectTab(LocalReviewTab),
     Close,
-    Focus(LocalReviewField),
+    Edit(LocalReviewField, String),
     AdvanceHead,
     RunChecks,
     Ask(MergeChoice),
@@ -159,7 +156,6 @@ pub struct LocalReviewView<'a> {
     pub head: &'a str,
     pub target: &'a str,
     pub reply: &'a str,
-    pub focused: Option<LocalReviewField>,
     pub pending: Option<MergeChoice>,
     pub agent: Option<&'a AgentReviewDigest>,
     pub history: &'a [String],
@@ -175,7 +171,6 @@ pub struct LocalReviewModel {
     head: String,
     target: String,
     reply: String,
-    focus: FieldFocus<LocalReviewField>,
     selected: Option<String>,
     file: Option<usize>,
     tab: LocalReviewTab,
@@ -381,18 +376,6 @@ impl LocalReviewModel {
         }
     }
 
-    pub fn focused(&self) -> Option<LocalReviewField> {
-        self.focus.current()
-    }
-
-    pub fn focus(&mut self, field: Option<LocalReviewField>) {
-        self.focus.set(field);
-    }
-
-    pub fn focus_next(&mut self) {
-        self.focus.advance(&LocalReviewField::ORDERED);
-    }
-
     pub fn select_thread(&mut self, id: String) {
         self.selected = Some(id);
     }
@@ -521,7 +504,6 @@ impl LocalReviewModel {
             head: &self.head,
             target: &self.target,
             reply: &self.reply,
-            focused: self.focus.current(),
             pending: self.pending,
             agent: snapshot.agent.as_ref(),
             history: &snapshot.history,

@@ -1,12 +1,12 @@
 use super::discard_confirmation;
 use gpui::prelude::*;
-use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
+use gpui::{Div, ScrollHandle, SharedString, div, px};
 use shared_types::RebaseAction;
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, muted_text, section_title,
-    text_action,
+    ActionHandler, BadgeTone, ButtonKind, TextInput, action_click, badge, button, edit_action,
+    muted_text, section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -27,9 +27,9 @@ use crate::element_ids::{
 };
 use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, HunkState,
-    IntegrationDialog, OperationAction, OperationKind, PageMove, RebaseDraft, RecoveryRow,
-    ResultEditor, SessionRow, StepMove, UndoOffer, integration_commits_line, integration_label,
-    integration_slug, short_oid,
+    IntegrationDialog, OperationAction, OperationKind, PageMove, RebaseDraft, RebaseTyped,
+    RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer, integration_commits_line,
+    integration_label, integration_slug, short_oid,
 };
 use crate::molecules::{
     HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state,
@@ -364,7 +364,7 @@ pub fn integration_undo(offer: &UndoOffer, on_action: &ActionHandler<OperationAc
 pub fn conflicts_panel(
     model: &ConflictsModel,
     on_action: &ActionHandler<OperationAction>,
-    result_field: Option<Stateful<Div>>,
+    result_field: Option<TextInput>,
     hunk_scroll: &ScrollHandle,
 ) -> Div {
     let header =
@@ -506,19 +506,15 @@ fn bounds_field(
     id: &'static str,
     label: &'static str,
     placeholder: &'static str,
-    on_action: &ActionHandler<OperationAction>,
+    on_type: &ActionHandler<RebaseTyped>,
 ) -> Div {
-    let handler = Rc::clone(on_action);
-    labeled_input(
+    let input = text_input(
         id,
-        label,
         draft.bounds_text(field),
         placeholder,
-        draft.bounds_editing() == Some(field),
-        theme::REBASE_BOUNDS_MIN_HEIGHT_PX,
-        move |_, _, cx| handler(OperationAction::EditBounds(field), cx),
-    )
-    .flex_1()
+        edit_action(on_type, move |text| RebaseTyped::Bounds(field, text)),
+    );
+    labeled_input(label, input).flex_1()
 }
 fn rebase_preview(draft: &RebaseDraft) -> Div {
     let lines = draft.preview();
@@ -578,6 +574,7 @@ pub fn rebase_panel(
     draft: &RebaseDraft,
     replacing: bool,
     on_action: &ActionHandler<OperationAction>,
+    on_type: &ActionHandler<RebaseTyped>,
 ) -> Div {
     panel_frame(REBASE_PANEL_SELECTOR)
         .child(
@@ -600,7 +597,7 @@ pub fn rebase_panel(
                     REBASE_UPSTREAM_ID,
                     copy::REBASE_UPSTREAM_LABEL,
                     copy::REBASE_UPSTREAM_PLACEHOLDER,
-                    on_action,
+                    on_type,
                 ))
                 .child(bounds_field(
                     draft,
@@ -608,7 +605,7 @@ pub fn rebase_panel(
                     REBASE_HEAD_ID,
                     copy::REBASE_HEAD_LABEL,
                     copy::REBASE_HEAD_PLACEHOLDER,
-                    on_action,
+                    on_type,
                 ))
                 .child(
                     button(
@@ -627,6 +624,7 @@ pub fn rebase_panel(
             let handler = Rc::clone(on_action);
             let dismiss = Rc::clone(on_action);
             let pick = Rc::clone(on_action);
+            let typed = Rc::clone(on_type);
             let on_pick: ActionHandler<RebaseAction> =
                 Rc::new(move |action, cx| pick(OperationAction::SetStepAction(index, action), cx));
             rebase_step_row(
@@ -648,7 +646,7 @@ pub fn rebase_panel(
                         on_action,
                         OperationAction::MoveStep(index, StepMove::Down),
                     )),
-                    on_edit: Box::new(action_click(on_action, OperationAction::EditStep(index))),
+                    on_edit: Rc::new(move |text, cx| typed(RebaseTyped::Step(index, text), cx)),
                     on_select: Box::new(action_click(
                         on_action,
                         OperationAction::SelectStep(index),

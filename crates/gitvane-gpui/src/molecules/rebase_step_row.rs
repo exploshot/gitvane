@@ -8,7 +8,7 @@ use shared_types::RebaseAction;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, MouseDownHandler,
-    badge, button, icon_button, muted_text, text_input,
+    badge, button, edit_action, icon_button, muted_text, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -33,7 +33,7 @@ pub struct RebaseStepHandlers {
     pub on_pick: ActionHandler<RebaseAction>,
     pub on_up: ClickHandler,
     pub on_down: ClickHandler,
-    pub on_edit: ClickHandler,
+    pub on_edit: ActionHandler<String>,
     pub on_select: ClickHandler,
     pub on_drop: DropHandler,
 }
@@ -174,14 +174,9 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 rebase_message_id(row.index),
                 message,
                 copy::REBASE_MESSAGE_PLACEHOLDER,
-                row.editing,
-                theme::REBASE_MESSAGE_MIN_HEIGHT_PX,
+                edit_action(&on_edit, |text| text),
             )
-            .cursor_text()
-            .on_click(move |event, window, cx| {
-                cx.stop_propagation();
-                on_edit(event, window, cx)
-            })
+            .multiline(theme::REBASE_MESSAGE_MIN_HEIGHT_PX)
         }))
 }
 

@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 
 use crate::atoms::{
-    ActionHandler, action_click, muted_text, section_title, stepper, text_action, text_input,
+    ActionHandler, action_click, edit_action, muted_text, section_title, stepper, text_action,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,10 +26,9 @@ fn field_row(
         model_field_id(label),
         form.text(field),
         field.placeholder(form.lane()),
-        form.focused() == Some(field),
-        theme::FIELD_MIN_HEIGHT_PX,
+        edit_action(on_action, move |text| ModelFormAction::Edit(field, text)),
     )
-    .on_click(action_click(on_action, ModelFormAction::Focus(field)));
+    .on_enter_action(on_action, ModelFormAction::Submit);
     div().flex().flex_col().gap_1().child(section_title(label)).child(input)
 }
 

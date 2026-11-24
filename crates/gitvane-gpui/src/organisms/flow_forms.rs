@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div};
 
-use crate::atoms::{ActionHandler, ButtonKind, action_click, button};
+use crate::atoms::{ActionHandler, ButtonKind, action_click, button, edit_action, text_input};
 use crate::copy;
 use crate::element_ids::{
     FLOW_CREATE_ID, FLOW_DIALOG_CANCEL_ID, FLOW_DIALOG_SELECTOR, FLOW_IMPORT_FILE_ID,
@@ -35,13 +35,16 @@ fn dialog(input: Div, actions: impl IntoIterator<Item = Stateful<Div>>) -> Div {
 fn new_flow_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
     dialog(
         labeled_input(
-            FLOW_NAME_ID,
             copy::FLOW_NAME_PLACEHOLDER,
-            model.text(FlowField::NewName),
-            copy::FLOW_NAME_PLACEHOLDER,
-            model.focused() == Some(FlowField::NewName),
-            theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
-            action_click(on_action, FlowAction::Focus(FlowField::NewName)),
+            text_input(
+                FLOW_NAME_ID,
+                model.text(FlowField::NewName),
+                copy::FLOW_NAME_PLACEHOLDER,
+                edit_action(on_action, |text| FlowAction::Edit(FlowField::NewName, text)),
+            )
+            .on_focus_action(on_action, FlowAction::Focus(FlowField::NewName))
+            .on_enter_action(on_action, FlowAction::Create)
+            .autofocus(true),
         ),
         [
             cancel_button(FlowAction::CloseNew, on_action),
@@ -59,13 +62,16 @@ fn new_flow_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>
 fn import_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
     dialog(
         labeled_input(
-            FLOW_IMPORT_TEXT_ID,
             copy::FLOWS_IMPORT_TEXT_LABEL,
-            model.text(FlowField::ImportText),
-            copy::FLOWS_IMPORT_TEXT_PLACEHOLDER,
-            model.focused() == Some(FlowField::ImportText),
-            theme::FLOW_IMPORT_TEXT_MIN_HEIGHT_PX,
-            action_click(on_action, FlowAction::Focus(FlowField::ImportText)),
+            text_input(
+                FLOW_IMPORT_TEXT_ID,
+                model.text(FlowField::ImportText),
+                copy::FLOWS_IMPORT_TEXT_PLACEHOLDER,
+                edit_action(on_action, |text| FlowAction::Edit(FlowField::ImportText, text)),
+            )
+            .multiline(theme::FLOW_IMPORT_TEXT_MIN_HEIGHT_PX)
+            .on_focus_action(on_action, FlowAction::Focus(FlowField::ImportText))
+            .autofocus(true),
         ),
         [
             button(

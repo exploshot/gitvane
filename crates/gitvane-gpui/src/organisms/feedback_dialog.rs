@@ -3,8 +3,9 @@ use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
 use shared_types::{FeedbackAttachment, FeedbackAttachmentKind};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, log_row, meta_text,
-    muted_text, scrolled_rows, section_title, text_action, toggle, virtual_list,
+    ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, edit_action, log_row,
+    meta_text, muted_text, scrolled_rows, section_title, text_action, text_input, toggle,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,7 +15,7 @@ use crate::element_ids::{
     feedback_remove_id,
 };
 use crate::model::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
-use crate::molecules::{field_row_flagged, focus_segment, labeled_input, segmented_control};
+use crate::molecules::{field_row, focus_segment, labeled_input, segmented_control};
 use crate::theme;
 
 const BASE64_GROUP_CHARS: usize = 4;
@@ -36,29 +37,24 @@ fn field_id(field: FeedbackField) -> &'static str {
     }
 }
 
-fn field_row(form: &FeedbackForm, field: FeedbackField, props: &FeedbackDialogProps) -> Div {
-    let focused = form.focused() == Some(field);
-    let click = action_click(props.on_action, FeedbackAction::Focus(field));
-    if field.multiline() {
-        return labeled_input(
-            field_id(field),
-            field.label(),
-            form.text(field),
-            field.placeholder(),
-            focused,
-            theme::FEEDBACK_DESCRIPTION_MIN_HEIGHT_PX,
-            click,
-        );
-    }
-    field_row_flagged(
-        SharedString::from(field_id(field)),
-        field.label(),
+fn feedback_field_row(
+    form: &FeedbackForm,
+    field: FeedbackField,
+    props: &FeedbackDialogProps,
+) -> Div {
+    let input = text_input(
+        field_id(field),
         form.text(field),
         field.placeholder(),
-        focused,
-        field == FeedbackField::Email && form.email_invalid(),
-        click,
+        edit_action(props.on_action, move |text| FeedbackAction::Edit(field, text)),
     )
+    .on_enter_action(props.on_action, FeedbackAction::Submit)
+    .invalid(field == FeedbackField::Email && form.email_invalid())
+    .multiline_when(field.multiline(), theme::FEEDBACK_DESCRIPTION_MIN_HEIGHT_PX);
+    if field.multiline() {
+        return labeled_input(field.label(), input);
+    }
+    field_row(SharedString::from(field_id(field)), field.label(), input)
 }
 
 fn anonymous_row(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
@@ -223,7 +219,7 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
     let identity = if form.anonymous() {
         muted_text(copy::FEEDBACK_ANONYMOUS_HINT)
     } else {
-        field_row(form, FeedbackField::Email, &props)
+        feedback_field_row(form, FeedbackField::Email, &props)
     };
     dialog_panel(palette.border)
         .debug_selector(|| FEEDBACK_DIALOG_SELECTOR.to_owned())
@@ -246,8 +242,8 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
         .child(muted_text(copy::FEEDBACK_PRIVACY))
         .child(anonymous_row(form, &props))
         .child(identity)
-        .child(field_row(form, FeedbackField::Summary, &props))
-        .child(field_row(form, FeedbackField::Description, &props))
+        .child(feedback_field_row(form, FeedbackField::Summary, &props))
+        .child(feedback_field_row(form, FeedbackField::Description, &props))
         .child(kind_row(form, &props, cx))
         .child(attachments_section(form, &props))
         .child(div().flex().justify_end().child(button(

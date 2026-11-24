@@ -108,7 +108,7 @@ pub use dependency_detail::{dependency_delta_pane, dependency_detail_pane};
 pub use dependency_insights::{
     DependencyInventoryPanel, dependency_inventory_panel, dependency_row,
 };
-pub use dependency_policy_form::PolicyHost;
+pub use dependency_policy_form::{PolicyHost, PolicyTyped};
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
     AgentMarkers, ChoiceAction, CloseAction, DependencyLens, DiffTools, DiffViewer, FileText,
@@ -128,7 +128,7 @@ pub use flow_run_dialog::flow_run_dialog;
 pub use flow_side_panel::flow_side_panel;
 pub use flow_workspace::flow_workspace;
 pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insights};
-pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
+pub use history_purge::{PurgeHandler, history_purge_panel};
 pub use icon_rail::icon_rail;
 pub use insights::{InsightsDashboard, insights_panel};
 pub use issues::{
@@ -189,8 +189,8 @@ pub use review_side_pane::ReviewSide;
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog};
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};
 pub use setting_row::{
-    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, setting_sections,
-    signing_effective_group, signing_row,
+    BeginEditHandler, SettingRowHandlers, SettingRowState, TypedEditHandler, setting_row,
+    setting_sections, signing_effective_group, signing_row,
 };
 pub use settings_live_effect::settings_live_effect;
 pub use settings_shell::{SettingsPageHeader, settings_page, settings_shell};

@@ -226,6 +226,8 @@ impl Render for RowHost {
         let handlers = SettingRowHandlers {
             edit: Rc::new(|_, _| {}),
             begin: Rc::new(|_, _| {}),
+            typed: Rc::new(|_, _, _| {}),
+            commit: Rc::new(|_, _| {}),
             shortcut: Rc::new(|_, _| {}),
         };
         let shortcuts = ShortcutRegistry::defaults(Platform::Other);

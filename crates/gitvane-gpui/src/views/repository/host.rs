@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, Context, Div, Pixels, Point, WeakEntity, Window, div};
+use gpui::{App, AsyncApp, Context, Div, Pixels, Point, WeakEntity, div};
 use shared_errors::{Error, Result};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 
@@ -77,7 +77,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub(super) fn remote_body(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn remote_body(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let actions = SidebarActions {
             select: Rc::new(|_: &str, _: &mut App| {}),
@@ -133,8 +133,12 @@ impl RepositoryView {
         );
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
-        div().flex().flex_1().min_h_0().child(sidebar).child(split_gutter(handle)).child(
-            surface(SurfaceVariant::Island).flex_1().p_4().children(self.workers_panel(window, cx)),
-        )
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(sidebar)
+            .child(split_gutter(handle))
+            .child(surface(SurfaceVariant::Island).flex_1().p_4().children(self.workers_panel(cx)))
     }
 }

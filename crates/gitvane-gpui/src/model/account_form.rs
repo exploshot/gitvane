@@ -6,7 +6,6 @@ use shared_types::provider::{
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerSource};
 
 use crate::copy;
-use crate::model::form_focus::FieldFocus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntegrationKind {
@@ -103,7 +102,7 @@ pub enum AccountRequest {
     Tracker(TrackerRequest),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountAction {
     Toggle,
     SignIn(ProviderKind),
@@ -115,7 +114,7 @@ pub enum AccountAction {
     PickKind(IntegrationKind),
     PickDeployment(ProviderDeployment),
     PickTokenKind(ProviderTokenKind),
-    Focus(AccountField),
+    Edit(AccountField, String),
     Submit,
     CancelEdit,
     ConnectTracker,
@@ -199,7 +198,6 @@ pub struct AccountForm {
     deployment: ProviderDeployment,
     token_kind: ProviderTokenKind,
     scope: ProviderScopeProfile,
-    focus: FieldFocus<AccountField>,
     api_origin: String,
     web_origin: String,
     token: String,
@@ -221,7 +219,6 @@ impl Default for AccountForm {
             deployment: ProviderDeployment::Cloud,
             token_kind: ProviderTokenKind::PersonalAccess,
             scope: ProviderScopeProfile::Full,
-            focus: FieldFocus::default(),
             api_origin: api_origin(ProviderKind::GitHub).to_owned(),
             web_origin: web_origin(ProviderKind::GitHub).to_owned(),
             token: String::new(),
@@ -252,7 +249,6 @@ impl AccountForm {
             self.select_kind(IntegrationKind::GitHub);
         }
         self.visibility = if visible { Visibility::Closed } else { Visibility::Open };
-        self.focus.set(None);
         self.token.clear();
         self.menu = None;
         self.clear_edit();
@@ -286,7 +282,6 @@ impl AccountForm {
         self.editing = Some(connection.connection_id.clone());
         self.menu = None;
         self.visibility = Visibility::Open;
-        self.focus.set(Some(AccountField::Token));
     }
 
     pub fn close(&mut self) {
@@ -340,7 +335,6 @@ impl AccountForm {
         self.deployment = ProviderDeployment::Cloud;
         self.reset_origins();
         self.visibility = Visibility::Open;
-        self.focus.set(None);
     }
 
     pub fn deployment_label(&self) -> &'static str {
@@ -369,29 +363,6 @@ impl AccountForm {
         };
     }
 
-    pub fn focused(&self) -> Option<AccountField> {
-        self.focus.current()
-    }
-
-    pub fn focus(&mut self, field: Option<AccountField>) {
-        if !self.read_only(field) {
-            self.focus.set(field);
-        }
-    }
-
-    fn read_only(&self, field: Option<AccountField>) -> bool {
-        self.editing.is_some() && field == Some(AccountField::BaseUrl)
-    }
-
-    pub fn focus_next(&mut self) {
-        let mut fields = self.kind.fields().to_vec();
-        fields.retain(|field| !self.read_only(Some(*field)));
-        if self.prefix_binding() {
-            fields.push(AccountField::Prefixes);
-        }
-        self.focus.advance(&fields);
-    }
-
     pub fn text(&self, field: AccountField) -> &str {
         match field {
             AccountField::ApiOrigin => &self.api_origin,
@@ -407,6 +378,10 @@ impl AccountForm {
     }
 
     pub fn set_text(&mut self, field: AccountField, text: String) {
+        if self.editing.is_some() && field == AccountField::BaseUrl {
+            return;
+        }
+        let text = if field.masked() { unmask(self.text(field), &text) } else { text };
         match field {
             AccountField::ApiOrigin => self.api_origin = text,
             AccountField::WebOrigin => self.web_origin = text,
@@ -535,4 +510,25 @@ pub fn sign_in_failure_detail(status: &ProviderSignInStatus) -> String {
         Some(failure) => failure.message.clone(),
         None => copy::sign_in_failure(status.state).to_owned(),
     }
+}
+
+fn unmask(stored: &str, edited: &str) -> String {
+    let stored: Vec<char> = stored.chars().collect();
+    let edited: Vec<char> = edited.chars().collect();
+    let leading = edited
+        .iter()
+        .take_while(|shown| **shown == copy::ACCOUNT_FIELD_MASK)
+        .count()
+        .min(stored.len());
+    if leading == edited.len() {
+        return stored[..leading].iter().collect();
+    }
+    let trailing = edited
+        .iter()
+        .rev()
+        .take_while(|shown| **shown == copy::ACCOUNT_FIELD_MASK)
+        .count()
+        .min(stored.len() - leading);
+    let typed = &edited[leading..edited.len() - trailing];
+    stored[..leading].iter().chain(typed).chain(&stored[stored.len() - trailing..]).collect()
 }

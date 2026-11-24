@@ -16,7 +16,7 @@ use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::atoms::{ClickHandler, SearchInput, split_gutter, split_pane_handle};
+use crate::atoms::{ClickHandler, SearchInput, split_gutter, split_pane_handle, typing_in_field};
 use crate::copy;
 use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, KEY_TAB, PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID,
@@ -728,17 +728,27 @@ impl Render for PullRequestPanel {
                             this.refresh_multiplan_builds(cx)
                         })),
                         on_action: &on_question,
-                        on_note: Box::new(
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.focus_multiplan_note(cx)
-                            }),
-                        ),
+                        on_note: Box::new({
+                            let entity = cx.entity();
+                            move |text, _, cx| {
+                                entity.update(cx, |this, cx| this.type_multiplan_note(text, cx))
+                            }
+                        }),
                         on_mark_read: Box::new(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.mark_multiplan_read(cx)),
                         ),
-                        on_title: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.focus_multiplan_title(cx)
-                        })),
+                        on_title: Box::new({
+                            let entity = cx.entity();
+                            move |text, _, cx| {
+                                entity.update(cx, |this, cx| this.type_multiplan_title(text, cx))
+                            }
+                        }),
+                        on_title_enter: {
+                            let entity = cx.entity();
+                            Rc::new(move |_, cx| {
+                                entity.update(cx, |this, cx| this.create_multiplan(cx))
+                            })
+                        },
                         on_create: Box::new(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.create_multiplan(cx)),
                         ),
@@ -871,7 +881,10 @@ impl Render for PullRequestPanel {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.search_key(event, window, cx) || this.multiplan_key(event, cx) {
+                if this.search_key(event, window, cx) {
+                    return;
+                }
+                if typing_in_field(window, cx) {
                     return;
                 }
                 if this.saved.focused().is_some() {

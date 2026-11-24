@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, muted_text, section_title, text_action,
+    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, section_title,
+    text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,7 +15,6 @@ use crate::model::{
     FlowAction, FlowField, FlowLibraryModel, FlowStepper, edge_target, stepper_state,
 };
 use crate::molecules::{flow_stepper_row, inspector_field_row, labeled_input};
-use crate::theme;
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
 
 const DISCONNECT_ACTION: &str = "disconnect";
@@ -28,13 +28,14 @@ fn text_field(
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     labeled_input(
-        id,
         label,
-        model.text(field),
-        placeholder,
-        model.focused() == Some(field),
-        theme::FIELD_MIN_HEIGHT_PX,
-        action_click(on_action, FlowAction::Focus(field)),
+        text_input(
+            id,
+            model.text(field),
+            placeholder,
+            edit_action(on_action, move |text| FlowAction::Edit(field, text)),
+        )
+        .on_focus_action(on_action, FlowAction::Focus(field)),
     )
 }
 

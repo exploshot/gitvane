@@ -14,7 +14,6 @@ use shared_types::remote_protocol::ProtocolText;
 
 use workspace_runtime::recent_repositories::ReconnectableRemoteRecent;
 
-use super::form_focus::FieldFocus;
 use crate::copy;
 
 const PATH_SEPARATOR: char = '/';
@@ -156,11 +155,12 @@ impl SourceField {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceDialogAction {
-    Focus(SourceField),
+    Type(SourceField, String),
     Browse,
     Submit,
+    Enter,
     Cancel,
     SelectHost(usize),
     EnterManual,
@@ -178,7 +178,6 @@ pub struct SourceForm {
     step: RemoteStep,
     target: CloneTarget,
     remote_endpoint: Option<String>,
-    focus: FieldFocus<SourceField>,
     texts: [String; FIELD_COUNT],
     hosts: Option<Vec<SshConfigHost>>,
     listing: Option<RemoteDirectoryListing>,
@@ -268,12 +267,11 @@ impl SourceForm {
             SourceKind::Clone => RemoteStep::Manual,
             SourceKind::Remote => RemoteStep::Hosts,
         };
-        let mut form = Self {
+        Self {
             kind,
             step,
             target: CloneTarget::Local,
             remote_endpoint: None,
-            focus: FieldFocus::default(),
             texts: Default::default(),
             hosts: None,
             listing: None,
@@ -282,9 +280,7 @@ impl SourceForm {
             completing: None,
             invalid: None,
             label_touched: false,
-        };
-        form.focus.set(form.fields().first().copied());
-        form
+        }
     }
 
     pub fn kind(&self) -> SourceKind {
@@ -356,7 +352,7 @@ impl SourceForm {
         self.set_text(SourceField::User, String::new());
         self.set_text(SourceField::Port, String::new());
         self.set_text(SourceField::Path, REMOTE_HOME_ALIAS.to_owned());
-        self.enter(RemoteStep::Details, SourceField::Path);
+        self.enter(RemoteStep::Details);
         true
     }
 
@@ -375,21 +371,20 @@ impl SourceForm {
         self.set_text(SourceField::Port, port);
         self.set_text(SourceField::Path, descriptor.remote_path.clone());
         self.texts[SourceField::Label as usize] = descriptor.label.clone();
-        self.enter(RemoteStep::Details, SourceField::Path);
+        self.enter(RemoteStep::Details);
     }
 
     pub fn enter_manual(&mut self) {
-        self.enter(RemoteStep::Manual, SourceField::Host);
+        self.enter(RemoteStep::Manual);
     }
 
     pub fn back_to_hosts(&mut self) {
-        self.enter(RemoteStep::Hosts, SourceField::Search);
+        self.enter(RemoteStep::Hosts);
     }
 
-    fn enter(&mut self, step: RemoteStep, focus: SourceField) {
+    fn enter(&mut self, step: RemoteStep) {
         self.step = step;
         self.dismiss_completion();
-        self.focus.set(Some(focus));
     }
 
     fn dismiss_completion(&mut self) {
@@ -520,18 +515,6 @@ impl SourceForm {
         let (parent, _) =
             listing.path.trim_end_matches(PATH_SEPARATOR).rsplit_once(PATH_SEPARATOR)?;
         Some(if parent.is_empty() { ROOT_PATH.to_owned() } else { parent.to_owned() })
-    }
-
-    pub fn focused(&self) -> Option<SourceField> {
-        self.focus.current()
-    }
-
-    pub fn focus(&mut self, field: SourceField) {
-        self.focus.set(Some(field));
-    }
-
-    pub fn focus_next(&mut self) {
-        self.focus.advance(self.fields());
     }
 
     pub fn text(&self, field: SourceField) -> &str {

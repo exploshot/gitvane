@@ -1,14 +1,11 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{
-    App, ClickEvent, Div, FocusHandle, MouseButton, MouseDownEvent, SharedString, Stateful, Window,
-    div, px, rgb,
-};
+use gpui::{Div, MouseButton, MouseDownEvent, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, TooltipExt, action_click, badge, button,
-    section_title, text_action, toggle,
+    edit_action, section_title, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,8 +17,8 @@ use crate::element_ids::{
     management_row_id, management_tab_id,
 };
 use crate::model::{
-    ConsequenceView, HealthTableRow, ManagementAction, ManagementBody, ManagementConfirmation,
-    ManagementInput, ManagementRow, ManagementTab, WorktreeRow,
+    ConsequenceView, DraftEdit, HealthTableRow, ManagementAction, ManagementBody,
+    ManagementConfirmation, ManagementInput, ManagementRow, ManagementTab, WorktreeRow,
 };
 use crate::molecules::{
     DropdownAlign, action_cells, action_row, dropdown_host, empty_state, field_row, menu_row,
@@ -61,9 +58,7 @@ pub fn management_toolbar(
 pub struct ManagementForm<'a> {
     pub spec: ManagementInput,
     pub drafts: &'a [String],
-    pub focused: Option<usize>,
     pub option_enabled: bool,
-    pub focus: FocusHandle,
 }
 
 pub fn management_panel(
@@ -331,26 +326,27 @@ pub fn health_base_picker(
     )
 }
 
-pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementHandler) -> Div {
-    let ManagementForm { spec, drafts, focused, option_enabled, focus } = form;
+pub fn management_form(
+    form: ManagementForm,
+    shell: Div,
+    on_action: &ManagementHandler,
+    on_edit: &ActionHandler<DraftEdit>,
+) -> Div {
+    let ManagementForm { spec, drafts, option_enabled } = form;
     shell
         .flex()
         .flex_col()
         .gap_2()
         .children(spec.fields.iter().zip(drafts).enumerate().map(|(index, (field, draft))| {
-            let focus = focus.clone();
-            let handler = on_action.clone();
-            field_row(
-                SharedString::from(management_field_id(index)),
-                field.label,
+            let id = SharedString::from(management_field_id(index));
+            let input = text_input(
+                id.clone(),
                 draft,
                 field.placeholder,
-                focused == Some(index),
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    window.focus(&focus, cx);
-                    handler(ManagementAction::FocusField(index), cx);
-                },
+                edit_action(on_edit, move |text| DraftEdit { index, text }),
             )
+            .on_enter_action(on_action, spec.submit);
+            field_row(id, field.label, input)
         }))
         .children(spec.option_label.map(|label| {
             option_row(

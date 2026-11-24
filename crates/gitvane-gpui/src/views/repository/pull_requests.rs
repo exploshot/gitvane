@@ -9,7 +9,7 @@ use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, CiInsights, RefKind};
 
 use super::{RepositoryEvent, RepositoryView};
-use crate::atoms::edited_text;
+use crate::atoms::typing_in_field;
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, REPO_PR_SEARCH_ID};
 use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
@@ -60,9 +60,10 @@ impl RepositoryView {
                     self.load_ci_insights(repository, number, cx);
                 }
             }
-            RepositoryPullRequestsAction::FocusLocal(field) => {
-                self.local_review.focus(None);
-                self.repository_pull_requests.local_form_mut().focus(Some(field));
+            RepositoryPullRequestsAction::EditLocal(field, text) => {
+                let form = self.repository_pull_requests.local_form_mut();
+                form.set_menu(None);
+                form.set_text(field, text);
             }
             RepositoryPullRequestsAction::SetStateFilter(state) => {
                 if self.repository_pull_requests.set_state_filter(state) {
@@ -300,9 +301,6 @@ impl RepositoryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.local_review_key(event, cx) {
-            return;
-        }
         if self.pull_request_search_focused(window, cx) {
             if matches!(event.keystroke.key.as_str(), KEY_ENTER | KEY_TAB)
                 || (event.keystroke.key == KEY_ESCAPE
@@ -316,21 +314,9 @@ impl RepositoryView {
             cx.notify();
             return;
         }
-        let Some(field) = self.repository_pull_requests.local_form().focused() else {
+        if !typing_in_field(window, cx) {
             self.list_key(event, cx);
-            return;
-        };
-        match event.keystroke.key.as_str() {
-            KEY_ENTER => self.create_local_pull_request(cx),
-            KEY_ESCAPE => self.repository_pull_requests.local_form_mut().focus(None),
-            _ => {
-                let form = self.repository_pull_requests.local_form_mut();
-                if let Some(edited) = edited_text(form.text(field), &event.keystroke, false, cx) {
-                    form.set_text(field, edited);
-                }
-            }
         }
-        cx.notify();
     }
 
     fn list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {

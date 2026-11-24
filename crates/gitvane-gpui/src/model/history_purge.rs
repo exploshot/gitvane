@@ -7,7 +7,6 @@ use shared_types::history_purge::{
 };
 use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeReport};
 
-use super::form_focus::FieldFocus;
 use crate::copy;
 
 const JOB_QUERY_PREFIX: &str = "history-purge:";
@@ -43,11 +42,11 @@ pub enum PurgeTarget {
     Previous(usize),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PurgeAction {
     Open,
     Close,
-    Focus(PurgeField),
+    Type(PurgeField, String),
     ToggleAllRefs,
     ToggleKeepEmpty,
     ToggleGitignore,
@@ -113,7 +112,6 @@ pub struct HistoryPurgeModel {
     keep_empty: bool,
     add_gitignore: bool,
     finalize_confirmed: bool,
-    focus: FieldFocus<PurgeField>,
     preview: Option<PurgeReport>,
     result: Option<PurgeReport>,
     size: SizeAudit,
@@ -135,7 +133,6 @@ impl Default for HistoryPurgeModel {
             keep_empty: false,
             add_gitignore: false,
             finalize_confirmed: false,
-            focus: FieldFocus::default(),
             preview: None,
             result: None,
             size: SizeAudit::Idle,
@@ -236,14 +233,6 @@ impl HistoryPurgeModel {
         }
     }
 
-    pub fn focused(&self) -> Option<PurgeField> {
-        self.focus.current()
-    }
-
-    pub fn focus(&mut self, field: Option<PurgeField>) {
-        self.focus.set(field);
-    }
-
     pub fn all_refs(&self) -> bool {
         self.all_refs
     }
@@ -323,7 +312,6 @@ impl HistoryPurgeModel {
         self.preview = Some(report);
         self.step = PurgeStep::Preview;
         self.confirm.clear();
-        self.focus.set(None);
     }
 
     pub fn preview(&self) -> Option<&PurgeReport> {
@@ -363,7 +351,6 @@ impl HistoryPurgeModel {
         self.previous = None;
         self.step = PurgeStep::Result;
         self.confirm.clear();
-        self.focus.set(None);
     }
 
     pub fn fail(&mut self) {
@@ -379,7 +366,6 @@ impl HistoryPurgeModel {
             self.step = PurgeStep::Select;
             self.preview = None;
             self.confirm.clear();
-            self.focus.set(None);
         }
     }
 

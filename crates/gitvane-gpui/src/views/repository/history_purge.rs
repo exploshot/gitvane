@@ -2,10 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::prelude::*;
-use gpui::{
-    App, AsyncApp, Context, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity, Window,
-};
+use gpui::{App, AsyncApp, Context, Stateful, WeakEntity};
 use shared_errors::Error;
 use shared_types::history_purge::{PurgeReport, PurgeRequest, RefScope};
 
@@ -16,7 +13,7 @@ use crate::messages::deliver_from_task;
 use crate::model::{
     PurgeAction, PurgeRefusal, PurgeTarget, literal_path, purge_job_id, repository_name,
 };
-use crate::organisms::{PurgeHandler, history_purge_panel, purge_typed_text};
+use crate::organisms::{PurgeHandler, history_purge_panel};
 use crate::runtime::RuntimeFuture;
 
 const PURGE_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -26,7 +23,7 @@ impl RepositoryView {
         match action {
             PurgeAction::Open => self.open_history_purge(None, cx),
             PurgeAction::Close => self.history_purge.close(),
-            PurgeAction::Focus(field) => self.history_purge.focus(Some(field)),
+            PurgeAction::Type(field, text) => self.history_purge.set_text(field, text),
             PurgeAction::ToggleAllRefs => self.history_purge.toggle_all_refs(),
             PurgeAction::ToggleKeepEmpty => self.history_purge.toggle_keep_empty(),
             PurgeAction::ToggleGitignore => self.history_purge.toggle_gitignore(),
@@ -267,22 +264,6 @@ impl RepositoryView {
             entity.update(cx, |view, cx| view.purge_action(action, cx))
         });
         let can_run = self.history_purge.can_run(&self.path);
-        Some(
-            history_purge_panel(&self.history_purge, name, can_run, &handler)
-                .track_focus(&self.history_purge_focus)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, window: &mut Window, cx| {
-                        window.focus(&this.history_purge_focus, cx)
-                    }),
-                )
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    let typed = purge_typed_text(&this.history_purge, &event.keystroke, cx);
-                    if let (Some(field), Some(text)) = (this.history_purge.focused(), typed) {
-                        this.history_purge.set_text(field, text);
-                        cx.notify();
-                    }
-                })),
-        )
+        Some(history_purge_panel(&self.history_purge, name, can_run, &handler))
     }
 }

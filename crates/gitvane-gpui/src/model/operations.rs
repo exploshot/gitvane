@@ -65,6 +65,12 @@ impl OperationRefusal {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RebaseTyped {
+    Bounds(BoundsField, String),
+    Step(usize, String),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperationAction {
     Integrate,
@@ -94,14 +100,12 @@ pub enum OperationAction {
     CloseConflicts,
     ToggleStepMenu(usize),
     SetStepAction(usize, RebaseAction),
-    EditStep(usize),
     SelectStep(usize),
     DropStep(usize, usize),
     MoveStep(usize, StepMove),
     ExecuteRebase,
     CancelRebase,
     PageSteps(PageMove),
-    EditBounds(BoundsField),
     BuildRebase,
     KeepDraft,
     ReplaceDraft,

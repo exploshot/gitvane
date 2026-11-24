@@ -1,10 +1,12 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, rgb};
+use std::rc::Rc;
+
+use gpui::{App, Div, SharedString, Stateful, Window, div, rgb};
 use shared_types::{PolicyKind, PolicyScope, WAIVER_MAX_DAYS};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusWire, action_click, button, caps_title, dialog_actions,
-    meta_text, muted_text, stepper, text_input, toggle,
+    ActionHandler, ButtonKind, FocusWire, TextInput, action_click, button, caps_title,
+    dialog_actions, meta_text, muted_text, stepper, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -21,9 +23,11 @@ use crate::theme;
 
 pub struct PolicyHost<'a> {
     pub element: Stateful<Div>,
-    pub focused: bool,
     pub focus: FocusWire<'a>,
+    pub typed: PolicyTyped,
 }
+
+pub type PolicyTyped = Rc<dyn Fn(PolicyField, String, &mut Window, &mut App)>;
 
 fn scope_label(scope: PolicyScope) -> &'static str {
     match scope {
@@ -62,16 +66,17 @@ fn reason_input(
     id: &'static str,
     text: &str,
     placeholder: &'static str,
-    (target, active): (PolicyField, bool),
-    on_action: &ActionHandler<DependencyAction>,
-) -> Stateful<Div> {
-    text_input(id, text, placeholder, active, theme::POLICY_REASON_MIN_HEIGHT_PX)
-        .on_click(action_click(on_action, DependencyAction::FocusPolicyField(target)))
+    target: PolicyField,
+    typed: &PolicyTyped,
+) -> TextInput {
+    let typed = typed.clone();
+    text_input(id, text, placeholder, move |text, window, cx| typed(target, text, window, cx))
+        .multiline(theme::POLICY_REASON_MIN_HEIGHT_PX)
 }
 
 fn waiver_fieldset(
     form: &PolicyFormView,
-    (active, (ring, app)): (bool, FocusWire<'_>),
+    ((ring, app), typed): (FocusWire<'_>, &PolicyTyped),
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     div()
@@ -93,8 +98,8 @@ fn waiver_fieldset(
             DEPENDENCY_POLICY_WAIVER_REASON_ID,
             &form.draft.waiver_reason,
             copy::DEPENDENCY_POLICY_WAIVER_REASON_PLACEHOLDER,
-            (PolicyField::WaiverReason, active),
-            on_action,
+            PolicyField::WaiverReason,
+            typed,
         ))
         .child(
             div()
@@ -158,7 +163,7 @@ pub fn dependency_policy_form(
     let draft = &form.draft;
     let focus = host.focus;
     let (ring, app) = focus;
-    let active = |target| host.focused && draft.field == target;
+    let typed = host.typed;
     let scopes = POLICY_SCOPES
         .iter()
         .enumerate()
@@ -188,16 +193,16 @@ pub fn dependency_policy_form(
                 DEPENDENCY_POLICY_REASON_ID,
                 &draft.reason,
                 copy::DEPENDENCY_POLICY_REASON_PLACEHOLDER,
-                (PolicyField::Reason, active(PolicyField::Reason)),
-                on_action,
-            ),
+                PolicyField::Reason,
+                &typed,
+            )
+            .autofocus(true),
         ))
         .child(field(copy::DEPENDENCY_POLICY_SCOPE_LABEL, segmented_control(scopes)))
         .children(form.shows_days.then(|| duration_field(form, focus, on_action)))
         .children(
-            (!form.advisories.is_empty()).then(|| {
-                waiver_fieldset(form, (active(PolicyField::WaiverReason), focus), on_action)
-            }),
+            (!form.advisories.is_empty())
+                .then(|| waiver_fieldset(form, (focus, &typed), on_action)),
         )
         .child(meta_text(SharedString::from(form.hint.clone())))
         .child(dialog_actions(

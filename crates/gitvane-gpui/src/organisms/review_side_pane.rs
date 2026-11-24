@@ -13,14 +13,14 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECK_LOG_BACK_ID, REVIEW_CHECK_LOG_BROWSER_ID,
-    REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FIND_ID, REVIEW_CHECK_LOG_LIST_ID,
-    REVIEW_CHECK_LOG_REFRESH_ID, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_GROUPS_TOGGLE_ID,
-    REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
-    REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
-    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
-    REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id, review_check_id,
-    review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
+    KEY_ESCAPE, REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECK_LOG_BACK_ID,
+    REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FIND_ID,
+    REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_REFRESH_ID, REVIEW_CHECKS_EMPTY_SELECTOR,
+    REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID,
+    REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID,
+    REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID,
+    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id,
+    review_check_id, review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
     review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
@@ -29,7 +29,7 @@ use crate::model::{
     ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
 };
 use crate::molecules::{
-    CentreTabView, FindBarHandlers, centre_bar, centre_tab, empty_state, find_bar, find_key,
+    CentreTabView, FindBarHandlers, centre_bar, centre_tab, empty_state, find_bar,
     ownership_section,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -299,12 +299,12 @@ fn check_log_toolbar(log: &CheckLog, on_action: &ReviewHandler) -> Div {
 }
 
 fn check_log_find(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let key_handler = Rc::clone(on_action);
+    let close = Rc::clone(on_action);
     let input = input_field(props.check_log_find).flex_1().min_w_0().on_key_down(
         move |event: &KeyDownEvent, _, cx| {
-            if find_key(&event.keystroke).is_some() {
+            if event.keystroke.key == KEY_ESCAPE {
                 cx.stop_propagation();
-                key_handler(ReviewAction::CheckLogFindKey(event.keystroke.clone()), cx)
+                close(ReviewAction::CloseCheckLogFind, cx)
             }
         },
     );

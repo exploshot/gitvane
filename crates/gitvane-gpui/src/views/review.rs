@@ -6,12 +6,12 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render,
-    ScrollHandle, SharedString, WeakEntity, Window, point, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle,
+    SharedString, WeakEntity, Window, point, px,
 };
 use shared_errors::{Error, ReviewCaptureRejection};
 
-use crate::atoms::{SearchInput, edited_text, split_pane_handle};
+use crate::atoms::{SearchInput, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
@@ -24,7 +24,7 @@ use crate::model::{
     ownership_window_start,
 };
 use crate::model::{CardNote, CardRows, LineAnchor};
-use crate::molecules::{CardReview, DiffScrolls, FindKey, GapAction, find_key};
+use crate::molecules::{CardReview, DiffScrolls, GapAction};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
     LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
@@ -984,36 +984,26 @@ impl ReviewView {
         .detach();
     }
 
-    fn composer_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if event.keystroke.key == KEY_ESCAPE {
+    fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if event.keystroke.key != KEY_ESCAPE {
+            return;
+        }
+        if self.drafts.composer().is_some() {
             self.drafts.close_composer();
-        } else if let Some(composer) = self.drafts.composer_mut().filter(|c| !c.saving()) {
-            let body = composer.body();
-            if let Some(edited) = edited_text(body, &event.keystroke, true, cx) {
-                composer.set_body(edited);
-            }
+        } else if !self.model.form().submitting() {
+            self.model.form_mut().close();
         }
         cx.notify();
     }
 
-    fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if self.drafts.composer().is_some() {
-            self.composer_key(event, cx);
-            return;
-        }
-        let form = self.model.form_mut();
-        if form.submitting() {
-            return;
-        }
-        if event.keystroke.key == KEY_ESCAPE {
-            form.close();
-        } else {
-            let body = form.body();
-            if let Some(edited) = edited_text(body, &event.keystroke, true, cx) {
-                form.set_body(edited);
+    fn type_body(&mut self, body: String) {
+        if let Some(composer) = self.drafts.composer_mut() {
+            if !composer.saving() {
+                composer.set_body(body);
             }
+        } else if !self.model.form().submitting() {
+            self.model.form_mut().set_body(body);
         }
-        cx.notify();
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -1198,17 +1188,6 @@ impl ReviewView {
         self.refresh_check_log(cx);
     }
 
-    fn check_log_find_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
-        let Some(log) = self.check_log.as_mut() else {
-            return;
-        };
-        match find_key(keystroke) {
-            Some(FindKey::Close) => log.close_find(),
-            Some(FindKey::Step(forward)) => self.submit_check_log_find(forward, cx),
-            None => {}
-        }
-    }
-
     fn open_url_or_report(&self, url: Option<&str>, failure: &'static str, cx: &mut Context<Self>) {
         match url {
             Some(url) if is_browsable(url) => cx.open_url(url),
@@ -1301,6 +1280,7 @@ impl ReviewView {
             }
             ReviewAction::SubmitReview => self.submit(cx),
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
+            ReviewAction::TypeBody(body) => self.type_body(body),
             ReviewAction::SelectSideTab(tab) => self.model.set_side_tab(tab),
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
             ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, cx),
@@ -1313,8 +1293,7 @@ impl ReviewView {
             }
             ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
             ReviewAction::CloseCheckLogFind => self.close_check_log_find(),
-            ReviewAction::StepCheckLogFind(forward) => self.step_check_log_find(forward),
-            ReviewAction::CheckLogFindKey(keystroke) => self.check_log_find_key(&keystroke, cx),
+            ReviewAction::StepCheckLogFind(forward) => self.submit_check_log_find(forward, cx),
             ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
             ReviewAction::CancelDraftComment => self.drafts.close_composer(),
             ReviewAction::EditDraftComment(index) => self.edit_draft_comment(index),
@@ -1350,6 +1329,10 @@ impl Render for ReviewView {
                     cx.notify();
                 },
             )
+            .on_enter(window, cx, |view, forward, cx| {
+                view.submit_check_log_find(forward, cx);
+                cx.notify();
+            })
         });
         if let Some(log) = &self.check_log {
             check_log_find.sync(log.find().query(), window, cx);
@@ -1457,9 +1440,6 @@ impl Render for ReviewView {
             (None, None) => None,
         };
         let dialog = dialog_props.map(|props| {
-            if !self.submit_focus.is_focused(window) {
-                window.focus(&self.submit_focus, cx);
-            }
             review_submit_dialog(
                 &props,
                 &self.submit_focus,

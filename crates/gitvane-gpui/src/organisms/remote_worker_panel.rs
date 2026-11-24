@@ -3,7 +3,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, muted_text, section_title, text_input,
+    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, section_title,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -17,8 +18,9 @@ use crate::theme;
 const INPUT_MIN_HEIGHT_PX: f32 = 72.0;
 const LOGS_MAX_HEIGHT_PX: f32 = 256.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerAction {
+    Type(String),
     ProfileMenu(bool),
     PickProfile(usize),
     Launch,
@@ -31,7 +33,6 @@ pub struct WorkerPanel<'a> {
     pub selected: Option<&'a str>,
     pub menu_open: bool,
     pub input: &'a str,
-    pub input_focused: bool,
     pub loading: bool,
     pub load_failed: bool,
     pub pending: bool,
@@ -112,10 +113,9 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
                         WORKER_INPUT_ID,
                         panel.input,
                         copy::WORKER_TASK_PLACEHOLDER,
-                        panel.input_focused && editable,
-                        INPUT_MIN_HEIGHT_PX,
+                        edit_action(on_action, WorkerAction::Type),
                     )
-                    .when(editable, |input| input.cursor_text()),
+                    .multiline(INPUT_MIN_HEIGHT_PX),
                 ),
             )
             .children(panel.blocked.then(|| muted_row(copy::WORKER_BUSY)))

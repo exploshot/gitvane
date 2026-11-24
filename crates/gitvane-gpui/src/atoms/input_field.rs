@@ -1,21 +1,14 @@
+use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::path::Path;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, Entity, MouseButton, SharedString, Subscription, Window, div, rgb};
+use gpui::{App, Context, Div, Entity, SharedString, Subscription, Window, div, rgb};
 use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState};
 
+use super::text_field::field_frame;
 use crate::atoms::{IconName, icon};
-use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
-
-fn field_frame(input: impl IntoElement) -> Div {
-    div()
-        .key_context(TEXT_FIELD_CONTEXT)
-        .w_full()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(input)
-}
 
 pub fn input_field(state: &Entity<InputState>) -> Div {
     field_frame(search_input(state))
@@ -33,6 +26,7 @@ fn search_input(state: &Entity<InputState>) -> Input {
     Input::new(state)
         .prefix(icon(IconName::Search, theme::palette().text_muted))
         .cleanable(true)
+        .bg(rgb(theme::palette().surface))
         .w_full()
         .text_sm()
 }
@@ -40,6 +34,8 @@ fn search_input(state: &Entity<InputState>) -> Input {
 pub struct SearchInput {
     state: Entity<InputState>,
     _subscription: Subscription,
+    _enter: Option<Subscription>,
+    placeholder: RefCell<SharedString>,
 }
 
 impl SearchInput {
@@ -49,14 +45,38 @@ impl SearchInput {
         cx: &mut Context<V>,
         on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let placeholder = placeholder.into();
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.clone()));
         let subscription =
             cx.subscribe_in(&state, window, move |view, state, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     on_change(view, state.read(cx).value().to_string(), window, cx);
                 }
             });
-        Self { state, _subscription: subscription }
+        Self {
+            state,
+            _subscription: subscription,
+            _enter: None,
+            placeholder: RefCell::new(placeholder),
+        }
+    }
+
+    pub fn on_enter<V: 'static>(
+        mut self,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        on_enter: impl Fn(&mut V, bool, &mut Context<V>) + 'static,
+    ) -> Self {
+        self._enter = Some(cx.subscribe_in(
+            &self.state,
+            window,
+            move |view, _, event: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { shift, .. } = event {
+                    on_enter(view, !shift, cx);
+                }
+            },
+        ));
+        self
     }
 
     pub fn state(&self) -> &Entity<InputState> {
@@ -74,6 +94,10 @@ impl SearchInput {
     }
 
     pub fn set_placeholder(&self, placeholder: &'static str, window: &mut Window, cx: &mut App) {
+        if *self.placeholder.borrow() == placeholder {
+            return;
+        }
+        *self.placeholder.borrow_mut() = SharedString::from(placeholder);
         self.state.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
     }
 

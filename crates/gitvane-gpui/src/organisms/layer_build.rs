@@ -1,14 +1,13 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 
-use crate::atoms::{ActionHandler, action_click, muted_text, text_action};
+use crate::atoms::{ActionHandler, action_click, edit_action, muted_text, text_action, text_input};
 use crate::copy;
 use crate::element_ids::{
     LAYER_BUILD_ID, LAYER_BUILD_SELECTOR, LAYER_REFRESH_ID, LAYER_SOURCE_ID, layer_field_id,
 };
 use crate::model::{LayerAction, LayerField, LayerForm};
 use crate::molecules::{cycle_row, labeled_input, settings_group, settings_groups};
-use crate::theme;
 
 fn field_row(form: &LayerForm, field: LayerField, on_action: &ActionHandler<LayerAction>) -> Div {
     div()
@@ -16,13 +15,14 @@ fn field_row(form: &LayerForm, field: LayerField, on_action: &ActionHandler<Laye
         .flex_col()
         .gap_1()
         .child(labeled_input(
-            layer_field_id(field.label()),
             field.label(),
-            form.text(field),
-            field.placeholder(),
-            form.focused() == Some(field),
-            theme::FIELD_MIN_HEIGHT_PX,
-            action_click(on_action, LayerAction::Focus(field)),
+            text_input(
+                layer_field_id(field.label()),
+                form.text(field),
+                field.placeholder(),
+                edit_action(on_action, move |text| LayerAction::Edit(field, text)),
+            )
+            .on_enter_action(on_action, LayerAction::Build),
         ))
         .children(field.hint().map(muted_text))
 }

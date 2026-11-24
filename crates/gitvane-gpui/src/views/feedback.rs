@@ -11,7 +11,7 @@ use shared_errors::Error;
 use shared_types::{FeedbackAttachment, FeedbackKind, FeedbackLogPreview, FeedbackReceipt};
 use tokio::runtime::Handle;
 
-use crate::atoms::{ActionHandler, FieldKey, FocusRing, field_key};
+use crate::atoms::{ActionHandler, FocusRing};
 use crate::copy;
 use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::{BackgroundJobs, track};
@@ -273,7 +273,9 @@ impl FeedbackView {
             FeedbackAction::AddImages => self.add_images(cx),
             FeedbackAction::ToggleLogs => self.toggle_logs(cx),
             FeedbackAction::ToggleAnonymous if !self.form.locked() => self.form.toggle_anonymous(),
-            FeedbackAction::Focus(field) if !self.form.locked() => self.form.set_focus(Some(field)),
+            FeedbackAction::Edit(field, text) if !self.form.locked() => {
+                self.form.set_text(field, text)
+            }
             FeedbackAction::SelectKind(index) if !self.form.locked() => {
                 self.form.select_kind(index)
             }
@@ -281,7 +283,7 @@ impl FeedbackView {
                 self.form.remove_attachment(index)
             }
             FeedbackAction::ToggleAnonymous
-            | FeedbackAction::Focus(_)
+            | FeedbackAction::Edit(..)
             | FeedbackAction::SelectKind(_)
             | FeedbackAction::Remove(_) => {}
         }
@@ -291,20 +293,7 @@ impl FeedbackView {
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         if event.keystroke.key == KEY_ESCAPE {
             self.close(cx);
-            return;
         }
-        let Some(field) = self.form.focused().filter(|_| !self.form.locked()) else {
-            return;
-        };
-        let multiline = field.multiline();
-        let current = self.form.text(field).to_owned();
-        match field_key(&current, &event.keystroke, multiline, cx) {
-            FieldKey::Submit => self.submit(cx),
-            FieldKey::Next => self.form.focus_next(),
-            FieldKey::Leave | FieldKey::Idle => {}
-            FieldKey::Edit(edited) => self.form.set_text(field, edited),
-        }
-        cx.notify();
     }
 }
 

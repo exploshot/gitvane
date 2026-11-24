@@ -269,7 +269,7 @@ pub enum RepositoryPullRequestsAction {
     LoadMore,
     Select(u64),
     RefreshCi,
-    FocusLocal(LocalPullRequestField),
+    EditLocal(LocalPullRequestField, String),
     SetStateFilter(PullRequestStateFilter),
     CycleSort,
     CreateLocal,

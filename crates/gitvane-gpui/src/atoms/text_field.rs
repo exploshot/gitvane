@@ -1,0 +1,272 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    App, Div, ElementId, Entity, FocusHandle, Focusable, Global, IntoElement, MouseButton,
+    SharedString, Subscription, Window, div, px, rgb,
+};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+
+use super::pressable::ActionHandler;
+use crate::shortcuts::TEXT_FIELD_CONTEXT;
+use crate::theme;
+
+type EditHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub type TextEditHandler = Box<dyn Fn(String, &mut Window, &mut App)>;
+
+type EventHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Clone)]
+struct Handlers {
+    edit: EditHandler,
+    enter: Option<EventHandler>,
+    focus: Option<EventHandler>,
+}
+
+#[derive(Default)]
+struct TextFocus(Option<FocusHandle>);
+
+impl Global for TextFocus {}
+
+pub fn typing_in_field(window: &Window, cx: &App) -> bool {
+    cx.try_global::<TextFocus>()
+        .and_then(|focus| focus.0.as_ref())
+        .is_some_and(|handle| handle.is_focused(window))
+}
+
+#[derive(Clone)]
+enum Surface {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>),
+}
+
+impl Surface {
+    fn value(&self, cx: &App) -> SharedString {
+        match self {
+            Self::Line(state) => state.read(cx).value(),
+            Self::Area(state) => state.read(cx).value(),
+        }
+    }
+
+    fn set_value(&self, text: &str, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Line(state) => state.update(cx, |state, cx| state.set_value(text, window, cx)),
+            Self::Area(state) => state.update(cx, |state, cx| state.set_value(text, window, cx)),
+        }
+    }
+
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Line(state) => state.update(cx, |state, cx| state.focus(window, cx)),
+            Self::Area(state) => state.update(cx, |state, cx| state.focus(window, cx)),
+        }
+    }
+}
+
+struct FieldState {
+    surface: Surface,
+    handlers: Rc<RefCell<Handlers>>,
+    _subscription: Subscription,
+}
+
+fn dispatch(
+    handlers: &Rc<RefCell<Handlers>>,
+    handle: FocusHandle,
+    value: String,
+    event: &InputEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let handlers = handlers.borrow().clone();
+    match event {
+        InputEvent::Change => (handlers.edit)(value, window, cx),
+        InputEvent::PressEnter { .. } => {
+            if let Some(enter) = handlers.enter {
+                enter(window, cx);
+            }
+        }
+        InputEvent::Focus => {
+            cx.default_global::<TextFocus>().0 = Some(handle);
+            if let Some(focus) = handlers.focus {
+                focus(window, cx);
+            }
+        }
+        InputEvent::Blur => {}
+    }
+}
+
+fn watch_edits(
+    surface: &Surface,
+    handlers: &Rc<RefCell<Handlers>>,
+    window: &mut Window,
+    cx: &mut gpui::Context<FieldState>,
+) -> Subscription {
+    let handlers = handlers.clone();
+    match surface {
+        Surface::Line(state) => {
+            cx.subscribe_in(state, window, move |_, state, event: &InputEvent, window, cx| {
+                let handle = state.read(cx).focus_handle(cx);
+                dispatch(&handlers, handle, state.read(cx).value().to_string(), event, window, cx);
+            })
+        }
+        Surface::Area(state) => {
+            cx.subscribe_in(state, window, move |_, state, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    return;
+                }
+                let handle = state.read(cx).focus_handle(cx);
+                dispatch(&handlers, handle, state.read(cx).value().to_string(), event, window, cx);
+            })
+        }
+    }
+}
+
+#[derive(IntoElement)]
+pub struct TextInput {
+    id: ElementId,
+    text: SharedString,
+    placeholder: &'static str,
+    height_px: Option<f32>,
+    autofocus: bool,
+    focus_now: bool,
+    invalid: bool,
+    embedded: bool,
+    handlers: Handlers,
+}
+
+pub fn text_input(
+    id: impl Into<ElementId>,
+    text: &str,
+    placeholder: &'static str,
+    on_edit: impl Fn(String, &mut Window, &mut App) + 'static,
+) -> TextInput {
+    TextInput {
+        id: id.into(),
+        text: SharedString::from(text.to_owned()),
+        placeholder,
+        height_px: None,
+        autofocus: false,
+        focus_now: false,
+        invalid: false,
+        embedded: false,
+        handlers: Handlers { edit: Rc::new(on_edit), enter: None, focus: None },
+    }
+}
+
+impl TextInput {
+    pub fn multiline(mut self, height_px: f32) -> Self {
+        self.height_px = Some(height_px);
+        self
+    }
+
+    pub fn multiline_when(self, multiline: bool, height_px: f32) -> Self {
+        if multiline { self.multiline(height_px) } else { self }
+    }
+
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
+    }
+
+    pub fn focus_now(mut self, focus_now: bool) -> Self {
+        self.focus_now = focus_now;
+        self
+    }
+
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
+    }
+
+    pub fn on_enter_action<A: Clone + 'static>(
+        mut self,
+        handler: &ActionHandler<A>,
+        action: A,
+    ) -> Self {
+        let handler = Rc::clone(handler);
+        self.handlers.enter = Some(Rc::new(move |_, cx| handler(action.clone(), cx)));
+        self
+    }
+
+    pub fn on_focus_action<A: Clone + 'static>(
+        mut self,
+        handler: &ActionHandler<A>,
+        action: A,
+    ) -> Self {
+        let handler = Rc::clone(handler);
+        self.handlers.focus = Some(Rc::new(move |_, cx| handler(action.clone(), cx)));
+        self
+    }
+}
+
+impl RenderOnce for TextInput {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let placeholder = self.placeholder;
+        let multiline = self.height_px.is_some();
+        let autofocus = self.autofocus;
+        let handlers = Rc::new(RefCell::new(self.handlers.clone()));
+        let field = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
+            let surface = if multiline {
+                Surface::Area(cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder)))
+            } else {
+                Surface::Line(cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)))
+            };
+            let subscription = watch_edits(&surface, &handlers, window, cx);
+            if autofocus {
+                surface.focus(window, cx);
+            }
+            FieldState { surface, handlers, _subscription: subscription }
+        });
+        *field.read(cx).handlers.borrow_mut() = self.handlers;
+        if self.focus_now {
+            let surface = field.read(cx).surface.clone();
+            surface.focus(window, cx);
+        }
+        let surface = field.read(cx).surface.clone();
+        if *surface.value(cx) != *self.text {
+            surface.set_value(&self.text, window, cx);
+        }
+        let palette = theme::palette();
+        let surface_bg = rgb(palette.surface);
+        let control = match &field.read(cx).surface {
+            Surface::Line(state) => Input::new(state)
+                .appearance(!self.embedded)
+                .bg(surface_bg)
+                .w_full()
+                .text_sm()
+                .into_any_element(),
+            Surface::Area(state) => Textarea::new(state)
+                .appearance(!self.embedded)
+                .bg(surface_bg)
+                .when_some(self.height_px, |area, height_px| area.h(px(height_px)))
+                .w_full()
+                .text_sm()
+                .into_any_element(),
+        };
+        field_frame(control).when(self.invalid, |frame| {
+            frame.border_1().border_color(rgb(palette.danger)).rounded_md()
+        })
+    }
+}
+
+pub fn field_frame(control: impl IntoElement) -> Div {
+    div()
+        .key_context(TEXT_FIELD_CONTEXT)
+        .w_full()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(control)
+}
+
+pub fn edit_action<A: 'static>(
+    handler: &ActionHandler<A>,
+    action: impl Fn(String) -> A + 'static,
+) -> impl Fn(String, &mut Window, &mut App) + 'static {
+    let handler = Rc::clone(handler);
+    move |text, _, cx| handler(action(text), cx)
+}

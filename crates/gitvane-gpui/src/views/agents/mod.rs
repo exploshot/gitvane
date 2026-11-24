@@ -11,15 +11,14 @@ use gpui::{
 };
 
 use super::settings::report_to;
-use crate::atoms::{
-    ActionHandler, FieldKey, SearchInput, field_key, split_gutter, split_pane_handle,
-};
+use crate::atoms::{ActionHandler, SearchInput, split_gutter, split_pane_handle};
 use workspace_runtime::flows;
 
 use crate::agent_run_backend::AgentRunBackend;
 use crate::copy;
 use crate::element_ids::{
-    AGENTS_VIEW_SELECTOR, INSPECTOR_SPLIT_HANDLE_ID, KEY_ESCAPE, SPLIT_HANDLE_ID,
+    AGENTS_VIEW_SELECTOR, INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, KEY_ESCAPE, KEY_TAB,
+    SPLIT_HANDLE_ID,
 };
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, track};
@@ -843,11 +842,31 @@ impl AgentsView {
         .detach();
     }
 
+    fn edit_flow_text(&mut self, field: FlowField, text: String, cx: &mut Context<Self>) {
+        let admitted = if field == FlowField::ImportText {
+            flows::ensure_yaml_within_limit(&text)
+        } else {
+            Ok(())
+        };
+        match admitted {
+            Ok(()) => self.model.set_text(field, text),
+            Err(error) => report_to(
+                &self.messages,
+                copy::FLOWS_ACTION_GROUP,
+                MessageKind::FlowLibraryFailed,
+                None,
+                copy::FLOWS_IMPORT_FAILED,
+                error.to_string(),
+                cx,
+            ),
+        }
+    }
+
     fn flow_action(&mut self, action: FlowAction, cx: &mut Context<Self>) {
         if !matches!(action, FlowAction::ToggleMore) {
             self.model.close_more();
         }
-        if !matches!(action, FlowAction::Focus(_)) {
+        if !matches!(action, FlowAction::Focus(_) | FlowAction::Edit(..)) {
             let committed = self.model.blur_step_text();
             self.report_edit(committed, cx);
         }
@@ -870,6 +889,7 @@ impl AgentsView {
                 let committed = self.model.focus(Some(field));
                 self.report_edit(committed, cx);
             }
+            FlowAction::Edit(field, text) => self.edit_flow_text(field, text, cx),
             FlowAction::OpenNew => self.model.open_new(),
             FlowAction::CloseNew => self.model.close_new(),
             FlowAction::Create => self.submit(cx),
@@ -1041,40 +1061,16 @@ impl AgentsView {
         let Some(field) = self.model.focused().filter(|field| *field != FlowField::Search) else {
             return;
         };
-        let multiline = field.multiline();
-        match field_key(self.model.text(field), &event.keystroke, multiline, cx) {
-            FieldKey::Edit(text) => {
-                let admitted = if field == FlowField::ImportText {
-                    flows::ensure_yaml_within_limit(&text)
-                } else {
-                    Ok(())
-                };
-                match admitted {
-                    Ok(()) => self.model.set_text(field, text),
-                    Err(error) => report_to(
-                        &self.messages,
-                        copy::FLOWS_ACTION_GROUP,
-                        MessageKind::FlowLibraryFailed,
-                        None,
-                        copy::FLOWS_IMPORT_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
-                }
-            }
-            FieldKey::Submit if field == FlowField::NewName => {
-                self.flow_action(FlowAction::Create, cx)
-            }
-            FieldKey::Submit | FieldKey::Next | FieldKey::Leave
-                if matches!(field, FlowField::NodeLabel | FlowField::NodeRole) =>
-            {
+        let node_field = matches!(field, FlowField::NodeLabel | FlowField::NodeRole);
+        match event.keystroke.key.as_str() {
+            KEY_ENTER | KEY_TAB | KEY_ESCAPE if node_field => {
                 let committed = self.model.blur_step_text();
                 self.report_edit(committed, cx);
             }
-            FieldKey::Leave if self.model.run().is_open() => self.model.close_run(),
-            FieldKey::Leave if self.model.creating() => self.model.close_new(),
-            FieldKey::Leave if self.model.importing() => self.model.close_import(),
-            FieldKey::Submit | FieldKey::Next | FieldKey::Leave | FieldKey::Idle => return,
+            KEY_ESCAPE if self.model.run().is_open() => self.model.close_run(),
+            KEY_ESCAPE if self.model.creating() => self.model.close_new(),
+            KEY_ESCAPE if self.model.importing() => self.model.close_import(),
+            _ => return,
         }
         cx.notify();
     }
@@ -1131,6 +1127,9 @@ impl Render for AgentsView {
             })
             .state()
             .clone();
+        if let Some(search) = &self.flow_search {
+            search.sync(self.model.query(), window, cx);
+        }
         if let (Some(record), Some(definition)) = (self.model.record(), self.model.working()) {
             let area = self.canvas_bounds.get();
             self.canvas.settle(&record.summary.id, (area.width, area.height), definition);

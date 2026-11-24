@@ -27,9 +27,9 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName,
-    SearchInput, SurfaceVariant, button, edited_text, icon_button, muted_text, scrolled_rows,
+    SearchInput, SurfaceVariant, TextInput, button, icon_button, muted_text, scrolled_rows,
     scrolled_top, split_gutter, split_pane_handle, surface, text_action, text_input,
-    text_input_embedded, toolbar_divider, viewport_rows,
+    toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -303,13 +303,8 @@ pub struct RepositoryView {
     source_editor: Option<CodeEditor>,
     drafts: Rc<RefCell<CommitDrafts>>,
     discard_focus: FocusHandle,
-    summary_focus: FocusHandle,
-    summary_focus_pending: bool,
+    composer_focus: Option<ComposerField>,
     rebase_focus: FocusHandle,
-    description_focus: FocusHandle,
-    author_name_focus: FocusHandle,
-    author_email_focus: FocusHandle,
-    conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
     remote_host: Option<String>,
     host: RemoteHostState,
@@ -341,9 +336,7 @@ pub struct RepositoryView {
     insights: InsightsModel,
     dependencies: [DependencyInsightsModel; 2],
     dependency_refresh_subscribed: bool,
-    dependency_form_focus: FocusHandle,
     dependency_policy_focus: FocusRing,
-    dependency_policy_focus_pending: bool,
     dependency_scroll: ScrollHandle,
     dependency_config: Option<DependencyConfigDialog>,
     dependency_config_generation: u64,
@@ -351,7 +344,6 @@ pub struct RepositoryView {
     dependency_config_focus_pending: bool,
     dependency_table_focus: FocusHandle,
     history_purge: HistoryPurgeModel,
-    history_purge_focus: FocusHandle,
     release: ReleaseModel,
     stack: StackModel,
     stack_jobs: Vec<(u64, StackAttention)>,
@@ -498,13 +490,8 @@ impl RepositoryView {
             source_editor: None,
             drafts,
             discard_focus: cx.focus_handle(),
-            summary_focus: cx.focus_handle(),
-            summary_focus_pending: false,
+            composer_focus: None,
             rebase_focus: cx.focus_handle(),
-            description_focus: cx.focus_handle(),
-            author_name_focus: cx.focus_handle(),
-            author_email_focus: cx.focus_handle(),
-            conflict_focus: cx.focus_handle(),
             identity: None,
             remote_host: header.location,
             host: RemoteHostState::NoSession,
@@ -536,9 +523,7 @@ impl RepositoryView {
             insights: InsightsModel::default(),
             dependencies: Default::default(),
             dependency_refresh_subscribed: false,
-            dependency_form_focus: cx.focus_handle(),
             dependency_policy_focus: FocusRing::default(),
-            dependency_policy_focus_pending: false,
             dependency_scroll: ScrollHandle::new(),
             dependency_config: None,
             dependency_config_generation: 0,
@@ -546,7 +531,6 @@ impl RepositoryView {
             dependency_config_focus_pending: false,
             dependency_table_focus: cx.focus_handle(),
             history_purge: HistoryPurgeModel::default(),
-            history_purge_focus: cx.focus_handle(),
             release: ReleaseModel::default(),
             stack: StackModel::default(),
             stack_jobs: Vec::new(),
@@ -555,12 +539,12 @@ impl RepositoryView {
             issues_scroll: ScrollHandle::new(),
             pull_requests_scroll: ScrollHandle::new(),
             settings: RepositorySettingsModel::default(),
-            integrations: integrations::IntegrationsState::new(cx.focus_handle()),
+            integrations: integrations::IntegrationsState::new(),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
             local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),
             management_focus: cx.focus_handle(),
-            workers: workers::WorkersState::new(cx.focus_handle()),
+            workers: workers::WorkersState::new(),
             stop: None,
         };
         view.dismiss_notices_on_release(cx);
@@ -1130,7 +1114,7 @@ impl RepositoryView {
             || self.settings.tab().is_some()
     }
 
-    fn overlay_stack(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn overlay_stack(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         (self.operations.panel_open()
             || self.history_purge.is_open()
             || self.release.is_open()
@@ -1144,8 +1128,8 @@ impl RepositoryView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .children(self.operation_panels(window, cx).into_iter().map(fill_overlay))
-                .children(self.settings_panel(window, cx).map(fill_overlay))
+                .children(self.operation_panels(cx).into_iter().map(fill_overlay))
+                .children(self.settings_panel(cx).map(fill_overlay))
                 .children(self.history_purge_panel(cx).map(fill_overlay))
                 .children(self.release_panel(cx).map(fill_overlay))
         })
@@ -1203,8 +1187,8 @@ impl RepositoryView {
             || self.context.is_open()
     }
 
-    fn management_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let panel = self.management_panel(window, cx)?;
+    fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let panel = self.management_panel(cx)?;
         Some(
             div()
                 .id(MANAGEMENT_OVERLAY_ID)
@@ -2754,10 +2738,10 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn apply_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_suggestion(&mut self, cx: &mut Context<Self>) {
         if let Some(prefix) = &self.commit_prefix {
             self.composer.apply_prefix(prefix);
-            window.focus(&self.summary_focus, cx);
+            self.composer_focus = Some(ComposerField::Summary);
             cx.notify();
         }
     }
@@ -2970,7 +2954,7 @@ impl RepositoryView {
         self.show_subview(RepositorySubview::History, cx);
         self.clear_selection();
         self.close_inspection();
-        self.summary_focus_pending = true;
+        self.composer_focus = Some(ComposerField::Summary);
     }
 
     fn menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
@@ -3400,15 +3384,17 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn confirm_discard(&mut self, cx: &mut Context<Self>) {
+    fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.root_focus, cx);
         if let Some(DiscardTarget { selection, .. }) = self.pending_discard.take() {
             self.run_mutation(WorkingMutation::for_hunk(HunkKind::Discard, selection), None, cx);
         }
         cx.notify();
     }
 
-    fn cancel_discard(&mut self, cx: &mut Context<Self>) {
+    fn cancel_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pending_discard = None;
+        window.focus(&self.root_focus, cx);
         cx.notify();
     }
 
@@ -3421,13 +3407,17 @@ impl RepositoryView {
                 DISCARD_CONFIRMATION,
                 &target.confirmation(),
                 &target.consequence(),
-                Box::new(move |_, _, cx| confirm.update(cx, |view, cx| view.confirm_discard(cx))),
-                Box::new(move |_, _, cx| cancel.update(cx, |view, cx| view.cancel_discard(cx))),
+                Box::new(move |_, window, cx| {
+                    confirm.update(cx, |view, cx| view.confirm_discard(window, cx))
+                }),
+                Box::new(move |_, window, cx| {
+                    cancel.update(cx, |view, cx| view.cancel_discard(window, cx))
+                }),
             );
             deferred(modal_frame(panel).track_focus(&self.discard_focus).on_key_down(cx.listener(
-                |this, event: &KeyDownEvent, _, cx| {
+                |this, event: &KeyDownEvent, window, cx| {
                     if matches!(event.keystroke.key.as_str(), KEY_ESCAPE | KEY_ENTER | KEY_SPACE) {
-                        this.cancel_discard(cx);
+                        this.cancel_discard(window, cx);
                         cx.stop_propagation();
                     }
                 },
@@ -3451,10 +3441,10 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn toggle_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_author(&mut self, cx: &mut Context<Self>) {
         self.composer.toggle_author(self.identity.as_ref());
         if self.composer.author_editing() {
-            window.focus(&self.author_name_focus, cx);
+            self.composer_focus = Some(ComposerField::AuthorName);
         }
         cx.notify();
     }
@@ -3644,18 +3634,12 @@ impl RepositoryView {
         }))
     }
 
-    fn composer_field(
-        &self,
-        field: ComposerField,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let (id, text, placeholder, handle, lines, multiline) = match field {
+    fn composer_field(&self, field: ComposerField, cx: &mut Context<Self>) -> TextInput {
+        let (id, text, placeholder, lines, multiline) = match field {
             ComposerField::Summary => (
                 COMPOSER_SUMMARY_ID,
                 self.composer.summary(),
                 copy::COMPOSER_SUMMARY_PLACEHOLDER,
-                self.summary_focus.clone(),
                 theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
                 false,
             ),
@@ -3663,7 +3647,6 @@ impl RepositoryView {
                 COMPOSER_DESCRIPTION_ID,
                 self.composer.description(),
                 copy::COMPOSER_DESCRIPTION_PLACEHOLDER,
-                self.description_focus.clone(),
                 theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
                 true,
             ),
@@ -3671,7 +3654,6 @@ impl RepositoryView {
                 COMPOSER_AUTHOR_NAME_ID,
                 self.composer.author_name(),
                 copy::COMPOSER_AUTHOR_NAME_PLACEHOLDER,
-                self.author_name_focus.clone(),
                 theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
                 false,
             ),
@@ -3679,44 +3661,40 @@ impl RepositoryView {
                 COMPOSER_AUTHOR_EMAIL_ID,
                 self.composer.author_email(),
                 copy::COMPOSER_AUTHOR_EMAIL_PLACEHOLDER,
-                self.author_email_focus.clone(),
                 theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
                 false,
             ),
         };
-        let focused = handle.is_focused(window);
-        let focus_target = handle.clone();
-        let input = match field {
-            ComposerField::Summary | ComposerField::Description => {
-                text_input_embedded(id, text, placeholder, focused, lines)
-            }
-            _ => text_input(id, text, placeholder, focused, lines),
-        };
-        input
-            .track_focus(&handle)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+        let entity = cx.entity();
+        let on_focus: ActionHandler<ComposerField> = {
+            let entity = entity.clone();
+            Rc::new(move |field, cx: &mut App| {
+                entity.update(cx, |this, cx| {
                     this.composer.focus(field);
-                    window.focus(&focus_target, cx)
-                }),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                this.composer.focus(field);
-                if let Some(text) =
-                    edited_text(this.composer.active_text(), &event.keystroke, multiline, cx)
-                {
-                    this.composer.set_active_text(text);
-                    if field == ComposerField::Summary && this.composer.tab() == ComposerTab::Commit
-                    {
-                        this.load_commit_prefix(cx);
-                    }
                     cx.notify();
+                })
+            })
+        };
+        let input = text_input(id, text, placeholder, move |text, _, cx| {
+            entity.update(cx, |this, cx| {
+                this.composer.focus(field);
+                this.composer.set_active_text(text);
+                if field == ComposerField::Summary && this.composer.tab() == ComposerTab::Commit {
+                    this.load_commit_prefix(cx);
                 }
-            }))
+                cx.notify();
+            })
+        })
+        .multiline_when(multiline, lines)
+        .focus_now(self.composer_focus == Some(field))
+        .on_focus_action(&on_focus, field);
+        match field {
+            ComposerField::Summary | ComposerField::Description => input.embedded(),
+            _ => input,
+        }
     }
 
-    fn status_column(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn status_column(&self, _window: &Window, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_select: WorkingRowAction = {
             let entity = entity.clone();
@@ -3792,11 +3770,11 @@ impl RepositoryView {
                 bulk: on_bulk,
             },
         );
-        let summary = self.composer_field(ComposerField::Summary, window, cx);
-        let description = self.composer_field(ComposerField::Description, window, cx);
+        let summary = self.composer_field(ComposerField::Summary, cx);
+        let description = self.composer_field(ComposerField::Description, cx);
         let author = AuthorFields {
-            name: self.composer_field(ComposerField::AuthorName, window, cx),
-            email: self.composer_field(ComposerField::AuthorEmail, window, cx),
+            name: self.composer_field(ComposerField::AuthorName, cx),
+            email: self.composer_field(ComposerField::AuthorEmail, cx),
         };
         let identity = self.identity.as_ref().map(|identity| {
             SharedString::from(copy::identity_line(&identity.name, &identity.email))
@@ -3864,8 +3842,8 @@ impl RepositoryView {
                 on_stash: Box::new(move |_, _, cx| {
                     stash.update(cx, |view, cx| view.submit_stash(cx))
                 }),
-                on_author: Box::new(move |_, window, cx| {
-                    toggle_author.update(cx, |view, cx| view.toggle_author(window, cx))
+                on_author: Box::new(move |_, _, cx| {
+                    toggle_author.update(cx, |view, cx| view.toggle_author(cx))
                 }),
                 on_amend: Box::new(move |_, _, cx| {
                     amend.update(cx, |view, cx| view.toggle_amend(cx))
@@ -3873,8 +3851,8 @@ impl RepositoryView {
                 on_retarget: Box::new(move |_, _, cx| {
                     retarget.update(cx, |view, cx| view.retarget_amend(cx))
                 }),
-                on_suggestion: Box::new(move |_, window, cx| {
-                    suggest.update(cx, |view, cx| view.apply_suggestion(window, cx))
+                on_suggestion: Box::new(move |_, _, cx| {
+                    suggest.update(cx, |view, cx| view.apply_suggestion(cx))
                 }),
                 on_commit: Box::new(move |_, _, cx| {
                     commit.update(cx, |view, cx| view.submit_commit(cx))
@@ -5088,6 +5066,8 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.copy_card_text(text, cx));
             })
         };
+        let branch_edit = self.draft_edit_handler(cx);
+        let branch_action = self.management_handler(cx);
         let on_insights_toggle: InsightsToggleAction = {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_insights(cx)))
@@ -5143,6 +5123,8 @@ impl RepositoryView {
                     let draft = BranchNameDraft {
                         name: &self.management.drafts()[PRIMARY_FIELD],
                         focus: &self.management_focus,
+                        on_edit: &branch_edit,
+                        on_action: &branch_action,
                     };
                     (sha, draft)
                 }),
@@ -5350,7 +5332,7 @@ impl RepositoryView {
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
-        let content = match self.overlay_stack(window, cx) {
+        let content = match self.overlay_stack(cx) {
             Some(overlay) => overlay.into_any_element(),
             None => match self.subview {
                 RepositorySubview::History => {
@@ -5371,12 +5353,12 @@ impl RepositoryView {
                         .into_any_element()
                 }
                 RepositorySubview::Dependencies => {
-                    Self::fixed_subview_body(self.subview, self.dependencies_panel(window, cx))
+                    Self::fixed_subview_body(self.subview, self.dependencies_panel(cx))
                         .into_any_element()
                 }
             },
         };
-        let content = match self.management_overlay(window, cx) {
+        let content = match self.management_overlay(cx) {
             Some(overlay) => div()
                 .relative()
                 .flex()
@@ -5481,11 +5463,6 @@ impl Render for RepositoryView {
         }
         self.sync_searches(window, cx);
         self.sync_source_editor(window, cx);
-        if std::mem::take(&mut self.dependency_policy_focus_pending)
-            && self.dependencies_in(DiffSlot::History).policy_field_text().is_some()
-        {
-            window.focus(&self.dependency_form_focus, cx);
-        }
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.graph.set_wip(self.graph_worktrees());
             self.graph_columns.set_lane_count(self.graph.lane_count());
@@ -5539,11 +5516,9 @@ impl Render for RepositoryView {
                 REPOSITORY_UNAVAILABLE_SELECTOR,
                 cx,
             ),
-            RepositoryState::Remote => self.remote_body(window, cx),
+            RepositoryState::Remote => self.remote_body(cx),
         };
-        if std::mem::take(&mut self.summary_focus_pending) {
-            window.focus(&self.summary_focus, cx);
-        }
+        self.composer_focus = None;
         self.settle_context_focus(window, cx);
         let surface_open = self.surface_open();
         if surface_open && !self.surface_was_open {
@@ -5553,7 +5528,6 @@ impl Render for RepositoryView {
         let branch_form_open = self.management.branch_form_open();
         if branch_form_open != self.branch_blur.is_some() {
             if branch_form_open {
-                window.focus(&self.management_focus, cx);
                 self.branch_blur =
                     Some(cx.on_focus_out(&self.management_focus, window, |this, _, _, cx| {
                         this.management.close_branch_form();
@@ -5561,7 +5535,7 @@ impl Render for RepositoryView {
                     }));
             } else {
                 self.branch_blur = None;
-                if self.management_focus.is_focused(window) {
+                if self.management_focus.contains_focused(window, cx) {
                     window.focus(&self.root_focus, cx);
                 }
             }
@@ -5571,14 +5545,9 @@ impl Render for RepositoryView {
                 .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
                 .key_context(self.key_context())
                 .track_focus(&self.root_focus)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     let handled = if event.keystroke.key == KEY_ESCAPE {
                         this.close_topmost_surface(cx)
-                    } else if this.management.branch_form_open()
-                        && this.management_focus.is_focused(window)
-                    {
-                        this.management_key(event, cx);
-                        true
                     } else {
                         this.switcher_key(&event.keystroke, cx)
                     };

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, Div, SharedString, WeakEntity, Window};
+use gpui::{App, AsyncApp, Context, Div, SharedString, WeakEntity};
 use shared_errors::Result;
 
 use super::{RepositoryState, RepositoryView};
@@ -165,7 +165,7 @@ impl RepositoryView {
         });
     }
 
-    pub(super) fn settings_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn settings_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
@@ -183,7 +183,7 @@ impl RepositoryView {
         let sections = body
             .as_ref()
             .and_then(|body| self.integrations_sections(body.row_count(), cx))
-            .or_else(|| self.submodule_sections(window, cx));
+            .or_else(|| self.submodule_sections(cx));
         Some(repository_settings_panel(
             tab,
             repository_name(&self.path).map(SharedString::from),
@@ -194,7 +194,7 @@ impl RepositoryView {
         ))
     }
 
-    fn submodule_sections(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    fn submodule_sections(&self, cx: &mut Context<Self>) -> Option<Div> {
         if self.settings.tab() != Some(RepositorySettingsTab::Submodules) {
             return None;
         }
@@ -208,11 +208,7 @@ impl RepositoryView {
                 self.management.submodules_body(),
                 self.submodule_inspector(&handler),
             ),
-            (
-                ManagementTab::Subtrees,
-                self.management.subtrees_body(),
-                self.management_form(window, cx),
-            ),
+            (ManagementTab::Subtrees, self.management.subtrees_body(), self.management_form(cx)),
         ];
         Some(management_page(
             sections,

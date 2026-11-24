@@ -52,7 +52,6 @@ impl Render for PanelHost {
             selected: Some(PROFILE),
             menu_open: false,
             input: "",
-            input_focused: true,
             loading: self.loading,
             load_failed: self.load_failed,
             pending: self.pending,

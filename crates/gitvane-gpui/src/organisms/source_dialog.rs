@@ -4,7 +4,8 @@ use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
 use shared_types::remote_connect::RemoteDirectoryEntry;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, section_title,
+    ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, edit_action,
+    section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -17,23 +18,23 @@ use crate::model::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
 };
 use crate::molecules::{
-    empty_state, field_row_flagged, focus_segment, menu_row, searched_empty_state,
-    segmented_control,
+    empty_state, field_row, focus_segment, menu_row, searched_empty_state, segmented_control,
 };
 use crate::theme;
 
 type Handler = ActionHandler<SourceDialogAction>;
 
 fn source_field(form: &SourceForm, field: SourceField, on_action: &Handler) -> Div {
-    field_row_flagged(
+    let input = text_input(
         source_field_id(field.slug()),
-        field.label(),
         form.text(field),
         field.placeholder(),
-        form.focused() == Some(field),
-        form.invalid(field),
-        action_click(on_action, SourceDialogAction::Focus(field)),
+        edit_action(on_action, move |text| SourceDialogAction::Type(field, text)),
     )
+    .invalid(form.invalid(field))
+    .autofocus(form.fields().first() == Some(&field))
+    .on_enter_action(on_action, SourceDialogAction::Enter);
+    field_row(source_field_id(field.slug()), field.label(), input)
 }
 
 fn list_row(

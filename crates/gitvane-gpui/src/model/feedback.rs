@@ -7,7 +7,6 @@ use shared_types::{
     FeedbackAttachment, FeedbackAttachmentKind, FeedbackDraft, FeedbackKind, FeedbackReporter,
 };
 
-use super::form_focus::FieldFocus;
 use crate::copy;
 
 const EMAIL_SEPARATOR: char = '@';
@@ -50,13 +49,13 @@ impl FeedbackField {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeedbackAction {
     Close,
     Submit,
     Reload,
     ToggleAnonymous,
-    Focus(FeedbackField),
+    Edit(FeedbackField, String),
     SelectKind(usize),
     AddImages,
     ToggleLogs,
@@ -81,7 +80,6 @@ pub struct FeedbackForm {
     kind: Option<usize>,
     attachments: Vec<FeedbackAttachment>,
     log_lines: Vec<String>,
-    focus: FieldFocus<FeedbackField>,
     pending: FeedbackPending,
     uncertain: bool,
 }
@@ -97,7 +95,6 @@ impl Default for FeedbackForm {
             kind: None,
             attachments: Vec::new(),
             log_lines: Vec::new(),
-            focus: FieldFocus::on(FeedbackField::Summary),
             pending: FeedbackPending::Idle,
             uncertain: false,
         }
@@ -136,28 +133,10 @@ impl FeedbackForm {
         }
     }
 
-    pub fn focused(&self) -> Option<FeedbackField> {
-        self.focus.current()
-    }
-
-    pub fn set_focus(&mut self, field: Option<FeedbackField>) {
-        self.focus.set(field);
-    }
-
-    pub fn focus_next(&mut self) {
-        let fields = self.fields();
-        self.focus.advance(&fields);
-    }
-
     pub fn toggle_anonymous(&mut self) {
         self.anonymous = !self.anonymous;
         if self.anonymous {
             self.email.clear();
-            if self.focus.current() == Some(FeedbackField::Email) {
-                self.focus.set(Some(FeedbackField::Summary));
-            }
-        } else {
-            self.focus.set(Some(FeedbackField::Email));
         }
     }
 

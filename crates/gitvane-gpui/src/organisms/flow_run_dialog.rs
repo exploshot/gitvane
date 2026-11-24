@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, deferred, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, SurfaceVariant, action_click, button, muted_text, section_title,
-    surface, text_action,
+    ActionHandler, ButtonKind, SurfaceVariant, action_click, button, edit_action, muted_text,
+    section_title, surface, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -63,13 +63,15 @@ fn run_field(
 ) -> Div {
     let field = FlowField::Run(spec.field);
     labeled_input(
-        spec.id,
         spec.label,
-        model.text(field),
-        spec.placeholder,
-        model.focused() == Some(field),
-        spec.min_height_px,
-        action_click(on_action, FlowAction::Focus(field)),
+        text_input(
+            spec.id,
+            model.text(field),
+            spec.placeholder,
+            edit_action(on_action, move |text| FlowAction::Edit(field, text)),
+        )
+        .multiline_when(field.multiline(), spec.min_height_px)
+        .on_focus_action(on_action, FlowAction::Focus(field)),
     )
 }
 

@@ -36,6 +36,12 @@ const SUBTREE_DEFAULT_REF: &str = "HEAD";
 const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
 const MANAGEMENT_FIELD_COUNT: usize = 3;
 pub const PRIMARY_FIELD: usize = 0;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftEdit {
+    pub index: usize,
+    pub text: String,
+}
 const SECONDARY_FIELD: usize = 1;
 const TERTIARY_FIELD: usize = 2;
 
@@ -153,7 +159,6 @@ pub struct ManagementInput {
 pub enum ManagementAction {
     Open(ManagementTab),
     Close,
-    FocusField(usize),
     ToggleOption,
     AddWorktree,
     SaveStash,
@@ -493,10 +498,6 @@ impl ManagementModel {
         self.focus.current()
     }
 
-    pub fn focused_text(&self) -> Option<&str> {
-        self.drafts.get(self.focus.current()?).map(String::as_str)
-    }
-
     pub fn option_enabled(&self) -> bool {
         self.option_enabled
     }
@@ -569,11 +570,6 @@ impl ManagementModel {
 
     pub fn focus_field(&mut self, field: usize) {
         self.focus.set(Some(field));
-    }
-
-    pub fn focus_next(&mut self, count: usize) {
-        let order: Vec<usize> = (0..count).collect();
-        self.focus.advance(&order);
     }
 
     pub fn edit_focused(&mut self, edit: impl FnOnce(&str) -> Option<String>) -> bool {
@@ -1190,7 +1186,6 @@ impl ManagementModel {
             }
             ManagementAction::Open(_)
             | ManagementAction::Close
-            | ManagementAction::FocusField(_)
             | ManagementAction::ToggleOption
             | ManagementAction::OpenWorktree(_)
             | ManagementAction::WorktreeMenu(..)

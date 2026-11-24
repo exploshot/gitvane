@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, TooltipExt, action_click, button, muted_text,
-    pressable, section_title, status_dot, tab_pill, text_action,
+    ActionHandler, ButtonKind, ClickHandler, TooltipExt, action_click, button, edit_action,
+    muted_text, pressable, section_title, status_dot, tab_pill, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -150,16 +150,16 @@ fn local_form(
             on_action,
         ))
         .child(labeled_input(
-            REPO_PR_LOCAL_TITLE_ID,
             copy::REPO_PR_LOCAL_TITLE_FIELD,
-            form.text(LocalPullRequestField::Title),
-            copy::REPO_PR_LOCAL_TITLE_PLACEHOLDER,
-            form.focused() == Some(LocalPullRequestField::Title),
-            theme::FIELD_MIN_HEIGHT_PX,
-            action_click(
-                on_action,
-                RepositoryPullRequestsAction::FocusLocal(LocalPullRequestField::Title),
-            ),
+            text_input(
+                REPO_PR_LOCAL_TITLE_ID,
+                form.text(LocalPullRequestField::Title),
+                copy::REPO_PR_LOCAL_TITLE_PLACEHOLDER,
+                edit_action(on_action, |text| {
+                    RepositoryPullRequestsAction::EditLocal(LocalPullRequestField::Title, text)
+                }),
+            )
+            .on_enter_action(on_action, RepositoryPullRequestsAction::CreateLocal),
         ))
         .child(
             div()

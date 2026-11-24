@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::{App, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, IconName, IconSize, SurfaceVariant, button, chevron_action,
-    muted_text, surface, text_action, toggle,
+    ButtonKind, ClickHandler, IconName, IconSize, SurfaceVariant, TextInput, button,
+    chevron_action, muted_text, surface, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -36,8 +36,8 @@ pub struct CommitComposer {
 }
 
 pub struct AuthorFields {
-    pub name: Stateful<Div>,
-    pub email: Stateful<Div>,
+    pub name: TextInput,
+    pub email: TextInput,
 }
 
 pub type TabHandler = Rc<dyn Fn(ComposerTab, &mut Window, &mut App)>;
@@ -60,7 +60,7 @@ const COMPOSER_TABS: [(&str, &str, ComposerTab); 2] = [
     (COMPOSER_TAB_STASH_ID, copy::COMPOSER_TAB_STASH, ComposerTab::Stash),
 ];
 
-fn message_box(summary: Stateful<Div>, description: Stateful<Div>, counter: Div) -> Div {
+fn message_box(summary: TextInput, description: TextInput, counter: Div) -> Div {
     div()
         .flex()
         .flex_col()
@@ -104,8 +104,8 @@ fn toggle_row(
 }
 
 pub fn commit_composer(
-    summary: Stateful<Div>,
-    description: Stateful<Div>,
+    summary: TextInput,
+    description: TextInput,
     author: AuthorFields,
     props: &CommitComposer,
     handlers: ComposerHandlers,

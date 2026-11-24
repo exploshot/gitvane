@@ -975,6 +975,9 @@ impl Render for DashboardView {
                 |view, query, _, cx| view.set_query(query, cx),
             ));
         }
+        if let Some(search) = &self.search {
+            search.sync(&self.filter.query, window, cx);
+        }
         if self.model.rows_loaded {
             self.probe.rows_rendered();
         }

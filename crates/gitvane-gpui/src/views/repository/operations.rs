@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    SharedString, Stateful, WeakEntity, Window,
+    SharedString, WeakEntity,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -12,7 +12,7 @@ use shared_types::{
 };
 
 use super::{RepositoryState, RepositoryView};
-use crate::atoms::{ActionHandler, edited_text, text_input};
+use crate::atoms::{ActionHandler, TextInput, text_input};
 use crate::copy;
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_UP};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
@@ -20,9 +20,9 @@ use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
-    OperationRefusal, RebaseDraft, ReorderOutcome, ReorderReason, ResultEditor, StepMove,
-    UndoOffer, classify_results, finish_plan, mutation_unavailable_reason, recovery_plan,
-    recovery_rows, reorder_block, session_from_outcome, session_rows, submit_plan, undo_offer,
+    OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove, UndoOffer,
+    classify_results, finish_plan, mutation_unavailable_reason, recovery_plan, recovery_rows,
+    reorder_block, session_from_outcome, session_rows, submit_plan, undo_offer,
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
@@ -118,11 +118,6 @@ impl RepositoryView {
                     draft.move_page(direction);
                 }
             }
-            OperationAction::EditBounds(field) => {
-                if let Some(draft) = self.operations.rebase.as_mut() {
-                    draft.begin_bounds_edit(field);
-                }
-            }
             OperationAction::BuildRebase => {
                 let bounds = self.operations.rebase.as_ref().map(RebaseDraft::bounds);
                 match bounds {
@@ -206,7 +201,6 @@ impl RepositoryView {
             OperationAction::SetStepAction(index, action) => {
                 self.with_rebase(|d| d.set_action(index, action))
             }
-            OperationAction::EditStep(index) => self.with_rebase(|d| d.begin_edit(index)),
             OperationAction::SelectStep(index) => self.with_rebase(|d| d.select_step(index)),
             OperationAction::DropStep(from, to) => self.with_rebase(|d| d.reorder(from, to)),
             OperationAction::MoveStep(index, direction) => {
@@ -237,20 +231,31 @@ impl RepositoryView {
                 KEY_DOWN => Some(StepMove::Down),
                 _ => None,
             };
-            if let Some(direction) = direction {
-                if draft.move_selected(direction) {
-                    cx.notify();
-                }
-                return;
+            if let Some(direction) = direction
+                && draft.move_selected(direction)
+            {
+                cx.notify();
             }
         }
-        let Some(text) = draft.editing_text() else {
-            return;
-        };
-        if let Some(edited) = edited_text(text, &event.keystroke, draft.editing_multiline(), cx) {
-            draft.set_editing_text(edited);
-            cx.notify();
-        }
+    }
+
+    fn rebase_typed_handler(&self, cx: &mut Context<Self>) -> ActionHandler<RebaseTyped> {
+        let entity = cx.entity();
+        Rc::new(move |typed: RebaseTyped, cx: &mut App| {
+            entity.update(cx, |view, cx| {
+                view.with_rebase(|draft| match typed {
+                    RebaseTyped::Bounds(field, text) => {
+                        draft.begin_bounds_edit(field);
+                        draft.set_editing_text(text);
+                    }
+                    RebaseTyped::Step(index, text) => {
+                        draft.begin_edit(index);
+                        draft.set_editing_text(text);
+                    }
+                });
+                cx.notify();
+            })
+        })
     }
 
     pub(super) fn ensure_history_reorder(&mut self, cx: &mut Context<Self>) {
@@ -886,49 +891,28 @@ impl RepositoryView {
         data.operation().map(|kind| operations_toolbar(kind, &self.operation_handler(cx)))
     }
 
-    fn conflict_result_field(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    fn conflict_result_field(&self, cx: &mut Context<Self>) -> Option<TextInput> {
         let text = self.operations.conflicts.as_ref()?.selected()?.editor.as_ref()?.text();
-        let handle = self.conflict_focus.clone();
-        let focus_target = handle.clone();
+        let entity = cx.entity();
         Some(
             text_input(
                 CONFLICT_RESULT_EDITOR_ID,
                 &text,
                 copy::CONFLICT_RESULT_PLACEHOLDER,
-                handle.is_focused(window),
-                theme::CONFLICT_PANES_HEIGHT_PX,
+                move |edited, _, cx| {
+                    entity.update(cx, |view, cx| {
+                        if let Some(conflicts) = view.operations.conflicts.as_mut() {
+                            conflicts.edit_result(edited);
+                            cx.notify();
+                        }
+                    })
+                },
             )
-            .track_focus(&handle)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_, _: &MouseDownEvent, window, cx| {
-                    window.focus(&focus_target, cx)
-                }),
-            )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                let Some(conflicts) = this.operations.conflicts.as_mut() else {
-                    return;
-                };
-                let Some(current) = conflicts
-                    .selected()
-                    .and_then(|file| file.editor.as_ref())
-                    .map(ResultEditor::text)
-                else {
-                    return;
-                };
-                if let Some(edited) = edited_text(&current, &event.keystroke, true, cx) {
-                    conflicts.edit_result(edited);
-                    cx.notify();
-                }
-            })),
+            .multiline(theme::CONFLICT_PANES_HEIGHT_PX),
         )
     }
 
-    pub(super) fn operation_panels(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
+    pub(super) fn operation_panels(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let RepositoryState::Ready(_) = &self.state else {
             return Vec::new();
         };
@@ -941,12 +925,18 @@ impl RepositoryView {
             panels.push(conflicts_panel(
                 conflicts,
                 &handler,
-                self.conflict_result_field(window, cx),
+                self.conflict_result_field(cx),
                 &self.conflict_hunk_scroll,
             ));
         }
         if let Some(draft) = &self.operations.rebase {
-            let panel = rebase_panel(draft, self.operations.replacement.is_some(), &handler)
+            let panel =
+                rebase_panel(
+                    draft,
+                    self.operations.replacement.is_some(),
+                    &handler,
+                    &self.rebase_typed_handler(cx),
+                )
                 .track_focus(&self.rebase_focus)
                 .on_mouse_down(
                     MouseButton::Left,

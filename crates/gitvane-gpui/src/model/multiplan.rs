@@ -363,7 +363,6 @@ pub struct MultiplanTab {
     nearby: Vec<MultiplanPr>,
     nearby_loaded: bool,
     title: String,
-    title_focused: bool,
 }
 
 impl Default for MultiplanTab {
@@ -385,7 +384,6 @@ impl Default for MultiplanTab {
             nearby: Vec::new(),
             nearby_loaded: false,
             title: String::new(),
-            title_focused: false,
         }
     }
 }
@@ -463,19 +461,10 @@ impl MultiplanTab {
         self.title = title;
     }
 
-    pub fn title_focused(&self) -> bool {
-        self.title_focused
-    }
-
-    pub fn focus_title(&mut self, focused: bool) {
-        self.title_focused = focused;
-    }
-
     pub fn add_created(&mut self, multiplan: Multiplan) {
         self.multiplans.push(multiplan);
         self.guide_visible = false;
         self.title.clear();
-        self.title_focused = false;
     }
 
     pub fn select_approval_pr(&mut self, id: &str) -> Result<()> {

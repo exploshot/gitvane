@@ -25,7 +25,6 @@ pub enum QuestionAction {
 pub struct MultiplanPanelInput {
     choices: HashMap<String, String>,
     note: String,
-    note_focused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +57,6 @@ pub struct MultiplanPanelView {
     pub answered: Vec<MultiplanQuestionView>,
     pub suggested: Vec<MultiplanQuestionView>,
     pub note: String,
-    pub note_focused: bool,
     pub can_mark_read: bool,
 }
 
@@ -142,21 +140,12 @@ impl MultiplanTab {
             answered: group(MultiplanQuestionState::Answered),
             suggested: group(MultiplanQuestionState::Suggested),
             note: self.panel.note.clone(),
-            note_focused: self.panel.note_focused,
             can_mark_read: !self.busy,
         })
     }
 
     pub fn choose_option(&mut self, question: &str, option: &str) {
         self.panel.choices.insert(question.to_owned(), option.to_owned());
-    }
-
-    pub fn focus_note(&mut self, focused: bool) {
-        self.panel.note_focused = focused;
-    }
-
-    pub fn note_focused(&self) -> bool {
-        self.panel.note_focused
     }
 
     pub fn note(&self) -> &str {

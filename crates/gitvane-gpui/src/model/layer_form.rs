@@ -1,10 +1,10 @@
 use crate::copy;
 use crate::model::ManagedCommand;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayerAction {
     CycleSource,
-    Focus(LayerField),
+    Edit(LayerField, String),
     Build,
     Refresh,
 }
@@ -52,7 +52,6 @@ enum LayerSource {
 #[derive(Debug, Default)]
 pub struct LayerForm {
     source: LayerSource,
-    focus: Option<LayerField>,
     name: String,
     packages: String,
     flake: String,
@@ -78,21 +77,6 @@ impl LayerForm {
             LayerSource::Packages => LayerSource::Flake,
             LayerSource::Flake => LayerSource::Packages,
         };
-        self.focus = None;
-    }
-
-    pub fn focused(&self) -> Option<LayerField> {
-        self.focus
-    }
-
-    pub fn focus(&mut self, field: Option<LayerField>) {
-        self.focus = field;
-    }
-
-    pub fn focus_next(&mut self) {
-        let fields = self.fields();
-        self.focus =
-            self.focus.map(|focused| if focused == fields[0] { fields[1] } else { fields[0] });
     }
 
     pub fn text(&self, field: LayerField) -> &str {
@@ -115,7 +99,6 @@ impl LayerForm {
         self.name.clear();
         self.packages.clear();
         self.flake.clear();
-        self.focus = None;
     }
 
     pub fn command(&self) -> ManagedCommand {

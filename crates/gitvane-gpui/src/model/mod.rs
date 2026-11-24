@@ -290,10 +290,10 @@ pub use managed::{
     guest_layer_rows, has_trackers, layer_rows, model_provider_rows, tracker_rows,
 };
 pub use management::{
-    BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, HealthTableRow, InspectorField,
-    ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation, ManagementInput,
-    ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow, ManagementTab,
-    PRIMARY_FIELD, SubmoduleInspectorView, SubtreeDraft, SubtreeMode, WorktreeRow,
+    BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow,
+    InspectorField, ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation,
+    ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
+    ManagementTab, PRIMARY_FIELD, SubmoduleInspectorView, SubtreeDraft, SubtreeMode, WorktreeRow,
     branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
@@ -320,9 +320,9 @@ pub use node_canvas::{
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
-    OperationsModel, RecoveryRow, SessionRow, UndoOffer, block_line, classify_results, finish_plan,
-    integration_commits_line, integration_label, integration_slug, recovery_plan, recovery_rows,
-    session_from_outcome, session_rows, submit_plan, undo_offer,
+    OperationsModel, RebaseTyped, RecoveryRow, SessionRow, UndoOffer, block_line, classify_results,
+    finish_plan, integration_commits_line, integration_label, integration_slug, recovery_plan,
+    recovery_rows, session_from_outcome, session_rows, submit_plan, undo_offer,
 };
 pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,

@@ -10,8 +10,9 @@ use gpui::{
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
-    ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, MoveHandler, TooltipExt,
-    icon_sized, lane_canvas, named, pressable, ref_chip, ref_count_pill, text_input_embedded,
+    ActionHandler, ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, MoveHandler,
+    TooltipExt, edit_action, icon_sized, lane_canvas, named, pressable, ref_chip, ref_count_pill,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -21,8 +22,8 @@ use crate::element_ids::{
 };
 use crate::model::times::relative_short;
 use crate::model::{
-    CommitDrag, CommitRowView, GraphColumn, GraphColumns, GraphHover, GraphRefView, RefRowKind,
-    ReorderReason, drag_line,
+    CommitDrag, CommitRowView, DraftEdit, GraphColumn, GraphColumns, GraphHover, GraphRefView,
+    ManagementAction, PRIMARY_FIELD, RefRowKind, ReorderReason, drag_line,
 };
 use crate::molecules::{
     BranchDropWiring, DragPreview, DropHandler, IssueHover, IssueOpen, branch_drag_source, faded,
@@ -131,27 +132,27 @@ pub struct CommitRowState<'a> {
 pub struct BranchNameDraft<'a> {
     pub name: &'a str,
     pub focus: &'a FocusHandle,
+    pub on_edit: &'a ActionHandler<DraftEdit>,
+    pub on_action: &'a ActionHandler<ManagementAction>,
 }
 
 pub fn branch_name_field(draft: &BranchNameDraft) -> AnyElement {
-    let focus = draft.focus.clone();
-    text_input_embedded(
+    let input = text_input(
         GRAPH_BRANCH_NAME_ID,
         draft.name,
         copy::BRANCH_INLINE_PLACEHOLDER,
-        true,
-        theme::FIELD_MIN_HEIGHT_PX,
+        edit_action(draft.on_edit, |text| DraftEdit { index: PRIMARY_FIELD, text }),
     )
-    .track_focus(draft.focus)
-    .border_color(rgb(theme::palette().accent))
-    .flex()
-    .items_center()
-    .py_0()
-    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-        window.focus(&focus, cx);
-        cx.stop_propagation();
-    })
-    .into_any_element()
+    .embedded()
+    .autofocus(true)
+    .on_enter_action(draft.on_action, ManagementAction::CreateBranch);
+    div()
+        .track_focus(draft.focus)
+        .w_full()
+        .border_1()
+        .border_color(rgb(theme::palette().accent))
+        .child(input)
+        .into_any_element()
 }
 
 pub fn commit_row(

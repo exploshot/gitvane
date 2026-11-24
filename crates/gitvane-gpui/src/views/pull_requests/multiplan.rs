@@ -1,9 +1,8 @@
-use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
+use gpui::{AsyncApp, Context, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
 use super::PullRequestPanel;
-use crate::atoms::{FieldKey, field_key};
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{MultiplanLoad, QuestionAction, ensure_build_started};
@@ -101,8 +100,8 @@ impl PullRequestPanel {
         );
     }
 
-    pub(super) fn focus_multiplan_title(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.focus_title(true);
+    pub(super) fn type_multiplan_title(&mut self, title: String, cx: &mut Context<Self>) {
+        self.multiplan.set_title(title);
         cx.notify();
     }
 
@@ -233,32 +232,9 @@ impl PullRequestPanel {
         }
     }
 
-    pub(super) fn focus_multiplan_note(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.focus_note(true);
+    pub(super) fn type_multiplan_note(&mut self, note: String, cx: &mut Context<Self>) {
+        self.multiplan.set_note(note);
         cx.notify();
-    }
-
-    pub(super) fn multiplan_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        if self.multiplan.title_focused() {
-            match field_key(self.multiplan.title(), &event.keystroke, false, cx) {
-                FieldKey::Leave => self.multiplan.focus_title(false),
-                FieldKey::Edit(title) => self.multiplan.set_title(title),
-                FieldKey::Submit => self.create_multiplan(cx),
-                FieldKey::Next | FieldKey::Idle => {}
-            }
-            cx.notify();
-            return true;
-        }
-        if !self.multiplan.note_focused() {
-            return false;
-        }
-        match field_key(self.multiplan.note(), &event.keystroke, true, cx) {
-            FieldKey::Leave => self.multiplan.focus_note(false),
-            FieldKey::Edit(note) => self.multiplan.set_note(note),
-            FieldKey::Submit | FieldKey::Next | FieldKey::Idle => {}
-        }
-        cx.notify();
-        true
     }
 
     fn run_multiplan_action(

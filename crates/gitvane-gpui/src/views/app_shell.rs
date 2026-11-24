@@ -13,11 +13,10 @@ use gpui::{
 
 use gpui_component::input::{MoveDown, MoveUp};
 
-use crate::atoms::{ActionHandler, FocusRing, SearchInput, edited_text};
+use crate::atoms::{ActionHandler, FocusRing, SearchInput};
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, KEY_TAB, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID,
-    TAB_UNAVAILABLE_BODY_ID,
+    KEY_ENTER, KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
 };
 use crate::jobs::track;
 use crate::managed::ManagedBackend;
@@ -1195,13 +1194,17 @@ impl AppShell {
 
     fn source_action(&mut self, action: SourceDialogAction, cx: &mut Context<Self>) {
         match action {
-            SourceDialogAction::Focus(field) => {
+            SourceDialogAction::Type(field, text) => {
                 if let Some(form) = self.source_dialog.as_mut() {
-                    form.focus(field);
+                    form.set_text(field, text);
+                    if field == SourceField::Path && form.kind() == SourceKind::Remote {
+                        self.schedule_completion(cx);
+                    }
                 }
             }
             SourceDialogAction::Browse => self.browse_clone_destination(cx),
             SourceDialogAction::Submit => self.submit_source(cx),
+            SourceDialogAction::Enter => self.source_enter(cx),
             SourceDialogAction::Cancel => self.source_dialog = None,
             SourceDialogAction::SelectHost(index) => self.select_host(index, cx),
             SourceDialogAction::EnterManual => {
@@ -1241,25 +1244,10 @@ impl AppShell {
     }
 
     fn source_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(form) = self.source_dialog.as_mut() else {
-            return;
-        };
-        match event.keystroke.key.as_str() {
-            KEY_ESCAPE => self.source_dialog = None,
-            KEY_ENTER => self.source_enter(cx),
-            KEY_TAB => form.focus_next(),
-            _ => {
-                if let Some(field) = form.focused()
-                    && let Some(edited) = edited_text(form.text(field), &event.keystroke, false, cx)
-                {
-                    form.set_text(field, edited);
-                    if field == SourceField::Path && form.kind() == SourceKind::Remote {
-                        self.schedule_completion(cx);
-                    }
-                }
-            }
+        if event.keystroke.key.as_str() == KEY_ESCAPE {
+            self.source_dialog = None;
+            cx.notify();
         }
-        cx.notify();
     }
 
     fn submit_source(&mut self, cx: &mut Context<Self>) {

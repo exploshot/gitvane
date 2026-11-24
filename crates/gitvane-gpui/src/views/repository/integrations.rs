@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, div};
+use gpui::{App, Context, Div, div};
 use shared_errors::Error;
 use shared_types::RepositoryTrackerBinding;
 
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::{ActionHandler, FieldKey, field_key};
+use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::managed::{ManagedBackend, SetupFollowUps};
 use crate::model::{
@@ -35,13 +35,12 @@ impl FollowUps for SetupFollowUps {
 
 pub(super) struct IntegrationsState {
     form: AccountForm,
-    focus: FocusHandle,
     backend: Option<ManagedBackend>,
 }
 
 impl IntegrationsState {
-    pub(super) fn new(focus: FocusHandle) -> Self {
-        Self { form: AccountForm::default(), focus, backend: None }
+    pub(super) fn new() -> Self {
+        Self { form: AccountForm::default(), backend: None }
     }
 }
 
@@ -129,7 +128,6 @@ impl RepositoryView {
             let on_action: ActionHandler<AccountAction> = Rc::new(move |action, cx: &mut App| {
                 entity.update(cx, |view, cx| view.integration_action(action, cx))
             });
-            let focus = self.integrations.focus.clone();
             let form = &self.integrations.form;
             let trackers = tracker_group(
                 &self.settings.tracker_rows(),
@@ -139,37 +137,9 @@ impl RepositoryView {
             div()
                 .flex()
                 .flex_col()
-                .track_focus(&focus)
                 .child(tracker_connect(form, trackers, &on_action))
                 .child(account_connect(form, form.visible(false), None, [], &on_action))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                        window.focus(&this.integrations.focus, cx)
-                    }),
-                )
-                .on_key_down(
-                    cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        this.integration_key(event, cx)
-                    }),
-                )
         })
-    }
-
-    fn integration_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(field) = self.integrations.form.focused() else {
-            return;
-        };
-        let text = self.integrations.form.text(field);
-        match field_key(text, &event.keystroke, field.multiline(), cx) {
-            FieldKey::Submit if field == AccountField::Prefixes => self.bind_prefixes(cx),
-            FieldKey::Submit => self.submit_integration(cx),
-            FieldKey::Next => self.integrations.form.focus_next(),
-            FieldKey::Leave => self.integrations.form.focus(None),
-            FieldKey::Edit(edited) => self.integrations.form.set_text(field, edited),
-            FieldKey::Idle => {}
-        }
-        cx.notify();
     }
 
     fn integration_action(&mut self, action: AccountAction, cx: &mut Context<Self>) {
@@ -184,7 +154,7 @@ impl RepositoryView {
             AccountAction::ConnectTracker => form.connect_tracker(),
             AccountAction::BindPrefixes => self.bind_prefixes(cx),
             AccountAction::ClearPrefixes => self.clear_prefixes(cx),
-            AccountAction::Focus(field) => form.focus(Some(field)),
+            AccountAction::Edit(field, text) => form.set_text(field, text),
             AccountAction::Submit => self.submit_integration(cx),
             AccountAction::SignIn(_)
             | AccountAction::CancelSignIn

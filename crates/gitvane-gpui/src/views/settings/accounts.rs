@@ -1,17 +1,15 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{
-    AsyncApp, ClipboardItem, Context, Div, IntoElement, KeyDownEvent, ParentElement, WeakEntity,
-};
+use gpui::{AsyncApp, ClipboardItem, Context, Div, IntoElement, ParentElement, WeakEntity};
 use shared_errors::Error;
 use shared_types::TrackerConnection;
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
 
 use super::{ProviderAccountsChanged, SettingsView, report_to};
-use crate::atoms::{ActionHandler, action_click, edited_text, text_action};
+use crate::atoms::{ActionHandler, action_click, text_action};
 use crate::copy;
-use crate::element_ids::{ACCOUNT_REMOVE_REMAINING_ID, KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+use crate::element_ids::ACCOUNT_REMOVE_REMAINING_ID;
 use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
@@ -42,10 +40,6 @@ impl AccountsState {
         let was_open = self.form.menu().is_some();
         self.form.set_menu(None);
         was_open
-    }
-
-    pub(super) fn unfocus(&mut self) {
-        self.form.focus(None);
     }
 
     pub(super) fn clear_tracker_removal(&mut self) {
@@ -184,29 +178,10 @@ impl SettingsView {
                     cx,
                 );
             }
-            AccountAction::Focus(field) => self.accounts.form.focus(Some(field)),
+            AccountAction::Edit(field, text) => self.accounts.form.set_text(field, text),
             AccountAction::Submit => self.submit_account(cx),
         }
         cx.notify();
-    }
-
-    pub(super) fn account_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let Some(field) = self.accounts.form.focused() else {
-            return false;
-        };
-        match event.keystroke.key.as_str() {
-            KEY_ENTER if !field.multiline() => self.submit_account(cx),
-            KEY_TAB => self.accounts.form.focus_next(),
-            KEY_ESCAPE => self.accounts.form.focus(None),
-            _ => {
-                let text = self.accounts.form.text(field);
-                if let Some(edited) = edited_text(text, &event.keystroke, field.multiline(), cx) {
-                    self.accounts.form.set_text(field, edited);
-                }
-            }
-        }
-        cx.notify();
-        true
     }
 
     fn report_account(

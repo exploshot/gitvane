@@ -1,14 +1,13 @@
 use std::rc::Rc;
 
 use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
-use gpui::{AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, WeakEntity};
+use gpui::{AsyncApp, ClipboardItem, Context, Div, WeakEntity};
 use shared_errors::Error;
 use shared_types::account_registry::AccountToolKind;
 
 use super::{SettingsView, report_to};
-use crate::atoms::{ActionHandler, edited_text};
+use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::{JobOutcome, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageKind, deliver_from_task};
@@ -65,10 +64,6 @@ impl ModelProvidersState {
     pub(super) fn set_menu(&mut self, row: Option<String>) {
         self.menu = row;
     }
-
-    pub(super) fn unfocus(&mut self) {
-        self.form.focus(None);
-    }
 }
 
 impl SettingsView {
@@ -84,7 +79,7 @@ impl SettingsView {
         let form = &mut self.models.form;
         match action {
             ModelFormAction::Toggle => form.toggle(),
-            ModelFormAction::Focus(field) => form.focus(Some(field)),
+            ModelFormAction::Edit(field, text) => form.set_text(field, text),
             ModelFormAction::CycleLane => form.cycle_lane(),
             ModelFormAction::CycleTool => form.cycle_tool(),
             ModelFormAction::FewerRuns => form.fewer_runs(),
@@ -93,26 +88,6 @@ impl SettingsView {
             ModelFormAction::Cancel => form.close(),
         }
         cx.notify();
-    }
-
-    pub(super) fn model_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let Some(field) = self.models.form.focused() else {
-            return false;
-        };
-        match event.keystroke.key.as_str() {
-            KEY_ENTER => self.submit_model_form(cx),
-            KEY_TAB => self.models.form.focus_next(),
-            KEY_ESCAPE => self.models.form.focus(None),
-            _ => {
-                if let Some(edited) =
-                    edited_text(self.models.form.text(field), &event.keystroke, false, cx)
-                {
-                    self.models.form.set_text(field, edited);
-                }
-            }
-        }
-        cx.notify();
-        true
     }
 
     fn submit_model_form(&mut self, cx: &mut Context<Self>) {

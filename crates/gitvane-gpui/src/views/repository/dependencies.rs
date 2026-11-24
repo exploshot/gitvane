@@ -262,7 +262,6 @@ impl RepositoryView {
             | DependencyAction::SetPolicyScope(_)
             | DependencyAction::SetPolicyDays(_)
             | DependencyAction::TogglePolicyAcknowledged
-            | DependencyAction::FocusPolicyField(_)
             | DependencyAction::SavePolicy
             | DependencyAction::ExtendPolicy(_)
             | DependencyAction::RemovePolicy(_)

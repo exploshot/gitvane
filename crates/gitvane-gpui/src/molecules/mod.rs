@@ -198,8 +198,8 @@ pub use section_header::{SectionAction, section_header};
 pub use selectable_tab::selectable_tab;
 pub use settings_group::{danger_group, settings_group, settings_groups, settings_rows};
 pub use settings_row_frame::{
-    SelectState, SettingRowMeta, cycle_row, field_row, field_row_flagged, label_actions_row,
-    labeled_input, select_row, setting_row_frame, settings_row_frame,
+    SelectState, SettingRowMeta, cycle_row, field_row, label_actions_row, labeled_input,
+    select_row, setting_row_frame, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{HeaderButton, SidebarHeader, sidebar_header, sidebar_rail};

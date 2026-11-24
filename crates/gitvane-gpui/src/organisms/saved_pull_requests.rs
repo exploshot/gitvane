@@ -4,7 +4,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, muted_text, text_action, text_input, toggle,
+    ActionHandler, ButtonKind, TextInput, action_click, button, edit_action, muted_text,
+    text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,7 +26,6 @@ use crate::molecules::{DropdownAlign, dropdown_host, labeled_input, menu_row, mo
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
-const RAW_MIN_HEIGHT_PX: f32 = 72.0;
 const CLAUSE_MENU_WIDTH_PX: f32 = 220.0;
 const INVALID_CLAUSE_PART: &str = "remove";
 const INVALID_CLAUSE_REPAIR_PART: &str = "repair";
@@ -37,6 +37,11 @@ pub type SavedHandler = ActionHandler<SavedAction>;
 fn tagged(button: Stateful<Div>, id: &str) -> Stateful<Div> {
     let selector = id.to_owned();
     button.debug_selector(move || selector)
+}
+
+fn tagged_input(input: TextInput, id: &str) -> Div {
+    let selector = id.to_owned();
+    div().w_full().debug_selector(move || selector).child(input)
 }
 
 fn link(
@@ -63,21 +68,28 @@ fn button_row(buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
 }
 
 fn field(
-    id: impl Into<SharedString>,
+    id: &'static str,
     label: &'static str,
+    field: SavedField,
     text: &str,
     placeholder: &'static str,
-    focused: bool,
-    min_height_px: f32,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    on_action: &SavedHandler,
 ) -> Div {
-    let id: SharedString = id.into();
-    let selector = id.to_string();
-    labeled_input(id, label, text, placeholder, focused, min_height_px, on_click)
-        .debug_selector(move || selector)
+    let input = text_input(
+        id,
+        text,
+        placeholder,
+        edit_action(on_action, move |text| SavedAction::Type(field, text)),
+    );
+    let input = if field == SavedField::FilterName {
+        input.on_enter_action(on_action, SavedAction::SubmitNaming)
+    } else {
+        input
+    };
+    labeled_input(label, input).debug_selector(move || id.to_owned())
 }
 
-fn naming_prompt(text: &str, focused: bool, on_action: &SavedHandler) -> Div {
+fn naming_prompt(text: &str, on_action: &SavedHandler) -> Div {
     div()
         .debug_selector(|| SAVED_NAMING_SELECTOR.to_owned())
         .flex()
@@ -86,11 +98,10 @@ fn naming_prompt(text: &str, focused: bool, on_action: &SavedHandler) -> Div {
         .child(field(
             SAVED_FILTER_NAME_ID,
             copy::SAVED_NAME_LABEL,
+            SavedField::FilterName,
             text,
             copy::SAVED_NAME_PLACEHOLDER,
-            focused,
-            theme::FIELD_MIN_HEIGHT_PX,
-            action_click(on_action, SavedAction::Focus(SavedField::FilterName)),
+            on_action,
         ))
         .child(button_row([
             button(
@@ -131,13 +142,7 @@ fn clause_menu(index: usize, on_action: &SavedHandler) -> AnyElement {
         .into_any_element()
 }
 
-fn clause_row(
-    index: usize,
-    clause: &Clause,
-    editor: &ViewEditor,
-    focused: bool,
-    on_action: &SavedHandler,
-) -> Div {
+fn clause_row(index: usize, clause: &Clause, editor: &ViewEditor, on_action: &SavedHandler) -> Div {
     let negate_id = saved_clause_id(index, SAVED_CLAUSE_NEGATE_PART);
     let value_id = saved_clause_id(index, SAVED_CLAUSE_VALUE_PART);
     let menu = (editor.menu == Some(index)).then(|| clause_menu(index, on_action));
@@ -170,22 +175,17 @@ fn clause_row(
             ),
             &negate_id,
         ))
-        .child(
-            div().flex_1().child(tagged(
-                text_input(
-                    value_id.clone(),
-                    &clause.value,
-                    clause.field.placeholder(),
-                    focused,
-                    theme::FIELD_MIN_HEIGHT_PX,
-                )
-                .on_click(action_click(
-                    on_action,
-                    SavedAction::Focus(SavedField::ClauseValue(index)),
-                )),
-                &value_id,
-            )),
-        )
+        .child(div().flex_1().child(tagged_input(
+            text_input(
+                value_id.clone(),
+                &clause.value,
+                clause.field.placeholder(),
+                edit_action(on_action, move |text| {
+                    SavedAction::Type(SavedField::ClauseValue(index), text)
+                }),
+            ),
+            &value_id,
+        )))
         .child(link(
             saved_clause_id(index, SAVED_CLAUSE_REMOVE_PART),
             copy::SAVED_REMOVE_CLAUSE,
@@ -195,7 +195,7 @@ fn clause_row(
         ))
 }
 
-fn builder(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHandler) -> Div {
+fn builder(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
     let combine = (editor.clauses.len() > 1).then(|| {
         pills(
             [
@@ -215,10 +215,13 @@ fn builder(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHand
         .flex_col()
         .gap_2()
         .children(combine)
-        .children(editor.clauses.iter().enumerate().map(|(index, clause)| {
-            let focused = saved.focused() == Some(SavedField::ClauseValue(index));
-            clause_row(index, clause, editor, focused, on_action)
-        }))
+        .children(
+            editor
+                .clauses
+                .iter()
+                .enumerate()
+                .map(|(index, clause)| clause_row(index, clause, editor, on_action)),
+        )
         .child(link(
             SAVED_ADD_CLAUSE_ID,
             copy::SAVED_ADD_CLAUSE,
@@ -228,12 +231,7 @@ fn builder(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHand
         ))
 }
 
-fn invalid_clause_row(
-    index: usize,
-    clause: &InvalidClause,
-    focused: bool,
-    on_action: &SavedHandler,
-) -> Div {
+fn invalid_clause_row(index: usize, clause: &InvalidClause, on_action: &SavedHandler) -> Div {
     let label = match &clause.label {
         InvalidLabel::Field(name) => name.as_str(),
         InvalidLabel::Unnamed => copy::SAVED_INVALID_CLAUSE,
@@ -265,37 +263,33 @@ fn invalid_clause_row(
                     on_action,
                 )),
         )
-        .child(tagged(
+        .child(tagged_input(
             text_input(
                 value_id.clone(),
                 &clause.json,
                 copy::SAVED_RAW_PLACEHOLDER,
-                focused,
-                theme::FIELD_MIN_HEIGHT_PX,
-            )
-            .on_click(action_click(
-                on_action,
-                SavedAction::Focus(SavedField::InvalidClause(index)),
-            )),
+                edit_action(on_action, move |text| {
+                    SavedAction::Type(SavedField::InvalidClause(index), text)
+                }),
+            ),
             &value_id,
         ))
 }
 
-fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHandler) -> Div {
+fn view_editor(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
     let raw = editor.raw.as_deref();
     let query = match raw {
         Some(text) => div()
             .child(field(
                 SAVED_RAW_ID,
                 copy::SAVED_RAW_LABEL,
+                SavedField::Raw,
                 text,
                 copy::SAVED_RAW_PLACEHOLDER,
-                saved.focused() == Some(SavedField::Raw),
-                RAW_MIN_HEIGHT_PX,
-                action_click(on_action, SavedAction::Focus(SavedField::Raw)),
+                on_action,
             ))
             .child(muted_text(copy::SAVED_RAW_HELP)),
-        None => builder(saved, editor, on_action),
+        None => builder(editor, on_action),
     };
     let preview = editor
         .current_preview()
@@ -312,11 +306,10 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
         .child(field(
             SAVED_VIEW_NAME_ID,
             copy::SAVED_NAME_LABEL,
+            SavedField::ViewName,
             &editor.name,
             copy::SAVED_NAME_PLACEHOLDER,
-            saved.focused() == Some(SavedField::ViewName),
-            theme::FIELD_MIN_HEIGHT_PX,
-            action_click(on_action, SavedAction::Focus(SavedField::ViewName)),
+            on_action,
         ))
         .child(pills(
             [
@@ -330,10 +323,13 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
             ],
             on_action,
         ))
-        .children(editor.invalid.iter().enumerate().map(|(index, clause)| {
-            let focused = saved.focused() == Some(SavedField::InvalidClause(index));
-            invalid_clause_row(index, clause, focused, on_action)
-        }))
+        .children(
+            editor
+                .invalid
+                .iter()
+                .enumerate()
+                .map(|(index, clause)| invalid_clause_row(index, clause, on_action)),
+        )
         .child(query)
         .children(preview)
         .child(button_row([
@@ -374,7 +370,7 @@ pub fn filter_popover(
             .gap_3()
             .p_3()
             .min_h(px(FILTER_POPOVER_MIN_HEIGHT_PX))
-            .child(builder(saved, draft, on_action))
+            .child(builder(draft, on_action))
             .child(
                 div()
                     .flex()
@@ -432,10 +428,8 @@ pub fn saved_forms(saved: &SavedPullRequests, on_action: &SavedHandler) -> Optio
             )
         })
     });
-    let naming = saved.naming().map(|text| {
-        naming_prompt(text, saved.focused() == Some(SavedField::FilterName), on_action)
-    });
-    let editor = saved.editor().map(|editor| view_editor(saved, editor, on_action));
+    let naming = saved.naming().map(|text| naming_prompt(text, on_action));
+    let editor = saved.editor().map(|editor| view_editor(editor, on_action));
     (naming.is_some() || editor.is_some() || confirmation.is_some()).then(|| {
         div()
             .debug_selector(|| SAVED_PANEL_SELECTOR.to_owned())

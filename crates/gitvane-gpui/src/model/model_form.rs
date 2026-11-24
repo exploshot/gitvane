@@ -2,13 +2,12 @@ use shared_types::account_registry::{AccountCredentialReference, AccountToolKind
 
 use crate::copy;
 use crate::model::ManagedCommand;
-use crate::model::form_focus::FieldFocus;
 use crate::theme;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelFormAction {
     Toggle,
-    Focus(ModelField),
+    Edit(ModelField, String),
     CycleLane,
     CycleTool,
     FewerRuns,
@@ -90,7 +89,6 @@ pub struct ModelForm {
     mode: Mode,
     lane: ModelLane,
     tool: AccountToolKind,
-    focus: FieldFocus<ModelField>,
     label: String,
     credential: String,
     cap: usize,
@@ -102,7 +100,6 @@ impl Default for ModelForm {
             mode: Mode::Closed,
             lane: ModelLane::ApiKey,
             tool: AccountToolKind::Codex,
-            focus: FieldFocus::default(),
             label: String::new(),
             credential: String::new(),
             cap: theme::MODEL_MIN_CONCURRENCY,
@@ -138,12 +135,7 @@ impl ModelForm {
     }
 
     pub fn open_rename(&mut self, account: String, label: String, revision: String) {
-        *self = Self {
-            mode: Mode::Rename { account, revision },
-            label,
-            focus: FieldFocus::on(ModelField::Label),
-            ..Self::default()
-        };
+        *self = Self { mode: Mode::Rename { account, revision }, label, ..Self::default() };
     }
 
     pub fn open_remove(&mut self, account: String, label: String, revision: String) {
@@ -202,18 +194,6 @@ impl ModelForm {
             Mode::Rename { .. } => &[ModelField::Label],
             Mode::Closed | Mode::Remove { .. } => &[],
         }
-    }
-
-    pub fn focused(&self) -> Option<ModelField> {
-        self.focus.current()
-    }
-
-    pub fn focus(&mut self, field: Option<ModelField>) {
-        self.focus.set(field);
-    }
-
-    pub fn focus_next(&mut self) {
-        self.focus.advance(self.fields());
     }
 
     pub fn text(&self, field: ModelField) -> &str {

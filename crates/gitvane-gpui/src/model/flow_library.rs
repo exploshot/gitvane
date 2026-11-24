@@ -32,6 +32,7 @@ impl FlowField {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlowAction {
     Focus(FlowField),
+    Edit(FlowField, String),
     OpenNew,
     CloseNew,
     Create,

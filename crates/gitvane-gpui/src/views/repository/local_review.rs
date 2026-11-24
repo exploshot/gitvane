@@ -1,14 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AsyncApp, Context, Div, KeyDownEvent, ParentElement, Pixels, Point, SharedString, Styled,
-    WeakEntity, div,
+    App, AsyncApp, Context, Div, ParentElement, Pixels, Point, SharedString, Styled, WeakEntity,
+    div,
 };
 use shared_errors::{Error, Result};
 use shared_types::{BranchRef, LocalPullRequestId};
 
 use super::{DiffSlot, RepositoryState, RepositoryView};
-use crate::atoms::{FieldKey, field_key, split_gutter};
+use crate::atoms::split_gutter;
 use crate::copy;
 use crate::element_ids::{
     REPO_PR_DETAIL_SPLIT_HANDLE_ID, REPO_PR_ROW_PREFIX, REVIEW_SIDE_HANDLE_ID,
@@ -128,10 +128,7 @@ impl RepositoryView {
                 self.refresh_coupling(cx);
             }
             LocalReviewAction::SelectTab(tab) => self.local_review.select_tab(tab),
-            LocalReviewAction::Focus(field) => {
-                self.repository_pull_requests.local_form_mut().focus(None);
-                self.local_review.focus(Some(field));
-            }
+            LocalReviewAction::Edit(field, text) => self.local_review.set_text(field, text),
             LocalReviewAction::AdvanceHead => self.advance_local_review(cx),
             LocalReviewAction::RunChecks => self.run_local_checks(cx),
             LocalReviewAction::Ask(choice) => self.local_review.ask(choice),
@@ -333,27 +330,6 @@ impl RepositoryView {
             },
             cx,
         );
-    }
-
-    pub(super) fn local_review_key(
-        &mut self,
-        event: &KeyDownEvent,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(field) = self.local_review.focused() else {
-            return false;
-        };
-        match field_key(self.local_review.text(field), &event.keystroke, false, cx) {
-            FieldKey::Submit if field == LocalReviewField::Reply => {
-                self.reply_local_review_thread(cx)
-            }
-            FieldKey::Submit | FieldKey::Idle => {}
-            FieldKey::Next => self.local_review.focus_next(),
-            FieldKey::Leave => self.local_review.focus(None),
-            FieldKey::Edit(edited) => self.local_review.set_text(field, edited),
-        }
-        cx.notify();
-        true
     }
 
     fn local_review_workspace(&self, cx: &mut Context<Self>) -> Div {

@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, div};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, badge, button, meta_text, muted_text, section_title, text_input,
+    ButtonKind, ClickHandler, TextEditHandler, badge, button, meta_text, muted_text, section_title,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,7 +15,7 @@ use crate::theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX;
 
 pub struct PanelHandlers<'a> {
     pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
-    pub on_note: ClickHandler,
+    pub on_note: TextEditHandler,
     pub on_mark_read: ClickHandler,
 }
 
@@ -135,11 +136,9 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
                 MULTIPLAN_NOTE_ID,
                 &view.note,
                 copy::MULTIPLAN_NOTE_PLACEHOLDER,
-                view.note_focused,
-                MULTIPLAN_NOTE_MIN_HEIGHT_PX,
+                move |text, window, cx| on_note(text, window, cx),
             )
-            .cursor_text()
-            .on_click(move |event, window, cx| on_note(event, window, cx))
+            .multiline(MULTIPLAN_NOTE_MIN_HEIGHT_PX)
         }))
         .child(group(
             copy::MULTIPLAN_PANEL_ANSWERED,

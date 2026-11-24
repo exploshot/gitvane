@@ -19,11 +19,4 @@ impl<F: Copy + PartialEq> FieldFocus<F> {
     pub fn set(&mut self, field: Option<F>) {
         self.0 = field;
     }
-
-    pub fn advance(&mut self, fields: &[F]) {
-        self.0 = self.0.and_then(|current| {
-            let position = fields.iter().position(|field| *field == current)?;
-            fields.get((position + 1) % fields.len()).copied()
-        });
-    }
 }

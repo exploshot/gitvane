@@ -31,7 +31,6 @@ pub struct PolicyDraft {
     pub reason: String,
     pub waiver_reason: String,
     pub accepted: bool,
-    pub field: PolicyField,
 }
 
 pub struct PolicyTarget<'a> {
@@ -51,7 +50,6 @@ impl PolicyDraft {
             reason: String::new(),
             waiver_reason: String::new(),
             accepted: false,
-            field: PolicyField::Reason,
         }
     }
 
@@ -70,16 +68,6 @@ impl PolicyDraft {
         match field {
             PolicyField::Reason => self.reason = text,
             PolicyField::WaiverReason => self.waiver_reason = text,
-        }
-    }
-
-    pub fn next_field(&mut self, advisories: bool) -> bool {
-        match (self.field, advisories) {
-            (PolicyField::Reason, true) => {
-                self.field = PolicyField::WaiverReason;
-                true
-            }
-            _ => false,
         }
     }
 

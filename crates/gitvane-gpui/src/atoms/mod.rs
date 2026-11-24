@@ -24,7 +24,7 @@ mod status_dot;
 mod stepper;
 mod surface;
 mod tab_pill;
-mod text_input;
+mod text_field;
 mod toggle;
 mod tooltip;
 mod virtual_list;
@@ -67,10 +67,7 @@ pub use surface::{
     surface_style, toolbar_divider,
 };
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab};
-pub use text_input::{
-    FieldKey, editable_text, edited_text, field_key, text_input, text_input_embedded,
-    text_input_flagged,
-};
+pub use text_field::{TextEditHandler, TextInput, edit_action, text_input, typing_in_field};
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;
 pub use virtual_list::{scrolled_rows, scrolled_top, viewport_rows, virtual_list, visible_rows};

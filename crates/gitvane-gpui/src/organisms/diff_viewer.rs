@@ -507,14 +507,9 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
 fn file_body(file: FileText<'_>) -> AnyElement {
     source_editor(SourceEditor {
         path: file.path,
-        input: text_input(
-            FILE_VIEW_ID,
-            file.content,
-            copy::SOURCE_PLACEHOLDER,
-            false,
-            theme::SOURCE_EDITOR_MIN_HEIGHT_PX,
-        )
-        .into_any_element(),
+        input: text_input(FILE_VIEW_ID, file.content, copy::SOURCE_PLACEHOLDER, |_, _, _| {})
+            .multiline(theme::SOURCE_EDITOR_MIN_HEIGHT_PX)
+            .into_any_element(),
         dirty: false,
         saving: false,
         stale: false,

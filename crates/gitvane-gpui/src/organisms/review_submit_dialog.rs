@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, FocusHandle, KeyDownEvent, Window, deferred, div};
 
 use crate::atoms::{
-    ButtonKind, SurfaceVariant, TooltipExt, action_click, button, section_title, surface,
-    text_input,
+    ButtonKind, SurfaceVariant, TooltipExt, action_click, button, edit_action, section_title,
+    surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -50,13 +50,16 @@ pub fn review_submit_dialog(
             surface(SurfaceVariant::Menu)
                 .gap_2()
                 .child(section_title(dialog.title))
-                .child(text_input(
-                    REVIEW_SUBMIT_BODY_ID,
-                    dialog.body,
-                    dialog.placeholder,
-                    true,
-                    theme::REVIEW_BODY_MIN_HEIGHT_PX,
-                ))
+                .child(
+                    text_input(
+                        REVIEW_SUBMIT_BODY_ID,
+                        dialog.body,
+                        dialog.placeholder,
+                        edit_action(on_action, ReviewAction::TypeBody),
+                    )
+                    .multiline(theme::REVIEW_BODY_MIN_HEIGHT_PX)
+                    .autofocus(true),
+                )
                 .child(div().flex().gap_2().child(submit).child(button(
                     ButtonKind::Secondary,
                     REVIEW_SUBMIT_CANCEL_ID,

@@ -2,7 +2,6 @@ use git_engine::MAX_LOCAL_PULL_REQUEST_TITLE_BYTES;
 use shared_errors::{Error, Result};
 
 use crate::copy;
-use crate::model::form_focus::FieldFocus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalPullRequestField {
@@ -21,7 +20,6 @@ pub struct LocalPullRequestDraft {
 #[derive(Debug, Default)]
 pub struct LocalPullRequestForm {
     creating: bool,
-    focus: FieldFocus<LocalPullRequestField>,
     menu: Option<LocalPullRequestField>,
     base: String,
     head: String,
@@ -29,22 +27,12 @@ pub struct LocalPullRequestForm {
 }
 
 impl LocalPullRequestForm {
-    pub fn focused(&self) -> Option<LocalPullRequestField> {
-        self.focus.current()
-    }
-
-    pub fn focus(&mut self, field: Option<LocalPullRequestField>) {
-        self.focus.set(field);
-        self.menu = None;
-    }
-
     pub fn menu(&self) -> Option<LocalPullRequestField> {
         self.menu
     }
 
     pub fn set_menu(&mut self, menu: Option<LocalPullRequestField>) {
         self.menu = menu;
-        self.focus.set(None);
     }
 
     pub fn pick(&mut self, field: LocalPullRequestField, branch: String) {
@@ -75,7 +63,6 @@ impl LocalPullRequestForm {
         self.base.clear();
         self.head.clear();
         self.title.clear();
-        self.focus.set(None);
         self.menu = None;
     }
 

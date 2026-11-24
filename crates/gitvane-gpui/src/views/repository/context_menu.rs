@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, PathPromptOptions, Pixels, Point, SharedString, Size, WeakEntity, Window, px,
+    AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent,
+    PathPromptOptions, Pixels, Point, SharedString, Size, WeakEntity, Window, px,
 };
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
@@ -16,7 +16,7 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::{edited_text, text_input};
+use crate::atoms::text_input;
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
@@ -793,6 +793,7 @@ impl RepositoryView {
             self.context_focus_pending = false;
             match (self.context.prompt(), self.searches.get(CONTEXT_PROMPT_ID)) {
                 (Some(_), Some(search)) if !multiline => search.focus(window, cx),
+                (Some(_), _) if multiline => {}
                 _ => window.focus(&self.context_focus, cx),
             }
         }
@@ -800,7 +801,6 @@ impl RepositoryView {
         if let Some(confirmation) = self.context.confirmation() {
             return Some(confirmation_modal(&confirmation, &self.context_focus, &handler));
         }
-        let focused = self.context_focus.is_focused(window);
         let label = self.context.prompt_label();
         let field = self.context.prompt().and_then(|_| {
             let label = label?;
@@ -815,33 +815,22 @@ impl RepositoryView {
                         .into_any_element(),
                 );
             }
-            let field = text_input(
-                CONTEXT_PROMPT_ID,
-                self.context.prompt_text(),
-                label,
-                focused,
-                theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
-            );
+            let entity = cx.entity();
             Some(
-                field
-                    .track_focus(&self.context_focus)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            window.focus(&this.context_focus, cx)
-                        }),
-                    )
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                        let edited = this.context.prompt().and_then(|(_, text)| match text {
-                            Some(text) => edited_text(text, &event.keystroke, true, cx),
-                            None => edited_text("", &event.keystroke, true, cx),
-                        });
-                        if let Some(edited) = edited {
-                            this.context.set_prompt_text(edited);
+                text_input(
+                    CONTEXT_PROMPT_ID,
+                    self.context.prompt_text(),
+                    label,
+                    move |text, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.context.set_prompt_text(text);
                             cx.notify();
-                        }
-                    }))
-                    .into_any_element(),
+                        })
+                    },
+                )
+                .multiline(theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX)
+                .autofocus(true)
+                .into_any_element(),
             )
         });
         match field {

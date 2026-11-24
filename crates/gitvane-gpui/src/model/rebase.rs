@@ -348,10 +348,6 @@ impl RebaseDraft {
         step.message.as_deref()
     }
 
-    pub fn editing_multiline(&self) -> bool {
-        self.bounds_editing.is_none()
-    }
-
     pub fn set_editing_text(&mut self, text: String) -> bool {
         match self.bounds_editing {
             Some(BoundsField::Upstream) => {

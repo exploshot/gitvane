@@ -28,8 +28,8 @@ use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 use workspace_runtime::signing_rows::{self, SigningKey};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, SearchInput, back_action, button, edited_text, input_field,
-    pressable, section_title, tab_pill, text_action,
+    ActionHandler, ButtonKind, SearchInput, back_action, button, input_field, pressable,
+    section_title, tab_pill, text_action, typing_in_field,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -51,8 +51,8 @@ use crate::molecules::{
 };
 use crate::organisms::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, SettingsPageHeader, SettingsTreeHead,
-    setting_row, setting_sections, settings_live_effect, settings_page, settings_shell,
-    settings_tree, signing_effective_group, signing_row, skeleton_rows,
+    TypedEditHandler, setting_row, setting_sections, settings_live_effect, settings_page,
+    settings_shell, settings_tree, signing_effective_group, signing_row, skeleton_rows,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
@@ -311,9 +311,6 @@ impl SettingsView {
         self.outcome.clear();
         self.accounts.clear_tracker_removal();
         self.engine.clear_revoke();
-        self.accounts.unfocus();
-        self.layers.unfocus();
-        self.models.unfocus();
         self.managed = Some((page, ManagedState::Loading));
         self.clear_editing(cx);
         self.load_managed(page, cx);
@@ -935,6 +932,12 @@ impl SettingsView {
         }
     }
 
+    fn type_edit(&mut self, key: &'static str, text: String, cx: &mut Context<Self>) {
+        self.editing = Some((key, text));
+        self.preview_editing(cx);
+        cx.notify();
+    }
+
     fn commit_editing(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.recording.take() {
             self.report(
@@ -1018,9 +1021,6 @@ impl SettingsView {
         self.change_model(|model| model.select(category), cx);
         self.accounts.clear_tracker_removal();
         self.engine.clear_revoke();
-        self.accounts.unfocus();
-        self.layers.unfocus();
-        self.models.unfocus();
         self.managed = None;
         self.restart_model_refresh(cx);
         cx.notify();
@@ -1033,7 +1033,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.recording {
             self.record(id, event, cx);
             return;
@@ -1042,24 +1042,20 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        if self.account_key(event, cx) || self.layer_key(event, cx) || self.model_key(event, cx) {
-            return;
-        }
-        let Some((_, buffer)) = self.editing.as_mut() else {
+        if self.editing.is_none() {
             if event.keystroke.key == KEY_ESCAPE {
-                self.close(cx);
+                if typing_in_field(window, cx) {
+                    window.focus(&self.focus, cx);
+                } else {
+                    self.close(cx);
+                }
             }
             return;
-        };
+        }
         match event.keystroke.key.as_str() {
             KEY_ENTER | KEY_TAB => self.commit_editing(cx),
             KEY_ESCAPE => self.clear_editing(cx),
-            _ => {
-                if let Some(edited) = edited_text(buffer, &event.keystroke, false, cx) {
-                    *buffer = edited;
-                    self.preview_editing(cx);
-                }
-            }
+            _ => {}
         }
         cx.notify();
     }
@@ -1139,10 +1135,17 @@ impl SettingsView {
         let beginner = view.clone();
         let begin: BeginEditHandler =
             Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin(key, cx)));
+        let typer = view.clone();
+        let typed: TypedEditHandler = Rc::new(move |key, text, cx| {
+            typer.update(cx, |view, cx| view.type_edit(key, text, cx))
+        });
+        let committer = view.clone();
+        let commit: ActionHandler<()> =
+            Rc::new(move |_, cx| committer.update(cx, |view, cx| view.commit_editing(cx)));
         let shortcut: ShortcutHandler = Rc::new(move |command, cx| {
             view.update(cx, |view, cx| view.shortcut_action(command, cx))
         });
-        SettingRowHandlers { edit, begin, shortcut }
+        SettingRowHandlers { edit, begin, typed, commit, shortcut }
     }
 
     fn managed_rows(
@@ -1373,6 +1376,7 @@ impl Render for SettingsView {
                 cx.notify();
             })
         });
+        search_input.sync(self.model.query(), window, cx);
         let search_state = search_input.state().clone();
         let page = self.model.page();
         let entity = cx.entity();
@@ -1431,6 +1435,8 @@ impl Render for SettingsView {
                 window.focus(&this.focus, cx)
             }),
         )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
+        .on_key_down(
+            cx.listener(|this, event: &KeyDownEvent, window, cx| this.key_down(event, window, cx)),
+        )
     }
 }

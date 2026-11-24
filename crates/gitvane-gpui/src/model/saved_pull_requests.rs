@@ -49,7 +49,7 @@ pub enum SavedAction {
     BeginNaming,
     SubmitNaming,
     CancelNaming,
-    Focus(SavedField),
+    Type(SavedField, String),
     Apply(SavedKind, String),
     Edit(String),
     AskDelete(SavedKind, String),

@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, badge, button, meta_text, muted_text, section_title, text_input,
-    toggle,
+    ActionHandler, ButtonKind, ClickHandler, TextEditHandler, badge, button, meta_text, muted_text,
+    section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -23,7 +23,6 @@ use crate::model::{
 };
 use crate::molecules::{empty_state, multiplan_row};
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
-use crate::theme::MULTIPLAN_TITLE_MIN_HEIGHT_PX;
 
 pub struct MultiplanHandlers<'a> {
     pub on_select: &'a dyn Fn(&str) -> ClickHandler,
@@ -35,9 +34,10 @@ pub struct MultiplanHandlers<'a> {
     pub on_start: ClickHandler,
     pub on_refresh: ClickHandler,
     pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
-    pub on_note: ClickHandler,
+    pub on_note: TextEditHandler,
     pub on_mark_read: ClickHandler,
-    pub on_title: ClickHandler,
+    pub on_title: TextEditHandler,
+    pub on_title_enter: ActionHandler<()>,
     pub on_create: ClickHandler,
     pub on_add: &'a dyn Fn(&str) -> ClickHandler,
 }
@@ -260,7 +260,12 @@ fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers<'_>) -> Div
         }))
 }
 
-fn create_form(tab: &MultiplanTab, on_title: ClickHandler, on_create: ClickHandler) -> Div {
+fn create_form(
+    tab: &MultiplanTab,
+    on_title: TextEditHandler,
+    on_enter: &ActionHandler<()>,
+    on_create: ClickHandler,
+) -> Div {
     div()
         .flex()
         .items_center()
@@ -271,11 +276,9 @@ fn create_form(tab: &MultiplanTab, on_title: ClickHandler, on_create: ClickHandl
                     MULTIPLAN_TITLE_ID,
                     tab.title(),
                     copy::MULTIPLAN_NAME_PLACEHOLDER,
-                    tab.title_focused(),
-                    MULTIPLAN_TITLE_MIN_HEIGHT_PX,
+                    move |text, window, cx| on_title(text, window, cx),
                 )
-                .cursor_text()
-                .on_click(move |event, window, cx| on_title(event, window, cx)),
+                .on_enter_action(on_enter, ()),
             ),
         )
         .child(button(
@@ -335,6 +338,7 @@ fn nearby(tab: &MultiplanTab, on_add: &dyn Fn(&str) -> ClickHandler) -> Div {
 pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
     let on_guide = handlers.on_guide;
     let on_title = handlers.on_title;
+    let on_title_enter = handlers.on_title_enter;
     let on_create = handlers.on_create;
     let overview = tab.section == MultiplanSection::Overview;
     let body = match tab.load {
@@ -376,7 +380,9 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                         move |event, window, cx| on_guide(event, window, cx),
                     )),
             )
-            .children(tab.is_empty().then(|| create_form(tab, on_title, on_create)))
+            .children(
+                tab.is_empty().then(|| create_form(tab, on_title, &on_title_enter, on_create)),
+            )
             .children(tab.guide_visible.then(guide))
             .children(tab.analysis().map(|_| section_tabs(tab, handlers.on_section)))
             .children(tab.analysis().filter(|_| !overview).map(|view| dependencies(&view.graph)))

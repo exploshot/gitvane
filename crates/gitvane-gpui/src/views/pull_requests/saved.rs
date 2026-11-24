@@ -5,7 +5,6 @@ use gpui::{AsyncApp, Context, Entity, KeyDownEvent, WeakEntity};
 use shared_errors::{Error, Result};
 
 use super::PullRequestPanel;
-use crate::atoms::edited_text;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 use crate::jobs::{BackgroundJobs, track};
@@ -74,7 +73,11 @@ impl PullRequestPanel {
             SavedAction::BeginNaming => self.saved.begin_naming(),
             SavedAction::SubmitNaming => self.submit_naming(cx),
             SavedAction::CancelNaming => self.saved.cancel_naming(),
-            SavedAction::Focus(field) => self.saved.focus(Some(field)),
+            SavedAction::Type(field, text) => {
+                if let Err(error) = self.saved.set_text(field, text) {
+                    self.report_saved(copy::SAVED_INVALID, &error, cx);
+                }
+            }
             SavedAction::Apply(kind, id) => self.apply_saved(kind, &id, cx),
             SavedAction::Edit(id) => self.edit_saved_view(&id, cx),
             SavedAction::AskDelete(kind, id) => self.saved.ask_delete(kind, id),
@@ -143,17 +146,7 @@ impl PullRequestPanel {
                 Some(_) | None => {}
             },
             KEY_ESCAPE => self.saved.focus(None),
-            _ if field == SavedField::List => {}
-            KEY_ENTER if field == SavedField::FilterName => self.submit_naming(cx),
-            _ => {
-                let edited = self
-                    .saved
-                    .text(field)
-                    .and_then(|text| edited_text(text, &event.keystroke, false, cx));
-                if let Some(Err(error)) = edited.map(|text| self.saved.set_text(field, text)) {
-                    self.report_saved(copy::SAVED_INVALID, &error, cx);
-                }
-            }
+            _ => {}
         }
         cx.notify();
     }

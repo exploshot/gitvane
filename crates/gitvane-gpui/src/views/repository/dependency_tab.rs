@@ -1,16 +1,17 @@
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use gitvane_core::dependency_local::{MatchedInventory, ReleaseFetch};
 use gpui::{
     App, ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, Stateful, Window, div, point, px,
+    MouseDownEvent, Stateful, div, point, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::{DependencyInsight, DependencyInventoryOutcome, PolicyGroup};
 
 use super::{DiffSlot, RepositoryState, RepositoryView};
-use crate::atoms::{FieldKey, field_key, scrolled_rows, scrolled_top, viewport_rows};
+use crate::atoms::{scrolled_rows, scrolled_top, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID, DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER,
@@ -22,7 +23,7 @@ use crate::model::{
     RepositorySubview, day_label, epoch_day,
 };
 use crate::organisms::{
-    DependencyInventoryPanel, DependencySidebar, PolicyHost, dependency_delta_pane,
+    DependencyInventoryPanel, DependencySidebar, PolicyHost, PolicyTyped, dependency_delta_pane,
     dependency_detail_pane, dependency_inventory_panel, dependency_sidebar,
 };
 use crate::runtime::{DependencyDetailRequest, PolicyChange, PolicyOutcome};
@@ -379,7 +380,6 @@ impl RepositoryView {
                     return;
                 };
                 let opened = model.open_policy_form(kind);
-                self.dependency_policy_focus_pending = opened.is_ok();
                 self.load_dependency_selection(selection, false, cx);
                 if let Err(error) = opened {
                     self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
@@ -401,8 +401,6 @@ impl RepositoryView {
                 }
             }
             DependencyAction::OpenPolicyForm(kind) => {
-                let was_open = self.history_deps().policy_field_text().is_some();
-                self.dependency_policy_focus_pending = !was_open;
                 if let Err(error) = self.history_deps_mut().open_policy_form(kind) {
                     self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
                 }
@@ -414,9 +412,6 @@ impl RepositoryView {
             DependencyAction::SetPolicyDays(days) => self.history_deps_mut().set_policy_days(days),
             DependencyAction::TogglePolicyAcknowledged => {
                 self.history_deps_mut().toggle_policy_acknowledged();
-            }
-            DependencyAction::FocusPolicyField(field) => {
-                self.history_deps_mut().focus_policy_field(field);
             }
             DependencyAction::SavePolicy => self.save_dependency_policy(cx),
             DependencyAction::ExtendPolicy(index) => self.change_listed_policy(
@@ -504,45 +499,24 @@ impl RepositoryView {
         });
     }
 
-    fn dependency_policy_host<'a>(
-        &'a self,
-        window: &Window,
-        cx: &'a Context<Self>,
-    ) -> PolicyHost<'a> {
-        let focus = self.dependency_form_focus.clone();
-        let focused = focus.is_focused(window);
-        let target = focus.clone();
-        let editing = focus.clone();
-        let element = div()
-            .id(DEPENDENCY_POLICY_FORM_ID)
-            .track_focus(&focus)
-            .tab_index(0)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if !editing.is_focused(window) {
-                    return;
-                }
-                let key = {
-                    let Some(text) = this.history_deps().policy_field_text() else {
-                        return;
-                    };
-                    field_key(text, &event.keystroke, true, cx)
-                };
-                let model = this.history_deps_mut();
-                match key {
-                    FieldKey::Edit(text) => model.write_policy_field(text),
-                    FieldKey::Next if model.advance_policy_field() => {}
-                    FieldKey::Leave => window.blur(cx),
-                    FieldKey::Next | FieldKey::Submit | FieldKey::Idle => return,
-                }
-                cx.stop_propagation();
+    fn dependency_policy_host<'a>(&'a self, cx: &'a Context<Self>) -> PolicyHost<'a> {
+        let entity = cx.entity();
+        let typed: PolicyTyped = Rc::new(move |field, text, _, cx| {
+            entity.update(cx, |this, cx| {
+                this.history_deps_mut().write_policy_field(field, text);
                 cx.notify();
-            }));
+            });
+        });
+        let element = div().id(DEPENDENCY_POLICY_FORM_ID).on_key_down(cx.listener(
+            |_, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    window.blur(cx);
+                    cx.stop_propagation();
+                }
+            },
+        ));
         let app: &App = cx;
-        PolicyHost { element, focused, focus: (&self.dependency_policy_focus, app) }
+        PolicyHost { element, focus: (&self.dependency_policy_focus, app), typed }
     }
 
     pub(super) fn edit_filters(&mut self, edit: impl FnOnce(&mut DependencyInsightsModel)) {
@@ -597,7 +571,7 @@ impl RepositoryView {
             }))
     }
 
-    pub(super) fn dependencies_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn dependencies_panel(&self, cx: &mut Context<Self>) -> Div {
         let handler = self.dependency_handler(cx);
         let model = self.history_deps();
         let scroll = &self.dependency_scroll;
@@ -608,11 +582,7 @@ impl RepositoryView {
         let detail = match model.delta_detail_view() {
             Some(delta) => Some(dependency_delta_pane(&delta, &handler)),
             None => model.selection_view().map(|selection| {
-                dependency_detail_pane(
-                    &selection,
-                    Some(self.dependency_policy_host(window, cx)),
-                    &handler,
-                )
+                dependency_detail_pane(&selection, Some(self.dependency_policy_host(cx)), &handler)
             }),
         };
         let sidebar = model.sidebar_open().then(|| {

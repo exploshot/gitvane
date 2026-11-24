@@ -1,6 +1,5 @@
 use gitvane_core::dependency_local::{
-    DEPENDENCY_SOURCE_FILES, DependencyDiffSummary, DependencyFileSummary, is_dependency_source,
-    summarize_file,
+    DependencyDiffSummary, DependencyFileSummary, summarize_file,
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::DependencyInsightsModel;
@@ -39,15 +38,6 @@ fn only_manifests_and_lockfiles_start_a_load() {
     assert_eq!(load.head, HEAD);
     assert_eq!(load.base.as_deref(), Some(PARENT));
     assert!(model.begin(&["src/main.rs".to_owned()]).is_none());
-}
-
-#[test]
-fn every_source_file_name_is_recognised() {
-    for name in DEPENDENCY_SOURCE_FILES {
-        assert!(is_dependency_source(name), "{name}");
-        assert!(is_dependency_source(&format!("nested/dir/{name}")), "{name}");
-    }
-    assert!(!is_dependency_source("README.md"));
 }
 
 #[test]

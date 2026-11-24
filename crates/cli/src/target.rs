@@ -92,8 +92,6 @@ const JOB_PROGRESS_COMMAND: &str = "job.progress";
 const JOB_NOT_FOUND_CODE: &str = "job_not_found";
 const JOB_CANCEL_COMMAND: &str = "job.cancel";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
-const PUSH_TARGET_REMOTE_UNSUPPORTED: &str =
-    "push without REMOTE and BRANCH requires a local gv process";
 const LOCAL_REMOTE: &str = ".";
 const DEFAULT_FETCH_REMOTE: &str = "origin";
 const FETCH_REMOTE_UNSUPPORTED: &str = "fetch without REMOTE requires a local gv process";
@@ -872,14 +870,6 @@ impl Target {
             }),
             Self::Remote(_) => Err(Error::Validation { reason: unsupported.to_owned() }.into()),
         }
-    }
-
-    pub fn configured_push_target(&self) -> Result<shared_types::PushRefspecRequest, Failure> {
-        let path = self.local_path(PUSH_TARGET_REMOTE_UNSUPPORTED)?;
-        Ok(git_engine::configured_push_target(
-            path,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
-        )?)
     }
 
     pub fn configured_fetch_remote(&self) -> Result<String, Failure> {

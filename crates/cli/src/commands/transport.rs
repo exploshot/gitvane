@@ -194,7 +194,10 @@ pub async fn push(
                 .await
         }
         _ => {
-            let configured = target.configured_push_target()?;
+            let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
+            let ReadResult::ConfiguredPushTarget(configured) = configured else {
+                return Err(result_mismatch(PUSH_COMMAND));
+            };
             publish(
                 target,
                 configured.remote_name,

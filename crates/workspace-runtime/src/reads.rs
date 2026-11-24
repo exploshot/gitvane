@@ -159,6 +159,7 @@ pub enum ReadOperation {
         remote_name: String,
     },
     ConfiguredPullPolicy {},
+    ConfiguredPushTarget {},
     CommitPatch {
         commit_oid: String,
     },
@@ -390,6 +391,7 @@ pub enum ReadResult {
     RemoteShow(git_engine::RemoteShowOutcome),
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
+    ConfiguredPushTarget(shared_types::PushRefspecRequest),
     BuildRebase(RebasePlan),
     HistoryReorderPreflight(shared_types::history_reorder::HistoryReorderPreflight),
     RebaseAvailability(shared_types::RebaseAvailability),
@@ -485,6 +487,7 @@ impl ReadOperation {
             Self::RemoteShow { .. } => "show_remote",
             Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
+            Self::ConfiguredPushTarget { .. } => "configured_push_target",
             Self::CommitPatch { .. } => "create_patch_from_commit",
             Self::BuildRebase { .. } => "build_rebase_plan",
             Self::HistoryReorderPreflight { .. } => "get_history_reorder_preflight",
@@ -575,9 +578,9 @@ impl ReadOperation {
                 GitOperationKind::Read
             }
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
-            Self::ConfiguredFetchRefspecs { .. } | Self::ConfiguredPullPolicy {} => {
-                GitOperationKind::Read
-            }
+            Self::ConfiguredFetchRefspecs { .. }
+            | Self::ConfiguredPullPolicy {}
+            | Self::ConfiguredPushTarget {} => GitOperationKind::Read,
             Self::BuildRebase { .. } => GitOperationKind::Read,
             Self::HistoryReorderPreflight { .. } => GitOperationKind::Read,
             Self::RebaseAvailability { .. } => GitOperationKind::Read,
@@ -774,6 +777,7 @@ impl ReadResult {
                 | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
                 | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
+                | (Self::ConfiguredPushTarget(_), ReadOperation::ConfiguredPushTarget {})
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
                 | (Self::HistoryReorderPreflight(_), ReadOperation::HistoryReorderPreflight { .. })
                 | (Self::RebaseAvailability(_), ReadOperation::RebaseAvailability { .. })
@@ -1386,6 +1390,10 @@ fn dispatch_read(
         ReadOperation::ConfiguredPullPolicy {} => {
             git_engine::configured_pull_policy(path, environment)
                 .map(ReadResult::ConfiguredPullPolicy)
+        }
+        ReadOperation::ConfiguredPushTarget {} => {
+            git_engine::configured_push_target(path, environment)
+                .map(ReadResult::ConfiguredPushTarget)
         }
         ReadOperation::HistoryReorderPreflight { branch_name } => {
             git_engine::history_reorder_preflight(path, &branch_name)

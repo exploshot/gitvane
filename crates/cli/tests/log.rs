@@ -1731,6 +1731,7 @@ fn branchy_log_pages_follow_git_skip_order_and_text() {
             let output = gv_in(&fixture.path, &args);
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             let rendered = String::from_utf8(output.stdout).unwrap();
+            let diagnostics = String::from_utf8(output.stderr).unwrap();
             let (exit, reply) = json_in(&fixture.path, &args);
             assert_eq!(exit, 0, "{reply}");
             let page = &reply["result"]["data"];
@@ -1738,7 +1739,7 @@ fn branchy_log_pages_follow_git_skip_order_and_text() {
             assert_eq!(nodes.len(), 1);
             actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
             cursor = next_cursor(page);
-            text.push_str(&page_text(&rendered, cursor.as_deref()));
+            text.push_str(&oneline_page_text(&rendered, &diagnostics, cursor.as_deref()));
             if cursor.is_none() {
                 break;
             }
@@ -2277,17 +2278,21 @@ fn emitted_log_cursor_pages_large_history_to_the_unpaged_log() {
         let rendered = String::from_utf8(output.stdout).unwrap();
         let diagnostics = String::from_utf8(output.stderr).unwrap();
         cursor = None;
-        for line in rendered.split_inclusive('\n').chain(diagnostics.split_inclusive('\n')) {
-            match line.strip_prefix(NEXT_LINE_PREFIX) {
-                Some(value) => {
-                    let value = value.trim_end();
-                    let (_, position) = value.split_once(':').unwrap();
-                    let (position, _) = position.split_once('~').unwrap();
-                    assert!(position.len() <= git_engine::MAX_STREAMED_LOG_CURSOR_BYTES);
-                    cursor = Some(value.to_owned());
-                }
-                None if line == TRUNCATED_LINE => truncated_pages += 1,
-                None => combined.extend_from_slice(line.as_bytes()),
+        for line in rendered.split_inclusive('\n') {
+            assert!(!line.starts_with(NEXT_LINE_PREFIX));
+            if line == TRUNCATED_LINE {
+                truncated_pages += 1;
+            } else {
+                combined.extend_from_slice(line.as_bytes());
+            }
+        }
+        for line in diagnostics.split_inclusive('\n') {
+            if let Some(value) = line.strip_prefix(NEXT_LINE_PREFIX) {
+                let value = value.trim_end();
+                let (_, position) = value.split_once(':').unwrap();
+                let (position, _) = position.split_once('~').unwrap();
+                assert!(position.len() <= git_engine::MAX_STREAMED_LOG_CURSOR_BYTES);
+                cursor = Some(value.to_owned());
             }
         }
         pages += 1;
@@ -2412,11 +2417,18 @@ fn paged_graph_and_oneline_logs_concatenate_to_the_unpaged_git_log() {
                 let rendered = String::from_utf8(output.stdout).unwrap();
                 let diagnostics = String::from_utf8(output.stderr).unwrap();
                 cursor = None;
-                for line in rendered.split_inclusive('\n').chain(diagnostics.split_inclusive('\n'))
-                {
+                let oneline = selection.contains(&"--oneline");
+                let cursor_stream = if oneline { &diagnostics } else { &rendered };
+                for line in rendered.split_inclusive('\n') {
                     match line.strip_prefix(NEXT_LINE_PREFIX) {
-                        Some(value) => cursor = Some(value.trim_end().to_owned()),
+                        Some(_) if !oneline => {}
+                        Some(_) => panic!("oneline stdout carries the cursor"),
                         None => text.push_str(line),
+                    }
+                }
+                for line in cursor_stream.split_inclusive('\n') {
+                    if let Some(value) = line.strip_prefix(NEXT_LINE_PREFIX) {
+                        cursor = Some(value.trim_end().to_owned());
                     }
                 }
                 pages += 1;
@@ -2628,11 +2640,7 @@ fn multi_tip_hidden_graph_pages_match_git_order_and_text() {
         assert!(pages <= LANE_COMMITS);
         assert_eq!(actual, expected[..actual.len()], "page {pages}");
         cursor = next_cursor(page);
-        assert_eq!(
-            diagnostics,
-            cursor.as_deref().map(|cursor| format!("next {cursor}\n")).unwrap_or_default()
-        );
-        text.push_str(&rendered);
+        text.push_str(&oneline_page_text(&rendered, &diagnostics, cursor.as_deref()));
         if cursor.is_none() {
             break;
         }
@@ -2682,6 +2690,13 @@ fn graph_log_with_until_resumes_and_matches_git() {
         text,
         stock_log_text(&fixture.path, &["--graph", LANE_UNTIL, lanes.branch.as_str()])
     );
+}
+
+fn oneline_page_text(rendered: &str, diagnostics: &str, cursor: Option<&str>) -> String {
+    let expected = cursor.map(|cursor| format!("next {cursor}\n")).unwrap_or_default();
+    assert_eq!(diagnostics, expected);
+    assert!(!rendered.lines().any(|line| line.starts_with("next ")));
+    rendered.to_owned()
 }
 
 fn page_text(rendered: &str, cursor: Option<&str>) -> String {

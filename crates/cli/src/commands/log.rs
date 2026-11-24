@@ -558,10 +558,10 @@ async fn walk(
                 text.push_str(
                     &stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n"),
                 );
-                if !oneline && let Some(cursor) = hint.as_deref() {
-                    text.push_str(NEXT_PREFIX);
-                    text.push_str(&views::sanitize(cursor));
-                    text.push('\n');
+                if !oneline
+                    && let Some(cursor) = page.next_cursor.as_ref().filter(|_| hint.is_some())
+                {
+                    text.push_str(&cursor_line(cursor));
                 }
             } else {
                 let decorations = decorations.as_ref().ok_or_else(|| result_mismatch(COMMAND))?;

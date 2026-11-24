@@ -100,7 +100,7 @@ impl NpmConfig {
         crate::npm::RegistryContext {
             default: match self.default {
                 Some(public) => provenance(public),
-                None => crate::npm::RegistryProvenance::Unknown,
+                None => crate::npm::RegistryProvenance::PublicNpm,
             },
             scopes: self
                 .scopes

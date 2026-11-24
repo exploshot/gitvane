@@ -7,6 +7,8 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'cargo_snapshot.py'
+sys.path.insert(0, str(SCRIPT.parent))
+from cargo_cache_freshness import ACTIVE_ENV  # noqa: E402
 MARKER = '.gitvane-source-v2'
 # NGG-265
 RECOVERY_JOURNAL = '.gitvane-recovery-v1'
@@ -75,8 +77,8 @@ class RealCargoSnapshotTests(unittest.TestCase):
         self.selectors = [(False, False), (True, False), (False, True), (True, True)]
         self.assertEqual(len(set(self.selectors)), 4)
 
-    def command(self, arguments, success=True):
-        result = subprocess.run(arguments, cwd=self.root, env=self.env,
+    def command(self, arguments, success=True, env=None):
+        result = subprocess.run(arguments, cwd=self.root, env=env or self.env,
                                 capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
         self.assertEqual(result.returncode == 0, success,
                          f'{arguments!r}\n{result.stdout}\n{result.stderr}')
@@ -97,7 +99,8 @@ class RealCargoSnapshotTests(unittest.TestCase):
         if release:
             arguments.append('--release')
         prefix = [sys.executable, str(SCRIPT)] if guarded else ['cargo']
-        return self.command(prefix + arguments, success)
+        env = self.env if guarded else dict(self.env, **{ACTIVE_ENV: '1'})
+        return self.command(prefix + arguments, success, env)
 
     def vendor_artifacts(self, selector):
         explicit, release = selector

@@ -1245,13 +1245,8 @@ fn push_named_branch_with_checkpoint(
         }
         return Ok(outcome);
     }
-    let mut remote = repo
-        .remote_anonymous(&effective_url)
-        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
-    let session = RemoteSession::open(push_url(&remote)?, source)?;
-    let advertised_oid =
-        advertised_branch_oid(&mut remote, &destination_ref, &session, RemoteIntent::Push)?;
-    source.authenticated();
+    let (mut remote, session, advertised_oid) =
+        advertise(&repo, &effective_url, &destination_ref, RemoteIntent::Push, source)?;
     let expected_mismatch = || Error::PushRejected {
         remote_name: remote_name.clone(),
         rejections: vec![PushRejection {
@@ -1679,13 +1674,7 @@ pub fn remote_tip(
             source,
         )?
     } else {
-        let mut remote = repo
-            .remote_anonymous(&effective_url)
-            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
-        let session = RemoteSession::open(fetch_url(&remote)?, source)?;
-        let oid = advertised_branch_oid(&mut remote, &branch_ref, &session, RemoteIntent::Fetch)?;
-        source.authenticated();
-        oid
+        advertise(&repo, &effective_url, &branch_ref, RemoteIntent::Fetch, source)?.2
     };
     advertised_oid
         .map(|oid| oid.to_string())
@@ -1740,13 +1729,8 @@ pub fn delete_remote_branch_with_checkpoint(
             source,
         );
     }
-    let mut remote = repo
-        .remote_anonymous(&effective_url)
-        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
-    let session = RemoteSession::open(push_url(&remote)?, source)?;
-    let advertised_oid =
-        advertised_branch_oid(&mut remote, &branch_ref, &session, RemoteIntent::Push)?;
-    source.authenticated();
+    let (mut remote, session, advertised_oid) =
+        advertise(&repo, &effective_url, &branch_ref, RemoteIntent::Push, source)?;
     let refused = |observed_oid: Option<Oid>| match expected_oid.or(advertised_oid) {
         Some(expected_oid) => Error::RemoteBranchDeleteRefused {
             remote_name: remote_name.clone(),
@@ -1834,6 +1818,22 @@ pub fn delete_remote_branch_with_checkpoint(
             .to_string(),
         warnings,
     })
+}
+
+fn advertise<'repo, 'source>(
+    repo: &'repo Repository,
+    effective_url: &str,
+    ref_name: &str,
+    intent: RemoteIntent,
+    source: &'source dyn CredentialSource,
+) -> Result<(Remote<'repo>, RemoteSession<'source>, Option<Oid>), Error> {
+    let mut remote = repo
+        .remote_anonymous(effective_url)
+        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
+    let session = RemoteSession::open(push_url(&remote)?, source)?;
+    let advertised_oid = advertised_branch_oid(&mut remote, ref_name, &session, intent)?;
+    source.authenticated();
+    Ok((remote, session, advertised_oid))
 }
 
 fn advertised_branch_oid(

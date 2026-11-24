@@ -874,18 +874,14 @@ pub(super) fn push(
     let TransportTarget { repo_path, url, environment } = target;
     let PushRefs { local_oid, source_ref, destination_ref, is_tag } = refs;
     let branch_name = push_target.destination_branch;
-    let policy = authorize_prepared(repo, source, url, RemoteIntent::Push)?;
-    sweep_stale_staging_if_idle(repo)?;
-    let interactive = source.interactive_credentials();
-    let advertised_oid = advertised(
+    let (policy, interactive, advertised_oid) = advertise_prepared(
         repo,
         target,
         remote_name,
         AdvertisedRef { name: destination_ref, is_tag },
-        interactive,
-        &policy,
+        RemoteIntent::Push,
+        source,
     )?;
-    source.authenticated();
     if push_target.expected_oid.is_some() && advertised_oid != push_target.expected_oid {
         return Err(Error::PushRejected {
             remote_name: remote_name.to_owned(),
@@ -972,17 +968,25 @@ pub(super) fn push(
     })
 }
 
-fn authorize_prepared(
+fn advertise_prepared(
     repo: &Repository,
-    source: &dyn CredentialSource,
-    url: &str,
+    target: TransportTarget<'_>,
+    remote_name: &str,
+    advertised_ref: AdvertisedRef<'_>,
     intent: RemoteIntent,
-) -> Result<SshTransport, Error> {
-    let policy = authorize(source, url, intent)?;
+    source: &dyn CredentialSource,
+) -> Result<(SshTransport, bool, Option<Oid>), Error> {
+    let policy = authorize(source, target.url, intent)?;
     if matches!(&policy, SshTransport::UserConfig) {
-        prepare(repo, url)?;
+        prepare(repo, target.url)?;
     }
-    Ok(policy)
+    if intent == RemoteIntent::Push {
+        sweep_stale_staging_if_idle(repo)?;
+    }
+    let interactive = source.interactive_credentials();
+    let observed = advertised(repo, target, remote_name, advertised_ref, interactive, &policy)?;
+    source.authenticated();
+    Ok((policy, interactive, observed))
 }
 
 pub(super) fn tip(
@@ -992,17 +996,14 @@ pub(super) fn tip(
     branch_ref: &str,
     source: &dyn CredentialSource,
 ) -> Result<Option<Oid>, Error> {
-    let policy = authorize_prepared(repo, source, target.url, RemoteIntent::Fetch)?;
-    let interactive = source.interactive_credentials();
-    let observed = advertised(
+    let (_, _, observed) = advertise_prepared(
         repo,
         target,
         remote_name,
         AdvertisedRef { name: branch_ref, is_tag: false },
-        interactive,
-        &policy,
+        RemoteIntent::Fetch,
+        source,
     )?;
-    source.authenticated();
     Ok(observed)
 }
 
@@ -1019,18 +1020,14 @@ pub(super) fn delete(
     let branch_name = branch_ref
         .strip_prefix(crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX)
         .ok_or(Error::RemoteTransport { reason: STAGING_FAILED })?;
-    let policy = authorize_prepared(repo, source, url, RemoteIntent::Push)?;
-    sweep_stale_staging_if_idle(repo)?;
-    let interactive = source.interactive_credentials();
-    let observed = advertised(
+    let (policy, interactive, observed) = advertise_prepared(
         repo,
         target,
         remote_name,
         AdvertisedRef { name: branch_ref, is_tag: false },
-        interactive,
-        &policy,
+        RemoteIntent::Push,
+        source,
     )?;
-    source.authenticated();
     if let Some(expected) = expected_oid
         && observed != Some(expected)
     {

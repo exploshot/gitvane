@@ -1592,7 +1592,7 @@ impl Local {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
             }
             TransportOperation::RemoteTip { remote_name, .. } => {
-                (Some(remote_name.clone()), git_engine::RemoteIntent::Fetch)
+                (Some(remote_name.clone()), git_engine::RemoteIntent::Push)
             }
         };
         let Some(name) = name else {

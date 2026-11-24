@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -35,6 +35,18 @@ pub fn typing_in_field(window: &Window, cx: &App) -> bool {
         .is_some_and(|handle| handle.is_focused(window))
 }
 
+macro_rules! replace_value {
+    ($state:expr, $text:expr, $keep_selection:expr, $window:expr, $cx:expr) => {
+        $state.update($cx, |state, cx| {
+            let range = state.selected_range();
+            state.set_value($text, $window, cx);
+            if $keep_selection {
+                state.set_selected_range(range, cx);
+            }
+        })
+    };
+}
+
 #[derive(Clone)]
 enum Surface {
     Line(Entity<InputState>),
@@ -49,18 +61,10 @@ impl Surface {
         }
     }
 
-    fn set_value(&self, text: &str, window: &mut Window, cx: &mut App) {
+    fn set_value(&self, text: &str, keep_selection: bool, window: &mut Window, cx: &mut App) {
         match self {
-            Self::Line(state) => state.update(cx, |state, cx| {
-                let range = state.selected_range();
-                state.set_value(text, window, cx);
-                state.set_selected_range(range, cx);
-            }),
-            Self::Area(state) => state.update(cx, |state, cx| {
-                let range = state.selected_range();
-                state.set_value(text, window, cx);
-                state.set_selected_range(range, cx);
-            }),
+            Self::Line(state) => replace_value!(state, text, keep_selection, window, cx),
+            Self::Area(state) => replace_value!(state, text, keep_selection, window, cx),
         }
     }
 
@@ -72,23 +76,31 @@ impl Surface {
     }
 }
 
+struct Shared {
+    handlers: RefCell<Handlers>,
+    edited: Cell<bool>,
+}
+
 struct FieldState {
     surface: Surface,
-    handlers: Rc<RefCell<Handlers>>,
+    shared: Rc<Shared>,
     _subscription: Subscription,
 }
 
 fn dispatch(
-    handlers: &Rc<RefCell<Handlers>>,
+    shared: &Shared,
     handle: FocusHandle,
     value: String,
     event: &InputEvent,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let handlers = handlers.borrow().clone();
+    let handlers = shared.handlers.borrow().clone();
     match event {
-        InputEvent::Change => (handlers.edit)(value, window, cx),
+        InputEvent::Change => {
+            shared.edited.set(true);
+            (handlers.edit)(value, window, cx);
+        }
         InputEvent::PressEnter { .. } => {
             if let Some(enter) = handlers.enter {
                 enter(window, cx);
@@ -106,16 +118,16 @@ fn dispatch(
 
 fn watch_edits(
     surface: &Surface,
-    handlers: &Rc<RefCell<Handlers>>,
+    shared: &Rc<Shared>,
     window: &mut Window,
     cx: &mut gpui::Context<FieldState>,
 ) -> Subscription {
-    let handlers = handlers.clone();
+    let shared = shared.clone();
     match surface {
         Surface::Line(state) => {
             cx.subscribe_in(state, window, move |_, state, event: &InputEvent, window, cx| {
                 let handle = state.read(cx).focus_handle(cx);
-                dispatch(&handlers, handle, state.read(cx).value().to_string(), event, window, cx);
+                dispatch(&shared, handle, state.read(cx).value().to_string(), event, window, cx);
             })
         }
         Surface::Area(state) => {
@@ -124,7 +136,7 @@ fn watch_edits(
                     return;
                 }
                 let handle = state.read(cx).focus_handle(cx);
-                dispatch(&handlers, handle, state.read(cx).value().to_string(), event, window, cx);
+                dispatch(&shared, handle, state.read(cx).value().to_string(), event, window, cx);
             })
         }
     }
@@ -233,7 +245,10 @@ impl RenderOnce for TextInput {
         let multiline = self.height_px.is_some();
         let autofocus = self.autofocus;
         let masked = self.masked;
-        let handlers = Rc::new(RefCell::new(self.handlers.clone()));
+        let shared = Rc::new(Shared {
+            handlers: RefCell::new(self.handlers.clone()),
+            edited: Cell::new(false),
+        });
         let field = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
             let surface = if multiline {
                 Surface::Area(cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder)))
@@ -244,20 +259,21 @@ impl RenderOnce for TextInput {
                     }),
                 )
             };
-            let subscription = watch_edits(&surface, &handlers, window, cx);
+            let subscription = watch_edits(&surface, &shared, window, cx);
             if autofocus {
                 surface.focus(window, cx);
             }
-            FieldState { surface, handlers, _subscription: subscription }
+            FieldState { surface, shared, _subscription: subscription }
         });
-        *field.read(cx).handlers.borrow_mut() = self.handlers;
+        *field.read(cx).shared.handlers.borrow_mut() = self.handlers;
         if self.focus_now {
             let surface = field.read(cx).surface.clone();
             surface.focus(window, cx);
         }
         let surface = field.read(cx).surface.clone();
+        let rejected_edit = field.read(cx).shared.edited.replace(false);
         if *surface.value(cx) != *self.text {
-            surface.set_value(&self.text, window, cx);
+            surface.set_value(&self.text, rejected_edit, window, cx);
         }
         let palette = theme::palette();
         let surface_bg = rgb(palette.surface);

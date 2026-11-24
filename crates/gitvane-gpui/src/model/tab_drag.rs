@@ -79,6 +79,7 @@ impl<K: Clone + PartialEq> TabDrag<K> {
 
     pub fn cancel(&mut self) {
         self.cancelled = true;
+        self.active = false;
         self.offset_x = 0.0;
         self.order = self.origin_order.clone();
     }

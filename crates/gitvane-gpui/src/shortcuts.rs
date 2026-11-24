@@ -80,7 +80,6 @@ pub const REPOSITORY_CONTEXT: &str = "RepositoryView";
 pub const ISSUES_LIST_CONTEXT: &str = "IssuesList";
 const ISSUES_LIST_SCOPE: &str = "IssuesList && !TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
-const FOCUS_TRAVERSAL_CONTEXT: &str = "RepositoryView && !TextField";
 const FOCUS_NEXT_KEYSTROKE: &str = "tab";
 const FOCUS_PREV_KEYSTROKE: &str = "shift-tab";
 
@@ -708,7 +707,7 @@ impl ShortcutRegistry {
             (FOCUS_NEXT_KEYSTROKE, Box::new(FocusNext) as Box<dyn Action>),
             (FOCUS_PREV_KEYSTROKE, Box::new(FocusPrev) as Box<dyn Action>),
         ] {
-            let context = parse_context(FOCUS_TRAVERSAL_CONTEXT)?;
+            let context = parse_context(APP_SHELL_CONTEXT)?;
             bindings.push(
                 KeyBinding::load(keystroke, action, Some(context), false, None, cx)
                     .map_err(|error| Error::Validation { reason: error.to_string() })?,

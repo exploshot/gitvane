@@ -54,7 +54,7 @@ impl TabScroll {
         self.revealed.set(None);
     }
 
-    pub fn scroll_toward_edge(&self, pointer_x: f32) {
+    pub fn scroll_toward_edge(&self, pointer_x: f32) -> bool {
         let strip = self.handle.bounds();
         let left = f32::from(strip.left());
         let right = f32::from(strip.right());
@@ -63,11 +63,13 @@ impl TabScroll {
         } else if pointer_x > right - theme::TAB_EDGE_SCROLL_PX {
             -theme::TAB_EDGE_SCROLL_STEP_PX
         } else {
-            return;
+            return false;
         };
         let mut offset = self.handle.offset();
+        let previous = offset.x;
         offset.x = (offset.x + px(step)).max(-self.handle.max_offset().x).min(px(0.0));
         self.handle.set_offset(offset);
+        offset.x != previous
     }
 }
 

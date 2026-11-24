@@ -1839,9 +1839,11 @@ impl Render for AppShell {
             shell_entries(self.navigation.page(), self.tabs.len(), self.tabs.active_index());
         if let Some(drag) = self.tab_drag.as_mut().filter(|drag| drag.is_active()) {
             let (pointer_x, pointer_y) = self.tab_pointer;
-            self.tab_scroll.scroll_toward_edge(pointer_x);
+            let scrolled = self.tab_scroll.scroll_toward_edge(pointer_x);
             drag.pointer_moved(pointer_x - self.tab_scroll.offset_x(), pointer_y);
-            window.request_animation_frame();
+            if scrolled {
+                window.request_animation_frame();
+            }
         }
         let on_press: TabPressHandler = {
             let shell = cx.entity();

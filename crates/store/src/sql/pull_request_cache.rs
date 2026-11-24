@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::durable_engine::DurableEngine;
 use crate::engine::{Snapshot, WriteSet};
-use crate::sql::db_models::{PullRequestRefreshFacts, StoredPullRequest};
+use crate::sql::db_models::{PullRequestFilterView, PullRequestRefreshFacts};
 use crate::sql::error::bounded_value;
 use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT};
 use crate::sql::pull_request_sync::{self, PullRequestSyncScope, PullRequestSyncState};
@@ -384,11 +384,11 @@ pub fn read_pull_request_cache(
     read_pull_request_cache_filtered(snapshot, scope, None, after)
 }
 
-fn cache_order(left: &StoredPullRequest, right: &StoredPullRequest) -> std::cmp::Ordering {
+fn cache_order(left: &PullRequestFilterView, right: &PullRequestFilterView) -> std::cmp::Ordering {
     right.provider_updated_at.cmp(&left.provider_updated_at).then_with(|| left.id.cmp(&right.id))
 }
 
-fn after_cursor(row: &StoredPullRequest, cursor: &PullRequestCacheCursor) -> bool {
+fn after_cursor(row: &PullRequestFilterView, cursor: &PullRequestCacheCursor) -> bool {
     match cursor.last_provider_updated_at {
         Some(updated_at) => match row.provider_updated_at {
             Some(row_updated_at) => {
@@ -450,9 +450,11 @@ pub fn read_pull_request_cache_filtered(
     }
     let page_rows = usize::try_from(PULL_REQUEST_LIST_LIMIT)
         .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_owned() })?;
-    let all_rows =
-        pull_request::stored_for_provider_repository(snapshot, &scope.provider_repository_id)?;
-    let mut rows: Vec<&StoredPullRequest> = all_rows
+    let all_rows = pull_request::filter_views_for_provider_repository(
+        snapshot,
+        &scope.provider_repository_id,
+    )?;
+    let mut rows: Vec<&PullRequestFilterView> = all_rows
         .iter()
         .filter(|row| state.is_none_or(|wanted| row.state == wanted))
         .filter(|row| after.is_none_or(|cursor| after_cursor(row, cursor)))
@@ -474,8 +476,10 @@ pub fn read_pull_request_cache_filtered(
     } else {
         None
     };
-    let items =
-        rows.into_iter().map(|row| row.clone().into_record()).collect::<Result<Vec<_>>>()?;
+    let items = rows
+        .into_iter()
+        .map(|row| pull_request::indexed(snapshot, &row.id)?.into_record())
+        .collect::<Result<Vec<_>>>()?;
     let provider_kind = provider_account::find(snapshot, &scope.provider_account_id)?
         .ok_or_else(|| Error::Validation {
             reason: format!("{ACCOUNT_NOT_FOUND}: {}", scope.provider_account_id),

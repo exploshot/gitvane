@@ -5,6 +5,7 @@ mod count_badge;
 mod diff_line;
 mod icon;
 mod icon_button;
+mod input_field;
 mod label;
 mod lane_canvas;
 mod log_row;
@@ -41,6 +42,7 @@ pub use icon::{
     IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,
 };
 pub use icon_button::{IconButtonKind, icon_button};
+pub use input_field::input_field;
 pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
 pub(crate) use lane_canvas::{arrowhead, stroke};

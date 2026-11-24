@@ -1799,7 +1799,7 @@ impl Render for AppShell {
             false => Vec::new(),
         };
         let footer = self.footer.read(cx);
-        let modal = footer.shortcuts_open().then(|| {
+        let modal = footer.shortcuts_filter().cloned().map(|filter| {
             let footer_entity = self.footer.clone();
             deferred(
                 div()
@@ -1827,6 +1827,7 @@ impl Render for AppShell {
                             .child(shortcuts_modal(
                                 cx.global::<ShortcutRegistry>(),
                                 footer.shortcuts_query(),
+                                &filter,
                                 window.viewport_size().height
                                     * theme::SHORTCUTS_MODAL_MAX_HEIGHT_FRACTION,
                                 move |_: &ClickEvent, window, cx| {

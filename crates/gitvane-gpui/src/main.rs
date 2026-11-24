@@ -155,7 +155,7 @@ fn main() {
             }
         })
         .detach();
-        gpui_base::init(cx);
+        gpui_component::init(cx);
         theme::apply(&settings.appearance, cx);
         if let Err(error) = registry.bind(cx) {
             binding_failures.push(error);

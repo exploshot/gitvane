@@ -416,7 +416,6 @@ pub const SHORTCUTS_MODAL_SELECTOR: &str = "shortcuts-modal";
 pub const SHORTCUTS_BODY_ID: &str = "shortcuts-body";
 pub const SHORTCUTS_CLOSE_ID: &str = "shortcuts-close";
 pub const SHORTCUTS_CLOSE_SELECTOR: &str = "shortcuts-close";
-pub const SHORTCUTS_FILTER_ID: &str = "shortcuts-filter";
 pub const SHORTCUTS_FILTER_SELECTOR: &str = "shortcuts-filter";
 pub const SHORTCUTS_EMPTY_SELECTOR: &str = "shortcuts-empty";
 pub const PALETTE_SELECTOR: &str = "command-palette";

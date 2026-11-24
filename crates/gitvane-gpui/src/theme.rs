@@ -338,7 +338,9 @@ pub fn palette() -> Palette {
 pub fn apply(appearance: &AppearanceSettings, cx: &mut App) {
     let system_dark =
         matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
-    CURRENT.with(|current| current.set(resolve(appearance, system_dark)));
+    let resolved = resolve(appearance, system_dark);
+    CURRENT.with(|current| current.set(resolved));
+    crate::theme_bridge::sync(&resolved, cx);
     cx.refresh_windows();
 }
 
@@ -349,15 +351,18 @@ pub enum AppearanceDraft {
 }
 
 pub fn preview(draft: AppearanceDraft, cx: &mut App) {
-    CURRENT.with(|current| {
+    let previewed = CURRENT.with(|current| {
         let shown = current.get();
-        current.set(match draft {
+        let next = match draft {
             AppearanceDraft::FontSize(px) => Palette { font_size_px: f32::from(px), ..shown },
             AppearanceDraft::ScalePercent(percent) => {
                 Palette { rem_size_px: BASE_REM_PX * f32::from(percent) / PERCENT as f32, ..shown }
             }
-        })
+        };
+        current.set(next);
+        next
     });
+    crate::theme_bridge::sync(&previewed, cx);
     cx.refresh_windows();
 }
 

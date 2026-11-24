@@ -37,6 +37,7 @@ struct Mounted<'a> {
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'a> {
+    cx.update(gpui_component::init);
     let parts = shell_support::mount_shell(cx, runtime, Rc::new(|_| {}), None);
     Mounted {
         dashboard: parts.dashboard,

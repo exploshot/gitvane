@@ -4,13 +4,13 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent,
-    Pixels, Render, SharedString, Task, WeakEntity, Window, div,
+    Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, div,
 };
+use gpui_component::input::{InputEvent, InputState};
 use shared_errors::Result;
 use shared_types::profile_writer::ProfileWriterState;
 use workspace_runtime::profile_writer::derive_profile_writer_state;
 
-use crate::atoms::edited_query;
 use crate::copy;
 use crate::element_ids::{JOBS_PANEL_SELECTOR, KEY_ESCAPE};
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOpener};
@@ -90,9 +90,15 @@ pub struct StatusFooter {
     branch: Option<FooterBranch>,
     shortcuts_open: bool,
     shortcuts_query: String,
+    shortcuts_filter: Option<ShortcutsFilter>,
     seen_below: u64,
     shortcuts_focus: FocusHandle,
     shortcuts_return_focus: Option<FocusHandle>,
+}
+
+struct ShortcutsFilter {
+    state: Entity<InputState>,
+    _subscription: Subscription,
 }
 
 impl StatusFooter {
@@ -118,6 +124,7 @@ impl StatusFooter {
             branch: None,
             shortcuts_open: false,
             shortcuts_query: String::new(),
+            shortcuts_filter: None,
             seen_below: 0,
             shortcuts_focus: cx.focus_handle(),
             shortcuts_return_focus: None,
@@ -146,6 +153,24 @@ impl StatusFooter {
 
     pub fn shortcuts_query(&self) -> &str {
         &self.shortcuts_query
+    }
+
+    pub fn shortcuts_filter(&self) -> Option<&Entity<InputState>> {
+        self.shortcuts_filter.as_ref().map(|filter| &filter.state)
+    }
+
+    fn open_shortcuts_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = cx
+            .new(|cx| InputState::new(window, cx).placeholder(copy::SHORTCUTS_FILTER_PLACEHOLDER));
+        let subscription =
+            cx.subscribe_in(&state, window, |footer, state, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    footer.shortcuts_query = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            });
+        state.update(cx, |state, cx| state.focus(window, cx));
+        self.shortcuts_filter = Some(ShortcutsFilter { state, _subscription: subscription });
     }
 
     pub fn profile_writer(&self) -> Option<ProfileWriterState> {
@@ -223,8 +248,9 @@ impl StatusFooter {
                 *focus != self.messages_popover.panel_focus
                     && *focus != self.jobs_popover.panel_focus
             });
-            window.focus(&self.shortcuts_focus, cx);
+            self.open_shortcuts_filter(window, cx);
         } else {
+            self.shortcuts_filter = None;
             match self.shortcuts_return_focus.take() {
                 Some(previous) => window.focus(&previous, cx),
                 None => window.blur(cx),
@@ -241,9 +267,6 @@ impl StatusFooter {
     ) {
         if event.keystroke.key == KEY_ESCAPE {
             self.toggle_shortcuts(window, cx);
-        } else if let Some(query) = edited_query(&self.shortcuts_query, &event.keystroke, cx) {
-            self.shortcuts_query = query;
-            cx.notify();
         }
     }
 

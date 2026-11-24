@@ -521,6 +521,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::LocalReviewSnapshot(_)
             | ReadResult::LocalReviewDiff(_)
             | ReadResult::GraphRefsPage(_)
+            | ReadResult::ConfiguredPushTarget(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),
             ReadResult::ConfiguredFetchRefspecs(refspecs) => {
                 assert_eq!(refspecs.len(), 1);

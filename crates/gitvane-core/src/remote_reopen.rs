@@ -512,7 +512,7 @@ impl RemoteSession for HeadlessSession {
             let connection = self.connection.read().await;
             let connection = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
             let operation = RepositoryOperation::LiveControl(LiveOperation::RegisterRepository {
-                label: label.clone(),
+                label,
                 repository_path: path,
             });
             let result = connection.request_host(operation).await.and_then(settle_response)?;
@@ -522,9 +522,6 @@ impl RemoteSession for HeadlessSession {
                 return Err(RemoteConnectError::InvalidCatalog);
             };
             let grant_id = registered.grant_id.ok_or(RemoteConnectError::InvalidCatalog)?;
-            if registered.label != label {
-                return Err(RemoteConnectError::InvalidCatalog);
-            }
             connection.admit_grant(grant_id.clone())?;
             self.catalog.lock().map_err(|_| RemoteConnectError::SupervisorStopped)?.add_repository(
                 grant_id,

@@ -381,12 +381,10 @@ async fn registration_refuses_conflicts_relative_paths_and_non_repositories() {
     let plain = fixture.root.join("plain");
     fs::create_dir(&plain).unwrap();
     let source = fixture.source.to_str().unwrap().to_owned();
-    let extra_path = extra.to_str().unwrap().to_owned();
     let traversal = format!("{}/../extra", fixture.source.display());
     let _daemon = fixture.spawn().await;
     let client = fixture.client().await;
     let refusals = [
-        registration("Fixture", &extra_path),
         registration("Another", &source),
         registration("Relative", "extra"),
         registration("Traversal", &traversal),
@@ -404,4 +402,28 @@ async fn registration_refuses_conflicts_relative_paths_and_non_repositories() {
     let later = fixture.client().await;
     assert_eq!(later.repository_grants().repositories.len(), 1);
     later.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn repositories_requesting_one_label_are_registered_under_distinct_labels() {
+    let fixture = Fixture::new();
+    let first = fixture.root.join("first").join("same");
+    let second = fixture.root.join("second").join("same");
+    init_repository(&first);
+    init_repository(&second);
+    let _daemon = fixture.spawn().await;
+    let client = fixture.client().await;
+    let mut labels = Vec::new();
+    for path in [&first, &second] {
+        let LiveResult::RepositoryRegistered(registered) =
+            request(&client, registration("same", path.to_str().unwrap())).await
+        else {
+            panic!("registration was not returned");
+        };
+        assert!(registered.created);
+        labels.push(registered.label.as_str().to_owned());
+    }
+    assert_eq!(labels, ["same", "same-2"]);
+    assert_eq!(client.repository_grants().repositories.len(), 1);
+    client.shutdown().await.unwrap();
 }

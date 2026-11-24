@@ -15,7 +15,7 @@ const PATH_NOT_ABSOLUTE: &str = "repository path must be absolute";
 const PATH_TOO_LONG: &str = "repository path exceeds the supported length";
 const PATH_NOT_NORMALIZED: &str = "repository path must not contain relative components";
 const PATH_NOT_UTF8: &str = "repository path is not UTF-8";
-const LABEL_IN_USE: &str = "grant label is already registered for another repository";
+const FIRST_LABEL_SUFFIX: usize = 2;
 const REPOSITORY_ALREADY_GRANTED: &str = "repository is already registered under another label";
 
 pub type RegisteredAdmission = (ProtocolText, Arc<RepositoryAdmission>);
@@ -61,8 +61,10 @@ impl RepositoryRegistry {
             .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
             .to_owned();
         let mut entries = self.entries()?;
-        if let Some((_, existing)) = entries.iter().find(|(known, _)| *known == label) {
-            if existing.canonical() == canonical {
+        if let Some((known, _)) =
+            entries.iter().find(|(_, existing)| existing.canonical() == canonical)
+        {
+            if *known == label {
                 return Ok(RegisteredRepository {
                     label,
                     repository_path,
@@ -70,14 +72,12 @@ impl RepositoryRegistry {
                     grant_id: None,
                 });
             }
-            return Err(Error::Validation { reason: LABEL_IN_USE.to_owned() });
-        }
-        if entries.iter().any(|(_, existing)| existing.canonical() == canonical) {
             return Err(Error::Validation { reason: REPOSITORY_ALREADY_GRANTED.to_owned() });
         }
         if entries.len() >= MAX_GRANTED_REPOSITORIES {
             return Err(Error::Validation { reason: REGISTRY_FULL.to_owned() });
         }
+        let label = unique_label(&entries, label)?;
         scope.grant_repository_identity(
             repository_identity_from_directory(&canonical)?,
             &canonical,
@@ -93,6 +93,16 @@ impl RepositoryRegistry {
             .lock()
             .map_err(|_| Error::Validation { reason: REGISTRY_UNAVAILABLE.to_owned() })
     }
+}
+
+fn unique_label(entries: &[RegisteredAdmission], requested: ProtocolText) -> Result<ProtocolText> {
+    let base = requested.as_str();
+    let candidate = std::iter::once(base.to_owned())
+        .chain((FIRST_LABEL_SUFFIX..).map(|suffix| format!("{base}-{suffix}")))
+        .take(MAX_GRANTED_REPOSITORIES + FIRST_LABEL_SUFFIX)
+        .find(|candidate| entries.iter().all(|(known, _)| known.as_str() != candidate))
+        .ok_or_else(|| Error::Validation { reason: REGISTRY_FULL.to_owned() })?;
+    ProtocolText::try_from(candidate)
 }
 
 fn canonical_repository_path(requested: &str) -> Result<std::path::PathBuf> {

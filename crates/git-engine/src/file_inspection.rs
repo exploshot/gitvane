@@ -1,7 +1,10 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use git2::{BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Repository, Sort, Tree};
+use git2::{
+    BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Repository, Sort, Tree,
+    TreeWalkMode, TreeWalkResult,
+};
 use shared_errors::Error;
 use shared_types::{FileBlame, FileBlameLine, FileHistoryEntry};
 
@@ -20,6 +23,7 @@ const LARGE_FILE: &str = "file exceeds the inspection size limit";
 const BINARY_FILE: &str = "binary file cannot be inspected";
 const MISSING_FILE: &str = "path is absent at this revision";
 const HISTORY_LIMIT: &str = "file history exceeds the commit limit";
+const NON_UTF8_PATH: &str = "tracked path is not UTF-8";
 const INVALID_TEXT: &str = "file is not UTF-8 text";
 const INVALID_REVISION: &str = "revision is invalid";
 const LINE_MISSING: &str = "blame line is missing";
@@ -133,6 +137,50 @@ pub fn file_history(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<FileHistoryEntry>, Error> {
     file_history_with_index(repo_path, path, revision, None, checkpoint)
+}
+
+pub fn list_files(
+    repo_path: &str,
+    revision: Option<&str>,
+    pathspecs: &[String],
+) -> Result<Vec<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let mut raw_paths: Vec<Vec<u8>> = Vec::new();
+    match revision {
+        None => {
+            let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+            raw_paths.extend(index.iter().map(|entry| entry.path));
+        }
+        Some(_) => {
+            let tree = revision_commit(&repo, revision)?
+                .tree()
+                .map_err(|error| git_err(OPERATION, error))?;
+            tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+                if entry.kind() != Some(ObjectType::Tree) {
+                    let mut path = root.as_bytes().to_vec();
+                    path.extend_from_slice(entry.name_bytes());
+                    raw_paths.push(path);
+                }
+                TreeWalkResult::Ok
+            })
+            .map_err(|error| git_err(OPERATION, error))?;
+        }
+    }
+    let prefixes: Vec<&str> = pathspecs.iter().map(|spec| spec.trim_end_matches('/')).collect();
+    let mut selected = BTreeSet::new();
+    for raw in raw_paths {
+        let path = String::from_utf8(raw)
+            .map_err(|error| refused(&String::from_utf8_lossy(error.as_bytes()), NON_UTF8_PATH))?;
+        let matches = prefixes.is_empty()
+            || prefixes.iter().any(|prefix| {
+                path == *prefix
+                    || path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
+            });
+        if matches {
+            selected.insert(path);
+        }
+    }
+    Ok(selected.into_iter().collect())
 }
 
 pub fn file_at_revision(repo_path: &str, revision: &str, path: &str) -> Result<Vec<u8>, Error> {

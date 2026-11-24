@@ -395,6 +395,7 @@ pub struct Output {
     exit_class: Option<ErrorClass>,
     exit_status: Option<u8>,
     failure: Option<Failure>,
+    pub raw_text: bool,
 }
 
 impl Output {
@@ -413,7 +414,13 @@ impl Output {
             exit_class: None,
             exit_status: None,
             failure: None,
+            raw_text: false,
         })
+    }
+
+    pub fn raw_text(mut self) -> Self {
+        self.raw_text = true;
+        self
     }
 
     pub fn with_exit_class(mut self, class: ErrorClass) -> Self {

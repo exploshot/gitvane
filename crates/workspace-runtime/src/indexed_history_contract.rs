@@ -271,6 +271,15 @@ impl ReadOperation {
                     && revision.len() <= REVISION_BYTES
                     && !revision.chars().any(char::is_control)
             }
+            Self::ListFiles { revision, pathspecs } => {
+                pathspecs.len() <= STAGED_PATHS
+                    && pathspecs.iter().all(|spec| file_path(spec.trim_end_matches('/')))
+                    && revision.as_ref().is_none_or(|value| {
+                        !value.is_empty()
+                            && value.len() <= REVISION_BYTES
+                            && !value.chars().any(char::is_control)
+                    })
+            }
             Self::GraphRefsPage { request } => {
                 snapshot(&request.snapshot_id) && request.offset <= FILTER_REFS as u32
             }
@@ -770,6 +779,7 @@ impl ReadResult {
                 | Self::WorkingFile(_)
                 | Self::FileHistory(_)
                 | Self::FileAtRevision(_)
+                | Self::ListFiles(_)
                 | Self::FileBlame(_)
                 | Self::Stashes(_)
                 | Self::StashShowConfig(_)

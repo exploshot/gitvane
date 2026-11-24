@@ -321,6 +321,10 @@ pub enum ReadOperation {
         path: String,
         revision: String,
     },
+    ListFiles {
+        revision: Option<String>,
+        pathspecs: Vec<String>,
+    },
     FileBlame {
         path: String,
         revision: Option<String>,
@@ -442,6 +446,7 @@ pub enum ReadResult {
     WorkingFile(WorkingFileRead),
     FileHistory(Vec<FileHistoryEntry>),
     FileAtRevision(Vec<u8>),
+    ListFiles(Vec<String>),
     FileBlame(FileBlame),
     GraphPage(GraphPage),
     GraphRefsPage(GraphRefsPage),
@@ -534,6 +539,7 @@ impl ReadOperation {
             Self::WorkingFile { .. } => "read_working_file",
             Self::FileHistory { .. } => "get_file_history",
             Self::FileAtRevision { .. } => "get_file_at_revision",
+            Self::ListFiles { .. } => "list_files",
             Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::GraphRefsPage { .. } => "get_commit_graph_refs_page",
@@ -630,6 +636,7 @@ impl ReadOperation {
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
             Self::FileHistory { .. } | Self::FileAtRevision { .. } => GitOperationKind::HeavyRead,
+            Self::ListFiles { .. } => GitOperationKind::Read,
             Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
             Self::GraphPage { .. } | Self::LogPage { .. } => GitOperationKind::IndexedRead,
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
@@ -717,6 +724,7 @@ impl ReadResult {
         into_working_file => WorkingFile: WorkingFileRead,
         into_file_history => FileHistory: Vec<FileHistoryEntry>,
         into_file_at_revision => FileAtRevision: Vec<u8>,
+        into_list_files => ListFiles: Vec<String>,
         into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
         into_graph_refs_page => GraphRefsPage: GraphRefsPage,
@@ -835,6 +843,7 @@ impl ReadResult {
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
                 | (Self::FileHistory(_), ReadOperation::FileHistory { .. })
                 | (Self::FileAtRevision(_), ReadOperation::FileAtRevision { .. })
+                | (Self::ListFiles(_), ReadOperation::ListFiles { .. })
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
                 | (Self::GraphRefsPage(_), ReadOperation::GraphRefsPage { .. })
@@ -1712,6 +1721,9 @@ fn dispatch_read(
         ReadOperation::FileAtRevision { path: file, revision } => {
             Ok(ReadResult::FileAtRevision(git_engine::file_at_revision(path, &revision, &file)?))
         }
+        ReadOperation::ListFiles { revision, pathspecs } => Ok(ReadResult::ListFiles(
+            git_engine::list_files(path, revision.as_deref(), &pathspecs)?,
+        )),
         ReadOperation::FileBlame { path: file, revision } => {
             progress(0, None)?;
             let blame = crate::file_inspection::blame(

@@ -622,8 +622,10 @@ fn release_admitted(
             held.push(event);
         }
     }
-    if held.len() > MAX_PARKED_INVALIDATIONS {
-        return Err(transport("invalidation references an ungranted repository"));
+    while held.len() > MAX_PARKED_INVALIDATIONS {
+        let orphan = held[0].grant_id.clone();
+        held.retain(|event| event.grant_id != orphan);
+        tracing::warn!(grant = orphan.as_str(), "dropped invalidations of a never-admitted grant");
     }
     *parked = held;
     Ok(())

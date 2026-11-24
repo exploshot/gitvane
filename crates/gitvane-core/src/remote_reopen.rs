@@ -387,7 +387,7 @@ impl HeadlessSession {
         let forwarding = tokio::spawn({
             let (catalog, outputs) = (Arc::clone(&catalog), Arc::clone(&outputs));
             async move {
-                let ended = forward_worker_output(&catalog, &outputs, frames).await;
+                let ended = forward_worker_output(&*catalog, &outputs, frames).await;
                 match outputs.lock() {
                     Ok(mut owner) => owner.end(ended.to_string()),
                     Err(_) => tracing::error!(state = OUTPUT_STATE, "state lock poisoned"),
@@ -1001,10 +1001,7 @@ impl SessionRemoteReopener {
     }
 
     fn take_displaced(&self, location: &RemoteRecentLocation) -> Result<Vec<DisplacedRepository>> {
-        Ok(match self.state()?.displaced.remove(&host_key(location)) {
-            Some(displaced) => displaced,
-            None => Vec::new(),
-        })
+        Ok(self.state()?.displaced.remove(&host_key(location)).into_iter().flatten().collect())
     }
 
     fn host_session(

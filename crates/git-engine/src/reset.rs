@@ -26,6 +26,8 @@ const NOT_CHECKED_OUT: &str =
     "branch is not checked out here; reset moves the checked-out branch only";
 const CHECKED_OUT_ELSEWHERE: &str = "branch is checked out in another worktree";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
+const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
+const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
 const GIT_PROGRAM: &str = "git";
 const GIT_RESET: &str = "reset";
 const GIT_SOFT: &str = "--soft";
@@ -72,6 +74,9 @@ pub fn reset_branch(
         }
         None => &request.target_oid,
     };
+    if request.mode != ResetMode::Hard {
+        require_dropped_commits_unpushed(&repo, request, target.id())?;
+    }
     let mut command = Command::new(GIT_PROGRAM);
     select_repository_location(&mut command, &repo, environment)?;
     let output = command
@@ -88,6 +93,46 @@ pub fn reset_branch(
         detail: MISSING_RESET_REFLOG_ENTRY.to_string(),
     })?;
     Ok(CommitOutcome { commit_oid: entry.id_new().to_string(), stdout: None, stderr: None })
+}
+
+fn require_dropped_commits_unpushed(
+    repo: &Repository,
+    request: &ResetRequest,
+    target: Oid,
+) -> Result<(), Error> {
+    let tip = repo
+        .find_branch(&request.branch_name, BranchType::Local)
+        .map_err(|err| git_err(RESET, err))?
+        .get()
+        .peel_to_commit()
+        .map_err(|err| git_err(RESET, err))?
+        .id();
+    let dropped = commit_walk(repo, tip, target, false)?;
+    let unpushed: BTreeSet<Oid> = commit_walk(repo, tip, target, true)?.into_iter().collect();
+    match dropped.into_iter().find(|oid| !unpushed.contains(oid)) {
+        Some(pushed) => Err(refused(
+            &request.branch_name,
+            &request.target_oid,
+            format!("{PUSHED_COMMIT}: {pushed}"),
+        )),
+        None => Ok(()),
+    }
+}
+
+fn commit_walk(
+    repo: &Repository,
+    tip: Oid,
+    target: Oid,
+    hide_remotes: bool,
+) -> Result<Vec<Oid>, Error> {
+    let mut walk = repo.revwalk().map_err(|err| git_err(RESET, err))?;
+    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err(RESET, err))?;
+    walk.push(tip).map_err(|err| git_err(RESET, err))?;
+    walk.hide(target).map_err(|err| git_err(RESET, err))?;
+    if hide_remotes {
+        walk.hide_glob(REMOTE_REFS_GLOB).map_err(|err| git_err(RESET, err))?;
+    }
+    walk.map(|oid| oid.map_err(|err| git_err(RESET, err))).collect()
 }
 
 fn require_reset_success(output: &Output) -> Result<(), Error> {

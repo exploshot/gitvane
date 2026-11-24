@@ -418,7 +418,18 @@ fn reservation_target(
     admission: &RepositoryAdmission,
     operation: &MutationOperation,
 ) -> Result<Option<PathBuf>, Error> {
-    let raw = match operation {
+    let holder: Option<String>;
+    let raw: &str = match operation {
+        MutationOperation::ResetBranch { request } => {
+            let repository = admission.canonical().to_str().ok_or_else(|| {
+                Error::RepositoryPathUnavailable { path: admission.canonical().to_path_buf() }
+            })?;
+            holder = git_engine::reset_holder(repository, request)?;
+            match &holder {
+                Some(path) => path,
+                None => return Ok(None),
+            }
+        }
         MutationOperation::RemoveWorktree { worktree_path, .. }
         | MutationOperation::RemoveWorktreeRegistration { worktree_path } => worktree_path,
         MutationOperation::WorktreeLock { request } => &request.worktree_path,

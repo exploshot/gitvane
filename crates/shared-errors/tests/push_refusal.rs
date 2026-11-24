@@ -10,7 +10,7 @@ fn non_fast_forward_display_names_ref_and_both_oids() {
     };
     assert_eq!(
         error.to_string(),
-        "push of 'refs/heads/main' to 'origin' refused: non-fast-forward (remote 1111111111111111111111111111111111111111, local 2222222222222222222222222222222222222222)"
+        "push of 'refs/heads/main' to 'origin' refused: non-fast-forward (remote 1111111111111111111111111111111111111111, local 2222222222222222222222222222222222222222); to overwrite deliberately pass --expected-remote-oid 1111111111111111111111111111111111111111"
     );
 }
 
@@ -24,7 +24,7 @@ fn non_fast_forward_without_advertised_oid_is_explicit() {
     };
     assert_eq!(
         error.to_string(),
-        "push of 'main' to 'origin' refused: non-fast-forward (remote not advertised, local 2222222222222222222222222222222222222222)"
+        "push of 'main' to 'origin' refused: non-fast-forward (remote not advertised, local 2222222222222222222222222222222222222222); to overwrite deliberately pass --expected-remote-oid not advertised"
     );
 }
 

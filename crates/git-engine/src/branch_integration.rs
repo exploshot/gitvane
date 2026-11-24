@@ -214,7 +214,7 @@ fn checked_out_path<'a>(
 }
 
 #[derive(Clone, Copy)]
-enum DirtyScope {
+pub(crate) enum DirtyScope {
     Any,
     OverlappingMerge { source: Oid, target: Oid },
 }
@@ -280,7 +280,7 @@ fn incoming_merge_paths(
     Ok(paths)
 }
 
-fn blocking_dirty_paths(
+pub(crate) fn blocking_dirty_paths(
     path: &str,
     scope: DirtyScope,
 ) -> Result<Option<(Vec<String>, usize)>, Error> {

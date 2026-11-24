@@ -1,19 +1,19 @@
 use std::collections::BTreeSet;
 use std::process::{Command, Output, Stdio};
 
-use git2::{Commit, Diff, Oid, Repository, Revwalk, Sort};
-use shared_errors::Error;
+use git2::{Commit, Diff, ErrorCode, Oid, Repository, Revwalk, Sort};
+use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{
     CommitNode, CommitOutcome, DestructiveOperation, OperationConsequence, ResetMode, ResetRequest,
 };
 
 use crate::{
+    branch_integration::{DirtyScope, blocking_dirty_paths},
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
     git_environment::{GitEnvironmentPolicy, select_repository_location},
     repository::{git_err, open_repository},
-    revert::has_uncommitted_changes,
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
 };
@@ -26,13 +26,16 @@ const DETACHED_HEAD: &str = "HEAD is detached; reset moves the checked-out branc
 const NOT_CHECKED_OUT: &str =
     "branch is not checked out here; reset moves the checked-out branch only";
 const CHECKED_OUT_ELSEWHERE: &str = "branch is checked out in another worktree; pass --expected-oid <current tip> to reset it there";
+const AMBIGUOUS_HOLDER: &str = "branch is checked out in more than one worktree";
+const LOCKED_HOLDER: &str = "worktree holding the branch is locked";
+const RESET_REFLOG: &str = "reset: moving to expected tip";
 const STALE_TIP: &str = "branch tip is no longer the expected commit";
-const DIRTY_WORKTREE: &str = "worktree has uncommitted changes";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
 const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
 const GIT_PROGRAM: &str = "git";
 const GIT_RESET: &str = "reset";
+const GIT_NO_RECURSE_SUBMODULES: &str = "--no-recurse-submodules";
 const GIT_SOFT: &str = "--soft";
 const GIT_MIXED: &str = "--mixed";
 const GIT_HARD: &str = "--hard";
@@ -48,18 +51,15 @@ pub fn reset_branch(
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
     validate_branch_name(&request.branch_name, &request.target_oid)?;
-    if request.expected_oid.is_some() {
-        let holder = list_worktrees(repo_path)?.into_iter().find(|worktree| {
-            !worktree.is_current && worktree.branch_name.as_deref() == Some(&request.branch_name)
-        });
-        if let Some(worktree) = holder {
-            return reset_branch(&worktree.path, request, environment);
-        }
-    }
+    let holder = reset_holder(repo_path, request)?;
+    let repo_path = match &holder {
+        Some(path) => path.as_str(),
+        None => repo_path,
+    };
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo, &request.branch_name, &request.target_oid)?;
     require_checked_out_branch(&repo, repo_path, &request.branch_name, &request.target_oid)?;
-    require_expected_tip_and_clean_tree(&repo, request)?;
+    let expected = require_expected_tip_and_clean_tree(&repo, repo_path, request)?;
     let target = resolve_commit(&repo, &request.target_oid, RESET)?;
     let expression = match request.target_expression.as_deref() {
         Some(expression) => {
@@ -89,11 +89,15 @@ pub fn reset_branch(
     if request.mode != ResetMode::Hard {
         require_dropped_commits_unpushed(&repo, request, target.id())?;
     }
+    if let Some(expected) = expected {
+        swap_tip(&repo, request, expected, target.id())?;
+    }
     let mut command = Command::new(GIT_PROGRAM);
     select_repository_location(&mut command, &repo, environment)?;
     let output = command
         .arg(GIT_RESET)
         .arg(reset_flag(request.mode))
+        .arg(GIT_NO_RECURSE_SUBMODULES)
         .arg(expression)
         .stdin(Stdio::null())
         .output()
@@ -107,29 +111,76 @@ pub fn reset_branch(
     Ok(CommitOutcome { commit_oid: entry.id_new().to_string(), stdout: None, stderr: None })
 }
 
-fn require_expected_tip_and_clean_tree(
+pub fn reset_holder(repo_path: &str, request: &ResetRequest) -> Result<Option<String>, Error> {
+    if request.expected_oid.is_none() {
+        return Ok(None);
+    }
+    let mut holders = list_worktrees(repo_path)?.into_iter().filter(|worktree| {
+        !worktree.prunable && worktree.branch_name.as_deref() == Some(&request.branch_name)
+    });
+    let Some(holder) = holders.next() else {
+        return Ok(None);
+    };
+    if holders.next().is_some() {
+        return Err(refused(
+            &request.branch_name,
+            &request.target_oid,
+            AMBIGUOUS_HOLDER.to_string(),
+        ));
+    }
+    if holder.is_current {
+        return Ok(None);
+    }
+    if holder.locked {
+        return Err(refused(&request.branch_name, &request.target_oid, LOCKED_HOLDER.to_string()));
+    }
+    Ok(Some(holder.path))
+}
+
+fn swap_tip(
     repo: &Repository,
     request: &ResetRequest,
+    expected: Oid,
+    target: Oid,
 ) -> Result<(), Error> {
+    let branch_ref = format!("refs/heads/{}", request.branch_name);
+    repo.reference_matching(&branch_ref, target, true, expected, RESET_REFLOG).map_err(|err| {
+        if matches!(err.code(), ErrorCode::Modified | ErrorCode::Locked) {
+            refused(&request.branch_name, &request.target_oid, STALE_TIP.to_string())
+        } else {
+            git_err(RESET, err)
+        }
+    })?;
+    Ok(())
+}
+
+fn require_expected_tip_and_clean_tree(
+    repo: &Repository,
+    repo_path: &str,
+    request: &ResetRequest,
+) -> Result<Option<Oid>, Error> {
     let Some(expected) = request.expected_oid.as_deref() else {
-        return Ok(());
+        return Ok(None);
     };
+    let expected = validated_oid(expected)?;
     let tip = repo
         .head()
         .map_err(|err| git_err(RESET, err))?
         .peel_to_commit()
         .map_err(|err| git_err(RESET, err))?;
-    if tip.id() != validated_oid(expected)? {
+    if tip.id() != expected {
         return Err(refused(
             &request.branch_name,
             &request.target_oid,
             format!("{STALE_TIP}: {tip_id}", tip_id = tip.id()),
         ));
     }
-    if has_uncommitted_changes(repo)? {
-        return Err(refused(&request.branch_name, &request.target_oid, DIRTY_WORKTREE.to_string()));
+    if let Some((paths, omitted)) = blocking_dirty_paths(repo_path, DirtyScope::Any)? {
+        return Err(Error::BranchIntegration {
+            reason: BranchIntegrationRejection::DirtyTarget { paths, omitted },
+        });
     }
-    Ok(())
+    Ok(Some(expected))
 }
 
 fn require_dropped_commits_unpushed(

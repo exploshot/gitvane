@@ -305,7 +305,7 @@ pub use repository_insights::{
     COUPLING_FILE_CAP, COUPLING_WINDOW, CouplingWalk, coupling_commits, coupling_head,
 };
 pub use repository_unavailable::{git_directory_unavailable_reason, repository_unavailable_reason};
-pub use reset::{reset_branch, reset_hard_consequence};
+pub use reset::{reset_branch, reset_hard_consequence, reset_holder};
 pub use revert::{
     abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,
     revert_commit_consequence, revert_no_commit,

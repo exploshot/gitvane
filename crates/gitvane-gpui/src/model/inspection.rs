@@ -91,7 +91,6 @@ pub enum InspectionEffect {
 pub struct InspectionModel {
     gate: LoadGate,
     mode: Option<InspectionMode>,
-    path: SharedString,
     status: InspectionStatus,
     rows: Vec<InspectionRow>,
 }
@@ -145,7 +144,6 @@ impl InspectionModel {
         revision: String,
     ) -> InspectionRequest {
         self.mode = Some(mode);
-        self.path = SharedString::from(path.clone());
         self.status = InspectionStatus::Loading;
         self.rows.clear();
         InspectionRequest { generation: self.gate.begin(), mode, path, revision }
@@ -160,7 +158,6 @@ impl InspectionModel {
     pub fn close(&mut self) {
         self.gate.begin();
         self.mode = None;
-        self.path = SharedString::default();
         self.status = InspectionStatus::Closed;
         self.rows.clear();
     }
@@ -190,10 +187,6 @@ impl InspectionModel {
 
     pub fn mode(&self) -> Option<InspectionMode> {
         self.mode
-    }
-
-    pub fn path(&self) -> &SharedString {
-        &self.path
     }
 
     pub fn status(&self) -> InspectionStatus {

@@ -2198,6 +2198,7 @@ impl RepositoryView {
             return;
         };
         let (title, path) = (file.title.clone(), file.path.to_string());
+        self.detail.inspection_mut().close();
         self.open_diff(cx);
         if self.comparing() {
             self.scroll_to_file(&title, cx);

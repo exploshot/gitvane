@@ -231,6 +231,8 @@ const DAEMON_EXPECTED_GUEST_PINS_PATH = '/expected-guest-pins.txt'
 const DAEMON_RELEASE_GUEST_PINS_SOURCE = 'crates/workspace-runtime/src/guest_image_pins.txt'
 const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'
 const DAEMON_DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
+const GUEST_PINS_RELEASE_LTO_VARIABLE = 'CARGO_PROFILE_RELEASE_LTO'
+const GUEST_PINS_RELEASE_LTO = 'off'
 const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
 const TAURI_MACOS_RELEASE_LTO = 'thin'
 const TAURI_MACOS_RELEASE_CODEGEN_UNITS = '16'
@@ -1684,6 +1686,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
             .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
             .withEnvVariable('CARGO_BUILD_JOBS', String(releaseJobs))
             .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/missing-dev-pins.txt')
+            .withEnvVariable(GUEST_PINS_RELEASE_LTO_VARIABLE, GUEST_PINS_RELEASE_LTO)
             .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::release_build_ignores_invalid_dev_override', '--exact', '--ignored'])
             .stdout()
         } }]),

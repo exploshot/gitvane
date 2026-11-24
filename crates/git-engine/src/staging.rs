@@ -1358,8 +1358,7 @@ fn snapshot_nested_repository(
     if metadata.is_symlink() {
         return Err(unsupported_partial());
     }
-    let nested =
-        crate::repository::open_repository_worktree(directory, "snapshot_nested_repository")?;
+    let nested = crate::repository::open_repository_path(directory)?;
     let nested_root = nested.workdir().ok_or_else(unsupported_partial)?;
     if nested_root.canonicalize().map_err(snapshot_io)?
         != directory.canonicalize().map_err(snapshot_io)?

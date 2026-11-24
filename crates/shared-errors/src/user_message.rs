@@ -61,6 +61,9 @@ impl Error {
             {
                 format!("{} error ({}): {detail}", self.class().as_str(), self.code())
             }
+            Self::RepositoryMetadataChanged { role, .. } if audience == MessageAudience::Remote => {
+                format!("{} error ({}): {role}", self.class().as_str(), self.code())
+            }
             Self::TagTargetInvalid { tag_name, target_oid, .. }
                 if audience == MessageAudience::Remote =>
             {

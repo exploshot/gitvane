@@ -970,6 +970,8 @@ async fn execute_read_in_lane_with_hook(
             | ReadOperation::ChangeToken {}
             | ReadOperation::DiffFiles { .. }
             | ReadOperation::DiffFile { .. }
+            | ReadOperation::Diff { .. }
+            | ReadOperation::DiffPath { .. }
     );
     let refresh_admission = match operation.kind() {
         GitOperationKind::Refresh => {

@@ -1,9 +1,12 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, Entity, MouseButton, SharedString, div, px, rgb};
+use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, SurfaceVariant, action_click, icon_sized,
-    search_field, status_dot, surface, text_action,
+    input_field, status_dot, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -102,8 +105,10 @@ pub fn flow_rail(
     model: &FlowLibraryModel,
     now_seconds: i64,
     header: Div,
+    search: &Entity<InputState>,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
+    let search_action = Rc::clone(on_action);
     let palette = theme::palette();
     let flows = flow_rows(model, on_action);
     let runs = run_rows(model, now_seconds, on_action);
@@ -139,13 +144,12 @@ pub fn flow_rail(
                 .gap_1()
                 .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
                 .child(
-                    search_field(
-                        FLOW_SEARCH_ID,
-                        model.query(),
-                        copy::FLOWS_SEARCH_PLACEHOLDER,
-                        model.focused() == Some(FlowField::Search),
-                    )
-                    .on_click(action_click(on_action, FlowAction::Focus(FlowField::Search))),
+                    div()
+                        .id(FLOW_SEARCH_ID)
+                        .child(input_field(search))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            search_action(FlowAction::Focus(FlowField::Search), cx)
+                        }),
                 )
                 .child(text_action(
                     FLOW_IMPORT_ID,

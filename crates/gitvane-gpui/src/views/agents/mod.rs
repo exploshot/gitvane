@@ -11,7 +11,9 @@ use gpui::{
 };
 
 use super::settings::report_to;
-use crate::atoms::{ActionHandler, FieldKey, field_key, split_gutter, split_pane_handle};
+use crate::atoms::{
+    ActionHandler, FieldKey, SearchInput, field_key, split_gutter, split_pane_handle,
+};
 use workspace_runtime::flows;
 
 use crate::agent_run_backend::AgentRunBackend;
@@ -60,6 +62,7 @@ pub struct AgentsView {
     canvas: FlowCanvasSession,
     canvas_bounds: CanvasBounds,
     canvas_focus: FocusHandle,
+    flow_search: Option<SearchInput>,
 }
 
 impl AgentsView {
@@ -91,6 +94,7 @@ impl AgentsView {
             canvas: FlowCanvasSession::default(),
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
             canvas_focus: cx.focus_handle(),
+            flow_search: None,
         }
     }
 
@@ -1034,7 +1038,7 @@ impl AgentsView {
                 return;
             }
         }
-        let Some(field) = self.model.focused() else {
+        let Some(field) = self.model.focused().filter(|field| *field != FlowField::Search) else {
             return;
         };
         let multiline = field.multiline();
@@ -1111,7 +1115,22 @@ impl AgentsView {
 }
 
 impl Render for AgentsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let flow_search = self
+            .flow_search
+            .get_or_insert_with(|| {
+                SearchInput::new(
+                    copy::FLOWS_SEARCH_PLACEHOLDER,
+                    window,
+                    cx,
+                    |view, query, _, cx| {
+                        view.model.set_text(FlowField::Search, query);
+                        cx.notify();
+                    },
+                )
+            })
+            .state()
+            .clone();
         if let (Some(record), Some(definition)) = (self.model.record(), self.model.working()) {
             let area = self.canvas_bounds.get();
             self.canvas.settle(&record.summary.id, (area.width, area.height), definition);
@@ -1180,7 +1199,7 @@ impl Render for AgentsView {
                     .size_full()
                     .child(
                         layout
-                            .child(flow_rail(&self.model, now, header, &on_action))
+                            .child(flow_rail(&self.model, now, header, &flow_search, &on_action))
                             .child(split_gutter(Some(rail_handle)))
                             .child(flow_workspace(&self.model, now, &designer, &on_action))
                             .children(

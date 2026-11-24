@@ -101,13 +101,19 @@ impl Surface {
 struct Shared {
     handlers: RefCell<Handlers>,
     last_caret: Cell<Caret>,
-    restore: Cell<Option<Caret>>,
+    edits: RefCell<Vec<(Caret, String)>>,
 }
 
 struct FieldState {
     surface: Surface,
     shared: Rc<Shared>,
     _subscriptions: [Subscription; 2],
+}
+
+fn restore_caret(edits: &[(Caret, String)], accepted: &str) -> Option<Caret> {
+    let first_rejected =
+        edits.iter().rposition(|(_, value)| value == accepted).map_or(0, |i| i + 1);
+    edits.get(first_rejected).map(|(caret, _)| *caret)
 }
 
 fn dispatch(
@@ -121,7 +127,7 @@ fn dispatch(
     let handlers = shared.handlers.borrow().clone();
     match event {
         InputEvent::Change => {
-            shared.restore.set(shared.restore.get().or(Some(shared.last_caret.get())));
+            shared.edits.borrow_mut().push((shared.last_caret.get(), value.clone()));
             (handlers.edit)(value, window, cx);
         }
         InputEvent::PressEnter { .. } => {
@@ -283,7 +289,7 @@ impl RenderOnce for TextInput {
             let shared = Rc::new(Shared {
                 handlers: RefCell::new(self.handlers.clone()),
                 last_caret: Cell::new(Caret::default()),
-                restore: Cell::new(None),
+                edits: RefCell::new(Vec::new()),
             });
             let subscriptions = watch(&surface, &shared, window, cx);
             if autofocus {
@@ -297,7 +303,7 @@ impl RenderOnce for TextInput {
         if self.focus_now {
             surface.focus(window, cx);
         }
-        let restore = shared.restore.take();
+        let restore = restore_caret(&shared.edits.take(), &self.text);
         on_surface!(&surface, state => sync_value(state, &self.text, restore, window, cx));
         shared.last_caret.set(surface.caret(cx));
         let palette = theme::palette();

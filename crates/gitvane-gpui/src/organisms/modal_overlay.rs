@@ -40,11 +40,16 @@ fn cycle_within(
     window: &mut Window,
     cx: &mut App,
 ) {
-    step(window, cx);
-    if !focus.contains_focused(window, cx) {
-        window.focus(focus, cx);
+    for _ in 0..MAX_TRAP_STEPS {
+        step(window, cx);
+        if focus.contains_focused(window, cx) && !focus.is_focused(window) {
+            return;
+        }
     }
+    window.focus(focus, cx);
 }
+
+const MAX_TRAP_STEPS: usize = 512;
 
 pub trait FocusTrap: InteractiveElement + Sized {
     fn on_escape(self, handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -57,14 +62,13 @@ pub trait FocusTrap: InteractiveElement + Sized {
     }
 
     fn trap_focus(self, focus: &FocusHandle) -> Self {
-        let forward = focus.clone();
-        let backward = focus.clone();
+        let (forward, backward) = (focus.clone(), focus.clone());
         self.track_focus(&focus.clone().tab_stop(true))
-            .on_action(move |_: &FocusNext, window, cx| {
-                cycle_within(&forward, Window::focus_next, window, cx)
+            .on_action(move |_: &FocusNext, w, cx| {
+                cycle_within(&forward, Window::focus_next, w, cx)
             })
-            .on_action(move |_: &FocusPrev, window, cx| {
-                cycle_within(&backward, Window::focus_prev, window, cx)
+            .on_action(move |_: &FocusPrev, w, cx| {
+                cycle_within(&backward, Window::focus_prev, w, cx)
             })
     }
 }

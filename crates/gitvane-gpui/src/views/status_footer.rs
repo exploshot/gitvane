@@ -253,7 +253,7 @@ impl StatusFooter {
         panel: impl InteractiveElement + IntoElement,
         popover: &Popover,
         select: fn(&mut Self) -> &mut Popover,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         panel
             .trap_focus(&popover.panel_focus)

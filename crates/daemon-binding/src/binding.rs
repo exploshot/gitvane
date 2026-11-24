@@ -1721,28 +1721,22 @@ impl DaemonReadBinding {
         session_id: &RemoteSessionId,
         registered: &RegisteredRepository,
     ) -> Result<RemoteGrantId> {
-        let existing = {
-            let session = self.session(session_id)?;
-            let grants = lock(&session.grants)?;
-            grants
-                .iter()
-                .find(|(_, grant)| {
-                    grant.label.as_ref() == Some(&registered.label)
-                        && grant.repository_path == registered.repository_path
-                })
-                .map(|(grant_id, _)| grant_id.clone())
-        };
-        match existing {
-            Some(grant_id) => Ok(grant_id),
-            None => {
-                self.grant_labelled(
-                    session_id,
-                    Path::new(&registered.repository_path),
-                    Some(registered.label.clone()),
-                )
-                .await
-            }
+        let existing = lock(&self.session(session_id)?.grants)?
+            .iter()
+            .find(|(_, grant)| {
+                grant.label.as_ref() == Some(&registered.label)
+                    && grant.repository_path == registered.repository_path
+            })
+            .map(|(grant_id, _)| grant_id.clone());
+        if let Some(grant_id) = existing {
+            return Ok(grant_id);
         }
+        self.grant_labelled(
+            session_id,
+            Path::new(&registered.repository_path),
+            Some(registered.label.clone()),
+        )
+        .await
     }
 
     async fn execute_live_control(

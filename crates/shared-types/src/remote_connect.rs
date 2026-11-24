@@ -210,38 +210,29 @@ impl RemoteConnectionCatalog {
         if &welcome.daemon_version != expected_version {
             return Err(Error::VersionMismatch);
         }
-        let key = endpoint_key(&catalog.session_id, &catalog.incarnation);
-        let mut repositories = Vec::with_capacity(catalog.repositories.len());
-        for repository in &catalog.repositories {
-            let endpoint = format!("remote://{key}/{}", repository.grant_id.as_str());
-            match parse_repository_endpoint(&endpoint)? {
-                RepositoryEndpoint::Remote { host, port: None, path }
-                    if host == key && path == format!("/{}", repository.grant_id.as_str()) => {}
-                _ => return Err(Error::InvalidCatalog),
-            }
-            repositories.push(RemoteRepositoryBinding {
-                endpoint,
-                grant_id: repository.grant_id.clone(),
-                label: repository.label.clone(),
-                repository_path: repository.repository_path.clone(),
-            });
-        }
-        let resource_staging_job = JobId {
-            query_key: resource_staging_query_key(
-                catalog.session_id.as_str(),
-                catalog.incarnation.as_str(),
-            ),
-            sequence: RESOURCE_STAGING_FIRST_SEQUENCE,
-        };
-        Ok(Self {
+        let mut bound = Self {
             schema_version: REMOTE_CONNECT_SCHEMA_VERSION,
             session_id: catalog.session_id.clone(),
             incarnation: catalog.incarnation.clone(),
             daemon_version: welcome.daemon_version.clone(),
-            repositories,
+            repositories: Vec::with_capacity(catalog.repositories.len()),
             resource_bundle_status: ResourceBundleStatus::Unknown,
-            resource_staging_job,
-        })
+            resource_staging_job: JobId {
+                query_key: resource_staging_query_key(
+                    catalog.session_id.as_str(),
+                    catalog.incarnation.as_str(),
+                ),
+                sequence: RESOURCE_STAGING_FIRST_SEQUENCE,
+            },
+        };
+        for repository in &catalog.repositories {
+            bound.add_repository(
+                repository.grant_id.clone(),
+                repository.label.clone(),
+                repository.repository_path.clone(),
+            )?;
+        }
+        Ok(bound)
     }
     pub fn add_repository(
         &mut self,

@@ -2,10 +2,10 @@ use git2::{ErrorCode, Oid, Reference, Repository};
 use shared_errors::Error;
 use shared_types::{RefDeleteRequest, RefSetRequest, RefWriteOutcome};
 
-use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 use crate::worktrees::list_worktrees;
+use crate::{branch_integration::REF_PREFIX, ref_prefixes::LOCAL_BRANCH_REF_PREFIX};
 
 const SET_REF: &str = "set_ref";
 const DELETE_REF: &str = "delete_ref";

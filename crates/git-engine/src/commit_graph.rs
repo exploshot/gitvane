@@ -8,8 +8,11 @@ use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{CommitNode, GraphPageRef, GraphSeedFilter, Signature};
 
-use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_captured_repository, open_repository};
+use crate::{
+    branch_integration::REF_PREFIX,
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+};
 
 pub const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
 pub const INITIAL_COMMIT_GRAPH_NODES: usize = 256;

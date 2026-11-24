@@ -7,7 +7,7 @@ use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIdentity, RemoteIntent,
     SecretBytes,
 };
-use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REF_PREFIX};
+use crate::{branch_integration::REF_PREFIX, ref_prefixes::LOCAL_BRANCH_REF_PREFIX};
 
 pub const MAX_CREDENTIAL_ATTEMPTS: usize = 3;
 

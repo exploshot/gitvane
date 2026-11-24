@@ -65,6 +65,7 @@ use shared_types::{
 };
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
+use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
 
 const DASHBOARD_TABS: usize = 1;
 const WORKSPACE_TAB_SURFACE: &str = "graph";
@@ -81,6 +82,7 @@ enum TabContent {
 struct OpenRepository {
     content: TabContent,
     path: PathBuf,
+    reconnect: Option<String>,
     label: SharedString,
     id: String,
     surface: String,
@@ -255,6 +257,9 @@ impl AppShell {
     pub fn with_repository(mut self, runtime: RepositoryRuntime, cx: &mut Context<Self>) -> Self {
         cx.subscribe(&self.dashboard, |this, _, event: &DashboardEvent, cx| match event {
             DashboardEvent::Opened(path) => this.open_repository(path.clone(), cx),
+            DashboardEvent::OpenedRemote { endpoint, reconnect } => {
+                this.open_remote_repository(endpoint.clone(), reconnect.clone(), cx)
+            }
             DashboardEvent::ShowPullRequests => this.select_page(ShellPage::PullRequests, cx),
         })
         .detach();
@@ -714,7 +719,10 @@ impl AppShell {
                 Ok(WorkspaceTab {
                     id: open.id.clone(),
                     title: open.label.to_string(),
-                    repository_path: Some(path_text(&open.path)?.to_owned()),
+                    repository_path: Some(match &open.reconnect {
+                        Some(reconnect) => reconnect.clone(),
+                        None => path_text(&open.path)?.to_owned(),
+                    }),
                     surface: open.surface.clone(),
                     review: None,
                 })
@@ -832,6 +840,7 @@ impl AppShell {
                     self.tabs.open(OpenRepository {
                         content: TabContent::Restoring,
                         path,
+                        reconnect: None,
                         label,
                         id: tab.id,
                         surface: tab.surface,
@@ -1407,8 +1416,35 @@ impl AppShell {
         if !is_remote_path(&path) {
             return self.open_repository(path, cx);
         }
-        let uri = path.display().to_string();
-        self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
+        let reconnectable = matches!(
+            path.to_str().map(remote_recent_target),
+            Some(Ok(RemoteRecentTarget::Reconnectable(_)))
+        );
+        if reconnectable {
+            let uri = path.display().to_string();
+            self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
+        } else {
+            self.open_source_dialog(SourceKind::Remote, cx)
+        }
+    }
+
+    fn open_remote_repository(
+        &mut self,
+        endpoint: PathBuf,
+        reconnect: String,
+        cx: &mut Context<Self>,
+    ) {
+        let replaced = self.tabs.iter_mut().find(|open| {
+            open.reconnect.as_deref() == Some(reconnect.as_str())
+                || open.path.to_str() == Some(reconnect.as_str())
+        });
+        if let Some(open) = replaced {
+            open.path = endpoint.clone();
+        }
+        self.open_repository(endpoint.clone(), cx);
+        if let Some(open) = self.tabs.iter_mut().find(|open| open.path == endpoint) {
+            open.reconnect = Some(reconnect);
+        }
     }
 
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -1446,6 +1482,7 @@ impl AppShell {
                     self.tabs.open(OpenRepository {
                         content: TabContent::Open(view),
                         path,
+                        reconnect: None,
                         label,
                         id,
                         surface: WORKSPACE_TAB_SURFACE.to_owned(),

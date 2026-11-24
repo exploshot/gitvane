@@ -357,6 +357,12 @@ impl DashboardView {
         cx.emit(DashboardEvent::Opened(path));
     }
 
+    fn set_current_remote(&mut self, endpoint: PathBuf, reconnect: String, cx: &mut Context<Self>) {
+        self.filter.current = Some(endpoint.clone());
+        self.rebuild(cx);
+        cx.emit(DashboardEvent::OpenedRemote { endpoint, reconnect });
+    }
+
     fn toggle_menu(&mut self, path: String, cx: &mut Context<Self>) {
         self.menu_open =
             if self.menu_open.as_deref() == Some(path.as_str()) { None } else { Some(path) };
@@ -557,7 +563,7 @@ impl DashboardView {
                     view.reopening.remove(&path);
                     view.report_cleanup_failures(cx);
                     if let Some(endpoint) = reopened.clone() {
-                        view.set_current(PathBuf::from(endpoint), cx);
+                        view.set_current_remote(PathBuf::from(endpoint), path.clone(), cx);
                     }
                     cx.notify();
                 });
@@ -959,6 +965,7 @@ fn finish_reopen(runtime: &DashboardRuntime, outcome: Result<ReopenOutcome>) -> 
 
 pub enum DashboardEvent {
     Opened(PathBuf),
+    OpenedRemote { endpoint: PathBuf, reconnect: String },
     ShowPullRequests,
 }
 

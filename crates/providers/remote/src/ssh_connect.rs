@@ -11,7 +11,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
 use shared_types::remote_consent::{
-    MAX_REMOTE_CONSENT_ARTIFACTS, RemoteDeploymentTarget, ResourceBundleStatus,
+    MAX_REMOTE_CONSENT_ARTIFACTS, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+    ResourceBundleStatus,
 };
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcOperation,
@@ -53,6 +54,7 @@ where
     parts: Option<RemoteConnectionParts<P, R>>,
     catalog: RemoteConnectionCatalog,
     connected_destination: RemoteDeploymentTarget,
+    consent_request: RemoteDeploymentConsentRequest,
     runtime: Handle,
     deployment: Option<ConnectedDeployment>,
 }
@@ -68,6 +70,9 @@ where
 {
     pub fn catalog(&self) -> &RemoteConnectionCatalog {
         &self.catalog
+    }
+    pub fn consent_request(&self) -> &RemoteDeploymentConsentRequest {
+        &self.consent_request
     }
     pub fn take_deployment(&mut self) -> Result<ConnectedDeployment> {
         self.deployment.take().ok_or(Error::SupervisorStopped)
@@ -371,6 +376,7 @@ where
         parts: Some(parts),
         catalog: catalog.with_resource_bundle_status(resource_bundle_status),
         connected_destination: resolved,
+        consent_request: request,
         runtime: Handle::current(),
         deployment: Some(deployment),
     })

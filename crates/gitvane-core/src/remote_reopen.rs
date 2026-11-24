@@ -3,7 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
-use providers_remote::ClientCloneProgress;
+use providers_remote::{ClientCloneProgress, DaemonDeploymentConsent};
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
@@ -12,7 +12,9 @@ use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryBinding,
     RemoteRepositoryEvent, SSH_CONFIG_PORT,
 };
-use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
+use shared_types::remote_consent::{
+    RemoteDeploymentConsentRequest, RemoteDeploymentTarget, ResourceBundleStatus,
+};
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcResponse};
@@ -366,6 +368,8 @@ pub struct HeadlessSession {
     daemon_version: String,
     resource_bundle_status: ResourceBundleStatus,
     connection: tokio::sync::RwLock<Option<HeadlessRemoteConnection>>,
+    consent: Arc<dyn DaemonDeploymentConsent>,
+    consent_request: RemoteDeploymentConsentRequest,
     outputs: Arc<Mutex<OutputOwner>>,
     forwarding: tokio::task::JoinHandle<()>,
     clone_subscribers: Arc<Mutex<CloneSubscribers>>,
@@ -376,6 +380,7 @@ impl HeadlessSession {
     pub fn new(
         mut connection: HeadlessRemoteConnection,
         events: RepositoryEventHub,
+        consent: Arc<dyn DaemonDeploymentConsent>,
     ) -> std::result::Result<Self, RemoteConnectError> {
         let frames = connection.take_worker_output()?;
         let clone_progress = connection.take_clone_progress()?;
@@ -410,7 +415,9 @@ impl HeadlessSession {
             catalog,
             daemon_version: connection.catalog().daemon_version().to_owned(),
             resource_bundle_status: connection.resource_bundle_status(),
+            consent_request: connection.consent_request().clone(),
             connection: tokio::sync::RwLock::new(Some(connection)),
+            consent,
             outputs,
             forwarding,
             clone_subscribers,
@@ -509,6 +516,7 @@ impl RemoteSession for HeadlessSession {
 
     fn add_repository(&self, label: ProtocolText, path: String) -> SessionFuture<'_, String> {
         Box::pin(async move {
+            self.consent.evaluate(&self.consent_request)?;
             let connection = self.connection.read().await;
             let connection = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
             let operation = RepositoryOperation::LiveControl(LiveOperation::RegisterRepository {
@@ -569,8 +577,11 @@ impl RemoteSessionConnector for StagedConnector {
     fn connect(&self, intent: RemoteConnectIntent) -> SessionFuture<'_, Arc<dyn RemoteSession>> {
         Box::pin(async move {
             let connection = connect_headless_staged(&self.config, intent).await?;
-            Ok(Arc::new(HeadlessSession::new(connection, self.events.clone())?)
-                as Arc<dyn RemoteSession>)
+            Ok(Arc::new(HeadlessSession::new(
+                connection,
+                self.events.clone(),
+                Arc::clone(&self.config.consent),
+            )?) as Arc<dyn RemoteSession>)
         })
     }
 }
@@ -940,7 +951,12 @@ impl SessionRemoteReopener {
                 Err(RemoteConnectError::Protocol(Error::RemotePeerClosed)) => {
                     self.discard_session(&host, &location).await?;
                 }
-                settled => return settled,
+                settled => {
+                    if let Err(error) = &settled {
+                        self.record_reachability(location.clone(), error)?;
+                    }
+                    return settled;
+                }
             }
         }
         let session = match self.connector.connect(intent.clone()).await {

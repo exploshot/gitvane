@@ -25,7 +25,9 @@ use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing, RemoteDirectoryRequest,
     SshConfigHosts, duration_ms,
 };
-use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
+use shared_types::remote_consent::{
+    RemoteDeploymentConsentRequest, RemoteDeploymentTarget, ResourceBundleStatus,
+};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 use shared_types::remote_protocol::{
     ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcErrorResponse, RpcFailureCode, RpcResponse,
@@ -309,6 +311,10 @@ impl HeadlessRemoteConnection {
 
     pub fn connected_destination(&self) -> &RemoteDeploymentTarget {
         self.owned.connected_destination()
+    }
+
+    pub fn consent_request(&self) -> &RemoteDeploymentConsentRequest {
+        self.owned.consent_request()
     }
 
     pub fn into_parts(

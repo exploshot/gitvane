@@ -423,6 +423,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         FileBlameLine,
         blame_line.clone(),
         [
+            "author",
             "content",
             "number",
             "offsetMinutes",

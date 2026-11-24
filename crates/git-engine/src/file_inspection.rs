@@ -294,7 +294,7 @@ pub fn file_history_with_index(
                     author: commit
                         .author()
                         .name()
-                        .ok_or_else(|| refused(path, INVALID_TEXT))?
+                        .map_err(|_| refused(path, INVALID_TEXT))?
                         .to_owned(),
                     timestamp: commit.author().when().seconds(),
                     offset_minutes: commit.author().when().offset_minutes(),
@@ -358,7 +358,7 @@ pub fn file_blame(
             sha: sha.to_string(),
             original_path,
             original_line: hunk.orig_start_line() + number - hunk.final_start_line(),
-            author: origin.author().name().ok_or_else(|| refused(path, INVALID_TEXT))?.to_owned(),
+            author: origin.author().name().map_err(|_| refused(path, INVALID_TEXT))?.to_owned(),
             timestamp: origin.author().when().seconds(),
             offset_minutes: origin.author().when().offset_minutes(),
             summary: origin

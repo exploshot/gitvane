@@ -1591,6 +1591,9 @@ impl Local {
             TransportOperation::DeleteRemoteBranch { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
             }
+            TransportOperation::RemoteTip { remote_name, .. } => {
+                (Some(remote_name.clone()), git_engine::RemoteIntent::Fetch)
+            }
         };
         let Some(name) = name else {
             return Err(Error::Validation { reason: TOKEN_UPSTREAM_MISSING.to_owned() }.into());

@@ -19,6 +19,7 @@ enum WireOperation {
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
+    RemoteTip { remote_name: String, branch_name: String },
 }
 
 fn text_valid(value: &str, limit: usize) -> bool {
@@ -43,6 +44,9 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
                 && request.expected_remote_oid.as_ref().is_none_or(|oid| {
                     oid.len() == OID_HEX_BYTES && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
                 })
+        }
+        TransportOperation::RemoteTip { remote_name, branch_name } => {
+            text_valid(remote_name, MAX_NAME_BYTES) && text_valid(branch_name, MAX_NAME_BYTES)
         }
         TransportOperation::Push { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
@@ -81,6 +85,10 @@ impl From<&TransportOperation> for WireOperation {
             TransportOperation::DeleteRemoteBranch { request } => {
                 Self::DeleteRemoteBranch { request: request.clone() }
             }
+            TransportOperation::RemoteTip { remote_name, branch_name } => Self::RemoteTip {
+                remote_name: remote_name.clone(),
+                branch_name: branch_name.clone(),
+            },
         }
     }
 }
@@ -106,6 +114,9 @@ impl<'de> Deserialize<'de> for TransportOperation {
             WireOperation::Push { request } => Self::Push { request },
             WireOperation::PushRefspec { request } => Self::PushRefspec { request },
             WireOperation::DeleteRemoteBranch { request } => Self::DeleteRemoteBranch { request },
+            WireOperation::RemoteTip { remote_name, branch_name } => {
+                Self::RemoteTip { remote_name, branch_name }
+            }
         };
         validate(&operation).map_err(serde::de::Error::custom)?;
         Ok(operation)

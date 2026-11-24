@@ -290,7 +290,8 @@ pub use remotes::{
     delete_remote_branch_with_checkpoint, fetch_missing_review_commits, fetch_remote,
     fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, list_remotes_pinned,
     missing_review_commits, push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
-    remote_credential_identity, remove_remote, rename_remote, show_remote, ssh_login_user,
+    remote_credential_identity, remote_tip, remove_remote, rename_remote, show_remote,
+    ssh_login_user,
 };
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,

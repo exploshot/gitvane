@@ -26,6 +26,7 @@ pub enum TransportOperation {
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
+    RemoteTip { remote_name: String, branch_name: String },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
@@ -36,6 +37,7 @@ pub enum TransportResult {
     Push(PushOutcome),
     PushRefspec(PushOutcome),
     DeleteRemoteBranch(DeleteRemoteBranchOutcome),
+    RemoteTip(String),
 }
 impl shared_types::remote_protocol::RpcOperation for TransportOperation {
     fn method(&self) -> shared_types::remote_protocol::RpcMethod {
@@ -52,6 +54,7 @@ impl TransportOperation {
             Self::Push { .. } => "push_branch",
             Self::PushRefspec { .. } => "push_refspec",
             Self::DeleteRemoteBranch { .. } => "delete_remote_branch",
+            Self::RemoteTip { .. } => "remote_tip",
         }
     }
 }
@@ -63,6 +66,7 @@ impl TransportResult {
         into_delete_remote_branch => DeleteRemoteBranch: DeleteRemoteBranchOutcome,
         into_push_branch => Push: PushOutcome,
         into_push_refspec => PushRefspec: PushOutcome,
+        into_remote_tip => RemoteTip: String,
     );
     pub fn matches(&self, operation: &TransportOperation) -> bool {
         matches!(
@@ -74,6 +78,7 @@ impl TransportResult {
                 | (Self::Push(_), TransportOperation::Push { .. })
                 | (Self::PushRefspec(_), TransportOperation::PushRefspec { .. })
                 | (Self::DeleteRemoteBranch(_), TransportOperation::DeleteRemoteBranch { .. })
+                | (Self::RemoteTip(_), TransportOperation::RemoteTip { .. })
         )
     }
 }
@@ -269,6 +274,10 @@ fn dispatch_transport(
                 environment,
             )
             .map(TransportResult::DeleteRemoteBranch)
+        }
+        TransportOperation::RemoteTip { remote_name, branch_name } => {
+            git_engine::remote_tip(path, &remote_name, &branch_name, credentials, environment)
+                .map(TransportResult::RemoteTip)
         }
         TransportOperation::Push { request } => git_engine::push_branch_with_checkpoint(
             path,

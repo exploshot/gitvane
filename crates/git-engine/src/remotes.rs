@@ -1269,7 +1269,8 @@ fn push_named_branch_with_checkpoint(
         .remote_anonymous(&effective_url)
         .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
     let session = RemoteSession::open(push_url(&remote)?, source)?;
-    let advertised_oid = advertised_branch_oid(&mut remote, &destination_ref, &session)?;
+    let advertised_oid =
+        advertised_branch_oid(&mut remote, &destination_ref, &session, RemoteIntent::Push)?;
     source.authenticated();
     let expected_mismatch = || Error::PushRejected {
         remote_name: remote_name.clone(),
@@ -1650,6 +1651,50 @@ fn local_tag_target(repo: &Repository, tag_name: &str) -> Result<(String, Oid, b
     Ok((tag_ref, oid, true))
 }
 
+pub fn remote_tip(
+    repo_path: &str,
+    remote_name: &str,
+    branch_name: &str,
+    source: &dyn CredentialSource,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<String, Error> {
+    let repo = open_repository(repo_path)?;
+    let remote_name = validated_remote_name(remote_name)?;
+    let branch_name = validated_branch_name(branch_name)?;
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?
+    } else {
+        let remote = find_remote(&repo, &remote_name)?;
+        let configured_url = fetch_url(&remote)?;
+        if ssh_transport::is_ssh(configured_url)? {
+            ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?
+        } else {
+            configured_url.to_owned()
+        }
+    };
+    let advertised_oid = if ssh_transport::is_ssh(&effective_url)? {
+        ssh_transport::tip(
+            &repo,
+            ssh_transport::TransportTarget { repo_path, url: &effective_url, environment },
+            &remote_name,
+            &branch_ref,
+            source,
+        )?
+    } else {
+        let mut remote = repo
+            .remote_anonymous(&effective_url)
+            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
+        let session = RemoteSession::open(fetch_url(&remote)?, source)?;
+        let oid = advertised_branch_oid(&mut remote, &branch_ref, &session, RemoteIntent::Fetch)?;
+        source.authenticated();
+        oid
+    };
+    advertised_oid
+        .map(|oid| oid.to_string())
+        .ok_or(Error::GitRefNotFound { operation: OP_LIST_REMOTE_HEADS, git_ref: branch_ref })
+}
+
 pub fn delete_remote_branch(
     repo_path: &str,
     request: &DeleteRemoteBranchRequest,
@@ -1711,7 +1756,8 @@ pub fn delete_remote_branch_with_checkpoint(
         .remote_anonymous(&effective_url)
         .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
     let session = RemoteSession::open(push_url(&remote)?, source)?;
-    let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
+    let advertised_oid =
+        advertised_branch_oid(&mut remote, &branch_ref, &session, RemoteIntent::Push)?;
     source.authenticated();
     let refused = |observed_oid: Option<Oid>| match expected_oid.or(advertised_oid) {
         Some(expected_oid) => Error::RemoteBranchDeleteRefused {
@@ -1806,10 +1852,15 @@ fn advertised_branch_oid(
     remote: &mut Remote<'_>,
     branch_ref: &str,
     session: &RemoteSession<'_>,
+    intent: RemoteIntent,
 ) -> Result<Option<Oid>, Error> {
-    let callbacks = session.callbacks(RemoteIntent::Push);
+    let direction = match intent {
+        RemoteIntent::Push => Direction::Push,
+        RemoteIntent::Fetch => Direction::Fetch,
+    };
+    let callbacks = session.callbacks(intent);
     let connection = remote
-        .connect_auth_with_redirects(Direction::Push, callbacks, RemoteRedirect::None)
+        .connect_auth_with_redirects(direction, callbacks, RemoteRedirect::None)
         .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
     let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
     advertised_ref_oid(heads, branch_ref)
@@ -1912,7 +1963,7 @@ pub(crate) fn force_push_ref_under_lease(
     if rejected.is_empty() {
         return Ok(AdvertisedPush::Applied);
     }
-    let observed_oid = advertised_branch_oid(remote, branch_ref, &session)
+    let observed_oid = advertised_branch_oid(remote, branch_ref, &session, RemoteIntent::Push)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
     Ok(AdvertisedPush::Refused { rejections: rejected, observed_oid })
 }

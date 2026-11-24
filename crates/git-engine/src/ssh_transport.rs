@@ -975,6 +975,30 @@ pub(super) fn push(
     })
 }
 
+pub(super) fn tip(
+    repo: &Repository,
+    target: TransportTarget<'_>,
+    remote_name: &str,
+    branch_ref: &str,
+    source: &dyn CredentialSource,
+) -> Result<Option<Oid>, Error> {
+    let policy = authorize(source, target.url, RemoteIntent::Fetch)?;
+    if matches!(&policy, SshTransport::UserConfig) {
+        prepare(repo, target.url)?;
+    }
+    let interactive = source.interactive_credentials();
+    let observed = advertised(
+        repo,
+        target,
+        remote_name,
+        AdvertisedRef { name: branch_ref, is_tag: false },
+        interactive,
+        &policy,
+    )?;
+    source.authenticated();
+    Ok(observed)
+}
+
 pub(super) fn delete(
     repo: &Repository,
     target: TransportTarget<'_>,

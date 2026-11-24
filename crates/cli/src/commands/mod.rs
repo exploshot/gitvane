@@ -102,6 +102,7 @@ const LS_FILES_ABOUT: &str = "List tracked paths in the index or a revision";
 const LS_FILES_REV_HELP: &str = "List the tree of this revision instead of the index";
 const LS_FILES_NUL_HELP: &str = "Separate paths with NUL instead of newline";
 const LS_FILES_PATHSPEC_HELP: &str = "Only list paths equal to or under these paths";
+const REV_PARSE_ABOUT: &str = "Print the object ID a revision resolves to";
 const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
 const DIFF_ABOUT: &str = "Show a diff";
 const DIFF_LONG_ABOUT: &str = "Show a diff. Positional OLD..NEW or two revisions select a range when unambiguous. A revision that also names a path in the compared sides is ambiguous; use -- to force path interpretation or --range a..b to select revisions explicitly. Paths after -- are always paths.";
@@ -348,6 +349,11 @@ pub enum Command {
         nul: bool,
         #[arg(value_name = "PATHSPEC", help = LS_FILES_PATHSPEC_HELP, value_parser = crate::parse_text)]
         pathspecs: Vec<String>,
+    },
+    #[command(about = REV_PARSE_ABOUT)]
+    RevParse {
+        #[arg(help = "Revision to resolve", value_parser = crate::parse_text)]
+        revision: String,
     },
     #[command(about = SHOW_ABOUT)]
     Show {
@@ -1008,6 +1014,7 @@ async fn dispatch(
         Command::LsFiles { rev, nul, pathspecs } => {
             ls_files::run(target, rev, pathspecs, nul).await
         }
+        Command::RevParse { revision } => revision::rev_parse(target, &revision).await,
         Command::Show { revision, no_patch } => show::run(target, &revision, no_patch).await,
         Command::Graph { command: Some(command), limit, cursor, solo_ref, hidden_ref, pinned } => {
             if limit.is_some()

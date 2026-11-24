@@ -1,4 +1,5 @@
 use crate::commands::remote_worker::WorkerCommand;
+use crate::commands::transport::TokenArgs;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
@@ -6,6 +7,7 @@ use clap::Subcommand;
 use shared_errors::Error;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const LIST_ABOUT: &str = "List configured remotes";
 const LIST_COMMAND: &str = "remote.list";
@@ -14,6 +16,8 @@ const SHOW_COMMAND: &str = "remote.show";
 const SHOW_OPERATION: &str = "remote_show";
 const WORKER_COMMAND: &str = "remote.worker";
 const WORKER_ABOUT: &str = "List, launch and follow workers on a connected host";
+const TIP_ABOUT: &str = "Print the object ID a remote branch currently advertises";
+const TIP_COMMAND: &str = "remote.tip";
 const ADD_ABOUT: &str = "Add a remote";
 const REMOVE_ABOUT: &str = "Remove a remote";
 const RENAME_ABOUT: &str = "Rename a remote";
@@ -32,6 +36,15 @@ pub enum RemoteCommand {
     Show {
         #[arg(help = "Remote to inspect", value_parser = crate::parse_text)]
         name: String,
+    },
+    #[command(about = TIP_ABOUT)]
+    Tip {
+        #[arg(help = "Remote to query", value_parser = crate::parse_text)]
+        remote: String,
+        #[arg(help = "Branch whose advertised tip to read", value_parser = crate::parse_text)]
+        branch: String,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = ADD_ABOUT)]
     Add {
@@ -63,6 +76,7 @@ pub async fn run(command: RemoteCommand, target: &Target) -> Result<Output, Fail
     match command {
         RemoteCommand::List => list(target).await,
         RemoteCommand::Show { name } => show(target, name).await,
+        RemoteCommand::Tip { remote, branch, token } => tip(target, remote, branch, &token).await,
         RemoteCommand::Add { name, url } => {
             let result = target.mutate(MutationOperation::AddRemote { name, url }).await?;
             let MutationResult::AddRemote(outcome) = &result else {
@@ -132,4 +146,19 @@ async fn list(target: &Target) -> Result<Output, Failure> {
         return Err(result_mismatch(LIST_COMMAND));
     };
     Output::new(LIST_COMMAND, &result, views::remotes(remotes))
+}
+
+async fn tip(
+    target: &Target,
+    remote: String,
+    branch: String,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let operation = TransportOperation::RemoteTip { remote_name: remote, branch_name: branch };
+    let response = target.transport(operation, token).await?;
+    let result = &response.result;
+    let TransportResult::RemoteTip(oid) = result else {
+        return Err(result_mismatch(TIP_COMMAND));
+    };
+    Ok(Output::new(TIP_COMMAND, result, format!("{oid}\n"))?.with_warning(response.warning))
 }

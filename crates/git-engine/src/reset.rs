@@ -13,6 +13,7 @@ use crate::{
     diff::workdir_diff,
     git_environment::{GitEnvironmentPolicy, select_repository_location},
     repository::{git_err, open_repository},
+    revert::has_uncommitted_changes,
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
 };
@@ -24,7 +25,9 @@ const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const DETACHED_HEAD: &str = "HEAD is detached; reset moves the checked-out branch only";
 const NOT_CHECKED_OUT: &str =
     "branch is not checked out here; reset moves the checked-out branch only";
-const CHECKED_OUT_ELSEWHERE: &str = "branch is checked out in another worktree";
+const CHECKED_OUT_ELSEWHERE: &str = "branch is checked out in another worktree; pass --expected-oid <current tip> to reset it there";
+const STALE_TIP: &str = "branch tip is no longer the expected commit";
+const DIRTY_WORKTREE: &str = "worktree has uncommitted changes";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
 const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
@@ -45,9 +48,18 @@ pub fn reset_branch(
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
     validate_branch_name(&request.branch_name, &request.target_oid)?;
+    if request.expected_oid.is_some() {
+        let holder = list_worktrees(repo_path)?.into_iter().find(|worktree| {
+            !worktree.is_current && worktree.branch_name.as_deref() == Some(&request.branch_name)
+        });
+        if let Some(worktree) = holder {
+            return reset_branch(&worktree.path, request, environment);
+        }
+    }
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo, &request.branch_name, &request.target_oid)?;
     require_checked_out_branch(&repo, repo_path, &request.branch_name, &request.target_oid)?;
+    require_expected_tip_and_clean_tree(&repo, request)?;
     let target = resolve_commit(&repo, &request.target_oid, RESET)?;
     let expression = match request.target_expression.as_deref() {
         Some(expression) => {
@@ -93,6 +105,31 @@ pub fn reset_branch(
         detail: MISSING_RESET_REFLOG_ENTRY.to_string(),
     })?;
     Ok(CommitOutcome { commit_oid: entry.id_new().to_string(), stdout: None, stderr: None })
+}
+
+fn require_expected_tip_and_clean_tree(
+    repo: &Repository,
+    request: &ResetRequest,
+) -> Result<(), Error> {
+    let Some(expected) = request.expected_oid.as_deref() else {
+        return Ok(());
+    };
+    let tip = repo
+        .head()
+        .map_err(|err| git_err(RESET, err))?
+        .peel_to_commit()
+        .map_err(|err| git_err(RESET, err))?;
+    if tip.id() != validated_oid(expected)? {
+        return Err(refused(
+            &request.branch_name,
+            &request.target_oid,
+            format!("{STALE_TIP}: {tip_id}", tip_id = tip.id()),
+        ));
+    }
+    if has_uncommitted_changes(repo)? {
+        return Err(refused(&request.branch_name, &request.target_oid, DIRTY_WORKTREE.to_string()));
+    }
+    Ok(())
 }
 
 fn require_dropped_commits_unpushed(

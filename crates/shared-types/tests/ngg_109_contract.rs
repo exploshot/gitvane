@@ -857,6 +857,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
                 target_oid: "a".repeat(40),
                 target_expression: None,
                 mode,
+                expected_oid: None,
             },
             ["branchName", "mode", "targetExpression", "targetOid"]
         );
@@ -1359,7 +1360,8 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             branch_name: "topic".into(),
             target_oid: "a".repeat(40),
             target_expression: None,
-            mode: ResetMode::Hard
+            mode: ResetMode::Hard,
+            expected_oid: None,
         }
     );
     check_input!(

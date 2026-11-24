@@ -664,7 +664,8 @@ pub enum Error {
     Signing { detail: String },
 
     #[error(
-        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid})",
+        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid}); to overwrite deliberately pass --expected-remote-oid {}",
+        remote_oid_display(remote_oid),
         remote_oid_display(remote_oid)
     )]
     PushNonFastForward {

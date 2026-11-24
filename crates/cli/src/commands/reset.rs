@@ -12,6 +12,7 @@ const RESET_COMMAND: &str = "reset";
 const REVERT_COMMAND: &str = "revert";
 const BRANCH_HELP: &str = "Branch to reset";
 const REV_HELP: &str = "Target commit, branch name or full object id";
+const EXPECTED_OID_HELP: &str = "Require this branch tip and a clean worktree; resets the branch in whichever worktree holds it";
 const MODE_HELP: &str = "Reset mode";
 const REVERT_REV_HELP: &str = "Commit to revert";
 const MAINLINE_HELP: &str = "1-based parent index to use as the mainline for a merge commit";
@@ -49,6 +50,8 @@ pub struct ResetArgs {
     pub rev: String,
     #[arg(long, value_enum, value_name = "MODE", help = MODE_HELP)]
     pub mode: ResetModeArg,
+    #[arg(long, value_name = "OID", help = EXPECTED_OID_HELP, value_parser = parse_text)]
+    pub expected_oid: Option<String>,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -75,6 +78,7 @@ pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> 
         target_oid,
         target_expression: Some(args.rev),
         mode: args.mode.into(),
+        expected_oid: args.expected_oid,
     };
     let result = target.mutate(MutationOperation::ResetBranch { request }).await?;
     let MutationResult::ResetBranch(outcome) = &result else {

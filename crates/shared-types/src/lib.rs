@@ -1593,6 +1593,9 @@ pub struct ResetRequest {
     pub target_oid: String,
     pub target_expression: Option<String>,
     pub mode: ResetMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub expected_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

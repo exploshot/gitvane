@@ -1051,6 +1051,7 @@ fn reset(
                 target_oid: sha.to_owned(),
                 target_expression: None,
                 mode,
+                expected_oid: None,
             },
         },
     )

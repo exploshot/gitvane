@@ -12,6 +12,7 @@ use shared_types::{
     FileHistoryEntry, RepositoryUnavailableReason, Signature,
 };
 
+const AUTHOR: &str = "Ada";
 const PATH: &str = "src/lib.rs";
 const REVISION: &str = "abc123";
 const HISTORY_ENTRIES: usize = 3;
@@ -27,6 +28,7 @@ fn history(count: usize) -> Vec<FileHistoryEntry> {
             previous_path: None,
             parent_sha: None,
             summary: format!("change {index}"),
+            author: AUTHOR.to_owned(),
             timestamp: TIMESTAMP,
             offset_minutes: if index == 0 { 0 } else { OFFSET_MINUTES },
         })
@@ -44,6 +46,7 @@ fn blame(count: usize) -> FileBlame {
                 sha: format!("{:x}{:039}", index + 1, 0),
                 original_path: PATH.to_owned(),
                 original_line: index + 1,
+                author: AUTHOR.to_owned(),
                 timestamp: TIMESTAMP,
                 offset_minutes: OFFSET_MINUTES,
                 summary: format!("change {index}"),

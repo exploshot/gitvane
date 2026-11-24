@@ -406,6 +406,7 @@ pub struct FileHistoryEntry {
     pub previous_path: Option<String>,
     pub parent_sha: Option<String>,
     pub summary: String,
+    pub author: String,
     pub timestamp: i64,
     pub offset_minutes: i32,
 }
@@ -418,6 +419,7 @@ pub struct FileBlameLine {
     pub sha: String,
     pub original_path: String,
     pub original_line: usize,
+    pub author: String,
     pub timestamp: i64,
     pub offset_minutes: i32,
     pub summary: String,

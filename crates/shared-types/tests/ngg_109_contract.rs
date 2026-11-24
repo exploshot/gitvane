@@ -391,10 +391,20 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             previous_path: Some("old.txt".into()),
             parent_sha: Some("b".repeat(40)),
             summary: "rename".into(),
+            author: "Ada".into(),
             timestamp: 1,
             offset_minutes: 60,
         },
-        ["offsetMinutes", "parentSha", "path", "previousPath", "sha", "summary", "timestamp"]
+        [
+            "author",
+            "offsetMinutes",
+            "parentSha",
+            "path",
+            "previousPath",
+            "sha",
+            "summary",
+            "timestamp"
+        ]
     );
     let blame_line = FileBlameLine {
         number: 1,
@@ -402,6 +412,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         sha: "a".repeat(40),
         original_path: "old.txt".into(),
         original_line: 2,
+        author: "Ada".into(),
         timestamp: 1,
         offset_minutes: 60,
         summary: "rename".into(),

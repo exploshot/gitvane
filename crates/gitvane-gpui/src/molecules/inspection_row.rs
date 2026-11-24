@@ -31,6 +31,13 @@ pub fn inspection_row(index: usize, row: &InspectionRow, handlers: InspectionRow
                 .w(px(theme::INSPECTION_SHA_WIDTH_PX))
                 .font_family(theme::MONO_FONT_FAMILY),
         )
+        .child(
+            div()
+                .truncate()
+                .flex_none()
+                .w(px(theme::INSPECTION_AUTHOR_WIDTH_PX))
+                .child(row.author.clone()),
+        )
         .child(muted_text(row.date.clone()).flex_none().w(px(theme::INSPECTION_DATE_WIDTH_PX)))
         .child(
             div()

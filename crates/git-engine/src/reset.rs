@@ -109,7 +109,7 @@ fn require_dropped_commits_unpushed(
     Err(refused(&request.branch_name, &request.target_oid, PUSHED_COMMIT.to_string()))
 }
 
-fn walk_count(walk: Revwalk<'_>) -> Result<usize, Error> {
+fn walk_count(mut walk: Revwalk<'_>) -> Result<usize, Error> {
     walk.try_fold(0, |count, oid| oid.map(|_| count + 1)).map_err(|err| git_err(RESET, err))
 }
 

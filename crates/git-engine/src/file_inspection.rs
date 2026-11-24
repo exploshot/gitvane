@@ -3,7 +3,7 @@ use std::path::Path;
 
 use git2::{
     BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Pathspec, PathspecFlags,
-    Repository, Sort, Tree,
+    Repository, Sort, Tree, TreeWalkMode, TreeWalkResult,
 };
 use shared_errors::Error;
 use shared_types::{FileBlame, FileBlameLine, FileHistoryEntry};
@@ -146,24 +146,31 @@ pub fn list_files(
 ) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
     let pathspec = Pathspec::new(pathspecs).map_err(|error| git_err(OPERATION, error))?;
-    let matched = match revision {
-        None => {
-            let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-            pathspec.match_index(&index, PathspecFlags::DEFAULT)
-        }
-        Some(_) => {
-            let tree = revision_commit(&repo, revision)?
-                .tree()
-                .map_err(|error| git_err(OPERATION, error))?;
-            pathspec.match_tree(&tree, PathspecFlags::DEFAULT)
-        }
+    let mut raw_paths: Vec<Vec<u8>> = Vec::new();
+    if let Some(revision) = revision {
+        let tree = revision_commit(&repo, Some(revision))?
+            .tree()
+            .map_err(|error| git_err(OPERATION, error))?;
+        tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+            if entry.kind() != Some(ObjectType::Tree) {
+                let mut path = root.as_bytes().to_vec();
+                path.extend_from_slice(entry.name_bytes());
+                raw_paths.push(path);
+            }
+            TreeWalkResult::Ok
+        })
+        .map_err(|error| git_err(OPERATION, error))?;
+    } else {
+        let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+        raw_paths.extend(index.iter().map(|entry| entry.path));
     }
-    .map_err(|error| git_err(OPERATION, error))?;
     let mut selected = BTreeSet::new();
-    for raw in matched.entries() {
+    for raw in &raw_paths {
         let path = std::str::from_utf8(raw)
             .map_err(|_| refused(&String::from_utf8_lossy(raw), NON_UTF8_PATH))?;
-        selected.insert(path.to_owned());
+        if pathspec.matches_path(Path::new(path), PathspecFlags::USE_CASE) {
+            selected.insert(path.to_owned());
+        }
     }
     Ok(selected.into_iter().collect())
 }

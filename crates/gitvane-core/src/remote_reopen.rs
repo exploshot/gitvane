@@ -566,7 +566,7 @@ impl RemoteSession for HeadlessSession {
             else {
                 return Err(RemoteConnectError::InvalidCatalog);
             };
-            let grant_id = registered.grant_id.ok_or(RemoteConnectError::InvalidCatalog)?;
+            let grant_id = registered.grant_id.clone().ok_or(RemoteConnectError::InvalidCatalog)?;
             let attached = self.attach_registered(connection, &grant_id, registered);
             let Err(primary) = attached else { return attached };
             if self.catalog_holds_grant(&grant_id)? {

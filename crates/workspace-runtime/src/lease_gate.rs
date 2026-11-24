@@ -519,6 +519,13 @@ impl LeaseMutationAdmission {
             .map_err(|error| map_lease_error(&admission, error))?;
         let backend =
             RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        let canonical =
+            std::fs::canonicalize(path).map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        let local_backend = RepositoryLocalLeaseBackend::for_local_worktree(
+            Arc::clone(&self.scope),
+            Arc::clone(&admission),
+            &canonical,
+        )?;
         let run_directory = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
         let run_backend = (path.parent() == Some(run_directory.as_path()))
             .then(|| {
@@ -542,9 +549,10 @@ impl LeaseMutationAdmission {
             })
             .transpose()?
             .flatten();
-        let canonical =
-            std::fs::canonicalize(path).map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
-        let records: Vec<_> = record.into_iter().chain(run_record).collect();
+        let local_record = local_backend
+            .live_record_with_barrier(&barrier)
+            .map_err(|error| map_lease_error(&admission, error))?;
+        let records: Vec<_> = record.into_iter().chain(run_record).chain(local_record).collect();
         if let Some(record) =
             records.iter().find(|record| record.worktree_path() == canonical.as_path())
         {
@@ -638,6 +646,7 @@ impl LeaseMutationAdmission {
                 RepositoryLocalLeaseBackend::for_local_worktree(
                     Arc::clone(&self.scope),
                     Arc::clone(&admission),
+                    admission.canonical(),
                 )?
             }
             _ => RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?,

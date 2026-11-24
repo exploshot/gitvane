@@ -297,8 +297,9 @@ impl RepositoryLocalLeaseBackend {
     pub(crate) fn for_local_worktree(
         scope: Arc<RepositoryScope>,
         admission: Arc<RepositoryAdmission>,
+        canonical: &Path,
     ) -> shared_errors::Result<Self> {
-        let canonical = admission.canonical().to_path_buf();
+        let canonical = canonical.to_path_buf();
         let key: String = Sha256::digest(canonical.as_os_str().as_bytes())[..WORKTREE_KEY_BYTES]
             .iter()
             .map(|byte| format!("{byte:02x}"))

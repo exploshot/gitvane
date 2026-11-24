@@ -9,8 +9,9 @@ use crate::repository_leases::{
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
     LeaseError, LeaseId, LeaseService, PublicationPermit, RepositoryLeaseAcquire,
-    RepositoryLeaseBackend, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryMutationPermit,
-    RepositoryReservation, WorktreeAuthority, WorktreeHandle,
+    RepositoryLeaseBackend, RepositoryLeaseControlRecord, RepositoryLeaseHolder,
+    RepositoryLeasePermit, RepositoryMutationPermit, RepositoryReservation, WorktreeAuthority,
+    WorktreeHandle,
 };
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use rustix::io::Errno;
@@ -197,16 +198,7 @@ impl MutationGuard for CleanupMutationGuard {
     ) -> Result<(), Error> {
         let result = operation(&|| self.checkpoint());
         let released = self.release();
-        match (result, released) {
-            (Ok(()), Ok(())) => Ok(()),
-            (Err(primary), Ok(())) => Err(primary),
-            (Ok(()), Err(cleanup)) => Err(cleanup),
-            (Err(primary), Err(cleanup)) => Err(Error::LeaseSettlement {
-                operation: "repository_mutation",
-                primary: Box::new(primary),
-                cleanup: Box::new(cleanup),
-            }),
-        }
+        settle(result, released)
     }
 }
 struct HeldCleanupGuard(Box<CleanupMutationGuard>);
@@ -238,15 +230,36 @@ impl HeldPublication for HeldGuard {
             permit.release_held_publication().map_err(|error| map_lease_error(&admission, error));
         let lease = permit.release().map_err(|error| map_lease_error(&admission, error));
         drop(reservation);
-        match (publication, lease) {
-            (Ok(()), Ok(())) => Ok(()),
-            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
-            (Err(primary), Err(cleanup)) => Err(Error::LeaseSettlement {
-                operation: "repository_mutation",
-                primary: Box::new(primary),
-                cleanup: Box::new(cleanup),
-            }),
-        }
+        settle(publication, lease)
+    }
+}
+fn occupied_by(record: &RepositoryLeaseControlRecord) -> Error {
+    Error::WorktreeOccupiedByAgent {
+        worktree_path: record.worktree_path().display().to_string(),
+        owner: record.holder().owner().to_owned(),
+        task_id: record.holder().task_id().to_owned(),
+    }
+}
+fn settlement(primary: Error, cleanup: Result<(), Error>) -> Error {
+    match cleanup {
+        Ok(()) => primary,
+        Err(cleanup) => Error::LeaseSettlement {
+            operation: "repository_mutation",
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        },
+    }
+}
+fn settle(primary: Result<(), Error>, cleanup: Result<(), Error>) -> Result<(), Error> {
+    match (primary, cleanup) {
+        (Ok(()), cleanup) => cleanup,
+        (Err(primary), cleanup) => Err(settlement(primary, cleanup)),
+    }
+}
+fn settle_panic(payload: Box<dyn Any + Send>, cleanup: Result<(), Error>) -> Box<dyn Any + Send> {
+    match cleanup {
+        Ok(()) => payload,
+        Err(cleanup) => Box::new(LeasePanicSettlement { payload, cleanup }),
     }
 }
 struct LeasePanicSettlement {
@@ -279,15 +292,7 @@ impl MutationGuard for Guard {
             Err(entry) => {
                 let released = permit.release().map_err(|error| map_lease_error(&admission, error));
                 drop(reservation);
-                let primary = map_lease_error(&admission, entry);
-                match released {
-                    Ok(()) => Err(primary),
-                    Err(cleanup) => Err(Error::LeaseSettlement {
-                        operation: "repository_mutation",
-                        primary: Box::new(primary),
-                        cleanup: Box::new(cleanup),
-                    }),
-                }
+                Err(settlement(map_lease_error(&admission, entry), released))
             }
         }
     }
@@ -317,47 +322,20 @@ impl MutationGuard for Guard {
                     }));
                     let released =
                         publication.release().map_err(|error| map_lease_error(&admission, error));
-                    match (result, released) {
-                        (Ok(Ok(())), Ok(())) => Ok(Ok(Ok(()))),
-                        (Ok(Ok(())), Err(error)) => Ok(Ok(Err(error))),
-                        (Ok(Err(error)), Ok(())) => Ok(Ok(Err(error))),
-                        (Ok(Err(primary)), Err(cleanup)) => Ok(Ok(Err(Error::LeaseSettlement {
-                            operation: "repository_mutation",
-                            primary: Box::new(primary),
-                            cleanup: Box::new(cleanup),
-                        }))),
-                        (Err(payload), Ok(())) => Ok(Err(payload)),
-                        (Err(payload), Err(cleanup)) => {
-                            let settlement: Box<dyn Any + Send> =
-                                Box::new(LeasePanicSettlement { payload, cleanup });
-                            Ok(Err(settlement))
-                        }
-                    }
+                    Ok(match result {
+                        Ok(result) => Ok(settle(result, released)),
+                        Err(payload) => Err(settle_panic(payload, released)),
+                    })
                 }
                 Err(entry) => Err(entry),
             }
         };
         let released = permit.release().map_err(|error| map_lease_error(&admission, error));
         drop(reservation);
-        match (result, released) {
-            (Err(entry), Ok(())) => Err(map_lease_error(&admission, entry)),
-            (Err(entry), Err(cleanup)) => Err(Error::LeaseSettlement {
-                operation: "repository_mutation",
-                primary: Box::new(map_lease_error(&admission, entry)),
-                cleanup: Box::new(cleanup),
-            }),
-            (Ok(Ok(Ok(()))), Ok(())) => Ok(()),
-            (Ok(Ok(Err(error))), Ok(())) => Err(error),
-            (Ok(Ok(Err(error))), Err(cleanup)) => Err(Error::LeaseSettlement {
-                operation: "repository_mutation",
-                primary: Box::new(error),
-                cleanup: Box::new(cleanup),
-            }),
-            (Ok(Ok(Ok(()))), Err(cleanup)) => Err(cleanup),
-            (Ok(Err(payload)), Err(cleanup)) => {
-                std::panic::resume_unwind(Box::new(LeasePanicSettlement { payload, cleanup }))
-            }
-            (Ok(Err(payload)), Ok(())) => std::panic::resume_unwind(payload),
+        match result {
+            Err(entry) => Err(settlement(map_lease_error(&admission, entry), released)),
+            Ok(Ok(result)) => settle(result, released),
+            Ok(Err(payload)) => std::panic::resume_unwind(settle_panic(payload, released)),
         }
     }
 }
@@ -538,29 +516,21 @@ impl LeaseMutationAdmission {
             .transpose()?;
         let barrier =
             backend.acquisition_barrier().map_err(|error| map_lease_error(&admission, error))?;
-        let record = backend
-            .live_record_with_barrier(&barrier)
-            .map_err(|error| map_lease_error(&admission, error))?;
-        let run_record = run_backend
-            .map(|run_backend| {
-                run_backend
-                    .live_record_with_barrier(&barrier)
-                    .map_err(|error| map_lease_error(&admission, error))
-            })
-            .transpose()?
-            .flatten();
-        let local_record = local_backend
-            .live_record_with_barrier(&barrier)
-            .map_err(|error| map_lease_error(&admission, error))?;
-        let records: Vec<_> = record.into_iter().chain(run_record).chain(local_record).collect();
+        let probe = |backend: &RepositoryLocalLeaseBackend| {
+            backend
+                .live_record_with_barrier(&barrier)
+                .map_err(|error| map_lease_error(&admission, error))
+        };
+        let mut records = Vec::new();
+        for held in
+            [Some(&backend), run_backend.as_ref(), Some(&local_backend)].into_iter().flatten()
+        {
+            records.extend(probe(held)?);
+        }
         if let Some(record) =
             records.iter().find(|record| record.worktree_path() == canonical.as_path())
         {
-            return Err(Error::WorktreeOccupiedByAgent {
-                worktree_path: record.worktree_path().display().to_string(),
-                owner: record.holder().owner().to_owned(),
-                task_id: record.holder().task_id().to_owned(),
-            });
+            return Err(occupied_by(record));
         }
         if records.iter().any(|record| {
             record.holder().owner() == RUNTIME_LEASE_OWNER
@@ -609,11 +579,7 @@ impl LeaseMutationAdmission {
                 .live_record_with_barrier(barrier)
                 .map_err(|error| map_lease_error(admission, error))?;
             if let Some(record) = occupant {
-                return Err(Error::WorktreeOccupiedByAgent {
-                    worktree_path: record.worktree_path().display().to_string(),
-                    owner: record.holder().owner().to_owned(),
-                    task_id: record.holder().task_id().to_owned(),
-                });
+                return Err(occupied_by(&record));
             }
         }
         #[cfg(feature = "lease-test-support")]
@@ -767,14 +733,8 @@ fn repository_lease_request_at(
 }
 pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError) -> Error {
     match error {
-        LeaseError::OccupiedByAgent { worktree, owner, task_id } => {
-            Error::WorktreeOccupiedByAgent {
-                worktree_path: worktree.display().to_string(),
-                owner,
-                task_id,
-            }
-        }
-        LeaseError::RepositoryLeaseOccupied { worktree, owner, task_id } => {
+        LeaseError::OccupiedByAgent { worktree, owner, task_id }
+        | LeaseError::RepositoryLeaseOccupied { worktree, owner, task_id } => {
             Error::WorktreeOccupiedByAgent {
                 worktree_path: worktree.display().to_string(),
                 owner,

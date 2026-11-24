@@ -726,11 +726,7 @@ impl RepositoryLocalLeaseBackend {
                     if incumbent.record.status() != RepositoryLeaseStatus::Active {
                         return Err(LeaseError::Occupied);
                     }
-                    return Err(LeaseError::RepositoryLeaseOccupied {
-                        worktree: incumbent.record.worktree_path().to_path_buf(),
-                        owner: incumbent.record.holder().owner().to_owned(),
-                        task_id: incumbent.record.holder().task_id().to_owned(),
-                    });
+                    return Err(occupied(&incumbent.record));
                 }
                 Err(error) => return Err(io(error)),
             }
@@ -776,11 +772,7 @@ impl RepositoryLocalLeaseBackend {
                     flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(io)?;
                     return self.acquire_held(request, lock, replacement_state, coordination_guard);
                 }
-                return Err(LeaseError::RepositoryLeaseOccupied {
-                    worktree: incumbent.record.worktree_path().to_path_buf(),
-                    owner: incumbent.record.holder().owner().to_owned(),
-                    task_id: incumbent.record.holder().task_id().to_owned(),
-                });
+                return Err(occupied(&incumbent.record));
             }
             Err(error) => return Err(io(error)),
         }
@@ -1296,6 +1288,13 @@ fn backup_file(
     Ok(Some(backend.common.join(name)))
 }
 
+fn occupied(record: &RepositoryLeaseControlRecord) -> LeaseError {
+    LeaseError::RepositoryLeaseOccupied {
+        worktree: record.worktree_path().to_path_buf(),
+        owner: record.holder().owner().to_owned(),
+        task_id: record.holder().task_id().to_owned(),
+    }
+}
 fn state_error<T>(_error: T) -> LeaseError {
     LeaseError::StateUnavailable
 }

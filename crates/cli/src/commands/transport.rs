@@ -105,11 +105,15 @@ impl From<PullPolicyArg> for PullPolicy {
 
 pub async fn fetch(
     target: &Target,
-    remote: String,
+    remote: Option<String>,
     prune: bool,
     no_tags: bool,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
+    let remote = match remote {
+        Some(remote) => remote,
+        None => target.configured_fetch_remote()?,
+    };
     let configured =
         target.read(ReadOperation::ConfiguredFetchRefspecs { remote_name: remote.clone() }).await?;
     let ReadResult::ConfiguredFetchRefspecs(refspecs) = configured else {

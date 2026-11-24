@@ -94,6 +94,7 @@ const JOB_CANCEL_COMMAND: &str = "job.cancel";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const PUSH_TARGET_REMOTE_UNSUPPORTED: &str =
     "push without REMOTE and BRANCH requires a local gv process";
+const FETCH_REMOTE_UNSUPPORTED: &str = "fetch without REMOTE requires a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
@@ -875,6 +876,23 @@ impl Target {
             }
             Self::Remote(_) => {
                 Err(Error::Validation { reason: PUSH_TARGET_REMOTE_UNSUPPORTED.to_owned() }.into())
+            }
+        }
+    }
+
+    pub fn configured_fetch_remote(&self) -> Result<String, Failure> {
+        match self {
+            Self::Local(local) => {
+                let path = local.path.to_str().ok_or_else(|| Error::Validation {
+                    reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                })?;
+                Ok(git_engine::configured_fetch_remote(
+                    path,
+                    git_engine::GitEnvironmentPolicy::HonourCaller,
+                )?)
+            }
+            Self::Remote(_) => {
+                Err(Error::Validation { reason: FETCH_REMOTE_UNSUPPORTED.to_owned() }.into())
             }
         }
     }

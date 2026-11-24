@@ -451,7 +451,7 @@ pub enum Command {
         #[command(subcommand)]
         command: stash::StashCommand,
     },
-    #[command(about = STAGE_ABOUT)]
+    #[command(about = STAGE_ABOUT, visible_alias = "add")]
     Stage {
         #[command(flatten)]
         args: stage::PathsArgs,
@@ -503,8 +503,8 @@ pub enum Command {
     },
     #[command(about = FETCH_ABOUT)]
     Fetch {
-        #[arg(help = "Remote to fetch from", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
-        remote_name: String,
+        #[arg(help = "Remote to fetch from; defaults to the branch upstream remote, else origin", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+        remote_name: Option<String>,
         #[arg(help = "Remove stale remote-tracking references", long)]
         prune: bool,
         #[arg(help = "Do not fetch tags", long)]

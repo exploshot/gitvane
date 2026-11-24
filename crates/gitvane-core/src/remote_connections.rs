@@ -368,6 +368,10 @@ impl HeadlessRemoteConnection {
         self.owned.client().map_err(|_| Error::RemotePeerClosed)?.admit_grant(grant)
     }
 
+    pub fn release_grant(&self, grant: &RemoteGrantId) -> shared_errors::Result<()> {
+        self.owned.client().map_err(|_| Error::RemotePeerClosed)?.release_grant(grant)
+    }
+
     pub fn ended(&self) -> bool {
         !self.owned.client().is_ok_and(|client| !client.ended())
     }

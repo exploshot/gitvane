@@ -261,6 +261,11 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         Ok(())
     }
 
+    pub fn release_grant(&self, grant_id: &RemoteGrantId) -> Result<()> {
+        self.granted.lock().map_err(|_| transport(GRANTS_UNAVAILABLE))?.remove(grant_id);
+        Ok(())
+    }
+
     pub fn host_grant(&self) -> &RemoteGrantId {
         &self.catalog.host_grant_id
     }

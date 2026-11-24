@@ -568,12 +568,25 @@ impl RemoteSession for HeadlessSession {
             };
             let grant_id = registered.grant_id.ok_or(RemoteConnectError::InvalidCatalog)?;
             let attached = self.attach_registered(connection, &grant_id, registered);
-            if attached.is_err() && !self.catalog_holds_grant(&grant_id)? {
-                let release =
-                    RepositoryOperation::LiveControl(LiveOperation::ReleaseRepository { grant_id });
-                let _released = connection.request_host(release).await;
+            let Err(primary) = attached else { return attached };
+            if self.catalog_holds_grant(&grant_id)? {
+                return Err(primary);
             }
-            attached
+            let release = RepositoryOperation::LiveControl(LiveOperation::ReleaseRepository {
+                grant_id: grant_id.clone(),
+            });
+            let released = connection
+                .request_host(release)
+                .await
+                .and_then(settle_response)
+                .and_then(|_| connection.release_grant(&grant_id));
+            match released {
+                Ok(()) => Err(primary),
+                Err(cleanup) => Err(RemoteConnectError::CleanupFailed {
+                    primary: Box::new(primary),
+                    cleanup: Box::new(cleanup.into()),
+                }),
+            }
         })
     }
 

@@ -1795,7 +1795,9 @@ impl DaemonReadBinding {
             if grant_id == self.host_grant(&request.session_id)? {
                 return Err(refusal(GRANT_REFUSED));
             }
-            self.revoke_grant(&request.session_id, &grant_id).await?;
+            if !self.revoke_grant(&request.session_id, &grant_id).await? {
+                return Err(Error::RepositoryNotInSession { path: None });
+            }
             return Ok(RepositoryResult::LiveControl(LiveResult::RepositoryReleased));
         }
         if let LiveOperation::EngineCommit { after } = operation {

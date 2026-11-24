@@ -33,9 +33,9 @@ use crate::model::{
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
-    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabBoundsSink,
-    TabPressHandler, TabScroll, TabStrip, command_palette, icon_rail, repository_recovery,
-    shortcuts_modal, source_dialog, tab_strip,
+    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
+    TabScroll, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
+    source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;
@@ -153,7 +153,6 @@ pub struct AppShell {
     root_focus: FocusHandle,
     repository_runtime: Option<RepositoryRuntime>,
     tabs: TabModel<OpenRepository>,
-    tab_bounds: TabBoundsSink,
     tab_scroll: Rc<TabScroll>,
     tab_drag: Option<TabDrag<usize>>,
     host_lookup_reports: HostLookupReports,
@@ -222,7 +221,6 @@ impl AppShell {
             root_focus: cx.focus_handle(),
             repository_runtime: None,
             tabs: TabModel::default(),
-            tab_bounds: Rc::default(),
             tab_scroll: Rc::default(),
             tab_drag: None,
             host_lookup_reports: HostLookupReports::default(),
@@ -862,8 +860,8 @@ impl AppShell {
 
     fn begin_tab_drag(&mut self, index: usize, event: &MouseDownEvent) {
         let rects: Vec<TabRect<usize>> = self
-            .tab_bounds
-            .borrow()
+            .tab_scroll
+            .tab_rects()
             .iter()
             .skip(DASHBOARD_TABS)
             .enumerate()
@@ -876,7 +874,7 @@ impl AppShell {
         self.tab_drag = (rects.len() == self.tabs.len() && index < rects.len()).then(|| {
             TabDrag::begin(
                 index,
-                f32::from(event.position.x),
+                f32::from(event.position.x) - self.tab_scroll.offset_x(),
                 f32::from(event.position.y),
                 rects,
                 theme::TAB_GAP_PX,
@@ -895,7 +893,11 @@ impl AppShell {
         if self.window_observers.is_some() {
             return;
         }
-        let resized = cx.observe_window_bounds(window, |this, _, cx| this.cancel_tab_drag(cx));
+        let resized = cx.observe_window_bounds(window, |this, _, cx| {
+            this.cancel_tab_drag(cx);
+            this.tab_scroll.reveal_active_again();
+            cx.notify();
+        });
         let deactivated = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.cancel_tab_drag(cx);
@@ -914,7 +916,11 @@ impl AppShell {
             return;
         };
         if event.pressed_button == Some(MouseButton::Left) {
-            drag.pointer_moved(f32::from(event.position.x), f32::from(event.position.y));
+            let pointer_x = f32::from(event.position.x);
+            if drag.is_active() {
+                self.tab_scroll.scroll_toward_edge(pointer_x);
+            }
+            drag.pointer_moved(pointer_x - self.tab_scroll.offset_x(), f32::from(event.position.y));
         } else {
             self.tab_drag = None;
         }
@@ -944,6 +950,9 @@ impl AppShell {
             && matches!(action, ChromeAction::SelectTab(_) | ChromeAction::CloseTab(_))
         {
             return;
+        }
+        if matches!(action, ChromeAction::SelectTab(_) | ChromeAction::Select(_)) {
+            self.tab_scroll.reveal_active_again();
         }
         let was_open = std::mem::take(&mut self.tab_menu_open);
         let source_was_open = std::mem::take(&mut self.source_menu_open);
@@ -2029,7 +2038,6 @@ impl Render for AppShell {
                 TabStrip {
                     entries: &entries,
                     repositories,
-                    bounds_sink: Rc::clone(&self.tab_bounds),
                     scroll: Rc::clone(&self.tab_scroll),
                     maximized: window.is_maximized(),
                     decorations: window.window_decorations(),

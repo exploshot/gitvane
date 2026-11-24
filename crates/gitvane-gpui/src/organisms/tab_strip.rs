@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -34,7 +34,6 @@ pub struct RepositoryTab {
 }
 
 pub type TabPressHandler = Rc<dyn Fn(usize, &MouseDownEvent, &mut Window, &mut App)>;
-pub type TabBoundsSink = Rc<RefCell<Vec<Bounds<Pixels>>>>;
 
 #[derive(Default)]
 pub struct TabScroll {
@@ -42,11 +41,40 @@ pub struct TabScroll {
     revealed: Cell<Option<(usize, usize)>>,
 }
 
+impl TabScroll {
+    pub fn tab_rects(&self) -> Vec<Bounds<Pixels>> {
+        (0..).map_while(|at| self.handle.bounds_for_item(at)).collect()
+    }
+
+    pub fn offset_x(&self) -> f32 {
+        f32::from(self.handle.offset().x)
+    }
+
+    pub fn reveal_active_again(&self) {
+        self.revealed.set(None);
+    }
+
+    pub fn scroll_toward_edge(&self, pointer_x: f32) {
+        let strip = self.handle.bounds();
+        let left = f32::from(strip.left());
+        let right = f32::from(strip.right());
+        let step = if pointer_x < left + theme::TAB_EDGE_SCROLL_PX {
+            theme::TAB_EDGE_SCROLL_PX
+        } else if pointer_x > right - theme::TAB_EDGE_SCROLL_PX {
+            -theme::TAB_EDGE_SCROLL_PX
+        } else {
+            return;
+        };
+        let mut offset = self.handle.offset();
+        offset.x = (offset.x + px(step)).max(-self.handle.max_offset().x).min(px(0.0));
+        self.handle.set_offset(offset);
+    }
+}
+
 pub struct TabStrip<'a> {
     pub scroll: Rc<TabScroll>,
     pub entries: &'a [ShellEntry],
     pub repositories: Vec<RepositoryTab>,
-    pub bounds_sink: TabBoundsSink,
     pub maximized: bool,
     pub decorations: Decorations,
     pub can_go_back: bool,
@@ -251,24 +279,23 @@ pub fn tab_strip(
     on_press: &TabPressHandler,
 ) -> Div {
     let tabs = tabs(&props);
-    let bounds_sink = Rc::clone(&props.bounds_sink);
     let reveal = tabs.iter().position(|tab| tab.entry.selected).map(|at| (at, tabs.len()));
+    let widths = props.scroll.tab_rects();
     if let Some((at, _)) = reveal.filter(|key| props.scroll.revealed.get() != Some(*key)) {
         props.scroll.handle.scroll_to_item(at);
     }
     props.scroll.revealed.set(reveal);
-    let strip = tabs.iter().fold(
+    let strip = tabs.iter().enumerate().fold(
         div()
             .debug_selector(|| TAB_STRIP_SELECTOR.to_owned())
             .flex()
             .flex_1()
             .min_w_0()
             .gap(px(theme::TAB_GAP_PX))
-            .on_children_prepainted(move |bounds, _, _| *bounds_sink.borrow_mut() = bounds)
             .id(TAB_STRIP_SCROLL_ID)
             .overflow_x_scroll()
             .track_scroll(&props.scroll.handle),
-        |strip, tab| {
+        |strip, (at, tab)| {
             let press = Rc::clone(on_press);
             let slot = tab.repository.as_ref().map(|repository| repository.index);
             strip.child(workspace_tab(
@@ -279,6 +306,9 @@ pub fn tab_strip(
                     current: tab.entry.selected,
                     repository: tab.repository.clone(),
                     offset_px: tab.offset_px,
+                    compact: widths.get(at).is_some_and(|rect| {
+                        f32::from(rect.size.width) < theme::TAB_PILLS_MIN_WIDTH_PX
+                    }),
                 },
                 action_click(on_action, tab.action),
                 action_click(on_action, tab.close),

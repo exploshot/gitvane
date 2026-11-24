@@ -30,12 +30,11 @@ pub struct WorkspaceTab {
     pub current: bool,
     pub repository: Option<TabRepository>,
     pub offset_px: f32,
+    pub compact: bool,
 }
 
 fn status_pills(index: usize, status: TabStatus) -> Div {
-    let mut pills =
-        div().flex().min_w_0().overflow_hidden().items_center().gap(px(theme::TAB_STATUS_GAP_PX));
-    pills.style().flex_shrink = Some(theme::TAB_PILL_SHRINK);
+    let pills = div().flex().flex_none().items_center().gap(px(theme::TAB_STATUS_GAP_PX));
     match status {
         TabStatus::Local => pills.child(
             div()
@@ -50,6 +49,7 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
             };
             let selector = tab_remote_health_selector(index);
             pills
+                .min_w_0()
                 .max_w(px(theme::TAB_REMOTE_STATUS_MAX_WIDTH_PX))
                 .child(
                     div()
@@ -96,7 +96,7 @@ pub fn workspace_tab(
     let member = pressable(
         div()
             .flex()
-            .flex_auto()
+            .flex_1()
             .min_w_0()
             .items_center()
             .gap(px(theme::TAB_STATUS_GAP_PX))
@@ -141,7 +141,10 @@ pub fn workspace_tab(
         .when_some(props.repository, |tab, repository| {
             let close_id = tab_close_id(repository.index);
             let close_selector = close_id.to_string();
-            tab.child(status_pills(repository.index, repository.status)).child(
+            tab.children(
+                (!props.compact).then(|| status_pills(repository.index, repository.status)),
+            )
+            .child(
                 pressable(
                     div()
                         .flex()

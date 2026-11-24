@@ -444,7 +444,101 @@ impl shared_types::remote_protocol::RpcOperation for MutationOperation {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MutationLeaseScope {
+    Worktree,
+    Repository,
+}
+
 impl MutationOperation {
+    pub(crate) fn lease_scope(&self) -> MutationLeaseScope {
+        match self {
+            Self::SaveWorkingFile { .. }
+            | Self::DiscardHunk { .. }
+            | Self::ApplyPatch { .. }
+            | Self::ResolveConflicts { .. }
+            | Self::StageFile { .. }
+            | Self::UnstageFile { .. }
+            | Self::UnstagePaths { .. }
+            | Self::StagePathspec { .. }
+            | Self::StageHunk { .. }
+            | Self::UnstageHunk { .. }
+            | Self::CreateCommit { .. }
+            | Self::AmendCommit { .. }
+            | Self::CheckoutCommit { .. } => MutationLeaseScope::Worktree,
+            Self::IgnoreFile { .. }
+            | Self::WriteProjectConfig { .. }
+            | Self::ExecuteRebase { .. }
+            | Self::RunNativeRebase { .. }
+            | Self::ContinueNativeRebase { .. }
+            | Self::SkipNativeRebase { .. }
+            | Self::AbortNativeRebase { .. }
+            | Self::ContinueRebase { .. }
+            | Self::AbortRebase { .. }
+            | Self::StartMerge { .. }
+            | Self::ContinueMerge { .. }
+            | Self::AbortMerge { .. }
+            | Self::IntegrateBranches { .. }
+            | Self::ResolveBranchIntegrationConflicts { .. }
+            | Self::ContinueBranchIntegrationMerge { .. }
+            | Self::AbortBranchIntegrationMerge { .. }
+            | Self::ContinueBranchIntegrationRebase { .. }
+            | Self::AbortBranchIntegrationRebase { .. }
+            | Self::UndoBranchIntegration { .. }
+            | Self::CleanupBranch { .. }
+            | Self::RemoveBranchAndWorktree { .. }
+            | Self::UndoBranchRemoval { .. }
+            | Self::AddWorktree { .. }
+            | Self::AddWorktreeFromStart { .. }
+            | Self::AddWorktreeAtRevision { .. }
+            | Self::AddDetachedWorktree { .. }
+            | Self::RemoveWorktree { .. }
+            | Self::RemoveWorktreeRegistration { .. }
+            | Self::WorktreeLock { .. }
+            | Self::RemoveWorktreeWithBranch { .. }
+            | Self::PruneWorktrees { .. }
+            | Self::CreateTag { .. }
+            | Self::DeleteTag { .. }
+            | Self::SetRef { .. }
+            | Self::DeleteRef { .. }
+            | Self::ResetBranch { .. }
+            | Self::RevertCommit { .. }
+            | Self::RevertCommitRecoverable { .. }
+            | Self::RevertNoCommit { .. }
+            | Self::ContinueRevert { .. }
+            | Self::AbortRevert { .. }
+            | Self::CherryPickCommits { .. }
+            | Self::ContinueCherryPick { .. }
+            | Self::AbortCherryPick { .. }
+            | Self::SkipCherryPick { .. }
+            | Self::HistoryEdit { .. }
+            | Self::PurgeHistory { .. }
+            | Self::UndoHistoryPurge { .. }
+            | Self::FinalizeHistoryPurge { .. }
+            | Self::Checkout { .. }
+            | Self::CreateBranch { .. }
+            | Self::DeleteBranch { .. }
+            | Self::RenameBranch { .. }
+            | Self::SetBranchUpstream { .. }
+            | Self::FastForwardBranch { .. }
+            | Self::AddRemote { .. }
+            | Self::RemoveRemote { .. }
+            | Self::RenameRemote { .. }
+            | Self::InitSubmodule { .. }
+            | Self::SyncSubmoduleUrl { .. }
+            | Self::UpdateSubmoduleToRecordedCommit { .. }
+            | Self::RemoveSubmodule { .. }
+            | Self::AddSubtree { .. }
+            | Self::PullSubtree { .. }
+            | Self::PushSubtree { .. }
+            | Self::SaveStash { .. }
+            | Self::ApplyStash { .. }
+            | Self::PopStash { .. }
+            | Self::DropStash { .. }
+            | Self::MergeLocalPullRequest { .. } => MutationLeaseScope::Repository,
+        }
+    }
+
     pub fn cleanup_branch_name(&self) -> Option<&str> {
         match self {
             Self::CleanupBranch { candidate, .. } => Some(candidate.branch_name.as_str()),

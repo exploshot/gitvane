@@ -14,6 +14,7 @@ use shared_types::agent_runtime::AgentRunId;
 use std::fs::File;
 use std::io::copy;
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,6 +29,8 @@ const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 const ROTATING_LOCK: &str = "gitvane-lease-rotating";
 const CONTROL: &str = "gitvane-lease-control";
 const RUN_LOCK: &str = "gitvane-lease-run";
+const WORKTREE_LOCK: &str = "gitvane-lease-worktree";
+const WORKTREE_KEY_BYTES: usize = 16;
 const DROP_UNLOCK_FAILURE: &str = "repository lease drop unlock failed";
 pub const LEASE_REINITIALIZED_EVENT: &str = "repository-lease-reinitialized";
 static REINITIALIZATION_NOTICE: OnceLock<Arc<dyn Fn(PathBuf) + Send + Sync>> = OnceLock::new();
@@ -287,14 +290,29 @@ impl RepositoryLocalLeaseBackend {
         }
         let name = worktree_path.file_name().and_then(|name| name.to_str()).ok_or_else(invalid)?;
         let run_id = AgentRunId::try_from(name.to_owned()).map_err(|_| invalid())?;
-        let mut backend = Self::new(scope, admission)?;
-        backend.canonical = worktree_path.to_path_buf();
-        let prefix = format!("{RUN_LOCK}-{}", run_id.to_hex());
-        backend.lock_name = format!("{prefix}.lock");
-        backend.control_name = format!("{prefix}-control");
-        backend.rotating_lock_prefix = format!("{prefix}-rotating");
-        backend.run_worktree = true;
-        Ok(backend)
+        Ok(Self::new(scope, admission)?
+            .scoped(worktree_path.to_path_buf(), format!("{RUN_LOCK}-{}", run_id.to_hex())))
+    }
+
+    pub(crate) fn for_local_worktree(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+    ) -> shared_errors::Result<Self> {
+        let canonical = admission.canonical().to_path_buf();
+        let key: String = Sha256::digest(canonical.as_os_str().as_bytes())[..WORKTREE_KEY_BYTES]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Ok(Self::new(scope, admission)?.scoped(canonical, format!("{WORKTREE_LOCK}-{key}")))
+    }
+
+    fn scoped(mut self, canonical: PathBuf, prefix: String) -> Self {
+        self.canonical = canonical;
+        self.lock_name = format!("{prefix}.lock");
+        self.control_name = format!("{prefix}-control");
+        self.rotating_lock_prefix = format!("{prefix}-rotating");
+        self.run_worktree = true;
+        self
     }
     #[cfg(feature = "lease-test-support")]
     pub fn with_test_hook(mut self, hook: Arc<dyn RepositoryLeaseTestHook>) -> Self {

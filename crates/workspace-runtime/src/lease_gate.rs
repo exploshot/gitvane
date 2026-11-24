@@ -1,4 +1,6 @@
-use crate::mutations::{HeldPublication, MutationAdmission, MutationGuard, MutationOperation};
+use crate::mutations::{
+    HeldPublication, MutationAdmission, MutationGuard, MutationLeaseScope, MutationOperation,
+};
 use crate::random_hex::random_hex;
 use crate::repository_leases::{
     HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseAcquisitionBarrier,
@@ -377,7 +379,7 @@ impl MutationAdmission for LeaseMutationAdmission {
                 _ => RepositoryReservation::Shared,
             };
             return self
-                .acquire_repository(admission, reservation)
+                .acquire_repository(admission, reservation, operation.lease_scope())
                 .map_err(|error| sibling_occupant_as_repository_busy(error, target.as_deref()));
         };
         self.scope.validate_repository_admission(&admission)?;
@@ -409,7 +411,11 @@ impl MutationAdmission for LeaseMutationAdmission {
         &self,
         admission: Arc<RepositoryAdmission>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
-        self.acquire_repository(admission, RepositoryReservation::Shared)
+        self.acquire_repository(
+            admission,
+            RepositoryReservation::Shared,
+            MutationLeaseScope::Repository,
+        )
     }
 }
 const RUN_LOCK_FILE_PREFIX: &str = "gitvane-lease-run-";
@@ -474,8 +480,12 @@ impl LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
         own_worktree: Option<&Path>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
-        self.acquire_repository(admission, RepositoryReservation::Shared)
-            .map_err(|error| sibling_occupant_as_repository_busy(error, own_worktree))
+        self.acquire_repository(
+            admission,
+            RepositoryReservation::Shared,
+            MutationLeaseScope::Repository,
+        )
+        .map_err(|error| sibling_occupant_as_repository_busy(error, own_worktree))
     }
 
     fn acquire_worktree_cleanup(
@@ -609,6 +619,7 @@ impl LeaseMutationAdmission {
         &self,
         admission: Arc<RepositoryAdmission>,
         reservation_mode: RepositoryReservation<'_>,
+        lease_scope: MutationLeaseScope,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         self.scope.validate_repository_admission(&admission)?;
         let worktree = self.admit_worktree(Arc::clone(&admission))?;
@@ -616,18 +627,25 @@ impl LeaseMutationAdmission {
             .leases
             .reserve_repository_with(&worktree, reservation_mode)
             .map_err(|error| map_lease_error(&admission, error))?;
-        let backend =
-            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
-        #[cfg(feature = "lease-test-support")]
-        let backend = match &self.hook {
-            Some(hook) => backend.with_test_hook(Arc::clone(hook)),
-            None => backend,
-        };
         let inherited = match &self.handoff {
             Some(handoff) => {
                 Some((handoff.descriptor(), handoff.fence(), handoff.common().to_path_buf()))
             }
             None => handoff_environment()?,
+        };
+        let backend = match (lease_scope, &inherited) {
+            (MutationLeaseScope::Worktree, None) => {
+                RepositoryLocalLeaseBackend::for_local_worktree(
+                    Arc::clone(&self.scope),
+                    Arc::clone(&admission),
+                )?
+            }
+            _ => RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?,
+        };
+        #[cfg(feature = "lease-test-support")]
+        let backend = match &self.hook {
+            Some(hook) => backend.with_test_hook(Arc::clone(hook)),
+            None => backend,
         };
         let candidates = Self::run_worktree_candidates(&admission, reservation_mode)?;
         let permit = match inherited {

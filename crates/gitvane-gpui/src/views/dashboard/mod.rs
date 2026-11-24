@@ -14,8 +14,8 @@ use chrono::Local;
 use gitvane_core::remote_reopen::SessionClone;
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Render, SharedString,
-    Subscription, WeakEntity, Window, div, px,
+    App, AsyncApp, Context, Entity, EventEmitter, Render, SharedString, Subscription, WeakEntity,
+    Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -30,7 +30,7 @@ use workspace_runtime::dashboard_filter::{RecentFilter, RecentScope};
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
 use workspace_runtime::dashboard_view::ViewFilter;
 
-use crate::atoms::edited_query;
+use crate::atoms::SearchInput;
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
@@ -66,7 +66,7 @@ pub struct DashboardView {
     filter: RecentFilter,
     model: DashboardModel,
     activation: Option<Subscription>,
-    search_focus: FocusHandle,
+    search: Option<SearchInput>,
     reopening: HashSet<String>,
     status_job: Option<u64>,
     user_refresh: bool,
@@ -111,7 +111,7 @@ impl DashboardView {
             filter: RecentFilter::default(),
             model: DashboardModel::empty(),
             activation: None,
-            search_focus: cx.focus_handle(),
+            search: None,
             reopening: HashSet::new(),
             status_job: None,
             user_refresh: true,
@@ -372,10 +372,8 @@ impl DashboardView {
         &self.filter
     }
 
-    fn search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if let Some(query) = edited_query(&self.filter.query, &event.keystroke, cx) {
-            self.set_query(query, cx);
-        }
+    pub(super) fn search(&self) -> Option<&SearchInput> {
+        self.search.as_ref()
     }
 
     pub fn refresh(&self) {
@@ -969,7 +967,14 @@ impl EventEmitter<DashboardEvent> for DashboardView {}
 impl Render for DashboardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.observe_activation(window, cx);
-        let search_focused = self.search_focus.is_focused(window);
+        if self.search.is_none() {
+            self.search = Some(SearchInput::new(
+                copy::SEARCH_PLACEHOLDER,
+                window,
+                cx,
+                |view, query, _, cx| view.set_query(query, cx),
+            ));
+        }
         if self.model.rows_loaded {
             self.probe.rows_rendered();
         }
@@ -994,7 +999,7 @@ impl Render for DashboardView {
                             .flex_grow_1()
                             .flex_basis(px(theme::RECENTS_TABLE_WIDTH_PX))
                             .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
-                            .child(self.render_recents(search_focused, cx)),
+                            .child(self.render_recents(cx)),
                     )
                     .child(
                         div()

@@ -1,9 +1,11 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Role, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{AnyElement, App, Div, Entity, Role, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{BadgeTone, badge, muted_text, named, pressable, search_field, section_title};
+use gpui_component::input::InputState;
+
+use crate::atoms::{BadgeTone, badge, input_field, muted_text, named, pressable, section_title};
 use crate::copy;
 use crate::element_ids::{
     PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR, PALETTE_LIST_ID,
@@ -96,6 +98,7 @@ fn palette_rows(
 pub fn command_palette(
     entries: &[PaletteEntry],
     palette: &CommandPalette,
+    filter: &Entity<InputState>,
     on_pick: &PickHandler,
 ) -> Stateful<Div> {
     let active = palette.active(entries.len());
@@ -115,7 +118,7 @@ pub fn command_palette(
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface_raised))
         .child(div().debug_selector(|| PALETTE_FILTER_SELECTOR.to_owned()).child(named(
-            search_field(PALETTE_FILTER_ID, palette.query(), copy::PALETTE_PLACEHOLDER, true),
+            div().id(PALETTE_FILTER_ID).child(input_field(filter)),
             Role::SearchInput,
             copy::PALETTE_PLACEHOLDER,
         )))

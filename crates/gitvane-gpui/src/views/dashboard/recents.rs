@@ -1,19 +1,17 @@
 use std::collections::HashSet;
 
 use gpui::prelude::*;
-use gpui::{
-    ClickEvent, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div, px,
-};
+use gpui::{ClickEvent, Context, Div, MouseDownEvent, Stateful, div, px};
 use workspace_runtime::dashboard::RowFailureSource;
 use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentScope};
 use workspace_runtime::dashboard_view::ViewFilter;
 
-use crate::atoms::{BadgeTone, SurfaceVariant, badge, search_field, surface, text_action};
+use crate::atoms::{BadgeTone, SurfaceVariant, badge, input_field, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_ID, SCOPE_CLEAR_ID,
-    SEARCH_FIELD_ID, SEARCH_FIELD_SELECTOR, SHOW_ALL_ACTION_ID,
+    SEARCH_FIELD_SELECTOR, SHOW_ALL_ACTION_ID,
 };
 use crate::molecules::{column_labels, empty_state, panel_header};
 use crate::organisms::{RepositoryRowHandlers, repository_row};
@@ -33,22 +31,10 @@ fn empty_copy(reason: EmptyReason) -> Option<EmptyLine> {
 }
 
 impl DashboardView {
-    fn render_search(&self, search_focused: bool, cx: &Context<Self>) -> Stateful<Div> {
-        search_field(
-            SEARCH_FIELD_ID,
-            &self.filter().query,
-            copy::SEARCH_PLACEHOLDER,
-            search_focused,
-        )
-        .debug_selector(|| SEARCH_FIELD_SELECTOR.to_owned())
-        .track_focus(&self.search_focus)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                window.focus(&this.search_focus, cx)
-            }),
-        )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.search_key(event, cx)))
+    fn render_search(&self) -> Div {
+        div()
+            .debug_selector(|| SEARCH_FIELD_SELECTOR.to_owned())
+            .children(self.search().map(|search| input_field(search.state())))
     }
 
     fn render_scope_strip(&self, cx: &Context<Self>) -> Option<Div> {
@@ -141,7 +127,7 @@ impl DashboardView {
         }
     }
 
-    pub(super) fn render_recents(&self, search_focused: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn render_recents(&self, cx: &Context<Self>) -> Div {
         let rows = self.model.rows.iter().map(|row| {
             repository_row(
                 row,
@@ -151,8 +137,7 @@ impl DashboardView {
             )
         });
         let padded = |element: Div| element.px(px(theme::PANEL_PADDING_X_PX)).pb_3();
-        let search = (self.model.total_rows > 0)
-            .then(|| padded(div()).child(self.render_search(search_focused, cx)));
+        let search = (self.model.total_rows > 0).then(|| padded(div()).child(self.render_search()));
         let strip = self.render_scope_strip(cx).map(padded);
         let empty = self.model.empty.and_then(empty_copy).map(|(line, detail)| {
             padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR))

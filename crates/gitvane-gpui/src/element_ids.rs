@@ -21,7 +21,6 @@ pub const MESSAGE_ACTION_ID: &str = "message-action";
 const MESSAGE_ACTION_SELECTOR_PREFIX: &str = "message-action-";
 const TOAST_ACTION_SELECTOR_PREFIX: &str = "toast-action-";
 pub const SHOW_ALL_ACTION_ID: &str = "show-all-repositories";
-pub const SEARCH_FIELD_ID: &str = "recent-search";
 pub const SEARCH_FIELD_SELECTOR: &str = "recent-search";
 pub const SCOPE_CLEAR_ID: &str = "scope-clear";
 pub const SCOPE_CLEAR_SELECTOR: &str = "scope-clear";

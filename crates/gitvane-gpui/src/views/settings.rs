@@ -28,14 +28,14 @@ use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 use workspace_runtime::signing_rows::{self, SigningKey};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, back_action, button, edited_query, edited_text, pressable,
-    search_field, section_title, tab_pill, text_action,
+    ActionHandler, ButtonKind, SearchInput, back_action, button, edited_text, input_field,
+    pressable, section_title, tab_pill, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_CLOSE_ID,
-    SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID, SETTINGS_SEARCH_ID,
-    SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR, settings_scope_id,
+    SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID, SETTINGS_UNAVAILABLE_SELECTOR,
+    SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::managed::ManagedBackend;
@@ -121,6 +121,7 @@ pub struct SettingsView {
     danger_confirming: bool,
     recording: Option<&'static str>,
     focus_out: Option<Subscription>,
+    search: Option<SearchInput>,
     shortcuts: ShortcutRegistry,
     watch: Option<SettingsWatch>,
     backend: Option<ManagedBackend>,
@@ -157,6 +158,7 @@ impl SettingsView {
             danger_confirming: false,
             recording: None,
             focus_out: None,
+            search: None,
             shortcuts: ShortcutRegistry::defaults(Platform::current()),
             watch: None,
             backend: None,
@@ -1046,11 +1048,6 @@ impl SettingsView {
         let Some((_, buffer)) = self.editing.as_mut() else {
             if event.keystroke.key == KEY_ESCAPE {
                 self.close(cx);
-                return;
-            }
-            if let Some(query) = edited_query(self.model.query(), &event.keystroke, cx) {
-                self.change_model(|model| model.set_query(query), cx);
-                cx.notify();
             }
             return;
         };
@@ -1370,18 +1367,18 @@ impl Render for SettingsView {
                 cx.on_focus_out(&self.focus, window, |this, _, _, cx| this.commit_editing(cx)),
             );
         }
-        let focused = self.focus.is_focused(window);
+        let search_input = self.search.get_or_insert_with(|| {
+            SearchInput::new(copy::SETTINGS_SEARCH_PLACEHOLDER, window, cx, |view, query, _, cx| {
+                view.change_model(|model| model.set_query(query), cx);
+                cx.notify();
+            })
+        });
+        let search_state = search_input.state().clone();
         let page = self.model.page();
         let entity = cx.entity();
         let on_select: ActionHandler<SettingCategory> =
             Rc::new(move |category, cx| entity.update(cx, |view, cx| view.select(category, cx)));
-        let search = search_field(
-            SETTINGS_SEARCH_ID,
-            self.model.query(),
-            copy::SETTINGS_SEARCH_PLACEHOLDER,
-            focused && self.editing.is_none(),
-        )
-        .on_mouse_down(
+        let search = input_field(&search_state).on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _: &MouseDownEvent, _, cx| this.commit_editing(cx)),
         );

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::remote_catalog::MAX_GRANTED_REPOSITORIES;
 use shared_types::remote_path::MAX_SSH_ABSOLUTE_PATH_BYTES;
-use shared_types::remote_protocol::ProtocolText;
+use shared_types::remote_protocol::{ProtocolText, RemoteGrantId};
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -26,6 +26,7 @@ pub struct RegisteredRepository {
     pub label: ProtocolText,
     pub repository_path: String,
     pub created: bool,
+    pub grant_id: Option<RemoteGrantId>,
 }
 
 pub struct RepositoryRegistry {
@@ -62,7 +63,12 @@ impl RepositoryRegistry {
         let mut entries = self.entries()?;
         if let Some((_, existing)) = entries.iter().find(|(known, _)| *known == label) {
             if existing.canonical() == canonical {
-                return Ok(RegisteredRepository { label, repository_path, created: false });
+                return Ok(RegisteredRepository {
+                    label,
+                    repository_path,
+                    created: false,
+                    grant_id: None,
+                });
             }
             return Err(Error::Validation { reason: LABEL_IN_USE.to_owned() });
         }
@@ -79,7 +85,7 @@ impl RepositoryRegistry {
         )?;
         let admission = Arc::new(scope.admit(&canonical)?);
         entries.push((label.clone(), admission));
-        Ok(RegisteredRepository { label, repository_path, created: true })
+        Ok(RegisteredRepository { label, repository_path, created: true, grant_id: None })
     }
 
     fn entries(&self) -> Result<MutexGuard<'_, Vec<RegisteredAdmission>>> {

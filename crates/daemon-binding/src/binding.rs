@@ -43,6 +43,7 @@ use workspace_runtime::repository_lease_admin::{
 };
 use workspace_runtime::repository_operation::remote_job_id;
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+use workspace_runtime::repository_registry::RegisteredRepository;
 use workspace_runtime::transport::{
     TransportAuthority, TransportOperation, execute_admitted_guarded_transport,
 };
@@ -1413,6 +1414,15 @@ impl DaemonReadBinding {
         session_id: &RemoteSessionId,
         path: &Path,
     ) -> Result<RemoteGrantId> {
+        self.grant_labelled(session_id, path, None).await
+    }
+
+    async fn grant_labelled(
+        &self,
+        session_id: &RemoteSessionId,
+        path: &Path,
+        label: Option<ProtocolText>,
+    ) -> Result<RemoteGrantId> {
         let session = self.session(session_id)?;
         let key = format!("grant:{}", random_id()?);
         let cancellation = Cancellation::default();
@@ -1465,7 +1475,7 @@ impl DaemonReadBinding {
             operations_drained: Notify::new(),
             revoked: Cancellation::default(),
             withdrawn: Cancellation::default(),
-            label: None,
+            label,
         });
         grants.insert(id.clone(), Arc::clone(&grant));
         if let Err(error) = self.start_watch(session_id, &session, &id, &grant) {
@@ -1706,6 +1716,35 @@ impl DaemonReadBinding {
         Ok(RepositoryResult::HostClone(result))
     }
 
+    async fn labelled_grant(
+        &self,
+        session_id: &RemoteSessionId,
+        registered: &RegisteredRepository,
+    ) -> Result<RemoteGrantId> {
+        let existing = {
+            let session = self.session(session_id)?;
+            let grants = lock(&session.grants)?;
+            grants
+                .iter()
+                .find(|(_, grant)| {
+                    grant.label.as_ref() == Some(&registered.label)
+                        && grant.repository_path == registered.repository_path
+                })
+                .map(|(grant_id, _)| grant_id.clone())
+        };
+        match existing {
+            Some(grant_id) => Ok(grant_id),
+            None => {
+                self.grant_labelled(
+                    session_id,
+                    Path::new(&registered.repository_path),
+                    Some(registered.label.clone()),
+                )
+                .await
+            }
+        }
+    }
+
     async fn execute_live_control(
         &self,
         request: RpcRequest<RepositoryOperation>,
@@ -1745,7 +1784,10 @@ impl DaemonReadBinding {
             })
             .await
             .map_err(|_| refusal(CONTROL_JOIN_FAILED))??;
-            return Ok(RepositoryResult::LiveControl(LiveResult::RepositoryRegistered(registered)));
+            let grant_id = self.labelled_grant(&request.session_id, &registered).await?;
+            return Ok(RepositoryResult::LiveControl(LiveResult::RepositoryRegistered(
+                RegisteredRepository { grant_id: Some(grant_id), ..registered },
+            )));
         }
         if let LiveOperation::EngineCommit { after } = operation {
             let Some(mut published) = self.engine_commits.clone() else {

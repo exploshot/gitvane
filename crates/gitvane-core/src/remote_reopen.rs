@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
 use workspace_runtime::jobs::JobLane;
+use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::recent_repositories::{
@@ -83,6 +84,9 @@ pub trait RemoteSession: Send + Sync {
     }
     fn closed_peer_report(&self) -> SessionFuture<'_, Option<String>> {
         Box::pin(async { Ok(None) })
+    }
+    fn add_repository(&self, _label: ProtocolText, _path: String) -> SessionFuture<'_, String> {
+        Box::pin(async { Err(RemoteConnectError::InvalidCatalog) })
     }
 }
 
@@ -358,7 +362,7 @@ async fn forward_clone_progress(
 }
 
 pub struct HeadlessSession {
-    catalog: RemoteConnectionCatalog,
+    catalog: Arc<Mutex<RemoteConnectionCatalog>>,
     resource_bundle_status: ResourceBundleStatus,
     connection: tokio::sync::RwLock<Option<HeadlessRemoteConnection>>,
     outputs: Arc<Mutex<OutputOwner>>,
@@ -377,17 +381,25 @@ impl HeadlessSession {
         let clone_subscribers = Arc::new(Mutex::new(CloneSubscribers::default()));
         let clone_forwarding =
             tokio::spawn(forward_clone_progress(clone_progress, Arc::clone(&clone_subscribers)));
-        let catalog = connection.catalog().clone();
+        let catalog = Arc::new(Mutex::new(connection.catalog().clone()));
         let outputs = Arc::new(Mutex::new(OutputOwner::default()));
         let forwarding = tokio::spawn({
-            let (catalog, outputs) = (catalog.clone(), Arc::clone(&outputs));
+            let (catalog, outputs) = (Arc::clone(&catalog), Arc::clone(&outputs));
             async move {
                 let ended = forward_worker_output(&catalog, &outputs, frames).await;
+                let disconnected = match catalog.lock() {
+                    Ok(catalog) => {
+                        catalog.disconnected(RemoteDisconnectReason::TransportLost, None)
+                    }
+                    Err(poisoned) => poisoned
+                        .into_inner()
+                        .disconnected(RemoteDisconnectReason::TransportLost, None),
+                };
                 match outputs.lock() {
                     Ok(mut owner) => owner.end(ended.to_string()),
                     Err(poisoned) => poisoned.into_inner().end(ended.to_string()),
                 }
-                for event in catalog.disconnected(RemoteDisconnectReason::TransportLost, None) {
+                for event in disconnected {
                     if let Err(error) = events.publish(&event) {
                         tracing::warn!(%error, "remote disconnect event delivery failed");
                     }
@@ -403,6 +415,20 @@ impl HeadlessSession {
             clone_subscribers,
             clone_forwarding,
         })
+    }
+
+    fn catalog_state(&self) -> Result<MutexGuard<'_, RemoteConnectionCatalog>> {
+        self.catalog.lock().map_err(|_| Error::ProcessStateUnavailable {
+            state: SESSION_STATE,
+            owner: SESSION_OWNER,
+        })
+    }
+
+    fn catalog_snapshot(&self) -> RemoteConnectionCatalog {
+        match self.catalog.lock() {
+            Ok(catalog) => catalog.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
     }
 
     fn outputs(&self) -> Result<MutexGuard<'_, OutputOwner>> {
@@ -422,11 +448,11 @@ impl Drop for HeadlessSession {
 
 impl RemoteSession for HeadlessSession {
     fn catalog(&self) -> Option<RemoteConnectionCatalog> {
-        Some(self.catalog.clone())
+        Some(self.catalog_snapshot())
     }
 
     fn endpoints(&self) -> Vec<String> {
-        self.catalog
+        self.catalog_snapshot()
             .repositories()
             .iter()
             .map(|repository| repository.endpoint().to_owned())
@@ -434,14 +460,22 @@ impl RemoteSession for HeadlessSession {
     }
 
     fn daemon_version(&self) -> String {
-        self.catalog.daemon_version().to_owned()
+        self.catalog_snapshot().daemon_version().to_owned()
     }
 
     fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
         Box::pin(async move {
+            let grant = self
+                .catalog_state()?
+                .repositories()
+                .iter()
+                .find(|repository| repository.endpoint() == endpoint)
+                .ok_or(Error::RemoteSessionUnavailable)?
+                .grant_id()
+                .clone();
             let connection = self.connection.read().await;
             match connection.as_ref() {
-                Some(connection) => connection.request_repository(&endpoint, operation).await,
+                Some(connection) => connection.request_grant(grant, operation).await,
                 None => Err(Error::RemotePeerClosed),
             }
         })
@@ -467,11 +501,35 @@ impl RemoteSession for HeadlessSession {
     }
 
     fn worker_origin(&self, endpoint: &str) -> Result<RemoteWorkerOrigin> {
-        RemoteWorkerOrigin::for_endpoint(&self.catalog, endpoint)
+        RemoteWorkerOrigin::for_endpoint(&*self.catalog_state()?, endpoint)
     }
 
     fn resource_bundle_status(&self) -> ResourceBundleStatus {
         self.resource_bundle_status
+    }
+
+    fn add_repository(&self, label: ProtocolText, path: String) -> SessionFuture<'_, String> {
+        Box::pin(async move {
+            let connection = self.connection.read().await;
+            let connection = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
+            let operation = RepositoryOperation::LiveControl(LiveOperation::RegisterRepository {
+                label,
+                repository_path: path,
+            });
+            let result = connection.request_host(operation).await.and_then(settle_response)?;
+            let RepositoryResult::LiveControl(LiveResult::RepositoryRegistered(registered)) =
+                result
+            else {
+                return Err(RemoteConnectError::InvalidCatalog);
+            };
+            let grant_id = registered.grant_id.ok_or(RemoteConnectError::InvalidCatalog)?;
+            connection.admit_grant(grant_id.clone())?;
+            self.catalog.lock().map_err(|_| RemoteConnectError::SupervisorStopped)?.add_repository(
+                grant_id,
+                registered.label,
+                registered.repository_path,
+            )
+        })
     }
 
     fn subscribe_worker_output(&self, send: SendOutput) -> Result<RemoteWorkerSubscription> {
@@ -562,6 +620,7 @@ enum Admission {
 pub struct SessionRemoteReopener {
     connector: Arc<dyn RemoteSessionConnector>,
     state: Mutex<ReopenState>,
+    connecting: tokio::sync::Mutex<()>,
     events: RepositoryEventHub,
     intents: Intents,
 }
@@ -626,6 +685,7 @@ impl SessionRemoteReopener {
         Self {
             connector,
             state: Mutex::new(ReopenState::default()),
+            connecting: tokio::sync::Mutex::new(()),
             events,
             intents: Intents::default(),
         }
@@ -741,7 +801,13 @@ impl SessionRemoteReopener {
     pub async fn shutdown_all(&self) -> std::result::Result<(), RemoteConnectError> {
         let sessions: Vec<Arc<dyn RemoteSession>> = {
             let mut state = self.state()?;
-            state.sessions.drain().map(|(_, live)| live.session).collect()
+            let mut distinct: Vec<Arc<dyn RemoteSession>> = Vec::new();
+            for (_, live) in state.sessions.drain() {
+                if !distinct.iter().any(|known| Arc::ptr_eq(known, &live.session)) {
+                    distinct.push(live.session);
+                }
+            }
+            distinct
         };
         let mut failure: Option<RemoteConnectError> = None;
         let outcomes =
@@ -832,7 +898,14 @@ impl SessionRemoteReopener {
         if let Some(endpoint) = self.reusable_endpoint(&location)? {
             return Ok(endpoint);
         }
+        let _connecting = self.connecting.lock().await;
+        if let Some(endpoint) = self.reusable_endpoint(&location)? {
+            return Ok(endpoint);
+        }
         let intent = reconnect_intent(&recent)?;
+        if let Some(host) = self.host_session(&location)? {
+            return self.attach_repository(location, &host, &intent).await;
+        }
         let session = match self.connector.connect(intent.clone()).await {
             Ok(session) => session,
             Err(error) => {
@@ -841,6 +914,38 @@ impl SessionRemoteReopener {
             }
         };
         self.adopt(location, session, intent).await
+    }
+
+    fn host_session(
+        &self,
+        location: &RemoteRecentLocation,
+    ) -> std::result::Result<Option<Arc<dyn RemoteSession>>, RemoteConnectError> {
+        Ok(self
+            .state()?
+            .sessions
+            .iter()
+            .find(|(known, _)| {
+                known.host == location.host
+                    && known.user == location.user
+                    && known.port == location.port
+            })
+            .map(|(_, live)| Arc::clone(&live.session)))
+    }
+
+    async fn attach_repository(
+        &self,
+        location: RemoteRecentLocation,
+        host: &Arc<dyn RemoteSession>,
+        intent: &RemoteConnectIntent,
+    ) -> std::result::Result<String, RemoteConnectError> {
+        let repository = intent.repository();
+        let endpoint =
+            host.add_repository(repository.label().clone(), repository.path().to_owned()).await?;
+        match self.admit(location, &endpoint, host)? {
+            Admission::Adopted => Ok(endpoint),
+            Admission::Existing(existing) => Ok(existing),
+            Admission::Full => Err(capacity_reached()),
+        }
     }
 
     async fn adopt(

@@ -17,7 +17,7 @@ use shared_types::remote_workers::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
-    Arc, OnceLock,
+    Arc, Mutex as StdMutex, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
@@ -87,6 +87,7 @@ pub struct RemoteClient<P, R> {
     workers: Option<ClientWorkerOutput>,
     progress_disconnected: Cancellation,
     catalog: RepositoryGrants,
+    granted: Arc<StdMutex<BTreeSet<RemoteGrantId>>>,
     driver: Mutex<Option<JoinHandle<Result<()>>>>,
     loss_limit: Arc<OnceLock<RemoteLossLimit>>,
     terminal: watch::Receiver<Option<TerminalSession>>,
@@ -192,7 +193,9 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let (outputs, workers) = client_worker_output_channel();
         let progress_disconnected_signal = progress_disconnected.clone();
         let event_welcome = welcome.clone();
-        let granted = catalog.repositories.iter().map(|entry| entry.grant_id.clone()).collect();
+        let granted: Arc<StdMutex<BTreeSet<RemoteGrantId>>> = Arc::new(StdMutex::new(
+            catalog.repositories.iter().map(|entry| entry.grant_id.clone()).collect(),
+        ));
         let streams = ClientStreams { invalidations: events, progress: frames, workers: outputs };
         let loss_limit = Arc::new(OnceLock::new());
         let driver_loss_limit = Arc::clone(&loss_limit);
@@ -206,7 +209,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 driver_binding,
                 limits,
                 streams,
-                DriverSession { welcome: event_welcome, granted },
+                DriverSession { welcome: event_welcome, granted: Arc::clone(&granted) },
                 SessionOutcome { loss_limit: &driver_loss_limit, terminal: &driver_terminal },
             )
             .await
@@ -226,6 +229,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             workers: Some(workers),
             progress_disconnected: progress_disconnected_signal,
             catalog,
+            granted,
             driver: Mutex::new(Some(driver)),
             loss_limit,
             terminal,
@@ -234,6 +238,14 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
 
     pub fn repository_grants(&self) -> &RepositoryGrants {
         &self.catalog
+    }
+
+    pub fn admit_grant(&self, grant_id: RemoteGrantId) -> Result<()> {
+        self.granted
+            .lock()
+            .map_err(|_| transport("granted repositories unavailable"))?
+            .insert(grant_id);
+        Ok(())
     }
 
     pub fn host_grant(&self) -> &RemoteGrantId {
@@ -410,7 +422,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
 
 struct DriverSession {
     welcome: ServerWelcome,
-    granted: BTreeSet<RemoteGrantId>,
+    granted: Arc<StdMutex<BTreeSet<RemoteGrantId>>>,
 }
 
 struct SessionOutcome<'a> {
@@ -449,7 +461,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             let response = match message {
                                 ServerMessage::Invalidation(event) => {
                                     if text.len() > MAX_INVALIDATION_BYTES { return Err(limited(loss_limit, RemoteLossLimit::InvalidationSize, "invalidation frame exceeds limit")); }
-                                    if !granted.contains(&event.grant_id) { return Err(transport("invalidation references an ungranted repository")); }
+                                    if !granted.lock().map_err(|_| transport("granted repositories unavailable"))?.contains(&event.grant_id) { return Err(transport("invalidation references an ungranted repository")); }
                                     event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
                                     streams.invalidations.publish(event)?;
                                     continue;

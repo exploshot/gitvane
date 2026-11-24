@@ -1,4 +1,4 @@
-use crate::remote_catalog::RepositoryGrants;
+use crate::remote_catalog::{MAX_GRANTED_REPOSITORIES, RepositoryGrants};
 use crate::remote_consent::ResourceBundleStatus;
 use crate::remote_events::{InvalidationKind, RepositoryInvalidation};
 use crate::remote_path::{MAX_SSH_ABSOLUTE_PATH_BYTES, is_valid_ssh_absolute_path};
@@ -190,6 +190,9 @@ pub struct RemoteConnectionCatalog {
     resource_bundle_status: ResourceBundleStatus,
     resource_staging_job: JobId,
 }
+fn endpoint_key(session_id: &RemoteSessionId, incarnation: &RemoteIncarnationId) -> String {
+    format!("{}-{}-{}", session_id.as_str().len(), session_id.as_str(), incarnation.as_str())
+}
 impl RemoteConnectionCatalog {
     pub fn from_authenticated(
         welcome: &ServerWelcome,
@@ -207,12 +210,7 @@ impl RemoteConnectionCatalog {
         if &welcome.daemon_version != expected_version {
             return Err(Error::VersionMismatch);
         }
-        let key = format!(
-            "{}-{}-{}",
-            catalog.session_id.as_str().len(),
-            catalog.session_id.as_str(),
-            catalog.incarnation.as_str()
-        );
+        let key = endpoint_key(&catalog.session_id, &catalog.incarnation);
         let mut repositories = Vec::with_capacity(catalog.repositories.len());
         for repository in &catalog.repositories {
             let endpoint = format!("remote://{key}/{}", repository.grant_id.as_str());
@@ -244,6 +242,30 @@ impl RemoteConnectionCatalog {
             resource_bundle_status: ResourceBundleStatus::Unknown,
             resource_staging_job,
         })
+    }
+    pub fn add_repository(
+        &mut self,
+        grant_id: RemoteGrantId,
+        label: ProtocolText,
+        repository_path: String,
+    ) -> Result<String> {
+        if self.repositories.len() >= MAX_GRANTED_REPOSITORIES
+            || self.repositories.iter().any(|known| known.grant_id == grant_id)
+        {
+            return Err(Error::InvalidCatalog);
+        }
+        let endpoint = format!(
+            "remote://{}/{}",
+            endpoint_key(&self.session_id, &self.incarnation),
+            grant_id.as_str()
+        );
+        self.repositories.push(RemoteRepositoryBinding {
+            endpoint: endpoint.clone(),
+            grant_id,
+            label,
+            repository_path,
+        });
+        Ok(endpoint)
     }
     pub fn with_resource_bundle_status(mut self, status: ResourceBundleStatus) -> Self {
         self.resource_bundle_status = status;

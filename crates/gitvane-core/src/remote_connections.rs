@@ -28,7 +28,7 @@ use shared_types::remote_connect::{
 use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 use shared_types::remote_protocol::{
-    ProtocolText, RemoteCloneJobId, RpcErrorResponse, RpcFailureCode, RpcResponse,
+    ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcErrorResponse, RpcFailureCode, RpcResponse,
 };
 use shared_types::remote_workers::{
     WorkerControlOperation, WorkerControlResult, WorkerProfileId, WorkerTaskId, WorkerTaskInput,
@@ -341,6 +341,14 @@ impl HeadlessRemoteConnection {
             .ok_or(Error::RemoteTransport { reason: REMOTE_ENDPOINT_NOT_GRANTED })?
             .grant_id()
             .clone();
+        self.request_grant(grant, operation).await
+    }
+
+    pub async fn request_grant(
+        &self,
+        grant: RemoteGrantId,
+        operation: RepositoryOperation,
+    ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
         let response = self
             .owned
             .client()
@@ -348,6 +356,10 @@ impl HeadlessRemoteConnection {
             .request(grant, operation.clone())
             .await?;
         matched(response, &operation)
+    }
+
+    pub fn admit_grant(&self, grant: RemoteGrantId) -> shared_errors::Result<()> {
+        self.owned.client().map_err(|_| Error::RemotePeerClosed)?.admit_grant(grant)
     }
 
     pub fn daemon_exit_report(&self) -> Result<String, RemoteConnectError> {

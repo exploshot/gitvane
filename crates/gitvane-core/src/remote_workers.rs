@@ -291,15 +291,19 @@ impl WorkerFrames for ClientWorkerOutput {
 }
 
 pub async fn forward_worker_output(
-    catalog: &RemoteConnectionCatalog,
+    catalog: &Mutex<RemoteConnectionCatalog>,
     outputs: &Mutex<OutputOwner>,
     mut frames: impl WorkerFrames,
 ) -> ConnectError {
     loop {
         let delivered = match frames.next().await {
-            Ok(frame) => project(catalog, &frame).and_then(|event| {
-                outputs.lock().map_err(|_| ConnectError::SupervisorStopped)?.deliver(event)
-            }),
+            Ok(frame) => catalog
+                .lock()
+                .map_err(|_| ConnectError::SupervisorStopped)
+                .and_then(|catalog| project(&catalog, &frame))
+                .and_then(|event| {
+                    outputs.lock().map_err(|_| ConnectError::SupervisorStopped)?.deliver(event)
+                }),
             Err(error) => Err(ConnectError::Protocol(error)),
         };
         if let Err(error) = delivered {

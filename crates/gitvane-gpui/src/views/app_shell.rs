@@ -181,7 +181,6 @@ pub struct AppShell {
     backend: Option<ManagedBackend>,
     palette: CommandPalette,
     palette_input: Option<SearchInput>,
-    palette_focus: FocusHandle,
     palette_return_focus: Option<FocusHandle>,
 }
 
@@ -250,7 +249,6 @@ impl AppShell {
             backend: None,
             palette: CommandPalette::default(),
             palette_input: None,
-            palette_focus: cx.focus_handle(),
             palette_return_focus: None,
         }
     }
@@ -1862,7 +1860,6 @@ impl Render for AppShell {
                     .items_center()
                     .justify_center()
                     .key_context(TEXT_FIELD_CONTEXT)
-                    .track_focus(&self.palette_focus)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         this.palette_key(event, window, cx)
                     }))

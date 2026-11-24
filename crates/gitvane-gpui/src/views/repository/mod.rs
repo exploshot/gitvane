@@ -302,7 +302,6 @@ pub struct RepositoryView {
     file_text: String,
     source_focus: FocusHandle,
     drafts: Rc<RefCell<CommitDrafts>>,
-    working_focus: FocusHandle,
     discard_focus: FocusHandle,
     summary_focus: FocusHandle,
     summary_focus_pending: bool,
@@ -498,7 +497,6 @@ impl RepositoryView {
             file_text: String::new(),
             source_focus: cx.focus_handle(),
             drafts,
-            working_focus: cx.focus_handle(),
             discard_focus: cx.focus_handle(),
             summary_focus: cx.focus_handle(),
             summary_focus_pending: false,
@@ -3402,16 +3400,14 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.working_focus, cx);
+    fn confirm_discard(&mut self, cx: &mut Context<Self>) {
         if let Some(DiscardTarget { selection, .. }) = self.pending_discard.take() {
             self.run_mutation(WorkingMutation::for_hunk(HunkKind::Discard, selection), None, cx);
         }
         cx.notify();
     }
 
-    fn cancel_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.working_focus, cx);
+    fn cancel_discard(&mut self, cx: &mut Context<Self>) {
         self.pending_discard = None;
         cx.notify();
     }
@@ -3425,17 +3421,13 @@ impl RepositoryView {
                 DISCARD_CONFIRMATION,
                 &target.confirmation(),
                 &target.consequence(),
-                Box::new(move |_, window, cx| {
-                    confirm.update(cx, |view, cx| view.confirm_discard(window, cx))
-                }),
-                Box::new(move |_, window, cx| {
-                    cancel.update(cx, |view, cx| view.cancel_discard(window, cx))
-                }),
+                Box::new(move |_, _, cx| confirm.update(cx, |view, cx| view.confirm_discard(cx))),
+                Box::new(move |_, _, cx| cancel.update(cx, |view, cx| view.cancel_discard(cx))),
             );
             deferred(modal_frame(panel).track_focus(&self.discard_focus).on_key_down(cx.listener(
-                |this, event: &KeyDownEvent, window, cx| {
+                |this, event: &KeyDownEvent, _, cx| {
                     if matches!(event.keystroke.key.as_str(), KEY_ESCAPE | KEY_ENTER | KEY_SPACE) {
-                        this.cancel_discard(window, cx);
+                        this.cancel_discard(cx);
                         cx.stop_propagation();
                     }
                 },

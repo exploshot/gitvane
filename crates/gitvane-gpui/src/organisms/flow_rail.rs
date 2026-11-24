@@ -144,9 +144,8 @@ pub fn flow_rail(
                 .gap_1()
                 .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
                 .child(
-                    div()
+                    input_field(search)
                         .id(FLOW_SEARCH_ID)
-                        .child(input_field(search))
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             search_action(FlowAction::Focus(FlowField::Search), cx)
                         }),

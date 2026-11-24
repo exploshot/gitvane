@@ -104,6 +104,7 @@ pub enum LiveOperation {
     UserLayerRemove { name: String },
     Flow { grant_id: RemoteGrantId, repository_path: String, operation: FlowOperation },
     RegisterRepository { label: ProtocolText, label_policy: LabelPolicy, repository_path: String },
+    ReleaseRepository { grant_id: RemoteGrantId },
     EngineCommit { after: u64 },
 }
 
@@ -120,6 +121,7 @@ impl RpcOperation for LiveOperation {
             | Self::WorkerBlocked { .. }
             | Self::LayerStatus
             | Self::UserLayerStatus
+            | Self::ReleaseRepository { .. }
             | Self::EngineCommit { .. } => false,
             Self::Flow { operation, .. } => operation.interrupted_outcome_unknown(),
             Self::StartLocal { .. }
@@ -193,6 +195,7 @@ pub enum LiveResult {
     UserLayerRemoved,
     Flow(Box<FlowResult>),
     RepositoryRegistered(RegisteredRepository),
+    RepositoryReleased,
     EngineCommit { counter: u64 },
 }
 
@@ -227,6 +230,7 @@ impl LiveResult {
                 | (Self::UserLayerActivated(_), LiveOperation::UserLayerActivate { .. })
                 | (Self::UserLayerRemoved, LiveOperation::UserLayerRemove { .. })
                 | (Self::RepositoryRegistered(_), LiveOperation::RegisterRepository { .. })
+                | (Self::RepositoryReleased, LiveOperation::ReleaseRepository { .. })
                 | (Self::EngineCommit { .. }, LiveOperation::EngineCommit { .. })
         )
     }

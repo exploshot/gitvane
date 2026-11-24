@@ -246,7 +246,9 @@ impl LiveJobController {
             LiveOperation::Flow { .. } => {
                 Err(Error::Flow { reason: shared_errors::FlowRejection::Checkpoint })
             }
-            LiveOperation::RegisterRepository { .. } => Err(unavailable(REGISTRATION_NOT_ROUTED)),
+            LiveOperation::RegisterRepository { .. } | LiveOperation::ReleaseRepository { .. } => {
+                Err(unavailable(REGISTRATION_NOT_ROUTED))
+            }
             LiveOperation::EngineCommit { .. } => Err(unavailable(ENGINE_COMMIT_NOT_ROUTED)),
         }
     }

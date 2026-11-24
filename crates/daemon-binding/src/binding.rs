@@ -1791,6 +1791,13 @@ impl DaemonReadBinding {
                 RegisteredRepository { grant_id: Some(grant_id), ..registered },
             )));
         }
+        if let LiveOperation::ReleaseRepository { grant_id } = operation {
+            if grant_id == self.host_grant(&request.session_id)? {
+                return Err(refusal(GRANT_REFUSED));
+            }
+            self.revoke_grant(&request.session_id, &grant_id).await?;
+            return Ok(RepositoryResult::LiveControl(LiveResult::RepositoryReleased));
+        }
         if let LiveOperation::EngineCommit { after } = operation {
             let Some(mut published) = self.engine_commits.clone() else {
                 return Err(refusal(ENGINE_COMMITS_ABSENT));

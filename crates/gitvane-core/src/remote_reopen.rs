@@ -17,7 +17,7 @@ use shared_types::remote_consent::{
 };
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
-use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcResponse};
+use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcResponse};
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
@@ -30,7 +30,9 @@ use workspace_runtime::recent_repositories::{
     RemoteSessions, remote_recent_target,
 };
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
-use workspace_runtime::repository_registry::{LabelPolicy, REPOSITORY_ALREADY_GRANTED};
+use workspace_runtime::repository_registry::{
+    LabelPolicy, REPOSITORY_ALREADY_GRANTED, RegisteredRepository,
+};
 
 use crate::remote_connections::{
     HeadlessRemoteConnection, RemoteTransportConfig, RemoteWorkerFailure, cancel_remote_clone_impl,
@@ -441,6 +443,28 @@ impl HeadlessSession {
         Ok(self.catalog_state()?.clone())
     }
 
+    fn catalog_holds_grant(&self, grant_id: &RemoteGrantId) -> Result<bool> {
+        Ok(self.catalog_state()?.repositories().iter().any(|known| known.grant_id() == grant_id))
+    }
+
+    fn attach_registered(
+        &self,
+        connection: &HeadlessRemoteConnection,
+        grant_id: &RemoteGrantId,
+        registered: RegisteredRepository,
+    ) -> std::result::Result<String, RemoteConnectError> {
+        let mut catalog = self.catalog.lock().map_err(|_| RemoteConnectError::SupervisorStopped)?;
+        if catalog
+            .repositories()
+            .iter()
+            .any(|known| known.repository_path() == registered.repository_path)
+        {
+            return Err(Error::Validation { reason: REPOSITORY_ALREADY_GRANTED.to_owned() }.into());
+        }
+        connection.admit_grant(grant_id.clone())?;
+        catalog.add_repository(grant_id.clone(), registered.label, registered.repository_path)
+    }
+
     fn outputs(&self) -> Result<MutexGuard<'_, OutputOwner>> {
         self.outputs.lock().map_err(|_| Error::ProcessStateUnavailable {
             state: OUTPUT_STATE,
@@ -543,24 +567,13 @@ impl RemoteSession for HeadlessSession {
                 return Err(RemoteConnectError::InvalidCatalog);
             };
             let grant_id = registered.grant_id.ok_or(RemoteConnectError::InvalidCatalog)?;
-            let attached = self
-                .catalog
-                .lock()
-                .map_err(|_| RemoteConnectError::SupervisorStopped)?
-                .repositories()
-                .iter()
-                .any(|known| known.repository_path() == registered.repository_path);
-            if attached {
-                return Err(
-                    Error::Validation { reason: REPOSITORY_ALREADY_GRANTED.to_owned() }.into()
-                );
+            let attached = self.attach_registered(connection, &grant_id, registered);
+            if attached.is_err() && !self.catalog_holds_grant(&grant_id)? {
+                let release =
+                    RepositoryOperation::LiveControl(LiveOperation::ReleaseRepository { grant_id });
+                let _released = connection.request_host(release).await;
             }
-            connection.admit_grant(grant_id.clone())?;
-            self.catalog.lock().map_err(|_| RemoteConnectError::SupervisorStopped)?.add_repository(
-                grant_id,
-                registered.label,
-                registered.repository_path,
-            )
+            attached
         })
     }
 

@@ -575,13 +575,10 @@ impl RemoteSession for HeadlessSession {
             let release = RepositoryOperation::LiveControl(LiveOperation::ReleaseRepository {
                 grant_id: grant_id.clone(),
             });
-            let released = connection
-                .request_host(release)
-                .await
-                .and_then(settle_response)
-                .and_then(|_| connection.release_grant(&grant_id));
+            let released = connection.request_host(release).await.and_then(settle_response);
+            connection.release_grant(&grant_id)?;
             match released {
-                Ok(()) => Err(primary),
+                Ok(_) => Err(primary),
                 Err(cleanup) => Err(RemoteConnectError::CleanupFailed {
                     primary: Box::new(primary),
                     cleanup: Box::new(cleanup.into()),

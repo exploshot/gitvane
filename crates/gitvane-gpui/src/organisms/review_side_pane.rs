@@ -29,7 +29,7 @@ use crate::model::{
     ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
 };
 use crate::molecules::{
-    CentreTabView, FindBarHandlers, centre_bar, centre_tab, empty_state, find_bar,
+    CentreTabView, FindBarHandlers, centre_bar, centre_tab, empty_state, find_bar, find_key,
     ownership_section,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -302,8 +302,10 @@ fn check_log_find(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHand
     let key_handler = Rc::clone(on_action);
     let input = input_field(props.check_log_find).flex_1().min_w_0().on_key_down(
         move |event: &KeyDownEvent, _, cx| {
-            cx.stop_propagation();
-            key_handler(ReviewAction::CheckLogFindKey(event.keystroke.clone()), cx)
+            if find_key(&event.keystroke).is_some() {
+                cx.stop_propagation();
+                key_handler(ReviewAction::CheckLogFindKey(event.keystroke.clone()), cx)
+            }
         },
     );
     let counter: SharedString = if log.query_pending() {

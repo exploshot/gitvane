@@ -1,20 +1,25 @@
 use gpui::prelude::*;
-use gpui::{App, Context, Div, Entity, SharedString, Subscription, Window, div, rgb};
+use gpui::{App, Context, Div, Entity, MouseButton, SharedString, Subscription, Window, div, rgb};
 use gpui_component::input::{Input, InputEvent, InputState};
 
 use crate::atoms::{IconName, icon};
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 
-pub fn input_field(state: &Entity<InputState>) -> Div {
-    div().key_context(TEXT_FIELD_CONTEXT).w_full().child(search_input(state))
-}
-
-pub fn counted_input_field(state: &Entity<InputState>, count: SharedString) -> Div {
+fn field_frame(input: Input) -> Div {
     div()
         .key_context(TEXT_FIELD_CONTEXT)
         .w_full()
-        .child(search_input(state).suffix(search_counter(count)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(input)
+}
+
+pub fn input_field(state: &Entity<InputState>) -> Div {
+    field_frame(search_input(state))
+}
+
+pub fn counted_input_field(state: &Entity<InputState>, count: SharedString) -> Div {
+    field_frame(search_input(state).suffix(search_counter(count)))
 }
 
 pub fn search_counter(count: SharedString) -> Div {

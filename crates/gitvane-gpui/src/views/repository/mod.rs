@@ -4883,16 +4883,20 @@ impl RepositoryView {
         } else {
             copy::find_counter(self.find_position(&found), found.len()).into()
         };
-        let find_input = self.search_field(GRAPH_FIND_ID).flex_1().min_w_0().on_key_down(
-            cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                cx.stop_propagation();
-                match find_key(&event.keystroke) {
-                    Some(FindKey::Close) => this.close_find(window, cx),
-                    Some(FindKey::Step(forward)) => this.step_find(forward, cx),
+        let find_input =
+            self.search_field(GRAPH_FIND_ID).flex_1().min_w_0().on_key_down(cx.listener(
+                |this, event: &KeyDownEvent, window, cx| match find_key(&event.keystroke) {
+                    Some(FindKey::Close) => {
+                        cx.stop_propagation();
+                        this.close_find(window, cx)
+                    }
+                    Some(FindKey::Step(forward)) => {
+                        cx.stop_propagation();
+                        this.step_find(forward, cx)
+                    }
                     None => {}
-                }
-            }),
-        );
+                },
+            ));
         let find_panel = self.find.is_open().then(|| {
             find_bar(
                 find_input,

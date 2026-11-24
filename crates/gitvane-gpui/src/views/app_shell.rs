@@ -1403,6 +1403,14 @@ impl AppShell {
         }
     }
 
+    fn reopen_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !is_remote_path(&path) {
+            return self.open_repository(path, cx);
+        }
+        let uri = path.display().to_string();
+        self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
+    }
+
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
@@ -1718,9 +1726,7 @@ impl Render for AppShell {
                                 RecoveryHandlers {
                                     reopen: Box::new(move |_, _, cx| {
                                         let path = reopen.1.clone();
-                                        reopen
-                                            .0
-                                            .update(cx, |shell, cx| shell.open_repository(path, cx))
+                                        reopen.0.update(cx, |shell, cx| shell.reopen_tab(path, cx))
                                     }),
                                     locate: Box::new(move |_, _, cx| {
                                         shell.update(cx, |shell, cx| {

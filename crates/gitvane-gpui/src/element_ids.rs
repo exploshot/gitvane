@@ -87,6 +87,7 @@ const TAB_REMOTE_HEALTH_PREFIX: &str = "tab-remote-health-";
 const TAB_UNAVAILABLE_PREFIX: &str = "tab-unavailable-";
 const TAB_RESTORING_PREFIX: &str = "tab-restoring-";
 pub const TAB_STRIP_SELECTOR: &str = "tab-strip";
+pub const TAB_STRIP_SCROLL_ID: &str = "tab-strip-scroll";
 pub const TAB_UNAVAILABLE_BODY_ID: &str = "tab-unavailable-body";
 pub const TAB_RESTORING_BODY_ID: &str = "tab-restoring-body";
 pub const WINDOW_MINIMIZE_ID: &str = "window-minimize";

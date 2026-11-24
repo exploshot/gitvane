@@ -1,10 +1,10 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Decorations, Div, MouseButton, MouseDownEvent, Pixels, Role,
-    SharedString, Stateful, Window, div, px, rgb,
+    ScrollHandle, SharedString, Stateful, Window, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -15,7 +15,8 @@ use crate::copy;
 use crate::element_ids::{
     NAV_BACK_ID, NAV_FORWARD_ID, SEARCH_TRIGGER_ID, SOURCE_CLONE_ID, SOURCE_MENU_ID,
     SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID, TAB_MENU_ID, TAB_NEW_ID,
-    TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector, tab_repository_id,
+    TAB_STRIP_SCROLL_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector,
+    tab_repository_id,
 };
 use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
@@ -35,7 +36,14 @@ pub struct RepositoryTab {
 pub type TabPressHandler = Rc<dyn Fn(usize, &MouseDownEvent, &mut Window, &mut App)>;
 pub type TabBoundsSink = Rc<RefCell<Vec<Bounds<Pixels>>>>;
 
+#[derive(Default)]
+pub struct TabScroll {
+    handle: ScrollHandle,
+    revealed: Cell<Option<(usize, usize)>>,
+}
+
 pub struct TabStrip<'a> {
+    pub scroll: Rc<TabScroll>,
     pub entries: &'a [ShellEntry],
     pub repositories: Vec<RepositoryTab>,
     pub bounds_sink: TabBoundsSink,
@@ -244,6 +252,11 @@ pub fn tab_strip(
 ) -> Div {
     let tabs = tabs(&props);
     let bounds_sink = Rc::clone(&props.bounds_sink);
+    let reveal = tabs.iter().position(|tab| tab.entry.selected).map(|at| (at, tabs.len()));
+    if let Some((at, _)) = reveal.filter(|key| props.scroll.revealed.get() != Some(*key)) {
+        props.scroll.handle.scroll_to_item(at);
+    }
+    props.scroll.revealed.set(reveal);
     let strip = tabs.iter().fold(
         div()
             .debug_selector(|| TAB_STRIP_SELECTOR.to_owned())
@@ -251,8 +264,10 @@ pub fn tab_strip(
             .flex_1()
             .min_w_0()
             .gap(px(theme::TAB_GAP_PX))
-            .overflow_x_hidden()
-            .on_children_prepainted(move |bounds, _, _| *bounds_sink.borrow_mut() = bounds),
+            .on_children_prepainted(move |bounds, _, _| *bounds_sink.borrow_mut() = bounds)
+            .id(TAB_STRIP_SCROLL_ID)
+            .overflow_x_scroll()
+            .track_scroll(&props.scroll.handle),
         |strip, tab| {
             let press = Rc::clone(on_press);
             let slot = tab.repository.as_ref().map(|repository| repository.index);
@@ -280,6 +295,8 @@ pub fn tab_strip(
         .items_center()
         .gap(px(theme::TOPBAR_GAP_PX))
         .flex_none()
+        .w_full()
+        .min_w_0()
         .h(px(theme::TITLEBAR_HEIGHT_PX))
         .pl(px(theme::TITLEBAR_INSET_PX))
         .pr(px(theme::TOPBAR_PADDING_X_PX))

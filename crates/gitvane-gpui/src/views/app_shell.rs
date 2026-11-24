@@ -34,8 +34,8 @@ use crate::model::{
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
     PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabBoundsSink,
-    TabPressHandler, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
-    source_dialog, tab_strip,
+    TabPressHandler, TabScroll, TabStrip, command_palette, icon_rail, repository_recovery,
+    shortcuts_modal, source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;
@@ -154,6 +154,7 @@ pub struct AppShell {
     repository_runtime: Option<RepositoryRuntime>,
     tabs: TabModel<OpenRepository>,
     tab_bounds: TabBoundsSink,
+    tab_scroll: Rc<TabScroll>,
     tab_drag: Option<TabDrag<usize>>,
     host_lookup_reports: HostLookupReports,
     remote_health: RemoteHealthBoard,
@@ -222,6 +223,7 @@ impl AppShell {
             repository_runtime: None,
             tabs: TabModel::default(),
             tab_bounds: Rc::default(),
+            tab_scroll: Rc::default(),
             tab_drag: None,
             host_lookup_reports: HostLookupReports::default(),
             remote_health: RemoteHealthBoard::default(),
@@ -2028,6 +2030,7 @@ impl Render for AppShell {
                     entries: &entries,
                     repositories,
                     bounds_sink: Rc::clone(&self.tab_bounds),
+                    scroll: Rc::clone(&self.tab_scroll),
                     maximized: window.is_maximized(),
                     decorations: window.window_decorations(),
                     can_go_back: self.history.can_go_back(),

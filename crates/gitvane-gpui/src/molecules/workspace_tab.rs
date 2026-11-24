@@ -33,7 +33,9 @@ pub struct WorkspaceTab {
 }
 
 fn status_pills(index: usize, status: TabStatus) -> Div {
-    let pills = div().flex().flex_none().items_center().gap(px(theme::TAB_STATUS_GAP_PX));
+    let mut pills =
+        div().flex().min_w_0().overflow_hidden().items_center().gap(px(theme::TAB_STATUS_GAP_PX));
+    pills.style().flex_shrink = Some(theme::TAB_PILL_SHRINK);
     match status {
         TabStatus::Local => pills.child(
             div()
@@ -48,7 +50,6 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
             };
             let selector = tab_remote_health_selector(index);
             pills
-                .min_w_0()
                 .max_w(px(theme::TAB_REMOTE_STATUS_MAX_WIDTH_PX))
                 .child(
                     div()
@@ -82,13 +83,10 @@ pub fn workspace_tab(
     let palette = theme::palette();
     let id = props.id;
     let selector = id.to_string();
-    let (min_width, max_width) =
-        match props.repository.as_ref().map(|repository| &repository.status) {
-            Some(TabStatus::Remote { .. }) => {
-                (theme::TAB_REMOTE_WIDTH_PX, theme::TAB_REMOTE_WIDTH_PX)
-            }
-            _ => (theme::TAB_MIN_WIDTH_PX, theme::TAB_MAX_WIDTH_PX),
-        };
+    let max_width = match props.repository.as_ref().map(|repository| &repository.status) {
+        Some(TabStatus::Remote { .. }) => theme::TAB_REMOTE_WIDTH_PX,
+        _ => theme::TAB_MAX_WIDTH_PX,
+    };
     let unavailable = matches!(
         props.repository.as_ref().map(|repository| &repository.status),
         Some(TabStatus::Unavailable)
@@ -98,7 +96,7 @@ pub fn workspace_tab(
     let member = pressable(
         div()
             .flex()
-            .flex_1()
+            .flex_auto()
             .min_w_0()
             .items_center()
             .gap(px(theme::TAB_STATUS_GAP_PX))
@@ -126,7 +124,7 @@ pub fn workspace_tab(
         .flex_1()
         .items_center()
         .h(px(theme::CHROME_BUTTON_PX))
-        .min_w(px(min_width))
+        .min_w(px(theme::TAB_MIN_WIDTH_PX))
         .max_w(px(max_width))
         .rounded(px(theme::CHROME_RADIUS_PX))
         .border_1()

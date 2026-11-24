@@ -204,7 +204,9 @@ pub use stack::{StackFormView, StackHandler, StackSide, stack_panel};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use submodule_inspector::submodule_inspector;
 pub use summary_tabs::summary_tabs;
-pub use tab_strip::{RepositoryTab, TabBoundsSink, TabPressHandler, TabStrip, tab_strip};
+pub use tab_strip::{
+    RepositoryTab, TabBoundsSink, TabPressHandler, TabScroll, TabStrip, tab_strip,
+};
 pub use working_tree::{
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
     WorkingTree, working_tree,

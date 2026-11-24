@@ -11,12 +11,7 @@ use crate::theme;
 
 pub type CompareRun = Rc<dyn Fn(&mut App)>;
 
-pub fn compare_form_panel(
-    old: Div,
-    new: Div,
-    model: &CompareForm,
-    run: &CompareRun,
-) -> Div {
+pub fn compare_form_panel(old: Div, new: Div, model: &CompareForm, run: &CompareRun) -> Div {
     let run = Rc::clone(run);
     div()
         .debug_selector(|| COMPARE_FORM_SELECTOR.to_owned())

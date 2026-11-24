@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::remote_catalog::MAX_GRANTED_REPOSITORIES;
 use shared_types::remote_path::MAX_SSH_ABSOLUTE_PATH_BYTES;
-use shared_types::remote_protocol::{ProtocolText, RemoteGrantId};
+use shared_types::remote_protocol::{MAX_DETAIL_CHARACTERS, ProtocolText, RemoteGrantId};
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -16,7 +16,16 @@ const PATH_TOO_LONG: &str = "repository path exceeds the supported length";
 const PATH_NOT_NORMALIZED: &str = "repository path must not contain relative components";
 const PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const FIRST_LABEL_SUFFIX: usize = 2;
+const LABEL_SUFFIX_SEPARATOR: &str = "-";
+const LABEL_IN_USE: &str = "repository label is already in use by another repository";
 const REPOSITORY_ALREADY_GRANTED: &str = "repository is already registered under another label";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LabelPolicy {
+    Exact,
+    Disambiguate,
+}
 
 pub type RegisteredAdmission = (ProtocolText, Arc<RepositoryAdmission>);
 
@@ -53,6 +62,7 @@ impl RepositoryRegistry {
         &self,
         scope: &RepositoryScope,
         label: ProtocolText,
+        policy: LabelPolicy,
         requested_path: &str,
     ) -> Result<RegisteredRepository> {
         let canonical = canonical_repository_path(requested_path)?;
@@ -64,9 +74,9 @@ impl RepositoryRegistry {
         if let Some((known, _)) =
             entries.iter().find(|(_, existing)| existing.canonical() == canonical)
         {
-            if *known == label {
+            if *known == label || policy == LabelPolicy::Disambiguate {
                 return Ok(RegisteredRepository {
-                    label,
+                    label: known.clone(),
                     repository_path,
                     created: false,
                     grant_id: None,
@@ -77,7 +87,7 @@ impl RepositoryRegistry {
         if entries.len() >= MAX_GRANTED_REPOSITORIES {
             return Err(Error::Validation { reason: REGISTRY_FULL.to_owned() });
         }
-        let label = unique_label(&entries, label)?;
+        let label = unique_label(&entries, label, policy)?;
         scope.grant_repository_identity(
             repository_identity_from_directory(&canonical)?,
             &canonical,
@@ -95,14 +105,30 @@ impl RepositoryRegistry {
     }
 }
 
-fn unique_label(entries: &[RegisteredAdmission], requested: ProtocolText) -> Result<ProtocolText> {
-    let base = requested.as_str();
-    let candidate = std::iter::once(base.to_owned())
-        .chain((FIRST_LABEL_SUFFIX..).map(|suffix| format!("{base}-{suffix}")))
-        .take(MAX_GRANTED_REPOSITORIES + FIRST_LABEL_SUFFIX)
-        .find(|candidate| entries.iter().all(|(known, _)| known.as_str() != candidate))
+fn unique_label(
+    entries: &[RegisteredAdmission],
+    requested: ProtocolText,
+    policy: LabelPolicy,
+) -> Result<ProtocolText> {
+    let taken = |candidate: &str| entries.iter().any(|(known, _)| known.as_str() == candidate);
+    if !taken(requested.as_str()) {
+        return Ok(requested);
+    }
+    if policy == LabelPolicy::Exact {
+        return Err(Error::Validation { reason: LABEL_IN_USE.to_owned() });
+    }
+    let candidate = (FIRST_LABEL_SUFFIX..FIRST_LABEL_SUFFIX + MAX_GRANTED_REPOSITORIES + 1)
+        .map(|suffix| suffixed(requested.as_str(), suffix))
+        .find(|candidate| !taken(candidate))
         .ok_or_else(|| Error::Validation { reason: REGISTRY_FULL.to_owned() })?;
     ProtocolText::try_from(candidate)
+}
+
+fn suffixed(base: &str, suffix: usize) -> String {
+    let tail = format!("{LABEL_SUFFIX_SEPARATOR}{suffix}");
+    let kept = MAX_DETAIL_CHARACTERS.saturating_sub(tail.chars().count());
+    let head: String = base.chars().take(kept).collect();
+    format!("{head}{tail}")
 }
 
 fn canonical_repository_path(requested: &str) -> Result<std::path::PathBuf> {

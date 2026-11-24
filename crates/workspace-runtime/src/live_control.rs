@@ -1,6 +1,6 @@
 use crate::flow_remote::{FlowOperation, FlowResult};
 use crate::guest_layers::GuestLayerStatus;
-use crate::repository_registry::RegisteredRepository;
+use crate::repository_registry::{LabelPolicy, RegisteredRepository};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::remote_clone::{
@@ -103,7 +103,7 @@ pub enum LiveOperation {
     UserLayerActivate { name: String },
     UserLayerRemove { name: String },
     Flow { grant_id: RemoteGrantId, repository_path: String, operation: FlowOperation },
-    RegisterRepository { label: ProtocolText, repository_path: String },
+    RegisterRepository { label: ProtocolText, label_policy: LabelPolicy, repository_path: String },
     EngineCommit { after: u64 },
 }
 

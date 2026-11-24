@@ -17,6 +17,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use tokio::net::UnixStream;
 use workspace_runtime::live_control::{LiveOperation, LiveResult, MAX_LIVE_EVENTS};
+use workspace_runtime::repository_registry::LabelPolicy;
 use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const TOKEN: [u8; 32] = [71; 32];
@@ -112,6 +113,10 @@ impl Fixture {
         .await
         .unwrap()
     }
+}
+
+fn canonical_text(path: &Path) -> String {
+    fs::canonicalize(path).unwrap().to_str().unwrap().to_owned()
 }
 
 fn init_repository(path: &Path) {
@@ -325,6 +330,7 @@ async fn expired_clone_cursor_returns_retained_updates_and_terminal_outcome() {
 fn registration(label: &str, path: &str) -> LiveOperation {
     LiveOperation::RegisterRepository {
         label: ProtocolText::try_from(label.to_owned()).unwrap(),
+        label_policy: LabelPolicy::Disambiguate,
         repository_path: path.to_owned(),
     }
 }
@@ -424,6 +430,34 @@ async fn repositories_requesting_one_label_are_registered_under_distinct_labels(
         labels.push(registered.label.as_str().to_owned());
     }
     assert_eq!(labels, ["same", "same-2"]);
-    assert_eq!(client.repository_grants().repositories.len(), 1);
+    let LiveResult::RepositoryRegistered(repeated) =
+        request(&client, registration("same", second.to_str().unwrap())).await
+    else {
+        panic!("repeated registration was not returned");
+    };
+    assert!(!repeated.created);
+    assert_eq!(repeated.label.as_str(), "same-2");
+    let third = fixture.root.join("third").join("same");
+    init_repository(&third);
+    assert_refused(
+        &client,
+        LiveOperation::RegisterRepository {
+            label: ProtocolText::try_from("same".to_owned()).unwrap(),
+            label_policy: LabelPolicy::Exact,
+            repository_path: third.to_str().unwrap().to_owned(),
+        },
+    )
+    .await;
     client.shutdown().await.unwrap();
+    let later = fixture.client().await;
+    let granted: Vec<_> = later
+        .repository_grants()
+        .repositories
+        .iter()
+        .map(|entry| (entry.label.as_str().to_owned(), entry.repository_path.clone()))
+        .collect();
+    assert_eq!(granted.len(), 3);
+    assert!(granted.contains(&("same".to_owned(), canonical_text(&first))));
+    assert!(granted.contains(&("same-2".to_owned(), canonical_text(&second))));
+    later.shutdown().await.unwrap();
 }

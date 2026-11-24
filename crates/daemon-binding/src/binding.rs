@@ -1776,11 +1776,13 @@ impl DaemonReadBinding {
             };
             return Ok(RepositoryResult::LiveControl(LiveResult::Flow(Box::new(result))));
         }
-        if let LiveOperation::RegisterRepository { label, repository_path } = operation {
+        if let LiveOperation::RegisterRepository { label, label_policy, repository_path } =
+            operation
+        {
             let registry = Arc::clone(&self.repositories);
             let scope = Arc::clone(&self.scope);
             let registered = tokio::task::spawn_blocking(move || {
-                registry.register(&scope, label, &repository_path)
+                registry.register(&scope, label, label_policy, &repository_path)
             })
             .await
             .map_err(|_| refusal(CONTROL_JOIN_FAILED))??;

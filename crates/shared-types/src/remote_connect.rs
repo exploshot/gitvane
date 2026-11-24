@@ -251,7 +251,10 @@ impl RemoteConnectionCatalog {
     ) -> Result<String> {
         if self.repositories.len() >= MAX_GRANTED_REPOSITORIES
             || !is_valid_ssh_absolute_path(&repository_path)
-            || self.repositories.iter().any(|known| known.grant_id == grant_id)
+            || self
+                .repositories
+                .iter()
+                .any(|known| known.grant_id == grant_id || known.label == label)
         {
             return Err(Error::InvalidCatalog);
         }

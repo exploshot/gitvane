@@ -24,6 +24,7 @@ use workspace_runtime::operational_repository;
 use workspace_runtime::operational_settings;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::recent_repositories::RemoteSessions;
+use workspace_runtime::repository_registry::LabelPolicy;
 use workspace_runtime::repository_scope::{RepositoryScope, repository_identity_from_directory};
 use workspace_runtime::repository_watch::{
     RepositoryWatchEvent, RepositoryWatchService, RepositoryWatchSubscription,
@@ -931,6 +932,7 @@ async fn open_remote(path: PathBuf, global: &GlobalArgs) -> Result<Output, Failu
         .to_owned();
     let operation = LiveOperation::RegisterRepository {
         label: ProtocolText::try_from(label)?,
+        label_policy: LabelPolicy::Exact,
         repository_path,
     };
     let (result, warning) = live_client::request(global, operation).await?;

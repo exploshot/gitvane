@@ -30,6 +30,7 @@ use workspace_runtime::recent_repositories::{
     RemoteSessions, remote_recent_target,
 };
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+use workspace_runtime::repository_registry::LabelPolicy;
 
 use crate::remote_connections::{
     HeadlessRemoteConnection, RemoteTransportConfig, RemoteWorkerFailure, cancel_remote_clone_impl,
@@ -521,6 +522,7 @@ impl RemoteSession for HeadlessSession {
             let connection = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
             let operation = RepositoryOperation::LiveControl(LiveOperation::RegisterRepository {
                 label,
+                label_policy: LabelPolicy::Disambiguate,
                 repository_path: path,
             });
             let result = connection.request_host(operation).await.and_then(settle_response)?;
@@ -656,8 +658,12 @@ fn wire_port(port: Option<u16>) -> u16 {
 
 fn reconnect_intent(
     recent: &ReconnectableRemoteRecent,
+    displaced_label: Option<ProtocolText>,
 ) -> std::result::Result<RemoteConnectIntent, RemoteConnectError> {
-    let label = ProtocolText::try_from(recent.descriptor.label.clone())?;
+    let label = match displaced_label {
+        Some(label) => label,
+        None => ProtocolText::try_from(recent.descriptor.label.clone())?,
+    };
     RemoteConnectIntent::new(
         recent.descriptor.host.clone(),
         recent.user.clone(),
@@ -936,7 +942,7 @@ impl SessionRemoteReopener {
         if let Some(endpoint) = self.reusable_endpoint(&location)? {
             return Ok(endpoint);
         }
-        let intent = reconnect_intent(&recent)?;
+        let intent = reconnect_intent(&recent, self.displaced_label(&location)?)?;
         if let Some(host) = self.host_session(&location)? {
             let repository = intent.repository();
             let attached = self
@@ -1011,6 +1017,15 @@ impl SessionRemoteReopener {
                 }
             }
         }
+    }
+
+    fn displaced_label(&self, location: &RemoteRecentLocation) -> Result<Option<ProtocolText>> {
+        Ok(self.state()?.displaced.get(&host_key(location)).and_then(|displaced| {
+            displaced
+                .iter()
+                .find(|known| &known.location == location)
+                .map(|known| known.label.clone())
+        }))
     }
 
     fn take_displaced(&self, location: &RemoteRecentLocation) -> Result<Vec<DisplacedRepository>> {

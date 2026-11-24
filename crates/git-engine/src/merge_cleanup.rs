@@ -887,31 +887,32 @@ fn refused(branch_name: &str, detail: &str) -> Error {
     Error::BranchMutationRefused { branch_name: branch_name.to_owned(), detail: detail.to_owned() }
 }
 
-pub(crate) fn linked_worktree_is_dirty(
-    linked: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<bool, Error> {
-    status_reports_changes(linked, environment, UNTRACKED_ALL)
+#[derive(Clone, Copy)]
+pub(crate) enum UntrackedMode {
+    Include,
+    Ignore,
 }
 
-pub(crate) fn linked_worktree_has_tracked_changes(
-    linked: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<bool, Error> {
-    status_reports_changes(linked, environment, UNTRACKED_NO)
+impl UntrackedMode {
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Include => UNTRACKED_ALL,
+            Self::Ignore => UNTRACKED_NO,
+        }
+    }
 }
 
-fn status_reports_changes(
+pub(crate) fn linked_worktree_has_changes(
     linked: &Repository,
     environment: GitEnvironmentPolicy,
-    untracked: &str,
+    untracked: UntrackedMode,
 ) -> Result<bool, Error> {
     let output = command(linked, environment)?
         .arg(CONFIG)
         .arg(STATUS_CONFIG)
         .arg(STATUS)
         .arg(PORCELAIN)
-        .arg(untracked)
+        .arg(untracked.flag())
         .arg(INCLUDE_SUBMODULES)
         .output()
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
@@ -933,7 +934,7 @@ pub(crate) fn cleanup_worktree_blocker(
     linked: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<CleanupWorktreeBlocker>, Error> {
-    if linked_worktree_is_dirty(linked, environment)? {
+    if linked_worktree_has_changes(linked, environment, UntrackedMode::Include)? {
         return Ok(Some(CleanupWorktreeBlocker::Dirty));
     }
     let count = worktree_ignored_path_count(linked)?;

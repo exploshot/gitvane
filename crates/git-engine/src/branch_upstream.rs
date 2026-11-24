@@ -2,9 +2,12 @@ use git2::{BranchType, Direction, ErrorCode, Reference};
 use shared_errors::{BranchUpstreamRejection as Rejection, Error};
 use shared_types::BranchUpstreamRequest;
 
-use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX, short_branch_name};
 use crate::repository::{git_err, open_repository};
 use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
+use crate::{
+    branch_integration::short_branch_name,
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+};
 
 const OPERATION: &str = "set_branch_upstream";
 

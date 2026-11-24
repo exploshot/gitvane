@@ -13,11 +13,11 @@ use crate::local_pull_request::{
     local_pull_request_for_merge, prepare_local_pull_request_merge,
     unresolved_local_review_thread_count,
 };
-use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, short_branch_name};
 use crate::repository::{git_err, observed_ref_target, open_repository};
 use crate::structural_replay;
 use crate::validation::{canonical_oid, local_branch_name_is_valid};
 use crate::{LocalPullRequestId, LocalPullRequestState, list_worktrees};
+use crate::{branch_integration::short_branch_name, ref_prefixes::LOCAL_BRANCH_REF_PREFIX};
 
 pub const MAX_LOCAL_MERGE_CONFLICT_PATHS: usize = 256;
 pub const MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES: usize = 4096;

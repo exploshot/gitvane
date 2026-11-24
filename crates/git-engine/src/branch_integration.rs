@@ -22,7 +22,7 @@ use crate::{
         abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
         execute_rebase_with_reflog, list_rebase_recoveries,
     },
-    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, short_branch_name},
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REF_PREFIX},
     repository::{git_err, open_repository, with_admitted_worktree},
     structural_replay,
     validation::validated_oid,
@@ -167,6 +167,12 @@ fn branch_name(value: &str) -> Result<&str, Error> {
         return Err(Error::Validation { reason: INVALID_LOCAL_BRANCH.to_owned() });
     }
     Ok(name)
+}
+
+pub(crate) fn short_branch_name(value: &str) -> Option<&str> {
+    value
+        .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+        .or_else(|| (!value.starts_with(REF_PREFIX)).then_some(value))
 }
 
 fn local_branch_ref(value: &str) -> Result<String, Error> {

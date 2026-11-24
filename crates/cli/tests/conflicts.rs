@@ -235,7 +235,7 @@ fn conflicts_list_prints_human_readable_table() {
     let hunk_count = conflicts[0]["hunks"].as_array().unwrap().len();
     assert!(hunk_count > 0);
     assert!(stdout.lines().nth(2).unwrap().ends_with(hunk_count.to_string().as_str()));
-    assert!(stdout.contains(&format!("Hunk 1 ({SHARED_FILE})\n")), "{stdout}");
+    assert!(stdout.contains(&format!("Hunk 1 ({SHARED_FILE}) lines ")), "{stdout}");
     assert!(stdout.contains("  ours:\n    our-change\n"), "{stdout}");
     assert!(stdout.contains("  theirs:\n    their-change\n"), "{stdout}");
 }
@@ -268,8 +268,8 @@ fn conflicts_list_prints_each_hunk_in_order() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.lines().nth(2).unwrap().ends_with('2'), "{stdout}");
-    let first = stdout.find("Hunk 1 (shared.txt)\n  ours:\n    first ours\n").unwrap();
-    let second = stdout.find("Hunk 2 (shared.txt)\n  ours:\n    second ours\n").unwrap();
+    let first = stdout.find("Hunk 1 (shared.txt) lines 1-5 ").unwrap();
+    let second = stdout.find("Hunk 2 (shared.txt) lines 7-11 ").unwrap();
     assert!(first < second, "{stdout}");
     assert!(stdout.contains("  theirs:\n    first theirs\n"), "{stdout}");
     assert!(stdout.contains("  theirs:\n    second theirs\n"), "{stdout}");

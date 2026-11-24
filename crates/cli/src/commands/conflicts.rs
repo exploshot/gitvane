@@ -38,7 +38,6 @@ struct CliConflictResult<'a> {
 #[serde(rename_all = "camelCase")]
 struct CliMergeConflict<'a> {
     path: &'a str,
-    kind: &'static str,
     ancestor: Option<CliConflictBlob<'a>>,
     ours: Option<CliConflictBlob<'a>>,
     theirs: Option<CliConflictBlob<'a>>,
@@ -92,6 +91,10 @@ fn check_conflict_content_size(conflicts: &[MergeConflict]) -> Result<(), Error>
             {
                 total = checked_conflict_content_size(total, content.len())?;
             }
+            total = checked_conflict_content_size(
+                total,
+                hunk.ours_label.len() + hunk.theirs_label.len(),
+            )?;
         }
     }
     Ok(())
@@ -148,7 +151,6 @@ impl<'a> From<&'a MergeConflict> for CliMergeConflict<'a> {
     fn from(conflict: &'a MergeConflict) -> Self {
         Self {
             path: &conflict.path,
-            kind: views::conflict_kind(conflict),
             ancestor: conflict.ancestor.as_ref().map(CliConflictBlob::from),
             ours: conflict.ours.as_ref().map(CliConflictBlob::from),
             theirs: conflict.theirs.as_ref().map(CliConflictBlob::from),

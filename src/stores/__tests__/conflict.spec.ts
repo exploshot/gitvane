@@ -27,8 +27,8 @@ const bothModified: MergeConflict = {
   ours: blob('ours-1', 'let ours = 1;\n'),
   theirs: blob('theirs-1', 'let theirs = 1;\n'),
   hunks: [
-    { ancestor: Array.from(encoder.encode('let base = 1;\n')), ours: Array.from(encoder.encode('let ours = 1;\n')), theirs: Array.from(encoder.encode('let theirs = 1;\n')), oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1 },
-    { ancestor: null, ours: [], theirs: [], oursStart: 1, oursEnd: 1, theirsStart: 1, theirsEnd: 1 },
+    { ancestor: Array.from(encoder.encode('let base = 1;\n')), ours: Array.from(encoder.encode('let ours = 1;\n')), theirs: Array.from(encoder.encode('let theirs = 1;\n')), oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1, markerStartLine: 1, markerEndLine: 5, oursLabel: 'ours', theirsLabel: 'theirs' },
+    { ancestor: null, ours: [], theirs: [], oursStart: 1, oursEnd: 1, theirsStart: 1, theirsEnd: 1, markerStartLine: 1, markerEndLine: 5, oursLabel: 'ours', theirsLabel: 'theirs' },
   ],
   editor: { content: Array.from(encoder.encode('let ours = 1;\n')),
     hunks: [{ startLine: 0, endLine: 1 }, { startLine: 1, endLine: 1 }],

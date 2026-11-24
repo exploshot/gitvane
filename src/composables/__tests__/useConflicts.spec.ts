@@ -29,7 +29,7 @@ const bothModified: MergeConflict = {
     ancestor: Array.from(encoder.encode('let base = 1;\n')),
     ours: Array.from(encoder.encode('let ours = 1;\n')),
     theirs: Array.from(encoder.encode('let theirs = 1;\n')),
-    oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1,
+    oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1, markerStartLine: 1, markerEndLine: 5, oursLabel: 'ours', theirsLabel: 'theirs',
   }],
   editor: { content: Array.from(encoder.encode('let ours = 1;\n')), hunks: [{ startLine: 0, endLine: 1 }],
     oursProvenance: ['ours'], theirsProvenance: ['theirs'] },
@@ -192,7 +192,7 @@ describe('useConflicts rows', () => {
     const source = bothModified.hunks[0]
     if (source === undefined) throw new Error('text fixture needs a hunk')
     const ours = conflictRow({ ...bothModified, hunks: [{ ...source, oursStart: 1, oursEnd: 1 }] })
-    const theirs = conflictRow({ ...bothModified, hunks: [{ ...source, theirsStart: 0, theirsEnd: 0 }] })
+    const theirs = conflictRow({ ...bothModified, hunks: [{ ...source, theirsStart: 0, theirsEnd: 0, markerStartLine: 1, markerEndLine: 5, oursLabel: 'ours', theirsLabel: 'theirs' }] })
     expect(ours.editor).toEqual({ kind: 'unavailable' })
     expect(theirs.editor).toEqual({ kind: 'unavailable' })
   })
@@ -207,7 +207,7 @@ describe('useConflicts rows', () => {
       ...bothModified,
       ours: blob('ours-context', ours),
       theirs: blob('theirs-context', theirs),
-      hunks: [{ ...source, oursStart: 2, oursEnd: 3, theirsStart: 2, theirsEnd: 3 }],
+      hunks: [{ ...source, oursStart: 2, oursEnd: 3, theirsStart: 2, theirsEnd: 3, markerStartLine: 1, markerEndLine: 5, oursLabel: 'ours', theirsLabel: 'theirs' }],
       editor: { content: Array.from(encoder.encode(working)),
         hunks: [{ startLine: 3, endLine: 4 }],
         oursProvenance: ['common', 'ours', 'ours', 'common'],

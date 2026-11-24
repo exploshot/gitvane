@@ -308,7 +308,11 @@ fn conflict_file(
     let hunk_bytes = hunks
         .iter()
         .map(|hunk| {
-            hunk.ours.len() + hunk.theirs.len() + hunk.ancestor.as_ref().map_or(0, Vec::len)
+            hunk.ours.len()
+                + hunk.theirs.len()
+                + hunk.ancestor.as_ref().map_or(0, Vec::len)
+                + hunk.ours_label.len()
+                + hunk.theirs_label.len()
         })
         .sum();
     reserve_conflict_content(content_bytes, hunk_bytes)?;

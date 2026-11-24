@@ -131,6 +131,8 @@ const CHERRY_PICK_ABOUT: &str = "Cherry-pick commits onto HEAD";
 const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
 const CONFLICTS_ABOUT: &str = "Inspect and resolve merge conflicts";
 const FETCH_ABOUT: &str = "Fetch refs from a remote";
+const FETCH_REMOTE_HELP: &str =
+    "Remote to fetch from; defaults to the branch upstream remote, else origin";
 const PULL_ABOUT: &str = "Pull the current branch's configured upstream";
 const PUSH_ABOUT: &str = "Push a local branch or revision; defaults to the current branch upstream";
 const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
@@ -461,7 +463,7 @@ pub enum Command {
         update: bool,
         #[arg(long, help = stage::EXACT_HELP, requires = "paths", conflicts_with = "hunk")]
         exact: bool,
-        #[arg(short = 'f', long, help = stage::FORCE_HELP, conflicts_with_all = ["hunk", "exact"])]
+        #[arg(short = 'f', long, help = stage::FORCE_HELP, conflicts_with_all = ["hunk", "exact", "update"])]
         force: bool,
     },
     #[command(about = UNSTAGE_ABOUT)]
@@ -503,7 +505,7 @@ pub enum Command {
     },
     #[command(about = FETCH_ABOUT)]
     Fetch {
-        #[arg(help = "Remote to fetch from; defaults to the branch upstream remote, else origin", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+        #[arg(help = FETCH_REMOTE_HELP, value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
         remote_name: Option<String>,
         #[arg(help = "Remove stale remote-tracking references", long)]
         prune: bool,

@@ -81,20 +81,22 @@ async fn stage_tracked(target: &Target) -> Result<Output, Failure> {
     let ReadResult::Status(status) = target.read(ReadOperation::Status {}).await? else {
         return Err(crate::reply::result_mismatch(STAGE_COMMAND));
     };
-    let mut paths = Vec::new();
-    for entry in status.entries {
-        if !matches!(
-            entry.worktree_status,
-            WorkingTreeStatus::Modified | WorkingTreeStatus::Deleted
-        ) {
-            continue;
-        }
-        let staged =
-            target.mutate(MutationOperation::StageFile { path: entry.path.clone() }).await?;
-        if !matches!(staged, MutationResult::StageFile(())) {
+    let paths: Vec<String> = status
+        .entries
+        .into_iter()
+        .filter(|entry| {
+            matches!(
+                entry.worktree_status,
+                WorkingTreeStatus::Modified | WorkingTreeStatus::Deleted
+            )
+        })
+        .map(|entry| entry.path)
+        .collect();
+    for path in &paths {
+        let staged = target.mutate(MutationOperation::StageFile { path: path.clone() }).await?;
+        let MutationResult::StageFile(()) = staged else {
             return Err(crate::reply::result_mismatch(STAGE_COMMAND));
-        }
-        paths.push(entry.path);
+        };
     }
     let text = views::staged(&paths);
     Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)

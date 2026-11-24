@@ -94,6 +94,8 @@ const JOB_CANCEL_COMMAND: &str = "job.cancel";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const PUSH_TARGET_REMOTE_UNSUPPORTED: &str =
     "push without REMOTE and BRANCH requires a local gv process";
+const LOCAL_REMOTE: &str = ".";
+const DEFAULT_FETCH_REMOTE: &str = "origin";
 const FETCH_REMOTE_UNSUPPORTED: &str = "fetch without REMOTE requires a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
@@ -863,38 +865,31 @@ impl Target {
         .await?)
     }
 
-    pub fn configured_push_target(&self) -> Result<shared_types::PushRefspecRequest, Failure> {
+    fn local_path(&self, unsupported: &str) -> Result<&str, Failure> {
         match self {
-            Self::Local(local) => {
-                let path = local.path.to_str().ok_or_else(|| Error::Validation {
-                    reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
-                })?;
-                Ok(git_engine::configured_push_target(
-                    path,
-                    git_engine::GitEnvironmentPolicy::HonourCaller,
-                )?)
-            }
-            Self::Remote(_) => {
-                Err(Error::Validation { reason: PUSH_TARGET_REMOTE_UNSUPPORTED.to_owned() }.into())
-            }
+            Self::Local(local) => local.path.to_str().ok_or_else(|| {
+                Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
+            }),
+            Self::Remote(_) => Err(Error::Validation { reason: unsupported.to_owned() }.into()),
         }
     }
 
+    pub fn configured_push_target(&self) -> Result<shared_types::PushRefspecRequest, Failure> {
+        let path = self.local_path(PUSH_TARGET_REMOTE_UNSUPPORTED)?;
+        Ok(git_engine::configured_push_target(
+            path,
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )?)
+    }
+
     pub fn configured_fetch_remote(&self) -> Result<String, Failure> {
-        match self {
-            Self::Local(local) => {
-                let path = local.path.to_str().ok_or_else(|| Error::Validation {
-                    reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
-                })?;
-                Ok(git_engine::configured_fetch_remote(
-                    path,
-                    git_engine::GitEnvironmentPolicy::HonourCaller,
-                )?)
-            }
-            Self::Remote(_) => {
-                Err(Error::Validation { reason: FETCH_REMOTE_UNSUPPORTED.to_owned() }.into())
-            }
-        }
+        let path = self.local_path(FETCH_REMOTE_UNSUPPORTED)?;
+        let remote =
+            git_engine::pull_remote_name(path, git_engine::GitEnvironmentPolicy::HonourCaller)?;
+        Ok(match remote {
+            Some(remote) if remote != LOCAL_REMOTE => remote,
+            _ => DEFAULT_FETCH_REMOTE.to_owned(),
+        })
     }
 
     pub async fn transport(

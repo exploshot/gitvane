@@ -95,7 +95,11 @@ pub fn pull_remote_name(
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let head = repo.head().map_err(|err| git_err(PULL, err))?;
+    let head = match repo.head() {
+        Ok(head) => head,
+        Err(err) if err.code() == ErrorCode::UnbornBranch => return Ok(None),
+        Err(err) => return Err(git_err(PULL, err)),
+    };
     if !head.is_branch() {
         return Ok(None);
     }

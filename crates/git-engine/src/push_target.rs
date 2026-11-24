@@ -11,8 +11,6 @@ use crate::{
 };
 
 const PUSH: &str = "push";
-const FETCH: &str = "fetch";
-const DEFAULT_FETCH_REMOTE: &str = "origin";
 const PUSH_DEFAULT_CONFIG: &str = "push.default";
 const PUSH_DEFAULT_REMOTE_CONFIG: &str = "remote.pushDefault";
 const BRANCH_CONFIG_PREFIX: &str = "branch.";
@@ -86,32 +84,6 @@ pub fn configured_push_target(
         source_branch: branch_ref.to_owned(),
         destination_branch,
         expected_remote_oid: None,
-    })
-}
-
-pub fn configured_fetch_remote(
-    repo_path: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<String, Error> {
-    let repo = open_repository(repo_path)?;
-    let head = match repo.head() {
-        Ok(head) => head,
-        Err(err) if err.code() == git2::ErrorCode::UnbornBranch => {
-            return Ok(DEFAULT_FETCH_REMOTE.to_owned());
-        }
-        Err(err) => return Err(git_err(FETCH, err)),
-    };
-    if !head.is_branch() {
-        return Ok(DEFAULT_FETCH_REMOTE.to_owned());
-    }
-    let branch_ref = head.name().map_err(|_| validation(INVALID_BRANCH_NAME.to_owned()))?;
-    let branch = branch_ref
-        .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
-        .ok_or_else(|| validation(INVALID_BRANCH_NAME.to_owned()))?;
-    let upstream = branch_upstream_config(&repo, branch_ref, branch, FETCH, environment)?;
-    Ok(match upstream {
-        Some((remote, _)) if remote != LOCAL_REMOTE => remote,
-        _ => DEFAULT_FETCH_REMOTE.to_owned(),
     })
 }
 

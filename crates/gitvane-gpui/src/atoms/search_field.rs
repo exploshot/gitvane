@@ -1,62 +1,9 @@
 use gpui::prelude::*;
-use gpui::{
-    App, ClickEvent, Div, ElementId, Keystroke, SharedString, Stateful, Window, div, px, rgb,
-};
+use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, TooltipExt, icon, icon_sized, pressable};
-use crate::element_ids::KEY_ESCAPE;
+use crate::atoms::{IconName, IconSize, TooltipExt, editable_text, icon, icon_sized, pressable};
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
-
-const BACKSPACE_KEY: &str = "backspace";
-const PASTE_KEY: &str = "v";
-
-pub fn edited_query(query: &str, keystroke: &Keystroke, cx: &App) -> Option<String> {
-    edit(query.to_owned(), keystroke, false, cx)
-}
-
-pub(crate) fn edit(
-    mut edited: String,
-    keystroke: &Keystroke,
-    multiline: bool,
-    cx: &App,
-) -> Option<String> {
-    let is_paste =
-        keystroke.key == PASTE_KEY && (keystroke.modifiers.platform || keystroke.modifiers.control);
-    if !is_paste {
-        return typed(edited, keystroke);
-    }
-    let pasted = cx.read_from_clipboard()?.text()?;
-    if multiline {
-        edited.push_str(&pasted);
-    } else {
-        edited.extend(pasted.chars().filter(|character| !character.is_control()));
-    }
-    Some(edited)
-}
-
-pub fn edited_filter(query: &str, keystroke: &Keystroke, cx: &App) -> Option<String> {
-    if keystroke.key == KEY_ESCAPE {
-        return (!query.is_empty()).then(String::new);
-    }
-    edited_query(query, keystroke, cx)
-}
-
-fn typed(mut edited: String, keystroke: &Keystroke) -> Option<String> {
-    if keystroke.modifiers.control || keystroke.modifiers.platform {
-        return None;
-    }
-    match (keystroke.key.as_str(), &keystroke.key_char) {
-        (BACKSPACE_KEY, _) => {
-            edited.pop();
-        }
-        (_, Some(text)) if text.chars().all(|character| !character.is_control()) => {
-            edited.push_str(text);
-        }
-        _ => return None,
-    }
-    Some(edited)
-}
 
 pub fn search_field(
     id: impl Into<ElementId>,
@@ -64,10 +11,9 @@ pub fn search_field(
     placeholder: &'static str,
     focused: bool,
 ) -> Stateful<gpui::Div> {
-    if text.is_empty() {
-        return placeholder_field(id, placeholder, focused);
-    }
-    field(id, shown_text().child(SharedString::from(text.to_owned())), focused)
+    let id = id.into();
+    let shown = editable_text(&id, text, placeholder, focused);
+    field(id, shown, focused)
 }
 
 pub struct FilterTrailer {
@@ -117,14 +63,10 @@ pub fn placeholder_field(
     placeholder: &'static str,
     focused: bool,
 ) -> Stateful<gpui::Div> {
-    field(id, shown_text().text_color(rgb(theme::palette().text_muted)).child(placeholder), focused)
+    search_field(id, "", placeholder, focused)
 }
 
-fn shown_text() -> gpui::Div {
-    div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap()
-}
-
-fn field(id: impl Into<ElementId>, shown: gpui::Div, focused: bool) -> Stateful<gpui::Div> {
+fn field(id: ElementId, shown: gpui::Div, focused: bool) -> Stateful<gpui::Div> {
     let border = if focused { theme::palette().text_muted } else { theme::palette().border };
     div()
         .id(id)
@@ -141,5 +83,5 @@ fn field(id: impl Into<ElementId>, shown: gpui::Div, focused: bool) -> Stateful<
         .bg(rgb(theme::palette().surface))
         .text_sm()
         .child(icon(IconName::Search, theme::palette().text_muted))
-        .child(shown)
+        .child(shown.flex_1().min_w_0().overflow_hidden().whitespace_nowrap())
 }

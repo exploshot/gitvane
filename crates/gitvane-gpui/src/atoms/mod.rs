@@ -56,8 +56,7 @@ pub use ref_chip::{ChipColors, ref_chip, ref_count_pill, ref_glyph, tone_colors}
 pub use reveal::reveal_spring;
 pub use row_state::{hover_wash, selected_row, selected_wash};
 pub use search_field::{
-    FilterTrailer, counted_search_field, edited_filter, edited_query, placeholder_field,
-    search_counter, search_field,
+    FilterTrailer, counted_search_field, placeholder_field, search_counter, search_field,
 };
 pub use skeleton::skeleton_line;
 pub use slider::{percent_slider, slider_percent, slider_state};
@@ -71,7 +70,8 @@ pub use surface::{
 };
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab};
 pub use text_input::{
-    FieldKey, edited_text, field_key, text_input, text_input_embedded, text_input_flagged,
+    FieldKey, editable_text, edited_filter, edited_query, edited_text, field_key, text_input,
+    text_input_embedded, text_input_flagged,
 };
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;

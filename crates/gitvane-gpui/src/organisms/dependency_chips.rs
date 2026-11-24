@@ -1,18 +1,15 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div};
+use gpui::{Div, div};
 
-use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, badge, button, count_badge, pressable, tab_pill,
-};
+use crate::atoms::{ActionHandler, ButtonKind, action_click, badge, button};
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_CHIPS_SELECTOR, DEPENDENCIES_CLEAR_ID, DEPENDENCIES_DELTA_SUMMARY_SELECTOR,
-    dependencies_chip_id,
 };
 use crate::model::{
     CHIP_FACETS, DependencyAction, DependencyCompareSummary, DependencyInventoryView,
 };
-use crate::molecules::advisory_chips;
+use crate::molecules::{advisory_chips, dependency_facet_chip};
 
 fn summary_row(summary: &DependencyCompareSummary) -> Div {
     div()
@@ -43,19 +40,7 @@ pub fn dependency_chips(
         .children(CHIP_FACETS.into_iter().filter_map(|(value, label)| {
             let row =
                 view.facets.iter().flat_map(|group| &group.rows).find(|row| row.value == value)?;
-            let body = div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .child(SharedString::from(label))
-                .child(count_badge(row.count.to_string()));
-            Some(pressable(
-                tab_pill(body, row.selected),
-                dependencies_chip_id(&value.slug()),
-                true,
-                action_click(on_action, DependencyAction::ToggleFacet(value)),
-            ))
+            Some(dependency_facet_chip(row, label, on_action))
         }))
         .children(view.summary.as_ref().map(summary_row))
         .when(view.filtered, |chips| {

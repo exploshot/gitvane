@@ -2,9 +2,9 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{
-    ActionHandler, IconName, IconSize, action_click, count_badge, icon_sized, pressable,
+    ActionHandler, IconName, IconSize, action_click, count_badge, icon_sized, pressable, tab_pill,
 };
-use crate::element_ids::dependencies_facet_id;
+use crate::element_ids::{dependencies_chip_id, dependencies_facet_id};
 use crate::model::{DependencyAction, FacetRowView};
 use crate::theme;
 
@@ -29,6 +29,26 @@ pub fn dependency_facet_row(
     pressable(
         body,
         dependencies_facet_id(&row.value.slug()),
+        true,
+        action_click(on_action, DependencyAction::ToggleFacet(row.value)),
+    )
+}
+
+pub fn dependency_facet_chip(
+    row: &FacetRowView,
+    label: &'static str,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Stateful<Div> {
+    let body = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_xs()
+        .child(SharedString::from(label))
+        .child(count_badge(row.count.to_string()));
+    pressable(
+        tab_pill(body, row.selected),
+        dependencies_chip_id(&row.value.slug()),
         true,
         action_click(on_action, DependencyAction::ToggleFacet(row.value)),
     )

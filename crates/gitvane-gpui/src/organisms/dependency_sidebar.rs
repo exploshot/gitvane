@@ -79,32 +79,38 @@ fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
     section(
         copy::DEPENDENCY_SECTION_VIEW,
         [
-            switch(
+            (
                 DEPENDENCIES_GROUP_SWITCH_ID,
                 copy::DEPENDENCY_GROUP_BY_RISK,
                 props.group_by_risk,
                 DependencyAction::ToggleGroupByRisk,
-                on_action,
             ),
-            switch(
+            (
                 DEPENDENCIES_COMPARE_SWITCH_ID,
                 copy::DEPENDENCY_COMPARE_REFS,
                 props.comparing,
                 DependencyAction::ToggleCompare,
-                on_action,
             ),
-        ],
+        ]
+        .map(|(id, label, on, action)| switch(id, label, on, action, on_action)),
     )
 }
 
 fn ref_row(
-    selector: &'static str,
-    label: &'static str,
     side: RefSide,
-    value: Option<&str>,
     refs: &DependencyRefsView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
+    let (selector, label, value) = match side {
+        RefSide::Base => {
+            (DEPENDENCIES_REF_BASE_SELECTOR, copy::DEPENDENCY_REF_BASE_LABEL, refs.base.as_deref())
+        }
+        RefSide::Head => (
+            DEPENDENCIES_REF_HEAD_SELECTOR,
+            copy::DEPENDENCY_REF_HEAD_LABEL,
+            Some(refs.head.as_str()),
+        ),
+    };
     select_row(
         selector,
         label,
@@ -127,22 +133,8 @@ fn refs_section(refs: &DependencyRefsView, on_action: &ActionHandler<DependencyA
     section(
         copy::DEPENDENCY_COMPARE_REFS,
         [
-            ref_row(
-                DEPENDENCIES_REF_BASE_SELECTOR,
-                copy::DEPENDENCY_REF_BASE_LABEL,
-                RefSide::Base,
-                refs.base.as_deref(),
-                refs,
-                on_action,
-            ),
-            ref_row(
-                DEPENDENCIES_REF_HEAD_SELECTOR,
-                copy::DEPENDENCY_REF_HEAD_LABEL,
-                RefSide::Head,
-                Some(&refs.head),
-                refs,
-                on_action,
-            ),
+            ref_row(RefSide::Base, refs, on_action),
+            ref_row(RefSide::Head, refs, on_action),
             div().child(icon_button(
                 DEPENDENCIES_REF_SWAP_ID,
                 IconName::GitCompareArrows,

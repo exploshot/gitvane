@@ -27,8 +27,8 @@ KILL_SILENCE_SECONDS = 1
 HANG_SILENCE_SECONDS = 0.25
 PROBE_SILENCE_SECONDS = 0.2
 LAUNCH_SILENCE_SECONDS = 3
-DRAIN_SILENCE_SECONDS = 2
 DRAIN_PROBE_SECONDS = 1
+DRAIN_SILENCE_SECONDS = ceiling(DRAIN_PROBE_SECONDS)
 RESOLVER_SILENCE_SECONDS = 0.25
 ARCHIVE_PREPARATION_SECONDS = 10.0
 ARCHIVE_POLL_SECONDS = 0.01
@@ -531,7 +531,8 @@ class GateSupervisorTests(unittest.TestCase):
                 gate.probe_command([sys.executable, '-c', helper, str(pid)])
             try:
                 with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': str(DRAIN_PROBE_SECONDS)}):
-                    with mock.patch.object(gate, 'managed_environment', side_effect=preflight):
+                    with mock.patch.object(gate, 'managed_environment', side_effect=preflight), \
+                            self.started_when(lambda _process: pid.exists() and pid.read_text(), []):
                         started = time.monotonic()
                         self.assertEqual(gate.run(args), 1)
                         elapsed = time.monotonic() - started

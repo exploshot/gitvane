@@ -222,7 +222,12 @@ pub async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure
     {
         path_history(target, Some(1), None, oneline, refs, paths).await?;
     }
-    Output::new(COMMAND, &ReadResult::GraphPage(page), text)
+    let cursor_line = page.next_cursor.as_ref().map(cursor_line);
+    let output = Output::new(COMMAND, &ReadResult::GraphPage(page), text)?;
+    match cursor_line {
+        Some(line) if oneline && !complete_history => Ok(output.with_stderr(line)),
+        _ => Ok(output),
+    }
 }
 
 async fn path_history(
@@ -387,12 +392,11 @@ async fn path_history(
         text.push_str(&views::sanitize(&entry.summary));
         text.push('\n');
     }
-    if !oneline && let Some(cursor) = next_cursor.as_ref() {
-        text.push_str(NEXT_PREFIX);
-        text.push_str(&views::sanitize(&cursor_hint(cursor)));
-        text.push('\n');
+    let cursor_line = next_cursor.as_ref().map(cursor_line);
+    if !oneline && let Some(line) = cursor_line.as_deref() {
+        text.push_str(line);
     }
-    Output::new(
+    let output = Output::new(
         COMMAND,
         &PathLogPage {
             operation: PATH_HISTORY_OPERATION,
@@ -403,7 +407,15 @@ async fn path_history(
             },
         },
         text,
-    )
+    )?;
+    match cursor_line {
+        Some(line) if oneline => Ok(output.with_stderr(line)),
+        _ => Ok(output),
+    }
+}
+
+fn cursor_line(cursor: &GraphCursor) -> String {
+    format!("{NEXT_PREFIX}{}\n", views::sanitize(&cursor_hint(cursor)))
 }
 
 async fn path_history_entries(

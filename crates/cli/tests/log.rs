@@ -293,9 +293,9 @@ fn path_log_filters_history_and_pages_with_json_request_echo() {
     let human =
         gv_in(&fixture.path, ["log", "--oneline", "--limit", PATH_LOG_LIMIT, "--", TRACKED]);
     assert!(human.status.success());
+    assert_eq!(String::from_utf8(human.stderr.clone()).unwrap(), format!("next {cursor}\n"));
     let human = String::from_utf8(human.stdout).unwrap();
-    let lines = human.lines().collect::<Vec<_>>();
-    assert_eq!(lines.len(), 2);
+    assert_eq!(human.lines().count(), commits.len());
     assert!(!human.contains("next "));
     let (exit, reply) = json_in(
         &fixture.path,
@@ -2275,8 +2275,9 @@ fn emitted_log_cursor_pages_large_history_to_the_unpaged_log() {
         let output = gv_in(&fixture.path, args);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let rendered = String::from_utf8(output.stdout).unwrap();
+        let diagnostics = String::from_utf8(output.stderr).unwrap();
         cursor = None;
-        for line in rendered.split_inclusive('\n') {
+        for line in rendered.split_inclusive('\n').chain(diagnostics.split_inclusive('\n')) {
             match line.strip_prefix(NEXT_LINE_PREFIX) {
                 Some(value) => {
                     let value = value.trim_end();
@@ -2409,8 +2410,10 @@ fn paged_graph_and_oneline_logs_concatenate_to_the_unpaged_git_log() {
                 let output = gv_in(&fixture.path, &args);
                 assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
                 let rendered = String::from_utf8(output.stdout).unwrap();
+                let diagnostics = String::from_utf8(output.stderr).unwrap();
                 cursor = None;
-                for line in rendered.split_inclusive('\n') {
+                for line in rendered.split_inclusive('\n').chain(diagnostics.split_inclusive('\n'))
+                {
                     match line.strip_prefix(NEXT_LINE_PREFIX) {
                         Some(value) => cursor = Some(value.trim_end().to_owned()),
                         None => text.push_str(line),
@@ -2614,6 +2617,7 @@ fn multi_tip_hidden_graph_pages_match_git_order_and_text() {
         let output = gv_in(&fixture.path, &args);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let rendered = String::from_utf8(output.stdout).unwrap();
+        let diagnostics = String::from_utf8(output.stderr).unwrap();
         let (exit, reply) = json_in(&fixture.path, &args);
         assert_eq!(exit, 0, "{reply}");
         let page = &reply["result"]["data"];
@@ -2624,7 +2628,11 @@ fn multi_tip_hidden_graph_pages_match_git_order_and_text() {
         assert!(pages <= LANE_COMMITS);
         assert_eq!(actual, expected[..actual.len()], "page {pages}");
         cursor = next_cursor(page);
-        text.push_str(&page_text(&rendered, cursor.as_deref()));
+        assert_eq!(
+            diagnostics,
+            cursor.as_deref().map(|cursor| format!("next {cursor}\n")).unwrap_or_default()
+        );
+        text.push_str(&rendered);
         if cursor.is_none() {
             break;
         }

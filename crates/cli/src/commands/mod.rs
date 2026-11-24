@@ -336,6 +336,8 @@ pub enum Command {
     Show {
         #[arg(help = "Revision to show", value_parser = crate::parse_text)]
         revision: String,
+        #[arg(long, help = "Show commit metadata without the patch")]
+        no_patch: bool,
     },
     #[command(about = GRAPH_ABOUT)]
     Graph {
@@ -984,7 +986,7 @@ async fn dispatch(
         }
         Command::Changelog { range } => changelog::run(target, &range).await,
         Command::Blame { path, rev } => log::blame(target, &path, rev.as_deref()).await,
-        Command::Show { revision } => show::run(target, &revision).await,
+        Command::Show { revision, no_patch } => show::run(target, &revision, no_patch).await,
         Command::Graph { command: Some(command), limit, cursor, solo_ref, hidden_ref, pinned } => {
             if limit.is_some()
                 || cursor.is_some()

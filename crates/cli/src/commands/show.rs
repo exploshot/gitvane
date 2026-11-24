@@ -25,7 +25,7 @@ struct ShowListing {
     data: ShowResult,
 }
 
-pub async fn run(target: &Target, revision: &str) -> Result<Output, Failure> {
+pub async fn run(target: &Target, revision: &str, no_patch: bool) -> Result<Output, Failure> {
     if let Some((revision, path)) = revision.split_once(':') {
         return file_at_revision(target, revision, path).await;
     }
@@ -45,13 +45,25 @@ pub async fn run(target: &Target, revision: &str) -> Result<Output, Failure> {
         .into_iter()
         .next()
         .ok_or_else(|| Error::RevisionNotFound { revision: revision.to_owned() })?;
+    if no_patch {
+        let text = format!(
+            "{COMMIT_PREFIX}{}\n{}",
+            views::sanitize(&commit.sha),
+            views::sanitize(&commit.summary)
+        );
+        return Output::new(
+            COMMAND,
+            &ShowListing { operation: COMMAND, data: ShowResult { commit, files: Vec::new() } },
+            text,
+        );
+    }
     let diff_target = match commit.parents.first() {
         Some(parent) => DiffTarget::TreeToTree { old_sha: parent.clone(), new_sha: sha },
         None => DiffTarget::EmptyTreeToTree { new_sha: sha },
     };
     let result =
         target.read_diff_with_progress(ReadOperation::Diff { target: diff_target }).await?;
-    let ReadResult::Diff(files) = result else {
+    let ReadResult::Diff(mut files) = result else {
         return Err(result_mismatch(COMMAND));
     };
     let text = format!(
@@ -60,6 +72,11 @@ pub async fn run(target: &Target, revision: &str) -> Result<Output, Failure> {
         views::sanitize(&commit.summary),
         views::diff_patch(&files)
     );
+    files
+        .iter_mut()
+        .flat_map(|file| file.hunks.iter_mut())
+        .flat_map(|hunk| hunk.lines.iter_mut())
+        .for_each(|line| line.raw_content.clear());
     Output::new(
         COMMAND,
         &ShowListing { operation: COMMAND, data: ShowResult { commit, files } },

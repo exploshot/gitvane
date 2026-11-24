@@ -82,7 +82,7 @@ async fn show_rejects_nul_revision_path_before_reading() {
     let fixture = common::repository();
     let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
     let target = Target::open(&global).await.unwrap();
-    let result = show::run(&target, &format!("{}:bad\0path", fixture.head)).await;
+    let result = show::run(&target, &format!("{}:bad\0path", fixture.head), false).await;
     assert!(matches!(result, Err(Failure::Local(Error::Validation { .. }))));
     target.close().await.unwrap();
 }

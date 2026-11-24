@@ -4,12 +4,16 @@ use crate::events::{
     WORKER_OUTPUT_FRAME_EXCEEDS_LIMIT, WORKER_OUTPUT_QUEUE_EXHAUSTED,
     client_clone_progress_channel, client_invalidation_channel, client_worker_output_channel,
 };
-use shared_types::remote_catalog::{MAX_GRANT_CATALOG_BYTES, RepositoryGrants};
+use shared_types::remote_catalog::{
+    MAX_GRANT_CATALOG_BYTES, MAX_GRANTED_REPOSITORIES, RepositoryGrants,
+};
 use shared_types::remote_clone::{
     CloneProgressFrame, CloneProgressOrder, MAX_CLONE_PROGRESS_BYTES,
 };
 use shared_types::remote_connect::RemoteLossLimit;
-use shared_types::remote_events::{InvalidationOrder, MAX_INVALIDATION_BYTES, ServerMessage};
+use shared_types::remote_events::{
+    InvalidationOrder, MAX_INVALIDATION_BYTES, RepositoryInvalidation, ServerMessage,
+};
 use shared_types::remote_leases::LeaseControlOperation;
 use shared_types::remote_workers::{
     MAX_WORKER_OUTPUT_FRAME_BYTES, WORKER_LAUNCH_NOT_ACKNOWLEDGED, WorkerControlOperation,
@@ -54,6 +58,9 @@ const LOCAL_DAEMON_AUTH_HOST: &str = "GitVane daemon";
 const WIDEST_PROVISIONAL_REQUEST_ID: u64 = u64::MAX;
 const OUTCOME_UNKNOWN: &str =
     "Request outcome is unknown; inspect repository state before retrying";
+const MAX_PARKED_INVALIDATIONS: usize = 64;
+const GRANT_REFUSED: &str = "remote grant is not an admissible repository grant";
+const GRANTS_UNAVAILABLE: &str = "granted repositories unavailable";
 const SOCKET_READ_FAILED: &str = "remote socket read failed";
 const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
 
@@ -241,10 +248,13 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     }
 
     pub fn admit_grant(&self, grant_id: RemoteGrantId) -> Result<()> {
-        self.granted
-            .lock()
-            .map_err(|_| transport("granted repositories unavailable"))?
-            .insert(grant_id);
+        let mut granted = self.granted.lock().map_err(|_| transport(GRANTS_UNAVAILABLE))?;
+        if grant_id == self.catalog.host_grant_id
+            || (granted.len() >= MAX_GRANTED_REPOSITORIES && !granted.contains(&grant_id))
+        {
+            return Err(transport(GRANT_REFUSED));
+        }
+        granted.insert(grant_id);
         Ok(())
     }
 
@@ -442,6 +452,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
     let DriverSession { welcome, granted } = session;
     let SessionOutcome { loss_limit, terminal } = outcome;
     let mut event_order = InvalidationOrder::default();
+    let mut parked: Vec<RepositoryInvalidation> = Vec::new();
     let mut progress_order = CloneProgressOrder::default();
     let mut worker_order =
         WorkerOutputOrder::new(welcome.session_id.clone(), welcome.incarnation.clone());
@@ -461,9 +472,8 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             let response = match message {
                                 ServerMessage::Invalidation(event) => {
                                     if text.len() > MAX_INVALIDATION_BYTES { return Err(limited(loss_limit, RemoteLossLimit::InvalidationSize, "invalidation frame exceeds limit")); }
-                                    if !granted.lock().map_err(|_| transport("granted repositories unavailable"))?.contains(&event.grant_id) { return Err(transport("invalidation references an ungranted repository")); }
-                                    event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
-                                    streams.invalidations.publish(event)?;
+                                    parked.push(event);
+                                    release_admitted(&mut parked, &granted, &mut event_order, &welcome, &streams)?;
                                     continue;
                                 }
                                 ServerMessage::Progress(frame) => {
@@ -543,6 +553,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                     }
                 }
                 _ = tick.tick() => {
+                    release_admitted(&mut parked, &granted, &mut event_order, &welcome, &streams)?;
                     for entry in pending.values_mut() {
                         let now = Instant::now();
                         if now >= entry.deadline {
@@ -590,6 +601,32 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
         }
     }
     result
+}
+
+fn release_admitted(
+    parked: &mut Vec<RepositoryInvalidation>,
+    granted: &StdMutex<BTreeSet<RemoteGrantId>>,
+    order: &mut InvalidationOrder,
+    welcome: &ServerWelcome,
+    streams: &ClientStreams,
+) -> Result<()> {
+    let admitted = granted.lock().map_err(|_| transport(GRANTS_UNAVAILABLE))?.clone();
+    let mut held = Vec::new();
+    let mut blocked = BTreeSet::new();
+    for event in std::mem::take(parked) {
+        if admitted.contains(&event.grant_id) && !blocked.contains(&event.grant_id) {
+            order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
+            streams.invalidations.publish(event)?;
+        } else {
+            blocked.insert(event.grant_id.clone());
+            held.push(event);
+        }
+    }
+    if held.len() > MAX_PARKED_INVALIDATIONS {
+        return Err(transport("invalidation references an ungranted repository"));
+    }
+    *parked = held;
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]

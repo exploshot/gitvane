@@ -44,7 +44,7 @@ const HOST: &str = "consent.example.test";
 const USER: &str = "operator";
 const PORT: u16 = 2222;
 const RECENT: &str = "remote://consent.example.test:2222/srv/repo.git?user=operator";
-const OTHER_RECENT: &str = "remote://consent.example.test:2222/srv/other.git?user=operator";
+const OTHER_RECENT: &str = "remote://other.example.test:2222/srv/other.git?user=operator";
 const LOCAL_RECENT: &str = "/srv/local/repo";
 const STAGED_CHILD: &str = "GITVANE_REMOTE_REOPEN_STAGED_CHILD";
 const SSH_CALLS: &str = "ssh-calls";
@@ -117,8 +117,8 @@ fn refusal() -> RpcResponse<RepositoryResult> {
 const DAEMON_VERSION: &str = "test-daemon";
 
 impl RemoteSession for FakeSession {
-    fn endpoints(&self) -> Vec<String> {
-        self.endpoints.clone()
+    fn endpoints(&self) -> Result<Vec<String>, Error> {
+        Ok(self.endpoints.clone())
     }
 
     fn daemon_version(&self) -> String {
@@ -583,22 +583,21 @@ async fn closed_peer_keeps_the_typed_primary_and_attaches_the_cleanup_failure() 
 }
 
 #[tokio::test]
-async fn duplicate_session_cleanup_failure_still_returns_the_existing_endpoint() {
+async fn distinct_hosts_connect_concurrently() {
     let rendezvous = Arc::new(tokio::sync::Barrier::new(2));
-    let connector = FakeConnector::failing_shutdown(Probe::ChangeToken, Some(rendezvous));
+    let connector = Arc::new(FakeConnector {
+        rendezvous: Some(rendezvous),
+        ..FakeConnector::build(Box::new(|_| open_attempt()), Probe::ChangeToken)
+    });
     let (reopener, _reopen) = reopen_over(&connector);
-    let (first, second) =
-        tokio::join!(reopener.connect(RECENT.to_owned()), reopener.connect(RECENT.to_owned()));
-    let adopted = first.unwrap();
-    assert_eq!(second.unwrap(), adopted);
-    assert!(endpoints(&[0, 1]).contains(&adopted));
+    let (first, second) = tokio::join!(
+        reopener.connect(RECENT.to_owned()),
+        reopener.connect(OTHER_RECENT.to_owned())
+    );
+    assert_ne!(first.unwrap(), second.unwrap());
     assert_eq!(connector.connects(), 2);
-    assert_eq!(connector.shutdowns(), 1);
-    assert_eq!(reopener.sessions().unwrap().live_endpoints, HashSet::from([adopted]));
-    let failures = reopener.take_cleanup_failures().unwrap();
-    assert_eq!(failures.len(), 1);
-    assert!(matches!(failures[0], RemoteConnectError::SupervisorStopped));
-    assert!(reopener.take_cleanup_failures().unwrap().is_empty());
+    assert_eq!(connector.shutdowns(), 0);
+    assert_eq!(reopener.sessions().unwrap().live_endpoints.len(), 2);
 }
 
 #[tokio::test]
@@ -625,7 +624,7 @@ async fn session_capacity_refuses_a_new_location() {
     let connector = FakeConnector::open(Probe::ChangeToken);
     let (reopener, reopen) = reopen_over(&connector);
     let paths: Vec<String> = (0..=MAX_REMOTE_SESSIONS)
-        .map(|index| format!("remote://{HOST}:{PORT}/srv/repo-{index}.git?user={USER}"))
+        .map(|index| format!("remote://host-{index}.example.test:{PORT}/srv/repo.git?user={USER}"))
         .collect();
     assert_eq!(paths.len(), MAX_REMOTE_SESSIONS + 1);
     for (index, path) in paths.iter().take(MAX_REMOTE_SESSIONS).enumerate() {

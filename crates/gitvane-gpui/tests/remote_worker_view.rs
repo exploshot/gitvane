@@ -155,8 +155,8 @@ fn no_leases() -> RepositoryResult {
 const DAEMON_VERSION: &str = "test-daemon";
 
 impl RemoteSession for ScriptedSession {
-    fn endpoints(&self) -> Vec<String> {
-        vec![ENDPOINT.to_owned()]
+    fn endpoints(&self) -> Result<Vec<String>, Error> {
+        Ok(vec![ENDPOINT.to_owned()])
     }
 
     fn daemon_version(&self) -> String {

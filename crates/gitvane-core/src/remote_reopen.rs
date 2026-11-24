@@ -68,7 +68,7 @@ pub type RequestFuture<'a> =
     Pin<Box<dyn Future<Output = Result<RpcResponse<RepositoryResult>>> + Send + 'a>>;
 
 pub trait RemoteSession: Send + Sync {
-    fn endpoints(&self) -> Vec<String>;
+    fn endpoints(&self) -> Result<Vec<String>>;
     fn daemon_version(&self) -> String;
     fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_>;
     fn shutdown(&self) -> SessionFuture<'_, ()>;
@@ -79,8 +79,8 @@ pub trait RemoteSession: Send + Sync {
     fn release_worker_output(&self, subscription: u64) -> Result<()>;
     fn worker_output_ended(&self) -> Result<Option<String>>;
     fn subscribe_clone_progress(&self) -> Result<CloneProgressReceiver>;
-    fn catalog(&self) -> Option<RemoteConnectionCatalog> {
-        None
+    fn catalog(&self) -> Result<Option<RemoteConnectionCatalog>> {
+        Ok(None)
     }
     fn closed_peer_report(&self) -> SessionFuture<'_, Option<String>> {
         Box::pin(async { Ok(None) })
@@ -363,6 +363,7 @@ async fn forward_clone_progress(
 
 pub struct HeadlessSession {
     catalog: Arc<Mutex<RemoteConnectionCatalog>>,
+    daemon_version: String,
     resource_bundle_status: ResourceBundleStatus,
     connection: tokio::sync::RwLock<Option<HeadlessRemoteConnection>>,
     outputs: Arc<Mutex<OutputOwner>>,
@@ -387,27 +388,27 @@ impl HeadlessSession {
             let (catalog, outputs) = (Arc::clone(&catalog), Arc::clone(&outputs));
             async move {
                 let ended = forward_worker_output(&catalog, &outputs, frames).await;
-                let disconnected = match catalog.lock() {
-                    Ok(catalog) => {
-                        catalog.disconnected(RemoteDisconnectReason::TransportLost, None)
-                    }
-                    Err(poisoned) => poisoned
-                        .into_inner()
-                        .disconnected(RemoteDisconnectReason::TransportLost, None),
-                };
                 match outputs.lock() {
                     Ok(mut owner) => owner.end(ended.to_string()),
-                    Err(poisoned) => poisoned.into_inner().end(ended.to_string()),
+                    Err(_) => tracing::error!(state = OUTPUT_STATE, "state lock poisoned"),
                 }
-                for event in disconnected {
-                    if let Err(error) = events.publish(&event) {
-                        tracing::warn!(%error, "remote disconnect event delivery failed");
+                match catalog.lock() {
+                    Ok(catalog) => {
+                        for event in
+                            catalog.disconnected(RemoteDisconnectReason::TransportLost, None)
+                        {
+                            if let Err(error) = events.publish(&event) {
+                                tracing::warn!(%error, "remote disconnect event delivery failed");
+                            }
+                        }
                     }
+                    Err(_) => tracing::error!(state = SESSION_STATE, "state lock poisoned"),
                 }
             }
         });
         Ok(Self {
             catalog,
+            daemon_version: connection.catalog().daemon_version().to_owned(),
             resource_bundle_status: connection.resource_bundle_status(),
             connection: tokio::sync::RwLock::new(Some(connection)),
             outputs,
@@ -424,11 +425,8 @@ impl HeadlessSession {
         })
     }
 
-    fn catalog_snapshot(&self) -> RemoteConnectionCatalog {
-        match self.catalog.lock() {
-            Ok(catalog) => catalog.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
+    fn catalog_snapshot(&self) -> Result<RemoteConnectionCatalog> {
+        Ok(self.catalog_state()?.clone())
     }
 
     fn outputs(&self) -> Result<MutexGuard<'_, OutputOwner>> {
@@ -447,20 +445,21 @@ impl Drop for HeadlessSession {
 }
 
 impl RemoteSession for HeadlessSession {
-    fn catalog(&self) -> Option<RemoteConnectionCatalog> {
-        Some(self.catalog_snapshot())
+    fn catalog(&self) -> Result<Option<RemoteConnectionCatalog>> {
+        self.catalog_snapshot().map(Some)
     }
 
-    fn endpoints(&self) -> Vec<String> {
-        self.catalog_snapshot()
+    fn endpoints(&self) -> Result<Vec<String>> {
+        Ok(self
+            .catalog_state()?
             .repositories()
             .iter()
             .map(|repository| repository.endpoint().to_owned())
-            .collect()
+            .collect())
     }
 
     fn daemon_version(&self) -> String {
-        self.catalog_snapshot().daemon_version().to_owned()
+        self.daemon_version.clone()
     }
 
     fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
@@ -513,7 +512,7 @@ impl RemoteSession for HeadlessSession {
             let connection = self.connection.read().await;
             let connection = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
             let operation = RepositoryOperation::LiveControl(LiveOperation::RegisterRepository {
-                label,
+                label: label.clone(),
                 repository_path: path,
             });
             let result = connection.request_host(operation).await.and_then(settle_response)?;
@@ -523,6 +522,9 @@ impl RemoteSession for HeadlessSession {
                 return Err(RemoteConnectError::InvalidCatalog);
             };
             let grant_id = registered.grant_id.ok_or(RemoteConnectError::InvalidCatalog)?;
+            if registered.label != label {
+                return Err(RemoteConnectError::InvalidCatalog);
+            }
             connection.admit_grant(grant_id.clone())?;
             self.catalog.lock().map_err(|_| RemoteConnectError::SupervisorStopped)?.add_repository(
                 grant_id,
@@ -604,11 +606,23 @@ struct LiveSession {
     session: Arc<dyn RemoteSession>,
 }
 
+type HostKey = (String, Option<String>, Option<u16>);
+
+fn host_key(location: &RemoteRecentLocation) -> HostKey {
+    (location.host.clone(), location.user.clone(), location.port)
+}
+
+struct DisplacedRepository {
+    location: RemoteRecentLocation,
+    label: ProtocolText,
+}
+
 #[derive(Default)]
 struct ReopenState {
     sessions: HashMap<RemoteRecentLocation, LiveSession>,
     unreachable: HashSet<RemoteRecentLocation>,
     unreported_cleanup: HashMap<RemoteRecentLocation, RemoteConnectError>,
+    displaced: HashMap<HostKey, Vec<DisplacedRepository>>,
 }
 
 enum Admission {
@@ -620,7 +634,7 @@ enum Admission {
 pub struct SessionRemoteReopener {
     connector: Arc<dyn RemoteSessionConnector>,
     state: Mutex<ReopenState>,
-    connecting: tokio::sync::Mutex<()>,
+    host_locks: Mutex<HashMap<HostKey, Arc<tokio::sync::Mutex<()>>>>,
     events: RepositoryEventHub,
     intents: Intents,
 }
@@ -685,7 +699,7 @@ impl SessionRemoteReopener {
         Self {
             connector,
             state: Mutex::new(ReopenState::default()),
-            connecting: tokio::sync::Mutex::new(()),
+            host_locks: Mutex::new(HashMap::new()),
             events,
             intents: Intents::default(),
         }
@@ -705,6 +719,16 @@ impl SessionRemoteReopener {
             state: SESSION_STATE,
             owner: SESSION_OWNER,
         })
+    }
+
+    fn host_lock(
+        &self,
+        location: &RemoteRecentLocation,
+    ) -> std::result::Result<Arc<tokio::sync::Mutex<()>>, RemoteConnectError> {
+        let mut locks =
+            self.host_locks.lock().map_err(|_| RemoteConnectError::SupervisorStopped)?;
+        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        Ok(Arc::clone(locks.entry(host_key(location)).or_default()))
     }
 
     pub fn session(&self, endpoint: &str) -> Result<Option<Arc<dyn RemoteSession>>> {
@@ -733,7 +757,7 @@ impl SessionRemoteReopener {
             .find(|(_, live)| live.endpoint == endpoint)
             .ok_or(Error::RemoteSessionUnavailable)?;
         let invalid = || crate::live_jobs::connection_failure(RemoteConnectError::InvalidCatalog);
-        let catalog = live.session.catalog().ok_or_else(invalid)?;
+        let catalog = live.session.catalog()?.ok_or_else(invalid)?;
         let binding = catalog
             .repositories()
             .iter()
@@ -757,7 +781,7 @@ impl SessionRemoteReopener {
         .map_err(Error::RemoteHostSpecs)?;
         Ok(RemoteHostSummary {
             daemon_version: live.session.daemon_version(),
-            repositories: live.session.endpoints().len(),
+            repositories: live.session.endpoints()?.len(),
             specs_request,
         })
     }
@@ -801,6 +825,7 @@ impl SessionRemoteReopener {
     pub async fn shutdown_all(&self) -> std::result::Result<(), RemoteConnectError> {
         let sessions: Vec<Arc<dyn RemoteSession>> = {
             let mut state = self.state()?;
+            state.displaced.clear();
             let mut distinct: Vec<Arc<dyn RemoteSession>> = Vec::new();
             for (_, live) in state.sessions.drain() {
                 if !distinct.iter().any(|known| Arc::ptr_eq(known, &live.session)) {
@@ -898,13 +923,28 @@ impl SessionRemoteReopener {
         if let Some(endpoint) = self.reusable_endpoint(&location)? {
             return Ok(endpoint);
         }
-        let _connecting = self.connecting.lock().await;
+        let host_lock = self.host_lock(&location)?;
+        let _host = host_lock.lock().await;
         if let Some(endpoint) = self.reusable_endpoint(&location)? {
             return Ok(endpoint);
         }
         let intent = reconnect_intent(&recent)?;
         if let Some(host) = self.host_session(&location)? {
-            return self.attach_repository(location, &host, &intent).await;
+            let repository = intent.repository();
+            let attached = self
+                .attach_repository(
+                    location.clone(),
+                    &host,
+                    repository.label().clone(),
+                    repository.path().to_owned(),
+                )
+                .await;
+            match attached {
+                Err(RemoteConnectError::Protocol(Error::RemotePeerClosed)) => {
+                    self.discard_session(&host, &location).await?;
+                }
+                settled => return settled,
+            }
         }
         let session = match self.connector.connect(intent.clone()).await {
             Ok(session) => session,
@@ -913,7 +953,58 @@ impl SessionRemoteReopener {
                 return Err(error);
             }
         };
-        self.adopt(location, session, intent).await
+        let endpoint = self.adopt(location.clone(), Arc::clone(&session), intent).await?;
+        self.restore_displaced(&location, &session).await;
+        Ok(endpoint)
+    }
+
+    async fn discard_session(
+        &self,
+        session: &Arc<dyn RemoteSession>,
+        location: &RemoteRecentLocation,
+    ) -> std::result::Result<(), RemoteConnectError> {
+        if self.evict_session(session)?
+            && let Err(cleanup) = session.shutdown().await
+        {
+            self.retain_cleanup_failure(location.clone(), cleanup)?;
+        }
+        Ok(())
+    }
+
+    async fn restore_displaced(
+        &self,
+        primary: &RemoteRecentLocation,
+        session: &Arc<dyn RemoteSession>,
+    ) {
+        let displaced = match self.take_displaced(primary) {
+            Ok(displaced) => displaced,
+            Err(error) => {
+                tracing::warn!(%error, "displaced remote repositories could not be read");
+                return;
+            }
+        };
+        for repository in displaced.into_iter().filter(|known| &known.location != primary) {
+            let path = repository.location.remote_path.clone();
+            let attached = self
+                .attach_repository(repository.location.clone(), session, repository.label, path)
+                .await;
+            if let Err(error) = attached {
+                tracing::warn!(%error, "remote repository could not be re-registered");
+                match self.state() {
+                    Ok(mut state) => {
+                        state.unreachable.insert(repository.location);
+                    }
+                    Err(error) => tracing::warn!(%error, "remote reopen state unavailable"),
+                }
+            }
+        }
+    }
+
+    fn take_displaced(&self, location: &RemoteRecentLocation) -> Result<Vec<DisplacedRepository>> {
+        Ok(match self.state()?.displaced.remove(&host_key(location)) {
+            Some(displaced) => displaced,
+            None => Vec::new(),
+        })
     }
 
     fn host_session(
@@ -936,11 +1027,10 @@ impl SessionRemoteReopener {
         &self,
         location: RemoteRecentLocation,
         host: &Arc<dyn RemoteSession>,
-        intent: &RemoteConnectIntent,
+        label: ProtocolText,
+        path: String,
     ) -> std::result::Result<String, RemoteConnectError> {
-        let repository = intent.repository();
-        let endpoint =
-            host.add_repository(repository.label().clone(), repository.path().to_owned()).await?;
+        let endpoint = host.add_repository(label, path).await?;
         match self.admit(location, &endpoint, host)? {
             Admission::Adopted => Ok(endpoint),
             Admission::Existing(existing) => Ok(existing),
@@ -954,7 +1044,7 @@ impl SessionRemoteReopener {
         session: Arc<dyn RemoteSession>,
         intent: RemoteConnectIntent,
     ) -> std::result::Result<String, RemoteConnectError> {
-        let Some(endpoint) = session.endpoints().into_iter().next() else {
+        let Some(endpoint) = session.endpoints()?.into_iter().next() else {
             return Err(shutdown_after(session, RemoteConnectError::InvalidCatalog).await);
         };
         match self.admit(location.clone(), &endpoint, &session) {
@@ -978,7 +1068,7 @@ impl SessionRemoteReopener {
         session: &Arc<dyn RemoteSession>,
         intent: RemoteConnectIntent,
     ) -> std::result::Result<(), RemoteConnectError> {
-        if let Some(catalog) = session.catalog() {
+        if let Some(catalog) = session.catalog()? {
             self.intents
                 .lock()
                 .map_err(|_| RemoteConnectError::SupervisorStopped)?
@@ -1007,10 +1097,15 @@ impl SessionRemoteReopener {
             intent.port(),
             intent.repository().path(),
         );
-        if let Some(closed) = self.evict_unreachable(event.endpoint())?
-            && let Err(cleanup) = closed.shutdown().await
-        {
-            self.retain_cleanup_failure(location.clone(), cleanup)?;
+        let host_lock = self.host_lock(&location)?;
+        let _host = host_lock.lock().await;
+        match self.session(event.endpoint())? {
+            Some(closed) => self.discard_session(&closed, &location).await?,
+            None => {
+                if let Some(live) = self.host_session(&location)? {
+                    return live.catalog()?.ok_or(RemoteConnectError::InvalidCatalog);
+                }
+            }
         }
         let session = match self.connector.connect(intent.clone()).await {
             Ok(session) => session,
@@ -1019,26 +1114,45 @@ impl SessionRemoteReopener {
                 return Err(error);
             }
         };
-        let Some(catalog) = session.catalog() else {
+        if session.catalog()?.is_none() {
             return Err(shutdown_after(session, RemoteConnectError::InvalidCatalog).await);
-        };
-        self.adopt(location, session, intent).await?;
-        Ok(catalog)
+        }
+        self.adopt(location.clone(), Arc::clone(&session), intent).await?;
+        self.restore_displaced(&location, &session).await;
+        session.catalog()?.ok_or(RemoteConnectError::InvalidCatalog)
     }
 
-    fn evict_unreachable(&self, endpoint: &str) -> Result<Option<Arc<dyn RemoteSession>>> {
+    fn evict_session(&self, session: &Arc<dyn RemoteSession>) -> Result<bool> {
         let mut state = self.state()?;
-        let Some(location) = state
+        let evicted: Vec<RemoteRecentLocation> = state
             .sessions
             .iter()
-            .find(|(_, live)| live.endpoint == endpoint)
+            .filter(|(_, live)| Arc::ptr_eq(&live.session, session))
             .map(|(location, _)| location.clone())
-        else {
-            return Ok(None);
-        };
-        let closed = state.sessions.remove(&location).map(|live| live.session);
-        state.unreachable.insert(location);
-        Ok(closed)
+            .collect();
+        if evicted.is_empty() {
+            return Ok(false);
+        }
+        let catalog = session.catalog()?;
+        for location in evicted {
+            let Some(live) = state.sessions.remove(&location) else { continue };
+            let label = catalog.as_ref().and_then(|catalog| {
+                catalog
+                    .repositories()
+                    .iter()
+                    .find(|binding| binding.endpoint() == live.endpoint)
+                    .map(|binding| binding.label().clone())
+            });
+            if let Some(label) = label {
+                state
+                    .displaced
+                    .entry(host_key(&location))
+                    .or_default()
+                    .push(DisplacedRepository { location: location.clone(), label });
+            }
+            state.unreachable.insert(location);
+        }
+        Ok(true)
     }
 
     async fn open_endpoint(&self, endpoint: String) -> Result<()> {
@@ -1048,14 +1162,15 @@ impl SessionRemoteReopener {
             Ok(_) => Ok(()),
             Err(Error::RemotePeerClosed) => {
                 let primary = closed_peer_failure(session.closed_peer_report().await);
-                match self.evict_unreachable(&endpoint)? {
-                    Some(closed) => match closed.shutdown().await {
+                if self.evict_session(&session)? {
+                    match session.shutdown().await {
                         Ok(()) => Err(primary),
                         Err(cleanup) => {
                             Err(primary.with_cleanup(crate::live_jobs::connection_failure(cleanup)))
                         }
-                    },
-                    None => Err(primary),
+                    }
+                } else {
+                    Err(primary)
                 }
             }
             Err(error) => Err(error),

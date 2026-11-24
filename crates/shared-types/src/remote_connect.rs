@@ -250,15 +250,18 @@ impl RemoteConnectionCatalog {
         repository_path: String,
     ) -> Result<String> {
         if self.repositories.len() >= MAX_GRANTED_REPOSITORIES
+            || !is_valid_ssh_absolute_path(&repository_path)
             || self.repositories.iter().any(|known| known.grant_id == grant_id)
         {
             return Err(Error::InvalidCatalog);
         }
-        let endpoint = format!(
-            "remote://{}/{}",
-            endpoint_key(&self.session_id, &self.incarnation),
-            grant_id.as_str()
-        );
+        let key = endpoint_key(&self.session_id, &self.incarnation);
+        let endpoint = format!("remote://{key}/{}", grant_id.as_str());
+        match parse_repository_endpoint(&endpoint)? {
+            RepositoryEndpoint::Remote { host, port: None, path }
+                if host == key && path == format!("/{}", grant_id.as_str()) => {}
+            _ => return Err(Error::InvalidCatalog),
+        }
         self.repositories.push(RemoteRepositoryBinding {
             endpoint: endpoint.clone(),
             grant_id,

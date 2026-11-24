@@ -290,20 +290,33 @@ impl WorkerFrames for ClientWorkerOutput {
     }
 }
 
+pub trait CatalogSource {
+    fn project(&self, frame: &WorkerOutputFrame) -> Result<RemoteWorkerOutputEvent, ConnectError>;
+}
+
+impl CatalogSource for RemoteConnectionCatalog {
+    fn project(&self, frame: &WorkerOutputFrame) -> Result<RemoteWorkerOutputEvent, ConnectError> {
+        project(self, frame)
+    }
+}
+
+impl CatalogSource for Mutex<RemoteConnectionCatalog> {
+    fn project(&self, frame: &WorkerOutputFrame) -> Result<RemoteWorkerOutputEvent, ConnectError> {
+        let catalog = self.lock().map_err(|_| ConnectError::SupervisorStopped)?;
+        project(&catalog, frame)
+    }
+}
+
 pub async fn forward_worker_output(
-    catalog: &Mutex<RemoteConnectionCatalog>,
+    catalog: &impl CatalogSource,
     outputs: &Mutex<OutputOwner>,
     mut frames: impl WorkerFrames,
 ) -> ConnectError {
     loop {
         let delivered = match frames.next().await {
-            Ok(frame) => catalog
-                .lock()
-                .map_err(|_| ConnectError::SupervisorStopped)
-                .and_then(|catalog| project(&catalog, &frame))
-                .and_then(|event| {
-                    outputs.lock().map_err(|_| ConnectError::SupervisorStopped)?.deliver(event)
-                }),
+            Ok(frame) => catalog.project(&frame).and_then(|event| {
+                outputs.lock().map_err(|_| ConnectError::SupervisorStopped)?.deliver(event)
+            }),
             Err(error) => Err(ConnectError::Protocol(error)),
         };
         if let Err(error) = delivered {

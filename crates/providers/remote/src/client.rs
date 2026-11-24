@@ -206,6 +206,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let streams = ClientStreams { invalidations: events, progress: frames, workers: outputs };
         let loss_limit = Arc::new(OnceLock::new());
         let driver_loss_limit = Arc::clone(&loss_limit);
+        let driver_granted = Arc::clone(&granted);
         let (driver_terminal, terminal) = watch::channel(None);
         let driver = tokio::spawn(async move {
             let _disconnected = CancelOnDrop(disconnected);
@@ -216,7 +217,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 driver_binding,
                 limits,
                 streams,
-                DriverSession { welcome: event_welcome, granted: Arc::clone(&granted) },
+                DriverSession { welcome: event_welcome, granted: driver_granted },
                 SessionOutcome { loss_limit: &driver_loss_limit, terminal: &driver_terminal },
             )
             .await

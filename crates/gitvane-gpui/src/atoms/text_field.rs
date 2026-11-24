@@ -6,9 +6,8 @@ use gpui::{
     App, Div, ElementId, Entity, FocusHandle, Focusable, Global, IntoElement, MouseButton,
     SharedString, Subscription, Window, div, px, rgb,
 };
-use gpui_component::input::{
-    Input, InputBaseState, InputEvent, InputModeKind, InputState, Textarea, TextareaState,
-};
+use gpui_base::input::{InputBaseState, InputModeKind};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 
 use super::pressable::ActionHandler;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;

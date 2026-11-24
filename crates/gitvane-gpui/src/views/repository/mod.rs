@@ -3694,7 +3694,7 @@ impl RepositoryView {
         }
     }
 
-    fn status_column(&self, _window: &Window, cx: &mut Context<Self>) -> Div {
+    fn status_column(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_select: WorkingRowAction = {
             let entity = entity.clone();
@@ -5192,7 +5192,7 @@ impl RepositoryView {
                 &self.inspector,
                 copy::DETAIL_TITLE,
                 &on_intent,
-                self.status_column(window, cx).into_any_element(),
+                self.status_column(cx).into_any_element(),
             )
         } else {
             let panel = commit_detail(

@@ -132,6 +132,8 @@ pub struct TextInput {
     focus_now: bool,
     invalid: bool,
     embedded: bool,
+    masked: bool,
+    readonly: bool,
     handlers: Handlers,
 }
 
@@ -150,6 +152,8 @@ pub fn text_input(
         focus_now: false,
         invalid: false,
         embedded: false,
+        masked: false,
+        readonly: false,
         handlers: Handlers { edit: Rc::new(on_edit), enter: None, focus: None },
     }
 }
@@ -176,6 +180,16 @@ impl TextInput {
 
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
+        self
+    }
+
+    pub fn masked(mut self, masked: bool) -> Self {
+        self.masked = masked;
+        self
+    }
+
+    pub fn readonly(mut self, readonly: bool) -> Self {
+        self.readonly = readonly;
         self
     }
 
@@ -210,12 +224,17 @@ impl RenderOnce for TextInput {
         let placeholder = self.placeholder;
         let multiline = self.height_px.is_some();
         let autofocus = self.autofocus;
+        let masked = self.masked;
         let handlers = Rc::new(RefCell::new(self.handlers.clone()));
         let field = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
             let surface = if multiline {
                 Surface::Area(cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder)))
             } else {
-                Surface::Line(cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)))
+                Surface::Line(
+                    cx.new(|cx| {
+                        InputState::new(window, cx).placeholder(placeholder).masked(masked)
+                    }),
+                )
             };
             let subscription = watch_edits(&surface, &handlers, window, cx);
             if autofocus {
@@ -236,12 +255,14 @@ impl RenderOnce for TextInput {
         let surface_bg = rgb(palette.surface);
         let control = match &field.read(cx).surface {
             Surface::Line(state) => Input::new(state)
+                .readonly(self.readonly)
                 .appearance(!self.embedded)
                 .bg(surface_bg)
                 .w_full()
                 .text_sm()
                 .into_any_element(),
             Surface::Area(state) => Textarea::new(state)
+                .readonly(self.readonly)
                 .appearance(!self.embedded)
                 .bg(surface_bg)
                 .when_some(self.height_px, |area, height_px| area.h(px(height_px)))

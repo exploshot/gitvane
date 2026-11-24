@@ -24,15 +24,6 @@ use crate::molecules::{
 };
 use crate::theme;
 
-fn shown(form: &AccountForm, field: AccountField) -> String {
-    let text = form.text(field);
-    if field.masked() {
-        text.chars().map(|_| copy::ACCOUNT_FIELD_MASK).collect()
-    } else {
-        text.to_owned()
-    }
-}
-
 fn field_row(
     form: &AccountForm,
     field: AccountField,
@@ -42,11 +33,13 @@ fn field_row(
         field.label(),
         text_input(
             account_field_id(field.label()),
-            &shown(form, field),
+            form.text(field),
             field.placeholder(),
             edit_action(on_action, move |text| AccountAction::Edit(field, text)),
         )
         .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
+        .masked(field.masked())
+        .readonly(field == AccountField::BaseUrl && form.editing().is_some())
         .on_enter_action(on_action, enter_action(field)),
     )
 }

@@ -509,6 +509,7 @@ fn file_body(file: FileText<'_>) -> AnyElement {
         path: file.path,
         input: text_input(FILE_VIEW_ID, file.content, copy::SOURCE_PLACEHOLDER, |_, _, _| {})
             .multiline(theme::SOURCE_EDITOR_MIN_HEIGHT_PX)
+            .readonly(true)
             .into_any_element(),
         dirty: false,
         saving: false,

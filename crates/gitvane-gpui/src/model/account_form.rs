@@ -378,10 +378,6 @@ impl AccountForm {
     }
 
     pub fn set_text(&mut self, field: AccountField, text: String) {
-        if self.editing.is_some() && field == AccountField::BaseUrl {
-            return;
-        }
-        let text = if field.masked() { unmask(self.text(field), &text) } else { text };
         match field {
             AccountField::ApiOrigin => self.api_origin = text,
             AccountField::WebOrigin => self.web_origin = text,
@@ -510,25 +506,4 @@ pub fn sign_in_failure_detail(status: &ProviderSignInStatus) -> String {
         Some(failure) => failure.message.clone(),
         None => copy::sign_in_failure(status.state).to_owned(),
     }
-}
-
-fn unmask(stored: &str, edited: &str) -> String {
-    let stored: Vec<char> = stored.chars().collect();
-    let edited: Vec<char> = edited.chars().collect();
-    let leading = edited
-        .iter()
-        .take_while(|shown| **shown == copy::ACCOUNT_FIELD_MASK)
-        .count()
-        .min(stored.len());
-    if leading == edited.len() {
-        return stored[..leading].iter().collect();
-    }
-    let trailing = edited
-        .iter()
-        .rev()
-        .take_while(|shown| **shown == copy::ACCOUNT_FIELD_MASK)
-        .count()
-        .min(stored.len() - leading);
-    let typed = &edited[leading..edited.len() - trailing];
-    stored[..leading].iter().chain(typed).chain(&stored[stored.len() - trailing..]).collect()
 }

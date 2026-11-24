@@ -87,7 +87,6 @@ pub const ACCOUNT_PREFIXES_UNAVAILABLE: &str =
     "Project key overrides are set per repository in its settings";
 pub const ACCOUNT_BIND_PREFIXES: &str = "Save override";
 pub const ACCOUNT_CLEAR_PREFIXES: &str = "Clear override";
-pub const ACCOUNT_FIELD_MASK: char = '•';
 pub const ACCOUNT_FORM_INCOMPLETE: &str = "The connection form is incomplete";
 pub const ACCOUNT_FORM_GROUP: &str = "settings-account-form";
 pub const ACCOUNT_CREDENTIAL_PENDING: &str = "Keychain access is waiting for approval.";

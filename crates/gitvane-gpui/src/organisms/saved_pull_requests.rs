@@ -86,6 +86,7 @@ fn field(
     } else {
         input
     };
+    let input = input.autofocus(matches!(field, SavedField::FilterName | SavedField::ViewName));
     labeled_input(label, input).debug_selector(move || id.to_owned())
 }
 

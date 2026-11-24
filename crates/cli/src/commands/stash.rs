@@ -1,4 +1,4 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, OperationResult, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -51,12 +51,6 @@ struct AppliedStash {
 struct ShownStash {
     stats: Vec<DiffFileStats>,
     files: Vec<DiffFile>,
-}
-
-#[derive(Serialize)]
-struct OperationResult<T> {
-    operation: &'static str,
-    data: T,
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]

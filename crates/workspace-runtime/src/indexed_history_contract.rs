@@ -45,6 +45,12 @@ fn file_path(path: &str) -> bool {
             .all(|component| !component.is_empty() && component != "." && component != "..")
 }
 
+fn optional_revision(revision: Option<&str>) -> bool {
+    revision.is_none_or(|value| {
+        !value.is_empty() && value.len() <= REVISION_BYTES && !value.chars().any(char::is_control)
+    })
+}
+
 fn invalid(reason: &'static str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
@@ -258,38 +264,21 @@ impl ReadOperation {
                     .contains(stale_after_days)
             }
             Self::FileHistory { path, revision } => {
-                file_path(path)
-                    && revision.as_ref().is_none_or(|value| {
-                        !value.is_empty()
-                            && value.len() <= REVISION_BYTES
-                            && !value.chars().any(char::is_control)
-                    })
+                file_path(path) && optional_revision(revision.as_deref())
             }
             Self::FileAtRevision { path, revision } => {
-                file_path(path)
-                    && !revision.is_empty()
-                    && revision.len() <= REVISION_BYTES
-                    && !revision.chars().any(char::is_control)
+                file_path(path) && optional_revision(Some(revision))
             }
             Self::ListFiles { revision, pathspecs } => {
                 pathspecs.len() <= STAGED_PATHS
                     && pathspecs.iter().all(|spec| file_path(spec.trim_end_matches('/')))
-                    && revision.as_ref().is_none_or(|value| {
-                        !value.is_empty()
-                            && value.len() <= REVISION_BYTES
-                            && !value.chars().any(char::is_control)
-                    })
+                    && optional_revision(revision.as_deref())
             }
             Self::GraphRefsPage { request } => {
                 snapshot(&request.snapshot_id) && request.offset <= FILTER_REFS as u32
             }
             Self::FileBlame { path, revision } => {
-                file_path(path)
-                    && revision.as_ref().is_none_or(|value| {
-                        !value.is_empty()
-                            && value.len() <= REVISION_BYTES
-                            && !value.chars().any(char::is_control)
-                    })
+                file_path(path) && optional_revision(revision.as_deref())
             }
             Self::Remotes { .. }
             | Self::ResolveRepositoryProviderLink { .. }

@@ -384,6 +384,12 @@ pub fn result_mismatch(command: &'static str) -> Failure {
     })
 }
 
+#[derive(Serialize)]
+pub struct OperationResult<T> {
+    pub operation: &'static str,
+    pub data: T,
+}
+
 #[derive(Debug)]
 pub struct Output {
     pub command: &'static str,
@@ -416,11 +422,6 @@ impl Output {
             failure: None,
             raw_text: false,
         })
-    }
-
-    pub fn raw_text(mut self) -> Self {
-        self.raw_text = true;
-        self
     }
 
     pub fn with_exit_class(mut self, class: ErrorClass) -> Self {

@@ -2,8 +2,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use git2::{
-    BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Repository, Sort, Tree,
-    TreeWalkMode, TreeWalkResult,
+    BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Pathspec, PathspecFlags,
+    Repository, Sort, Tree,
 };
 use shared_errors::Error;
 use shared_types::{FileBlame, FileBlameLine, FileHistoryEntry};
@@ -145,40 +145,25 @@ pub fn list_files(
     pathspecs: &[String],
 ) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let mut raw_paths: Vec<Vec<u8>> = Vec::new();
-    match revision {
+    let pathspec = Pathspec::new(pathspecs).map_err(|error| git_err(OPERATION, error))?;
+    let matched = match revision {
         None => {
             let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-            raw_paths.extend(index.iter().map(|entry| entry.path));
+            pathspec.match_index(&index, PathspecFlags::DEFAULT)
         }
         Some(_) => {
             let tree = revision_commit(&repo, revision)?
                 .tree()
                 .map_err(|error| git_err(OPERATION, error))?;
-            tree.walk(TreeWalkMode::PreOrder, |root, entry| {
-                if entry.kind() != Some(ObjectType::Tree) {
-                    let mut path = root.as_bytes().to_vec();
-                    path.extend_from_slice(entry.name_bytes());
-                    raw_paths.push(path);
-                }
-                TreeWalkResult::Ok
-            })
-            .map_err(|error| git_err(OPERATION, error))?;
+            pathspec.match_tree(&tree, PathspecFlags::DEFAULT)
         }
     }
-    let prefixes: Vec<&str> = pathspecs.iter().map(|spec| spec.trim_end_matches('/')).collect();
+    .map_err(|error| git_err(OPERATION, error))?;
     let mut selected = BTreeSet::new();
-    for raw in raw_paths {
-        let path = String::from_utf8(raw)
-            .map_err(|error| refused(&String::from_utf8_lossy(error.as_bytes()), NON_UTF8_PATH))?;
-        let matches = prefixes.is_empty()
-            || prefixes.iter().any(|prefix| {
-                path == *prefix
-                    || path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
-            });
-        if matches {
-            selected.insert(path);
-        }
+    for raw in matched.entries() {
+        let path = std::str::from_utf8(raw)
+            .map_err(|_| refused(&String::from_utf8_lossy(raw), NON_UTF8_PATH))?;
+        selected.insert(path.to_owned());
     }
     Ok(selected.into_iter().collect())
 }

@@ -30,7 +30,7 @@ use workspace_runtime::recent_repositories::{
     RemoteSessions, remote_recent_target,
 };
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
-use workspace_runtime::repository_registry::LabelPolicy;
+use workspace_runtime::repository_registry::{LabelPolicy, REPOSITORY_ALREADY_GRANTED};
 
 use crate::remote_connections::{
     HeadlessRemoteConnection, RemoteTransportConfig, RemoteWorkerFailure, cancel_remote_clone_impl,
@@ -532,6 +532,18 @@ impl RemoteSession for HeadlessSession {
                 return Err(RemoteConnectError::InvalidCatalog);
             };
             let grant_id = registered.grant_id.ok_or(RemoteConnectError::InvalidCatalog)?;
+            let attached = self
+                .catalog
+                .lock()
+                .map_err(|_| RemoteConnectError::SupervisorStopped)?
+                .repositories()
+                .iter()
+                .any(|known| known.repository_path() == registered.repository_path);
+            if attached {
+                return Err(
+                    Error::Validation { reason: REPOSITORY_ALREADY_GRANTED.to_owned() }.into()
+                );
+            }
             connection.admit_grant(grant_id.clone())?;
             self.catalog.lock().map_err(|_| RemoteConnectError::SupervisorStopped)?.add_repository(
                 grant_id,

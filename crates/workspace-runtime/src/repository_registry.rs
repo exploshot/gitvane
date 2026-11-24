@@ -18,7 +18,7 @@ const PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const FIRST_LABEL_SUFFIX: usize = 2;
 const LABEL_SUFFIX_SEPARATOR: &str = "-";
 const LABEL_IN_USE: &str = "repository label is already in use by another repository";
-const REPOSITORY_ALREADY_GRANTED: &str = "repository is already registered under another label";
+pub const REPOSITORY_ALREADY_GRANTED: &str = "repository is already registered under another label";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

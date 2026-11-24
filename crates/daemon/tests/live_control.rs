@@ -391,7 +391,11 @@ async fn registration_refuses_conflicts_relative_paths_and_non_repositories() {
     let _daemon = fixture.spawn().await;
     let client = fixture.client().await;
     let refusals = [
-        registration("Another", &source),
+        LiveOperation::RegisterRepository {
+            label: ProtocolText::try_from("Another".to_owned()).unwrap(),
+            label_policy: LabelPolicy::Exact,
+            repository_path: source.clone(),
+        },
         registration("Relative", "extra"),
         registration("Traversal", &traversal),
         registration("Plain", plain.to_str().unwrap()),

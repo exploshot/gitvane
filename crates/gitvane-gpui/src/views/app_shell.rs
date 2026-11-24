@@ -1434,10 +1434,13 @@ impl AppShell {
         reconnect: String,
         cx: &mut Context<Self>,
     ) {
-        let name = endpoint.to_str().and_then(|text| {
-            let remote = self.repository_runtime.as_ref()?.remote()?;
-            remote.repository_display(text).ok().map(|display| display.name)
-        });
+        let Some(runtime) = self.repository_runtime.clone() else {
+            return;
+        };
+        let name = match repository_display(&endpoint, runtime.remote().map(|remote| &**remote)) {
+            Ok(display) => display.name,
+            Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
+        };
         let stale = |open: &OpenRepository| {
             matches!(open.content, TabContent::Unavailable(_))
                 && open
@@ -1445,16 +1448,15 @@ impl AppShell {
                     .to_str()
                     .map(remote_recent_target)
                     .is_some_and(|target| matches!(target, Ok(RemoteRecentTarget::Session)))
-                && Some(&*open.label) == name.as_deref()
+                && *open.label == *name
         };
         let replaced = self.tabs.iter().position(|open| {
             open.reconnect.as_deref() == Some(reconnect.as_str())
                 || open.path.to_str() == Some(reconnect.as_str())
                 || stale(open)
         });
-        if let Some(index) =
-            replaced.filter(|&index| self.tabs.get(index).is_some_and(|open| open.path != endpoint))
-        {
+        let occupied = self.tabs.index_of(&endpoint).is_some();
+        if let Some(index) = replaced.filter(|_| !occupied) {
             self.retire_tab_messages(index, cx);
             if let Some(open) = self.tabs.get_mut(index) {
                 open.path = endpoint.clone();

@@ -51,13 +51,6 @@ pub struct Before {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Preview {
-    pub sha: String,
-    pub parent: Option<String>,
-    pub path: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectionRow {
     pub sha: String,
     pub number: Option<SharedString>,
@@ -66,7 +59,6 @@ pub struct InspectionRow {
     pub summary: SharedString,
     pub content: Option<SharedString>,
     pub before: Option<Before>,
-    pub preview: Option<Preview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,11 +109,6 @@ fn history_row(entry: &FileHistoryEntry) -> Result<InspectionRow> {
         summary: SharedString::from(entry.summary.clone()),
         content: None,
         before: None,
-        preview: Some(Preview {
-            sha: entry.sha.clone(),
-            parent: entry.parent_sha.clone(),
-            path: entry.path.clone(),
-        }),
     })
 }
 
@@ -144,7 +131,6 @@ fn rows_of(inspection: FileInspection) -> Result<Vec<InspectionRow>> {
                     summary: SharedString::from(line.summary),
                     content: Some(SharedString::from(line.content)),
                     before,
-                    preview: None,
                 })
             })
             .collect(),

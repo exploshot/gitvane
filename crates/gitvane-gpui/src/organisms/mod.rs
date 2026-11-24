@@ -89,8 +89,8 @@ pub use code_search::{CodeSearchHandlers, code_search_panel};
 pub use command_palette::{PickHandler, command_palette};
 pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
 pub use commit_detail::{
-    CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, PreviewDiff,
-    commit_detail, inspector_panel, side_panel,
+    CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
+    inspector_panel, side_panel,
 };
 pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
@@ -111,9 +111,9 @@ pub use dependency_insights::{
 pub use dependency_policy_form::PolicyHost;
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
-    AgentMarkers, CloseAction, DependencyLens, DiffTools, DiffViewer, FileText, FocusAction,
-    HunkAction, HunkStepAction, InspectAction, LayoutAction, LineAction, ModeAction, diff_viewer,
-    step_hunk,
+    AgentMarkers, ChoiceAction, CloseAction, DependencyLens, DiffTools, DiffViewer, FileText,
+    FocusAction, HunkAction, HunkStepAction, InspectAction, LayoutAction, LineAction, ModeAction,
+    diff_viewer, step_hunk,
 };
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, discard_confirmation, modal_frame, modal_frame_sized,

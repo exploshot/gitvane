@@ -70,8 +70,8 @@ use crate::model::{
     IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
     LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
     MenuChoice, MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD,
-    PageEffect, PageRequest, PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView,
-    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    PageEffect, PageRequest, PaletteStep, PurgeAction, RebaseDraft, RefRowView, RefSectionKind,
+    ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
     RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
     RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
     SECTION_COUNT, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
@@ -94,12 +94,12 @@ use crate::molecules::{
     segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
-    AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
+    AgentMarkers, AuthorFields, BinPick, CardHover, ChoiceAction, CloseAction, CodeSearchHandlers,
     CommandPanelState, CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph,
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
     DetailActions, DetailIntent, DiffTools, DiffViewer, FileAction, FileText, FocusAction,
     GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, InspectAction,
-    IntentAction, LayoutAction, LineAction, MenuHandler, ModeAction, PreviewDiff, RecoveryHandlers,
+    IntentAction, LayoutAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers,
     RecoveryNotice, RefAct, SelectRef, SidebarActions, SidebarFrame, SidebarNavigation,
     SourceAction, SourceActions, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
     ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
@@ -338,9 +338,6 @@ pub struct RepositoryView {
     pin_save: Rc<RefCell<WriteQueue<Option<String>>>>,
     filter_save: Rc<RefCell<WriteQueue<Option<shared_types::GraphSeedFilter>>>>,
     diff_close_focus: FocusHandle,
-    preview: DiffModel,
-    preview_scroll: ScrollHandle,
-    preview_close_focus: FocusHandle,
     diff_pane: DiffPane,
     drag: Option<SplitDrag>,
     commands: CommandsModel,
@@ -551,9 +548,6 @@ impl RepositoryView {
             pin_save: Rc::default(),
             filter_save: Rc::default(),
             diff_close_focus: cx.focus_handle().tab_stop(true),
-            preview: DiffModel::default(),
-            preview_scroll: ScrollHandle::new(),
-            preview_close_focus: cx.focus_handle().tab_stop(true),
             diff_pane: DiffPane::default(),
             drag: None,
             commands: CommandsModel::default(),
@@ -1304,7 +1298,6 @@ impl RepositoryView {
         self.divergence_requested.clear();
         self.diff.reset();
         self.review_diff.reset();
-        self.preview.reset();
         self.detail.inspection_mut().close();
         self.close_panels();
         self.close_subviews();
@@ -1991,7 +1984,6 @@ impl RepositoryView {
         revision: String,
         cx: &mut Context<Self>,
     ) {
-        self.preview.reset();
         let request = self.detail.inspection_mut().begin(mode, path, revision);
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
@@ -2004,57 +1996,6 @@ impl RepositoryView {
             move |view, outcome, cx| view.apply_inspection(generation, outcome, cx),
         );
         cx.notify();
-    }
-
-    fn load_preview(
-        &mut self,
-        sha: String,
-        parent: Option<String>,
-        path: String,
-        cx: &mut Context<Self>,
-    ) {
-        let generation = self.preview.begin(&path);
-        let loading = self.runtime.commit_file_diff(
-            self.path.clone(),
-            sha,
-            parent.into_iter().collect(),
-            path,
-            false,
-        );
-        self.spawn_single_flight(
-            LoadKind::Preview,
-            copy::JOB_LOADING_DIFF,
-            loading,
-            cx,
-            move |view, outcome, cx| match view.preview.apply(generation, outcome) {
-                DiffEffect::Applied => view.load_preview_images(generation, cx),
-                DiffEffect::Failed(detail) => view.messages.update(cx, |messages, cx| {
-                    messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)
-                }),
-                DiffEffect::Refused => view.messages.update(cx, |messages, cx| {
-                    messages.push(copy::DIFF_LOAD_FAILED, Some(copy::DIFF_TOO_LARGE.to_owned()), cx)
-                }),
-                DiffEffect::Stale => {}
-            },
-        );
-        cx.notify();
-    }
-
-    fn load_preview_images(&mut self, generation: u64, cx: &mut Context<Self>) {
-        for oid in self.preview.pending_images() {
-            let loading = self.runtime.image_blob(self.path.clone(), oid.clone());
-            self.spawn_tracked(copy::JOB_LOADING_IMAGE, loading, cx, move |view, outcome, cx| {
-                let renderer = cx.svg_renderer();
-                let effect = view.preview.apply_image(generation, &oid, outcome, |image| {
-                    ImageDimensions::measure(image, renderer)
-                });
-                if let DiffEffect::Failed(detail) = effect {
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
-                    });
-                }
-            });
-        }
     }
 
     fn apply_inspection(
@@ -2075,29 +2016,16 @@ impl RepositoryView {
 
     fn detail_intent(&mut self, intent: DetailIntent, cx: &mut Context<Self>) {
         match intent {
-            DetailIntent::Inspect(mode) => self.open_inspection(mode, cx),
-            DetailIntent::Close => {
-                self.preview.reset();
-                self.detail.inspection_mut().close();
-                cx.notify();
-            }
             DetailIntent::Navigate(sha) => match self.graph.detail(&sha) {
                 Some((node, _)) => {
                     let parents = node.parents.clone();
                     self.choose_commit(&sha, parents, SelectionGesture::Replace, cx);
                 }
                 None => {
-                    self.preview.reset();
                     self.detail.inspection_mut().mark_outside_window();
                     cx.notify();
                 }
             },
-            DetailIntent::Before(Before { revision, path }) => {
-                self.begin_inspection(InspectionMode::Blame, path, revision, cx)
-            }
-            DetailIntent::Preview(Preview { sha, parent, path }) => {
-                self.load_preview(sha, parent, path, cx)
-            }
             DetailIntent::CopyHash(sha) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(sha.clone()));
                 self.detail.mark_copied(&sha);
@@ -2242,6 +2170,7 @@ impl RepositoryView {
     }
 
     fn set_diff_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
+        self.detail.inspection_mut().close();
         self.diff.set_mode(mode);
         match (mode, self.revision_file()) {
             (DiffMode::File, Some((path, revision))) => self.load_file_view(path, revision, cx),
@@ -4550,6 +4479,20 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.open_inspection(mode, cx))
             })
         };
+        let on_navigate: ChoiceAction<String> = {
+            let entity = entity.clone();
+            Rc::new(move |sha: String, cx: &mut App| {
+                entity.update(cx, |view, cx| view.detail_intent(DetailIntent::Navigate(sha), cx))
+            })
+        };
+        let on_before: ChoiceAction<Before> = {
+            let entity = entity.clone();
+            Rc::new(move |Before { revision, path }: Before, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.begin_inspection(InspectionMode::Blame, path, revision, cx)
+                })
+            })
+        };
         let on_whitespace: FocusAction = {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_whitespace(cx)))
@@ -4591,6 +4534,10 @@ impl RepositoryView {
                 file: FileText { path, content: &self.file_text },
                 on_mode: &on_mode,
                 on_inspect: &on_inspect,
+                inspection: self.detail.inspection(),
+                inspection_scroll: &self.inspection_scroll,
+                on_navigate: &on_navigate,
+                on_before: &on_before,
                 on_whitespace: &on_whitespace,
             }),
             on_context: &on_context,
@@ -5381,55 +5328,6 @@ impl RepositoryView {
             })
         };
         let on_intent = self.inspector_intent(cx);
-        let preview_layout: LayoutAction = {
-            let entity = entity.clone();
-            Rc::new(move |layout: DiffLayout, cx: &mut App| {
-                entity.update(cx, |view, cx| {
-                    view.preview.set_layout(layout);
-                    cx.notify();
-                })
-            })
-        };
-        let preview_close: CloseAction = {
-            let entity = entity.clone();
-            Rc::new(move |_: &mut Window, cx: &mut App| {
-                entity.update(cx, |view, cx| {
-                    view.preview.reset();
-                    cx.notify();
-                })
-            })
-        };
-        let preview_noop: FocusAction = Rc::new(|_| {});
-        let preview_context: GapAction = Rc::new(|_, _, _, _| {});
-        let preview_hunk_step: HunkStepAction = {
-            let entity = entity.clone();
-            Rc::new(move |forward: bool, cx: &mut App| {
-                entity.update(cx, |view, cx| {
-                    step_hunk(&view.preview, &view.preview_scroll, forward);
-                    cx.notify();
-                })
-            })
-        };
-        let preview = (self.preview.status() != DiffStatus::Idle).then_some(PreviewDiff {
-            viewer: DiffViewer {
-                model: &self.preview,
-                scroll: &self.preview_scroll,
-                hunk_action: None,
-                line_action: None,
-                focused: false,
-                on_focus: &preview_noop,
-                on_close: &preview_close,
-                close_focus: &self.preview_close_focus,
-                on_edit: None,
-                tools: None,
-                on_context: &preview_context,
-                on_less_all: &preview_noop,
-                on_hunk_step: &preview_hunk_step,
-                dependencies: None,
-                agent_markers: None,
-            },
-            on_layout: &preview_layout,
-        });
         let detail = if let Some(inspector) = self.shown_submodule_inspector(data, cx) {
             inspector_panel(
                 &self.inspector,
@@ -5449,10 +5347,8 @@ impl RepositoryView {
                 &CommitDetail {
                     model: &self.detail,
                     scroll: &self.detail_scroll,
-                    inspection_scroll: &self.inspection_scroll,
                     layout: &self.inspector,
                     issue_binding: self.settings.issue_binding(),
-                    preview,
                 },
                 &DetailActions {
                     on_file,

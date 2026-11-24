@@ -84,7 +84,6 @@ fn ready_stat(path: &str, additions: u32, deletions: u32, binary: bool) -> DiffF
 struct Host {
     detail: DetailModel,
     scroll: ScrollHandle,
-    inspection_scroll: ScrollHandle,
     layout: SplitLayout,
 }
 
@@ -101,10 +100,8 @@ impl Render for Host {
             &CommitDetail {
                 model: &self.detail,
                 scroll: &self.scroll,
-                inspection_scroll: &self.inspection_scroll,
                 layout: &self.layout,
                 issue_binding: ReferenceBinding::default(),
-                preview: None,
             },
             &actions,
         )
@@ -115,7 +112,6 @@ fn mount(cx: &mut TestAppContext, detail: DetailModel) -> &mut VisualTestContext
     let host = Host {
         detail,
         scroll: ScrollHandle::new(),
-        inspection_scroll: ScrollHandle::new(),
         layout: SplitLayout::new(SplitSide::Inspector),
     };
     let (_, window) = cx.add_window_view(move |_, _| host);

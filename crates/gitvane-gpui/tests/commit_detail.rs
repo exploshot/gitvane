@@ -560,7 +560,6 @@ fn the_root_note_shows_only_for_a_commit_without_parents() {
 struct DetailHost {
     model: DetailModel,
     scroll: ScrollHandle,
-    inspection_scroll: ScrollHandle,
     layout: SplitLayout,
     intents: Rc<RefCell<Vec<DetailIntent>>>,
 }
@@ -579,10 +578,8 @@ impl Render for DetailHost {
             &CommitDetail {
                 model: &self.model,
                 scroll: &self.scroll,
-                inspection_scroll: &self.inspection_scroll,
                 layout: &self.layout,
                 issue_binding: ReferenceBinding::default(),
-                preview: None,
             },
             &actions,
         )
@@ -597,7 +594,6 @@ fn mount_detail(
     let host = DetailHost {
         model,
         scroll: ScrollHandle::new(),
-        inspection_scroll: ScrollHandle::new(),
         layout: SplitLayout::new(SplitSide::Inspector),
         intents: Rc::clone(&intents),
     };

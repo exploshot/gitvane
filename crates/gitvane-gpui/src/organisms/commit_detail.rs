@@ -13,34 +13,24 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DETAIL_BACK_ID, DETAIL_BLAME_ID, DETAIL_EMPTY_SELECTOR, DETAIL_FILES_EYEBROW_SELECTOR,
-    DETAIL_HISTORY_ID, DETAIL_LIST_ID, DETAIL_LIST_SELECTOR, DETAIL_MISSING_SHA_SELECTOR,
-    DETAIL_SUMMARY_SELECTOR, DETAIL_TOOLBAR_SELECTOR, DETAIL_VIEW_TOGGLE_ID, INSPECTION_LIST_ID,
-    INSPECTION_LIST_SELECTOR, INSPECTOR_SELECTOR, INSPECTOR_TOGGLE_ID, detail_directory_id,
-    detail_directory_selector, detail_file_id, detail_file_selector, inspection_row_selector,
+    DETAIL_EMPTY_SELECTOR, DETAIL_FILES_EYEBROW_SELECTOR, DETAIL_LIST_ID, DETAIL_LIST_SELECTOR,
+    DETAIL_MISSING_SHA_SELECTOR, DETAIL_SUMMARY_SELECTOR, DETAIL_TOOLBAR_SELECTOR,
+    DETAIL_VIEW_TOGGLE_ID, INSPECTOR_SELECTOR, INSPECTOR_TOGGLE_ID, detail_directory_id,
+    detail_directory_selector, detail_file_id, detail_file_selector,
 };
-use crate::model::{
-    Before, DetailModel, DetailRow, DetailStatus, InspectionMode, InspectionModel,
-    InspectionStatus, Preview, SplitLayout, Unavailable,
-};
+use crate::model::{DetailModel, DetailRow, DetailStatus, SplitLayout, Unavailable};
 use crate::molecules::{
-    CommitHeaderProps, HashAction, InspectionRowHandlers, IssueHover, IssueOpen, RowContext,
-    changed_file_row, commit_header, directory_row, empty_state, inspection_row, panel_header,
-    stat_summary, untitled_panel_header,
+    CommitHeaderProps, HashAction, IssueHover, IssueOpen, RowContext, changed_file_row,
+    commit_header, directory_row, empty_state, panel_header, stat_summary, untitled_panel_header,
 };
-use crate::organisms::diff_viewer::{DiffViewer, LayoutAction, diff_viewer};
 use crate::theme;
 
 pub type FileAction = Rc<dyn Fn(usize, &mut App)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailIntent {
-    Inspect(InspectionMode),
-    Close,
     Navigate(String),
     CopyHash(String),
-    Before(Before),
-    Preview(Preview),
     ToggleTree,
     ToggleDirectory(String),
     ToggleInspector,
@@ -59,15 +49,8 @@ pub struct DetailActions {
 pub struct CommitDetail<'a> {
     pub model: &'a DetailModel,
     pub scroll: &'a ScrollHandle,
-    pub inspection_scroll: &'a ScrollHandle,
     pub layout: &'a SplitLayout,
     pub issue_binding: ReferenceBinding<'a>,
-    pub preview: Option<PreviewDiff<'a>>,
-}
-
-pub struct PreviewDiff<'a> {
-    pub viewer: DiffViewer<'a>,
-    pub on_layout: &'a LayoutAction,
 }
 
 fn intent_handler(on_intent: &IntentAction, intent: DetailIntent) -> ClickHandler {
@@ -183,87 +166,8 @@ fn file_list(props: &CommitDetail, actions: &DetailActions) -> AnyElement {
         .into_any_element()
 }
 
-fn inspection_list(
-    inspection: &InspectionModel,
-    scroll: &ScrollHandle,
-    on_intent: &IntentAction,
-) -> AnyElement {
-    match inspection.status() {
-        InspectionStatus::Closed | InspectionStatus::Loading | InspectionStatus::Failed => {
-            pending_body()
-        }
-        InspectionStatus::Unavailable(reason) => notice(reason.line(), Some(reason.detail())),
-        InspectionStatus::Ready if inspection.is_empty() => notice(
-            inspection.mode().map_or(copy::INSPECTION_NO_LINES, InspectionMode::empty_line),
-            None,
-        ),
-        InspectionStatus::Ready => {
-            let total = inspection.len();
-            let window = scrolled_rows(scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
-            let rows = inspection
-                .visible(window.clone())
-                .iter()
-                .enumerate()
-                .map(|(offset, row)| {
-                    let index = window.start + offset;
-                    let handlers = InspectionRowHandlers {
-                        navigate: intent_handler(
-                            on_intent,
-                            DetailIntent::Navigate(row.sha.clone()),
-                        ),
-                        before: row
-                            .before
-                            .clone()
-                            .map(|before| intent_handler(on_intent, DetailIntent::Before(before))),
-                        preview: row.preview.clone().map(|preview| {
-                            intent_handler(on_intent, DetailIntent::Preview(preview))
-                        }),
-                    };
-                    div()
-                        .debug_selector(move || inspection_row_selector(index))
-                        .size_full()
-                        .child(inspection_row(index, row, handlers))
-                        .into_any_element()
-                })
-                .collect();
-            virtual_list(
-                INSPECTION_LIST_ID,
-                scroll,
-                total,
-                window,
-                theme::COMMIT_ROW_HEIGHT_PX,
-                rows,
-            )
-            .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
-            .into_any_element()
-        }
-    }
-}
-
 fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
     let model = props.model;
-    let inspection = model.inspection();
-    let header = div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_1()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border));
-    if let Some(mode) = inspection.mode() {
-        return header
-            .child(text_action(
-                DETAIL_BACK_ID,
-                copy::DETAIL_BACK,
-                true,
-                intent_handler(on_intent, DetailIntent::Close),
-            ))
-            .child(muted_text(SharedString::from(copy::inspection_title(
-                mode.label(),
-                inspection.path(),
-            ))));
-    }
     let eyebrow = div()
         .debug_selector(|| DETAIL_FILES_EYEBROW_SELECTOR.to_owned())
         .px(px(theme::PANEL_PADDING_X_PX))
@@ -272,7 +176,6 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme::palette().text_muted))
         .child(copy::DETAIL_FILES_EYEBROW);
-    let selected = model.selected().is_some();
     let toolbar = div()
         .debug_selector(|| DETAIL_TOOLBAR_SELECTOR.to_owned())
         .flex()
@@ -285,18 +188,6 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
             if model.is_tree() { copy::DETAIL_VIEW_LIST } else { copy::DETAIL_VIEW_TREE },
             !model.is_empty(),
             intent_handler(on_intent, DetailIntent::ToggleTree),
-        ))
-        .child(text_action(
-            DETAIL_HISTORY_ID,
-            copy::DETAIL_HISTORY,
-            selected,
-            intent_handler(on_intent, DetailIntent::Inspect(InspectionMode::History)),
-        ))
-        .child(text_action(
-            DETAIL_BLAME_ID,
-            copy::DETAIL_BLAME,
-            selected,
-            intent_handler(on_intent, DetailIntent::Inspect(InspectionMode::Blame)),
         ))
         .children(model.truncation().map(|truncation| {
             muted_text(SharedString::from(copy::stats_truncated(
@@ -316,11 +207,6 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
 }
 
 fn files(props: &CommitDetail, actions: &DetailActions) -> Div {
-    let list = if props.model.inspection().mode().is_some() {
-        inspection_list(props.model.inspection(), props.inspection_scroll, &actions.on_intent)
-    } else {
-        file_list(props, actions)
-    };
     div()
         .flex()
         .flex_col()
@@ -328,14 +214,7 @@ fn files(props: &CommitDetail, actions: &DetailActions) -> Div {
         .min_w_0()
         .min_h_0()
         .child(files_header(props, &actions.on_intent))
-        .child(list)
-        .children(props.preview.as_ref().map(|preview| {
-            div()
-                .flex()
-                .flex_none()
-                .h(px(theme::INSPECTION_PREVIEW_HEIGHT_PX))
-                .child(diff_viewer(&preview.viewer, preview.on_layout))
-        }))
+        .child(file_list(props, actions))
 }
 
 pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {

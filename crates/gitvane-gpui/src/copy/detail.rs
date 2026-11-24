@@ -62,7 +62,6 @@ pub fn detail_files(count: usize) -> String {
 }
 pub const DETAIL_HISTORY: &str = "History";
 pub const DETAIL_BLAME: &str = "Blame";
-pub const DETAIL_BACK: &str = "Back to files";
 pub const INSPECTOR_COLLAPSE: &str = "»";
 pub const INSPECTOR_EXPAND: &str = "«";
 pub const DETAIL_VIEW_TREE: &str = "Tree";
@@ -77,10 +76,6 @@ pub const INSPECTION_BEFORE: &str = "Before";
 pub const JOB_LOADING_FILE_HISTORY: &str = "Loading file history";
 pub const JOB_LOADING_BLAME: &str = "Loading file blame";
 pub const JOB_LOADING_STATS: &str = "Loading line counts";
-
-pub fn inspection_title(mode: &str, path: &str) -> String {
-    format!("{mode}{}{path}", super::SEPARATOR)
-}
 
 pub const STATS_UNAVAILABLE: &str = "—";
 pub const STATS_PENDING: &str = "…";

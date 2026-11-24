@@ -262,7 +262,7 @@ pub use insights::{
 pub use insights_axis::{Axis, AxisTick, SPARK_BUCKETS, axis_fraction, nice_axis, sparkline};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
-    InspectionRow, InspectionStatus, Preview,
+    InspectionRow, InspectionStatus,
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issue_pill::IssuePill;

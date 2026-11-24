@@ -219,7 +219,7 @@ const UPLOAD_PACK_CONFIG_SUFFIX: &str = ".uploadpack";
 const UPLOAD_PACK_FLAG: &str = "--upload-pack=";
 const ADVERTISEMENT_SEPARATOR: char = '\t';
 const PATH_SEPARATOR: char = '/';
-const STAGING_LOCK_WAIT: Duration = Duration::from_secs(2);
+const STAGING_LOCK_WAIT: Duration = Duration::from_secs(15);
 
 pub(super) fn is_ssh(url: &str) -> Result<bool, Error> {
     Ok(

@@ -30,17 +30,26 @@ pub struct WorkspaceTab {
     pub current: bool,
     pub repository: Option<TabRepository>,
     pub offset_px: f32,
-    pub compact: bool,
+}
+
+fn status_badge(selector: String, label: &'static str, tone: BadgeTone) -> Div {
+    div().debug_selector(move || selector.clone()).child(badge(label, tone))
 }
 
 fn status_pills(index: usize, status: TabStatus) -> Div {
-    let pills = div().flex().flex_none().items_center().gap(px(theme::TAB_STATUS_GAP_PX));
+    let pills = div()
+        .flex()
+        .flex_shrink_1()
+        .min_w_0()
+        .overflow_hidden()
+        .items_center()
+        .gap(px(theme::TAB_STATUS_GAP_PX));
     match status {
-        TabStatus::Local => pills.child(
-            div()
-                .debug_selector(move || tab_local_selector(index))
-                .child(badge(copy::TAB_LOCAL, BadgeTone::Neutral)),
-        ),
+        TabStatus::Local => pills.child(status_badge(
+            tab_local_selector(index),
+            copy::TAB_LOCAL,
+            BadgeTone::Neutral,
+        )),
         TabStatus::Remote { host, health } => {
             let (tone, label) = match health {
                 RemoteHealth::Connected => (BadgeTone::Success, copy::TAB_HEALTH_CONNECTED),
@@ -49,7 +58,6 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
             };
             let selector = tab_remote_health_selector(index);
             pills
-                .min_w_0()
                 .max_w(px(theme::TAB_REMOTE_STATUS_MAX_WIDTH_PX))
                 .child(
                     div()
@@ -60,16 +68,16 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
                 )
                 .child(health_dot(tone, label, selector))
         }
-        TabStatus::Restoring => pills.child(
-            div()
-                .debug_selector(move || tab_restoring_selector(index))
-                .child(badge(copy::TAB_RESTORING, BadgeTone::Info)),
-        ),
-        TabStatus::Unavailable => pills.child(
-            div()
-                .debug_selector(move || tab_unavailable_selector(index))
-                .child(badge(copy::TAB_UNAVAILABLE, BadgeTone::Warning)),
-        ),
+        TabStatus::Restoring => pills.child(status_badge(
+            tab_restoring_selector(index),
+            copy::TAB_RESTORING,
+            BadgeTone::Info,
+        )),
+        TabStatus::Unavailable => pills.child(status_badge(
+            tab_unavailable_selector(index),
+            copy::TAB_UNAVAILABLE,
+            BadgeTone::Warning,
+        )),
         TabStatus::Unresolved => pills,
     }
 }
@@ -83,21 +91,19 @@ pub fn workspace_tab(
     let palette = theme::palette();
     let id = props.id;
     let selector = id.to_string();
-    let max_width = match props.repository.as_ref().map(|repository| &repository.status) {
+    let status = props.repository.as_ref().map(|repository| &repository.status);
+    let max_width = match status {
         Some(TabStatus::Remote { .. }) => theme::TAB_REMOTE_WIDTH_PX,
         _ => theme::TAB_MAX_WIDTH_PX,
     };
-    let unavailable = matches!(
-        props.repository.as_ref().map(|repository| &repository.status),
-        Some(TabStatus::Unavailable)
-    );
+    let unavailable = matches!(status, Some(TabStatus::Unavailable));
     let close_label = format!("{}{}", copy::TAB_CLOSE_PREFIX, props.label);
     let color = if props.current { palette.text } else { palette.text_secondary };
     let member = pressable(
         div()
             .flex()
             .flex_1()
-            .min_w_0()
+            .min_w(px(theme::TAB_LABEL_MIN_WIDTH_PX))
             .items_center()
             .gap(px(theme::TAB_STATUS_GAP_PX))
             .h_full()
@@ -141,10 +147,7 @@ pub fn workspace_tab(
         .when_some(props.repository, |tab, repository| {
             let close_id = tab_close_id(repository.index);
             let close_selector = close_id.to_string();
-            tab.children(
-                (!props.compact).then(|| status_pills(repository.index, repository.status)),
-            )
-            .child(
+            tab.child(status_pills(repository.index, repository.status)).child(
                 pressable(
                     div()
                         .flex()

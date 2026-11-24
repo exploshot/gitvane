@@ -1970,7 +1970,6 @@ impl Render for TabHost {
                 current: true,
                 repository: self.status.clone().map(|status| TabRepository { index: 0, status }),
                 offset_px: 0.0,
-                compact: false,
             },
             |_, _, _| {},
             |_, _, _| {},

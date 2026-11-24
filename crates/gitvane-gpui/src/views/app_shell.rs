@@ -156,6 +156,7 @@ pub struct AppShell {
     tabs: TabModel<OpenRepository>,
     tab_scroll: Rc<TabScroll>,
     tab_drag: Option<TabDrag<usize>>,
+    tab_pointer: (f32, f32),
     host_lookup_reports: HostLookupReports,
     remote_health: RemoteHealthBoard,
     foreign: Vec<(usize, WorkspaceTab)>,
@@ -224,6 +225,7 @@ impl AppShell {
             tabs: TabModel::default(),
             tab_scroll: Rc::default(),
             tab_drag: None,
+            tab_pointer: (0.0, 0.0),
             host_lookup_reports: HostLookupReports::default(),
             remote_health: RemoteHealthBoard::default(),
             foreign: Vec::new(),
@@ -867,6 +869,7 @@ impl AppShell {
     }
 
     fn begin_tab_drag(&mut self, index: usize, event: &MouseDownEvent) {
+        self.tab_pointer = (f32::from(event.position.x), f32::from(event.position.y));
         let rects: Vec<TabRect<usize>> = self
             .tab_scroll
             .tab_rects()
@@ -924,11 +927,8 @@ impl AppShell {
             return;
         };
         if event.pressed_button == Some(MouseButton::Left) {
-            let pointer_x = f32::from(event.position.x);
-            if drag.is_active() {
-                self.tab_scroll.scroll_toward_edge(pointer_x);
-            }
-            drag.pointer_moved(pointer_x - self.tab_scroll.offset_x(), f32::from(event.position.y));
+            self.tab_pointer = (f32::from(event.position.x), f32::from(event.position.y));
+            drag.pointer_moved(self.tab_pointer.0 - self.tab_scroll.offset_x(), self.tab_pointer.1);
         } else {
             self.tab_drag = None;
         }
@@ -1837,6 +1837,12 @@ impl Render for AppShell {
             Rc::new(|action, window, _| perform_window_control(action, window));
         let entries =
             shell_entries(self.navigation.page(), self.tabs.len(), self.tabs.active_index());
+        if let Some(drag) = self.tab_drag.as_mut().filter(|drag| drag.is_active()) {
+            let (pointer_x, pointer_y) = self.tab_pointer;
+            self.tab_scroll.scroll_toward_edge(pointer_x);
+            drag.pointer_moved(pointer_x - self.tab_scroll.offset_x(), pointer_y);
+            window.request_animation_frame();
+        }
         let on_press: TabPressHandler = {
             let shell = cx.entity();
             Rc::new(move |index: usize, event: &MouseDownEvent, _: &mut Window, cx: &mut App| {

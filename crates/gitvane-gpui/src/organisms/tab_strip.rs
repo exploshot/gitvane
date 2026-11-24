@@ -59,9 +59,9 @@ impl TabScroll {
         let left = f32::from(strip.left());
         let right = f32::from(strip.right());
         let step = if pointer_x < left + theme::TAB_EDGE_SCROLL_PX {
-            theme::TAB_EDGE_SCROLL_PX
+            theme::TAB_EDGE_SCROLL_STEP_PX
         } else if pointer_x > right - theme::TAB_EDGE_SCROLL_PX {
-            -theme::TAB_EDGE_SCROLL_PX
+            -theme::TAB_EDGE_SCROLL_STEP_PX
         } else {
             return;
         };
@@ -86,12 +86,7 @@ pub struct TabStrip<'a> {
 }
 
 struct Tab {
-    entry: ShellEntry,
-    id: SharedString,
-    icon: IconName,
-    label: SharedString,
-    repository: Option<TabRepository>,
-    offset_px: f32,
+    props: WorkspaceTab,
     action: ChromeAction,
     close: ChromeAction,
 }
@@ -102,22 +97,26 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
         .iter()
         .filter_map(|entry| match entry.tab {
             None => Some(Tab {
-                entry: *entry,
-                id: SharedString::from(TAB_DASHBOARD_ID),
-                icon: IconName::House,
-                label: SharedString::from(copy::TAB_DASHBOARD),
-                repository: None,
-                offset_px: 0.0,
+                props: WorkspaceTab {
+                    id: SharedString::from(TAB_DASHBOARD_ID),
+                    icon: IconName::House,
+                    label: SharedString::from(copy::TAB_DASHBOARD),
+                    current: entry.selected,
+                    repository: None,
+                    offset_px: 0.0,
+                },
                 action: ChromeAction::Select(entry.page),
                 close: ChromeAction::Select(entry.page),
             }),
             Some(index) => props.repositories.get(index).map(|repository| Tab {
-                entry: *entry,
-                id: tab_repository_id(index),
-                icon: IconName::Folder,
-                label: repository.label.clone(),
-                repository: Some(TabRepository { index, status: repository.status.clone() }),
-                offset_px: repository.offset_px,
+                props: WorkspaceTab {
+                    id: tab_repository_id(index),
+                    icon: IconName::Folder,
+                    label: repository.label.clone(),
+                    current: entry.selected,
+                    repository: Some(TabRepository { index, status: repository.status.clone() }),
+                    offset_px: repository.offset_px,
+                },
                 action: ChromeAction::SelectTab(index),
                 close: ChromeAction::CloseTab(index),
             }),
@@ -154,11 +153,11 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
 fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<Div> {
     let items = tabs
         .iter()
-        .filter_map(|tab| tab.repository.as_ref().map(|repository| (tab, repository.index)))
+        .filter_map(|tab| tab.props.repository.as_ref().map(|repository| (tab, repository.index)))
         .map(|(tab, index)| OverflowItem {
             id: tab_menu_repository_id(index),
-            label: tab.label.clone(),
-            selected: tab.entry.selected.then(|| tab_menu_selected_selector(index)),
+            label: tab.props.label.clone(),
+            selected: tab.props.current.then(|| tab_menu_selected_selector(index)),
             on_click: Box::new(action_click(on_action, tab.action)),
         })
         .collect();
@@ -279,37 +278,26 @@ pub fn tab_strip(
     on_press: &TabPressHandler,
 ) -> Div {
     let tabs = tabs(&props);
-    let reveal = tabs.iter().position(|tab| tab.entry.selected).map(|at| (at, tabs.len()));
-    let widths = props.scroll.tab_rects();
+    let reveal = tabs.iter().position(|tab| tab.props.current).map(|at| (at, tabs.len()));
     if let Some((at, _)) = reveal.filter(|key| props.scroll.revealed.get() != Some(*key)) {
         props.scroll.handle.scroll_to_item(at);
     }
     props.scroll.revealed.set(reveal);
-    let strip = tabs.iter().enumerate().fold(
-        div()
-            .debug_selector(|| TAB_STRIP_SELECTOR.to_owned())
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .gap(px(theme::TAB_GAP_PX))
-            .id(TAB_STRIP_SCROLL_ID)
-            .overflow_x_scroll()
-            .track_scroll(&props.scroll.handle),
-        |strip, (at, tab)| {
+    let overflow = overflow(&tabs, props.tab_menu_open, on_action);
+    let strip = div()
+        .debug_selector(|| TAB_STRIP_SELECTOR.to_owned())
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(theme::TAB_GAP_PX))
+        .id(TAB_STRIP_SCROLL_ID)
+        .overflow_x_scroll()
+        .track_scroll(&props.scroll.handle)
+        .children(tabs.into_iter().map(|tab| {
             let press = Rc::clone(on_press);
-            let slot = tab.repository.as_ref().map(|repository| repository.index);
-            strip.child(workspace_tab(
-                WorkspaceTab {
-                    id: tab.id.clone(),
-                    icon: tab.icon,
-                    label: tab.label.clone(),
-                    current: tab.entry.selected,
-                    repository: tab.repository.clone(),
-                    offset_px: tab.offset_px,
-                    compact: widths.get(at).is_some_and(|rect| {
-                        f32::from(rect.size.width) < theme::TAB_PILLS_MIN_WIDTH_PX
-                    }),
-                },
+            let slot = tab.props.repository.as_ref().map(|repository| repository.index);
+            workspace_tab(
+                tab.props,
                 action_click(on_action, tab.action),
                 action_click(on_action, tab.close),
                 move |event, window, cx| {
@@ -317,9 +305,8 @@ pub fn tab_strip(
                         press(index, event, window, cx)
                     }
                 },
-            ))
-        },
-    );
+            )
+        }));
     div()
         .flex()
         .items_center()
@@ -341,7 +328,7 @@ pub fn tab_strip(
             }
         })
         .child(window_drag_exempt(navigation(&props, on_action)))
-        .children(overflow(&tabs, props.tab_menu_open, on_action).map(window_drag_exempt))
+        .children(overflow.map(window_drag_exempt))
         .child(strip)
         .child(window_drag_exempt(icon_button(
             TAB_NEW_ID,

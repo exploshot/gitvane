@@ -94,15 +94,22 @@ pub fn reset_branch(
     }
     let mut command = Command::new(GIT_PROGRAM);
     select_repository_location(&mut command, &repo, environment)?;
-    let output = command
-        .arg(GIT_RESET)
-        .arg(reset_flag(request.mode))
-        .arg(GIT_NO_RECURSE_SUBMODULES)
+    command.arg(GIT_RESET).arg(reset_flag(request.mode));
+    if expected.is_some() {
+        command.arg(GIT_NO_RECURSE_SUBMODULES);
+    }
+    let reset = command
         .arg(expression)
         .stdin(Stdio::null())
         .output()
-        .map_err(|err| Error::Git { operation: RESET, detail: err.to_string() })?;
-    require_reset_success(&output)?;
+        .map_err(|err| Error::Git { operation: RESET, detail: err.to_string() })
+        .and_then(|output| require_reset_success(&output));
+    if let Err(err) = reset {
+        if let Some(expected) = expected {
+            swap_tip(&repo, request, target.id(), expected)?;
+        }
+        return Err(err);
+    }
     let reflog = repo.reflog(HEAD_REF).map_err(|err| git_err(RESET, err))?;
     let entry = reflog.get(0).ok_or_else(|| Error::Git {
         operation: RESET,

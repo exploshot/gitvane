@@ -510,6 +510,7 @@ fn destructive_calls() -> Vec<(&'static str, ScopedCall)> {
                         target_oid: ABSENT_OID.to_owned(),
                         target_expression: None,
                         mode: ResetMode::Hard,
+                        expected_oid: None,
                     },
                 )
                 .await

@@ -59,7 +59,12 @@ fn field_hash(id: &ElementId) -> u64 {
 }
 
 fn claim(field: u64) {
-    state(|current| current.active = field);
+    state(|current| {
+        if current.active != field {
+            current.selections.remove(&field);
+        }
+        current.active = field;
+    });
 }
 
 fn repaint(cx: &App) {

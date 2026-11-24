@@ -58,6 +58,7 @@ const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
 const TASK_ID_ENTROPY_BYTES: usize = 16;
 const OUTPUT_STATE: &str = "remote worker output";
 const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
+const SESSION_ALREADY_ADMITTED: &str = "remote reopen session already admitted";
 const CLONE_DESTINATION_MISMATCH: &str = "remote clone destination differs from the requested one";
 const CLONE_PROGRESS_OVERFLOW: &str =
     "remote clone progress overflowed before the job id was known";
@@ -820,7 +821,14 @@ impl SessionRemoteReopener {
         let state = self.state()?;
         Ok(RemoteSessions {
             live_endpoints: state.sessions.values().map(|live| live.endpoint.clone()).collect(),
-            unreachable_locations: state.unreachable.clone(),
+            unreachable_locations: state
+                .unreachable
+                .iter()
+                .filter(|location| {
+                    !state.sessions.keys().any(|live| host_key(live) == host_key(location))
+                })
+                .cloned()
+                .collect(),
         })
     }
 
@@ -911,12 +919,21 @@ impl SessionRemoteReopener {
         session: &Arc<dyn RemoteSession>,
     ) -> std::result::Result<(), RemoteConnectError> {
         let mut state = self.state()?;
+        if state.sessions.contains_key(&location) {
+            return Err(RemoteConnectError::Protocol(Error::Validation {
+                reason: SESSION_ALREADY_ADMITTED.to_owned(),
+            }));
+        }
         state.unreachable.remove(&location);
         if state.sessions.len() >= MAX_REMOTE_SESSIONS {
             return Err(capacity_reached());
         }
-        if let Some(displaced) = state.displaced.get_mut(&host_key(&location)) {
+        let host = host_key(&location);
+        if let Some(displaced) = state.displaced.get_mut(&host) {
             displaced.retain(|known| known.location != location);
+            if displaced.is_empty() {
+                state.displaced.remove(&host);
+            }
         }
         state.sessions.insert(
             location,

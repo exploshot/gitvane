@@ -473,24 +473,34 @@ pub(crate) fn conditional() {}
             module.EXPECTED_NAME_DIGESTS['gitvane-daemon/daemon_unit'],
         )
 
-    def test_store_top_level_test_files_are_reachable_from_a_test_target(self):
-        crate = Path(__file__).resolve().parents[3] / 'crates/store'
-        targets = tomllib.loads((crate / 'Cargo.toml').read_text())['test']
-        reachable = set()
-        for target in targets:
-            entry = (crate / target['path']).resolve()
-            reachable.add(entry)
-            if entry.name == 'main.rs':
-                reachable.update(
-                    (entry.parent / relative).resolve()
-                    for relative in re.findall(r'#\[path = "([^"]+)"\]', entry.read_text())
-                )
-        files = sorted((crate / 'tests').glob('*.rs'))
-        self.assertGreater(len(files), 0)
-        self.assertGreater(len(reachable), len(targets))
-        orphans = [file.name for file in files if file.resolve() not in reachable]
-        self.assertEqual(orphans, [])
-        self.assertEqual(len(reachable.intersection(file.resolve() for file in files)), len(files))
+    def test_top_level_test_files_are_reachable_from_a_test_target(self):
+        root = Path(__file__).resolve().parents[3]
+
+        def reachable_from(entry, seen):
+            entry = entry.resolve()
+            if entry in seen:
+                return
+            seen.add(entry)
+            for relative in re.findall(r'#\[path = "([^"]+)"\]', entry.read_text()):
+                reachable_from(entry.parent / relative, seen)
+
+        crates = [
+            manifest.parent
+            for manifest in sorted((root / 'crates').glob('*/Cargo.toml'))
+            + [root / 'src-tauri/Cargo.toml']
+            if 'autotests = false' in manifest.read_text()
+        ]
+        self.assertGreater(len(crates), 0)
+        checked = 0
+        for crate in crates:
+            seen = set()
+            for target in tomllib.loads((crate / 'Cargo.toml').read_text()).get('test', []):
+                reachable_from(crate / target['path'], seen)
+            files = sorted((crate / 'tests').glob('*.rs'))
+            orphans = [file.name for file in files if file.resolve() not in seen]
+            self.assertEqual(orphans, [], crate.name)
+            checked += len(files)
+        self.assertGreater(checked, 0)
 
     def test_owned_process_inventory_excludes_deferred_worker_lifecycle(self):
         source = Path(__file__).resolve().parents[3] / 'crates/daemon/tests/owned_process.rs'

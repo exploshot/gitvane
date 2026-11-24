@@ -149,6 +149,10 @@ impl RemoteSession for FakeSession {
         })
     }
 
+    fn ended(&self) -> bool {
+        matches!(self.probe, Probe::PeerClosed)
+    }
+
     fn closed_peer_report(&self) -> SessionFuture<'_, Option<String>> {
         let report = self.closed_peer_report.map(str::to_owned);
         Box::pin(async move { Ok(report) })

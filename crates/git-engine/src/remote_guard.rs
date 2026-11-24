@@ -7,12 +7,11 @@ use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIdentity, RemoteIntent,
     SecretBytes,
 };
-use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REF_PREFIX};
 
 pub const MAX_CREDENTIAL_ATTEMPTS: usize = 3;
 
 const SCHEME_SEPARATOR: &str = "://";
-const REF_PREFIX: &str = "refs/";
 const FORCE_REFSPEC_PREFIX: &str = "+";
 const NEGATIVE_REFSPEC_PREFIX: &str = "^";
 const REFSPEC_SEPARATOR: char = ':';

@@ -22,7 +22,7 @@ use crate::{
         abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
         execute_rebase_with_reflog, list_rebase_recoveries,
     },
-    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, short_branch_name},
     repository::{git_err, open_repository, with_admitted_worktree},
     structural_replay,
     validation::validated_oid,
@@ -56,7 +56,6 @@ const MAX_SESSION_BYTES: u64 = 16 * 1024;
 const INVALID_SESSION: &str = "invalid branch integration session";
 const SESSION_TOO_LARGE: &str = "branch integration session exceeds its bound";
 const NON_UTF8_SESSION_PATH: &str = "branch integration session path is not UTF-8";
-const NOT_A_LOCAL_BRANCH: &str = "is not a local branch";
 const LOCAL_BRANCH_REQUIRED: &str = "integration requires a local branch reference";
 const INVALID_LOCAL_BRANCH: &str = "invalid local branch reference";
 const WORKING_REPOSITORY_REQUIRED: &str = "branch integration requires a working repository";
@@ -170,16 +169,11 @@ fn branch_name(value: &str) -> Result<&str, Error> {
     Ok(name)
 }
 
-fn local_branch_ref(argument: &str, value: &str) -> Result<String, Error> {
-    let qualified = if value.starts_with("refs/") {
-        value.to_owned()
-    } else {
-        format!("{LOCAL_BRANCH_REF_PREFIX}{value}")
-    };
-    branch_name(&qualified).map_err(|_| Error::Validation {
-        reason: format!("{argument} {value:?} {NOT_A_LOCAL_BRANCH}"),
-    })?;
-    Ok(qualified)
+fn local_branch_ref(value: &str) -> Result<String, Error> {
+    let name = short_branch_name(value)
+        .ok_or_else(|| Error::Validation { reason: LOCAL_BRANCH_REQUIRED.to_owned() })?;
+    let qualified = format!("{LOCAL_BRANCH_REF_PREFIX}{name}");
+    branch_name(&qualified).map(|_| qualified)
 }
 
 fn merge_message(request: &BranchIntegrationRequest) -> Result<String, Error> {
@@ -521,16 +515,14 @@ pub fn preview_branch_integration_scoped(
     source_ref: &str,
     target_ref: Option<&str>,
 ) -> Result<BranchIntegrationPreview, Error> {
-    let source_ref = local_branch_ref("source", source_ref)?;
-    let source_ref = source_ref.as_str();
+    let source_ref = &local_branch_ref(source_ref)?;
     let repo = open_repository(repo_path)?;
     let repo_root = canonical_path(current_path(&repo)?)?;
     let source_oid = tip(&repo, source_ref)?;
     let worktrees = list_worktrees(repo_path)?;
     let source_reason = source_worktree_reason(&repo_root, source_ref, &worktrees)?;
     if let Some(target_ref) = target_ref {
-        let target_ref = local_branch_ref("target", target_ref)?;
-        let target_ref = target_ref.as_str();
+        let target_ref = &local_branch_ref(target_ref)?;
         let target = repo.find_reference(target_ref).map_err(|error| {
             if error.code() == ErrorCode::NotFound {
                 Error::Validation { reason: PREVIEW_TARGET_UNAVAILABLE.to_owned() }
@@ -1210,6 +1202,11 @@ pub fn integrate_branches(
     environment: crate::GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
+    let request = &BranchIntegrationRequest {
+        source_ref: local_branch_ref(&request.source_ref)?,
+        target_ref: local_branch_ref(&request.target_ref)?,
+        ..request.clone()
+    };
     let repo = open_repository(repo_path)?;
     current_path(&repo)?;
     let (source, target, candidate) = require_candidate(&repo, repo_path, request)?;

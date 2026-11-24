@@ -8,7 +8,7 @@ use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{CommitNode, GraphPageRef, GraphSeedFilter, Signature};
 
-use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_captured_repository, open_repository};
 
 pub const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
@@ -44,7 +44,6 @@ const EMPTY_FILTER_DETAIL: &str =
     "Graph filter selects no commit references. Clear the filter to restore history.";
 const INVALID_FILTER_DETAIL: &str =
     "Graph filter contains invalid references or exceeds the reference budget.";
-const REF_PREFIX: &str = "refs/";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

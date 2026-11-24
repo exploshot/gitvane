@@ -2,7 +2,7 @@ use git2::{ErrorCode, Oid, Reference, Repository};
 use shared_errors::Error;
 use shared_types::{RefDeleteRequest, RefSetRequest, RefWriteOutcome};
 
-use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 use crate::worktrees::list_worktrees;
@@ -11,7 +11,6 @@ const SET_REF: &str = "set_ref";
 const DELETE_REF: &str = "delete_ref";
 const READ_REF: &str = "read_ref";
 const HEAD_REF: &str = "HEAD";
-const REF_PREFIX: &str = "refs/";
 const PROTECTED_PREFIXES: [&str; 2] = [LOCAL_BRANCH_REF_PREFIX, "refs/tags/"];
 const INVALID_REF_NAME: &str = "reference name is not valid";
 const MISSING_REF: &str = "reference does not exist";

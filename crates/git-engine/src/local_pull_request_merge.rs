@@ -13,7 +13,7 @@ use crate::local_pull_request::{
     local_pull_request_for_merge, prepare_local_pull_request_merge,
     unresolved_local_review_thread_count,
 };
-use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, short_branch_name};
 use crate::repository::{git_err, observed_ref_target, open_repository};
 use crate::structural_replay;
 use crate::validation::{canonical_oid, local_branch_name_is_valid};
@@ -37,7 +37,6 @@ const UPDATE_REF_STDIN: &str = "--stdin";
 const UPDATE_REF_NO_DEREF: &str = "--no-deref";
 const UPDATE_REF_REFLOG: &str = "-m";
 const MAX_REF_ERROR_CHARS: usize = 4096;
-const REF_PREFIX: &str = "refs/";
 const TARGET_EMPTY: &str = "branch name must not be empty";
 const TARGET_TOO_LONG: &str = "local branch reference exceeds its byte limit";
 const TARGET_NAMESPACE: &str = "reference must be in refs/heads/";
@@ -637,13 +636,8 @@ fn target_validation(target: &str, condition: &str) -> Error {
 
 fn validate_request(request: &MergeLocalPullRequestRequest) -> Result<String, Error> {
     let target = &request.target_branch;
-    let branch = match target.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
-        Some(branch) => branch,
-        None if target.starts_with(REF_PREFIX) => {
-            return Err(target_validation(target, TARGET_NAMESPACE));
-        }
-        None => target.as_str(),
-    };
+    let branch =
+        short_branch_name(target).ok_or_else(|| target_validation(target, TARGET_NAMESPACE))?;
     if branch.is_empty() {
         return Err(target_validation(target, TARGET_EMPTY));
     }

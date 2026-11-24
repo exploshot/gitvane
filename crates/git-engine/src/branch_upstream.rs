@@ -2,12 +2,11 @@ use git2::{BranchType, Direction, ErrorCode, Reference};
 use shared_errors::{BranchUpstreamRejection as Rejection, Error};
 use shared_types::BranchUpstreamRequest;
 
-use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX, short_branch_name};
 use crate::repository::{git_err, open_repository};
 use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
 
 const OPERATION: &str = "set_branch_upstream";
-const REF_PREFIX: &str = "refs/";
 
 pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> Result<(), Error> {
     let refused = |reason| Error::BranchUpstreamRefused {
@@ -22,20 +21,10 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
     {
         return Err(refused(Rejection::InvalidLocalBranch));
     }
-    let short_target = match request.upstream_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
-        Some(name) => name,
-        None => match request.upstream_ref.strip_prefix(REMOTE_BRANCH_REF_PREFIX) {
-            Some(name) => name,
-            None => &request.upstream_ref,
-        },
-    };
-    if short_target.is_empty()
-        || request.upstream_ref.starts_with(REF_PREFIX)
-            && !request.upstream_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
-            && !request.upstream_ref.starts_with(REMOTE_BRANCH_REF_PREFIX)
-    {
-        return Err(refused(Rejection::InvalidTarget));
-    }
+    let short_target = short_branch_name(&request.upstream_ref)
+        .or_else(|| request.upstream_ref.strip_prefix(REMOTE_BRANCH_REF_PREFIX))
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| refused(Rejection::InvalidTarget))?;
     let local_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{short_target}");
     let remote_ref = format!("{REMOTE_BRANCH_REF_PREFIX}{short_target}");
     if !Reference::is_valid_name(&local_ref) || !Reference::is_valid_name(&remote_ref) {

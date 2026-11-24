@@ -307,7 +307,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'selection_check', 11),
 )
 TOOLS_CI_TEST_COUNT = 921
-TOOLS_CI_TEST_DIGEST = '00c42b9f8831bcdca5426d886036cd96091f1c0cc77a87f4f14611643acab5dd'
+TOOLS_CI_TEST_DIGEST = '40da2bd931d60278e20b056d67c914f255a855b5d6b1e06d30dcb2c066c4aa96'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

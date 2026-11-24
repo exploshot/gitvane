@@ -387,7 +387,7 @@ async fn path_history(
         text.push_str(&views::sanitize(&entry.summary));
         text.push('\n');
     }
-    if let Some(cursor) = next_cursor.as_ref() {
+    if !oneline && let Some(cursor) = next_cursor.as_ref() {
         text.push_str(NEXT_PREFIX);
         text.push_str(&views::sanitize(&cursor_hint(cursor)));
         text.push('\n');
@@ -546,7 +546,7 @@ async fn walk(
                 text.push_str(
                     &stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n"),
                 );
-                if let Some(cursor) = hint.as_deref() {
+                if !oneline && let Some(cursor) = hint.as_deref() {
                     text.push_str(NEXT_PREFIX);
                     text.push_str(&views::sanitize(cursor));
                     text.push('\n');

@@ -296,7 +296,7 @@ fn path_log_filters_history_and_pages_with_json_request_echo() {
     let human = String::from_utf8(human.stdout).unwrap();
     let lines = human.lines().collect::<Vec<_>>();
     assert_eq!(lines.len(), 2);
-    assert!(lines.iter().any(|line| *line == format!("next {cursor}")));
+    assert!(!human.contains("next "));
     let (exit, reply) = json_in(
         &fixture.path,
         ["log", "--oneline", "--limit", PATH_LOG_LIMIT, "--cursor", &cursor, "--", TRACKED],

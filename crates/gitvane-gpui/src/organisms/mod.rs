@@ -116,7 +116,8 @@ pub use diff_viewer::{
     diff_viewer, step_hunk,
 };
 pub use discard_confirmation::{
-    consequence_confirmation, danger_panel, discard_confirmation, modal_frame, modal_frame_sized,
+    consequence_confirmation, danger_panel, discard_confirmation, dismissable_overlay, modal_frame,
+    modal_frame_sized,
 };
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;

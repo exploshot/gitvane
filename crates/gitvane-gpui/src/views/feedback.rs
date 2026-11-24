@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gitvane_core::feedback;
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Render, ScrollEvent,
+    App, AsyncApp, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Render, ScrollEvent,
     ScrollHandle, WeakEntity, Window, deferred, div,
 };
 use shared_errors::Error;
@@ -17,10 +17,9 @@ use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{FeedbackAction, FeedbackForm, FeedbackPending};
-use crate::organisms::{FeedbackDialogProps, feedback_dialog};
+use crate::organisms::{FeedbackDialogProps, dismissable_overlay, feedback_dialog};
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::run_on;
-use crate::shortcuts::TEXT_FIELD_TAB_OWNER_CONTEXT;
 use crate::theme;
 
 pub struct FeedbackView {
@@ -319,30 +318,14 @@ impl Render for FeedbackView {
             cx,
         );
         deferred(
-            div()
-                .absolute()
-                .size_full()
-                .occlude()
-                .bg(theme::MODAL_SCRIM.rgba())
-                .flex()
-                .items_center()
-                .justify_center()
-                .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
-                .track_focus(&self.focus)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.close(cx);
-                        window.prevent_default();
-                    }),
-                )
-                .on_scroll(cx.listener(|_, _: &ScrollEvent, _, cx| cx.notify()))
-                .child(
-                    div()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(dialog),
-                ),
+            dismissable_overlay(
+                dialog,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.close(cx)),
+            )
+            .bg(theme::MODAL_SCRIM.rgba())
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
+            .on_scroll(cx.listener(|_, _: &ScrollEvent, _, cx| cx.notify())),
         )
         .into_any_element()
     }

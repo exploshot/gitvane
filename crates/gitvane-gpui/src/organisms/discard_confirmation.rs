@@ -1,5 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{
+    App, Div, IntoElement, MouseButton, MouseDownEvent, SharedString, Window, div, px, rgb,
+};
 
 use crate::atoms::{ButtonKind, ClickHandler, button, muted_text, section_title};
 use crate::copy;
@@ -33,6 +35,26 @@ pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {
         .items_center()
         .justify_center()
         .child(div().w(px(width_px)).child(content))
+}
+
+pub fn dismissable_overlay(
+    content: impl IntoElement,
+    on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    div()
+        .absolute()
+        .size_full()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            on_dismiss(event, window, cx);
+            window.prevent_default();
+        })
+        .child(
+            div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content),
+        )
 }
 
 pub fn discard_confirmation(

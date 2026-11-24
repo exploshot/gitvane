@@ -33,8 +33,8 @@ use crate::model::{
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
     PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
-    TabScroll, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
-    source_dialog, tab_strip,
+    TabScroll, TabStrip, command_palette, dismissable_overlay, icon_rail, repository_recovery,
+    shortcuts_modal, source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;
@@ -1924,42 +1924,24 @@ impl Render for AppShell {
                 shell.update(cx, |shell, cx| shell.run_target(target, window, cx))
             });
             deferred(
-                div()
-                    .absolute()
-                    .size_full()
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                        this.palette_key(event, window, cx)
-                    }))
-                    .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                        this.step_palette(PaletteStep::Previous, cx);
-                        cx.stop_propagation();
-                    }))
-                    .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                        this.step_palette(PaletteStep::Next, cx);
-                        cx.stop_propagation();
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.toggle_palette(window, cx);
-                            window.prevent_default();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(command_palette(
-                                &entries,
-                                &self.palette,
-                                input.state(),
-                                &on_pick,
-                            )),
-                    ),
+                dismissable_overlay(
+                    command_palette(&entries, &self.palette, input.state(), &on_pick),
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        this.toggle_palette(window, cx)
+                    }),
+                )
+                .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    this.palette_key(event, window, cx)
+                }))
+                .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                    this.step_palette(PaletteStep::Previous, cx);
+                    cx.stop_propagation();
+                }))
+                .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                    this.step_palette(PaletteStep::Next, cx);
+                    cx.stop_propagation();
+                })),
             )
         });
         let source_overlay = self.source_dialog.as_ref().map(|form| {
@@ -1968,30 +1950,16 @@ impl Render for AppShell {
                 shell.update(cx, |shell, cx| shell.source_action(action, cx))
             });
             deferred(
-                div()
-                    .absolute()
-                    .size_full()
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
-                    .track_focus(&self.source_focus)
-                    .on_key_down(
-                        cx.listener(|this, event: &KeyDownEvent, _, cx| this.source_key(event, cx)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.source_action(SourceDialogAction::Cancel, cx);
-                            window.prevent_default();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(source_dialog(form, &on_source, &self.clone_target_focus, cx)),
-                    ),
+                dismissable_overlay(
+                    source_dialog(form, &on_source, &self.clone_target_focus, cx),
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.source_action(SourceDialogAction::Cancel, cx)
+                    }),
+                )
+                .track_focus(&self.source_focus)
+                .on_key_down(
+                    cx.listener(|this, event: &KeyDownEvent, _, cx| this.source_key(event, cx)),
+                ),
             )
         });
         div()

@@ -122,6 +122,10 @@ fn conflict(path: &str, ours: Option<ConflictBlob>, theirs: Option<ConflictBlob>
             ours_end: 2,
             theirs_start: 0,
             theirs_end: 1,
+            marker_start_line: 0,
+            marker_end_line: 0,
+            ours_label: String::new(),
+            theirs_label: String::new(),
         }],
         editor: None,
     }
@@ -136,6 +140,10 @@ fn conflict_hunk() -> ConflictHunk {
         ours_end: 2,
         theirs_start: 1,
         theirs_end: 2,
+        marker_start_line: 0,
+        marker_end_line: 0,
+        ours_label: String::new(),
+        theirs_label: String::new(),
     }
 }
 

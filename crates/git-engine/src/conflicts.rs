@@ -907,6 +907,13 @@ struct ConflictHunkParser {
     theirs_line: usize,
     ours_start: usize,
     theirs_start: usize,
+    file_line: usize,
+    marker_start_line: usize,
+    ours_label: String,
+}
+
+fn marker_label(line: &[u8], marker: &[u8]) -> String {
+    String::from_utf8_lossy(&line[marker.len()..]).trim().to_owned()
 }
 
 impl ConflictHunkParser {
@@ -925,15 +932,21 @@ impl ConflictHunkParser {
             theirs_line: 0,
             ours_start: 0,
             theirs_start: 0,
+            file_line: 0,
+            marker_start_line: 0,
+            ours_label: String::new(),
         }
     }
 
     fn push(&mut self, line: &[u8], path: &str) -> Result<(), Error> {
+        self.file_line += 1;
         match self.state {
             ConflictHunkState::Outside => {
                 if line.starts_with(CONFLICT_START) {
                     self.ours_start = self.ours_line;
                     self.theirs_start = self.theirs_line;
+                    self.marker_start_line = self.file_line;
+                    self.ours_label = marker_label(line, CONFLICT_START);
                     self.state = ConflictHunkState::Ours;
                 } else {
                     self.editor_content.extend_from_slice(line);
@@ -985,6 +998,10 @@ impl ConflictHunkParser {
                         ours_end: self.ours_line,
                         theirs_start: self.theirs_start,
                         theirs_end: self.theirs_line,
+                        marker_start_line: self.marker_start_line,
+                        marker_end_line: self.file_line,
+                        ours_label: std::mem::take(&mut self.ours_label),
+                        theirs_label: marker_label(line, CONFLICT_END),
                     });
                     self.editor_hunks.push(ConflictEditorHunk {
                         start_line: self.ours_start,

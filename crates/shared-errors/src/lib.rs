@@ -526,7 +526,10 @@ pub enum Error {
     #[error("rebase range contains merge commit {merge_oid}, which cannot be replayed")]
     RebaseRangeContainsMerge { merge_oid: String },
 
-    #[error("rebase conflict while applying {commit_oid} in {sequencer_path:?}: {paths:?}")]
+    #[error(
+        "rebase paused at {commit_oid} on conflicts in {}; next: gv conflicts list, gv conflicts resolve, gv rebase continue|skip|abort",
+        .paths.join(", ")
+    )]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
 
     #[error(

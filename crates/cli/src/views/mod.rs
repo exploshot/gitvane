@@ -35,7 +35,7 @@ pub use branch::render as branches;
 pub use branch::upstream_set as branch_upstream_set;
 pub use checkout::render as checkout;
 pub use commit::render as commit;
-pub use conflicts::{list as conflicts_list, resolve as conflicts_resolve};
+pub use conflicts::{kind as conflict_kind, list as conflicts_list, resolve as conflicts_resolve};
 pub use diff::{
     hunks as diff_hunks, names as diff_names, patch as diff_patch, stats as diff_stats,
 };

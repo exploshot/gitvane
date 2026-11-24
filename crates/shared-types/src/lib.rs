@@ -844,6 +844,10 @@ pub struct ConflictHunk {
     pub ours_end: usize,
     pub theirs_start: usize,
     pub theirs_end: usize,
+    pub marker_start_line: usize,
+    pub marker_end_line: usize,
+    pub ours_label: String,
+    pub theirs_label: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

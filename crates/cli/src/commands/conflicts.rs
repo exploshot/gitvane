@@ -38,6 +38,7 @@ struct CliConflictResult<'a> {
 #[serde(rename_all = "camelCase")]
 struct CliMergeConflict<'a> {
     path: &'a str,
+    kind: &'static str,
     ancestor: Option<CliConflictBlob<'a>>,
     ours: Option<CliConflictBlob<'a>>,
     theirs: Option<CliConflictBlob<'a>>,
@@ -60,6 +61,10 @@ struct CliConflictHunk<'a> {
     ancestor: Option<Cow<'a, str>>,
     ours: Cow<'a, str>,
     theirs: Cow<'a, str>,
+    marker_start_line: usize,
+    marker_end_line: usize,
+    ours_label: &'a str,
+    theirs_label: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     ancestor_encoding: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -124,7 +129,18 @@ impl<'a> From<&'a ConflictHunk> for CliConflictHunk<'a> {
         };
         let (ours, ours_encoding) = encoded_content(&hunk.ours);
         let (theirs, theirs_encoding) = encoded_content(&hunk.theirs);
-        Self { ancestor, ours, theirs, ancestor_encoding, ours_encoding, theirs_encoding }
+        Self {
+            ancestor,
+            ours,
+            theirs,
+            marker_start_line: hunk.marker_start_line,
+            marker_end_line: hunk.marker_end_line,
+            ours_label: &hunk.ours_label,
+            theirs_label: &hunk.theirs_label,
+            ancestor_encoding,
+            ours_encoding,
+            theirs_encoding,
+        }
     }
 }
 
@@ -132,6 +148,7 @@ impl<'a> From<&'a MergeConflict> for CliMergeConflict<'a> {
     fn from(conflict: &'a MergeConflict) -> Self {
         Self {
             path: &conflict.path,
+            kind: views::conflict_kind(conflict),
             ancestor: conflict.ancestor.as_ref().map(CliConflictBlob::from),
             ours: conflict.ours.as_ref().map(CliConflictBlob::from),
             theirs: conflict.theirs.as_ref().map(CliConflictBlob::from),

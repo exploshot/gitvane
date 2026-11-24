@@ -1,12 +1,12 @@
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Div, WeakEntity, Window, px};
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
 use super::{DiffSlot, RepositoryView, finish_orphaned_history_job};
+use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::jobs::JobOutcome;
 use crate::model::{InsightsAction, POLL_INTERVAL, RepositorySubview, epoch_day};

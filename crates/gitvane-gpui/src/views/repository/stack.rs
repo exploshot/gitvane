@@ -1,7 +1,6 @@
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::prelude::*;
 use gpui::{App, AsyncApp, ClipboardItem, Context, Div, WeakEntity};
 
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};

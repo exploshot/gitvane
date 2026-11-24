@@ -1633,7 +1633,7 @@ impl RepositoryView {
         }
     }
 
-    fn open_compare_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_compare_form(&mut self, cx: &mut Context<Self>) {
         self.history_menu_open = false;
         if self.compare_form.is_open() {
             self.compare_form.close();
@@ -3921,7 +3921,7 @@ impl RepositoryView {
             copy::COMPARE_FORM_ACTION,
             true,
             false,
-            cx.listener(|this, _: &ClickEvent, window, cx| this.open_compare_form(window, cx)),
+            cx.listener(|this, _: &ClickEvent, _, cx| this.open_compare_form(cx)),
         );
         let panel = self
             .history_menu_open

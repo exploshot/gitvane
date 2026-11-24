@@ -1434,12 +1434,32 @@ impl AppShell {
         reconnect: String,
         cx: &mut Context<Self>,
     ) {
-        let replaced = self.tabs.iter_mut().find(|open| {
+        let name = endpoint.to_str().and_then(|text| {
+            let remote = self.repository_runtime.as_ref()?.remote()?;
+            remote.repository_display(text).ok().map(|display| display.name)
+        });
+        let stale = |open: &OpenRepository| {
+            matches!(open.content, TabContent::Unavailable(_))
+                && open
+                    .path
+                    .to_str()
+                    .map(remote_recent_target)
+                    .is_some_and(|target| matches!(target, Ok(RemoteRecentTarget::Session)))
+                && Some(&*open.label) == name.as_deref()
+        };
+        let replaced = self.tabs.iter().position(|open| {
             open.reconnect.as_deref() == Some(reconnect.as_str())
                 || open.path.to_str() == Some(reconnect.as_str())
+                || stale(open)
         });
-        if let Some(open) = replaced {
-            open.path = endpoint.clone();
+        if let Some(index) =
+            replaced.filter(|&index| self.tabs.get(index).is_some_and(|open| open.path != endpoint))
+        {
+            self.retire_tab_messages(index, cx);
+            if let Some(open) = self.tabs.get_mut(index) {
+                open.path = endpoint.clone();
+                open.content = TabContent::Deferred;
+            }
         }
         self.open_repository(endpoint.clone(), cx);
         if let Some(open) = self.tabs.iter_mut().find(|open| open.path == endpoint) {

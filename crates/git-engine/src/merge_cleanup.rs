@@ -59,8 +59,8 @@ const NO_DEREF: &str = "--no-deref";
 const DELETE_REF: &str = "-d";
 const STATUS: &str = "status";
 const PORCELAIN: &str = "--porcelain=v1";
-const UNTRACKED_ALL: &str = "--untracked-files=all";
-const UNTRACKED_NO: &str = "--untracked-files=no";
+pub(crate) const UNTRACKED_ALL: &str = "--untracked-files=all";
+pub(crate) const UNTRACKED_NO: &str = "--untracked-files=no";
 const INCLUDE_SUBMODULES: &str = "--ignore-submodules=none";
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
 const CONFIG: &str = "-c";
@@ -887,32 +887,17 @@ fn refused(branch_name: &str, detail: &str) -> Error {
     Error::BranchMutationRefused { branch_name: branch_name.to_owned(), detail: detail.to_owned() }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum UntrackedMode {
-    Include,
-    Ignore,
-}
-
-impl UntrackedMode {
-    fn flag(self) -> &'static str {
-        match self {
-            Self::Include => UNTRACKED_ALL,
-            Self::Ignore => UNTRACKED_NO,
-        }
-    }
-}
-
 pub(crate) fn linked_worktree_has_changes(
     linked: &Repository,
     environment: GitEnvironmentPolicy,
-    untracked: UntrackedMode,
+    untracked: &'static str,
 ) -> Result<bool, Error> {
     let output = command(linked, environment)?
         .arg(CONFIG)
         .arg(STATUS_CONFIG)
         .arg(STATUS)
         .arg(PORCELAIN)
-        .arg(untracked.flag())
+        .arg(untracked)
         .arg(INCLUDE_SUBMODULES)
         .output()
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
@@ -934,7 +919,7 @@ pub(crate) fn cleanup_worktree_blocker(
     linked: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<CleanupWorktreeBlocker>, Error> {
-    if linked_worktree_has_changes(linked, environment, UntrackedMode::Include)? {
+    if linked_worktree_has_changes(linked, environment, UNTRACKED_ALL)? {
         return Ok(Some(CleanupWorktreeBlocker::Dirty));
     }
     let count = worktree_ignored_path_count(linked)?;

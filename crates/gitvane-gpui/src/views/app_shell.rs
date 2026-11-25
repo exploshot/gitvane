@@ -65,7 +65,9 @@ use shared_types::{
 };
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
-use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
+use workspace_runtime::recent_repositories::{
+    ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
+};
 
 const DASHBOARD_TABS: usize = 1;
 const WORKSPACE_TAB_SURFACE: &str = "graph";
@@ -999,21 +1001,10 @@ impl AppShell {
     }
 
     fn open_source_dialog(&mut self, kind: SourceKind, cx: &mut Context<Self>) {
-        self.open_source_dialog_seeded(kind, true, cx)
-    }
-
-    fn open_source_dialog_seeded(
-        &mut self,
-        kind: SourceKind,
-        from_last_recent: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let mut form = SourceForm::new(kind);
+        let mut seed = None;
         if kind == SourceKind::Remote {
             let scan = self.dashboard.read(cx).last_remote_recent();
-            if from_last_recent && let Some(recent) = &scan.target {
-                form.preselect(recent);
-            }
+            seed = scan.target;
             for (path, error) in scan.malformed {
                 let key = MessageKey {
                     group: path,
@@ -1029,6 +1020,19 @@ impl AppShell {
                     )
                 });
             }
+        }
+        self.open_source_dialog_seeded(kind, seed, cx)
+    }
+
+    fn open_source_dialog_seeded(
+        &mut self,
+        kind: SourceKind,
+        seed: Option<ReconnectableRemoteRecent>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut form = SourceForm::new(kind);
+        if let Some(recent) = &seed {
+            form.preselect(recent);
         }
         self.source_dialog = Some(form);
         self.focus_source = true;
@@ -1418,16 +1422,22 @@ impl AppShell {
         if !is_remote_path(&path) {
             return self.open_repository(path, cx);
         }
-        let reconnectable = matches!(
-            path.to_str().map(remote_recent_target),
-            Some(Ok(RemoteRecentTarget::Reconnectable(_)))
-        );
-        if reconnectable {
+        if let Some(Ok(RemoteRecentTarget::Reconnectable(_))) =
+            path.to_str().map(remote_recent_target)
+        {
             let uri = path.display().to_string();
-            self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
-        } else {
-            self.open_source_dialog_seeded(SourceKind::Remote, false, cx)
+            return self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx));
         }
+        let own = self.tabs.tabs().iter().find(|open| open.path == path);
+        let seed = match own.and_then(|open| open.reconnect.as_deref()).map(remote_recent_target) {
+            Some(Ok(RemoteRecentTarget::Reconnectable(target))) => Some(target),
+            Some(Ok(RemoteRecentTarget::Session)) | None => None,
+            Some(Err(error)) => {
+                self.report(copy::REMOTE_RECENT_READ_FAILED, error, cx);
+                None
+            }
+        };
+        self.open_source_dialog_seeded(SourceKind::Remote, seed, cx)
     }
 
     fn open_remote_repository(

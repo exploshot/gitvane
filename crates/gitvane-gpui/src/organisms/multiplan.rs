@@ -1,32 +1,31 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div};
+use gpui::{Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, TextEditHandler, badge, button, meta_text, muted_text,
-    section_title, text_input, toggle,
+    ActionHandler, ButtonKind, ClickHandler, IconName, TextEditHandler, badge, button, meta_text,
+    muted_text, section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
     MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
-    MULTIPLAN_GUIDE_ID, MULTIPLAN_GUIDE_SELECTOR, MULTIPLAN_HINT_SELECTOR,
-    MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_REFRESH_ID,
-    MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_START_ID,
-    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_pr_id,
-    multiplan_switch_id,
+    MULTIPLAN_GUIDE_SELECTOR, MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
+    MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_REFRESH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID,
+    MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
+    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
+    MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_pr_id, multiplan_switch_id,
 };
 use crate::model::{
     MultiplanAnalysisView, MultiplanApprovalView, MultiplanGraphNodeView, MultiplanGraphView,
     MultiplanLoad, MultiplanNearbyView, MultiplanSection, MultiplanSummaryView, MultiplanTab,
     QuestionAction,
 };
-use crate::molecules::{empty_state, multiplan_row};
+use crate::molecules::{centred_empty_state, multiplan_row};
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
+use crate::theme;
 
 pub struct MultiplanHandlers<'a> {
     pub on_select: &'a dyn Fn(&str) -> ClickHandler,
-    pub on_guide: ClickHandler,
     pub on_section: &'a dyn Fn(MultiplanSection) -> ClickHandler,
     pub on_pick: &'a dyn Fn(&str) -> ClickHandler,
     pub on_confirm: ClickHandler,
@@ -50,17 +49,28 @@ struct ApprovalHandlers<'a> {
     on_refresh: ClickHandler,
 }
 
+fn guide_step(number: usize, title: &'static str, detail: &'static str) -> Div {
+    div()
+        .w(px(theme::MULTIPLAN_STEP_WIDTH_PX))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(meta_text(format!("{number}. {title}")))
+        .child(muted_text(detail))
+}
+
 fn guide() -> Div {
     div()
         .debug_selector(|| MULTIPLAN_GUIDE_SELECTOR.to_owned())
         .flex()
-        .flex_col()
-        .gap_1()
-        .child(section_title(copy::MULTIPLAN_GUIDE_TITLE))
+        .flex_wrap()
+        .justify_center()
+        .gap_4()
         .children(
             copy::MULTIPLAN_GUIDE_STEPS
                 .iter()
-                .map(|(title, detail)| div().child(meta_text(*title)).child(muted_text(*detail))),
+                .enumerate()
+                .map(|(index, (title, detail))| guide_step(index + 1, title, detail)),
         )
 }
 
@@ -271,7 +281,7 @@ fn create_form(
         .items_center()
         .gap_2()
         .child(
-            div().flex_1().min_w_0().child(
+            div().w(px(theme::MULTIPLAN_NAME_FIELD_WIDTH_PX)).child(
                 text_input(
                     MULTIPLAN_TITLE_ID,
                     tab.title(),
@@ -282,7 +292,7 @@ fn create_form(
             ),
         )
         .child(button(
-            ButtonKind::Secondary,
+            ButtonKind::Primary,
             MULTIPLAN_CREATE_ID,
             copy::MULTIPLAN_CREATE_ACTION,
             !tab.title().trim().is_empty(),
@@ -336,7 +346,6 @@ fn nearby(tab: &MultiplanTab, on_add: &dyn Fn(&str) -> ClickHandler) -> Div {
 }
 
 pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
-    let on_guide = handlers.on_guide;
     let on_title = handlers.on_title;
     let on_title_enter = handlers.on_title_enter;
     let on_create = handlers.on_create;
@@ -348,42 +357,28 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
             .flex()
             .flex_col()
             .gap_3()
-            .children(
-                tab.is_empty()
-                    .then(|| empty_state(copy::MULTIPLAN_EMPTY, None, MULTIPLAN_EMPTY_SELECTOR)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .children(tab.choices().into_iter().map(|choice| {
-                        let handler = (handlers.on_select)(&choice.id);
-                        button(
-                            ButtonKind::Secondary,
-                            multiplan_switch_id(&choice.id),
-                            choice.title,
-                            !choice.active,
-                            move |event, window, cx| handler(event, window, cx),
-                        )
-                    }))
-                    .child(button(
+            .children(tab.is_empty().then(|| {
+                centred_empty_state(
+                    IconName::Layers,
+                    copy::MULTIPLAN_EMPTY,
+                    copy::MULTIPLAN_EMPTY_DETAIL,
+                    MULTIPLAN_EMPTY_SELECTOR,
+                )
+                .child(create_form(tab, on_title, &on_title_enter, on_create))
+                .child(guide())
+            }))
+            .child(div().flex().flex_wrap().items_center().gap_2().children(
+                tab.choices().into_iter().map(|choice| {
+                    let handler = (handlers.on_select)(&choice.id);
+                    button(
                         ButtonKind::Secondary,
-                        MULTIPLAN_GUIDE_ID,
-                        if tab.guide_visible {
-                            copy::MULTIPLAN_GUIDE_HIDE
-                        } else {
-                            copy::MULTIPLAN_GUIDE_SHOW
-                        },
-                        true,
-                        move |event, window, cx| on_guide(event, window, cx),
-                    )),
-            )
-            .children(
-                tab.is_empty().then(|| create_form(tab, on_title, &on_title_enter, on_create)),
-            )
-            .children(tab.guide_visible.then(guide))
+                        multiplan_switch_id(&choice.id),
+                        choice.title,
+                        !choice.active,
+                        move |event, window, cx| handler(event, window, cx),
+                    )
+                }),
+            ))
             .children(tab.analysis().map(|_| section_tabs(tab, handlers.on_section)))
             .children(tab.analysis().filter(|_| !overview).map(|view| dependencies(&view.graph)))
             .children(tab.analysis().filter(|_| overview).map(analysis))

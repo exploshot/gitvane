@@ -105,11 +105,6 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    pub(super) fn toggle_multiplan_guide(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.guide_visible = !self.multiplan.guide_visible;
-        cx.notify();
-    }
-
     pub(super) fn pick_multiplan_pr(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.multiplan.select_approval_pr(id) {
             self.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);

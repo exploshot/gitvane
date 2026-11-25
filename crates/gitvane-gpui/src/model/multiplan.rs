@@ -349,7 +349,6 @@ impl MultiplanAnalysisView {
 pub struct MultiplanTab {
     pub selected: bool,
     pub load: MultiplanLoad,
-    pub guide_visible: bool,
     pub section: MultiplanSection,
     multiplans: Vec<Multiplan>,
     current: Option<String>,
@@ -370,7 +369,6 @@ impl Default for MultiplanTab {
         Self {
             selected: false,
             load: MultiplanLoad::Idle,
-            guide_visible: false,
             section: MultiplanSection::Overview,
             multiplans: Vec::new(),
             current: None,
@@ -463,7 +461,6 @@ impl MultiplanTab {
 
     pub fn add_created(&mut self, multiplan: Multiplan) {
         self.multiplans.push(multiplan);
-        self.guide_visible = false;
         self.title.clear();
     }
 
@@ -532,7 +529,6 @@ impl MultiplanTab {
             self.reset_panel();
         }
         self.current = kept.or_else(|| multiplans.first().map(|multiplan| multiplan.id.clone()));
-        self.guide_visible = multiplans.is_empty();
         self.multiplans = multiplans;
         self.load = MultiplanLoad::Loaded;
     }

@@ -12,26 +12,13 @@ pub const MULTIPLAN_NEXT: &str = "Do next";
 pub const MULTIPLAN_NO_PRS: &str = "No active PRs";
 pub const MULTIPLAN_NO_RANKED: &str = "No next PRs";
 pub const MULTIPLAN_MINUTES_UNKNOWN: &str = "Minutes unknown";
-pub const MULTIPLAN_GUIDE_SHOW: &str = "How multiplans work";
-pub const MULTIPLAN_GUIDE_HIDE: &str = "Hide guidance";
-pub const MULTIPLAN_GUIDE_TITLE: &str = "How multiplans work";
+pub const MULTIPLAN_EMPTY_DETAIL: &str =
+    "A multiplan groups open PRs, orders them by dependency and builds them overnight.";
 pub const MULTIPLAN_GUIDE_STEPS: [(&str, &str); 4] = [
-    (
-        "Add PRs",
-        "Open the Multiplan tab and use Not in this multiplan to add open PRs from your connected repositories.",
-    ),
-    (
-        "Set dependencies",
-        "Open the Dependencies tab to see which PRs block others. Resolve any blocking cycle before approving.",
-    ),
-    (
-        "Approve",
-        "Select a PR, answer its open questions, then use Multiplan approval to approve the plan and verification checks. A changed PR needs a new approval.",
-    ),
-    (
-        "Build window",
-        "Approved PRs build only inside the build window. Set its time zone, hours and days in the header; outside it, approved PRs wait as ready to build.",
-    ),
+    ("Add PRs", "Pick open PRs from your repositories."),
+    ("Dependencies", "See which PRs block others."),
+    ("Approve", "Answer open questions, then approve."),
+    ("Build window", "Approved PRs build inside your window."),
 ];
 
 pub const MULTIPLAN_BUCKET_NEEDS_ANSWER: &str = "Answer a question";

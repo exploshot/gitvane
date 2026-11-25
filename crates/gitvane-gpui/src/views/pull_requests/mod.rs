@@ -713,9 +713,6 @@ impl Render for PullRequestPanel {
                     MultiplanHandlers {
                         on_select: &on_select,
                         on_section: &on_section,
-                        on_guide: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.toggle_multiplan_guide(cx)
-                        })),
                         on_pick: &on_pick,
                         on_confirm: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.toggle_multiplan_confirm(cx)

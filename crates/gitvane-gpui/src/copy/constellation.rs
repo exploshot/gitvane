@@ -68,7 +68,7 @@ pub fn constellation_show_more_stacks(hidden: usize) -> String {
     format!("Show more stacks ({hidden} hidden)")
 }
 
-pub fn constellation_step_title(step: usize, title: &str) -> String {
+pub fn numbered_step_title(step: usize, title: &str) -> String {
     format!("{step}. {title}")
 }
 

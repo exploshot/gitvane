@@ -342,7 +342,6 @@ pub const CONSENT_DECLINE_SELECTOR: &str = "consent-decline";
 
 pub const MULTIPLAN_TAB_ID: &str = "multiplan-tab";
 pub const MULTIPLAN_VIEW_SELECTOR: &str = "multiplan-view";
-pub const MULTIPLAN_GUIDE_SELECTOR: &str = "multiplan-guide";
 pub const MULTIPLAN_EMPTY_SELECTOR: &str = "multiplan-empty";
 pub const MULTIPLAN_TOTALS_SELECTOR: &str = "multiplan-totals";
 pub const MULTIPLAN_BOARD_SELECTOR: &str = "multiplan-board";

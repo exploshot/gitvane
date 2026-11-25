@@ -9,11 +9,11 @@ use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
     MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
-    MULTIPLAN_GUIDE_SELECTOR, MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_REFRESH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID,
-    MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_pr_id, multiplan_switch_id,
+    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_SELECTOR,
+    MULTIPLAN_REFRESH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID,
+    MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_pr_id,
+    multiplan_switch_id,
 };
 use crate::model::{
     MultiplanAnalysisView, MultiplanApprovalView, MultiplanGraphNodeView, MultiplanGraphView,
@@ -55,23 +55,17 @@ fn guide_step(number: usize, title: &'static str, detail: &'static str) -> Div {
         .flex()
         .flex_col()
         .gap_1()
-        .child(meta_text(format!("{number}. {title}")))
+        .child(section_title(copy::numbered_step_title(number, title)))
         .child(muted_text(detail))
 }
 
 fn guide() -> Div {
-    div()
-        .debug_selector(|| MULTIPLAN_GUIDE_SELECTOR.to_owned())
-        .flex()
-        .flex_wrap()
-        .justify_center()
-        .gap_4()
-        .children(
-            copy::MULTIPLAN_GUIDE_STEPS
-                .iter()
-                .enumerate()
-                .map(|(index, (title, detail))| guide_step(index + 1, title, detail)),
-        )
+    div().flex().flex_wrap().justify_center().gap_4().children(
+        copy::MULTIPLAN_GUIDE_STEPS
+            .iter()
+            .enumerate()
+            .map(|(index, (title, detail))| guide_step(index + 1, title, detail)),
+    )
 }
 
 fn analysis(view: &MultiplanAnalysisView) -> Div {
@@ -368,7 +362,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                 .child(guide())
             }))
             .child(div().flex().flex_wrap().items_center().gap_2().children(
-                tab.choices().into_iter().map(|choice| {
+                tab.choices().into_iter().filter(|_| !tab.is_empty()).map(|choice| {
                     let handler = (handlers.on_select)(&choice.id);
                     button(
                         ButtonKind::Secondary,

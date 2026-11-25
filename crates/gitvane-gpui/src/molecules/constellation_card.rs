@@ -262,7 +262,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
                 .line_height(px(theme::CANVAS_TITLE_LINE_PX))
         })
         .text_color(rgb(palette.text))
-        .child(SharedString::from(copy::constellation_step_title(node.step, &node.title)));
+        .child(SharedString::from(copy::numbered_step_title(node.step, &node.title)));
     let heading = div()
         .flex()
         .flex_none()

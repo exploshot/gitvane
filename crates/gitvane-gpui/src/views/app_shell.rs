@@ -999,10 +999,19 @@ impl AppShell {
     }
 
     fn open_source_dialog(&mut self, kind: SourceKind, cx: &mut Context<Self>) {
+        self.open_source_dialog_seeded(kind, true, cx)
+    }
+
+    fn open_source_dialog_seeded(
+        &mut self,
+        kind: SourceKind,
+        from_last_recent: bool,
+        cx: &mut Context<Self>,
+    ) {
         let mut form = SourceForm::new(kind);
         if kind == SourceKind::Remote {
             let scan = self.dashboard.read(cx).last_remote_recent();
-            if let Some(recent) = &scan.target {
+            if from_last_recent && let Some(recent) = &scan.target {
                 form.preselect(recent);
             }
             for (path, error) in scan.malformed {
@@ -1417,7 +1426,7 @@ impl AppShell {
             let uri = path.display().to_string();
             self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
         } else {
-            self.open_source_dialog(SourceKind::Remote, cx)
+            self.open_source_dialog_seeded(SourceKind::Remote, false, cx)
         }
     }
 

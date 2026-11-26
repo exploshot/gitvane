@@ -1157,7 +1157,7 @@ pub use daemon_artifact::{
 };
 
 mod daemon_bootstrap;
-pub use daemon_bootstrap::DaemonBootstrapError;
+pub use daemon_bootstrap::{DAEMON_BOOTSTRAP_REFUSAL_MARKER, DaemonBootstrapError};
 
 mod remote_connect;
 pub use remote_connect::{RemoteConnectDiagnostics, RemoteConnectError, RemoteConnectPhase};

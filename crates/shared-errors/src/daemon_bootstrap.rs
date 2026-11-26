@@ -1,3 +1,5 @@
+pub const DAEMON_BOOTSTRAP_REFUSAL_MARKER: &str = "GitVane daemon refused bootstrap preparation";
+
 #[derive(Debug, thiserror::Error)]
 pub enum DaemonBootstrapError {
     #[error("bootstrap input exceeds its byte limit")]

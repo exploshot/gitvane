@@ -47,7 +47,6 @@ use workspace_runtime::repository_scope::{
 
 const OWNED_ARGUMENT: &str = "--serve-owned";
 const PREPARE_ARGUMENT: &str = "--prepare-bootstrap";
-const BOOTSTRAP_FAILED: &str = "GitVane daemon refused bootstrap preparation";
 const PROBE_ARGUMENT: &str = "--probe";
 const VERSION_ARGUMENT: &str = "--version";
 const MAX_AGENT_WORKERS: usize = 4;
@@ -137,7 +136,7 @@ fn main() {
     }
     if std::env::args_os().nth(1).is_some_and(|argument| argument == PREPARE_ARGUMENT) {
         if let Err(error) = run_preparation() {
-            eprintln!("{BOOTSTRAP_FAILED}: {error}");
+            eprintln!("{}: {error}", shared_errors::DAEMON_BOOTSTRAP_REFUSAL_MARKER);
             std::process::exit(1);
         }
         return;

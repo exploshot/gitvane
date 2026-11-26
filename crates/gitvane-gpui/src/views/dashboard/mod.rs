@@ -208,6 +208,10 @@ impl DashboardView {
         self.reopen_failures.get(path).map(String::as_str)
     }
 
+    pub fn forget_reopen_failure(&mut self, path: &str) {
+        self.reopen_failures.remove(path);
+    }
+
     fn report(&self, summary: &str, detail: Option<String>, cx: &mut Context<Self>) {
         let summary = SharedString::from(summary.to_owned());
         self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
@@ -538,6 +542,7 @@ impl DashboardView {
 
     pub fn reopen_remote(&mut self, path: String, cx: &mut Context<Self>) {
         if let Some(endpoint) = self.live_remote_endpoint(&path) {
+            self.forget_reopen_failure(&path);
             self.set_current(endpoint, cx);
             return;
         }
@@ -551,11 +556,7 @@ impl DashboardView {
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_REOPENING_REMOTE, reopening, cx).await;
-            let consent_requested = matches!(
-                &outcome,
-                Ok(ReopenOutcome::ConsentRequired(_) | ReopenOutcome::ArtifactMismatch(_))
-            );
-            let mismatch = matches!(&outcome, Ok(ReopenOutcome::ArtifactMismatch(_)));
+            let consent_requested = matches!(&outcome, Ok(ReopenOutcome::ConsentRequired(_)));
             let failure = match &outcome {
                 Ok(
                     ReopenOutcome::ArtifactMismatch(failure)
@@ -573,9 +574,7 @@ impl DashboardView {
                     Some(view) => view.update(cx, |view, cx| view.open_consent(path.clone(), cx)),
                     None => false,
                 };
-            if (!consent_opened || mismatch)
-                && let Some(notice) = finish_reopen(&runtime, outcome)
-            {
+            if !consent_opened && let Some(notice) = finish_reopen(&runtime, outcome) {
                 notice.deliver(&messages, cx);
             }
             if let Some(view) = this.upgrade() {

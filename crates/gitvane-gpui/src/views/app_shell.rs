@@ -550,7 +550,16 @@ impl AppShell {
 
     fn remove_unavailable(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let shell = cx.entity().downgrade();
+        let reconnect = self
+            .tabs
+            .index_of(&path)
+            .and_then(|index| self.tabs.get(index))
+            .and_then(|open| open.reconnect.clone());
         self.dashboard.update(cx, |dashboard, cx| {
+            dashboard.forget_reopen_failure(&path.display().to_string());
+            if let Some(uri) = reconnect {
+                dashboard.forget_reopen_failure(&uri);
+            }
             dashboard.remove_recent_then(
                 path.display().to_string(),
                 move |cx| {
@@ -1776,11 +1785,17 @@ impl Render for AppShell {
                                 TabContent::Unavailable(reason) => reason,
                                 _ => None,
                             };
-                            let failure = self
-                                .dashboard
-                                .read(cx)
-                                .reopen_failure(&path.display().to_string())
-                                .map(|detail| SharedString::from(detail.to_owned()));
+                            let failure = {
+                                let dashboard = self.dashboard.read(cx);
+                                dashboard
+                                    .reopen_failure(&path.display().to_string())
+                                    .or_else(|| {
+                                        open.reconnect
+                                            .as_deref()
+                                            .and_then(|uri| dashboard.reopen_failure(uri))
+                                    })
+                                    .map(|detail| SharedString::from(detail.to_owned()))
+                            };
                             let shell = cx.entity();
                             let reopen = (shell.clone(), path.clone());
                             let remove = (shell.clone(), path.clone());

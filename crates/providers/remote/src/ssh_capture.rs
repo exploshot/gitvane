@@ -29,7 +29,7 @@ const ROOT_UID: u32 = 0;
 const HOST_KEY_CHANGED_MARKER: &str = "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @";
 const HOST_KEY_VERIFICATION_MARKER: &str = "Host key verification failed.";
 pub(crate) const SSH_FAILURE_EXIT: i32 = 255;
-const STDERR_TAIL_BYTES: usize = 512;
+const REFUSAL_REASON_CHARS: usize = 512;
 pub(crate) const SSH_STDIN_OPERATION: &str = "upload_stdin";
 const AUTHENTICATION_MARKERS: [&str; 2] = ["Permission denied", "Too many authentication failures"];
 const UNREACHABLE_MARKERS: [&str; 5] = [
@@ -245,13 +245,18 @@ pub(crate) fn classify_connect_error(
                 None => Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) },
             }
         }
-        Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code }
-            if !stderr.is_empty() =>
-        {
-            Error::Preparation(shared_errors::DaemonBootstrapError::ProcessRefused {
-                code,
-                stderr_tail: stderr_tail(stderr),
-            })
+        Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code } => {
+            match refusal_reason(stderr) {
+                Some(stderr_tail) => {
+                    Error::Preparation(shared_errors::DaemonBootstrapError::ProcessRefused {
+                        code,
+                        stderr_tail,
+                    })
+                }
+                None => {
+                    Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code }
+                }
+            }
         }
         Error::Io { phase, operation: SSH_STDIN_OPERATION, source } => {
             match session_connect_error(stderr, phase) {
@@ -267,13 +272,19 @@ pub(crate) fn classify_connect_error(
     }
 }
 
-fn stderr_tail(stderr: &[u8]) -> String {
-    let tail = &stderr[stderr.len().saturating_sub(STDERR_TAIL_BYTES)..];
-    let text: String = String::from_utf8_lossy(tail)
-        .chars()
-        .map(|character| if character.is_control() { ' ' } else { character })
-        .collect();
-    text.trim().to_owned()
+fn refusal_reason(stderr: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(stderr).lines().find_map(|line| {
+        line.strip_prefix(shared_errors::DAEMON_BOOTSTRAP_REFUSAL_MARKER).map(|reason| {
+            reason
+                .chars()
+                .filter(|character| character.is_ascii_graphic() || *character == ' ')
+                .take(REFUSAL_REASON_CHARS)
+                .collect::<String>()
+                .trim_start_matches(':')
+                .trim()
+                .to_owned()
+        })
+    })
 }
 
 pub(crate) fn session_connect_error(

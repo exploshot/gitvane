@@ -5,7 +5,7 @@ mod recents;
 mod summary;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -68,6 +68,7 @@ pub struct DashboardView {
     activation: Option<Subscription>,
     search: Option<SearchInput>,
     reopening: HashSet<String>,
+    reopen_failures: HashMap<String, String>,
     status_job: Option<u64>,
     user_refresh: bool,
     observed_generation: u64,
@@ -113,6 +114,7 @@ impl DashboardView {
             activation: None,
             search: None,
             reopening: HashSet::new(),
+            reopen_failures: HashMap::new(),
             status_job: None,
             user_refresh: true,
             observed_generation: 0,
@@ -200,6 +202,10 @@ impl DashboardView {
 
     pub fn is_reopening(&self, path: &str) -> bool {
         self.reopening.contains(path)
+    }
+
+    pub fn reopen_failure(&self, path: &str) -> Option<&str> {
+        self.reopen_failures.get(path).map(String::as_str)
     }
 
     fn report(&self, summary: &str, detail: Option<String>, cx: &mut Context<Self>) {
@@ -545,7 +551,19 @@ impl DashboardView {
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_REOPENING_REMOTE, reopening, cx).await;
-            let consent_requested = matches!(&outcome, Ok(ReopenOutcome::ConsentRequired(_)));
+            let consent_requested = matches!(
+                &outcome,
+                Ok(ReopenOutcome::ConsentRequired(_) | ReopenOutcome::ArtifactMismatch(_))
+            );
+            let mismatch = matches!(&outcome, Ok(ReopenOutcome::ArtifactMismatch(_)));
+            let failure = match &outcome {
+                Ok(
+                    ReopenOutcome::ArtifactMismatch(failure)
+                    | ReopenOutcome::Abandoned(failure)
+                    | ReopenOutcome::Failed(failure),
+                ) => Some(failure.detail.clone()),
+                _ => None,
+            };
             let reopened = match &outcome {
                 Ok(ReopenOutcome::Reopened { endpoint }) => Some(endpoint.clone()),
                 _ => None,
@@ -555,12 +573,18 @@ impl DashboardView {
                     Some(view) => view.update(cx, |view, cx| view.open_consent(path.clone(), cx)),
                     None => false,
                 };
-            if !consent_opened && let Some(notice) = finish_reopen(&runtime, outcome) {
+            if (!consent_opened || mismatch)
+                && let Some(notice) = finish_reopen(&runtime, outcome)
+            {
                 notice.deliver(&messages, cx);
             }
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     view.reopening.remove(&path);
+                    match failure {
+                        Some(detail) => view.reopen_failures.insert(path.clone(), detail),
+                        None => view.reopen_failures.remove(&path),
+                    };
                     view.report_cleanup_failures(cx);
                     if let Some(endpoint) = reopened.clone() {
                         view.set_current_remote(PathBuf::from(endpoint), path.clone(), cx);

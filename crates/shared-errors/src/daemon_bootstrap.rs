@@ -30,6 +30,8 @@ pub enum DaemonBootstrapError {
     OwnedRemoteDataBusy,
     #[error("daemon connection task failed: {reason}")]
     ConnectionTaskFailed { reason: String },
+    #[error("bootstrap process exited{}: {stderr_tail}", exit_status_suffix(*.code))]
+    ProcessRefused { code: Option<i32>, stderr_tail: String },
     #[error("bootstrap operation {operation} failed: {source}")]
     Io { operation: &'static str, source: std::io::Error },
     #[error("bootstrap failed ({primary}); cleanup also failed ({cleanup})")]
@@ -38,4 +40,11 @@ pub enum DaemonBootstrapError {
         primary: Box<DaemonBootstrapError>,
         cleanup: Box<DaemonBootstrapError>,
     },
+}
+
+pub(crate) fn exit_status_suffix(code: Option<i32>) -> String {
+    match code {
+        Some(code) => format!(" with status {code}"),
+        None => " without a status".to_owned(),
+    }
 }

@@ -1776,6 +1776,11 @@ impl Render for AppShell {
                                 TabContent::Unavailable(reason) => reason,
                                 _ => None,
                             };
+                            let failure = self
+                                .dashboard
+                                .read(cx)
+                                .reopen_failure(&path.display().to_string())
+                                .map(|detail| SharedString::from(detail.to_owned()));
                             let shell = cx.entity();
                             let reopen = (shell.clone(), path.clone());
                             let remove = (shell.clone(), path.clone());
@@ -1790,8 +1795,9 @@ impl Render for AppShell {
                                 !is_remote_path(&open.path),
                                 Some(RecoveryNotice {
                                     line: copy::TAB_UNAVAILABLE_BODY,
-                                    detail: unavailable
-                                        .map(|reason| unavailable_line(reason).into()),
+                                    detail: failure.or_else(|| {
+                                        unavailable.map(|reason| unavailable_line(reason).into())
+                                    }),
                                 }),
                                 TAB_UNAVAILABLE_BODY_ID,
                                 RecoveryHandlers {

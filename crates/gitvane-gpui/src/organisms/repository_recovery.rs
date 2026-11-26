@@ -35,9 +35,10 @@ pub fn repository_recovery(
     handlers: RecoveryHandlers,
 ) -> Div {
     let state = match notice {
-        Some(notice) => {
-            empty_state(notice.line, None, selector).children(notice.detail.map(muted_text))
-        }
+        Some(notice) => empty_state(notice.line, None, selector)
+            .items_center()
+            .text_center()
+            .children(notice.detail.map(muted_text)),
         None => div().debug_selector(move || selector.to_owned()),
     };
     div()

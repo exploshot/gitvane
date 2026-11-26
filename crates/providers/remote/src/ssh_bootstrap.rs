@@ -266,7 +266,9 @@ fn uncertain(operation: &'static str) -> Error {
     Error::Io {
         phase: Phase::Shutdown,
         operation,
-        source: std::io::Error::other("remote runtime cleanup is unconfirmed"),
+        source: std::io::Error::other(
+            "a runtime directory may remain on the host; its removal was not confirmed",
+        ),
     }
 }
 fn combine(primary: Error, cleanup: Error) -> Error {

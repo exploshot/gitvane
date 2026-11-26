@@ -1,3 +1,4 @@
+use crate::daemon_bootstrap::exit_status_suffix;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteConnectPhase {
     Capability,
@@ -85,7 +86,7 @@ pub enum RemoteConnectError {
     Timeout { phase: RemoteConnectPhase, budget: std::time::Duration },
     #[error("remote connection {phase} output exceeded its byte limit")]
     OutputTooLarge { phase: RemoteConnectPhase },
-    #[error("remote connection {phase} process exited with status {code:?}")]
+    #[error("remote connection {phase} process exited{}", exit_status_suffix(*.code))]
     Exited { phase: RemoteConnectPhase, code: Option<i32> },
     #[error("remote launcher exited")]
     LauncherExited,

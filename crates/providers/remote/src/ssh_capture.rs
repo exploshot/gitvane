@@ -29,6 +29,7 @@ const ROOT_UID: u32 = 0;
 const HOST_KEY_CHANGED_MARKER: &str = "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @";
 const HOST_KEY_VERIFICATION_MARKER: &str = "Host key verification failed.";
 pub(crate) const SSH_FAILURE_EXIT: i32 = 255;
+const STDERR_TAIL_BYTES: usize = 512;
 pub(crate) const SSH_STDIN_OPERATION: &str = "upload_stdin";
 const AUTHENTICATION_MARKERS: [&str; 2] = ["Permission denied", "Too many authentication failures"];
 const UNREACHABLE_MARKERS: [&str; 5] = [
@@ -244,6 +245,14 @@ pub(crate) fn classify_connect_error(
                 None => Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) },
             }
         }
+        Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code }
+            if !stderr.is_empty() =>
+        {
+            Error::Preparation(shared_errors::DaemonBootstrapError::ProcessRefused {
+                code,
+                stderr_tail: stderr_tail(stderr),
+            })
+        }
         Error::Io { phase, operation: SSH_STDIN_OPERATION, source } => {
             match session_connect_error(stderr, phase) {
                 Some(classified) => classified,
@@ -256,6 +265,15 @@ pub(crate) fn classify_connect_error(
         },
         other => other,
     }
+}
+
+fn stderr_tail(stderr: &[u8]) -> String {
+    let tail = &stderr[stderr.len().saturating_sub(STDERR_TAIL_BYTES)..];
+    let text: String = String::from_utf8_lossy(tail)
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .collect();
+    text.trim().to_owned()
 }
 
 pub(crate) fn session_connect_error(

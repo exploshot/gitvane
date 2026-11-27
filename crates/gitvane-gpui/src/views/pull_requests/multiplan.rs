@@ -78,6 +78,31 @@ impl PullRequestPanel {
         }
     }
 
+    pub(super) fn change_multiplan_window(&mut self, cx: &mut Context<Self>) {
+        match self.multiplan.window_request() {
+            Ok((id, window, revision)) => {
+                let work = self.runtime.set_multiplan_window(id, window, revision);
+                self.run_multiplan_action(
+                    copy::JOB_CHANGING_MULTIPLAN_WINDOW,
+                    copy::MULTIPLAN_WINDOW_FAILED,
+                    work,
+                    cx,
+                );
+            }
+            Err(error) => self.report_multiplan(copy::MULTIPLAN_WINDOW_FAILED, &error, cx),
+        }
+    }
+
+    pub(super) fn type_multiplan_window_start(&mut self, start: String, cx: &mut Context<Self>) {
+        self.multiplan.set_window_start(start);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_multiplan_nearby(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.toggle_nearby();
+        cx.notify();
+    }
+
     pub(super) fn create_multiplan(&mut self, cx: &mut Context<Self>) {
         let title = self.multiplan.title().trim().to_owned();
         if title.is_empty() {

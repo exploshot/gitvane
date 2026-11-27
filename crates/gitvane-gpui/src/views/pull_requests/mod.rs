@@ -791,6 +791,20 @@ impl Render for PullRequestPanel {
                             cx.listener(|this, _: &ClickEvent, _, cx| this.create_multiplan(cx)),
                         ),
                         on_add: &on_add,
+                        on_window_start: Box::new({
+                            let entity = cx.entity();
+                            move |text, _, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.type_multiplan_window_start(text, cx)
+                                })
+                            }
+                        }),
+                        on_window_apply: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.change_multiplan_window(cx)
+                        })),
+                        on_nearby_toggle: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.toggle_multiplan_nearby(cx)
+                        })),
                     },
                 )
                 .into_any_element()

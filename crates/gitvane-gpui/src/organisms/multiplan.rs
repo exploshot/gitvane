@@ -12,11 +12,12 @@ use crate::element_ids::{
     MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
     MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR,
     MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NEXT_ID, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_PREVIOUS_ID, MULTIPLAN_REFRESH_ID,
-    MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_START_ID,
-    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_next_open_id,
-    multiplan_open_id, multiplan_switch_id,
+    MULTIPLAN_NEARBY_TOGGLE_ID, MULTIPLAN_NEXT_ID, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_PREVIOUS_ID,
+    MULTIPLAN_REFRESH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID,
+    MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_SELECTOR,
+    MULTIPLAN_WINDOW_START_ID, multiplan_add_id, multiplan_next_open_id, multiplan_open_id,
+    multiplan_switch_id,
 };
 use crate::model::{
     MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView, MultiplanGraphNodeView,
@@ -46,6 +47,14 @@ pub struct MultiplanHandlers<'a> {
     pub on_add: &'a dyn Fn(&str) -> ClickHandler,
     pub search: &'a Entity<InputState>,
     pub on_close: ClickHandler,
+    pub on_window_start: TextEditHandler,
+    pub on_window_apply: ClickHandler,
+    pub on_nearby_toggle: ClickHandler,
+}
+
+struct WindowEdit {
+    on_start: TextEditHandler,
+    on_apply: ClickHandler,
 }
 
 struct ApprovalHandlers {
@@ -124,6 +133,7 @@ fn header(
     tab: &MultiplanTab,
     approval: Option<&MultiplanApprovalView>,
     on_refresh: ClickHandler,
+    window_edit: WindowEdit,
 ) -> Div {
     div()
         .flex()
@@ -136,7 +146,7 @@ fn header(
                 .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
                 .child(muted_text(view.totals.clone())),
         )
-        .child(window_line(tab))
+        .child(window_line(tab, window_edit))
         .children(approval.map(|approval| {
             div().flex().items_center().gap_2().child(muted_text(approval.counts.clone())).child(
                 button(
@@ -156,18 +166,24 @@ fn overview_page(
     search: &Entity<InputState>,
     on_pick: &dyn Fn(&str) -> ClickHandler,
     on_refresh: ClickHandler,
+    window_edit: WindowEdit,
     side: Option<Div>,
 ) -> Div {
     let open = side.is_some();
-    div().flex().flex_col().gap_3().child(header(view, tab, tab.approval(), on_refresh)).child(
-        div()
-            .flex()
-            .items_start()
-            .gap_3()
-            .child(work_queue(tab, search, on_pick))
-            .children(side)
-            .children((!open).then(|| do_next(view, on_pick))),
-    )
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(header(view, tab, tab.approval(), on_refresh, window_edit))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .child(work_queue(tab, search, on_pick))
+                .children(side)
+                .children((!open).then(|| do_next(view, on_pick))),
+        )
 }
 
 fn neighbour_button(
@@ -411,12 +427,37 @@ fn create_form(
         ))
 }
 
-fn window_line(tab: &MultiplanTab) -> Div {
+fn window_line(tab: &MultiplanTab, edit: WindowEdit) -> Div {
+    let WindowEdit { on_start, on_apply } = edit;
     let line = match tab.window() {
         Some(window) => copy::multiplan_window(&window.local_start, &window.zone, window.enabled),
         None => copy::MULTIPLAN_NO_WINDOW.to_owned(),
     };
-    div().debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned()).child(muted_text(line))
+    div()
+        .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(muted_text(line))
+        .children(tab.window().map(|_| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(theme::MULTIPLAN_WINDOW_FIELD_WIDTH_PX)).child(text_input(
+                    MULTIPLAN_WINDOW_START_ID,
+                    tab.window_start(),
+                    copy::MULTIPLAN_WINDOW_PLACEHOLDER,
+                    move |text, window, cx| on_start(text, window, cx),
+                )))
+                .child(button(
+                    ButtonKind::Secondary,
+                    MULTIPLAN_WINDOW_APPLY_ID,
+                    copy::MULTIPLAN_WINDOW_ACTION,
+                    !tab.busy() && !tab.window_start().trim().is_empty(),
+                    move |event, window, cx| on_apply(event, window, cx),
+                ))
+        }))
 }
 
 fn nearby_row(
@@ -441,15 +482,32 @@ fn nearby_row(
         ))
 }
 
-fn nearby(tab: &MultiplanTab, on_add: &dyn Fn(&str) -> ClickHandler) -> Div {
+fn nearby(
+    tab: &MultiplanTab,
+    on_add: &dyn Fn(&str) -> ClickHandler,
+    on_toggle: ClickHandler,
+) -> Div {
     let rows = tab.nearby();
+    let open = tab.nearby_open();
+    let label = if open { copy::MULTIPLAN_NEARBY_HIDE } else { copy::MULTIPLAN_NEARBY_SHOW };
     multiplan_section(copy::MULTIPLAN_NEARBY, rows.len().to_string())
         .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
+        .child(button(
+            ButtonKind::Secondary,
+            MULTIPLAN_NEARBY_TOGGLE_ID,
+            label,
+            true,
+            move |event, window, cx| on_toggle(event, window, cx),
+        ))
         .children(
-            (tab.nearby_loaded() && rows.is_empty())
+            (open && tab.nearby_loaded() && rows.is_empty())
                 .then(|| muted_text(copy::MULTIPLAN_NEARBY_EMPTY)),
         )
-        .children(rows.iter().map(|row| nearby_row(row, !tab.busy(), on_add)))
+        .children(
+            open.then(|| rows.iter().map(|row| nearby_row(row, !tab.busy(), on_add)))
+                .into_iter()
+                .flatten(),
+        )
 }
 
 pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
@@ -519,10 +577,18 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     handlers.search,
                     handlers.on_pick,
                     handlers.on_refresh,
+                    WindowEdit {
+                        on_start: handlers.on_window_start,
+                        on_apply: handlers.on_window_apply,
+                    },
                     side,
                 )
             }))
-            .children(tab.analysis().filter(|_| overview).map(|_| nearby(tab, handlers.on_add))),
+            .children(
+                tab.analysis()
+                    .filter(|_| overview)
+                    .map(|_| nearby(tab, handlers.on_add, handlers.on_nearby_toggle)),
+            ),
     };
     div()
         .debug_selector(|| MULTIPLAN_VIEW_SELECTOR.to_owned())

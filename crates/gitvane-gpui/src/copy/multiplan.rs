@@ -174,8 +174,14 @@ pub fn multiplan_recommended_option(label: &str) -> String {
     format!("{label} (recommended)")
 }
 
-pub const MULTIPLAN_NEARBY: &str = "Nearby pull requests";
-pub const MULTIPLAN_NEARBY_EMPTY: &str = "No nearby pull requests";
+pub const MULTIPLAN_NEARBY: &str = "Not in this programme";
+pub const MULTIPLAN_NEARBY_EMPTY: &str = "No other open pull requests";
+pub const MULTIPLAN_NEARBY_SHOW: &str = "Show";
+pub const MULTIPLAN_NEARBY_HIDE: &str = "Hide";
+pub const MULTIPLAN_WINDOW_PLACEHOLDER: &str = "Start HH:MM";
+pub const MULTIPLAN_WINDOW_ACTION: &str = "Change window";
+pub const JOB_CHANGING_MULTIPLAN_WINDOW: &str = "Changing build window";
+pub const MULTIPLAN_WINDOW_FAILED: &str = "Could not change the build window";
 pub const MULTIPLAN_ADD_ACTION: &str = "Add";
 pub const MULTIPLAN_NAME_PLACEHOLDER: &str = "Multiplan name";
 pub const MULTIPLAN_CREATE_ACTION: &str = "Create multiplan";

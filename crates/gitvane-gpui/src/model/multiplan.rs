@@ -454,6 +454,8 @@ pub struct MultiplanTab {
     pub(super) panel: MultiplanPanelInput,
     nearby: Vec<MultiplanPr>,
     nearby_loaded: bool,
+    nearby_open: bool,
+    window_start: String,
     title: String,
     query: String,
 }
@@ -475,6 +477,8 @@ impl Default for MultiplanTab {
             panel: MultiplanPanelInput::default(),
             nearby: Vec::new(),
             nearby_loaded: false,
+            nearby_open: false,
+            window_start: String::new(),
             title: String::new(),
             query: String::new(),
         }
@@ -496,6 +500,34 @@ impl MultiplanTab {
 
     pub fn busy(&self) -> bool {
         self.busy
+    }
+
+    pub fn nearby_open(&self) -> bool {
+        self.nearby_open
+    }
+
+    pub fn toggle_nearby(&mut self) {
+        self.nearby_open = !self.nearby_open;
+    }
+
+    pub fn window_start(&self) -> &str {
+        &self.window_start
+    }
+
+    pub fn set_window_start(&mut self, start: String) {
+        self.window_start = start;
+    }
+
+    pub fn window_request(&self) -> Result<(String, MultiplanBuildWindow, i64)> {
+        let snapshot =
+            self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
+        let window =
+            snapshot.build_window.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_NO_WINDOW))?;
+        let changed = MultiplanBuildWindow {
+            local_start: self.window_start.trim().to_owned(),
+            ..window.clone()
+        };
+        Ok((snapshot.multiplan.id.clone(), changed, snapshot.multiplan.revision))
     }
 
     pub fn nearby_loaded(&self) -> bool {
@@ -696,6 +728,7 @@ impl MultiplanTab {
         }
         self.analysis = Some(view);
         self.snapshot = Some(analysis.snapshot.clone());
+        self.window_start.clear();
         if !self
             .approval_pr
             .as_ref()

@@ -21,7 +21,7 @@ use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
-    Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanPr,
+    Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanBuildWindow, MultiplanPr,
     MultiplanQuestionTransitionRequest, MultiplanQueuedBuild, ProviderPrIdentity,
 };
 use shared_types::pr_query::PrQuery;
@@ -32,7 +32,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
 use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::multiplan_actions::{
-    QuestionCommand, apply_question_command, create, mark_read_now,
+    QuestionCommand, apply_question_command, create, mark_read_now, window_set,
 };
 use workspace_runtime::multiplan_imports::{add_provider, nearby};
 
@@ -149,6 +149,18 @@ impl PullRequestRuntime {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
             add_provider(environment.store(), &id, identity, revision, now_ms()?).await
+        })
+    }
+
+    pub fn set_multiplan_window(
+        &self,
+        id: String,
+        window: MultiplanBuildWindow,
+        revision: i64,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            window_set(environment.store(), &id, window, revision, now_ms()?).await
         })
     }
 

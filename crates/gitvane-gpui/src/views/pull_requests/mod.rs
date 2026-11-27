@@ -535,6 +535,22 @@ impl PullRequestPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(search) = self
+            .multiplan_search
+            .as_ref()
+            .filter(|search| search.state().focus_handle(cx).is_focused(window))
+        {
+            match search_key(event.keystroke.key.as_str(), self.multiplan.query_is_empty()) {
+                SearchKey::Release => window.focus(&self.focus, cx),
+                SearchKey::Clear => {
+                    search.set_value("", window, cx);
+                    self.multiplan.set_query(String::new());
+                }
+                SearchKey::Ignore => {}
+            }
+            cx.notify();
+            return true;
+        }
         let Some(search) = self.search.as_ref().filter(|_| self.search_focused(window, cx)) else {
             return false;
         };

@@ -158,12 +158,15 @@ fn overview_page(
     on_refresh: ClickHandler,
     side: Option<Div>,
 ) -> Div {
-    let aside = match side {
-        Some(panel) => panel,
-        None => do_next(view, on_pick),
-    };
+    let open = side.is_some();
     div().flex().flex_col().gap_3().child(header(view, tab, tab.approval(), on_refresh)).child(
-        div().flex().items_start().gap_3().child(work_queue(tab, search, on_pick)).child(aside),
+        div()
+            .flex()
+            .items_start()
+            .gap_3()
+            .child(work_queue(tab, search, on_pick))
+            .children(side)
+            .children((!open).then(|| do_next(view, on_pick))),
     )
 }
 
@@ -227,8 +230,8 @@ fn pr_panel(
                     move |event, window, cx| on_close(event, window, cx),
                 )),
         )
-        .child(approval(view, approval_handlers))
         .children(tab.panel().map(|panel_view| multiplan_panel(&panel_view, panel)))
+        .child(approval(view, approval_handlers))
 }
 
 fn graph_node(node: &MultiplanGraphNodeView) -> Div {
@@ -339,7 +342,6 @@ fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers) -> Div {
         .flex()
         .flex_col()
         .gap_2()
-        .child(muted_text(view.counts.clone()))
         .children(view.summary.as_ref().map(summary))
         .children(view.show_confirm.then(|| {
             div()

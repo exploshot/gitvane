@@ -550,8 +550,8 @@ impl MultiplanTab {
         &self.title
     }
 
-    pub fn query(&self) -> &str {
-        &self.query
+    pub fn query_is_empty(&self) -> bool {
+        self.query.is_empty()
     }
 
     pub fn set_query(&mut self, query: String) {

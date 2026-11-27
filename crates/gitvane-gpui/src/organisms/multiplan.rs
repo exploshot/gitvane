@@ -268,10 +268,12 @@ fn graph_node(
     .when(focused, |card| card.shadow(vec![theme::focus_ring_shadow()]))
     .child(multiplan_row(&node.row))
     .children(node.on_path.then(|| badge(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning)))
-    .children(
-        (!node.depends_on.is_empty())
-            .then(|| muted_text(copy::multiplan_depends_on(&node.depends_on.join(", ")))),
-    )
+    .children((!node.depends_on.is_empty()).then(|| {
+        div()
+            .w_full()
+            .truncate()
+            .child(muted_text(copy::multiplan_depends_on(&node.depends_on.join(", "))))
+    }))
 }
 
 fn step_column(

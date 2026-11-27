@@ -10,7 +10,7 @@ use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use gpui::Keystroke;
 
 use super::{HALF, MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex};
-use crate::atoms::{BadgeTone, Stroke};
+use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_UP};
 use crate::theme;
@@ -369,17 +369,23 @@ fn build_steps(graph: &MultiplanGraphSnapshot) -> Vec<usize> {
 }
 
 impl MultiplanGraphView {
-    pub fn strokes(&self) -> Vec<Stroke> {
+    pub fn strokes(&self) -> Vec<(Vertex, Vertex, bool)> {
         self.edges
             .iter()
             .map(|edge| (cell_anchor(edge.from, true), cell_anchor(edge.to, false), edge.critical))
             .collect()
     }
 
-    fn step(&self, from: Option<&str>, movement: GraphMove) -> Option<String> {
-        let Some((column, row)) = from.and_then(|id| cell_of(&self.columns, id)) else {
-            return self.columns.first()?.nodes.first().map(|node| node.row.id.clone());
-        };
+    fn first_node(&self) -> Option<String> {
+        self.columns.first()?.nodes.first().map(|node| node.row.id.clone())
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        cell_of(&self.columns, id).is_some()
+    }
+
+    fn step(&self, from: &str, movement: GraphMove) -> Option<String> {
+        let (column, row) = cell_of(&self.columns, from)?;
         let (column, row) = match movement {
             GraphMove::Left => (column.checked_sub(1)?, row),
             GraphMove::Right => (column + 1, row),
@@ -612,17 +618,21 @@ impl MultiplanTab {
         self.graph_focus.as_deref()
     }
 
-    pub fn focus_graph_start(&mut self) {
-        if self.graph_focus.is_none() {
-            self.move_graph_focus(GraphMove::Left);
-        }
+    fn revalidate_graph_focus(&mut self) {
+        let Some(view) = self.analysis.as_ref() else {
+            self.graph_focus = None;
+            return;
+        };
+        let kept = self.graph_focus.take().filter(|id| view.graph.contains(id));
+        self.graph_focus = kept.or_else(|| view.graph.first_node());
     }
 
     pub fn move_graph_focus(&mut self, movement: GraphMove) {
         let next = self
             .analysis
             .as_ref()
-            .and_then(|view| view.graph.step(self.graph_focus.as_deref(), movement));
+            .zip(self.graph_focus.as_deref())
+            .and_then(|(view, from)| view.graph.step(from, movement));
         if next.is_some() {
             self.graph_focus = next;
         }
@@ -747,6 +757,9 @@ impl MultiplanTab {
     }
 
     pub fn select_approval_pr(&mut self, id: &str) -> Result<()> {
+        if self.analysis.as_ref().is_some_and(|view| view.graph.contains(id)) {
+            self.graph_focus = Some(id.to_owned());
+        }
         self.approval_pr = Some(id.to_owned());
         self.confirmed = false;
         self.reset_panel();
@@ -821,6 +834,7 @@ impl MultiplanTab {
             .cloned();
         if kept.is_none() {
             self.analysis = None;
+            self.graph_focus = None;
             self.snapshot = None;
             self.approval = None;
             self.approval_pr = None;
@@ -840,6 +854,7 @@ impl MultiplanTab {
         }
         self.current = Some(id.to_owned());
         self.analysis = None;
+        self.graph_focus = None;
         self.snapshot = None;
         self.approval = None;
         self.approval_pr = None;
@@ -857,6 +872,7 @@ impl MultiplanTab {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
         }
         self.analysis = Some(view);
+        self.revalidate_graph_focus();
         self.snapshot = Some(analysis.snapshot.clone());
         self.window_start.clear();
         if !self

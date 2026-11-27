@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler, badge,
-    button, count_badge, heading, meta_text, muted_text, section_title, surface, text_input,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
+    badge, button, count_badge, heading, meta_text, muted_text, section_title, surface, text_input,
     toggle,
 };
 use crate::copy;
@@ -218,15 +218,32 @@ fn pr_panel(
 }
 
 fn graph_node(node: &MultiplanGraphNodeView) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    surface(SurfaceVariant::Standard)
+        .p_2()
         .child(multiplan_row(&node.row))
-        .children(node.on_path.then(|| meta_text(copy::MULTIPLAN_ON_CRITICAL_PATH)))
+        .children(node.on_path.then(|| badge(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning)))
         .children(
             (!node.depends_on.is_empty())
                 .then(|| muted_text(copy::multiplan_depends_on(&node.depends_on.join(", ")))),
         )
+}
+
+fn step_column(column: &MultiplanStepColumn) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .w(px(theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX))
+        .flex_none()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(section_title(column.title.clone()))
+                .child(count_badge(column.nodes.len().to_string())),
+        )
+        .children(column.nodes.iter().map(graph_node))
 }
 
 fn dependencies(view: &MultiplanGraphView) -> Div {
@@ -234,11 +251,11 @@ fn dependencies(view: &MultiplanGraphView) -> Div {
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()
         .flex_col()
-        .gap_1()
+        .gap_2()
         .children((!view.linked).then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
-        .children(view.path_line.clone().map(muted_text))
-        .children(view.cycle_line.clone().map(muted_text))
-        .children(view.nodes.iter().map(graph_node))
+        .children(view.path_line.clone().map(|line| badge(line, BadgeTone::Warning)))
+        .children(view.cycle_line.clone().map(|line| badge(line, BadgeTone::Danger)))
+        .child(div().flex().items_start().gap_3().children(view.columns.iter().map(step_column)))
 }
 
 fn section_tabs(tab: &MultiplanTab, on_section: &dyn Fn(MultiplanSection) -> ClickHandler) -> Div {

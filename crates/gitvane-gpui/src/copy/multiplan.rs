@@ -206,6 +206,10 @@ pub fn multiplan_cycle(edges: &str) -> String {
     format!("Blocking cycle {edges}")
 }
 
+pub fn multiplan_build_step(number: usize) -> String {
+    format!("Build step {number}")
+}
+
 pub fn multiplan_depends_on(keys: &str) -> String {
     format!("Depends on {keys}")
 }

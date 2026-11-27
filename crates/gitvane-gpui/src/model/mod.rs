@@ -301,7 +301,7 @@ pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, M
 pub use multiplan::{
     MultiplanAnalysisView, MultiplanBoardView, MultiplanChoice, MultiplanGraphNodeView,
     MultiplanGraphView, MultiplanLoad, MultiplanNearbyView, MultiplanNextView, MultiplanRowView,
-    MultiplanSection, MultiplanTab,
+    MultiplanSection, MultiplanStepColumn, MultiplanTab,
 };
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,

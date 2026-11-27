@@ -60,8 +60,14 @@ pub struct MultiplanGraphNodeView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MultiplanGraphView {
+pub struct MultiplanStepColumn {
+    pub title: String,
     pub nodes: Vec<MultiplanGraphNodeView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanGraphView {
+    pub columns: Vec<MultiplanStepColumn>,
     pub linked: bool,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
@@ -273,6 +279,31 @@ impl MultiplanRowView {
     }
 }
 
+fn build_steps(graph: &MultiplanGraphSnapshot) -> Vec<usize> {
+    let count = graph.nodes.len();
+    let position = |id: &str| graph.nodes.iter().position(|pr| pr.id == id);
+    let edges: Vec<(usize, usize)> = graph
+        .blocking_edges
+        .iter()
+        .filter_map(|edge| position(&edge.from_pr_id).zip(position(&edge.to_pr_id)))
+        .collect();
+    let mut steps = vec![0; count];
+    for _ in 0..count {
+        let mut changed = false;
+        for &(from, to) in &edges {
+            let next = steps[from] + 1;
+            if steps[to] < next && next < count {
+                steps[to] = next;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    steps
+}
+
 impl MultiplanGraphView {
     fn build(snapshot: &MultiplanSnapshot, graph: &MultiplanGraphSnapshot) -> Result<Self> {
         let key_of = |id: &str| {
@@ -283,10 +314,12 @@ impl MultiplanGraphView {
                 .map(|pr| pr.key.clone())
                 .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))
         };
+        let steps = build_steps(graph);
         let nodes = graph
             .nodes
             .iter()
-            .map(|pr| {
+            .zip(&steps)
+            .map(|(pr, step)| {
                 let depends_on = graph
                     .blocking_edges
                     .iter()
@@ -297,7 +330,14 @@ impl MultiplanGraphView {
                     .critical_path
                     .as_ref()
                     .is_some_and(|path| path.pr_ids.iter().any(|id| id == &pr.id));
-                Ok(MultiplanGraphNodeView { row: row_view(snapshot, &pr.id)?, depends_on, on_path })
+                Ok((
+                    *step,
+                    MultiplanGraphNodeView {
+                        row: row_view(snapshot, &pr.id)?,
+                        depends_on,
+                        on_path,
+                    },
+                ))
             })
             .collect::<Result<Vec<_>>>()?;
         let path_line = graph
@@ -335,8 +375,22 @@ impl MultiplanGraphView {
                 Ok::<_, Error>(copy::multiplan_cycle(&edges.join(", ")))
             })
             .transpose()?;
+        let mut columns: Vec<MultiplanStepColumn> = Vec::new();
+        for step in 0..steps.len() {
+            let members: Vec<MultiplanGraphNodeView> = nodes
+                .iter()
+                .filter(|(node_step, _)| *node_step == step)
+                .map(|(_, node)| node.clone())
+                .collect();
+            if !members.is_empty() {
+                columns.push(MultiplanStepColumn {
+                    title: copy::multiplan_build_step(columns.len() + 1),
+                    nodes: members,
+                });
+            }
+        }
         Ok(Self {
-            nodes,
+            columns,
             linked: !graph.blocking_edges.is_empty() || !graph.relates_edges.is_empty(),
             path_line,
             cycle_line,

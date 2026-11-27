@@ -4,8 +4,8 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
-    badge, button, count_badge, heading, meta_text, muted_text, section_title, surface, text_input,
-    toggle,
+    badge, button, count_badge, heading, input_field, meta_text, muted_text, section_title,
+    surface, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{

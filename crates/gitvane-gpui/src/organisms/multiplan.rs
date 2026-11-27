@@ -521,7 +521,6 @@ fn stack_picker(
     on_cancel: ClickHandler,
 ) -> Div {
     let repositories = tab.stack_repositories();
-    let selected = tab.stack_repository();
     let choices = tab.stack_choices();
     multiplan_section(copy::MULTIPLAN_STACK_ACTION, repositories.len().to_string())
         .children(

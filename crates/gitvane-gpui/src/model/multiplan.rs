@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use shared_errors::{Error, Result};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus,
@@ -637,7 +640,7 @@ pub struct MultiplanTab {
     pub(super) approval_pr: Option<String>,
     confirmed: bool,
     pub(super) busy: bool,
-    creating: bool,
+    creating: Rc<Cell<bool>>,
     approval: Option<MultiplanApprovalView>,
     pub(super) panel: MultiplanPanelInput,
     nearby: Vec<MultiplanPr>,
@@ -663,7 +666,7 @@ impl Default for MultiplanTab {
             approval_pr: None,
             confirmed: false,
             busy: false,
-            creating: false,
+            creating: Rc::default(),
             approval: None,
             panel: MultiplanPanelInput::default(),
             nearby: Vec::new(),
@@ -716,11 +719,12 @@ impl MultiplanTab {
     }
 
     pub fn busy(&self) -> bool {
-        self.busy || self.creating
+        self.busy || self.creating.get()
     }
 
-    pub fn set_creating(&mut self, creating: bool) {
-        self.creating = creating;
+    pub fn latch_create(&self) -> Rc<Cell<bool>> {
+        self.creating.set(true);
+        Rc::clone(&self.creating)
     }
 
     pub fn nearby_open(&self) -> bool {

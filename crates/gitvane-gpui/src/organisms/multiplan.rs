@@ -1,5 +1,6 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px};
+use gpui::{Div, Entity, SharedString, div, px};
+use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
@@ -12,15 +13,15 @@ use crate::element_ids::{
     MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR,
     MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
     MULTIPLAN_NEXT_ID, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_PREVIOUS_ID, MULTIPLAN_REFRESH_ID,
-    MULTIPLAN_SEARCH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID,
-    MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_open_id,
-    multiplan_switch_id,
+    MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_START_ID,
+    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_next_open_id,
+    multiplan_open_id, multiplan_switch_id,
 };
 use crate::model::{
     MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView, MultiplanGraphNodeView,
-    MultiplanGraphView, MultiplanLoad, MultiplanNearbyView, MultiplanSection, MultiplanSummaryView,
-    MultiplanTab, QuestionAction,
+    MultiplanGraphView, MultiplanLoad, MultiplanNearbyView, MultiplanSection, MultiplanStepColumn,
+    MultiplanSummaryView, MultiplanTab, QuestionAction,
 };
 use crate::molecules::{
     centred_empty_state, multiplan_board_row, multiplan_rank_row, multiplan_row, multiplan_section,
@@ -43,7 +44,7 @@ pub struct MultiplanHandlers<'a> {
     pub on_title_enter: ActionHandler<()>,
     pub on_create: ClickHandler,
     pub on_add: &'a dyn Fn(&str) -> ClickHandler,
-    pub on_query: TextEditHandler,
+    pub search: &'a Entity<InputState>,
     pub on_close: ClickHandler,
 }
 
@@ -51,7 +52,6 @@ struct ApprovalHandlers {
     on_confirm: ClickHandler,
     on_approve: ClickHandler,
     on_start: ClickHandler,
-    on_refresh: ClickHandler,
 }
 
 fn guide_step(number: usize, title: &'static str, detail: &'static str) -> Div {
@@ -93,20 +93,16 @@ fn queue_group(group: &MultiplanBoardView, on_pick: &dyn Fn(&str) -> ClickHandle
 
 fn work_queue(
     tab: &MultiplanTab,
-    on_query: TextEditHandler,
+    search: &Entity<InputState>,
     on_pick: &dyn Fn(&str) -> ClickHandler,
 ) -> Div {
-    let (matching, total) = tab.queue_counts();
+    let total = tab.queue_total();
     let groups = tab.visible_board();
+    let matching: usize = groups.iter().map(|group| group.rows.len()).sum();
     multiplan_section(copy::MULTIPLAN_QUEUE, copy::multiplan_matching(matching, total))
         .debug_selector(|| MULTIPLAN_BOARD_SELECTOR.to_owned())
         .flex_1()
-        .child(div().w(px(theme::MULTIPLAN_SEARCH_WIDTH_PX)).child(text_input(
-            MULTIPLAN_SEARCH_ID,
-            tab.query(),
-            copy::MULTIPLAN_SEARCH_PLACEHOLDER,
-            move |text, window, cx| on_query(text, window, cx),
-        )))
+        .child(div().w(px(theme::MULTIPLAN_SEARCH_WIDTH_PX)).child(input_field(search)))
         .children((total == 0).then(|| muted_text(copy::MULTIPLAN_NO_PRS)))
         .children((total > 0 && groups.is_empty()).then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
         .children(groups.iter().map(|group| queue_group(group, on_pick)))
@@ -118,10 +114,17 @@ fn do_next(view: &MultiplanAnalysisView, on_pick: &dyn Fn(&str) -> ClickHandler)
         .w(px(theme::MULTIPLAN_NEXT_WIDTH_PX))
         .flex_none()
         .children(view.next.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_RANKED)))
-        .children(view.next.iter().map(|next| multiplan_rank_row(next, on_pick(&next.row.id))))
+        .children(view.next.iter().map(|next| {
+            multiplan_rank_row(next, multiplan_next_open_id(&next.row.id), on_pick(&next.row.id))
+        }))
 }
 
-fn header(view: &MultiplanAnalysisView, tab: &MultiplanTab) -> Div {
+fn header(
+    view: &MultiplanAnalysisView,
+    tab: &MultiplanTab,
+    approval: Option<&MultiplanApprovalView>,
+    on_refresh: ClickHandler,
+) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -134,22 +137,33 @@ fn header(view: &MultiplanAnalysisView, tab: &MultiplanTab) -> Div {
                 .child(muted_text(view.totals.clone())),
         )
         .child(window_line(tab))
+        .children(approval.map(|approval| {
+            div().flex().items_center().gap_2().child(muted_text(approval.counts.clone())).child(
+                button(
+                    ButtonKind::Secondary,
+                    MULTIPLAN_REFRESH_ID,
+                    copy::MULTIPLAN_REFRESH_ACTION,
+                    approval.can_refresh,
+                    move |event, window, cx| on_refresh(event, window, cx),
+                ),
+            )
+        }))
 }
 
 fn overview_page(
     view: &MultiplanAnalysisView,
     tab: &MultiplanTab,
-    on_query: TextEditHandler,
+    search: &Entity<InputState>,
     on_pick: &dyn Fn(&str) -> ClickHandler,
+    on_refresh: ClickHandler,
     side: Option<Div>,
 ) -> Div {
-    div().flex().flex_col().gap_3().child(header(view, tab)).child(
-        div()
-            .flex()
-            .items_start()
-            .gap_3()
-            .child(work_queue(tab, on_query, on_pick))
-            .child(side.unwrap_or_else(|| do_next(view, on_pick))),
+    let aside = match side {
+        Some(panel) => panel,
+        None => do_next(view, on_pick),
+    };
+    div().flex().flex_col().gap_3().child(header(view, tab, tab.approval(), on_refresh)).child(
+        div().flex().items_start().gap_3().child(work_queue(tab, search, on_pick)).child(aside),
     )
 }
 
@@ -294,7 +308,6 @@ fn summary(view: &MultiplanSummaryView) -> Div {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(meta_text(view.heading.clone()))
                 .child(badge(view.pill.label.clone(), view.pill.tone)),
         )
         .child(muted_text(format!("{} {}", copy::MULTIPLAN_REVISION, view.revision)))
@@ -320,7 +333,7 @@ fn summary(view: &MultiplanSummaryView) -> Div {
 }
 
 fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers) -> Div {
-    let ApprovalHandlers { on_confirm, on_approve, on_start, on_refresh } = handlers;
+    let ApprovalHandlers { on_confirm, on_approve, on_start } = handlers;
     div()
         .debug_selector(|| MULTIPLAN_APPROVAL_SELECTOR.to_owned())
         .flex()
@@ -359,13 +372,6 @@ fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers) -> Div {
                     copy::MULTIPLAN_START_ACTION,
                     view.can_start,
                     move |event, window, cx| on_start(event, window, cx),
-                ))
-                .child(button(
-                    ButtonKind::Secondary,
-                    MULTIPLAN_REFRESH_ID,
-                    copy::MULTIPLAN_REFRESH_ACTION,
-                    view.can_refresh,
-                    move |event, window, cx| on_refresh(event, window, cx),
                 )),
         )
         .children(view.reason.clone().map(|reason| {
@@ -495,7 +501,6 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                                     on_confirm: handlers.on_confirm,
                                     on_approve: handlers.on_approve,
                                     on_start: handlers.on_start,
-                                    on_refresh: handlers.on_refresh,
                                 },
                                 panel: PanelHandlers {
                                     on_action: handlers.on_action,
@@ -506,7 +511,14 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                         )
                     },
                 );
-                overview_page(view, tab, handlers.on_query, handlers.on_pick, side)
+                overview_page(
+                    view,
+                    tab,
+                    handlers.search,
+                    handlers.on_pick,
+                    handlers.on_refresh,
+                    side,
+                )
             }))
             .children(tab.analysis().filter(|_| overview).map(|_| nearby(tab, handlers.on_add))),
     };

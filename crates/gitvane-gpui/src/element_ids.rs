@@ -365,7 +365,6 @@ const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
 const MULTIPLAN_ROW_PREFIX: &str = "multiplan-row-";
 const MULTIPLAN_OPEN_PREFIX: &str = "multiplan-open-";
 const MULTIPLAN_NEXT_OPEN_PREFIX: &str = "multiplan-next-open-";
-pub const MULTIPLAN_SEARCH_ID: &str = "multiplan-search";
 pub const MULTIPLAN_CLOSE_ID: &str = "multiplan-close";
 pub const MULTIPLAN_PREVIOUS_ID: &str = "multiplan-previous";
 pub const MULTIPLAN_NEXT_ID: &str = "multiplan-next";

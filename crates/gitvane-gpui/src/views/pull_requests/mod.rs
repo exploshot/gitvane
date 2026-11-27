@@ -98,6 +98,7 @@ pub struct PullRequestPanel {
     multiplan_generation: u64,
     query: String,
     search: Option<SearchInput>,
+    multiplan_search: Option<SearchInput>,
     selected: Option<String>,
     scroll: ScrollHandle,
     detail: SplitLayout,
@@ -131,6 +132,7 @@ impl PullRequestPanel {
             multiplan_generation: 0,
             query: String::new(),
             search: None,
+            multiplan_search: None,
             selected: None,
             scroll: ScrollHandle::new(),
             detail: SplitLayout::new(SplitSide::PullRequest),
@@ -665,6 +667,21 @@ impl Render for PullRequestPanel {
             })
             .state()
             .clone();
+        let multiplan_search = self
+            .multiplan_search
+            .get_or_insert_with(|| {
+                SearchInput::new(
+                    copy::MULTIPLAN_SEARCH_PLACEHOLDER,
+                    window,
+                    cx,
+                    |view, query, _, cx| {
+                        view.multiplan.set_query(query);
+                        cx.notify()
+                    },
+                )
+            })
+            .state()
+            .clone();
         let on_filter = |filter: DashboardPullRequestFilter| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_filter(filter, cx)))
         };
@@ -747,12 +764,7 @@ impl Render for PullRequestPanel {
                         on_close: Box::new(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.close_multiplan_pr(cx)),
                         ),
-                        on_query: Box::new({
-                            let entity = cx.entity();
-                            move |text, _, cx| {
-                                entity.update(cx, |this, cx| this.type_multiplan_query(text, cx))
-                            }
-                        }),
+                        search: &multiplan_search,
                         on_title_enter: {
                             let entity = cx.entity();
                             Rc::new(move |_, cx| {

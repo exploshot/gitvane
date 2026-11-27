@@ -105,11 +105,6 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    pub(super) fn type_multiplan_query(&mut self, query: String, cx: &mut Context<Self>) {
-        self.multiplan.set_query(query);
-        cx.notify();
-    }
-
     pub(super) fn pick_multiplan_pr(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.multiplan.select_approval_pr(id) {
             self.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);

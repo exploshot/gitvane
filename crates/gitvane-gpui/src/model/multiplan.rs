@@ -40,10 +40,9 @@ pub struct MultiplanBoardView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanNextView {
     pub rank: usize,
-    pub bucket: &'static str,
     pub action: &'static str,
     pub row: MultiplanRowView,
-    pub reasons: Vec<String>,
+    pub reason_line: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,10 +251,9 @@ fn next_view(
     reasons.push(copy::multiplan_context(reason.context_switch_cost));
     Ok(MultiplanNextView {
         rank: index + 1,
-        bucket: bucket_label(ranked.bucket),
         action: bucket_action(ranked.bucket),
         row: row_view(snapshot, &ranked.pr_id)?,
-        reasons,
+        reason_line: reasons.join(copy::MULTIPLAN_REASON_SEPARATOR),
     })
 }
 
@@ -573,11 +571,8 @@ impl MultiplanTab {
             .collect()
     }
 
-    pub fn queue_counts(&self) -> (usize, usize) {
-        let total: usize =
-            self.analysis.iter().flat_map(|view| &view.board).map(|g| g.rows.len()).sum();
-        let matching: usize = self.visible_board().iter().map(|group| group.rows.len()).sum();
-        (matching, total)
+    pub fn queue_total(&self) -> usize {
+        self.analysis.iter().flat_map(|view| &view.board).map(|group| group.rows.len()).sum()
     }
 
     pub fn set_title(&mut self, title: String) {
@@ -604,16 +599,15 @@ impl MultiplanTab {
     }
 
     pub fn neighbours(&self) -> (Option<String>, Option<String>) {
-        let order: Vec<String> = self
-            .visible_board()
-            .into_iter()
-            .flat_map(|group| group.rows.into_iter().map(|row| row.id))
-            .collect();
-        let Some(index) = order.iter().position(|id| Some(id) == self.approval_pr.as_ref()) else {
+        let Some(prs) = self.snapshot.as_ref().map(|snapshot| &snapshot.prs) else {
             return (None, None);
         };
-        let previous = index.checked_sub(1).and_then(|at| order.get(at)).cloned();
-        (previous, order.get(index + 1).cloned())
+        let Some(index) = prs.iter().position(|pr| Some(&pr.id) == self.approval_pr.as_ref())
+        else {
+            return (None, None);
+        };
+        let previous = index.checked_sub(1).and_then(|at| prs.get(at)).map(|pr| pr.id.clone());
+        (previous, prs.get(index + 1).map(|pr| pr.id.clone()))
     }
 
     pub fn toggle_confirmed(&mut self) -> Result<()> {

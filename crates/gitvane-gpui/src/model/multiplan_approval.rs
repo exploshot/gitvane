@@ -19,7 +19,6 @@ pub struct MultiplanDecisionLine {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanSummaryView {
-    pub heading: String,
     pub pill: PillView,
     pub revision: String,
     pub content_hash: String,
@@ -118,7 +117,6 @@ fn summary(
         })
         .collect();
     MultiplanSummaryView {
-        heading: copy::multiplan_pr_choice(&pr.key, &pr.title),
         pill: state_pill(state),
         revision: snapshot.multiplan.revision.to_string(),
         content_hash: pr.content_hash.clone(),

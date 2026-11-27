@@ -7,9 +7,13 @@ use shared_types::multiplan::{
 };
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 
-use super::{MultiplanApprovalView, MultiplanPanelInput, PillView};
-use crate::atoms::BadgeTone;
+use gpui::Keystroke;
+
+use super::{HALF, MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex};
+use crate::atoms::{BadgeTone, Stroke};
 use crate::copy;
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_UP};
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MultiplanLoad {
@@ -64,9 +68,71 @@ pub struct MultiplanStepColumn {
     pub nodes: Vec<MultiplanGraphNodeView>,
 }
 
+type GraphCell = (usize, usize);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MultiplanEdgeView {
+    from: GraphCell,
+    to: GraphCell,
+    critical: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphMove {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphKey {
+    Move(GraphMove),
+    Open,
+}
+
+impl GraphKey {
+    pub fn of(keystroke: &Keystroke) -> Option<Self> {
+        let modifiers = &keystroke.modifiers;
+        if modifiers.control || modifiers.shift || modifiers.platform || modifiers.alt {
+            return None;
+        }
+        match keystroke.key.as_str() {
+            KEY_LEFT => Some(Self::Move(GraphMove::Left)),
+            KEY_RIGHT => Some(Self::Move(GraphMove::Right)),
+            KEY_UP => Some(Self::Move(GraphMove::Up)),
+            KEY_DOWN => Some(Self::Move(GraphMove::Down)),
+            KEY_ENTER => Some(Self::Open),
+            _ => None,
+        }
+    }
+}
+
+fn cell_origin((column, row): GraphCell) -> Vertex {
+    (
+        column as f32 * (theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX + theme::MULTIPLAN_COLUMN_GAP_PX),
+        theme::MULTIPLAN_COLUMN_HEADER_PX
+            + theme::MULTIPLAN_NODE_GAP_PX
+            + row as f32 * (theme::MULTIPLAN_NODE_HEIGHT_PX + theme::MULTIPLAN_NODE_GAP_PX),
+    )
+}
+
+fn cell_anchor(cell: GraphCell, trailing: bool) -> Vertex {
+    let (x, y) = cell_origin(cell);
+    let offset = if trailing { theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX } else { 0.0 };
+    (x + offset, y + theme::MULTIPLAN_NODE_HEIGHT_PX * HALF)
+}
+
+fn cell_of(columns: &[MultiplanStepColumn], id: &str) -> Option<GraphCell> {
+    columns.iter().enumerate().find_map(|(column, step)| {
+        step.nodes.iter().position(|node| node.row.id == id).map(|row| (column, row))
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanGraphView {
     pub columns: Vec<MultiplanStepColumn>,
+    edges: Vec<MultiplanEdgeView>,
     pub linked: bool,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
@@ -303,6 +369,27 @@ fn build_steps(graph: &MultiplanGraphSnapshot) -> Vec<usize> {
 }
 
 impl MultiplanGraphView {
+    pub fn strokes(&self) -> Vec<Stroke> {
+        self.edges
+            .iter()
+            .map(|edge| (cell_anchor(edge.from, true), cell_anchor(edge.to, false), edge.critical))
+            .collect()
+    }
+
+    fn step(&self, from: Option<&str>, movement: GraphMove) -> Option<String> {
+        let Some((column, row)) = from.and_then(|id| cell_of(&self.columns, id)) else {
+            return self.columns.first()?.nodes.first().map(|node| node.row.id.clone());
+        };
+        let (column, row) = match movement {
+            GraphMove::Left => (column.checked_sub(1)?, row),
+            GraphMove::Right => (column + 1, row),
+            GraphMove::Up => (column, row.checked_sub(1)?),
+            GraphMove::Down => (column, row + 1),
+        };
+        let step = self.columns.get(column)?;
+        step.nodes.get(row.min(step.nodes.len().saturating_sub(1))).map(|node| node.row.id.clone())
+    }
+
     fn build(snapshot: &MultiplanSnapshot, graph: &MultiplanGraphSnapshot) -> Result<Self> {
         let key_of = |id: &str| {
             graph
@@ -387,8 +474,29 @@ impl MultiplanGraphView {
                 });
             }
         }
+        let edges = graph
+            .blocking_edges
+            .iter()
+            .map(|edge| {
+                let cell = |id: &str| {
+                    cell_of(&columns, id).ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))
+                };
+                let critical = graph.critical_path.as_ref().is_some_and(|path| {
+                    path.pr_ids
+                        .iter()
+                        .zip(path.pr_ids.iter().skip(1))
+                        .any(|(from, to)| *from == edge.from_pr_id && *to == edge.to_pr_id)
+                });
+                Ok(MultiplanEdgeView {
+                    from: cell(&edge.from_pr_id)?,
+                    to: cell(&edge.to_pr_id)?,
+                    critical,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             columns,
+            edges,
             linked: !graph.blocking_edges.is_empty() || !graph.relates_edges.is_empty(),
             path_line,
             cycle_line,
@@ -458,6 +566,7 @@ pub struct MultiplanTab {
     window_start: String,
     title: String,
     query: String,
+    graph_focus: Option<String>,
 }
 
 impl Default for MultiplanTab {
@@ -481,6 +590,7 @@ impl Default for MultiplanTab {
             window_start: String::new(),
             title: String::new(),
             query: String::new(),
+            graph_focus: None,
         }
     }
 }
@@ -496,6 +606,20 @@ impl MultiplanTab {
 
     pub fn approval(&self) -> Option<&MultiplanApprovalView> {
         self.approval.as_ref()
+    }
+
+    pub fn graph_focus(&self) -> Option<&str> {
+        self.graph_focus.as_deref()
+    }
+
+    pub fn move_graph_focus(&mut self, movement: GraphMove) {
+        let next = self
+            .analysis
+            .as_ref()
+            .and_then(|view| view.graph.step(self.graph_focus.as_deref(), movement));
+        if next.is_some() {
+            self.graph_focus = next;
+        }
     }
 
     pub fn busy(&self) -> bool {

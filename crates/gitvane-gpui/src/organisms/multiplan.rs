@@ -4,8 +4,8 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
-    badge, button, count_badge, heading, input_field, meta_text, muted_text, section_title,
-    surface, text_input, toggle,
+    badge, button, count_badge, edge_layer, heading, input_field, meta_text, muted_text, pressable,
+    section_title, surface, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,8 +16,8 @@ use crate::element_ids::{
     MULTIPLAN_REFRESH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID,
     MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
     MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_SELECTOR,
-    MULTIPLAN_WINDOW_START_ID, multiplan_add_id, multiplan_next_open_id, multiplan_open_id,
-    multiplan_switch_id,
+    MULTIPLAN_WINDOW_START_ID, multiplan_add_id, multiplan_next_open_id, multiplan_node_id,
+    multiplan_open_id, multiplan_switch_id,
 };
 use crate::model::{
     MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView, MultiplanGraphNodeView,
@@ -250,22 +250,39 @@ fn pr_panel(
         .child(approval(view, approval_handlers))
 }
 
-fn graph_node(node: &MultiplanGraphNodeView) -> Div {
-    surface(SurfaceVariant::Standard)
-        .p_2()
-        .child(multiplan_row(&node.row))
-        .children(node.on_path.then(|| badge(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning)))
-        .children(
-            (!node.depends_on.is_empty())
-                .then(|| muted_text(copy::multiplan_depends_on(&node.depends_on.join(", ")))),
-        )
+fn graph_node(
+    node: &MultiplanGraphNodeView,
+    focused: bool,
+    on_pick: &dyn Fn(&str) -> ClickHandler,
+) -> impl IntoElement {
+    let handler = on_pick(&node.row.id);
+    pressable(
+        surface(SurfaceVariant::Standard)
+            .p_2()
+            .h(px(theme::MULTIPLAN_NODE_HEIGHT_PX))
+            .overflow_hidden(),
+        multiplan_node_id(&node.row.id),
+        true,
+        move |event, window, cx| handler(event, window, cx),
+    )
+    .when(focused, |card| card.shadow(vec![theme::focus_ring_shadow()]))
+    .child(multiplan_row(&node.row))
+    .children(node.on_path.then(|| badge(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning)))
+    .children(
+        (!node.depends_on.is_empty())
+            .then(|| muted_text(copy::multiplan_depends_on(&node.depends_on.join(", ")))),
+    )
 }
 
-fn step_column(column: &MultiplanStepColumn) -> Div {
+fn step_column(
+    column: &MultiplanStepColumn,
+    focus: Option<&str>,
+    on_pick: &dyn Fn(&str) -> ClickHandler,
+) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap(px(theme::MULTIPLAN_NODE_GAP_PX))
         .w(px(theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX))
         .flex_none()
         .child(
@@ -273,13 +290,25 @@ fn step_column(column: &MultiplanStepColumn) -> Div {
                 .flex()
                 .items_center()
                 .gap_2()
+                .h(px(theme::MULTIPLAN_COLUMN_HEADER_PX))
                 .child(section_title(column.title.clone()))
                 .child(count_badge(column.nodes.len().to_string())),
         )
-        .children(column.nodes.iter().map(graph_node))
+        .children(
+            column
+                .nodes
+                .iter()
+                .map(|node| graph_node(node, focus == Some(node.row.id.as_str()), on_pick)),
+        )
 }
 
-fn dependencies(view: &MultiplanGraphView) -> Div {
+fn dependencies(
+    view: &MultiplanGraphView,
+    focus: Option<&str>,
+    on_pick: &dyn Fn(&str) -> ClickHandler,
+    side: Option<Div>,
+) -> Div {
+    let strokes = view.strokes();
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()
@@ -288,7 +317,24 @@ fn dependencies(view: &MultiplanGraphView) -> Div {
         .children((!view.linked).then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
         .children(view.path_line.clone().map(|line| badge(line, BadgeTone::Warning)))
         .children(view.cycle_line.clone().map(|line| badge(line, BadgeTone::Danger)))
-        .child(div().flex().items_start().gap_3().children(view.columns.iter().map(step_column)))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_start()
+                        .gap(px(theme::MULTIPLAN_COLUMN_GAP_PX))
+                        .child(edge_layer(strokes.clone(), strokes))
+                        .children(
+                            view.columns.iter().map(|column| step_column(column, focus, on_pick)),
+                        ),
+                )
+                .children(side),
+        )
 }
 
 fn section_tabs(tab: &MultiplanTab, on_section: &dyn Fn(MultiplanSection) -> ClickHandler) -> Div {
@@ -515,6 +561,27 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
     let on_title_enter = handlers.on_title_enter;
     let on_create = handlers.on_create;
     let overview = tab.section == MultiplanSection::Overview;
+    let side = tab.approval().filter(|approval| approval.summary.is_some()).map(|approval_view| {
+        pr_panel(
+            tab,
+            approval_view,
+            SidePanelHandlers {
+                on_pick: handlers.on_pick,
+                on_close: handlers.on_close,
+                approval: ApprovalHandlers {
+                    on_confirm: handlers.on_confirm,
+                    on_approve: handlers.on_approve,
+                    on_start: handlers.on_start,
+                },
+                panel: PanelHandlers {
+                    on_action: handlers.on_action,
+                    on_note: handlers.on_note,
+                    on_mark_read: handlers.on_mark_read,
+                },
+            },
+        )
+    });
+    let (overview_side, graph_side) = if overview { (side, None) } else { (None, side) };
     let body = match tab.load {
         MultiplanLoad::Idle | MultiplanLoad::Failed => div(),
         MultiplanLoad::Loading => div().child(muted_text(copy::MULTIPLAN_LOADING)),
@@ -547,30 +614,10 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                 ),
             ))
             .children(tab.analysis().map(|_| section_tabs(tab, handlers.on_section)))
-            .children(tab.analysis().filter(|_| !overview).map(|view| dependencies(&view.graph)))
+            .children(tab.analysis().filter(|_| !overview).map(|view| {
+                dependencies(&view.graph, tab.graph_focus(), handlers.on_pick, graph_side)
+            }))
             .children(tab.analysis().filter(|_| overview).map(|view| {
-                let side = tab.approval().filter(|approval| approval.summary.is_some()).map(
-                    |approval_view| {
-                        pr_panel(
-                            tab,
-                            approval_view,
-                            SidePanelHandlers {
-                                on_pick: handlers.on_pick,
-                                on_close: handlers.on_close,
-                                approval: ApprovalHandlers {
-                                    on_confirm: handlers.on_confirm,
-                                    on_approve: handlers.on_approve,
-                                    on_start: handlers.on_start,
-                                },
-                                panel: PanelHandlers {
-                                    on_action: handlers.on_action,
-                                    on_note: handlers.on_note,
-                                    on_mark_read: handlers.on_mark_read,
-                                },
-                            },
-                        )
-                    },
-                );
                 overview_page(
                     view,
                     tab,
@@ -581,7 +628,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                         on_start: handlers.on_window_start,
                         on_apply: handlers.on_window_apply,
                     },
-                    side,
+                    overview_side,
                 )
             }))
             .children(

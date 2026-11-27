@@ -299,9 +299,9 @@ pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use multiplan::{
-    MultiplanAnalysisView, MultiplanBoardView, MultiplanChoice, MultiplanGraphNodeView,
-    MultiplanGraphView, MultiplanLoad, MultiplanNearbyView, MultiplanNextView, MultiplanRowView,
-    MultiplanSection, MultiplanStepColumn, MultiplanTab,
+    GraphKey, GraphMove, MultiplanAnalysisView, MultiplanBoardView, MultiplanChoice,
+    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNearbyView,
+    MultiplanNextView, MultiplanRowView, MultiplanSection, MultiplanStepColumn, MultiplanTab,
 };
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,

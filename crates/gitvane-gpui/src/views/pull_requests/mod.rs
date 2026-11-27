@@ -940,6 +940,9 @@ impl Render for PullRequestPanel {
                 if typing_in_field(window, cx) {
                     return;
                 }
+                if this.multiplan_graph_key(event, cx) {
+                    return;
+                }
                 if this.saved.focused().is_some() {
                     this.saved_key(event, cx)
                 } else {

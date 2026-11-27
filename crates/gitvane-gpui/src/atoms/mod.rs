@@ -46,7 +46,7 @@ pub use input_field::{
     search_key,
 };
 pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
-pub use lane_canvas::lane_canvas;
+pub use lane_canvas::{Stroke, edge_layer, lane_canvas};
 pub(crate) use lane_canvas::{arrowhead, stroke};
 pub use log_row::log_row;
 pub use markdown_text::markdown_text;

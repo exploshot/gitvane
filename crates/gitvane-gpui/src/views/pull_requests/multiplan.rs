@@ -1,11 +1,13 @@
-use gpui::{AsyncApp, Context, WeakEntity};
+use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
 use super::PullRequestPanel;
 use crate::copy;
 use crate::jobs::track;
-use crate::model::{MultiplanLoad, QuestionAction, ensure_build_started};
+use crate::model::{
+    GraphKey, MultiplanLoad, MultiplanSection, QuestionAction, ensure_build_started,
+};
 
 impl PullRequestPanel {
     pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
@@ -135,6 +137,29 @@ impl PullRequestPanel {
             self.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn multiplan_graph_key(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.multiplan.selected || self.multiplan.section != MultiplanSection::Dependencies {
+            return false;
+        }
+        let Some(key) = GraphKey::of(&event.keystroke) else {
+            return false;
+        };
+        match key {
+            GraphKey::Move(movement) => self.multiplan.move_graph_focus(movement),
+            GraphKey::Open => {
+                if let Some(id) = self.multiplan.graph_focus().map(str::to_owned) {
+                    self.pick_multiplan_pr(&id, cx);
+                }
+            }
+        }
+        cx.notify();
+        true
     }
 
     pub(super) fn close_multiplan_pr(&mut self, cx: &mut Context<Self>) {

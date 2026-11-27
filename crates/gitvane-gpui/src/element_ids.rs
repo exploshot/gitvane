@@ -368,9 +368,14 @@ const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
 const MULTIPLAN_ROW_PREFIX: &str = "multiplan-row-";
 const MULTIPLAN_OPEN_PREFIX: &str = "multiplan-open-";
 const MULTIPLAN_NEXT_OPEN_PREFIX: &str = "multiplan-next-open-";
+const MULTIPLAN_NODE_PREFIX: &str = "multiplan-node-";
 pub const MULTIPLAN_CLOSE_ID: &str = "multiplan-close";
 pub const MULTIPLAN_PREVIOUS_ID: &str = "multiplan-previous";
 pub const MULTIPLAN_NEXT_ID: &str = "multiplan-next";
+
+pub fn multiplan_node_id(id: &str) -> SharedString {
+    SharedString::from(format!("{MULTIPLAN_NODE_PREFIX}{id}"))
+}
 
 pub fn multiplan_open_id(id: &str) -> SharedString {
     SharedString::from(format!("{MULTIPLAN_OPEN_PREFIX}{id}"))

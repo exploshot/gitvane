@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, action_click, arrowhead, button, control_button,
-    skeleton_line, stroke,
+    ActionHandler, ButtonKind, IconName, action_click, button, control_button, edge_layer,
+    skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -82,44 +82,6 @@ fn placed(origin: Bounds<Pixels>, rect: &Rect) -> Bounds<Pixels> {
         point(origin.origin.x + px(rect.x), origin.origin.y + px(rect.y)),
         size(px(rect.width), px(rect.height)),
     )
-}
-
-type Stroke = (Point2, Point2, bool);
-
-fn edge_layer(segments: Vec<Stroke>, arrows: Vec<Stroke>) -> impl IntoElement + use<> {
-    let palette = theme::palette();
-    let faint = Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
-    let accent = Hsla::from(rgb(palette.accent));
-    canvas(
-        |area, _, _| area,
-        move |_, area, window, _| {
-            let (ox, oy) = (f32::from(area.origin.x), f32::from(area.origin.y));
-            for pass in [false, true] {
-                let color = if pass { accent } else { faint };
-                for (a, b, _) in segments.iter().filter(|segment| segment.2 == pass) {
-                    if let Some(path) = stroke(
-                        (a.0 + ox, a.1 + oy),
-                        (b.0 + ox, b.1 + oy),
-                        theme::CANVAS_EDGE_WIDTH_PX,
-                    ) {
-                        window.paint_path(path, color);
-                    }
-                }
-                for (tail, tip, _) in arrows.iter().filter(|arrow| arrow.2 == pass) {
-                    if let Some(path) = arrowhead(
-                        (tip.0 + ox, tip.1 + oy),
-                        (tail.0 + ox, tail.1 + oy),
-                        theme::CANVAS_ARROW_LENGTH_PX,
-                        theme::CANVAS_ARROW_HALF_WIDTH_PX,
-                    ) {
-                        window.paint_path(path, color);
-                    }
-                }
-            }
-        },
-    )
-    .absolute()
-    .size_full()
 }
 
 fn measure_layer(bounds: &CanvasBounds) -> impl IntoElement + use<> {

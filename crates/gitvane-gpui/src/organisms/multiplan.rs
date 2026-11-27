@@ -533,7 +533,7 @@ fn stack_picker(
                 ButtonKind::Secondary,
                 multiplan_stack_repository_id(path),
                 path.clone(),
-                selected != Some(path.as_str()),
+                true,
                 move |event, window, cx| handler(event, window, cx),
             )
         }))

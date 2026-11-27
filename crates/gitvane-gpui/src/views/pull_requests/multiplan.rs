@@ -193,14 +193,30 @@ impl PullRequestPanel {
         let generation = self.multiplan_generation;
         self.multiplan.set_creating(true);
         cx.notify();
-        self.spawn_multiplan(label, failure, generation, creating, cx, |panel, created, cx| {
-            panel.multiplan.set_creating(false);
-            let multiplan = created.snapshot.multiplan;
-            let id = multiplan.id.clone();
-            panel.multiplan.close_stack_pick();
-            panel.multiplan.add_created(multiplan);
-            panel.select_multiplan(&id, cx);
-        });
+        let jobs = self.jobs.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, label, creating, cx).await;
+            if let Some(panel) = this.upgrade() {
+                panel.update(cx, |panel, cx| {
+                    panel.multiplan.set_creating(false);
+                    if panel.multiplan_generation == generation {
+                        match outcome {
+                            Ok(created) => {
+                                let multiplan = created.snapshot.multiplan;
+                                let id = multiplan.id.clone();
+                                panel.multiplan.close_stack_pick();
+                                panel.multiplan.add_created(multiplan);
+                                panel.select_multiplan(&id, cx);
+                            }
+                            Err(error) => panel.report_multiplan(failure, &error, cx),
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(super) fn type_multiplan_title(&mut self, title: String, cx: &mut Context<Self>) {
@@ -430,7 +446,6 @@ impl PullRequestPanel {
                                 if panel.multiplan.load == MultiplanLoad::Loading {
                                     panel.multiplan.load = MultiplanLoad::Failed;
                                 }
-                                panel.multiplan.set_creating(false);
                                 panel.report_multiplan(failure, &error, cx);
                             }
                         }

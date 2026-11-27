@@ -230,7 +230,9 @@ const WINDOW_DAY_SEPARATOR: &str = ",";
 pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
     match listing.discovery_state {
         StackDiscoveryState::Available => Ok(listing.stacks),
-        StackDiscoveryState::RepositoryUnavailable => Err(invalid(copy::MULTIPLAN_STACKS_FAILED)),
+        StackDiscoveryState::RepositoryUnavailable => {
+            Err(invalid(copy::MULTIPLAN_STACKS_UNAVAILABLE))
+        }
     }
 }
 

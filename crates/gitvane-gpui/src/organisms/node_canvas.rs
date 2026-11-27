@@ -410,7 +410,7 @@ pub fn wire_layer(wire: (Point2, Point2)) -> Div {
     div()
         .absolute()
         .size_full()
-        .child(edge_layer(vec![(wire.0, wire.1, false)].into(), Rc::default()))
+        .child(edge_layer(Rc::from([(wire.0, wire.1, false)]), Rc::default()))
 }
 
 fn card_skeleton() -> Div {

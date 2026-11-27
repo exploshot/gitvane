@@ -187,6 +187,7 @@ pub const MULTIPLAN_WINDOW_DAYS_INVALID: &str = "Days must be comma-separated nu
 pub const MULTIPLAN_STACK_ACTION: &str = "Create from stack";
 pub const MULTIPLAN_STACK_CANCEL: &str = "Cancel";
 pub const MULTIPLAN_STACK_NO_REPOSITORIES: &str = "No recent repositories";
+pub const MULTIPLAN_STACKS_UNAVAILABLE: &str = "Repository is unavailable";
 pub const MULTIPLAN_STACK_NO_STACKS: &str = "No stacks in this repository";
 pub const JOB_LOADING_MULTIPLAN_STACKS: &str = "Loading stacks";
 pub const JOB_CREATING_MULTIPLAN_FROM_STACK: &str = "Creating multiplan from stack";

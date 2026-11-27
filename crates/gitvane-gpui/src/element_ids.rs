@@ -358,6 +358,13 @@ pub const MULTIPLAN_TITLE_ID: &str = "multiplan-title";
 pub const MULTIPLAN_CREATE_ID: &str = "multiplan-create";
 pub const MULTIPLAN_WINDOW_SELECTOR: &str = "multiplan-window";
 pub const MULTIPLAN_WINDOW_START_ID: &str = "multiplan-window-start";
+pub const MULTIPLAN_WINDOW_END_ID: &str = "multiplan-window-end";
+pub const MULTIPLAN_WINDOW_ZONE_ID: &str = "multiplan-window-zone";
+pub const MULTIPLAN_WINDOW_DAYS_ID: &str = "multiplan-window-days";
+pub const MULTIPLAN_WINDOW_ENABLED_ID: &str = "multiplan-window-enabled";
+pub const MULTIPLAN_STACK_ID: &str = "multiplan-stack";
+pub const MULTIPLAN_STACK_EMPTY_ID: &str = "multiplan-stack-empty";
+pub const MULTIPLAN_STACK_CANCEL_ID: &str = "multiplan-stack-cancel";
 pub const MULTIPLAN_WINDOW_APPLY_ID: &str = "multiplan-window-apply";
 pub const MULTIPLAN_NEARBY_TOGGLE_ID: &str = "multiplan-nearby-toggle";
 pub const MULTIPLAN_GRAPH_SELECTOR: &str = "multiplan-graph";
@@ -365,6 +372,8 @@ pub const MULTIPLAN_SECTION_OVERVIEW_ID: &str = "multiplan-section-overview";
 pub const MULTIPLAN_SECTION_DEPENDENCIES_ID: &str = "multiplan-section-dependencies";
 const MULTIPLAN_ADD_PREFIX: &str = "multiplan-add-";
 const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
+const MULTIPLAN_STACK_REPOSITORY_PREFIX: &str = "multiplan-stack-repository-";
+const MULTIPLAN_STACK_CHOICE_PREFIX: &str = "multiplan-stack-choice-";
 const MULTIPLAN_ROW_PREFIX: &str = "multiplan-row-";
 const MULTIPLAN_OPEN_PREFIX: &str = "multiplan-open-";
 const MULTIPLAN_NEXT_OPEN_PREFIX: &str = "multiplan-next-open-";
@@ -387,6 +396,14 @@ pub fn multiplan_next_open_id(id: &str) -> SharedString {
 
 pub fn multiplan_add_id(id: &str) -> SharedString {
     SharedString::from(format!("{MULTIPLAN_ADD_PREFIX}{id}"))
+}
+
+pub fn multiplan_stack_repository_id(path: &str) -> SharedString {
+    SharedString::from(format!("{MULTIPLAN_STACK_REPOSITORY_PREFIX}{path}"))
+}
+
+pub fn multiplan_stack_choice_id(id: &str) -> SharedString {
+    SharedString::from(format!("{MULTIPLAN_STACK_CHOICE_PREFIX}{id}"))
 }
 
 pub fn multiplan_switch_id(id: &str) -> SharedString {

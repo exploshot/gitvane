@@ -1788,6 +1788,17 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn recent_local_paths(&self) -> Vec<String> {
+        self.session.service().with_snapshot(|snapshot| {
+            snapshot
+                .rows
+                .iter()
+                .filter(|row| !row.is_remote())
+                .map(|row| row.path().to_owned())
+                .collect()
+        })
+    }
+
     pub fn read_stack_listing(&self, path: PathBuf) -> RuntimeFuture<StackListing> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { stack_panel::read_stack_listing(&session, path).await })

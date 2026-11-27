@@ -14,15 +14,18 @@ use crate::element_ids::{
     MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
     MULTIPLAN_NEARBY_TOGGLE_ID, MULTIPLAN_NEXT_ID, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_PREVIOUS_ID,
     MULTIPLAN_REFRESH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID,
-    MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_SELECTOR,
-    MULTIPLAN_WINDOW_START_ID, multiplan_add_id, multiplan_next_open_id, multiplan_node_id,
-    multiplan_open_id, multiplan_switch_id,
+    MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_EMPTY_ID, MULTIPLAN_STACK_ID, MULTIPLAN_START_ID,
+    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_DAYS_ID,
+    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
+    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, multiplan_add_id, multiplan_next_open_id,
+    multiplan_node_id, multiplan_open_id, multiplan_stack_choice_id, multiplan_stack_repository_id,
+    multiplan_switch_id,
 };
 use crate::model::{
     MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView, MultiplanGraphNodeView,
     MultiplanGraphView, MultiplanLoad, MultiplanNearbyView, MultiplanSection, MultiplanStepColumn,
-    MultiplanSummaryView, MultiplanTab, QuestionAction,
+    MultiplanSummaryView, MultiplanTab, QuestionAction, StackChoice, WindowField,
 };
 use crate::molecules::{
     centred_empty_state, multiplan_board_row, multiplan_rank_row, multiplan_row, multiplan_section,
@@ -47,13 +50,19 @@ pub struct MultiplanHandlers<'a> {
     pub on_add: &'a dyn Fn(&str) -> ClickHandler,
     pub search: &'a Entity<InputState>,
     pub on_close: ClickHandler,
-    pub on_window_start: TextEditHandler,
+    pub on_window_edit: &'a dyn Fn(WindowField) -> TextEditHandler,
+    pub on_window_enabled: ClickHandler,
     pub on_window_apply: ClickHandler,
+    pub on_stack_open: &'a dyn Fn() -> ClickHandler,
+    pub on_stack_cancel: ClickHandler,
+    pub on_stack_repository: &'a dyn Fn(&str) -> ClickHandler,
+    pub on_stack_pick: &'a dyn Fn(&str) -> ClickHandler,
     pub on_nearby_toggle: ClickHandler,
 }
 
-struct WindowEdit {
-    on_start: TextEditHandler,
+struct WindowEdit<'a> {
+    on_edit: &'a dyn Fn(WindowField) -> TextEditHandler,
+    on_enabled: ClickHandler,
     on_apply: ClickHandler,
 }
 
@@ -133,7 +142,7 @@ fn header(
     tab: &MultiplanTab,
     approval: Option<&MultiplanApprovalView>,
     on_refresh: ClickHandler,
-    window_edit: WindowEdit,
+    window_edit: WindowEdit<'_>,
 ) -> Div {
     div()
         .flex()
@@ -166,7 +175,7 @@ fn overview_page(
     search: &Entity<InputState>,
     on_pick: &dyn Fn(&str) -> ClickHandler,
     on_refresh: ClickHandler,
-    window_edit: WindowEdit,
+    window_edit: WindowEdit<'_>,
     side: Option<Div>,
 ) -> Div {
     let open = side.is_some();
@@ -450,6 +459,7 @@ fn create_form(
     on_title: TextEditHandler,
     on_enter: &ActionHandler<()>,
     on_create: ClickHandler,
+    on_stack: ClickHandler,
 ) -> Div {
     div()
         .flex()
@@ -473,10 +483,87 @@ fn create_form(
             !tab.title().trim().is_empty(),
             move |event, window, cx| on_create(event, window, cx),
         ))
+        .child(stack_button(MULTIPLAN_STACK_EMPTY_ID, on_stack))
 }
 
-fn window_line(tab: &MultiplanTab, edit: WindowEdit) -> Div {
-    let WindowEdit { on_start, on_apply } = edit;
+fn stack_button(id: &'static str, on_click: ClickHandler) -> impl IntoElement {
+    button(
+        ButtonKind::Secondary,
+        id,
+        copy::MULTIPLAN_STACK_ACTION,
+        true,
+        move |event, window, cx| on_click(event, window, cx),
+    )
+}
+
+fn window_field(
+    tab: &MultiplanTab,
+    field: WindowField,
+    on_edit: &dyn Fn(WindowField) -> TextEditHandler,
+) -> Div {
+    let (id, placeholder) = match field {
+        WindowField::Start => (MULTIPLAN_WINDOW_START_ID, copy::MULTIPLAN_WINDOW_START_PLACEHOLDER),
+        WindowField::End => (MULTIPLAN_WINDOW_END_ID, copy::MULTIPLAN_WINDOW_END_PLACEHOLDER),
+        WindowField::Zone => (MULTIPLAN_WINDOW_ZONE_ID, copy::MULTIPLAN_WINDOW_ZONE_PLACEHOLDER),
+        WindowField::Days => (MULTIPLAN_WINDOW_DAYS_ID, copy::MULTIPLAN_WINDOW_DAYS_PLACEHOLDER),
+    };
+    let handler = on_edit(field);
+    div().w(px(theme::MULTIPLAN_WINDOW_FIELD_WIDTH_PX)).child(text_input(
+        id,
+        tab.window_field(field),
+        placeholder,
+        move |text, window, cx| handler(text, window, cx),
+    ))
+}
+
+fn stack_picker(
+    tab: &MultiplanTab,
+    on_repository: &dyn Fn(&str) -> ClickHandler,
+    on_pick: &dyn Fn(&str) -> ClickHandler,
+    on_cancel: ClickHandler,
+) -> Div {
+    let repositories = tab.stack_repositories();
+    let selected = tab.stack_repository();
+    let choices: Vec<StackChoice> = tab.stack_choices();
+    multiplan_section(copy::MULTIPLAN_STACK_PICK, repositories.len().to_string())
+        .children(
+            repositories.is_empty().then(|| muted_text(copy::MULTIPLAN_STACK_NO_REPOSITORIES)),
+        )
+        .children(repositories.iter().map(|path| {
+            let handler = on_repository(path);
+            button(
+                ButtonKind::Secondary,
+                multiplan_stack_repository_id(path),
+                path.clone(),
+                selected != Some(path.as_str()),
+                move |event, window, cx| handler(event, window, cx),
+            )
+        }))
+        .children(
+            (selected.is_some() && choices.is_empty())
+                .then(|| muted_text(copy::MULTIPLAN_STACK_NO_STACKS)),
+        )
+        .children(choices.iter().map(|choice| {
+            let handler = on_pick(&choice.id);
+            button(
+                ButtonKind::Primary,
+                multiplan_stack_choice_id(&choice.id),
+                choice.label.clone(),
+                !tab.busy(),
+                move |event, window, cx| handler(event, window, cx),
+            )
+        }))
+        .child(button(
+            ButtonKind::Ghost,
+            MULTIPLAN_STACK_CANCEL_ID,
+            copy::MULTIPLAN_STACK_CANCEL,
+            true,
+            move |event, window, cx| on_cancel(event, window, cx),
+        ))
+}
+
+fn window_line(tab: &MultiplanTab, edit: WindowEdit<'_>) -> Div {
+    let WindowEdit { on_edit, on_enabled, on_apply } = edit;
     let line = match tab.window() {
         Some(window) => copy::multiplan_window(&window.local_start, &window.zone, window.enabled),
         None => copy::MULTIPLAN_NO_WINDOW.to_owned(),
@@ -484,28 +571,28 @@ fn window_line(tab: &MultiplanTab, edit: WindowEdit) -> Div {
     div()
         .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
         .flex()
+        .flex_wrap()
         .items_center()
         .gap_2()
         .child(muted_text(line))
-        .children(tab.window().map(|_| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().w(px(theme::MULTIPLAN_WINDOW_FIELD_WIDTH_PX)).child(text_input(
-                    MULTIPLAN_WINDOW_START_ID,
-                    tab.window_start(),
-                    copy::MULTIPLAN_WINDOW_PLACEHOLDER,
-                    move |text, window, cx| on_start(text, window, cx),
-                )))
-                .child(button(
-                    ButtonKind::Secondary,
-                    MULTIPLAN_WINDOW_APPLY_ID,
-                    copy::MULTIPLAN_WINDOW_ACTION,
-                    !tab.busy() && !tab.window_start().trim().is_empty(),
-                    move |event, window, cx| on_apply(event, window, cx),
-                ))
-        }))
+        .children(
+            [WindowField::Start, WindowField::End, WindowField::Zone, WindowField::Days]
+                .map(|field| window_field(tab, field, on_edit)),
+        )
+        .child(toggle(
+            MULTIPLAN_WINDOW_ENABLED_ID,
+            tab.window_enabled(),
+            !tab.busy(),
+            move |event, window, cx| on_enabled(event, window, cx),
+        ))
+        .child(muted_text(copy::MULTIPLAN_WINDOW_ENABLED))
+        .child(button(
+            ButtonKind::Secondary,
+            MULTIPLAN_WINDOW_APPLY_ID,
+            copy::MULTIPLAN_WINDOW_ACTION,
+            !tab.busy() && tab.window_ready(),
+            move |event, window, cx| on_apply(event, window, cx),
+        ))
 }
 
 fn nearby_row(
@@ -598,7 +685,13 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     copy::MULTIPLAN_EMPTY_DETAIL,
                     MULTIPLAN_EMPTY_SELECTOR,
                 )
-                .child(create_form(tab, on_title, &on_title_enter, on_create))
+                .child(create_form(
+                    tab,
+                    on_title,
+                    &on_title_enter,
+                    on_create,
+                    (handlers.on_stack_open)(),
+                ))
                 .child(guide())
             }))
             .child(div().flex().flex_wrap().items_center().gap_2().children(
@@ -615,6 +708,18 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     },
                 ),
             ))
+            .children(
+                (!tab.is_empty())
+                    .then(|| stack_button(MULTIPLAN_STACK_ID, (handlers.on_stack_open)())),
+            )
+            .children(tab.stack_pick_open().then(|| {
+                stack_picker(
+                    tab,
+                    handlers.on_stack_repository,
+                    handlers.on_stack_pick,
+                    handlers.on_stack_cancel,
+                )
+            }))
             .children(tab.analysis().map(|_| section_tabs(tab, handlers.on_section)))
             .children(tab.analysis().filter(|_| !overview).map(|view| {
                 dependencies(&view.graph, tab.graph_focus(), handlers.on_pick, graph_side)
@@ -627,7 +732,8 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     handlers.on_pick,
                     handlers.on_refresh,
                     WindowEdit {
-                        on_start: handlers.on_window_start,
+                        on_edit: handlers.on_window_edit,
+                        on_enabled: handlers.on_window_enabled,
                         on_apply: handlers.on_window_apply,
                     },
                     overview_side,

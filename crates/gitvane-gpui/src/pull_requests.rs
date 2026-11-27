@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +28,7 @@ use shared_types::multiplan::{
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewMatchPreview};
+use shared_types::stack::StackListing;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
@@ -34,7 +36,7 @@ use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::multiplan_actions::{
     QuestionCommand, apply_question_command, create, mark_read_now, window_set,
 };
-use workspace_runtime::multiplan_imports::{add_provider, nearby};
+use workspace_runtime::multiplan_imports::{add_provider, create_from_stack, nearby};
 
 use crate::copy;
 use crate::model::{SavedSnapshot, SavedViewEntry};
@@ -167,6 +169,32 @@ impl PullRequestRuntime {
     pub fn create_multiplan(&self, title: String) -> RuntimeFuture<MultiplanAnalysis> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move { create(environment.store(), title, now_ms()?) })
+    }
+
+    pub fn recent_local_paths(&self) -> Result<Vec<String>> {
+        Ok(self.repositories()?.recent_local_paths())
+    }
+
+    pub fn stack_listing(&self, path: PathBuf) -> RuntimeFuture<StackListing> {
+        match &self.repositories {
+            Some(repositories) => repositories.read_stack_listing(path),
+            None => Box::pin(async {
+                Err(Error::Validation { reason: copy::PR_ACTION_NO_REPOSITORY.to_owned() })
+            }),
+        }
+    }
+
+    pub fn create_multiplan_from_stack(
+        &self,
+        title: String,
+        repository_path: String,
+        stack_id: String,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            create_from_stack(environment.store(), title, &repository_path, &stack_id, now_ms()?)
+                .await
+        })
     }
 
     pub fn approve_multiplan(

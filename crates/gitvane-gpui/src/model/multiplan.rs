@@ -5,6 +5,7 @@ use shared_types::multiplan::{
     MultiplanQuestionState, MultiplanRankedPr, MultiplanSize, MultiplanSnapshot,
     ProviderPrIdentity,
 };
+use shared_types::stack::Stack;
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 
 use gpui::Keystroke;
@@ -47,6 +48,72 @@ pub struct MultiplanNextView {
     pub action: &'static str,
     pub row: MultiplanRowView,
     pub reason_line: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowField {
+    Start,
+    End,
+    Zone,
+    Days,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WindowDraft {
+    start: String,
+    end: String,
+    zone: String,
+    days: String,
+    enabled: bool,
+}
+
+impl WindowDraft {
+    fn of(window: Option<&MultiplanBuildWindow>) -> Self {
+        match window {
+            Some(window) => Self {
+                start: window.local_start.clone(),
+                end: window.local_end.as_ref().map_or_else(String::new, Clone::clone),
+                zone: window.zone.clone(),
+                days: window
+                    .days
+                    .iter()
+                    .map(i32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(WINDOW_DAY_SEPARATOR),
+                enabled: window.enabled,
+            },
+            None => Self {
+                start: String::new(),
+                end: String::new(),
+                zone: String::new(),
+                days: String::new(),
+                enabled: true,
+            },
+        }
+    }
+
+    fn days(&self) -> Result<Vec<i32>> {
+        self.days
+            .split(WINDOW_DAY_SEPARATOR)
+            .map(str::trim)
+            .filter(|day| !day.is_empty())
+            .map(|day| day.parse().map_err(|_| invalid(copy::MULTIPLAN_WINDOW_DAYS_INVALID)))
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackChoice {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Default)]
+struct StackPick {
+    open: bool,
+    repositories: Vec<String>,
+    repository: Option<String>,
+    stacks: Vec<Stack>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +228,15 @@ pub struct MultiplanChoice {
     pub id: String,
     pub title: String,
     pub active: bool,
+}
+
+const WINDOW_DAY_SEPARATOR: &str = ",";
+
+fn stack_label(stack: &Stack) -> String {
+    match &stack.display_name {
+        Some(name) => name.clone(),
+        None => stack.trunk_branch.clone(),
+    }
 }
 
 fn invalid(reason: &str) -> Error {
@@ -569,7 +645,8 @@ pub struct MultiplanTab {
     nearby: Vec<MultiplanPr>,
     nearby_loaded: bool,
     nearby_open: bool,
-    window_start: String,
+    window: WindowDraft,
+    stack_pick: StackPick,
     title: String,
     query: String,
     graph_focus: Option<String>,
@@ -593,7 +670,8 @@ impl Default for MultiplanTab {
             nearby: Vec::new(),
             nearby_loaded: false,
             nearby_open: false,
-            window_start: String::new(),
+            window: WindowDraft::of(None),
+            stack_pick: StackPick::default(),
             title: String::new(),
             query: String::new(),
             graph_focus: None,
@@ -650,24 +728,112 @@ impl MultiplanTab {
         self.nearby_open = !self.nearby_open;
     }
 
-    pub fn window_start(&self) -> &str {
-        &self.window_start
+    pub fn window_field(&self, field: WindowField) -> &str {
+        match field {
+            WindowField::Start => &self.window.start,
+            WindowField::End => &self.window.end,
+            WindowField::Zone => &self.window.zone,
+            WindowField::Days => &self.window.days,
+        }
     }
 
-    pub fn set_window_start(&mut self, start: String) {
-        self.window_start = start;
+    pub fn window_enabled(&self) -> bool {
+        self.window.enabled
+    }
+
+    pub fn window_ready(&self) -> bool {
+        !self.window.start.trim().is_empty() && !self.window.zone.trim().is_empty()
+    }
+
+    pub fn set_window_field(&mut self, field: WindowField, text: String) {
+        match field {
+            WindowField::Start => self.window.start = text,
+            WindowField::End => self.window.end = text,
+            WindowField::Zone => self.window.zone = text,
+            WindowField::Days => self.window.days = text,
+        }
+    }
+
+    pub fn toggle_window_enabled(&mut self) {
+        self.window.enabled = !self.window.enabled;
     }
 
     pub fn window_request(&self) -> Result<(String, MultiplanBuildWindow, i64)> {
         let snapshot =
             self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
-        let window =
-            snapshot.build_window.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_NO_WINDOW))?;
-        let changed = MultiplanBuildWindow {
-            local_start: self.window_start.trim().to_owned(),
-            ..window.clone()
+        let end = self.window.end.trim();
+        let window = MultiplanBuildWindow {
+            multiplan_id: snapshot.multiplan.id.clone(),
+            zone: self.window.zone.trim().to_owned(),
+            local_start: self.window.start.trim().to_owned(),
+            local_end: (!end.is_empty()).then(|| end.to_owned()),
+            days: self.window.days()?,
+            enabled: self.window.enabled,
         };
-        Ok((snapshot.multiplan.id.clone(), changed, snapshot.multiplan.revision))
+        Ok((snapshot.multiplan.id.clone(), window, snapshot.multiplan.revision))
+    }
+
+    pub fn stack_pick_open(&self) -> bool {
+        self.stack_pick.open
+    }
+
+    pub fn open_stack_pick(&mut self, repositories: Vec<String>) {
+        self.stack_pick = StackPick { open: true, repositories, ..StackPick::default() };
+    }
+
+    pub fn close_stack_pick(&mut self) {
+        self.stack_pick = StackPick::default();
+    }
+
+    pub fn stack_repositories(&self) -> &[String] {
+        &self.stack_pick.repositories
+    }
+
+    pub fn stack_repository(&self) -> Option<&str> {
+        self.stack_pick.repository.as_deref()
+    }
+
+    pub fn choose_stack_repository(&mut self, path: &str) -> Result<()> {
+        if !self.stack_pick.repositories.iter().any(|known| known == path) {
+            return Err(invalid(copy::MULTIPLAN_STACKS_FAILED));
+        }
+        self.stack_pick.repository = Some(path.to_owned());
+        self.stack_pick.stacks.clear();
+        Ok(())
+    }
+
+    pub fn set_stack_choices(&mut self, path: &str, stacks: Vec<Stack>) {
+        if self.stack_pick.repository.as_deref() == Some(path) {
+            self.stack_pick.stacks = stacks;
+        }
+    }
+
+    pub fn stack_choices(&self) -> Vec<StackChoice> {
+        self.stack_pick
+            .stacks
+            .iter()
+            .map(|stack| StackChoice {
+                id: stack.id.as_str().to_owned(),
+                label: stack_label(stack),
+            })
+            .collect()
+    }
+
+    pub fn stack_request(&self, stack_id: &str) -> Result<(String, String, String)> {
+        let path = self
+            .stack_pick
+            .repository
+            .clone()
+            .ok_or_else(|| invalid(copy::MULTIPLAN_STACKS_FAILED))?;
+        let stack = self
+            .stack_pick
+            .stacks
+            .iter()
+            .find(|stack| stack.id.as_str() == stack_id)
+            .ok_or_else(|| invalid(copy::MULTIPLAN_STACKS_FAILED))?;
+        let typed = self.title.trim();
+        let title = if typed.is_empty() { stack_label(stack) } else { typed.to_owned() };
+        Ok((title, path, stack_id.to_owned()))
     }
 
     pub fn nearby_loaded(&self) -> bool {
@@ -874,7 +1040,7 @@ impl MultiplanTab {
         self.analysis = Some(view);
         self.revalidate_graph_focus();
         self.snapshot = Some(analysis.snapshot.clone());
-        self.window_start.clear();
+        self.window = WindowDraft::of(analysis.snapshot.build_window.as_ref());
         if !self
             .approval_pr
             .as_ref()

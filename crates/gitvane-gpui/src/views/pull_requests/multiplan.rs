@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
@@ -6,7 +8,7 @@ use super::PullRequestPanel;
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    GraphKey, MultiplanLoad, MultiplanSection, QuestionAction, ensure_build_started,
+    GraphKey, MultiplanLoad, MultiplanSection, QuestionAction, WindowField, ensure_build_started,
 };
 
 impl PullRequestPanel {
@@ -95,9 +97,66 @@ impl PullRequestPanel {
         }
     }
 
-    pub(super) fn type_multiplan_window_start(&mut self, start: String, cx: &mut Context<Self>) {
-        self.multiplan.set_window_start(start);
+    pub(super) fn type_multiplan_window(
+        &mut self,
+        field: WindowField,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.multiplan.set_window_field(field, text);
         cx.notify();
+    }
+
+    pub(super) fn toggle_multiplan_window_enabled(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.toggle_window_enabled();
+        cx.notify();
+    }
+
+    pub(super) fn open_multiplan_stack_pick(&mut self, cx: &mut Context<Self>) {
+        match self.runtime.recent_local_paths() {
+            Ok(paths) => self.multiplan.open_stack_pick(paths),
+            Err(error) => self.report_multiplan(copy::MULTIPLAN_STACKS_FAILED, &error, cx),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_multiplan_stack_pick(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.close_stack_pick();
+        cx.notify();
+    }
+
+    pub(super) fn choose_multiplan_stack_repository(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Err(error) = self.multiplan.choose_stack_repository(path) {
+            self.report_multiplan(copy::MULTIPLAN_STACKS_FAILED, &error, cx);
+            return;
+        }
+        let owned = path.to_owned();
+        let listing = self.runtime.stack_listing(PathBuf::from(path));
+        let generation = self.multiplan_generation;
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN_STACKS,
+            copy::MULTIPLAN_STACKS_FAILED,
+            generation,
+            listing,
+            cx,
+            move |panel, listing, _| panel.multiplan.set_stack_choices(&owned, listing.stacks),
+        );
+        cx.notify();
+    }
+
+    pub(super) fn create_multiplan_from_stack(&mut self, stack_id: &str, cx: &mut Context<Self>) {
+        match self.multiplan.stack_request(stack_id) {
+            Ok((title, path, stack)) => {
+                let creating = self.runtime.create_multiplan_from_stack(title, path, stack);
+                self.spawn_created_multiplan(
+                    copy::JOB_CREATING_MULTIPLAN_FROM_STACK,
+                    copy::MULTIPLAN_STACK_CREATE_FAILED,
+                    creating,
+                    cx,
+                );
+            }
+            Err(error) => self.report_multiplan(copy::MULTIPLAN_STACK_CREATE_FAILED, &error, cx),
+        }
     }
 
     pub(super) fn toggle_multiplan_nearby(&mut self, cx: &mut Context<Self>) {
@@ -111,20 +170,29 @@ impl PullRequestPanel {
             return;
         }
         let creating = self.runtime.create_multiplan(title);
-        let generation = self.multiplan_generation;
-        self.spawn_multiplan(
+        self.spawn_created_multiplan(
             copy::JOB_CREATING_MULTIPLAN,
             copy::MULTIPLAN_CREATE_FAILED,
-            generation,
             creating,
             cx,
-            |panel, created, cx| {
-                let multiplan = created.snapshot.multiplan;
-                let id = multiplan.id.clone();
-                panel.multiplan.add_created(multiplan);
-                panel.select_multiplan(&id, cx);
-            },
         );
+    }
+
+    fn spawn_created_multiplan(
+        &mut self,
+        label: &'static str,
+        failure: &'static str,
+        creating: impl Future<Output = Result<MultiplanAnalysis>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.multiplan_generation;
+        self.spawn_multiplan(label, failure, generation, creating, cx, |panel, created, cx| {
+            let multiplan = created.snapshot.multiplan;
+            let id = multiplan.id.clone();
+            panel.multiplan.close_stack_pick();
+            panel.multiplan.add_created(multiplan);
+            panel.select_multiplan(&id, cx);
+        });
     }
 
     pub(super) fn type_multiplan_title(&mut self, title: String, cx: &mut Context<Self>) {

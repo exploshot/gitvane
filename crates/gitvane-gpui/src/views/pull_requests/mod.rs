@@ -17,8 +17,8 @@ use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::atoms::{
-    ClickHandler, SearchInput, SearchKey, search_key, split_gutter, split_pane_handle,
-    typing_in_field,
+    ClickHandler, SearchInput, SearchKey, TextEditHandler, search_key, split_gutter,
+    split_pane_handle, typing_in_field,
 };
 use crate::copy;
 use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
@@ -31,7 +31,7 @@ use crate::model::{
     PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
     PullRequestKey, PullRequestNotice, PullRequestRowView, QuestionAction,
     RepositoryPullRequestsAction, ReviewTarget, SavedAction, SavedPullRequests, SplitDrag,
-    SplitLayout, SplitSide, cursor_target, escape_step, filter_chips, is_browsable,
+    SplitLayout, SplitSide, WindowField, cursor_target, escape_step, filter_chips, is_browsable,
     pull_request_notices, sync_failure_detail,
 };
 use crate::molecules::PullRequestSummaryState;
@@ -734,6 +734,27 @@ impl Render for PullRequestPanel {
             let id = id.to_owned();
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.add_multiplan_pr(&id, cx)))
         };
+        let on_window_edit = |field: WindowField| -> TextEditHandler {
+            let entity = cx.entity();
+            Box::new(move |text, _, cx| {
+                entity.update(cx, |this, cx| this.type_multiplan_window(field, text, cx))
+            })
+        };
+        let on_stack_open = || -> ClickHandler {
+            Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.open_multiplan_stack_pick(cx)))
+        };
+        let on_stack_repository = |path: &str| -> ClickHandler {
+            let path = path.to_owned();
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.choose_multiplan_stack_repository(&path, cx)
+            }))
+        };
+        let on_stack_pick = |id: &str| -> ClickHandler {
+            let id = id.to_owned();
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.create_multiplan_from_stack(&id, cx)
+            }))
+        };
         let on_question = |action: QuestionAction| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.multiplan_question_action(action.clone(), cx)
@@ -791,14 +812,16 @@ impl Render for PullRequestPanel {
                             cx.listener(|this, _: &ClickEvent, _, cx| this.create_multiplan(cx)),
                         ),
                         on_add: &on_add,
-                        on_window_start: Box::new({
-                            let entity = cx.entity();
-                            move |text, _, cx| {
-                                entity.update(cx, |this, cx| {
-                                    this.type_multiplan_window_start(text, cx)
-                                })
-                            }
-                        }),
+                        on_window_edit: &on_window_edit,
+                        on_window_enabled: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.toggle_multiplan_window_enabled(cx)
+                        })),
+                        on_stack_open: &on_stack_open,
+                        on_stack_cancel: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.close_multiplan_stack_pick(cx)
+                        })),
+                        on_stack_repository: &on_stack_repository,
+                        on_stack_pick: &on_stack_pick,
                         on_window_apply: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.change_multiplan_window(cx)
                         })),

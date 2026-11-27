@@ -302,6 +302,7 @@ pub use multiplan::{
     GraphKey, GraphMove, MultiplanAnalysisView, MultiplanBoardView, MultiplanChoice,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNearbyView,
     MultiplanNextView, MultiplanRowView, MultiplanSection, MultiplanStepColumn, MultiplanTab,
+    StackChoice, WindowField,
 };
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,

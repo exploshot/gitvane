@@ -3,6 +3,8 @@ use gpui_component::{Theme, ThemeMode};
 
 use crate::theme::Palette;
 
+const SELECTION_ALPHA: f32 = 0.45;
+
 fn hsla(color: u32) -> Hsla {
     rgb(color).into()
 }
@@ -23,7 +25,7 @@ pub fn sync(palette: &Palette, cx: &mut App) {
         colors.input = hsla(palette.surface);
         colors.ring = hsla(palette.text_muted);
         colors.caret = hsla(palette.text);
-        colors.selection = palette.accent_bg.rgba().into();
+        colors.selection = hsla(palette.accent).opacity(SELECTION_ALPHA);
         colors.accent = hsla(palette.accent);
         colors.accent_foreground = hsla(palette.on_accent);
         colors.primary = hsla(palette.accent);

@@ -721,6 +721,7 @@ impl Render for PullRequestPanel {
         let on_section = |section: MultiplanSection| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.multiplan.section = section;
+                this.multiplan.focus_graph_start();
                 cx.notify()
             }))
         };

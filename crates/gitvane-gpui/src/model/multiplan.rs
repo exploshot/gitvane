@@ -612,6 +612,12 @@ impl MultiplanTab {
         self.graph_focus.as_deref()
     }
 
+    pub fn focus_graph_start(&mut self) {
+        if self.graph_focus.is_none() {
+            self.move_graph_focus(GraphMove::Left);
+        }
+    }
+
     pub fn move_graph_focus(&mut self, movement: GraphMove) {
         let next = self
             .analysis

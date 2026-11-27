@@ -2,18 +2,18 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, IconName, TextEditHandler, badge, button, count_badge,
+    SurfaceVariant, surface, ActionHandler, ButtonKind, ClickHandler, IconName, TextEditHandler, badge, button, count_badge,
     heading, meta_text, muted_text, section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
+    MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_CLOSE_ID, MULTIPLAN_NEXT_ID, MULTIPLAN_PREVIOUS_ID,
     MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
     MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_SELECTOR,
     MULTIPLAN_REFRESH_ID, MULTIPLAN_SEARCH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID,
     MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
     MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_open_id, multiplan_pr_id,
+    MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_open_id,
     multiplan_switch_id,
 };
 use crate::model::{
@@ -43,10 +43,10 @@ pub struct MultiplanHandlers<'a> {
     pub on_create: ClickHandler,
     pub on_add: &'a dyn Fn(&str) -> ClickHandler,
     pub on_query: TextEditHandler,
+    pub on_close: ClickHandler,
 }
 
-struct ApprovalHandlers<'a> {
-    on_pick: &'a dyn Fn(&str) -> ClickHandler,
+struct ApprovalHandlers {
     on_confirm: ClickHandler,
     on_approve: ClickHandler,
     on_start: ClickHandler,
@@ -140,6 +140,7 @@ fn overview_page(
     tab: &MultiplanTab,
     on_query: TextEditHandler,
     on_pick: &dyn Fn(&str) -> ClickHandler,
+    side: Option<Div>,
 ) -> Div {
     div().flex().flex_col().gap_3().child(header(view, tab)).child(
         div()
@@ -147,8 +148,63 @@ fn overview_page(
             .items_start()
             .gap_3()
             .child(work_queue(tab, on_query, on_pick))
-            .child(do_next(view, on_pick)),
+            .child(side.unwrap_or_else(|| do_next(view, on_pick))),
     )
+}
+
+fn neighbour_button(
+    id: &'static str,
+    label: &'static str,
+    target: Option<String>,
+    on_pick: &dyn Fn(&str) -> ClickHandler,
+) -> impl IntoElement {
+    let enabled = target.is_some();
+    let handler: ClickHandler = match target {
+        Some(id) => on_pick(&id),
+        None => Box::new(|_, _, _| {}),
+    };
+    button(ButtonKind::Secondary, id, label, enabled, move |event, window, cx| {
+        handler(event, window, cx)
+    })
+}
+
+struct SidePanelHandlers<'a> {
+    on_pick: &'a dyn Fn(&str) -> ClickHandler,
+    on_close: ClickHandler,
+    approval: ApprovalHandlers,
+    panel: PanelHandlers<'a>,
+}
+
+fn pr_panel(tab: &MultiplanTab, view: &MultiplanApprovalView, handlers: SidePanelHandlers<'_>) -> Div {
+    let SidePanelHandlers { on_pick, on_close, approval: approval_handlers, panel } = handlers;
+    let (previous, next) = tab.neighbours();
+    surface(SurfaceVariant::Standard)
+        .p_3()
+        .gap_3()
+        .w(px(theme::MULTIPLAN_NEXT_WIDTH_PX))
+        .flex_none()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(neighbour_button(
+                    MULTIPLAN_PREVIOUS_ID,
+                    copy::MULTIPLAN_PANEL_PREVIOUS,
+                    previous,
+                    on_pick,
+                ))
+                .child(neighbour_button(MULTIPLAN_NEXT_ID, copy::MULTIPLAN_PANEL_NEXT, next, on_pick))
+                .child(button(
+                    ButtonKind::Secondary,
+                    MULTIPLAN_CLOSE_ID,
+                    copy::MULTIPLAN_PANEL_CLOSE,
+                    true,
+                    move |event, window, cx| on_close(event, window, cx),
+                )),
+        )
+        .child(approval(view, approval_handlers))
+        .children(tab.panel().map(|panel_view| multiplan_panel(&panel_view, panel)))
 }
 
 fn graph_node(node: &MultiplanGraphNodeView) -> Div {
@@ -236,26 +292,14 @@ fn summary(view: &MultiplanSummaryView) -> Div {
         .children(view.checks.iter().cloned().map(muted_text))
 }
 
-fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers<'_>) -> Div {
-    let ApprovalHandlers { on_pick, on_confirm, on_approve, on_start, on_refresh } = handlers;
+fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers) -> Div {
+    let ApprovalHandlers { on_confirm, on_approve, on_start, on_refresh } = handlers;
     div()
         .debug_selector(|| MULTIPLAN_APPROVAL_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .gap_2()
-        .child(section_title(copy::MULTIPLAN_APPROVAL_TITLE))
         .child(muted_text(view.counts.clone()))
-        .child(muted_text(copy::MULTIPLAN_APPROVAL_SELECT_PR))
-        .child(div().flex().flex_wrap().gap_2().children(view.choices.iter().map(|choice| {
-            let handler = on_pick(&choice.id);
-            button(
-                ButtonKind::Secondary,
-                multiplan_pr_id(&choice.id),
-                choice.title.clone(),
-                !choice.active,
-                move |event, window, cx| handler(event, window, cx),
-            )
-        })))
         .children(view.summary.as_ref().map(summary))
         .children(view.show_confirm.then(|| {
             div()
@@ -411,34 +455,33 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
             ))
             .children(tab.analysis().map(|_| section_tabs(tab, handlers.on_section)))
             .children(tab.analysis().filter(|_| !overview).map(|view| dependencies(&view.graph)))
-            .children(
-                tab.analysis()
-                    .filter(|_| overview)
-                    .map(|view| overview_page(view, tab, handlers.on_query, handlers.on_pick)),
-            )
-            .children(tab.analysis().filter(|_| overview).map(|_| nearby(tab, handlers.on_add)))
-            .children(tab.approval().filter(|_| overview).map(|view| {
-                approval(
-                    view,
-                    ApprovalHandlers {
-                        on_pick: handlers.on_pick,
-                        on_confirm: handlers.on_confirm,
-                        on_approve: handlers.on_approve,
-                        on_start: handlers.on_start,
-                        on_refresh: handlers.on_refresh,
+            .children(tab.analysis().filter(|_| overview).map(|view| {
+                let side = tab.approval().filter(|approval| approval.summary.is_some()).map(
+                    |approval_view| {
+                        pr_panel(
+                            tab,
+                            approval_view,
+                            SidePanelHandlers {
+                                on_pick: handlers.on_pick,
+                                on_close: handlers.on_close,
+                                approval: ApprovalHandlers {
+                                    on_confirm: handlers.on_confirm,
+                                    on_approve: handlers.on_approve,
+                                    on_start: handlers.on_start,
+                                    on_refresh: handlers.on_refresh,
+                                },
+                                panel: PanelHandlers {
+                                    on_action: handlers.on_action,
+                                    on_note: handlers.on_note,
+                                    on_mark_read: handlers.on_mark_read,
+                                },
+                            },
+                        )
                     },
-                )
+                );
+                overview_page(view, tab, handlers.on_query, handlers.on_pick, side)
             }))
-            .children(tab.panel().filter(|_| overview).map(|view| {
-                multiplan_panel(
-                    &view,
-                    PanelHandlers {
-                        on_action: handlers.on_action,
-                        on_note: handlers.on_note,
-                        on_mark_read: handlers.on_mark_read,
-                    },
-                )
-            })),
+            .children(tab.analysis().filter(|_| overview).map(|_| nearby(tab, handlers.on_add))),
     };
     div()
         .debug_selector(|| MULTIPLAN_VIEW_SELECTOR.to_owned())

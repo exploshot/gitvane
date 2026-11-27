@@ -91,7 +91,9 @@ pub fn multiplan_matching(matching: usize, total: usize) -> String {
 
 pub const MULTIPLAN_BUILD_UNAVAILABLE: &str = "Starting builds is unavailable here";
 pub const MULTIPLAN_APPROVAL_TITLE: &str = "Multiplan approval";
-pub const MULTIPLAN_APPROVAL_SELECT_PR: &str = "Select a PR";
+pub const MULTIPLAN_PANEL_CLOSE: &str = "Close";
+pub const MULTIPLAN_PANEL_PREVIOUS: &str = "Previous";
+pub const MULTIPLAN_PANEL_NEXT: &str = "Next";
 pub const MULTIPLAN_APPROVAL_CONFIRM: &str =
     "I approve this plan, verification checks, and the decisions shown above.";
 pub const MULTIPLAN_APPROVE_ACTION: &str = "Approve PR";

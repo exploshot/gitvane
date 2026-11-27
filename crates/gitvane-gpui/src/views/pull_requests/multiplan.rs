@@ -117,6 +117,13 @@ impl PullRequestPanel {
         cx.notify();
     }
 
+    pub(super) fn close_multiplan_pr(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = self.multiplan.close_approval_pr() {
+            self.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn toggle_multiplan_confirm(&mut self, cx: &mut Context<Self>) {
         if let Err(error) = self.multiplan.toggle_confirmed() {
             self.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);

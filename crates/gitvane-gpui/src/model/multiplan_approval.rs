@@ -6,7 +6,7 @@ use shared_types::multiplan::{
 };
 use workspace_runtime::multiplan::approval_states;
 
-use super::{MultiplanChoice, PillView};
+use super::PillView;
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -41,7 +41,6 @@ pub struct MultiplanBuildTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanApprovalView {
     pub counts: String,
-    pub choices: Vec<MultiplanChoice>,
     pub target: Option<MultiplanBuildTarget>,
     pub summary: Option<MultiplanSummaryView>,
     pub show_confirm: bool,
@@ -202,15 +201,6 @@ impl MultiplanApprovalView {
                 count(MultiplanApprovalState::Changed),
                 count(MultiplanApprovalState::Approved),
             ),
-            choices: snapshot
-                .prs
-                .iter()
-                .map(|pr| MultiplanChoice {
-                    id: pr.id.clone(),
-                    title: copy::multiplan_pr_choice(&pr.key, &pr.title),
-                    active: selected == Some(pr.id.as_str()),
-                })
-                .collect(),
             summary: selection.map(|(pr, state)| summary(snapshot, pr, state)),
             show_confirm: selection
                 .is_some_and(|(_, state)| state != MultiplanApprovalState::Approved),

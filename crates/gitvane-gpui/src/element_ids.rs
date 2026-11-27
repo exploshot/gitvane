@@ -361,16 +361,14 @@ pub const MULTIPLAN_GRAPH_SELECTOR: &str = "multiplan-graph";
 pub const MULTIPLAN_SECTION_OVERVIEW_ID: &str = "multiplan-section-overview";
 pub const MULTIPLAN_SECTION_DEPENDENCIES_ID: &str = "multiplan-section-dependencies";
 const MULTIPLAN_ADD_PREFIX: &str = "multiplan-add-";
-const MULTIPLAN_PR_PREFIX: &str = "multiplan-pr-";
 const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
 const MULTIPLAN_ROW_PREFIX: &str = "multiplan-row-";
 const MULTIPLAN_OPEN_PREFIX: &str = "multiplan-open-";
 const MULTIPLAN_NEXT_OPEN_PREFIX: &str = "multiplan-next-open-";
 pub const MULTIPLAN_SEARCH_ID: &str = "multiplan-search";
-
-pub fn multiplan_pr_id(id: &str) -> SharedString {
-    SharedString::from(format!("{MULTIPLAN_PR_PREFIX}{id}"))
-}
+pub const MULTIPLAN_CLOSE_ID: &str = "multiplan-close";
+pub const MULTIPLAN_PREVIOUS_ID: &str = "multiplan-previous";
+pub const MULTIPLAN_NEXT_ID: &str = "multiplan-next";
 
 pub fn multiplan_open_id(id: &str) -> SharedString {
     SharedString::from(format!("{MULTIPLAN_OPEN_PREFIX}{id}"))

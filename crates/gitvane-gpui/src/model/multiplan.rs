@@ -542,6 +542,26 @@ impl MultiplanTab {
         self.rebuild_approval()
     }
 
+    pub fn close_approval_pr(&mut self) -> Result<()> {
+        self.approval_pr = None;
+        self.confirmed = false;
+        self.reset_panel();
+        self.rebuild_approval()
+    }
+
+    pub fn neighbours(&self) -> (Option<String>, Option<String>) {
+        let order: Vec<String> = self
+            .visible_board()
+            .into_iter()
+            .flat_map(|group| group.rows.into_iter().map(|row| row.id))
+            .collect();
+        let Some(index) = order.iter().position(|id| Some(id) == self.approval_pr.as_ref()) else {
+            return (None, None);
+        };
+        let previous = index.checked_sub(1).and_then(|at| order.get(at)).cloned();
+        (previous, order.get(index + 1).cloned())
+    }
+
     pub fn toggle_confirmed(&mut self) -> Result<()> {
         self.confirmed = !self.confirmed;
         self.rebuild_approval()

@@ -1,11 +1,13 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{Div, Entity, SharedString, div, px};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
-    badge, button, count_badge, edge_layer, heading, input_field, meta_text, muted_text, pressable,
-    section_title, surface, text_input, toggle,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, Stroke, SurfaceVariant,
+    TextEditHandler, badge, button, count_badge, edge_layer, heading, input_field, meta_text,
+    muted_text, pressable, section_title, surface, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,7 +27,7 @@ use crate::element_ids::{
 use crate::model::{
     MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView, MultiplanGraphNodeView,
     MultiplanGraphView, MultiplanLoad, MultiplanNearbyView, MultiplanSection, MultiplanStepColumn,
-    MultiplanSummaryView, MultiplanTab, QuestionAction, StackChoice, WindowField,
+    MultiplanSummaryView, MultiplanTab, QuestionAction, WindowField, stack_label,
 };
 use crate::molecules::{
     centred_empty_state, multiplan_board_row, multiplan_rank_row, multiplan_row, multiplan_section,
@@ -319,7 +321,7 @@ fn dependencies(
     on_pick: &dyn Fn(&str) -> ClickHandler,
     side: Option<Div>,
 ) -> Div {
-    let strokes = view.strokes();
+    let strokes: Rc<[Stroke]> = view.strokes().into();
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()
@@ -339,7 +341,7 @@ fn dependencies(
                         .flex()
                         .items_start()
                         .gap(px(theme::MULTIPLAN_COLUMN_GAP_PX))
-                        .child(edge_layer(strokes.clone(), strokes))
+                        .child(edge_layer(Rc::clone(&strokes), strokes))
                         .children(
                             view.columns.iter().map(|column| step_column(column, focus, on_pick)),
                         ),
@@ -477,23 +479,19 @@ fn create_form(
             ),
         )
         .child(button(
-            ButtonKind::Primary,
+            ButtonKind::Secondary,
             MULTIPLAN_CREATE_ID,
             copy::MULTIPLAN_CREATE_ACTION,
-            !tab.title().trim().is_empty(),
+            !tab.title().trim().is_empty() && !tab.busy(),
             move |event, window, cx| on_create(event, window, cx),
         ))
         .child(stack_button(MULTIPLAN_STACK_EMPTY_ID, on_stack))
 }
 
 fn stack_button(id: &'static str, on_click: ClickHandler) -> impl IntoElement {
-    button(
-        ButtonKind::Secondary,
-        id,
-        copy::MULTIPLAN_STACK_ACTION,
-        true,
-        move |event, window, cx| on_click(event, window, cx),
-    )
+    button(ButtonKind::Primary, id, copy::MULTIPLAN_STACK_ACTION, true, move |event, window, cx| {
+        on_click(event, window, cx)
+    })
 }
 
 fn window_field(
@@ -524,8 +522,8 @@ fn stack_picker(
 ) -> Div {
     let repositories = tab.stack_repositories();
     let selected = tab.stack_repository();
-    let choices: Vec<StackChoice> = tab.stack_choices();
-    multiplan_section(copy::MULTIPLAN_STACK_PICK, repositories.len().to_string())
+    let choices = tab.stack_choices();
+    multiplan_section(copy::MULTIPLAN_STACK_ACTION, repositories.len().to_string())
         .children(
             repositories.is_empty().then(|| muted_text(copy::MULTIPLAN_STACK_NO_REPOSITORIES)),
         )
@@ -540,15 +538,16 @@ fn stack_picker(
             )
         }))
         .children(
-            (selected.is_some() && choices.is_empty())
+            choices
+                .is_some_and(|stacks| stacks.is_empty())
                 .then(|| muted_text(copy::MULTIPLAN_STACK_NO_STACKS)),
         )
-        .children(choices.iter().map(|choice| {
-            let handler = on_pick(&choice.id);
+        .children(choices.into_iter().flatten().map(|stack| {
+            let handler = on_pick(stack.id.as_str());
             button(
                 ButtonKind::Primary,
-                multiplan_stack_choice_id(&choice.id),
-                choice.label.clone(),
+                multiplan_stack_choice_id(stack.id.as_str()),
+                stack_label(stack),
                 !tab.busy(),
                 move |event, window, cx| handler(event, window, cx),
             )
@@ -579,13 +578,20 @@ fn window_line(tab: &MultiplanTab, edit: WindowEdit<'_>) -> Div {
             [WindowField::Start, WindowField::End, WindowField::Zone, WindowField::Days]
                 .map(|field| window_field(tab, field, on_edit)),
         )
-        .child(toggle(
-            MULTIPLAN_WINDOW_ENABLED_ID,
-            tab.window_enabled(),
-            !tab.busy(),
-            move |event, window, cx| on_enabled(event, window, cx),
-        ))
-        .child(muted_text(copy::MULTIPLAN_WINDOW_ENABLED))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .child(toggle(
+                    MULTIPLAN_WINDOW_ENABLED_ID,
+                    tab.window_enabled(),
+                    !tab.busy(),
+                    move |event, window, cx| on_enabled(event, window, cx),
+                ))
+                .child(muted_text(copy::MULTIPLAN_WINDOW_ENABLED)),
+        )
         .child(button(
             ButtonKind::Secondary,
             MULTIPLAN_WINDOW_APPLY_ID,

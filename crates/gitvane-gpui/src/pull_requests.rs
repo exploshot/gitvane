@@ -176,11 +176,9 @@ impl PullRequestRuntime {
     }
 
     pub fn stack_listing(&self, path: PathBuf) -> RuntimeFuture<StackListing> {
-        match &self.repositories {
-            Some(repositories) => repositories.read_stack_listing(path),
-            None => Box::pin(async {
-                Err(Error::Validation { reason: copy::PR_ACTION_NO_REPOSITORY.to_owned() })
-            }),
+        match self.repositories() {
+            Ok(repositories) => repositories.read_stack_listing(path),
+            Err(error) => Box::pin(async move { Err(error) }),
         }
     }
 

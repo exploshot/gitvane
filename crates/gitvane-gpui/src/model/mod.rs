@@ -302,7 +302,7 @@ pub use multiplan::{
     GraphKey, GraphMove, MultiplanAnalysisView, MultiplanBoardView, MultiplanChoice,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNearbyView,
     MultiplanNextView, MultiplanRowView, MultiplanSection, MultiplanStepColumn, MultiplanTab,
-    StackChoice, WindowField,
+    WindowField, available_stacks,
 };
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,
@@ -426,7 +426,7 @@ pub use stack::{
     StackFormKind, StackGraphRow, StackGrid, StackInspector, StackMode, StackModeTab, StackModel,
     StackOutcome, StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow,
     StackSections, StackSelect, StackTableRow, StackTitle, StackTrunkRow, import_issues,
-    submission_notice,
+    stack_label, submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};

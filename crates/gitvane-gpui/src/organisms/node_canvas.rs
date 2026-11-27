@@ -397,7 +397,7 @@ pub fn canvas_layers(
         .absolute()
         .size_full()
         .overflow_hidden()
-        .child(edge_layer(segments, arrows))
+        .child(edge_layer(segments.into(), arrows.into()))
         .children(titles)
         .children(labels)
         .children(cards)
@@ -407,7 +407,10 @@ pub fn canvas_layers(
 }
 
 pub fn wire_layer(wire: (Point2, Point2)) -> Div {
-    div().absolute().size_full().child(edge_layer(vec![(wire.0, wire.1, false)], Vec::new()))
+    div()
+        .absolute()
+        .size_full()
+        .child(edge_layer(vec![(wire.0, wire.1, false)].into(), Rc::default()))
 }
 
 fn card_skeleton() -> Div {

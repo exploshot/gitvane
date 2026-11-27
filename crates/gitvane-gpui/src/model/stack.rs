@@ -1415,7 +1415,7 @@ fn merge_grids(check: &StackUpstreamMergeCheck) -> (StackGrid, StackGrid) {
     (matched, unmatched)
 }
 
-fn stack_label(stack: &Stack) -> String {
+pub(crate) fn stack_label(stack: &Stack) -> String {
     match &stack.display_name {
         Some(name) => name.clone(),
         None => root_label(stack),

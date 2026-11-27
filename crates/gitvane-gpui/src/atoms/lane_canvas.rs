@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{
     BorderStyle, Bounds, Canvas, Hsla, Path, Pixels, Point, Window, canvas, fill, outline, point,
@@ -150,7 +152,7 @@ pub fn lane_canvas(rail: RowRail, width: f32, row: usize, hover: Option<GraphHov
 
 pub type Stroke = (Vertex, Vertex, bool);
 
-pub fn edge_layer(segments: Vec<Stroke>, arrows: Vec<Stroke>) -> impl IntoElement + use<> {
+pub fn edge_layer(segments: Rc<[Stroke]>, arrows: Rc<[Stroke]>) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let faint = Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
     let accent = Hsla::from(rgb(palette.accent));

@@ -8,7 +8,8 @@ use super::PullRequestPanel;
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    GraphKey, MultiplanLoad, MultiplanSection, QuestionAction, WindowField, ensure_build_started,
+    GraphKey, MultiplanLoad, MultiplanSection, QuestionAction, WindowField, available_stacks,
+    ensure_build_started,
 };
 
 impl PullRequestPanel {
@@ -132,19 +133,23 @@ impl PullRequestPanel {
         }
         let owned = path.to_owned();
         let listing = self.runtime.stack_listing(PathBuf::from(path));
+        let stacks = async move { available_stacks(listing.await?) };
         let generation = self.multiplan_generation;
         self.spawn_multiplan(
             copy::JOB_LOADING_MULTIPLAN_STACKS,
             copy::MULTIPLAN_STACKS_FAILED,
             generation,
-            listing,
+            stacks,
             cx,
-            move |panel, listing, _| panel.multiplan.set_stack_choices(&owned, listing.stacks),
+            move |panel, stacks, _| panel.multiplan.set_stack_choices(&owned, stacks),
         );
         cx.notify();
     }
 
     pub(super) fn create_multiplan_from_stack(&mut self, stack_id: &str, cx: &mut Context<Self>) {
+        if self.multiplan.busy() {
+            return;
+        }
         match self.multiplan.stack_request(stack_id) {
             Ok((title, path, stack)) => {
                 let creating = self.runtime.create_multiplan_from_stack(title, path, stack);
@@ -166,7 +171,7 @@ impl PullRequestPanel {
 
     pub(super) fn create_multiplan(&mut self, cx: &mut Context<Self>) {
         let title = self.multiplan.title().trim().to_owned();
-        if title.is_empty() {
+        if title.is_empty() || self.multiplan.busy() {
             return;
         }
         let creating = self.runtime.create_multiplan(title);
@@ -186,7 +191,10 @@ impl PullRequestPanel {
         cx: &mut Context<Self>,
     ) {
         let generation = self.multiplan_generation;
+        self.multiplan.set_creating(true);
+        cx.notify();
         self.spawn_multiplan(label, failure, generation, creating, cx, |panel, created, cx| {
+            panel.multiplan.set_creating(false);
             let multiplan = created.snapshot.multiplan;
             let id = multiplan.id.clone();
             panel.multiplan.close_stack_pick();
@@ -422,6 +430,7 @@ impl PullRequestPanel {
                                 if panel.multiplan.load == MultiplanLoad::Loading {
                                     panel.multiplan.load = MultiplanLoad::Failed;
                                 }
+                                panel.multiplan.set_creating(false);
                                 panel.report_multiplan(failure, &error, cx);
                             }
                         }

@@ -185,7 +185,6 @@ pub const MULTIPLAN_WINDOW_DAYS_PLACEHOLDER: &str = "Days 0-6";
 pub const MULTIPLAN_WINDOW_ENABLED: &str = "Enabled";
 pub const MULTIPLAN_WINDOW_DAYS_INVALID: &str = "Days must be comma-separated numbers";
 pub const MULTIPLAN_STACK_ACTION: &str = "Create from stack";
-pub const MULTIPLAN_STACK_PICK: &str = "Create from stack";
 pub const MULTIPLAN_STACK_CANCEL: &str = "Cancel";
 pub const MULTIPLAN_STACK_NO_REPOSITORIES: &str = "No recent repositories";
 pub const MULTIPLAN_STACK_NO_STACKS: &str = "No stacks in this repository";

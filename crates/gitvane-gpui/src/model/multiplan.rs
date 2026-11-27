@@ -5,11 +5,12 @@ use shared_types::multiplan::{
     MultiplanQuestionState, MultiplanRankedPr, MultiplanSize, MultiplanSnapshot,
     ProviderPrIdentity,
 };
-use shared_types::stack::Stack;
+use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 
 use gpui::Keystroke;
 
+use super::stack_label;
 use super::{HALF, MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -102,18 +103,12 @@ impl WindowDraft {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StackChoice {
-    pub id: String,
-    pub label: String,
-}
-
 #[derive(Debug, Clone, Default)]
 struct StackPick {
     open: bool,
     repositories: Vec<String>,
     repository: Option<String>,
-    stacks: Vec<Stack>,
+    stacks: Option<Vec<Stack>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,10 +227,10 @@ pub struct MultiplanChoice {
 
 const WINDOW_DAY_SEPARATOR: &str = ",";
 
-fn stack_label(stack: &Stack) -> String {
-    match &stack.display_name {
-        Some(name) => name.clone(),
-        None => stack.trunk_branch.clone(),
+pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
+    match listing.discovery_state {
+        StackDiscoveryState::Available => Ok(listing.stacks),
+        StackDiscoveryState::RepositoryUnavailable => Err(invalid(copy::MULTIPLAN_STACKS_FAILED)),
     }
 }
 
@@ -640,6 +635,7 @@ pub struct MultiplanTab {
     pub(super) approval_pr: Option<String>,
     confirmed: bool,
     pub(super) busy: bool,
+    creating: bool,
     approval: Option<MultiplanApprovalView>,
     pub(super) panel: MultiplanPanelInput,
     nearby: Vec<MultiplanPr>,
@@ -665,6 +661,7 @@ impl Default for MultiplanTab {
             approval_pr: None,
             confirmed: false,
             busy: false,
+            creating: false,
             approval: None,
             panel: MultiplanPanelInput::default(),
             nearby: Vec::new(),
@@ -717,7 +714,11 @@ impl MultiplanTab {
     }
 
     pub fn busy(&self) -> bool {
-        self.busy
+        self.busy || self.creating
+    }
+
+    pub fn set_creating(&mut self, creating: bool) {
+        self.creating = creating;
     }
 
     pub fn nearby_open(&self) -> bool {
@@ -742,7 +743,9 @@ impl MultiplanTab {
     }
 
     pub fn window_ready(&self) -> bool {
-        !self.window.start.trim().is_empty() && !self.window.zone.trim().is_empty()
+        !self.window.start.trim().is_empty()
+            && !self.window.zone.trim().is_empty()
+            && !matches!(self.window.days(), Ok(days) if days.is_empty())
     }
 
     pub fn set_window_field(&mut self, field: WindowField, text: String) {
@@ -798,25 +801,18 @@ impl MultiplanTab {
             return Err(invalid(copy::MULTIPLAN_STACKS_FAILED));
         }
         self.stack_pick.repository = Some(path.to_owned());
-        self.stack_pick.stacks.clear();
+        self.stack_pick.stacks = None;
         Ok(())
     }
 
     pub fn set_stack_choices(&mut self, path: &str, stacks: Vec<Stack>) {
         if self.stack_pick.repository.as_deref() == Some(path) {
-            self.stack_pick.stacks = stacks;
+            self.stack_pick.stacks = Some(stacks);
         }
     }
 
-    pub fn stack_choices(&self) -> Vec<StackChoice> {
-        self.stack_pick
-            .stacks
-            .iter()
-            .map(|stack| StackChoice {
-                id: stack.id.as_str().to_owned(),
-                label: stack_label(stack),
-            })
-            .collect()
+    pub fn stack_choices(&self) -> Option<&[Stack]> {
+        self.stack_pick.stacks.as_deref()
     }
 
     pub fn stack_request(&self, stack_id: &str) -> Result<(String, String, String)> {
@@ -829,6 +825,7 @@ impl MultiplanTab {
             .stack_pick
             .stacks
             .iter()
+            .flatten()
             .find(|stack| stack.id.as_str() == stack_id)
             .ok_or_else(|| invalid(copy::MULTIPLAN_STACKS_FAILED))?;
         let typed = self.title.trim();
@@ -1039,8 +1036,14 @@ impl MultiplanTab {
         }
         self.analysis = Some(view);
         self.revalidate_graph_focus();
+        let window_changed = self
+            .snapshot
+            .as_ref()
+            .is_none_or(|previous| previous.build_window != analysis.snapshot.build_window);
         self.snapshot = Some(analysis.snapshot.clone());
-        self.window = WindowDraft::of(analysis.snapshot.build_window.as_ref());
+        if window_changed {
+            self.window = WindowDraft::of(analysis.snapshot.build_window.as_ref());
+        }
         if !self
             .approval_pr
             .as_ref()

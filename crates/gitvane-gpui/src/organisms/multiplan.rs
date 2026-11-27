@@ -2,18 +2,19 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 
 use crate::atoms::{
-    SurfaceVariant, surface, ActionHandler, ButtonKind, ClickHandler, IconName, TextEditHandler, badge, button, count_badge,
-    heading, meta_text, muted_text, section_title, text_input, toggle,
+    ActionHandler, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler, badge,
+    button, count_badge, heading, meta_text, muted_text, section_title, surface, text_input,
+    toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_CLOSE_ID, MULTIPLAN_NEXT_ID, MULTIPLAN_PREVIOUS_ID,
-    MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
-    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_SELECTOR,
-    MULTIPLAN_REFRESH_ID, MULTIPLAN_SEARCH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID,
-    MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_open_id,
+    MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
+    MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR,
+    MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
+    MULTIPLAN_NEXT_ID, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_PREVIOUS_ID, MULTIPLAN_REFRESH_ID,
+    MULTIPLAN_SEARCH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID,
+    MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_open_id,
     multiplan_switch_id,
 };
 use crate::model::{
@@ -175,7 +176,11 @@ struct SidePanelHandlers<'a> {
     panel: PanelHandlers<'a>,
 }
 
-fn pr_panel(tab: &MultiplanTab, view: &MultiplanApprovalView, handlers: SidePanelHandlers<'_>) -> Div {
+fn pr_panel(
+    tab: &MultiplanTab,
+    view: &MultiplanApprovalView,
+    handlers: SidePanelHandlers<'_>,
+) -> Div {
     let SidePanelHandlers { on_pick, on_close, approval: approval_handlers, panel } = handlers;
     let (previous, next) = tab.neighbours();
     surface(SurfaceVariant::Standard)
@@ -194,7 +199,12 @@ fn pr_panel(tab: &MultiplanTab, view: &MultiplanApprovalView, handlers: SidePane
                     previous,
                     on_pick,
                 ))
-                .child(neighbour_button(MULTIPLAN_NEXT_ID, copy::MULTIPLAN_PANEL_NEXT, next, on_pick))
+                .child(neighbour_button(
+                    MULTIPLAN_NEXT_ID,
+                    copy::MULTIPLAN_PANEL_NEXT,
+                    next,
+                    on_pick,
+                ))
                 .child(button(
                     ButtonKind::Secondary,
                     MULTIPLAN_CLOSE_ID,

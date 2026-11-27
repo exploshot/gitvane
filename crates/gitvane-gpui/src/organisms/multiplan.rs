@@ -2,25 +2,28 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, IconName, TextEditHandler, badge, button, meta_text,
-    muted_text, section_title, text_input, toggle,
+    ActionHandler, ButtonKind, ClickHandler, IconName, TextEditHandler, badge, button, count_badge,
+    heading, meta_text, muted_text, section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
     MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
     MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_SELECTOR,
-    MULTIPLAN_REFRESH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID,
-    MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_pr_id,
+    MULTIPLAN_REFRESH_ID, MULTIPLAN_SEARCH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID,
+    MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
+    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
+    MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_open_id, multiplan_pr_id,
     multiplan_switch_id,
 };
 use crate::model::{
-    MultiplanAnalysisView, MultiplanApprovalView, MultiplanGraphNodeView, MultiplanGraphView,
-    MultiplanLoad, MultiplanNearbyView, MultiplanSection, MultiplanSummaryView, MultiplanTab,
-    QuestionAction,
+    MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView, MultiplanGraphNodeView,
+    MultiplanGraphView, MultiplanLoad, MultiplanNearbyView, MultiplanSection, MultiplanSummaryView,
+    MultiplanTab, QuestionAction,
 };
-use crate::molecules::{centred_empty_state, multiplan_row};
+use crate::molecules::{
+    centred_empty_state, multiplan_board_row, multiplan_rank_row, multiplan_row, multiplan_section,
+};
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
 use crate::theme;
 
@@ -39,6 +42,7 @@ pub struct MultiplanHandlers<'a> {
     pub on_title_enter: ActionHandler<()>,
     pub on_create: ClickHandler,
     pub on_add: &'a dyn Fn(&str) -> ClickHandler,
+    pub on_query: TextEditHandler,
 }
 
 struct ApprovalHandlers<'a> {
@@ -68,49 +72,83 @@ fn guide() -> Div {
     )
 }
 
-fn analysis(view: &MultiplanAnalysisView) -> Div {
+fn queue_group(group: &MultiplanBoardView, on_pick: &dyn Fn(&str) -> ClickHandler) -> Div {
     div()
         .flex()
         .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(badge(group.title.clone(), group.tone))
+                .child(count_badge(group.rows.len().to_string())),
+        )
+        .children(group.rows.iter().map(|row| {
+            multiplan_board_row(row, group.action, multiplan_open_id(&row.id), on_pick(&row.id))
+        }))
+}
+
+fn work_queue(
+    tab: &MultiplanTab,
+    on_query: TextEditHandler,
+    on_pick: &dyn Fn(&str) -> ClickHandler,
+) -> Div {
+    let (matching, total) = tab.queue_counts();
+    let groups = tab.visible_board();
+    multiplan_section(copy::MULTIPLAN_QUEUE, copy::multiplan_matching(matching, total))
+        .debug_selector(|| MULTIPLAN_BOARD_SELECTOR.to_owned())
+        .flex_1()
+        .child(div().w(px(theme::MULTIPLAN_SEARCH_WIDTH_PX)).child(text_input(
+            MULTIPLAN_SEARCH_ID,
+            tab.query(),
+            copy::MULTIPLAN_SEARCH_PLACEHOLDER,
+            move |text, window, cx| on_query(text, window, cx),
+        )))
+        .children((total == 0).then(|| muted_text(copy::MULTIPLAN_NO_PRS)))
+        .children((total > 0 && groups.is_empty()).then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
+        .children(groups.iter().map(|group| queue_group(group, on_pick)))
+}
+
+fn do_next(view: &MultiplanAnalysisView, on_pick: &dyn Fn(&str) -> ClickHandler) -> Div {
+    multiplan_section(copy::MULTIPLAN_NEXT, view.next.len().to_string())
+        .debug_selector(|| MULTIPLAN_NEXT_SELECTOR.to_owned())
+        .w(px(theme::MULTIPLAN_NEXT_WIDTH_PX))
+        .flex_none()
+        .children(view.next.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_RANKED)))
+        .children(view.next.iter().map(|next| multiplan_rank_row(next, on_pick(&next.row.id))))
+}
+
+fn header(view: &MultiplanAnalysisView, tab: &MultiplanTab) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
         .gap_3()
+        .child(heading(view.title.clone()))
         .child(
             div()
                 .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
                 .child(muted_text(view.totals.clone())),
         )
-        .child(
-            div()
-                .debug_selector(|| MULTIPLAN_BOARD_SELECTOR.to_owned())
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(section_title(copy::MULTIPLAN_BOARD))
-                .children(view.board.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_PRS)))
-                .children(view.board.iter().map(|group| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(meta_text(group.title.clone()))
-                        .children(group.rows.iter().map(multiplan_row))
-                })),
-        )
-        .child(
-            div()
-                .debug_selector(|| MULTIPLAN_NEXT_SELECTOR.to_owned())
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(section_title(copy::MULTIPLAN_NEXT))
-                .children(view.next.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_RANKED)))
-                .children(view.next.iter().map(|next| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(meta_text(copy::multiplan_rank(next.rank, next.bucket)))
-                        .child(multiplan_row(&next.row))
-                        .child(muted_text(next.reasons.join(" · ")))
-                })),
-        )
+        .child(window_line(tab))
+}
+
+fn overview_page(
+    view: &MultiplanAnalysisView,
+    tab: &MultiplanTab,
+    on_query: TextEditHandler,
+    on_pick: &dyn Fn(&str) -> ClickHandler,
+) -> Div {
+    div().flex().flex_col().gap_3().child(header(view, tab)).child(
+        div()
+            .flex()
+            .items_start()
+            .gap_3()
+            .child(work_queue(tab, on_query, on_pick))
+            .child(do_next(view, on_pick)),
+    )
 }
 
 fn graph_node(node: &MultiplanGraphNodeView) -> Div {
@@ -326,12 +364,8 @@ fn nearby_row(
 
 fn nearby(tab: &MultiplanTab, on_add: &dyn Fn(&str) -> ClickHandler) -> Div {
     let rows = tab.nearby();
-    div()
+    multiplan_section(copy::MULTIPLAN_NEARBY, rows.len().to_string())
         .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(section_title(copy::MULTIPLAN_NEARBY))
         .children(
             (tab.nearby_loaded() && rows.is_empty())
                 .then(|| muted_text(copy::MULTIPLAN_NEARBY_EMPTY)),
@@ -362,21 +396,26 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                 .child(guide())
             }))
             .child(div().flex().flex_wrap().items_center().gap_2().children(
-                tab.choices().into_iter().filter(|_| !tab.is_empty()).map(|choice| {
-                    let handler = (handlers.on_select)(&choice.id);
-                    button(
-                        ButtonKind::Secondary,
-                        multiplan_switch_id(&choice.id),
-                        choice.title,
-                        !choice.active,
-                        move |event, window, cx| handler(event, window, cx),
-                    )
-                }),
+                Some(tab.choices()).filter(|choices| choices.len() > 1).into_iter().flatten().map(
+                    |choice| {
+                        let handler = (handlers.on_select)(&choice.id);
+                        button(
+                            ButtonKind::Secondary,
+                            multiplan_switch_id(&choice.id),
+                            choice.title,
+                            !choice.active,
+                            move |event, window, cx| handler(event, window, cx),
+                        )
+                    },
+                ),
             ))
             .children(tab.analysis().map(|_| section_tabs(tab, handlers.on_section)))
             .children(tab.analysis().filter(|_| !overview).map(|view| dependencies(&view.graph)))
-            .children(tab.analysis().filter(|_| overview).map(analysis))
-            .children(tab.analysis().filter(|_| overview).map(|_| window_line(tab)))
+            .children(
+                tab.analysis()
+                    .filter(|_| overview)
+                    .map(|view| overview_page(view, tab, handlers.on_query, handlers.on_pick)),
+            )
             .children(tab.analysis().filter(|_| overview).map(|_| nearby(tab, handlers.on_add)))
             .children(tab.approval().filter(|_| overview).map(|view| {
                 approval(

@@ -7,7 +7,13 @@ pub const MULTIPLAN_LOAD_FAILED: &str = "Could not load the multiplan";
 pub const MULTIPLAN_MISSING_PR: &str = "Multiplan PR unavailable";
 pub const MULTIPLAN_MISSING_GROUP: &str = "Multiplan group unavailable";
 pub const MULTIPLAN_EMPTY: &str = "No multiplans";
-pub const MULTIPLAN_BOARD: &str = "Look at next";
+pub const MULTIPLAN_REASON_SEPARATOR: &str = " · ";
+pub const MULTIPLAN_QUEUE: &str = "Work queue";
+pub const MULTIPLAN_ACTION_ANSWER: &str = "Answer";
+pub const MULTIPLAN_ACTION_APPROVE: &str = "Approve";
+pub const MULTIPLAN_ACTION_VIEW: &str = "View";
+pub const MULTIPLAN_SEARCH_PLACEHOLDER: &str = "Search work queue by key, title, or repository";
+pub const MULTIPLAN_NO_MATCH: &str = "No PRs match this search";
 pub const MULTIPLAN_NEXT: &str = "Do next";
 pub const MULTIPLAN_NO_PRS: &str = "No active PRs";
 pub const MULTIPLAN_NO_RANKED: &str = "No next PRs";
@@ -79,8 +85,8 @@ pub fn multiplan_context(cost: u8) -> String {
     format!("Context {cost}")
 }
 
-pub fn multiplan_rank(rank: usize, bucket: &str) -> String {
-    format!("#{rank} {bucket}")
+pub fn multiplan_matching(matching: usize, total: usize) -> String {
+    format!("{matching} of {total} PRs")
 }
 
 pub const MULTIPLAN_BUILD_UNAVAILABLE: &str = "Starting builds is unavailable here";

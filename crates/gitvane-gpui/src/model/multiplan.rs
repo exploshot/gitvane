@@ -21,6 +21,7 @@ pub enum MultiplanLoad {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanRowView {
+    pub id: String,
     pub key: String,
     pub title: String,
     pub repository: String,
@@ -31,6 +32,8 @@ pub struct MultiplanRowView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanBoardView {
     pub title: String,
+    pub action: &'static str,
+    pub tone: BadgeTone,
     pub rows: Vec<MultiplanRowView>,
 }
 
@@ -38,6 +41,7 @@ pub struct MultiplanBoardView {
 pub struct MultiplanNextView {
     pub rank: usize,
     pub bucket: &'static str,
+    pub action: &'static str,
     pub row: MultiplanRowView,
     pub reasons: Vec<String>,
 }
@@ -66,6 +70,7 @@ pub struct MultiplanGraphView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanAnalysisView {
     pub id: String,
+    pub title: String,
     pub totals: String,
     pub graph: MultiplanGraphView,
     pub board: Vec<MultiplanBoardView>,
@@ -98,6 +103,26 @@ fn bucket_label(bucket: MultiplanBucket) -> &'static str {
         MultiplanBucket::ReadyToBuild => copy::MULTIPLAN_BUCKET_READY,
         MultiplanBucket::Waiting => copy::MULTIPLAN_BUCKET_WAITING,
         MultiplanBucket::InProgress => copy::MULTIPLAN_BUCKET_IN_PROGRESS,
+    }
+}
+
+fn bucket_action(bucket: MultiplanBucket) -> &'static str {
+    match bucket {
+        MultiplanBucket::NeedsAnswer => copy::MULTIPLAN_ACTION_ANSWER,
+        MultiplanBucket::NeedsApproval => copy::MULTIPLAN_ACTION_APPROVE,
+        MultiplanBucket::ReadyToBuild | MultiplanBucket::Waiting | MultiplanBucket::InProgress => {
+            copy::MULTIPLAN_ACTION_VIEW
+        }
+    }
+}
+
+fn bucket_tone(bucket: MultiplanBucket) -> BadgeTone {
+    match bucket {
+        MultiplanBucket::NeedsAnswer => BadgeTone::Warning,
+        MultiplanBucket::NeedsApproval => BadgeTone::Accent,
+        MultiplanBucket::ReadyToBuild => BadgeTone::Success,
+        MultiplanBucket::Waiting => BadgeTone::Neutral,
+        MultiplanBucket::InProgress => BadgeTone::Info,
     }
 }
 
@@ -182,6 +207,7 @@ fn row_view(snapshot: &MultiplanSnapshot, id: &str) -> Result<MultiplanRowView> 
     let mut pills = vec![status_pill(pr.status), ci_pill(pr.ci), read_pill(snapshot, pr)];
     pills.extend(open_questions_pill(snapshot, pr));
     Ok(MultiplanRowView {
+        id: pr.id.clone(),
         key: pr.key.clone(),
         title: pr.title.clone(),
         repository: repository_label(pr),
@@ -221,6 +247,7 @@ fn next_view(
     Ok(MultiplanNextView {
         rank: index + 1,
         bucket: bucket_label(ranked.bucket),
+        action: bucket_action(ranked.bucket),
         row: row_view(snapshot, &ranked.pr_id)?,
         reasons,
     })
@@ -236,6 +263,14 @@ fn approved_count(snapshot: &MultiplanSnapshot) -> usize {
             })
         })
         .count()
+}
+
+impl MultiplanRowView {
+    fn matches(&self, needle: &str) -> bool {
+        [&self.key, &self.title, &self.repository, &self.group]
+            .iter()
+            .any(|field| field.to_lowercase().contains(needle))
+    }
 }
 
 impl MultiplanGraphView {
@@ -322,7 +357,12 @@ impl MultiplanAnalysisView {
                     .iter()
                     .map(|id| row_view(snapshot, id))
                     .collect::<Result<Vec<_>>>()?;
-                Ok(MultiplanBoardView { title: board_title(snapshot, group.bucket), rows })
+                Ok(MultiplanBoardView {
+                    title: board_title(snapshot, group.bucket),
+                    action: bucket_action(group.bucket),
+                    tone: bucket_tone(group.bucket),
+                    rows,
+                })
             })
             .collect::<Result<Vec<_>>>()?;
         let next = analysis
@@ -333,6 +373,7 @@ impl MultiplanAnalysisView {
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             id: snapshot.multiplan.id.clone(),
+            title: snapshot.multiplan.title.clone(),
             graph: MultiplanGraphView::build(snapshot, &analysis.graph)?,
             totals: copy::multiplan_totals(
                 snapshot.prs.len(),
@@ -362,6 +403,7 @@ pub struct MultiplanTab {
     nearby: Vec<MultiplanPr>,
     nearby_loaded: bool,
     title: String,
+    query: String,
 }
 
 impl Default for MultiplanTab {
@@ -382,6 +424,7 @@ impl Default for MultiplanTab {
             nearby: Vec::new(),
             nearby_loaded: false,
             title: String::new(),
+            query: String::new(),
         }
     }
 }
@@ -453,6 +496,34 @@ impl MultiplanTab {
 
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn set_query(&mut self, query: String) {
+        self.query = query;
+    }
+
+    pub fn visible_board(&self) -> Vec<MultiplanBoardView> {
+        let needle = self.query.trim().to_lowercase();
+        self.analysis
+            .iter()
+            .flat_map(|view| view.board.iter())
+            .filter_map(|group| {
+                let rows: Vec<_> =
+                    group.rows.iter().filter(|row| row.matches(&needle)).cloned().collect();
+                (!rows.is_empty()).then(|| MultiplanBoardView { rows, ..group.clone() })
+            })
+            .collect()
+    }
+
+    pub fn queue_counts(&self) -> (usize, usize) {
+        let total: usize =
+            self.analysis.iter().flat_map(|view| &view.board).map(|g| g.rows.len()).sum();
+        let matching: usize = self.visible_board().iter().map(|group| group.rows.len()).sum();
+        (matching, total)
     }
 
     pub fn set_title(&mut self, title: String) {

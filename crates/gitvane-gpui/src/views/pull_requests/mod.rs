@@ -744,6 +744,12 @@ impl Render for PullRequestPanel {
                                 entity.update(cx, |this, cx| this.type_multiplan_title(text, cx))
                             }
                         }),
+                        on_query: Box::new({
+                            let entity = cx.entity();
+                            move |text, _, cx| {
+                                entity.update(cx, |this, cx| this.type_multiplan_query(text, cx))
+                            }
+                        }),
                         on_title_enter: {
                             let entity = cx.entity();
                             Rc::new(move |_, cx| {

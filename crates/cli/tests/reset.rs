@@ -60,10 +60,10 @@ fn current_branch(fixture: &common::Fixture) -> String {
 }
 
 #[test]
-fn reset_rejects_missing_mode_flag() {
+fn reset_rejects_mode_without_branch_and_revision() {
     let fixture = repository();
     let branch = current_branch(&fixture);
-    let (exit, reply) = json_in(&fixture.path, ["reset", &branch, "HEAD"]);
+    let (exit, reply) = json_in(&fixture.path, ["reset", &branch, "--mode", "soft"]);
     assert_eq!(exit, 2);
     common::assert_failure(&reply, "validation", "invalid_input");
 }

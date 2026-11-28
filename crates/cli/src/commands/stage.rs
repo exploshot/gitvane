@@ -22,6 +22,8 @@ pub const ALL_HELP: &str = "Stage the whole worktree, like . from the repository
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
 pub const UPDATE_HELP: &str = "Stage modifications and deletions of tracked files only";
 pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore";
+pub const INTENT_TO_ADD_HELP: &str =
+    "Record an untracked path in the index without staging its content";
 pub const EXACT_HELP: &str = "Treat one path as a literal file name";
 const EXACT_PATH_REQUIRED: &str = "--exact requires exactly one path";
 const STAGE_PATHSPEC_UNMATCHED_CODE: &str = "stage_pathspec_unmatched";
@@ -48,11 +50,15 @@ pub async fn stage(
     update: bool,
     exact: bool,
     force: bool,
+    intent_to_add: bool,
     target: &Target,
 ) -> Result<Output, Failure> {
     let PathsArgs { paths, hunk } = args;
     if update {
         return stage_tracked(target).await;
+    }
+    if intent_to_add {
+        return mark_intent_to_add(&paths, target).await;
     }
     if let Some(id) = hunk {
         return apply_hunk(id, target, false).await;
@@ -79,6 +85,17 @@ pub async fn stage(
         .join("\n");
     let warning = if warning.is_empty() { None } else { Some(warning) };
     Ok(Output::new(STAGE_COMMAND, &outcome, text)?.with_warning(warning))
+}
+
+async fn mark_intent_to_add(paths: &[String], target: &Target) -> Result<Output, Failure> {
+    let paths =
+        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+    let result = target.mutate(MutationOperation::IntentToAddPaths { paths }).await?;
+    let MutationResult::IntentToAddPaths(paths) = result else {
+        return Err(crate::reply::result_mismatch(STAGE_COMMAND));
+    };
+    let text = views::intent_to_add(&paths);
+    Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)
 }
 
 async fn stage_tracked(target: &Target) -> Result<Output, Failure> {
@@ -130,14 +147,22 @@ pub async fn unstage(args: PathsArgs, exact: bool, target: &Target) -> Result<Ou
     if exact {
         return apply_exact(&paths, target, true).await;
     }
+    unstage_paths(UNSTAGE_COMMAND, &paths, target).await
+}
+
+pub async fn unstage_paths(
+    command: &'static str,
+    paths: &[String],
+    target: &Target,
+) -> Result<Output, Failure> {
     let paths =
         paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
     let result = target.mutate(MutationOperation::UnstagePaths { paths }).await?;
     let MutationResult::UnstagePaths(paths) = result else {
-        return Err(crate::reply::result_mismatch(UNSTAGE_COMMAND));
+        return Err(crate::reply::result_mismatch(command));
     };
     let text = views::unstaged(&paths);
-    Output::new(UNSTAGE_COMMAND, &StageOutcome { paths }, text)
+    Output::new(command, &StageOutcome { paths }, text)
 }
 
 pub async fn restore(paths: Vec<String>, yes: bool, target: &Target) -> Result<Output, Failure> {

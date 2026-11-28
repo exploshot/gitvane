@@ -1,4 +1,5 @@
 use crate::commands::revision::resolve_revision;
+use crate::commands::stage;
 use crate::parse_text;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
@@ -10,8 +11,8 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 const RESET_COMMAND: &str = "reset";
 const REVERT_COMMAND: &str = "revert";
-const BRANCH_HELP: &str = "Branch to reset";
-const REV_HELP: &str = "Target commit, branch name or full object id";
+const OPERANDS_HELP: &str = "With --mode: the branch to reset and the target commit, branch name or full object id; without: paths to remove from the index, leaving the worktree";
+const BRANCH_REV_REQUIRED: &str = "--mode requires exactly a branch and a revision";
 const EXPECTED_OID_HELP: &str = "Require this branch tip and a clean worktree; resets the branch in whichever worktree holds it";
 const MODE_HELP: &str = "Reset mode";
 const REVERT_REV_HELP: &str = "Commit to revert";
@@ -44,13 +45,11 @@ impl From<ResetModeArg> for ResetMode {
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct ResetArgs {
-    #[arg(value_name = "BRANCH", help = BRANCH_HELP, value_parser = parse_text)]
-    pub branch: String,
-    #[arg(value_name = "REV", help = REV_HELP, value_parser = parse_text)]
-    pub rev: String,
+    #[arg(value_name = "BRANCH REV | PATH", required = true, help = OPERANDS_HELP, value_parser = parse_text)]
+    pub operands: Vec<String>,
     #[arg(long, value_enum, value_name = "MODE", help = MODE_HELP)]
-    pub mode: ResetModeArg,
-    #[arg(long, value_name = "OID", help = EXPECTED_OID_HELP, value_parser = parse_text)]
+    pub mode: Option<ResetModeArg>,
+    #[arg(long, value_name = "OID", requires = "mode", help = EXPECTED_OID_HELP, value_parser = parse_text)]
     pub expected_oid: Option<String>,
 }
 
@@ -71,13 +70,18 @@ pub struct RevertArgs {
 }
 
 pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> {
-    let target_oid = resolve_revision(target, RESET_COMMAND, &args.rev).await?;
-    let branch_name = args.branch.clone();
+    let Some(mode) = args.mode else {
+        return stage::unstage_paths(RESET_COMMAND, &args.operands, target).await;
+    };
+    let [branch, rev] = <[String; 2]>::try_from(args.operands)
+        .map_err(|_| Error::Validation { reason: BRANCH_REV_REQUIRED.to_owned() })?;
+    let target_oid = resolve_revision(target, RESET_COMMAND, &rev).await?;
+    let branch_name = branch.clone();
     let request = ResetRequest {
-        branch_name: args.branch,
+        branch_name: branch,
         target_oid,
-        target_expression: Some(args.rev),
-        mode: args.mode.into(),
+        target_expression: Some(rev),
+        mode: mode.into(),
         expected_oid: args.expected_oid,
     };
     let result = target.mutate(MutationOperation::ResetBranch { request }).await?;

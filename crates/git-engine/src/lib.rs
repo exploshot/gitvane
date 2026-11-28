@@ -405,7 +405,7 @@ pub use watch_snapshot::{
 mod index_lock_retry;
 pub use index_lock_retry::{IndexLockWait, SystemIndexLockWait};
 pub use staging::{
-    StagePathspecOutcome, StagePathspecWarning, stage_file_with_retry, stage_pathspec_with_retry,
+    StagePathspecOutcome, StagePathspecWarning, intent_to_add_paths_with_retry, stage_file_with_retry, stage_pathspec_with_retry,
     unstage_file_with_retry, unstage_paths_with_retry,
 };
 

@@ -47,6 +47,7 @@ pub fn mutation_request(operation: &MutationOperation) -> Result<RepositoryOpera
         MutationOperation::StageFile { .. }
         | MutationOperation::UnstageFile { .. }
         | MutationOperation::UnstagePaths { .. }
+        | MutationOperation::IntentToAddPaths { .. }
         | MutationOperation::StagePathspec { .. }
         | MutationOperation::StageHunk { .. }
         | MutationOperation::UnstageHunk { .. }

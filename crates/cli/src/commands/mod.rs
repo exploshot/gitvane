@@ -150,7 +150,7 @@ const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
 const RESTORE_ABOUT: &str = "Discard working-tree changes to tracked paths";
 const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree";
 const MERGE_ABOUT: &str = "Start, continue or abort a merge";
-const RESET_ABOUT: &str = "Reset a branch to a commit";
+const RESET_ABOUT: &str = "Reset a branch to a commit, or reset paths in the index";
 const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
 const CHERRY_PICK_ABOUT: &str = "Cherry-pick commits onto HEAD";
 const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
@@ -543,6 +543,8 @@ pub enum Command {
         exact: bool,
         #[arg(short = 'f', long, help = stage::FORCE_HELP, conflicts_with_all = ["hunk", "exact", "update"])]
         force: bool,
+        #[arg(short = 'N', long, help = stage::INTENT_TO_ADD_HELP, requires = "paths", conflicts_with_all = ["hunk", "exact", "force", "update"])]
+        intent_to_add: bool,
     },
     #[command(about = UNSTAGE_ABOUT)]
     Unstage {
@@ -1173,8 +1175,8 @@ async fn dispatch(
         Command::Tag { command } => tag::run(command, target).await,
         Command::Ref { command } => refs::run(command, target).await,
         Command::Stash { command } => stash::run(command, target).await,
-        Command::Stage { args, all, update, exact, force } => {
-            stage::stage(args, all, update, exact, force, target).await
+        Command::Stage { args, all, update, exact, force, intent_to_add } => {
+            stage::stage(args, all, update, exact, force, intent_to_add, target).await
         }
         Command::Unstage { args, exact } => stage::unstage(args, exact, target).await,
         Command::Restore { paths, yes } => stage::restore(paths, yes, target).await,

@@ -23,6 +23,8 @@ use crate::{
 };
 
 const INDEX_STAGE_MASK: u16 = 0x3000;
+const INDEX_ENTRY_EXTENDED: u16 = 0x4000;
+const INDEX_ENTRY_INTENT_TO_ADD: u16 = 0x2000;
 const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
 const SELECTION_ID_BYTES: usize = 40;
@@ -192,6 +194,46 @@ pub fn unstage_paths_with_retry(
                     index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?
                 }
             }
+        }
+        checkpoint()?;
+        match index.write() {
+            Ok(()) => Ok(IndexAttempt::Complete(paths.to_vec())),
+            Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
+            Err(error) => Err(staging_err("index_write", error)),
+        }
+    })
+}
+
+pub fn intent_to_add_paths_with_retry(
+    repo_path: &str,
+    paths: &[String],
+    policy: &mut impl IndexLockWait,
+    checkpoint: impl Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    retry_index_lock(repo_path, policy, &checkpoint, || {
+        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+        index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let empty_blob = repo.blob(&[]).map_err(|err| git_err("empty_blob", err))?;
+        for path in paths {
+            validated_index_entry_path(&repo, path)?;
+            let relative = crate::validation::validated_path(path)?;
+            if index.get_path(&relative, 0).is_some() {
+                continue;
+            }
+            if ignored_literal_path(&repo, &index, relative.as_os_str().as_bytes(), true)? {
+                return Err(Error::StagePathIgnored { paths: vec![path.clone()] });
+            }
+            index.add_path(&relative).map_err(|err| staging_err(INDEX_ADD_PATH, err))?;
+            let mut entry = index.get_path(&relative, 0).ok_or_else(|| Error::Staging {
+                operation: INDEX_ADD_PATH,
+                detail: format!("index entry missing after staging {}", relative.display()),
+            })?;
+            entry.id = empty_blob;
+            entry.file_size = 0;
+            entry.flags |= INDEX_ENTRY_EXTENDED;
+            entry.flags_extended |= INDEX_ENTRY_INTENT_TO_ADD;
+            index.add(&entry).map_err(|err| staging_err("index_add", err))?;
         }
         checkpoint()?;
         match index.write() {

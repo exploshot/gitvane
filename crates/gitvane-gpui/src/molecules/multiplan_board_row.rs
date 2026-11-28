@@ -11,11 +11,13 @@ pub fn multiplan_board_row(
     id: impl Into<gpui::ElementId>,
     on_open: ClickHandler,
 ) -> Div {
-    div().flex().items_center().gap_2().child(multiplan_row(row, 1.0).flex_1().min_w_0()).child(button(
-        ButtonKind::Secondary,
-        id,
-        SharedString::from(action),
-        true,
-        move |event, window, cx| on_open(event, window, cx),
-    ))
+    div().flex().items_center().gap_2().child(multiplan_row(row, 1.0).flex_1().min_w_0()).child(
+        button(
+            ButtonKind::Secondary,
+            id,
+            SharedString::from(action),
+            true,
+            move |event, window, cx| on_open(event, window, cx),
+        ),
+    )
 }

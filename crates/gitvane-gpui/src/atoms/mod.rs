@@ -30,7 +30,9 @@ mod tooltip;
 mod virtual_list;
 
 pub use avatar::avatar;
-pub use badge::{BadgeTone, badge, health_dot, icon_badge, outline_chip, tinted_badge};
+pub use badge::{
+    BadgeTone, badge, badge_scaled, health_dot, icon_badge, outline_chip, tinted_badge,
+};
 pub use button::{ButtonKind, back_action, button, chevron_action, control_button, text_action};
 pub use count_badge::count_badge;
 pub use diff_line::{

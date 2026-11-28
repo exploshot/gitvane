@@ -1,17 +1,10 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, badge};
+use crate::atoms::badge_scaled;
 use crate::element_ids::multiplan_row_selector;
 use crate::model::MultiplanRowView;
 use crate::theme;
-
-pub fn scaled_badge(label: impl Into<SharedString>, tone: BadgeTone, scale: f32) -> Div {
-    badge(label, tone)
-        .h(px(theme::STATUS_PILL_HEIGHT_PX * scale))
-        .px(px(theme::STATUS_PILL_PADDING_X_PX * scale))
-        .text_size(px(theme::STATUS_PILL_TEXT_PX * scale))
-}
 
 pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
     let selector = multiplan_row_selector(&row.key);
@@ -34,7 +27,13 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
                 .items_center()
                 .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
                 .child(meta(&row.key))
-                .child(div().flex_1().min_w_0().truncate().child(SharedString::from(row.title.clone()))),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(row.title.clone())),
+                ),
         )
         .child(
             div()
@@ -44,6 +43,8 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
                 .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
                 .child(meta(&row.repository))
                 .child(meta(&row.group))
-                .children(row.pills.iter().map(|pill| scaled_badge(pill.label.clone(), pill.tone, scale))),
+                .children(
+                    row.pills.iter().map(|pill| badge_scaled(pill.label.clone(), pill.tone, scale)),
+                ),
         )
 }

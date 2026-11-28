@@ -4,8 +4,8 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
-    badge, button, count_badge, heading, input_field, meta_text, muted_text, section_title,
-    surface, text_input, toggle,
+    badge, badge_scaled, button, count_badge, heading, input_field, meta_text, muted_text,
+    section_title, surface, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -31,7 +31,6 @@ use crate::model::{
 };
 use crate::molecules::{
     centred_empty_state, multiplan_board_row, multiplan_rank_row, multiplan_row, multiplan_section,
-    scaled_badge,
 };
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
 use crate::organisms::{CanvasHandler, canvas_frame, canvas_layers};
@@ -323,14 +322,15 @@ fn graph_node(
         .child(multiplan_row(&node.row, scale))
         .children(
             node.on_path
-                .then(|| scaled_badge(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning, scale)),
+                .then(|| badge_scaled(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning, scale)),
         )
         .children((!node.depends_on.is_empty()).then(|| {
             div()
                 .w_full()
                 .truncate()
                 .text_size(px(theme::TYPE_META_PX * scale))
-                .child(muted_text(copy::multiplan_depends_on(&node.depends_on.join(", "))))
+                .text_color(rgb(theme::palette().text_muted))
+                .child(SharedString::from(copy::multiplan_depends_on(&node.depends_on.join(", "))))
         }))
 }
 
@@ -772,7 +772,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     &view.graph,
                     tab.graph_focus(),
                     GraphCanvasProps {
-                        viewport: &tab.canvas.viewport,
+                        viewport: tab.canvas.viewport(),
                         bounds: handlers.canvas_bounds,
                         focus: handlers.canvas_focus,
                         on_canvas: handlers.on_canvas,

@@ -90,6 +90,14 @@ pub fn badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     frame(tone).child(label.into())
 }
 
+pub fn badge_scaled(label: impl Into<SharedString>, tone: BadgeTone, scale: f32) -> Div {
+    badge(label, tone)
+        .h(px(theme::STATUS_PILL_HEIGHT_PX * scale))
+        .px(px(theme::STATUS_PILL_PADDING_X_PX * scale))
+        .rounded(px(theme::STATUS_PILL_RADIUS_PX * scale))
+        .text_size(px(theme::STATUS_PILL_TEXT_PX * scale))
+}
+
 pub fn tinted_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     frame_with(tone.tinted_colors(
         theme::DEPENDENCY_PILL_BORDER_PERCENT,

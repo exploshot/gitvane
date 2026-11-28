@@ -669,7 +669,7 @@ impl MultiplanGraphView {
             .enumerate()
             .map(|(column, step)| SceneFrame {
                 rect: column_rect(column, step.nodes.len()),
-                title: step.title.clone(),
+                title: copy::multiplan_column_title(&step.title, step.nodes.len()),
             })
             .collect();
         let scene =
@@ -828,7 +828,7 @@ impl MultiplanTab {
     pub fn end_graph_drag(&mut self) -> Option<String> {
         let click = self.canvas.end_drag()?;
         let graph = &self.analysis.as_ref()?.graph;
-        let slot = hit_test(&graph.scene.nodes, self.canvas.viewport.to_world(click))?;
+        let slot = hit_test(&graph.scene.nodes, self.canvas.viewport().to_world(click))?;
         graph.nodes().nth(slot).map(|node| node.row.id.clone())
     }
 

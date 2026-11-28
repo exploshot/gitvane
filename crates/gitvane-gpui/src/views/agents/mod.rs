@@ -998,7 +998,9 @@ impl AgentsView {
         let mut picked = None;
         let mut edit = Ok(());
         match action {
-            CanvasAction::Wheel { delta_x, delta_y, .. } => self.canvas.pan_zoom().wheel(delta_x, delta_y),
+            CanvasAction::Wheel { delta_x, delta_y, .. } => {
+                self.canvas.pan_zoom().wheel(delta_x, delta_y)
+            }
             CanvasAction::Pinch { delta, at } => self.canvas.pan_zoom().pinch(delta, at),
             CanvasAction::Zoom { direction, at } => self.canvas.pan_zoom().zoom_step(direction, at),
             CanvasAction::DragBegin(point) => {

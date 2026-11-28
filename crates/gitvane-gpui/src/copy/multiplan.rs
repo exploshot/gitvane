@@ -234,6 +234,10 @@ pub fn multiplan_build_step(number: usize) -> String {
     format!("Build step {number}")
 }
 
+pub fn multiplan_column_title(title: &str, count: usize) -> String {
+    format!("{title} ({count})")
+}
+
 pub fn multiplan_depends_on(keys: &str) -> String {
     format!("Depends on {keys}")
 }

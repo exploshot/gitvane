@@ -428,7 +428,7 @@ impl CanvasInteraction {
 
 #[derive(Debug, Clone)]
 pub struct PanZoom {
-    pub viewport: Viewport,
+    viewport: Viewport,
     interaction: CanvasInteraction,
     content: Option<Rect>,
     fitted: Option<String>,
@@ -446,6 +446,10 @@ impl Default for PanZoom {
 }
 
 impl PanZoom {
+    pub fn viewport(&self) -> &Viewport {
+        &self.viewport
+    }
+
     pub fn settle(&mut self, id: &str, size: Point2, content: Option<Rect>) {
         self.viewport.size = size;
         self.content = content;
@@ -454,6 +458,7 @@ impl PanZoom {
             self.fitted = Some(id.to_owned());
             self.fit();
         }
+        self.clamp();
     }
 
     pub fn fit(&mut self) {

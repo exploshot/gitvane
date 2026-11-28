@@ -246,7 +246,7 @@ impl Default for FlowCanvasSession {
 
 impl FlowCanvasSession {
     pub fn viewport(&self) -> &Viewport {
-        &self.pan_zoom.viewport
+        &self.pan_zoom.viewport()
     }
 
     pub fn scene(&self) -> &Scene {
@@ -259,8 +259,8 @@ impl FlowCanvasSession {
                 let mut moved = definition.clone();
                 if let Some(node) = moved.nodes.get_mut(*slot) {
                     let delta = (
-                        shift.0 / self.pan_zoom.viewport.scale,
-                        shift.1 / self.pan_zoom.viewport.scale,
+                        shift.0 / self.pan_zoom.viewport().scale,
+                        shift.1 / self.pan_zoom.viewport().scale,
                     );
                     node.position = moved_position(origin, delta);
                 }
@@ -283,16 +283,16 @@ impl FlowCanvasSession {
         let Some(definition) = &self.definition else {
             return Gesture::Pan;
         };
-        let ports = flow_ports(definition, &self.scene, &self.pan_zoom.viewport);
+        let ports = flow_ports(definition, &self.scene, &self.pan_zoom.viewport());
         if let Some(port) = port_at(&ports, point).and_then(|index| ports.get(index)) {
             return Gesture::Wire {
                 slot: port.slot,
                 outcome: port.outcome,
-                anchor: self.pan_zoom.viewport.to_world(port.start),
+                anchor: self.pan_zoom.viewport().to_world(port.start),
                 at: point,
             };
         }
-        match hit_test(&self.scene.nodes, self.pan_zoom.viewport.to_world(point))
+        match hit_test(&self.scene.nodes, self.pan_zoom.viewport().to_world(point))
             .and_then(|slot| definition.nodes.get(slot).map(|node| (slot, node)))
         {
             Some((slot, node)) => {
@@ -321,7 +321,7 @@ impl FlowCanvasSession {
     pub fn wire_preview(&self) -> Option<(Point2, Point2)> {
         match &self.gesture {
             Gesture::Wire { anchor, at, .. } => {
-                Some((self.pan_zoom.viewport.to_screen(*anchor), *at))
+                Some((self.pan_zoom.viewport().to_screen(*anchor), *at))
             }
             Gesture::Pan | Gesture::Move { .. } => None,
         }
@@ -338,7 +338,7 @@ impl FlowCanvasSession {
         let click = self.pan_zoom.end_drag();
         let gesture = std::mem::replace(&mut self.gesture, Gesture::Pan);
         if let Some(start) = click {
-            return match hit_test(&self.scene.nodes, self.pan_zoom.viewport.to_world(start))
+            return match hit_test(&self.scene.nodes, self.pan_zoom.viewport().to_world(start))
                 .and_then(|slot| self.scene.ids.get(slot).copied())
             {
                 Some(index) => DragOutcome::Selected(index),
@@ -349,13 +349,13 @@ impl FlowCanvasSession {
             Gesture::Pan => DragOutcome::Idle,
             Gesture::Move { slot, origin, shift } => {
                 let delta = (
-                    shift.0 / self.pan_zoom.viewport.scale,
-                    shift.1 / self.pan_zoom.viewport.scale,
+                    shift.0 / self.pan_zoom.viewport().scale,
+                    shift.1 / self.pan_zoom.viewport().scale,
                 );
                 DragOutcome::Moved { slot, position: moved_position(&origin, delta) }
             }
             Gesture::Wire { slot, outcome, at, .. } => {
-                match hit_test(&self.scene.nodes, self.pan_zoom.viewport.to_world(at)) {
+                match hit_test(&self.scene.nodes, self.pan_zoom.viewport().to_world(at)) {
                     Some(to) => DragOutcome::Connected { from: slot, outcome, to },
                     None => DragOutcome::Idle,
                 }

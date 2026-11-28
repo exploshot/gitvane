@@ -339,7 +339,7 @@ fn dependencies(
                         .flex()
                         .items_start()
                         .gap(px(theme::MULTIPLAN_COLUMN_GAP_PX))
-                        .child(edge_layer(segments.into(), arrows.into()))
+                        .child(edge_layer(segments, arrows))
                         .children(
                             view.columns.iter().map(|column| step_column(column, focus, on_pick)),
                         ),

@@ -14,7 +14,7 @@ use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use gpui::Keystroke;
 
 use super::edge_router::{CORNER_RADIUS_PX, rounded_polyline, route_edges};
-use super::node_canvas::{Point2, Rect, dashed};
+use super::node_canvas::{Rect, dashed};
 use super::stack_label;
 use super::{MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex};
 use crate::atoms::{BadgeTone, Stroke};
@@ -137,16 +137,12 @@ pub struct MultiplanStepColumn {
 
 type GraphCell = (usize, usize);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MultiplanEdgeView {
     from: GraphCell,
     to: GraphCell,
-    critical: bool,
     relates: bool,
-    route: Vec<Point2>,
 }
-
-impl Eq for MultiplanEdgeView {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphMove {
@@ -203,16 +199,18 @@ fn cell_of(columns: &[MultiplanStepColumn], id: &str) -> Option<GraphCell> {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MultiplanGraphView {
     pub columns: Vec<MultiplanStepColumn>,
     edges: Vec<MultiplanEdgeView>,
+    segments: Rc<[Stroke]>,
+    arrows: Rc<[Stroke]>,
     pub linked: bool,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MultiplanAnalysisView {
     pub id: String,
     pub title: String,
@@ -454,24 +452,8 @@ fn build_steps(graph: &MultiplanGraphSnapshot) -> Vec<usize> {
 }
 
 impl MultiplanGraphView {
-    pub fn strokes(&self) -> (Vec<Stroke>, Vec<Stroke>) {
-        let mut segments = Vec::new();
-        let mut arrows = Vec::new();
-        for edge in &self.edges {
-            let smooth = rounded_polyline(&edge.route, CORNER_RADIUS_PX);
-            let pattern = edge.relates.then_some(theme::MULTIPLAN_RELATES_DASH_PX);
-            for pair in smooth.windows(2) {
-                if let [a, b] = pair {
-                    segments.extend(
-                        dashed(*a, *b, pattern).into_iter().map(|(a, b)| (a, b, edge.critical)),
-                    );
-                }
-            }
-            if let (false, [.., tail, tip]) = (edge.relates, smooth.as_slice()) {
-                arrows.push((*tail, *tip, edge.critical));
-            }
-        }
-        (segments, arrows)
+    pub fn strokes(&self) -> (Rc<[Stroke]>, Rc<[Stroke]>) {
+        (Rc::clone(&self.segments), Rc::clone(&self.arrows))
     }
 
     fn first_node(&self) -> Option<String> {
@@ -485,28 +467,26 @@ impl MultiplanGraphView {
     fn step(&self, from: &str, movement: GraphMove) -> Option<String> {
         let cell = cell_of(&self.columns, from)?;
         let (column, row) = match movement {
-            GraphMove::Left => {
-                self.neighbour(cell, |edge| (edge.to == cell).then_some(edge.from))?
-            }
-            GraphMove::Right => {
-                self.neighbour(cell, |edge| (edge.from == cell).then_some(edge.to))?
-            }
+            GraphMove::Left | GraphMove::Right => self.neighbour(cell, movement)?,
             GraphMove::Up => (cell.0, cell.1.checked_sub(1)?),
             GraphMove::Down => (cell.0, cell.1 + 1),
         };
         self.columns.get(column)?.nodes.get(row).map(|node| node.row.id.clone())
     }
 
-    fn neighbour(
-        &self,
-        cell: GraphCell,
-        other: impl Fn(&MultiplanEdgeView) -> Option<GraphCell>,
-    ) -> Option<GraphCell> {
+    fn neighbour(&self, cell: GraphCell, movement: GraphMove) -> Option<GraphCell> {
+        let rightward = movement == GraphMove::Right;
         self.edges
             .iter()
             .filter(|edge| !edge.relates)
-            .filter_map(other)
-            .min_by_key(|target| (target.0.abs_diff(cell.0) + target.1.abs_diff(cell.1), *target))
+            .filter_map(|edge| match rightward {
+                true => (edge.from == cell).then_some(edge.to),
+                false => (edge.to == cell).then_some(edge.from),
+            })
+            .min_by_key(|target| {
+                let ahead = if rightward { target.0 >= cell.0 } else { target.0 <= cell.0 };
+                (!ahead, target.0.abs_diff(cell.0) + target.1.abs_diff(cell.1))
+            })
     }
 
     fn build(snapshot: &MultiplanSnapshot, graph: &MultiplanGraphSnapshot) -> Result<Self> {
@@ -599,20 +579,23 @@ impl MultiplanGraphView {
             .map(|edge| (edge, false))
             .chain(graph.relates_edges.iter().map(|edge| (edge, true)));
         let mut edges = Vec::new();
+        let mut critical = Vec::new();
         for (edge, relates) in tagged {
             let cell =
                 |id: &str| cell_of(&columns, id).ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR));
-            let (from, to) = (cell(&edge.from_pr_id)?, cell(&edge.to_pr_id)?);
-            let critical = !relates
-                && graph.critical_path.as_ref().is_some_and(|path| {
-                    path.pr_ids
-                        .iter()
-                        .zip(path.pr_ids.iter().skip(1))
-                        .any(|(first, next)| *first == edge.from_pr_id && *next == edge.to_pr_id)
-                });
-            if from != to {
-                edges.push(MultiplanEdgeView { from, to, critical, relates, route: Vec::new() });
-            }
+            edges.push(MultiplanEdgeView {
+                from: cell(&edge.from_pr_id)?,
+                to: cell(&edge.to_pr_id)?,
+                relates,
+            });
+            critical.push(
+                !relates
+                    && graph.critical_path.as_ref().is_some_and(|path| {
+                        path.pr_ids.iter().zip(path.pr_ids.iter().skip(1)).any(|(first, next)| {
+                            *first == edge.from_pr_id && *next == edge.to_pr_id
+                        })
+                    }),
+            );
         }
         let rects: Vec<Rect> = columns
             .iter()
@@ -625,12 +608,28 @@ impl MultiplanGraphView {
             .iter()
             .map(|edge| (flat_index(&columns, edge.from), flat_index(&columns, edge.to)))
             .collect();
-        for (edge, route) in edges.iter_mut().zip(route_edges(&rects, &ends)) {
-            edge.route = route.ok_or_else(|| invalid(copy::MULTIPLAN_UNROUTABLE_EDGE))?;
+        let mut segments = Vec::new();
+        let mut arrows = Vec::new();
+        for ((edge, lit), route) in edges.iter().zip(critical).zip(route_edges(&rects, &ends)) {
+            let Some(route) = route else {
+                continue;
+            };
+            let smooth = rounded_polyline(&route, CORNER_RADIUS_PX);
+            let pattern = edge.relates.then_some(theme::MULTIPLAN_RELATES_DASH_PX);
+            for pair in smooth.windows(2) {
+                if let [a, b] = pair {
+                    segments.extend(dashed(*a, *b, pattern).into_iter().map(|(a, b)| (a, b, lit)));
+                }
+            }
+            if let (false, [.., tail, tip]) = (edge.relates, smooth.as_slice()) {
+                arrows.push((*tail, *tip, lit));
+            }
         }
         Ok(Self {
             columns,
             edges,
+            segments: segments.into(),
+            arrows: arrows.into(),
             linked: !graph.blocking_edges.is_empty() || !graph.relates_edges.is_empty(),
             path_line,
             cycle_line,

@@ -5,6 +5,7 @@ use super::node_canvas::{HALF, Point2, Rect};
 use crate::theme;
 
 pub const ROUTE_CLEARANCE_PX: f32 = 14.0;
+const STACKED_GAP_PX: f32 = 2.0 * ROUTE_CLEARANCE_PX;
 pub const CORNER_RADIUS_PX: f32 = 8.0;
 const LANE_STEP_PX: f32 = 7.0;
 const LANE_ATTEMPTS: [f32; 5] = [0.0, 1.0, -1.0, 2.0, -2.0];
@@ -69,10 +70,12 @@ fn sides(from: &Rect, to: &Rect) -> (Side, Side) {
         (Side::Right, Side::Left)
     } else if to.right() <= from.x {
         (Side::Left, Side::Right)
-    } else if to.y >= from.bottom() {
+    } else if to.y >= from.bottom() + STACKED_GAP_PX {
         (Side::Bottom, Side::Top)
-    } else {
+    } else if to.bottom() <= from.y - STACKED_GAP_PX {
         (Side::Top, Side::Bottom)
+    } else {
+        (Side::Right, Side::Right)
     }
 }
 

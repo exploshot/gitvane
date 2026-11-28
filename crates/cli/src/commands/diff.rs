@@ -573,7 +573,7 @@ fn diff_path_argument(target: &Target, path: &str) -> Result<String, Failure> {
     Ok(relative)
 }
 
-async fn stat_entries(
+pub(crate) async fn stat_entries(
     target: &Target,
     diff_target: DiffTarget,
     paths: Vec<String>,

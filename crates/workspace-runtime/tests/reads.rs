@@ -407,6 +407,10 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             base_sha: commit_sha.clone(),
             head_sha: commit_sha.clone(),
         },
+        ReadOperation::IsAncestor {
+            ancestor_sha: commit_sha.clone(),
+            descendant_sha: commit_sha.clone(),
+        },
         ReadOperation::ContextTarget {
             commit_oid: commit_sha.clone(),
             branch_name: Some("main".into()),
@@ -484,7 +488,6 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::BranchIntegrationConflicts(_)
             | ReadResult::Worktrees(_)
             | ReadResult::BranchRemoteContainment(_)
-            | ReadResult::IsAncestor(_)
             | ReadResult::WorktreeState(_)
             | ReadResult::Submodules(_)
             | ReadResult::SubmoduleInspection(_)
@@ -563,6 +566,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
                 assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())
             }
             ReadResult::ResolveMergeBase(oid) => assert_eq!(oid, commit_sha),
+            ReadResult::IsAncestor(is_ancestor) => assert!(is_ancestor),
             ReadResult::Status(status) => assert_eq!(status.entries.len(), 1),
             ReadResult::WorktreeStates(states) => {
                 assert!(!states.is_empty());

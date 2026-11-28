@@ -1,4 +1,4 @@
-use crate::reply::{EXIT_INTERNAL, Failure, OperationResult, Output, result_mismatch};
+use crate::reply::{EXIT_GIT_NOT_ANCESTOR, Failure, OperationResult, Output, result_mismatch};
 use crate::target::Target;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -28,7 +28,6 @@ pub async fn rev_parse(target: &Target, revision: &str) -> Result<Output, Failur
 }
 
 const MERGE_BASE_COMMAND: &str = "merge-base";
-const EXIT_NOT_ANCESTOR: u8 = EXIT_INTERNAL;
 
 pub async fn is_ancestor(
     target: &Target,
@@ -46,5 +45,5 @@ pub async fn is_ancestor(
         &OperationResult { operation: MERGE_BASE_COMMAND, data: is_ancestor },
         String::new(),
     )?;
-    Ok(if is_ancestor { output } else { output.with_exit_status(EXIT_NOT_ANCESTOR) })
+    Ok(if is_ancestor { output } else { output.with_exit_status(EXIT_GIT_NOT_ANCESTOR) })
 }

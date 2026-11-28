@@ -110,6 +110,8 @@ mod log;
 mod mcp;
 #[path = "../merge.rs"]
 mod merge;
+#[path = "../merge_base.rs"]
+mod merge_base;
 #[path = "../merge_cleanup_recovery.rs"]
 mod merge_cleanup_recovery;
 #[path = "../merge_recovery.rs"]

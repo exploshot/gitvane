@@ -1,3 +1,4 @@
+use crate::commands::diff::stat_entries;
 use crate::commands::revision::resolve_revision;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
@@ -13,13 +14,13 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const COMMAND: &str = "show";
 const COMMIT_PREFIX: &str = "commit ";
 const BINARY_FILE: &str = "binary file cannot be displayed";
+const STAT_REQUIRES_REVISION: &str = "--stat cannot be combined with REV:PATH";
 const INVALID_TREE_PATH: &str = "revision path must be relative and contain no '..' or NUL";
 
 #[derive(Serialize)]
 struct ShowResult {
     commit: CommitNode,
     files: Vec<DiffFile>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     stats: Vec<DiffFileStats>,
 }
 
@@ -36,6 +37,9 @@ pub async fn run(
     stat: bool,
 ) -> Result<Output, Failure> {
     if let Some((revision, path)) = revision.split_once(':') {
+        if stat {
+            return Err(Error::Validation { reason: STAT_REQUIRES_REVISION.to_owned() }.into());
+        }
         return file_at_revision(target, revision, path).await;
     }
     let sha = resolve_revision(target, COMMAND, revision).await?;
@@ -55,11 +59,7 @@ pub async fn run(
         .next()
         .ok_or_else(|| Error::RevisionNotFound { revision: revision.to_owned() })?;
     if no_patch {
-        let text = format!(
-            "{COMMIT_PREFIX}{}\n{}",
-            views::sanitize(&commit.sha),
-            views::sanitize(&commit.summary)
-        );
+        let text = header(&commit);
         return Output::new(
             COMMAND,
             &ShowListing {
@@ -74,22 +74,8 @@ pub async fn run(
         None => DiffTarget::EmptyTreeToTree { new_sha: sha },
     };
     if stat {
-        let result = target
-            .read(ReadOperation::DiffStats {
-                target: diff_target,
-                paths: Vec::new(),
-                tracked_only: true,
-            })
-            .await?;
-        let ReadResult::DiffStats(stats) = result else {
-            return Err(result_mismatch(COMMAND));
-        };
-        let text = format!(
-            "{COMMIT_PREFIX}{}\n{}\n\n{}",
-            views::sanitize(&commit.sha),
-            views::sanitize(&commit.summary),
-            views::diff_stats(&stats)
-        );
+        let stats = stat_entries(target, diff_target, Vec::new(), false).await?;
+        let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
         return Output::new(
             COMMAND,
             &ShowListing {
@@ -104,12 +90,7 @@ pub async fn run(
     let ReadResult::Diff(mut files) = result else {
         return Err(result_mismatch(COMMAND));
     };
-    let text = format!(
-        "{COMMIT_PREFIX}{}\n{}\n\n{}",
-        views::sanitize(&commit.sha),
-        views::sanitize(&commit.summary),
-        views::diff_patch(&files)
-    );
+    let text = format!("{}\n\n{}", header(&commit), views::diff_patch(&files));
     files
         .iter_mut()
         .flat_map(|file| file.hunks.iter_mut())
@@ -120,6 +101,10 @@ pub async fn run(
         &ShowListing { operation: COMMAND, data: ShowResult { commit, files, stats: Vec::new() } },
         text,
     )
+}
+
+fn header(commit: &CommitNode) -> String {
+    format!("{COMMIT_PREFIX}{}\n{}", views::sanitize(&commit.sha), views::sanitize(&commit.summary))
 }
 
 #[derive(Serialize)]

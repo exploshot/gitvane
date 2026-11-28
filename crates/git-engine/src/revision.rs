@@ -2,6 +2,7 @@ use git2::ErrorCode;
 use git2::Oid;
 use shared_errors::Error;
 
+use crate::history_edit::reachable_from_head;
 use crate::repository::{git_err, open_repository};
 
 const RESOLVE_REVISION: &str = "resolve_revision";
@@ -78,8 +79,7 @@ pub fn first_parent_window(
     commit_sha: &str,
     limit: usize,
 ) -> Result<FirstParentWindow, Error> {
-    let oid = Oid::from_str(commit_sha)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })?;
+    let oid = parse_oid(commit_sha)?;
     let repo = open_repository(repo_path)?;
     let mut walk = repo.revwalk().map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
     walk.simplify_first_parent().map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
@@ -114,10 +114,8 @@ pub fn resolve_merge_base(
     base_sha: &str,
     head_sha: &str,
 ) -> Result<String, Error> {
-    let base_oid = Oid::from_str(base_sha)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })?;
-    let head_oid = Oid::from_str(head_sha)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })?;
+    let base_oid = parse_oid(base_sha)?;
+    let head_oid = parse_oid(head_sha)?;
     let repo = open_repository(repo_path)?;
     let base = repo.find_commit(base_oid).map_err(|error| git_err(RESOLVE_MERGE_BASE, error))?;
     let head = repo.find_commit(head_oid).map_err(|error| git_err(RESOLVE_MERGE_BASE, error))?;
@@ -131,13 +129,13 @@ pub fn is_ancestor(
     ancestor_sha: &str,
     descendant_sha: &str,
 ) -> Result<bool, Error> {
-    let ancestor = Oid::from_str(ancestor_sha)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })?;
-    let descendant = Oid::from_str(descendant_sha)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })?;
+    let ancestor = parse_oid(ancestor_sha)?;
+    let descendant = parse_oid(descendant_sha)?;
     let repo = open_repository(repo_path)?;
-    Ok(ancestor == descendant
-        || repo
-            .graph_descendant_of(descendant, ancestor)
-            .map_err(|error| git_err(IS_ANCESTOR, error))?)
+    reachable_from_head(&repo, descendant, ancestor, IS_ANCESTOR)
+}
+
+fn parse_oid(sha: &str) -> Result<Oid, Error> {
+    Oid::from_str(sha)
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })
 }

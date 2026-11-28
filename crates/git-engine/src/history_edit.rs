@@ -159,7 +159,7 @@ fn require_rewritable(repository: &Repository, head: Oid, target: Oid) -> Result
     Err(refused(target, UNREACHABLE_DETAIL))
 }
 
-fn reachable_from_head(
+pub(crate) fn reachable_from_head(
     repository: &Repository,
     head: Oid,
     target: Oid,

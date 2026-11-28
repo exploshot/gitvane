@@ -87,7 +87,7 @@ pub fn names(files: &[DiffFileSummary], with_status: bool) -> String {
         if with_status {
             output.push_str(status_letter(file.status));
             output.push('\t');
-            if file.status == DiffFileStatus::Renamed
+            if matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied)
                 && let Some(old) = &file.old_path
             {
                 output.push_str(&sanitize(old));

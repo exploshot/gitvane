@@ -8,6 +8,7 @@ pub const DRAG_THRESHOLD_PX: f32 = 4.0;
 pub const FIT_PADDING_PX: f32 = 48.0;
 pub const FIT_MIN_SCALE: f32 = 0.4;
 pub const FLOW_FIT_MAX_SCALE: f32 = 1.5;
+pub const MULTIPLAN_FIT_MAX_SCALE: f32 = 1.0;
 pub const ZOOM_MAX_SCALE: f32 = 2.0;
 pub const ZOOM_STEP_FACTOR: f32 = 1.25;
 pub const CLAMP_VISIBLE_PX: f32 = 96.0;
@@ -476,20 +477,20 @@ pub struct PanZoom {
     interaction: CanvasInteraction,
     content: Option<Rect>,
     fitted: Option<String>,
+    fit_max: f32,
 }
 
-impl Default for PanZoom {
-    fn default() -> Self {
+impl PanZoom {
+    pub fn with_fit_max(fit_max: f32) -> Self {
         Self {
             viewport: Viewport::new((0.0, 0.0)),
             interaction: CanvasInteraction::default(),
             content: None,
             fitted: None,
+            fit_max,
         }
     }
-}
 
-impl PanZoom {
     pub fn viewport(&self) -> &Viewport {
         &self.viewport
     }
@@ -507,7 +508,7 @@ impl PanZoom {
 
     pub fn fit(&mut self) {
         if let Some(content) = self.content {
-            self.viewport.fit_scaled(content, FLOW_FIT_MAX_SCALE);
+            self.viewport.fit_scaled(content, self.fit_max);
         }
     }
 

@@ -5,7 +5,9 @@ use workspace_runtime::flows;
 
 use super::edge_router::{arrow_bounds, route_edges, settle, wire_spans};
 use super::flow_edits::moved_position;
-use super::node_canvas::{HALF, PanZoom, Point2, Rect, Scene, SceneEdge, Viewport, hit_test};
+use super::node_canvas::{
+    FLOW_FIT_MAX_SCALE, HALF, PanZoom, Point2, Rect, Scene, SceneEdge, Viewport, hit_test,
+};
 use crate::copy;
 use crate::theme;
 
@@ -223,7 +225,7 @@ pub struct FlowCanvasSession {
 impl Default for FlowCanvasSession {
     fn default() -> Self {
         Self {
-            pan_zoom: PanZoom::default(),
+            pan_zoom: PanZoom::with_fit_max(FLOW_FIT_MAX_SCALE),
             definition: None,
             scene: Scene::default(),
             gesture: Gesture::Pan,

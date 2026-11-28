@@ -14,7 +14,9 @@ use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use gpui::Keystroke;
 
 use super::edge_router::route_edges;
-use super::node_canvas::{PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame, hit_test};
+use super::node_canvas::{
+    MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame, hit_test,
+};
 use super::{MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex, invalid, stack_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -527,6 +529,7 @@ impl MultiplanGraphView {
     }
 
     fn build(snapshot: &MultiplanSnapshot, graph: &MultiplanGraphSnapshot) -> Result<Self> {
+        let critical = graph.critical_path.as_ref().filter(|path| path.minutes > 0);
         let key_of = |id: &str| {
             graph
                 .nodes
@@ -547,10 +550,8 @@ impl MultiplanGraphView {
                     .filter(|edge| edge.to_pr_id == pr.id)
                     .map(|edge| key_of(&edge.from_pr_id))
                     .collect::<Result<Vec<_>>>()?;
-                let on_path = graph
-                    .critical_path
-                    .as_ref()
-                    .is_some_and(|path| path.pr_ids.iter().any(|id| id == &pr.id));
+                let on_path =
+                    critical.is_some_and(|path| path.pr_ids.iter().any(|id| id == &pr.id));
                 Ok((
                     *step,
                     MultiplanGraphNodeView {
@@ -561,9 +562,7 @@ impl MultiplanGraphView {
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-        let path_line = graph
-            .critical_path
-            .as_ref()
+        let path_line = critical
             .map(|path| {
                 let keys = path.pr_ids.iter().map(|id| key_of(id)).collect::<Result<Vec<_>>>()?;
                 Ok::<_, Error>(copy::multiplan_critical_path(
@@ -616,7 +615,7 @@ impl MultiplanGraphView {
             .map(|edge| (edge, false))
             .chain(graph.relates_edges.iter().map(|edge| (edge, true)));
         let mut edges = Vec::new();
-        let mut critical = Vec::new();
+        let mut critical_edges = Vec::new();
         for (edge, relates) in tagged {
             let cell =
                 |id: &str| cell_of(&columns, id).ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR));
@@ -625,9 +624,9 @@ impl MultiplanGraphView {
                 to: cell(&edge.to_pr_id)?,
                 relates,
             });
-            critical.push(
+            critical_edges.push(
                 !relates
-                    && graph.critical_path.as_ref().is_some_and(|path| {
+                    && critical.is_some_and(|path| {
                         path.pr_ids.iter().zip(path.pr_ids.iter().skip(1)).any(|(first, next)| {
                             *first == edge.from_pr_id && *next == edge.to_pr_id
                         })
@@ -648,7 +647,7 @@ impl MultiplanGraphView {
         let routes = route_edges(&rects, &ends);
         let scene_edges = edges
             .iter()
-            .zip(critical)
+            .zip(critical_edges)
             .zip(&ends)
             .map(|((edge, lit), (from, to))| SceneEdge {
                 from: *from,
@@ -775,7 +774,7 @@ impl Default for MultiplanTab {
             title: String::new(),
             query: String::new(),
             graph_focus: None,
-            canvas: PanZoom::default(),
+            canvas: PanZoom::with_fit_max(MULTIPLAN_FIT_MAX_SCALE),
         }
     }
 }

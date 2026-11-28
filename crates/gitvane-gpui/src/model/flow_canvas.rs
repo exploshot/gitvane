@@ -85,6 +85,12 @@ fn handle(at: Point2, size: f32) -> Rect {
     Rect::new(at.0 - half, at.1 - half, size, size)
 }
 
+impl FlowPort {
+    fn handle(slot: usize, outcome: &'static str, at: Point2) -> Self {
+        Self { slot, outcome, label: None, rect: handle(at, theme::FLOW_PORT_HANDLE_PX), start: at }
+    }
+}
+
 pub fn flow_ports(
     definition: &FlowDefinition,
     scene: &Scene,
@@ -125,13 +131,7 @@ pub fn flow_ports(
             match exit {
                 Some(at) => {
                     blocked.push(handle(at, theme::FLOW_PORT_HANDLE_PX));
-                    ports.push(FlowPort {
-                        slot,
-                        outcome,
-                        label: None,
-                        rect: handle(at, theme::FLOW_PORT_HANDLE_PX),
-                        start: at,
-                    });
+                    ports.push(FlowPort::handle(slot, outcome, at));
                 }
                 None => open.push(outcome),
             }
@@ -168,13 +168,7 @@ pub fn flow_ports(
             let port = if settled.y < rect.y {
                 let free = handle((rect.right(), rect.center().1), theme::FLOW_PORT_HANDLE_PX);
                 let at = settle(blocked.iter(), free, gap, true).center();
-                FlowPort {
-                    slot,
-                    outcome,
-                    label: None,
-                    rect: handle(at, theme::FLOW_PORT_HANDLE_PX),
-                    start: at,
-                }
+                FlowPort::handle(slot, outcome, at)
             } else {
                 FlowPort {
                     slot,

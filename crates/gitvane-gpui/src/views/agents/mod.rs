@@ -26,8 +26,9 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
-    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, HALF, Rect,
-    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, Selection, SplitSide, step_node,
+    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
+    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, Selection, SplitSide, canvas_centre,
+    step_node,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
@@ -903,7 +904,7 @@ impl AgentsView {
             }
             FlowAction::SelectStep(id) => self.model.select_step(id),
             FlowAction::AddNode(kind) => {
-                let centre = self.canvas.viewport().to_world(self.canvas_centre());
+                let centre = self.canvas.viewport().to_world(canvas_centre(&self.canvas_bounds));
                 let result = self.model.add_node(kind, centre);
                 self.report_edit(result, cx);
             }
@@ -984,11 +985,6 @@ impl AgentsView {
             }
         }
         cx.notify();
-    }
-
-    fn canvas_centre(&self) -> (f32, f32) {
-        let area = self.canvas_bounds.get();
-        (area.width * HALF, area.height * HALF)
     }
 
     fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {

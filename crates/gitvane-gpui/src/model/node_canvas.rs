@@ -27,6 +27,11 @@ pub type Point2 = (f32, f32);
 pub type Dash = (f32, f32);
 pub type CanvasBounds = Rc<Cell<Rect>>;
 
+pub fn canvas_centre(bounds: &CanvasBounds) -> Point2 {
+    let area = bounds.get();
+    (area.width * HALF, area.height * HALF)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
     pub x: f32,

@@ -19,8 +19,8 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
     DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect,
-    Scene, Viewport, arrow_bounds, dashed, minimap_frame, place_labels, rounded_polyline,
-    route_bounds, visible_indices,
+    Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame, place_labels,
+    rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{
     CardActions, CardFold, CardReview, ConstellationCard, DiffScrolls, LineComment,
@@ -70,11 +70,6 @@ pub struct NodeCanvas<'a> {
 fn local(bounds: &CanvasBounds, position: gpui::Point<Pixels>) -> Point2 {
     let origin = bounds.get();
     (f32::from(position.x) - origin.x, f32::from(position.y) - origin.y)
-}
-
-fn centre(bounds: &CanvasBounds) -> Point2 {
-    let area = bounds.get();
-    (area.width * HALF, area.height * HALF)
 }
 
 fn placed(origin: Bounds<Pixels>, rect: &Rect) -> Bounds<Pixels> {
@@ -488,7 +483,7 @@ fn state_line(state: &AnalysisState) -> Option<StateLine> {
 }
 
 fn key_action(key: &str, secondary: bool, bounds: &CanvasBounds) -> Option<CanvasAction> {
-    let at = centre(bounds);
+    let at = canvas_centre(bounds);
     match (secondary, key) {
         (true, KEY_PLUS | KEY_EQUALS) => Some(CanvasAction::Zoom { direction: 1, at }),
         (true, KEY_MINUS) => Some(CanvasAction::Zoom { direction: -1, at }),

@@ -1,4 +1,4 @@
-use redb::{Database, ReadableTable, TableDefinition};
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use shared_errors::Error;
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, MULTIPLANS, MigrationBackup};
 use store::{DURABLE_ENGINE_FILE_NAME, open_app_sql_store, save_multiplan_at_revision};

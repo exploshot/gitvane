@@ -74,6 +74,11 @@ struct WindowEdit<'a> {
     on_apply: ClickHandler,
 }
 
+struct HeaderEdits<'a> {
+    goal: GoalEdit,
+    window: WindowEdit<'a>,
+}
+
 struct ApprovalHandlers {
     on_confirm: ClickHandler,
     on_approve: ClickHandler,
@@ -150,9 +155,9 @@ fn header(
     tab: &MultiplanTab,
     approval: Option<&MultiplanApprovalView>,
     on_refresh: ClickHandler,
-    goal_edit: GoalEdit,
-    window_edit: WindowEdit<'_>,
+    edits: HeaderEdits<'_>,
 ) -> Div {
+    let HeaderEdits { goal: goal_edit, window: window_edit } = edits;
     let title_row = div()
         .flex()
         .flex_wrap()
@@ -207,8 +212,7 @@ fn overview_page(
     search: &Entity<InputState>,
     on_pick: &dyn Fn(&str) -> ClickHandler,
     on_refresh: ClickHandler,
-    goal_edit: GoalEdit,
-    window_edit: WindowEdit<'_>,
+    edits: HeaderEdits<'_>,
     side: Option<Div>,
 ) -> Div {
     let open = side.is_some();
@@ -216,7 +220,7 @@ fn overview_page(
         .flex()
         .flex_col()
         .gap_3()
-        .child(header(view, tab, tab.approval(), on_refresh, goal_edit, window_edit))
+        .child(header(view, tab, tab.approval(), on_refresh, edits))
         .child(
             div()
                 .flex()
@@ -767,11 +771,16 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     handlers.search,
                     handlers.on_pick,
                     handlers.on_refresh,
-                    GoalEdit { on_edit: handlers.on_goal_edit, on_apply: handlers.on_goal_apply },
-                    WindowEdit {
-                        on_edit: handlers.on_window_edit,
-                        on_enabled: handlers.on_window_enabled,
-                        on_apply: handlers.on_window_apply,
+                    HeaderEdits {
+                        goal: GoalEdit {
+                            on_edit: handlers.on_goal_edit,
+                            on_apply: handlers.on_goal_apply,
+                        },
+                        window: WindowEdit {
+                            on_edit: handlers.on_window_edit,
+                            on_enabled: handlers.on_window_enabled,
+                            on_apply: handlers.on_window_apply,
+                        },
                     },
                     overview_side,
                 )

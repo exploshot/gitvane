@@ -798,10 +798,6 @@ impl MultiplanTab {
         &self.stack_pick.repositories
     }
 
-    pub fn stack_repository(&self) -> Option<&str> {
-        self.stack_pick.repository.as_deref()
-    }
-
     pub fn choose_stack_repository(&mut self, path: &str) -> Result<()> {
         if !self.stack_pick.repositories.iter().any(|known| known == path) {
             return Err(invalid(copy::MULTIPLAN_STACKS_FAILED));

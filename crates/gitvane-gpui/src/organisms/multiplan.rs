@@ -31,6 +31,7 @@ use crate::model::{
 };
 use crate::molecules::{
     centred_empty_state, multiplan_board_row, multiplan_rank_row, multiplan_row, multiplan_section,
+    selectable_tab,
 };
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
@@ -313,6 +314,7 @@ fn graph_node(
         .top(px(rect.y))
         .w(px(rect.width))
         .h(px(rect.height))
+        .border(px(theme::PANEL_BORDER_PX * scale))
         .p(px(theme::CANVAS_CARD_PADDING_PX * scale))
         .rounded(px(theme::CANVAS_CARD_RADIUS_PX * scale))
         .overflow_hidden()
@@ -320,17 +322,25 @@ fn graph_node(
         .id(multiplan_node_id(&node.row.id))
         .when(focused, |card| card.shadow(vec![theme::focus_ring_shadow()]))
         .child(multiplan_row(&node.row, scale))
-        .children(
-            node.on_path
-                .then(|| badge_scaled(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning, scale)),
-        )
-        .children((!node.depends_on.is_empty()).then(|| {
+        .children((node.on_path || !node.depends_on.is_empty()).then(|| {
             div()
-                .w_full()
-                .truncate()
-                .text_size(px(theme::TYPE_META_PX * scale))
-                .text_color(rgb(theme::palette().text_muted))
-                .child(SharedString::from(copy::multiplan_depends_on(&node.depends_on.join(", "))))
+                .flex()
+                .items_center()
+                .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
+                .children(node.on_path.then(|| {
+                    badge_scaled(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning, scale)
+                }))
+                .children((!node.depends_on.is_empty()).then(|| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(theme::TYPE_META_PX * scale))
+                        .text_color(rgb(theme::palette().text_muted))
+                        .child(SharedString::from(copy::multiplan_depends_on(
+                            &node.depends_on.join(", "),
+                        )))
+                }))
         }))
 }
 
@@ -358,7 +368,7 @@ fn dependencies(
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()
         .flex_col()
-        .gap_2()
+        .gap_3()
         .children((!view.linked).then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
         .children(view.path_line.clone().map(|line| badge(line, BadgeTone::Warning)))
         .children(view.cycle_line.clone().map(|line| badge(line, BadgeTone::Danger)))
@@ -392,13 +402,9 @@ fn section_tabs(tab: &MultiplanTab, on_section: &dyn Fn(MultiplanSection) -> Cli
     ];
     div().flex().gap_2().children(sections.into_iter().map(|(section, id, label)| {
         let handler = on_section(section);
-        button(
-            ButtonKind::Secondary,
-            id,
-            label,
-            tab.section != section,
-            move |event, window, cx| handler(event, window, cx),
-        )
+        selectable_tab(id.into(), label, tab.section == section, move |event, window, cx| {
+            handler(event, window, cx)
+        })
     }))
 }
 

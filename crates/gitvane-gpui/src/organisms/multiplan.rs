@@ -113,7 +113,7 @@ fn work_queue(
         .debug_selector(|| MULTIPLAN_BOARD_SELECTOR.to_owned())
         .flex_1()
         .child(div().w(px(theme::MULTIPLAN_SEARCH_WIDTH_PX)).child(input_field(search)))
-        .children((total == 0).then(|| muted_text(copy::MULTIPLAN_NO_PRS)))
+        .children((total == 0).then(guide))
         .children((total > 0 && groups.is_empty()).then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
         .children(groups.iter().map(|group| queue_group(tab, graph, group, on_pick)))
 }
@@ -270,7 +270,9 @@ fn programme_page(
         .child(div().flex_1())
         .child(section_tabs(tab, on_section))
         .child(window_chip(tab, on_popover(MultiplanPopover::Window), editor, on_dismiss()))
-        .child(add_popover(tab, on_popover(MultiplanPopover::Add), on_dismiss(), handlers.on_add))
+        .children((!tab.composing()).then(|| {
+            add_popover(tab, on_popover(MultiplanPopover::Add), on_dismiss(), handlers.on_add)
+        }))
         .child(icon_button(
             MULTIPLAN_REFRESH_ID,
             IconName::RefreshCw,
@@ -433,7 +435,7 @@ fn create_form(
             ),
         )
         .child(button(
-            ButtonKind::Primary,
+            if tab.analysis().is_some() { ButtonKind::Secondary } else { ButtonKind::Primary },
             MULTIPLAN_CREATE_ID,
             copy::MULTIPLAN_ADD_PRS_ACTION,
             !tab.title.trim().is_empty() && !tab.busy(),

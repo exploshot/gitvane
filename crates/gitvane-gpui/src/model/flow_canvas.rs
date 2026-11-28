@@ -54,7 +54,7 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
                 node.position.x as f32,
                 node.position.y as f32,
                 theme::FLOW_NODE_WIDTH_PX,
-                flow_card_height(has_meta(node), 1),
+                flow_card_height(has_meta(node), theme::FLOW_NODE_LABEL_LINES),
             )
         })
         .collect();

@@ -887,6 +887,7 @@ pub const MULTIPLAN_STEP_COLUMN_WIDTH_PX: f32 = 264.0;
 pub const MULTIPLAN_NODE_GAP_PX: f32 = 8.0;
 pub const MULTIPLAN_TITLE_MIN_WIDTH_PX: f32 = 120.0;
 pub const MULTIPLAN_LABEL_LINES: usize = 2;
+pub const FLOW_NODE_LABEL_LINES: usize = 1;
 pub const MULTIPLAN_RELATES_DASH_PX: (f32, f32) = (2.0, 4.0);
 pub const MULTIPLAN_LEGEND_SWATCH_PX: f32 = 20.0;
 pub const MULTIPLAN_LEGEND_DASHES: usize = 4;

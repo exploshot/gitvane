@@ -20,7 +20,6 @@ pub const MULTIPLAN_ACTION_VIEW: &str = "View";
 pub const MULTIPLAN_SEARCH_PLACEHOLDER: &str = "Search work queue by key, title, or repository";
 pub const MULTIPLAN_NO_MATCH: &str = "No work queue PRs match this search.";
 pub const MULTIPLAN_NEXT: &str = "Do next";
-pub const MULTIPLAN_NO_PRS: &str = "No active PRs";
 pub const MULTIPLAN_NOTHING_NEXT: &str = "Nothing needs you. Queued builds run in the window.";
 pub const MULTIPLAN_THEN: &str = "Then";
 pub const MULTIPLAN_WHY_PAUSED: &str = "Approved. Builds are paused.";

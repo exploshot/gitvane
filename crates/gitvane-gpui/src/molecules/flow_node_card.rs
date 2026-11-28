@@ -59,7 +59,7 @@ impl<'a> FlowNodeCard<'a> {
             selected,
             state,
             scale,
-            label_lines: 1,
+            label_lines: theme::FLOW_NODE_LABEL_LINES,
         }
     }
 }
@@ -87,8 +87,8 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
     .child(
         div()
             .w_full()
-            .when(props.label_lines == 1, |label| label.truncate())
-            .when(props.label_lines > 1, |label| label.line_clamp(props.label_lines))
+            .line_clamp(props.label_lines)
+            .text_ellipsis()
             .child(SharedString::from(props.label.to_owned())),
     );
     let meta_row = (!props.meta.is_empty()).then(|| {

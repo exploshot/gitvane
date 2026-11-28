@@ -295,25 +295,30 @@ pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<P
         else {
             continue;
         };
-        let exit = plan.out.port(plan.from, leaving);
-        let entry = plan.into.port(plan.to, arriving);
-        let (leave, arrive) = (plan.out.outward(), plan.into.outward());
-        let first = (exit.0 + leave.0 * ROUTE_CLEARANCE_PX, exit.1 + leave.1 * ROUTE_CLEARANCE_PX);
-        let last =
-            (entry.0 + arrive.0 * ROUTE_CLEARANCE_PX, entry.1 + arrive.1 * ROUTE_CLEARANCE_PX);
-        let obstacles = obstacles_around(nodes, &[first, last]);
-        let Some(inner) = search(
-            &obstacles,
-            &Waypoint { point: first, heading: plan.out.heading() },
-            &Waypoint { point: last, heading: plan.into.heading() ^ 1 },
-        ) else {
-            continue;
+        let attempt = |out: Side, into: Side| {
+            let exit = out.port(plan.from, leaving);
+            let entry = into.port(plan.to, arriving);
+            let (leave, arrive) = (out.outward(), into.outward());
+            let first =
+                (exit.0 + leave.0 * ROUTE_CLEARANCE_PX, exit.1 + leave.1 * ROUTE_CLEARANCE_PX);
+            let last =
+                (entry.0 + arrive.0 * ROUTE_CLEARANCE_PX, entry.1 + arrive.1 * ROUTE_CLEARANCE_PX);
+            let obstacles = obstacles_around(nodes, &[first, last]);
+            let inner = search(
+                &obstacles,
+                &Waypoint { point: first, heading: out.heading() },
+                &Waypoint { point: last, heading: into.heading() ^ 1 },
+            )?;
+            let mut path = vec![exit];
+            path.extend(inner);
+            path.push(entry);
+            Some(simplified(path))
         };
-        let mut path = vec![exit];
-        path.extend(inner);
-        path.push(entry);
+        let routed = attempt(plan.out, plan.into).or_else(|| {
+            (!plan.out.horizontal()).then(|| attempt(Side::Right, Side::Right)).flatten()
+        });
         if let Some(slot) = routes.get_mut(plan.edge) {
-            *slot = Some(simplified(path));
+            *slot = routed;
         }
     }
     separate_lanes(&mut routes);

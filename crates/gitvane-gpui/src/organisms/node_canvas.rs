@@ -151,10 +151,7 @@ fn minimap_layer(
     bounds: &CanvasBounds,
 ) -> Option<Div> {
     let content = scene.bounds?;
-    let visible = viewport.visible_world(0.0);
-    if visible.contains((content.x, content.y))
-        && visible.contains((content.right(), content.bottom()))
-    {
+    if viewport.shows_all(content) {
         return None;
     }
     let frame = minimap_frame(canvas_size);

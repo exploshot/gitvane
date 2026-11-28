@@ -17,8 +17,6 @@ pub const MINIMAP_WIDTH_PX: f32 = 200.0;
 pub const MINIMAP_HEIGHT_PX: f32 = 140.0;
 pub const MINIMAP_MARGIN_PX: f32 = 16.0;
 pub const MINIMAP_MIN_MARK_PX: f32 = 3.0;
-pub const MINIMAP_FIT_RESERVE_PX: Point2 =
-    (0.0, MINIMAP_HEIGHT_PX + MINIMAP_MARGIN_PX - FIT_PADDING_PX);
 pub const MAX_DASH_SEGMENTS: f32 = 48.0;
 
 pub const HALF: f32 = 0.5;
@@ -136,8 +134,18 @@ impl Viewport {
         self.keep_under(pointer, world);
     }
 
-    pub fn reveal(&mut self, target: Rect) {
-        let obstacles = [minimap_frame(self.size), fit_control_frame(self.size)];
+    pub fn shows_all(&self, content: Rect) -> bool {
+        let visible = self.visible_world(0.0);
+        visible.contains((content.x, content.y))
+            && visible.contains((content.right(), content.bottom()))
+    }
+
+    pub fn reveal(&mut self, target: Rect, minimap_shown: bool) {
+        let obstacles: Vec<Rect> = minimap_shown
+            .then(|| minimap_frame(self.size))
+            .into_iter()
+            .chain([fit_control_frame(self.size)])
+            .collect();
         let shown = self.screen_rect(&target);
         let to_view = (
             axis_shift(shown.x, shown.right(), self.size.0),
@@ -183,14 +191,11 @@ impl Viewport {
             (FIT_PADDING_PX - content.x * self.scale, FIT_PADDING_PX - content.y * self.scale);
     }
 
-    pub fn fit_scaled(&mut self, content: Rect, reserve: Point2, max_scale: f32) {
+    pub fn fit_scaled(&mut self, content: Rect, max_scale: f32) {
         if !content.has_extent() {
             return;
         }
-        let available = (
-            self.size.0 - FIT_PADDING_PX * 2.0 - reserve.0,
-            self.size.1 - FIT_PADDING_PX * 2.0 - reserve.1,
-        );
+        let available = (self.size.0 - FIT_PADDING_PX * 2.0, self.size.1 - FIT_PADDING_PX * 2.0);
         self.scale = (available.0 / content.width)
             .min(available.1 / content.height)
             .clamp(FIT_MIN_SCALE, max_scale);
@@ -502,7 +507,7 @@ impl PanZoom {
 
     pub fn fit(&mut self) {
         if let Some(content) = self.content {
-            self.viewport.fit_scaled(content, MINIMAP_FIT_RESERVE_PX, FLOW_FIT_MAX_SCALE);
+            self.viewport.fit_scaled(content, FLOW_FIT_MAX_SCALE);
         }
     }
 
@@ -551,7 +556,8 @@ impl PanZoom {
     }
 
     pub fn reveal(&mut self, target: Rect) {
-        self.viewport.reveal(target);
+        let minimap_shown = !self.content.is_some_and(|content| self.viewport.shows_all(content));
+        self.viewport.reveal(target, minimap_shown);
         self.clamp();
     }
 }

@@ -18,7 +18,6 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
         .debug_selector(move || selector.clone())
         .flex()
         .flex_col()
-        .w_full()
         .min_w_0()
         .gap(px(theme::MULTIPLAN_ROW_GAP_PX * scale))
         .py(px(theme::MULTIPLAN_ROW_GAP_PX * scale))
@@ -40,13 +39,21 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
         .child(
             div()
                 .flex()
+                .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
+                .child(meta(&row.repository).min_w_0().truncate())
+                .child(meta(&row.group).min_w_0().truncate()),
+        )
+        .child(
+            div()
+                .flex()
                 .flex_wrap()
                 .items_center()
                 .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
-                .child(meta(&row.repository))
-                .child(meta(&row.group))
                 .children(
-                    row.pills.iter().map(|pill| badge_scaled(pill.label.clone(), pill.tone, scale)),
+                    row.pills
+                        .iter()
+                        .take(theme::MULTIPLAN_NODE_MAX_PILLS)
+                        .map(|pill| badge_scaled(pill.label.clone(), pill.tone, scale)),
                 ),
         )
 }

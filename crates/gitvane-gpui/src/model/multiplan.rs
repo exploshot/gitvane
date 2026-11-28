@@ -172,7 +172,9 @@ fn column_rect(column: usize, rows: usize) -> Rect {
         0.0,
         theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX,
         theme::MULTIPLAN_COLUMN_HEADER_PX
-            + rows as f32 * (flow_card_height(true) + theme::MULTIPLAN_NODE_GAP_PX),
+            + rows as f32
+                * (flow_card_height(true, theme::MULTIPLAN_LABEL_LINES)
+                    + theme::MULTIPLAN_NODE_GAP_PX),
     )
 }
 
@@ -182,7 +184,7 @@ fn cell_rect((column, row): GraphCell) -> Rect {
         frame.x,
         frame.height + theme::MULTIPLAN_NODE_GAP_PX,
         frame.width,
-        flow_card_height(true),
+        flow_card_height(true, theme::MULTIPLAN_LABEL_LINES),
     )
 }
 
@@ -998,6 +1000,11 @@ impl MultiplanTab {
         self.query = query;
     }
 
+    fn row_visible(&self, row: &MultiplanRowView, needle: &str) -> bool {
+        row.matches(needle)
+            && self.repository_filter.as_deref().is_none_or(|name| row.repository.name == name)
+    }
+
     pub fn visible_board(&self) -> Vec<MultiplanBoardView> {
         let needle = self.query.trim().to_lowercase();
         self.analysis
@@ -1007,12 +1014,7 @@ impl MultiplanTab {
                 let rows: Vec<_> = group
                     .rows
                     .iter()
-                    .filter(|row| row.matches(&needle))
-                    .filter(|row| {
-                        self.repository_filter
-                            .as_deref()
-                            .is_none_or(|name| row.repository.name == name)
-                    })
+                    .filter(|row| self.row_visible(row, &needle))
                     .cloned()
                     .collect();
                 (!rows.is_empty()).then(|| MultiplanBoardView { rows, ..group.clone() })
@@ -1034,8 +1036,11 @@ impl MultiplanTab {
         self.composing = false;
     }
 
-    pub fn toggle_composing(&mut self) {
-        self.composing = !self.composing;
+    pub fn toggle_composing(&mut self, tab_open: bool) {
+        self.composing = !(tab_open && self.composing);
+        if !self.composing {
+            self.close_stack_pick();
+        }
     }
 
     pub fn composing(&self) -> bool {
@@ -1061,15 +1066,18 @@ impl MultiplanTab {
     }
 
     pub fn neighbours(&self) -> Option<[(String, bool); 2]> {
-        let ids: Vec<String> = self
-            .visible_board()
-            .into_iter()
-            .flat_map(|group| group.rows)
-            .map(|row| row.id)
+        let needle = self.query.trim().to_lowercase();
+        let ids: Vec<&String> = self
+            .analysis
+            .iter()
+            .flat_map(|view| &view.board)
+            .flat_map(|group| &group.rows)
+            .filter(|row| self.row_visible(row, &needle))
+            .map(|row| &row.id)
             .collect();
-        let index = ids.iter().position(|id| Some(id) == self.approval_pr.as_ref())?;
+        let index = ids.iter().position(|id| self.approval_pr.as_ref() == Some(*id))?;
         let last = ids.len() - 1;
-        let at = |slot: usize| ids.get(slot).cloned();
+        let at = |slot: usize| ids.get(slot).map(|id| (*id).clone());
         Some([
             (at(index.saturating_sub(1))?, index > 0),
             (at((index + 1).min(last))?, index < last),

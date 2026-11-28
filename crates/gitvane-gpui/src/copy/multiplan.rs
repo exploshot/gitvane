@@ -27,6 +27,13 @@ pub const MULTIPLAN_WHY_PAUSED: &str = "Approved. Builds are paused.";
 pub const MULTIPLAN_EMPTY_DETAIL: &str =
     "A multiplan groups open PRs, orders them by dependency and builds them overnight.";
 
+pub const MULTIPLAN_GUIDE: [(&str, &str); 4] = [
+    ("Add pull requests", "From any connected repository."),
+    ("Check the order", "Dependencies show which pull request must merge first."),
+    ("Approve each plan", "Builds start only after you approve."),
+    ("Set a build window", "Builds run inside it, outside working hours."),
+];
+
 pub const MULTIPLAN_BUCKET_NEEDS_ANSWER: &str = "Answer a question";
 pub const MULTIPLAN_BUCKET_NEEDS_APPROVAL: &str = "Approve to build";
 pub const MULTIPLAN_BUCKET_READY: &str = "Ready to build";

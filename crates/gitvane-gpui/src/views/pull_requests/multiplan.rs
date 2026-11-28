@@ -121,7 +121,7 @@ impl PullRequestPanel {
     }
 
     pub(super) fn compose_multiplan(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.toggle_composing();
+        self.multiplan.toggle_composing(self.multiplan.selected);
         if self.multiplan.selected {
             cx.notify();
         } else {

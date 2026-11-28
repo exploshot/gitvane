@@ -9,14 +9,14 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_EMPTY_SELECTOR,
-    MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID,
-    MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_NEARBY_ROW_PREFIX,
-    MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_OPEN_PREFIX, MULTIPLAN_NEXT_SELECTOR,
-    MULTIPLAN_NODE_PREFIX, MULTIPLAN_OPEN_PREFIX, MULTIPLAN_REFRESH_ID,
+    MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_CREATE_ID,
+    MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID,
+    MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
+    MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_OPEN_PREFIX,
+    MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_NODE_PREFIX, MULTIPLAN_OPEN_PREFIX, MULTIPLAN_REFRESH_ID,
     MULTIPLAN_REPOSITORY_FILTER_PREFIX, MULTIPLAN_RETRY_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID,
     MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_SHOW_DEPENDENCIES_ID, MULTIPLAN_STACK_CANCEL_ID,
-    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_EMPTY_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
+    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
     MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
     MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
     MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
@@ -29,7 +29,7 @@ use crate::model::{
 };
 use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card, inline_row,
-    multiplan_queue_row, panel_header, selectable_tab,
+    multiplan_queue_row, panel_header, selectable_tab, step_circle,
 };
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
@@ -254,11 +254,16 @@ fn programme_page(
     let on_popover = handlers.on_popover;
     let on_dismiss = handlers.on_popover_dismiss;
     let header = inline_row()
-        .flex_wrap()
         .gap_3()
-        .child(heading(view.title.clone()))
         .child(
             div()
+                .min_w(px(theme::MULTIPLAN_TITLE_MIN_WIDTH_PX))
+                .truncate()
+                .child(heading(view.title.clone())),
+        )
+        .child(
+            div()
+                .flex_none()
                 .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
                 .child(muted_text(view.totals.clone())),
         )
@@ -327,6 +332,7 @@ fn graph_node(node: &MultiplanGraphNodeView, focused: bool, rect: Rect, scale: f
         selected: focused,
         state: node.row.pills.first().map(|pill| (pill.tone, pill.label.as_str())),
         scale,
+        label_lines: theme::MULTIPLAN_LABEL_LINES,
     })
 }
 
@@ -428,18 +434,28 @@ fn create_form(
         )
         .child(button(
             ButtonKind::Primary,
-            MULTIPLAN_ADD_PRS_ID,
+            MULTIPLAN_CREATE_ID,
             copy::MULTIPLAN_ADD_PRS_ACTION,
             !tab.title.trim().is_empty() && !tab.busy(),
             on_create,
         ))
         .child(button(
             ButtonKind::Secondary,
-            MULTIPLAN_STACK_EMPTY_ID,
+            MULTIPLAN_STACK_OPEN_ID,
             copy::MULTIPLAN_STACK_ACTION,
             true,
             on_stack,
         ))
+}
+
+fn guide() -> Div {
+    div().flex().flex_col().gap_2().children((1..).zip(copy::MULTIPLAN_GUIDE).map(
+        |(number, (title, detail))| {
+            inline_row()
+                .child(step_circle(number))
+                .child(div().flex().flex_col().child(title).child(meta_text(detail)))
+        },
+    ))
 }
 
 fn stack_picker(
@@ -675,6 +691,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                         MULTIPLAN_EMPTY_SELECTOR,
                     )
                     .child(form)
+                    .child(guide())
                 } else {
                     form
                 }

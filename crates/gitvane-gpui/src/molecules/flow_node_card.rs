@@ -32,6 +32,7 @@ pub struct FlowNodeCard<'a> {
     pub selected: bool,
     pub state: Option<(BadgeTone, &'a str)>,
     pub scale: f32,
+    pub label_lines: usize,
 }
 
 impl<'a> FlowNodeCard<'a> {
@@ -58,6 +59,7 @@ impl<'a> FlowNodeCard<'a> {
             selected,
             state,
             scale,
+            label_lines: 1,
         }
     }
 }
@@ -78,8 +80,17 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
                 .child(SharedString::from(props.kind.to_owned())),
         )
         .children(props.state.map(|(tone, label)| badge_scaled(label.to_owned(), tone, scale)));
-    let label_row = row(theme::FLOW_NODE_LABEL_ROW_PX, theme::FLOW_NODE_LABEL_TEXT_PX)
-        .child(div().truncate().child(SharedString::from(props.label.to_owned())));
+    let label_row = row(
+        theme::FLOW_NODE_LABEL_ROW_PX * props.label_lines as f32,
+        theme::FLOW_NODE_LABEL_TEXT_PX,
+    )
+    .child(
+        div()
+            .w_full()
+            .when(props.label_lines == 1, |label| label.truncate())
+            .when(props.label_lines > 1, |label| label.line_clamp(props.label_lines))
+            .child(SharedString::from(props.label.to_owned())),
+    );
     let meta_row = (!props.meta.is_empty()).then(|| {
         row(theme::FLOW_NODE_META_ROW_PX, theme::FLOW_NODE_META_TEXT_PX).child(
             div()

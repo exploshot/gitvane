@@ -12,6 +12,15 @@ use crate::model::MultiplanRowView;
 use crate::molecules::inline_row;
 use crate::theme;
 
+pub fn step_circle(number: usize) -> Div {
+    let palette = theme::palette();
+    avatar(number.to_string(), theme::MULTIPLAN_STEP_CIRCLE_PX)
+        .bg(transparent_black())
+        .border_1()
+        .border_color(rgb(palette.control_border))
+        .text_color(rgb(palette.text_muted))
+}
+
 pub fn multiplan_queue_row(
     row: &MultiplanRowView,
     step: Option<usize>,
@@ -23,7 +32,6 @@ pub fn multiplan_queue_row(
     let on_row = Rc::clone(&shared);
     let row_id = SharedString::from(format!("{id}{MULTIPLAN_ROW_ID_SUFFIX}"));
     let selector = multiplan_row_selector(&row.key);
-    let palette = theme::palette();
     let content = div()
         .debug_selector(move || selector.clone())
         .flex()
@@ -31,13 +39,7 @@ pub fn multiplan_queue_row(
         .min_w_0()
         .items_center()
         .gap_2()
-        .children(step.map(|number| {
-            avatar(number.to_string(), theme::MULTIPLAN_STEP_CIRCLE_PX)
-                .bg(transparent_black())
-                .border_1()
-                .border_color(rgb(palette.control_border))
-                .text_color(rgb(palette.text_muted))
-        }))
+        .children(step.map(step_circle))
         .child(
             div()
                 .flex()

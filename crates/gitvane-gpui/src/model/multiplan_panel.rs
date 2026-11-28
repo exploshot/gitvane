@@ -11,7 +11,7 @@ use shared_types::{
 };
 use workspace_runtime::multiplan_actions::QuestionCommand;
 
-use super::multiplan::read_pill;
+use super::multiplan::{find_pr, read_pill};
 use super::{MultiplanTab, PillView, invalid};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -277,12 +277,13 @@ impl MultiplanTab {
 
     pub fn repository_action(&self) -> Result<Option<RepositoryAction>> {
         let snapshot = self.loaded_snapshot()?;
-        let pr = snapshot
-            .prs
-            .iter()
-            .find(|pr| Some(&pr.id) == self.approval_pr.as_ref())
-            .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+        let pr = self.selected_pr(snapshot)?;
         Ok(repository_notice(pr).map(|notice| notice.action))
+    }
+
+    fn selected_pr<'a>(&self, snapshot: &'a MultiplanSnapshot) -> Result<&'a MultiplanPr> {
+        let id = self.approval_pr.as_deref().ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+        find_pr(snapshot, id)
     }
 
     pub fn toggle_ask(&mut self) {
@@ -372,11 +373,7 @@ impl MultiplanTab {
 
     pub fn read_target(&self) -> Result<(String, String, i64, String)> {
         let snapshot = self.loaded_snapshot()?;
-        let pr = snapshot
-            .prs
-            .iter()
-            .find(|pr| Some(&pr.id) == self.approval_pr.as_ref())
-            .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+        let pr = self.selected_pr(snapshot)?;
         Ok((
             snapshot.multiplan.id.clone(),
             pr.id.clone(),

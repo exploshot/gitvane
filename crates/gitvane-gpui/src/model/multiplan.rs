@@ -372,12 +372,12 @@ fn repository_label(pr: &MultiplanPr) -> String {
     }
 }
 
+pub(super) fn find_pr<'a>(snapshot: &'a MultiplanSnapshot, id: &str) -> Result<&'a MultiplanPr> {
+    snapshot.prs.iter().find(|pr| pr.id == id).ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))
+}
+
 fn row_view(snapshot: &MultiplanSnapshot, id: &str) -> Result<MultiplanRowView> {
-    let pr = snapshot
-        .prs
-        .iter()
-        .find(|pr| pr.id == id)
-        .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+    let pr = find_pr(snapshot, id)?;
     let group = snapshot
         .groups
         .iter()

@@ -30,7 +30,7 @@ use crate::model::{
     Rect, Viewport, WindowField, stack_label,
 };
 use crate::molecules::{
-    centred_empty_state, multiplan_board_row, multiplan_meta_text, multiplan_rank_row,
+    centred_empty_state, inline_row, multiplan_board_row, multiplan_meta_text, multiplan_rank_row,
     multiplan_row, multiplan_section, selectable_tab,
 };
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
@@ -119,10 +119,7 @@ fn queue_group(group: &MultiplanBoardView, on_pick: &dyn Fn(&str) -> ClickHandle
         .flex_col()
         .gap_1()
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            inline_row()
                 .child(badge(group.title.clone(), group.tone))
                 .child(count_badge(group.rows.len().to_string())),
         )
@@ -189,26 +186,21 @@ fn header(
         )
         .child(window_line(tab, window_edit))
         .children(approval.map(|approval| {
-            div().flex().items_center().gap_2().child(muted_text(approval.counts.clone())).child(
-                button(
-                    ButtonKind::Secondary,
-                    MULTIPLAN_REFRESH_ID,
-                    copy::MULTIPLAN_REFRESH_ACTION,
-                    approval.can_refresh,
-                    on_refresh,
-                ),
-            )
+            inline_row().child(muted_text(approval.counts.clone())).child(button(
+                ButtonKind::Secondary,
+                MULTIPLAN_REFRESH_ID,
+                copy::MULTIPLAN_REFRESH_ACTION,
+                approval.can_refresh,
+                on_refresh,
+            ))
         }));
     div().flex().flex_col().gap_2().child(title_row).child(goal_line(tab, goal_edit))
 }
 
 fn goal_line(tab: &MultiplanTab, edit: GoalEdit) -> Div {
     let GoalEdit { on_edit, on_apply } = edit;
-    div()
+    inline_row()
         .debug_selector(|| MULTIPLAN_GOAL_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap_2()
         .child(div().w(px(theme::MULTIPLAN_GOAL_FIELD_WIDTH_PX)).child(text_input(
             MULTIPLAN_GOAL_ID,
             tab.goal(),
@@ -261,9 +253,7 @@ fn neighbour_button(
         Some(id) => on_pick(&id),
         None => Box::new(|_, _, _| {}),
     };
-    button(ButtonKind::Secondary, id, label, enabled, move |event, window, cx| {
-        handler(event, window, cx)
-    })
+    button(ButtonKind::Secondary, id, label, enabled, handler)
 }
 
 struct SidePanelHandlers<'a> {
@@ -286,10 +276,7 @@ fn pr_panel(
         .w(px(theme::MULTIPLAN_NEXT_WIDTH_PX))
         .flex_none()
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            inline_row()
                 .child(neighbour_button(
                     MULTIPLAN_PREVIOUS_ID,
                     copy::MULTIPLAN_PANEL_PREVIOUS,
@@ -421,13 +408,7 @@ fn summary(view: &MultiplanSummaryView) -> Div {
         .flex()
         .flex_col()
         .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(badge(view.pill.label.clone(), view.pill.tone)),
-        )
+        .child(inline_row().child(badge(view.pill.label.clone(), view.pill.tone)))
         .child(muted_text(format!("{} {}", copy::MULTIPLAN_REVISION, view.revision)))
         .child(muted_text(format!("{} {}", copy::MULTIPLAN_CONTENT_HASH, view.content_hash)))
         .child(meta_text(copy::MULTIPLAN_DECISION_SUMMARY))
@@ -457,10 +438,7 @@ fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers) -> Div {
         .gap_2()
         .children(view.summary.as_ref().map(summary))
         .children(view.show_confirm.then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            inline_row()
                 .child(toggle(MULTIPLAN_CONFIRM_ID, view.confirmed, view.can_confirm, on_confirm))
                 .child(muted_text(copy::MULTIPLAN_APPROVAL_CONFIRM))
         }))
@@ -496,10 +474,7 @@ fn create_form(
     on_create: ClickHandler,
     on_stack: ClickHandler,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    inline_row()
         .child(
             div().w(px(theme::MULTIPLAN_NAME_FIELD_WIDTH_PX)).child(
                 text_input(
@@ -522,9 +497,7 @@ fn create_form(
 }
 
 fn stack_button(kind: ButtonKind, id: &'static str, on_click: ClickHandler) -> impl IntoElement {
-    button(kind, id, copy::MULTIPLAN_STACK_ACTION, true, move |event, window, cx| {
-        on_click(event, window, cx)
-    })
+    button(kind, id, copy::MULTIPLAN_STACK_ACTION, true, on_click)
 }
 
 fn window_field(
@@ -599,23 +572,17 @@ fn window_line(tab: &MultiplanTab, edit: WindowEdit<'_>) -> Div {
         Some(window) => copy::multiplan_window(&window.local_start, &window.zone, window.enabled),
         None => copy::MULTIPLAN_NO_WINDOW.to_owned(),
     };
-    div()
+    inline_row()
         .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
-        .flex()
         .flex_wrap()
-        .items_center()
-        .gap_2()
         .child(muted_text(line))
         .children(
             [WindowField::Start, WindowField::End, WindowField::Zone, WindowField::Days]
                 .map(|field| window_field(tab, field, on_edit)),
         )
         .child(
-            div()
-                .flex()
+            inline_row()
                 .flex_none()
-                .items_center()
-                .gap_2()
                 .child(toggle(
                     MULTIPLAN_WINDOW_ENABLED_ID,
                     tab.window_enabled(),
@@ -639,10 +606,7 @@ fn nearby_row(
     on_add: &dyn Fn(&str) -> ClickHandler,
 ) -> Div {
     let handler = on_add(&view.id);
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    inline_row()
         .child(meta_text(view.key.clone()))
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(view.title.clone())))
         .child(meta_text(view.repository.clone()))
@@ -729,7 +693,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                 ))
                 .child(guide())
             }))
-            .child(div().flex().flex_wrap().items_center().gap_2().children(
+            .child(inline_row().flex_wrap().children(
                 Some(tab.choices()).filter(|choices| choices.len() > 1).into_iter().flatten().map(
                     |choice| {
                         let handler = (handlers.on_select)(&choice.id);

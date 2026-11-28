@@ -283,6 +283,7 @@ impl Trunk {
                     label,
                     pinned,
                     lit: branch.lit,
+                    directed: true,
                 };
                 (edge, route)
             })
@@ -640,6 +641,7 @@ impl Constellation {
             label: Some(copy::relation_label(edge.kind).to_owned()),
             pinned: None,
             lit: false,
+            directed: true,
         }));
         Scene::new(ids, nodes, edges, frames).with_routes(routes)
     }

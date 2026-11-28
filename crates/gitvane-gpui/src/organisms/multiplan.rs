@@ -4,8 +4,8 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
-    badge, button, count_badge, heading, input_field, meta_text, muted_text, pressable,
-    section_title, surface, text_input, toggle,
+    badge, button, count_badge, heading, input_field, meta_text, muted_text, section_title,
+    surface, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -31,6 +31,7 @@ use crate::model::{
 };
 use crate::molecules::{
     centred_empty_state, multiplan_board_row, multiplan_rank_row, multiplan_row, multiplan_section,
+    scaled_badge,
 };
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
 use crate::organisms::{CanvasHandler, canvas_frame, canvas_layers};
@@ -305,31 +306,32 @@ fn graph_node(
     node: &MultiplanGraphNodeView,
     focused: bool,
     rect: &Rect,
-    on_pick: &dyn Fn(&str) -> ClickHandler,
+    scale: f32,
 ) -> impl IntoElement {
-    let handler = on_pick(&node.row.id);
-    pressable(
-        surface(SurfaceVariant::Standard)
-            .absolute()
-            .left(px(rect.x))
-            .top(px(rect.y))
-            .w(px(rect.width))
-            .h(px(rect.height))
-            .p_2()
-            .overflow_hidden(),
-        multiplan_node_id(&node.row.id),
-        true,
-        move |event, window, cx| handler(event, window, cx),
-    )
-    .when(focused, |card| card.shadow(vec![theme::focus_ring_shadow()]))
-    .child(multiplan_row(&node.row))
-    .children(node.on_path.then(|| badge(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning)))
-    .children((!node.depends_on.is_empty()).then(|| {
-        div()
-            .w_full()
-            .truncate()
-            .child(muted_text(copy::multiplan_depends_on(&node.depends_on.join(", "))))
-    }))
+    surface(SurfaceVariant::Standard)
+        .absolute()
+        .left(px(rect.x))
+        .top(px(rect.y))
+        .w(px(rect.width))
+        .h(px(rect.height))
+        .p(px(theme::CANVAS_CARD_PADDING_PX * scale))
+        .rounded(px(theme::CANVAS_CARD_RADIUS_PX * scale))
+        .overflow_hidden()
+        .cursor_pointer()
+        .id(multiplan_node_id(&node.row.id))
+        .when(focused, |card| card.shadow(vec![theme::focus_ring_shadow()]))
+        .child(multiplan_row(&node.row, scale))
+        .children(
+            node.on_path
+                .then(|| scaled_badge(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning, scale)),
+        )
+        .children((!node.depends_on.is_empty()).then(|| {
+            div()
+                .w_full()
+                .truncate()
+                .text_size(px(theme::TYPE_META_PX * scale))
+                .child(muted_text(copy::multiplan_depends_on(&node.depends_on.join(", "))))
+        }))
 }
 
 struct GraphCanvasProps<'a> {
@@ -343,7 +345,6 @@ fn dependencies(
     view: &MultiplanGraphView,
     focus: Option<&str>,
     canvas: GraphCanvasProps<'_>,
-    on_pick: &dyn Fn(&str) -> ClickHandler,
     side: Option<Div>,
 ) -> Div {
     let scene = view.scene();
@@ -354,7 +355,7 @@ fn dependencies(
             let node = nodes.get(slot)?;
             let rect = canvas.viewport.screen_rect(scene.nodes.get(slot)?);
             Some(
-                graph_node(node, focus == Some(node.row.id.as_str()), &rect, on_pick)
+                graph_node(node, focus == Some(node.row.id.as_str()), &rect, canvas.viewport.scale)
                     .into_any_element(),
             )
         })
@@ -771,12 +772,11 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     &view.graph,
                     tab.graph_focus(),
                     GraphCanvasProps {
-                        viewport: tab.canvas.viewport(),
+                        viewport: &tab.canvas.viewport,
                         bounds: handlers.canvas_bounds,
                         focus: handlers.canvas_focus,
                         on_canvas: handlers.on_canvas,
                     },
-                    handlers.on_pick,
                     graph_side,
                 )
             }))

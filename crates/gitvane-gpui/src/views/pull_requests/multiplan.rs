@@ -266,12 +266,18 @@ impl PullRequestPanel {
     pub(super) fn multiplan_canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
         let canvas = &mut self.multiplan.canvas;
         match action {
-            CanvasAction::Wheel { delta_y, .. } => canvas.wheel(delta_y),
+            CanvasAction::Wheel { delta_x, delta_y, .. } => canvas.wheel(delta_x, delta_y),
             CanvasAction::Pinch { delta, at } => canvas.pinch(delta, at),
             CanvasAction::Zoom { direction, at } => canvas.zoom_step(direction, at),
             CanvasAction::DragBegin(point) => canvas.begin_drag(point),
-            CanvasAction::DragMove(point) => canvas.drag_to(point),
-            CanvasAction::DragEnd => canvas.end_drag(),
+            CanvasAction::DragMove(point) => {
+                canvas.drag_to(point, true);
+            }
+            CanvasAction::DragEnd => {
+                if let Some(id) = self.multiplan.end_graph_drag() {
+                    self.pick_multiplan_pr(&id, cx);
+                }
+            }
             CanvasAction::Jump(world) => canvas.jump_to(world),
             CanvasAction::Fit => canvas.fit(),
             CanvasAction::Step(delta) => self.multiplan.move_graph_focus(if delta > 0 {
@@ -279,7 +285,14 @@ impl PullRequestPanel {
             } else {
                 GraphMove::Left
             }),
-            _ => {}
+            CanvasAction::Analyse
+            | CanvasAction::OpenRepository
+            | CanvasAction::FitWidth
+            | CanvasAction::ToggleFold(_)
+            | CanvasAction::ToggleHunk(_)
+            | CanvasAction::ToggleReviewed(_)
+            | CanvasAction::Comment { .. }
+            | CanvasAction::Delete => {}
         }
         cx.notify();
     }

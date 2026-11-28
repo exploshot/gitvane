@@ -888,7 +888,7 @@ impl ReviewView {
 
     fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
         match action {
-            CanvasAction::Wheel { delta_y, at } => self.constellation.wheel(delta_y, at),
+            CanvasAction::Wheel { delta_y, at, .. } => self.constellation.wheel(delta_y, at),
             CanvasAction::Pinch { delta, at } => self.constellation.pinch(delta, at),
             CanvasAction::Zoom { direction, at } => self.constellation.zoom_step(direction, at),
             CanvasAction::DragBegin(point) => self.constellation.begin_drag(point),

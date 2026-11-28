@@ -998,7 +998,9 @@ impl AgentsView {
         let mut picked = None;
         let mut edit = Ok(());
         match action {
-            CanvasAction::Wheel { delta_y, .. } => self.canvas.wheel(delta_y),
+            CanvasAction::Wheel { delta_x, delta_y, .. } => self.canvas.pan_zoom().wheel(delta_x, delta_y),
+            CanvasAction::Pinch { delta, at } => self.canvas.pan_zoom().pinch(delta, at),
+            CanvasAction::Zoom { direction, at } => self.canvas.pan_zoom().zoom_step(direction, at),
             CanvasAction::DragBegin(point) => {
                 edit = self.model.focus(None);
                 self.canvas.begin_drag(point);
@@ -1014,8 +1016,8 @@ impl AgentsView {
                     edit = self.model.connect(from, outcome, to)
                 }
             },
-            CanvasAction::Jump(world) => self.canvas.jump_to(world),
-            CanvasAction::Fit => self.canvas.fit(),
+            CanvasAction::Jump(world) => self.canvas.pan_zoom().jump_to(world),
+            CanvasAction::Fit => self.canvas.pan_zoom().fit(),
             CanvasAction::Step(delta) => {
                 picked = step_node(count, self.model.step_slot(), delta);
                 if let Some(index) = picked {
@@ -1027,9 +1029,7 @@ impl AgentsView {
                     edit = self.model.delete_selected();
                 }
             }
-            CanvasAction::Pinch { .. }
-            | CanvasAction::Zoom { .. }
-            | CanvasAction::Analyse
+            CanvasAction::Analyse
             | CanvasAction::OpenRepository
             | CanvasAction::ToggleFold(_)
             | CanvasAction::ToggleHunk(_)

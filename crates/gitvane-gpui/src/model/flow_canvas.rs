@@ -6,8 +6,7 @@ use workspace_runtime::flows;
 use super::edge_router::{arrow_bounds, route_edges, settle, wire_spans};
 use super::flow_edits::moved_position;
 use super::node_canvas::{
-    CanvasInteraction, FLOW_FIT_MAX_SCALE, HALF, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene,
-    SceneEdge, Viewport, hit_test, step_target,
+    HALF, PanZoom, Point2, Rect, Scene, SceneEdge, Viewport, hit_test, step_target,
 };
 use crate::copy;
 use crate::theme;
@@ -67,6 +66,7 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
             label: copy::flow_outcome_text(outcome).map(str::to_owned),
             pinned: None,
             lit: false,
+            directed: true,
         })
         .collect();
     Scene::new(ids, nodes.clone(), edges, Vec::new()).with_routes(route_edges(&nodes, &ends))
@@ -227,9 +227,7 @@ pub fn step_node(count: usize, current: Option<usize>, delta: isize) -> Option<u
 }
 
 pub struct FlowCanvasSession {
-    viewport: Viewport,
-    interaction: CanvasInteraction,
-    fitted_flow: Option<String>,
+    pan_zoom: PanZoom,
     definition: Option<FlowDefinition>,
     scene: Scene,
     gesture: Gesture,
@@ -238,9 +236,7 @@ pub struct FlowCanvasSession {
 impl Default for FlowCanvasSession {
     fn default() -> Self {
         Self {
-            viewport: Viewport::new((0.0, 0.0)),
-            interaction: CanvasInteraction::default(),
-            fitted_flow: None,
+            pan_zoom: PanZoom::default(),
             definition: None,
             scene: Scene::default(),
             gesture: Gesture::Pan,
@@ -250,7 +246,7 @@ impl Default for FlowCanvasSession {
 
 impl FlowCanvasSession {
     pub fn viewport(&self) -> &Viewport {
-        &self.viewport
+        &self.pan_zoom.viewport
     }
 
     pub fn scene(&self) -> &Scene {
@@ -262,7 +258,10 @@ impl FlowCanvasSession {
             Gesture::Move { slot, origin, shift } => {
                 let mut moved = definition.clone();
                 if let Some(node) = moved.nodes.get_mut(*slot) {
-                    let delta = (shift.0 / self.viewport.scale, shift.1 / self.viewport.scale);
+                    let delta = (
+                        shift.0 / self.pan_zoom.viewport.scale,
+                        shift.1 / self.pan_zoom.viewport.scale,
+                    );
                     node.position = moved_position(origin, delta);
                 }
                 Cow::Owned(moved)
@@ -273,45 +272,27 @@ impl FlowCanvasSession {
             self.scene = flow_scene(&shown);
             self.definition = Some(shown.into_owned());
         }
-        self.viewport.size = size;
-        let measured = size.0 > 0.0 && size.1 > 0.0;
-        if measured && self.scene.bounds.is_some() && self.fitted_flow.as_deref() != Some(flow_id) {
-            self.fitted_flow = Some(flow_id.to_owned());
-            self.fit();
-        }
+        self.pan_zoom.settle(flow_id, size, self.scene.bounds);
     }
 
-    pub fn fit(&mut self) {
-        if let Some(bounds) = self.scene.bounds {
-            self.viewport.fit_scaled(bounds, MINIMAP_FIT_RESERVE_PX, FLOW_FIT_MAX_SCALE);
-        }
-    }
-
-    fn clamp(&mut self) {
-        if let Some(bounds) = self.scene.bounds {
-            self.viewport.clamp(bounds);
-        }
-    }
-
-    pub fn wheel(&mut self, delta_y: f32) {
-        self.viewport.pan_by(0.0, delta_y);
-        self.clamp();
+    pub fn pan_zoom(&mut self) -> &mut PanZoom {
+        &mut self.pan_zoom
     }
 
     fn grab(&self, point: Point2) -> Gesture {
         let Some(definition) = &self.definition else {
             return Gesture::Pan;
         };
-        let ports = flow_ports(definition, &self.scene, &self.viewport);
+        let ports = flow_ports(definition, &self.scene, &self.pan_zoom.viewport);
         if let Some(port) = port_at(&ports, point).and_then(|index| ports.get(index)) {
             return Gesture::Wire {
                 slot: port.slot,
                 outcome: port.outcome,
-                anchor: self.viewport.to_world(port.start),
+                anchor: self.pan_zoom.viewport.to_world(port.start),
                 at: point,
             };
         }
-        match hit_test(&self.scene.nodes, self.viewport.to_world(point))
+        match hit_test(&self.scene.nodes, self.pan_zoom.viewport.to_world(point))
             .and_then(|slot| definition.nodes.get(slot).map(|node| (slot, node)))
         {
             Some((slot, node)) => {
@@ -322,17 +303,15 @@ impl FlowCanvasSession {
     }
 
     pub fn begin_drag(&mut self, point: Point2) {
-        self.interaction.begin(point);
+        self.pan_zoom.begin_drag(point);
         self.gesture = self.grab(point);
     }
 
     pub fn drag_to(&mut self, point: Point2) {
-        if let Some((dx, dy)) = self.interaction.drag_to(point) {
+        let pans = matches!(self.gesture, Gesture::Pan);
+        if let Some((dx, dy)) = self.pan_zoom.drag_to(point, pans) {
             match &mut self.gesture {
-                Gesture::Pan => {
-                    self.viewport.pan_by(dx, dy);
-                    self.clamp();
-                }
+                Gesture::Pan => {}
                 Gesture::Move { shift, .. } => *shift = (shift.0 + dx, shift.1 + dy),
                 Gesture::Wire { at, .. } => *at = point,
             }
@@ -341,7 +320,9 @@ impl FlowCanvasSession {
 
     pub fn wire_preview(&self) -> Option<(Point2, Point2)> {
         match &self.gesture {
-            Gesture::Wire { anchor, at, .. } => Some((self.viewport.to_screen(*anchor), *at)),
+            Gesture::Wire { anchor, at, .. } => {
+                Some((self.pan_zoom.viewport.to_screen(*anchor), *at))
+            }
             Gesture::Pan | Gesture::Move { .. } => None,
         }
     }
@@ -354,10 +335,10 @@ impl FlowCanvasSession {
     }
 
     pub fn end_drag(&mut self) -> DragOutcome {
-        let click = self.interaction.end();
+        let click = self.pan_zoom.end_drag();
         let gesture = std::mem::replace(&mut self.gesture, Gesture::Pan);
         if let Some(start) = click {
-            return match hit_test(&self.scene.nodes, self.viewport.to_world(start))
+            return match hit_test(&self.scene.nodes, self.pan_zoom.viewport.to_world(start))
                 .and_then(|slot| self.scene.ids.get(slot).copied())
             {
                 Some(index) => DragOutcome::Selected(index),
@@ -367,11 +348,14 @@ impl FlowCanvasSession {
         match gesture {
             Gesture::Pan => DragOutcome::Idle,
             Gesture::Move { slot, origin, shift } => {
-                let delta = (shift.0 / self.viewport.scale, shift.1 / self.viewport.scale);
+                let delta = (
+                    shift.0 / self.pan_zoom.viewport.scale,
+                    shift.1 / self.pan_zoom.viewport.scale,
+                );
                 DragOutcome::Moved { slot, position: moved_position(&origin, delta) }
             }
             Gesture::Wire { slot, outcome, at, .. } => {
-                match hit_test(&self.scene.nodes, self.viewport.to_world(at)) {
+                match hit_test(&self.scene.nodes, self.pan_zoom.viewport.to_world(at)) {
                     Some(to) => DragOutcome::Connected { from: slot, outcome, to },
                     None => DragOutcome::Idle,
                 }
@@ -379,16 +363,9 @@ impl FlowCanvasSession {
         }
     }
 
-    pub fn jump_to(&mut self, world: Point2) {
-        let half = (self.viewport.size.0 * 0.5, self.viewport.size.1 * 0.5);
-        self.viewport.keep_under(half, world);
-        self.clamp();
-    }
-
     pub fn reveal(&mut self, node: usize) {
         if let Some(rect) = self.scene.rect_of(node).copied() {
-            self.viewport.center_on(rect);
-            self.clamp();
+            self.pan_zoom.reveal(rect);
         }
     }
 }

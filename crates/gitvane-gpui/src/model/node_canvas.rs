@@ -6,6 +6,8 @@ pub const DRAG_THRESHOLD_PX: f32 = 4.0;
 pub const FIT_PADDING_PX: f32 = 48.0;
 pub const FIT_MIN_SCALE: f32 = 0.4;
 pub const FLOW_FIT_MAX_SCALE: f32 = 1.5;
+pub const ZOOM_MAX_SCALE: f32 = 2.0;
+pub const ZOOM_STEP_FACTOR: f32 = 1.25;
 pub const CLAMP_VISIBLE_PX: f32 = 96.0;
 pub const CULL_MARGIN_PX: f32 = 480.0;
 pub const WHEEL_ZOOM_STEP_PX: f32 = 80.0;
@@ -286,6 +288,7 @@ pub struct SceneEdge {
     pub label: Option<String>,
     pub pinned: Option<Point2>,
     pub lit: bool,
+    pub directed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -420,5 +423,91 @@ impl CanvasInteraction {
         let direction = if self.wheel < 0.0 { 1 } else { -1 };
         self.wheel = 0.0;
         Some(direction)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PanZoom {
+    pub viewport: Viewport,
+    interaction: CanvasInteraction,
+    content: Option<Rect>,
+    fitted: Option<String>,
+}
+
+impl Default for PanZoom {
+    fn default() -> Self {
+        Self {
+            viewport: Viewport::new((0.0, 0.0)),
+            interaction: CanvasInteraction::default(),
+            content: None,
+            fitted: None,
+        }
+    }
+}
+
+impl PanZoom {
+    pub fn settle(&mut self, id: &str, size: Point2, content: Option<Rect>) {
+        self.viewport.size = size;
+        self.content = content;
+        let measured = size.0 > 0.0 && size.1 > 0.0;
+        if measured && content.is_some() && self.fitted.as_deref() != Some(id) {
+            self.fitted = Some(id.to_owned());
+            self.fit();
+        }
+    }
+
+    pub fn fit(&mut self) {
+        if let Some(content) = self.content {
+            self.viewport.fit_scaled(content, MINIMAP_FIT_RESERVE_PX, FLOW_FIT_MAX_SCALE);
+        }
+    }
+
+    fn clamp(&mut self) {
+        if let Some(content) = self.content {
+            self.viewport.clamp(content);
+        }
+    }
+
+    pub fn wheel(&mut self, delta_x: f32, delta_y: f32) {
+        self.viewport.pan_by(delta_x, delta_y);
+        self.clamp();
+    }
+
+    pub fn pinch(&mut self, delta: f32, pointer: Point2) {
+        self.viewport.zoom_at(1.0 + delta, pointer, (FIT_MIN_SCALE, ZOOM_MAX_SCALE));
+        self.clamp();
+    }
+
+    pub fn zoom_step(&mut self, direction: isize, pointer: Point2) {
+        let factor = if direction > 0 { ZOOM_STEP_FACTOR } else { ZOOM_STEP_FACTOR.recip() };
+        self.pinch(factor - 1.0, pointer);
+    }
+
+    pub fn begin_drag(&mut self, point: Point2) {
+        self.interaction.begin(point);
+    }
+
+    pub fn drag_to(&mut self, point: Point2, pan: bool) -> Option<Point2> {
+        let (dx, dy) = self.interaction.drag_to(point)?;
+        if pan {
+            self.viewport.pan_by(dx, dy);
+            self.clamp();
+        }
+        Some((dx, dy))
+    }
+
+    pub fn end_drag(&mut self) -> Option<Point2> {
+        self.interaction.end()
+    }
+
+    pub fn jump_to(&mut self, world: Point2) {
+        let half = (self.viewport.size.0 * HALF, self.viewport.size.1 * HALF);
+        self.viewport.keep_under(half, world);
+        self.clamp();
+    }
+
+    pub fn reveal(&mut self, target: Rect) {
+        self.viewport.reveal(target);
+        self.clamp();
     }
 }

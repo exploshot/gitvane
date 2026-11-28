@@ -171,7 +171,7 @@ pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;
 pub use multiplan_board_row::multiplan_board_row;
 pub use multiplan_rank_row::multiplan_rank_row;
-pub use multiplan_row::multiplan_row;
+pub use multiplan_row::{multiplan_row, scaled_badge};
 pub use multiplan_section::multiplan_section;
 pub use option_row::{muted_row, option_row, recovery_row};
 pub use overflow_menu::{OverflowItem, OverflowMenu, overflow_menu};

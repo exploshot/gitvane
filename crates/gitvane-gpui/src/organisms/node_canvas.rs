@@ -32,7 +32,7 @@ use shared_types::DiffLine;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasAction {
-    Wheel { delta_y: f32, at: Point2 },
+    Wheel { delta_x: f32, delta_y: f32, at: Point2 },
     Pinch { delta: f32, at: Point2 },
     Zoom { direction: isize, at: Point2 },
     DragBegin(Point2),
@@ -325,13 +325,12 @@ pub fn canvas_layers(
     on_action: &CanvasHandler,
     fit_width: bool,
 ) -> Div {
-    let pan = viewport.pan;
     let window = viewport.visible_world(CULL_MARGIN_PX);
     let titles = scene
         .frames
         .iter()
         .filter(|frame| frame.rect.intersects(&window))
-        .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
+        .map(|frame| frame_title(&frame.title, &viewport.screen_rect(&frame.rect)));
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
     let mut arrow_obstacles = Vec::new();
@@ -359,10 +358,10 @@ pub fn canvas_layers(
                     .extend(dashed(*a, *b, edge.dash).into_iter().map(|(a, b)| (a, b, edge.lit)));
             }
         }
-        if let [.., tail, tip] = smooth.as_slice() {
+        if let (true, [.., tail, tip]) = (edge.directed, smooth.as_slice()) {
             arrows.push((*tail, *tip, edge.lit));
         }
-        if strict {
+        if strict && edge.directed {
             arrow_obstacles.extend(arrow_bounds(
                 &screen,
                 theme::CANVAS_ARROW_LENGTH_PX,
@@ -549,21 +548,19 @@ pub fn canvas_frame(
         let (bounds, handler) = (bounds.clone(), on_action.clone());
         move |event: &gpui::ScrollEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
             let delta = event.delta.pixel_delta(px(theme::CANVAS_WHEEL_LINE_PX));
-            let (across, delta_y) = (f32::from(delta.x), f32::from(delta.y));
-            if delta_y.abs() >= across.abs() {
-                let at = local(&bounds, event.position);
-                handler(
-                    if event.modifiers.secondary(cx) {
-                        CanvasAction::Pinch {
-                            delta: -delta_y * theme::CANVAS_WHEEL_ZOOM_PER_PX,
-                            at,
-                        }
-                    } else {
-                        CanvasAction::Wheel { delta_y, at }
-                    },
-                    cx,
-                );
-            }
+            let (delta_x, delta_y) = (f32::from(delta.x), f32::from(delta.y));
+            let at = local(&bounds, event.position);
+            handler(
+                if event.modifiers.secondary(cx) {
+                    CanvasAction::Pinch {
+                        delta: (-delta_y * theme::CANVAS_WHEEL_ZOOM_PER_PX).exp() - 1.0,
+                        at,
+                    }
+                } else {
+                    CanvasAction::Wheel { delta_x, delta_y, at }
+                },
+                cx,
+            );
             cx.stop_propagation();
         }
     };

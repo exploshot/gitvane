@@ -14,10 +14,7 @@ use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use gpui::Keystroke;
 
 use super::edge_router::route_edges;
-use super::node_canvas::{
-    CanvasInteraction, FLOW_FIT_MAX_SCALE, HALF, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene,
-    SceneEdge, SceneFrame, Viewport,
-};
+use super::node_canvas::{PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame, hit_test};
 use super::stack_label;
 use super::{MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex};
 use crate::atoms::BadgeTone;
@@ -233,97 +230,6 @@ fn cell_of(columns: &[MultiplanStepColumn], id: &str) -> Option<GraphCell> {
     columns.iter().enumerate().find_map(|(column, step)| {
         step.nodes.iter().position(|node| node.row.id == id).map(|row| (column, row))
     })
-}
-
-#[derive(Debug, Clone)]
-pub struct GraphCanvas {
-    viewport: Viewport,
-    interaction: CanvasInteraction,
-    content: Option<Rect>,
-    fitted: Option<String>,
-}
-
-impl Default for GraphCanvas {
-    fn default() -> Self {
-        Self {
-            viewport: Viewport::new((0.0, 0.0)),
-            interaction: CanvasInteraction::default(),
-            content: None,
-            fitted: None,
-        }
-    }
-}
-
-impl GraphCanvas {
-    pub fn viewport(&self) -> &Viewport {
-        &self.viewport
-    }
-
-    fn settle(&mut self, id: &str, size: Point2, content: Option<Rect>) {
-        self.viewport.size = size;
-        self.content = content;
-        let measured = size.0 > 0.0 && size.1 > 0.0;
-        if measured && content.is_some() && self.fitted.as_deref() != Some(id) {
-            self.fitted = Some(id.to_owned());
-            self.fit();
-        }
-    }
-
-    pub fn fit(&mut self) {
-        if let Some(content) = self.content {
-            self.viewport.fit_scaled(content, MINIMAP_FIT_RESERVE_PX, FLOW_FIT_MAX_SCALE);
-        }
-    }
-
-    fn clamp(&mut self) {
-        if let Some(content) = self.content {
-            self.viewport.clamp(content);
-        }
-    }
-
-    fn zoom(&mut self, factor: f32, pointer: Point2) {
-        self.viewport.zoom_at(factor, pointer, theme::MULTIPLAN_ZOOM_RANGE);
-        self.clamp();
-    }
-
-    pub fn wheel(&mut self, delta_y: f32) {
-        self.viewport.pan_by(0.0, delta_y);
-        self.clamp();
-    }
-
-    pub fn pinch(&mut self, delta: f32, pointer: Point2) {
-        self.zoom(1.0 + delta, pointer);
-    }
-
-    pub fn zoom_step(&mut self, direction: isize, pointer: Point2) {
-        self.zoom(1.0 + direction as f32 * theme::MULTIPLAN_ZOOM_STEP, pointer);
-    }
-
-    pub fn begin_drag(&mut self, point: Point2) {
-        self.interaction.begin(point);
-    }
-
-    pub fn drag_to(&mut self, point: Point2) {
-        if let Some((dx, dy)) = self.interaction.drag_to(point) {
-            self.viewport.pan_by(dx, dy);
-            self.clamp();
-        }
-    }
-
-    pub fn end_drag(&mut self) {
-        self.interaction.end();
-    }
-
-    pub fn jump_to(&mut self, world: Point2) {
-        let half = (self.viewport.size.0 * HALF, self.viewport.size.1 * HALF);
-        self.viewport.keep_under(half, world);
-        self.clamp();
-    }
-
-    fn reveal(&mut self, target: Rect) {
-        self.viewport.reveal(target);
-        self.clamp();
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -755,6 +661,7 @@ impl MultiplanGraphView {
                 label: None,
                 pinned: None,
                 lit,
+                directed: !edge.relates,
             })
             .collect();
         let frames = columns
@@ -844,7 +751,7 @@ pub struct MultiplanTab {
     title: String,
     query: String,
     graph_focus: Option<String>,
-    pub canvas: GraphCanvas,
+    pub canvas: PanZoom,
 }
 
 impl Default for MultiplanTab {
@@ -872,7 +779,7 @@ impl Default for MultiplanTab {
             title: String::new(),
             query: String::new(),
             graph_focus: None,
-            canvas: GraphCanvas::default(),
+            canvas: PanZoom::default(),
         }
     }
 }
@@ -916,6 +823,13 @@ impl MultiplanTab {
             self.canvas.reveal(rect);
         }
         self.graph_focus = Some(next);
+    }
+
+    pub fn end_graph_drag(&mut self) -> Option<String> {
+        let click = self.canvas.end_drag()?;
+        let graph = &self.analysis.as_ref()?.graph;
+        let slot = hit_test(&graph.scene.nodes, self.canvas.viewport.to_world(click))?;
+        graph.nodes().nth(slot).map(|node| node.row.id.clone())
     }
 
     pub fn settle_graph(&mut self, size: Point2) {

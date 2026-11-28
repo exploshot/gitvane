@@ -242,14 +242,14 @@ fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>,
         .map_err(|error| rebase_error(error.to_string()))?
         .tree()
         .map_err(|error| rebase_error(error.to_string()))?;
-    let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+    let index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
     let diff = repo
         .diff_tree_to_index(Some(&tree), Some(&index), None)
         .map_err(|error| rebase_error(error.to_string()))?;
     if diff.deltas().next().is_none() {
         return Ok(None);
     }
-    let staged_tree = index.write_tree().map_err(|error| rebase_error(error.to_string()))?;
+    let staged_tree = crate::commit::tree_without_intent_to_add(repo, &index)?;
     Ok(Some(StagedChanges { head, tree: staged_tree }))
 }
 

@@ -1432,7 +1432,7 @@ pub fn continue_branch_integration_merge(
     if index.has_conflicts() {
         return Err(Error::Validation { reason: UNRESOLVED_MERGE_CONFLICTS.to_owned() });
     }
-    let tree_oid = index.write_tree_to(&worktree).map_err(|error| git_err(OPERATION, error))?;
+    let tree_oid = crate::commit::tree_without_intent_to_add(&worktree, &index)?;
     let tree = worktree.find_tree(tree_oid).map_err(|error| git_err(OPERATION, error))?;
     let base = worktree.find_commit(target).map_err(|error| git_err(OPERATION, error))?;
     let head = worktree.find_commit(source).map_err(|error| git_err(OPERATION, error))?;

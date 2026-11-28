@@ -174,7 +174,10 @@ pub fn amend_commit(
     write_commit(repo_path, request, true, environment)
 }
 
-fn tree_without_intent_to_add(repo: &Repository, index: &git2::Index) -> Result<git2::Oid, Error> {
+pub(crate) fn tree_without_intent_to_add(
+    repo: &Repository,
+    index: &git2::Index,
+) -> Result<git2::Oid, Error> {
     let mut committed = git2::Index::new().map_err(|err| git_err("index_new", err))?;
     for entry in index.iter() {
         if entry.flags_extended & git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits() == 0 {

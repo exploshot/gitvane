@@ -93,10 +93,7 @@ async fn mark_intent_to_add(paths: &[String], target: &Target) -> Result<Output,
         paths,
         target,
         |paths| MutationOperation::IntentToAddPaths { paths },
-        |result| match result {
-            MutationResult::IntentToAddPaths(paths) => Some(paths),
-            _ => None,
-        },
+        MutationResult::into_intent_to_add_paths,
         views::intent_to_add,
     )
     .await
@@ -164,10 +161,7 @@ pub async fn unstage_paths(
         paths,
         target,
         |paths| MutationOperation::UnstagePaths { paths },
-        |result| match result {
-            MutationResult::UnstagePaths(paths) => Some(paths),
-            _ => None,
-        },
+        MutationResult::into_unstage_paths,
         views::unstaged,
     )
     .await
@@ -178,13 +172,13 @@ async fn apply_to_paths(
     paths: &[String],
     target: &Target,
     operation: fn(Vec<String>) -> MutationOperation,
-    extract: fn(MutationResult) -> Option<Vec<String>>,
+    extract: fn(MutationResult) -> Result<Vec<String>, Error>,
     render: fn(&[String]) -> String,
 ) -> Result<Output, Failure> {
     let paths =
         paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
     let result = target.mutate(operation(paths)).await?;
-    let paths = extract(result).ok_or_else(|| crate::reply::result_mismatch(command))?;
+    let paths = extract(result)?;
     let text = render(&paths);
     Output::new(command, &StageOutcome { paths }, text)
 }

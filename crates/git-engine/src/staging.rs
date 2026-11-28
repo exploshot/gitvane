@@ -6,6 +6,7 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 
 use git2::{
     ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode, Index,
@@ -18,13 +19,19 @@ use shared_types::{HunkLineSelection, HunkSelection};
 
 use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
+    git_environment::{GitEnvironmentPolicy, capture_capped_output, select_repository_location},
     repository::{git_err, open_repository},
     validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
 };
 
-const EXECUTABLE_BITS: u32 = 0o111;
 const INDEX_STAGE_MASK: u16 = 0x3000;
-const INDEX_ENTRY_NAME_MASK: usize = 0xFFF;
+const GIT_PROGRAM: &str = "git";
+const INTENT_TO_ADD_ARGS: [&str; 3] = ["add", "--intent-to-add", "--"];
+const INTENT_TO_ADD_OPERATION: &str = "intent_to_add";
+const INTENT_TO_ADD_OUTPUT_BYTES: usize = 64 * 1024;
+const LITERAL_PATHSPECS_ENV: &str = "GIT_LITERAL_PATHSPECS";
+const INDEX_LOCK_MESSAGE: &str = "index.lock";
+const PATHSPEC_UNMATCHED_MESSAGE: &str = "did not match any files";
 const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
 const SELECTION_ID_BYTES: usize = 40;
@@ -211,64 +218,49 @@ pub fn intent_to_add_paths_with_retry(
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let empty_blob =
-        Oid::hash_object(git2::ObjectType::Blob, &[]).map_err(|err| git_err("empty_blob", err))?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
-        let mut marked = Vec::new();
         for path in paths {
-            let target = validated_index_entry_path(&repo, path)?;
+            validated_index_entry_path(&repo, path)?;
             let relative = crate::validation::validated_path(path)?;
-            if [1, 2, 3].iter().any(|stage| index.get_path(&relative, *stage).is_some()) {
+            if INDEX_STAGES[1..].iter().any(|stage| index.get_path(&relative, *stage).is_some()) {
                 return Err(Error::Validation { reason: UNMERGED_PATH.to_owned() });
             }
-            if index.get_path(&relative, 0).is_some() {
-                continue;
-            }
-            let metadata = match std::fs::symlink_metadata(&target) {
-                Ok(metadata) if !metadata.is_dir() => metadata,
-                Ok(_) => return Err(Error::StagePathspecUnmatched { path: path.clone() }),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    return Err(Error::StagePathspecUnmatched { path: path.clone() });
+        }
+        let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
+        let mut command = Command::new(GIT_PROGRAM);
+        select_repository_location(&mut command, &repo, GitEnvironmentPolicy::ScrubInherited)?;
+        command.env(LITERAL_PATHSPECS_ENV, "1").args(INTENT_TO_ADD_ARGS).args(paths);
+        let output = capture_capped_output(
+            &mut command,
+            INTENT_TO_ADD_OPERATION,
+            INTENT_TO_ADD_OUTPUT_BYTES,
+            INTENT_TO_ADD_OUTPUT_BYTES,
+        )?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains(INDEX_LOCK_MESSAGE) {
+            return Ok(IndexAttempt::Locked);
+        }
+        if !output.status.success() {
+            return Err(match paths.iter().find(|path| stderr.contains(&format!("'{path}'"))) {
+                Some(path) if stderr.contains(PATHSPEC_UNMATCHED_MESSAGE) => {
+                    Error::StagePathspecUnmatched { path: path.clone() }
                 }
-                Err(err) => return Err(snapshot_io(err)),
-            };
-            if ignored_literal_path(&repo, &index, relative.as_os_str().as_bytes(), true)? {
-                return Err(Error::StagePathIgnored { paths: vec![path.clone()] });
-            }
-            let mode = if metadata.file_type().is_symlink() {
-                FileMode::Link
-            } else if metadata.permissions().mode() & EXECUTABLE_BITS != 0 {
-                FileMode::BlobExecutable
-            } else {
-                FileMode::Blob
-            };
-            let bytes = relative.as_os_str().as_bytes().to_vec();
-            let entry = git2::IndexEntry {
-                ctime: git2::IndexTime::new(0, 0),
-                mtime: git2::IndexTime::new(0, 0),
-                dev: 0,
-                ino: 0,
-                mode: u32::from(mode),
-                uid: 0,
-                gid: 0,
-                file_size: 0,
-                id: empty_blob,
-                flags: u16::try_from(bytes.len().min(INDEX_ENTRY_NAME_MASK))
-                    .map_err(|err| staging_err("index_entry_flags", err))?,
-                flags_extended: git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits(),
-                path: bytes,
-            };
-            index.add(&entry).map_err(|err| staging_err("index_add", err))?;
-            marked.push(path.clone());
+                _ => Error::Git { operation: INTENT_TO_ADD_OPERATION, detail: stderr.into_owned() },
+            });
         }
+        index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let marked = index
+            .iter()
+            .filter(|entry| {
+                entry.flags_extended & git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits() != 0
+                    && !tracked.contains(&entry.path)
+            })
+            .map(|entry| crate::path_identity::encode(&entry.path))
+            .collect();
         checkpoint()?;
-        match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(marked)),
-            Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
-            Err(error) => Err(staging_err("index_write", error)),
-        }
+        Ok(IndexAttempt::Complete(marked))
     })
 }
 

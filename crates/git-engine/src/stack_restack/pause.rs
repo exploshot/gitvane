@@ -515,14 +515,14 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
         }));
     }
     delete_repause_intent(repository, operation_id, &line.branch_name)?;
-    let mut index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
+    let index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
     if index.has_conflicts() {
         return Err(rejected(StackRejection::RestackResolutionUnfinished {
             branch_name: line.branch_name.clone(),
             conflicted_paths: conflicted_paths(&index)?,
         }));
     }
-    let tree = index.write_tree().map_err(|err| git_err(OPERATION, err))?;
+    let tree = crate::commit::tree_without_intent_to_add(&isolated, &index)?;
     if reason == StackPauseReason::Conflict
         && let Some(key) = resolution_key(repository, line, picked, base, secondary_tip)?
     {

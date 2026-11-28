@@ -2331,8 +2331,8 @@ fn finish_commit(
 }
 
 fn amend_edit_commit(repository: &Repository) -> Result<Oid, Error> {
-    let mut index = repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
-    let tree_oid = index.write_tree().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    let index = repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    let tree_oid = crate::commit::tree_without_intent_to_add(repository, &index)?;
     let tree =
         repository.find_tree(tree_oid).map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     let head = repository
@@ -3045,10 +3045,8 @@ fn commit_cherry_pick(
     source_commit: &Commit<'_>,
     message: &str,
 ) -> Result<Oid, Error> {
-    let mut index =
-        repository.index().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
-    let tree_oid =
-        index.write_tree().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
+    let index = repository.index().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
+    let tree_oid = crate::commit::tree_without_intent_to_add(repository, &index)?;
     let tree = repository
         .find_tree(tree_oid)
         .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
@@ -3070,8 +3068,8 @@ fn amend_cherry_pick(
     source_commit: &Commit<'_>,
     action: RebaseAction,
 ) -> Result<Oid, Error> {
-    let mut index = repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
-    let tree_oid = index.write_tree().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    let index = repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    let tree_oid = crate::commit::tree_without_intent_to_add(repository, &index)?;
     let tree =
         repository.find_tree(tree_oid).map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     let head = repository

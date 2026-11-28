@@ -126,15 +126,11 @@ const WORKTREE_PATH_HAS_NO_EXISTING_ANCESTOR: &str = "worktree path has no exist
 const WORKTREE_PATH_MUST_NAME_DIRECTORY: &str = "worktree path must name a directory";
 const WORKTREE_PATH_TARGETS_METADATA: &str = "worktree path targets repository metadata";
 const WORKTREE_PATH_INSIDE_REPOSITORY: &str = "worktree path must be outside the repository";
-const WORKTREE_PATH_ALREADY_USED: &str = "worktree path is already used by a linked worktree";
 const WORKTREE_PATH_INSIDE_LINKED_WORKTREE: &str =
     "worktree path must be outside existing linked worktrees";
 const WORKTREE_PATH_TRAVERSAL: &str = "worktree path must not contain parent components";
 const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
-const WORKTREE_PATH_REGISTERED_TEMPLATE: &str =
-    "worktree path is already a registered worktree on branch {branch}";
 const REGISTERED_WORKTREE_UNREADABLE: &str = "registered worktree details could not be read";
-const BRANCH_PLACEHOLDER: &str = "{branch}";
 const DETACHED_HEAD_LABEL: &str = "(detached)";
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
 const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
@@ -5310,20 +5306,22 @@ fn resolve_add_worktree_path(
 fn occupied_path_error(repo: &Repository, target: &Path) -> Result<Error, Error> {
     for record in worktree_records(repo)? {
         if paths_match(Path::new(&record.path), target)? {
-            if record.unavailable_reason.is_some() {
-                return Err(worktree_err(ADD_OPERATION, REGISTERED_WORKTREE_UNREADABLE));
-            }
-            let branch = match &record.branch_name {
-                Some(name) => name.as_str(),
-                None => DETACHED_HEAD_LABEL,
-            };
-            return Ok(invalid_worktree(
-                ADD_OPERATION,
-                &WORKTREE_PATH_REGISTERED_TEMPLATE.replace(BRANCH_PLACEHOLDER, branch),
-            ));
+            return Ok(registered_worktree_error(&record));
         }
     }
     Ok(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY))
+}
+
+fn registered_worktree_error(record: &Worktree) -> Error {
+    if record.unavailable_reason.is_some() {
+        return worktree_err(ADD_OPERATION, REGISTERED_WORKTREE_UNREADABLE);
+    }
+    let checked_out =
+        record.branch_name.as_deref().or(record.head_oid.as_deref()).unwrap_or(DETACHED_HEAD_LABEL);
+    Error::WorktreeBranchCheckedOut {
+        branch_name: checked_out.to_owned(),
+        worktree_path: record.path.clone(),
+    }
 }
 
 fn resolve_user_chosen_path(
@@ -5378,8 +5376,8 @@ fn resolve_outside_repository_path(
     }
     for record in worktree_records(repo)? {
         let registered_path = Path::new(&record.path);
-        if target == registered_path {
-            return Err(invalid_worktree(operation, WORKTREE_PATH_ALREADY_USED));
+        if paths_match(registered_path, &target)? {
+            return Err(registered_worktree_error(&record));
         }
         if target.starts_with(registered_path) {
             return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_LINKED_WORKTREE));

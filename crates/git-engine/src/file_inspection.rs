@@ -9,31 +9,36 @@ use shared_errors::Error;
 use shared_types::{FileBlame, FileBlameLine, FileHistoryEntry};
 
 use crate::repository::{git_err, open_repository};
+use crate::revision::revparse_checked;
 use crate::validation::validated_diff_path;
 
 const OPERATION: &str = "file_inspection";
 const REGULAR_FILE_MODE: i32 = 0o100644;
 const EXECUTABLE_FILE_MODE: i32 = 0o100755;
-const MAX_FILE_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_HISTORY_COMMITS: usize = 10_000;
 const MAX_BLAME_LINES: usize = 10_000;
-const MAX_REVISION_BYTES: usize = 4096;
 const DEFAULT_REVISION: &str = "HEAD";
-const LARGE_FILE: &str = "file exceeds the inspection size limit";
+pub(crate) const LARGE_FILE: &str = "file exceeds the inspection size limit";
 const BINARY_FILE: &str = "binary file cannot be inspected";
 const MISSING_FILE: &str = "path is absent at this revision";
 const HISTORY_LIMIT: &str = "file history exceeds the commit limit";
 const NON_UTF8_PATH: &str = "tracked path is not UTF-8";
 const INVALID_TEXT: &str = "file is not UTF-8 text";
-const INVALID_REVISION: &str = "revision is invalid";
 const LINE_MISSING: &str = "blame line is missing";
 const TOO_MANY_LINES: &str = "file has too many lines to blame";
 
-fn refused(path: &str, reason: &'static str) -> Error {
+pub(crate) fn refused(path: &str, reason: &'static str) -> Error {
     Error::FileInspectionRefused { path: path.to_owned(), reason }
 }
 
-fn entry<'tree>(
+pub(crate) fn utf8_path(raw: &[u8]) -> Result<String, Error> {
+    std::str::from_utf8(raw)
+        .map(str::to_owned)
+        .map_err(|_| refused(&String::from_utf8_lossy(raw), NON_UTF8_PATH))
+}
+
+pub(crate) fn entry<'tree>(
     tree: &'tree Tree<'_>,
     path: &Path,
 ) -> Result<Option<git2::TreeEntry<'tree>>, Error> {
@@ -75,15 +80,10 @@ fn revision_commit<'repo>(
     revision: Option<&str>,
 ) -> Result<git2::Commit<'repo>, Error> {
     let selected = revision.map_or(DEFAULT_REVISION, |value| value);
-    if selected.is_empty()
-        || selected.len() > MAX_REVISION_BYTES
-        || selected.chars().any(char::is_control)
-    {
-        return Err(Error::Validation { reason: INVALID_REVISION.to_owned() });
-    }
-    repo.revparse_single(selected)
-        .and_then(|object| object.peel_to_commit())
-        .map_err(|error| git_err(OPERATION, error))
+    revparse_checked(repo, selected)?.peel_to_commit().map_err(|error| match error.code() {
+        ErrorCode::Peel => Error::RevisionNotCommit { revision: selected.to_owned() },
+        _ => git_err(OPERATION, error),
+    })
 }
 
 fn parent_path(
@@ -139,6 +139,43 @@ pub fn file_history(
     file_history_with_index(repo_path, path, revision, None, checkpoint)
 }
 
+pub(crate) struct TrackedFile {
+    pub path: Vec<u8>,
+    pub id: git2::Oid,
+    pub mode: i32,
+}
+
+pub(crate) fn tracked_files(
+    repo: &Repository,
+    revision: Option<&str>,
+) -> Result<Vec<TrackedFile>, Error> {
+    let mut files = Vec::new();
+    if let Some(revision) = revision {
+        let tree = revision_commit(repo, Some(revision))?
+            .tree()
+            .map_err(|error| git_err(OPERATION, error))?;
+        tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+            if entry.kind() != Some(ObjectType::Tree) {
+                files.push(TrackedFile {
+                    path: [root.as_bytes(), entry.name_bytes()].concat(),
+                    id: entry.id(),
+                    mode: entry.filemode(),
+                });
+            }
+            TreeWalkResult::Ok
+        })
+        .map_err(|error| git_err(OPERATION, error))?;
+    } else {
+        let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+        files.extend(index.iter().map(|entry| TrackedFile {
+            path: entry.path,
+            id: entry.id,
+            mode: entry.mode as i32,
+        }));
+    }
+    Ok(files)
+}
+
 pub fn list_files(
     repo_path: &str,
     revision: Option<&str>,
@@ -146,30 +183,12 @@ pub fn list_files(
 ) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
     let pathspec = Pathspec::new(pathspecs).map_err(|error| git_err(OPERATION, error))?;
-    let mut raw_paths: Vec<Vec<u8>> = Vec::new();
-    if let Some(revision) = revision {
-        let tree = revision_commit(&repo, Some(revision))?
-            .tree()
-            .map_err(|error| git_err(OPERATION, error))?;
-        tree.walk(TreeWalkMode::PreOrder, |root, entry| {
-            if entry.kind() != Some(ObjectType::Tree) {
-                raw_paths.push([root.as_bytes(), entry.name_bytes()].concat());
-            }
-            TreeWalkResult::Ok
-        })
-        .map_err(|error| git_err(OPERATION, error))?;
-    } else {
-        let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-        raw_paths.extend(index.iter().map(|entry| entry.path));
-    }
     let mut selected = BTreeSet::new();
-    let matching = raw_paths.iter().filter(|raw| {
-        pathspec.matches_path(Path::new(&*String::from_utf8_lossy(raw)), PathspecFlags::USE_CASE)
-    });
-    for raw in matching {
-        let path = std::str::from_utf8(raw)
-            .map_err(|_| refused(&String::from_utf8_lossy(raw), NON_UTF8_PATH))?;
-        selected.insert(path.to_owned());
+    for file in tracked_files(&repo, revision)?.iter().filter(|file| {
+        pathspec
+            .matches_path(Path::new(&*String::from_utf8_lossy(&file.path)), PathspecFlags::USE_CASE)
+    }) {
+        selected.insert(utf8_path(&file.path)?);
     }
     Ok(selected.into_iter().collect())
 }

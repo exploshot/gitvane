@@ -22,7 +22,6 @@ const DATE_BIN_COUNT: usize = 64;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
 const REVISION_BYTES: usize = 4096;
-const GREP_PATTERN_BYTES: usize = 4096;
 const SUBJECT_BYTES: usize = 16_384;
 const STAGED_PATHS: usize = 10_000;
 const STAGED_PATH_BYTES: usize = 4096;
@@ -294,7 +293,7 @@ impl ReadOperation {
             }
             Self::GrepTree { pattern, revision, pathspecs } => {
                 !pattern.is_empty()
-                    && pattern.len() <= GREP_PATTERN_BYTES
+                    && pattern.len() <= git_engine::MAX_GREP_PATTERN_BYTES
                     && pathspecs_valid(pathspecs)
                     && optional_revision(revision.as_deref())
             }
@@ -378,7 +377,7 @@ impl ReadOperation {
             }
             Self::ResolveRevision { revision, .. }
             | Self::BranchesContaining { revision }
-            | Self::ReadObject { object: revision } => {
+            | Self::ReadObject { object: revision, .. } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES
                     && !revision.chars().any(char::is_control)
@@ -751,6 +750,14 @@ impl ReadResult {
             (Self::ListFiles(paths), ReadOperation::ListFiles { .. }) => {
                 paths.iter().all(|path| file_path(path))
             }
+            (Self::ListTree(entries), ReadOperation::ListTree { .. }) => {
+                entries.len() <= git_engine::MAX_TREE_ENTRIES
+                    && entries.iter().all(|entry| file_path(&entry.path))
+            }
+            (Self::GrepTree(report), ReadOperation::GrepTree { .. }) => {
+                report.matches.len() <= git_engine::MAX_GREP_MATCHES
+                    && report.matches.iter().all(|found| file_path(&found.path))
+            }
             (
                 Self::Remotes(_)
                 | Self::ResolveRepositoryProviderLink(_)
@@ -802,8 +809,6 @@ impl ReadResult {
                 | Self::FileAtRevision(_)
                 | Self::FileBlame(_)
                 | Self::ReadObject(_)
-                | Self::ListTree(_)
-                | Self::GrepTree(_)
                 | Self::Stashes(_)
                 | Self::StashShowConfig(_)
                 | Self::StashShowPatch(_)

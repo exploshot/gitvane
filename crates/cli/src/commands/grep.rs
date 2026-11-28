@@ -18,10 +18,8 @@ pub async fn run(
         .into_grep_tree()?;
     let mut text = String::new();
     for found in &report.matches {
-        text.push_str(&format!(
-            "{}{SEPARATOR}{}{SEPARATOR}{}{NEWLINE}",
-            found.path, found.line, found.text
-        ));
+        super::ls_files::push_quoted(&mut text, &found.path);
+        text.push_str(&format!("{SEPARATOR}{}{SEPARATOR}{}{NEWLINE}", found.line, found.text));
     }
     Output::new(COMMAND, &OperationResult { operation: COMMAND, data: report }, text)
 }

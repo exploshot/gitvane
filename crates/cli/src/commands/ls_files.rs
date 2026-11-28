@@ -31,7 +31,7 @@ pub async fn run(
     Ok(output)
 }
 
-fn push_quoted(text: &mut String, path: &str) {
+pub(crate) fn push_quoted(text: &mut String, path: &str) {
     let start = text.len();
     for byte in path.bytes() {
         match byte {

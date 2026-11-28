@@ -70,6 +70,22 @@ pub fn repository() -> Fixture {
     Fixture { temp, path, repo, head }
 }
 
+pub fn commit_file(fixture: &Fixture, relative: &str, content: &str) {
+    let full = fixture.path.join(relative);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(&full, content).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(relative)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "add file", &tree, &[&parent])
+        .unwrap();
+}
+
 pub fn create_contained_branch(fixture: &Fixture, name: &str) {
     let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     let tree = parent.tree().unwrap();

@@ -6,7 +6,10 @@ const COMMAND: &str = "cat-file";
 const NEWLINE: char = '\n';
 
 pub async fn run(target: &Target, object: String, kind_only: bool) -> Result<Output, Failure> {
-    let read = target.read(ReadOperation::ReadObject { object }).await?.into_read_object()?;
+    let read = target
+        .read(ReadOperation::ReadObject { object, content: !kind_only })
+        .await?
+        .into_read_object()?;
     if kind_only {
         let text = format!("{}{NEWLINE}", read.kind);
         return Output::new(

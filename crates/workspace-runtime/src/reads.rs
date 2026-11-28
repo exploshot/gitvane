@@ -335,6 +335,7 @@ pub enum ReadOperation {
     },
     ReadObject {
         object: String,
+        content: bool,
     },
     ListTree {
         revision: String,
@@ -1783,8 +1784,8 @@ fn dispatch_read(
         ReadOperation::ListFiles { revision, pathspecs } => Ok(ReadResult::ListFiles(
             git_engine::list_files(path, revision.as_deref(), &pathspecs)?,
         )),
-        ReadOperation::ReadObject { object } => {
-            Ok(ReadResult::ReadObject(git_engine::read_object(path, &object)?))
+        ReadOperation::ReadObject { object, content } => {
+            Ok(ReadResult::ReadObject(git_engine::read_object(path, &object, content)?))
         }
         ReadOperation::ListTree { revision, path: tree_path, recursive } => {
             Ok(ReadResult::ListTree(git_engine::list_tree(
@@ -1795,7 +1796,7 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::GrepTree { pattern, revision, pathspecs } => Ok(ReadResult::GrepTree(
-            git_engine::grep_tree(path, &pattern, revision.as_deref(), &pathspecs)?,
+            git_engine::grep_tree(path, &pattern, revision.as_deref(), &pathspecs, checkpoint)?,
         )),
         ReadOperation::FileBlame { path: file, revision } => {
             progress(0, None)?;

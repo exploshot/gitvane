@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{TRACKED, assert_failure, assert_success, gv_in, json_in};
+use common::{TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in};
 
 #[test]
 fn cat_file_prints_object_types() {
@@ -41,8 +41,20 @@ fn cat_file_pretty_prints_blob_commit_and_tree() {
 fn cat_file_reports_unknown_object_and_requires_one_mode() {
     let fixture = common::repository();
     let (exit, reply) = json_in(&fixture.path, ["cat-file", "-t", "missing-object"]);
-    assert_eq!(exit, 4);
+    assert_eq!(exit, 3);
     assert_failure(&reply, "revision_not_found", "not_found");
     assert!(!gv_in(&fixture.path, ["cat-file", "HEAD"]).status.success());
     assert!(!gv_in(&fixture.path, ["cat-file", "-t", "-p", "HEAD"]).status.success());
+}
+
+#[test]
+fn cat_file_types_a_binary_blob_that_pretty_print_refuses() {
+    let fixture = common::repository();
+    commit_file(&fixture, "binary.dat", "a\0b");
+    let (exit, reply) = json_in(&fixture.path, ["cat-file", "-t", "HEAD:binary.dat"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["data"], "blob");
+    let (exit, reply) = json_in(&fixture.path, ["cat-file", "-p", "HEAD:binary.dat"]);
+    assert_ne!(exit, 0);
+    assert_failure(&reply, "file_inspection_refused", "unsupported");
 }

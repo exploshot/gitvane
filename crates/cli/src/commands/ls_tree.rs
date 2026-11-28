@@ -22,7 +22,7 @@ pub async fn run(
         if !name_only {
             text.push_str(&format!("{} {} {}{TAB}", entry.mode, entry.kind, entry.oid));
         }
-        text.push_str(&entry.path);
+        super::ls_files::push_quoted(&mut text, &entry.path);
         text.push(NEWLINE);
     }
     Output::new(COMMAND, &OperationResult { operation: COMMAND, data: entries }, text)

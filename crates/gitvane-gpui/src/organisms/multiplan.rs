@@ -350,7 +350,7 @@ fn dependencies(
         .flex()
         .flex_col()
         .gap_3()
-        .children((!view.linked).then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
+        .children(view.nodes().next().is_none().then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
         .children(view.path_line.clone().map(|line| badge(line, BadgeTone::Warning)))
         .children(view.cycle_line.clone().map(|line| badge(line, BadgeTone::Danger)))
         .child(

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Div, div, px};
+use gpui::{App, ClickEvent, Div, Window, div, px};
 
-use crate::atoms::{BadgeTone, ClickHandler, badge, muted_text};
+use crate::atoms::{BadgeTone, badge, muted_text};
 use crate::model::MultiplanNextView;
 use crate::molecules::{inline_row, multiplan_board_row};
 use crate::theme;
@@ -9,7 +9,7 @@ use crate::theme;
 pub fn multiplan_rank_row(
     next: &MultiplanNextView,
     id: impl Into<gpui::ElementId>,
-    on_open: ClickHandler,
+    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     div().flex().flex_col().gap_1().child(muted_text(next.reason_line.clone())).child(
         inline_row()

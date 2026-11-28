@@ -16,6 +16,7 @@ pub(crate) fn multiplan_meta_text(text: impl Into<SharedString>, scale: f32) -> 
 pub fn multiplan_repository_label(label: &MultiplanRepositoryLabel, scale: f32) -> Div {
     div()
         .flex()
+        .flex_1()
         .min_w_0()
         .items_baseline()
         .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
@@ -23,8 +24,7 @@ pub fn multiplan_repository_label(label: &MultiplanRepositoryLabel, scale: f32) 
             div()
                 .text_size(px(theme::TYPE_ROW_SECONDARY_PX * scale))
                 .text_color(rgb(theme::palette().text_secondary))
-                .min_w_0()
-                .truncate()
+                .flex_none()
                 .child(SharedString::from(label.name.clone())),
         )
         .children(label.path.clone().map(|path| {
@@ -51,7 +51,7 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
-                .child(meta(&row.key).min_w_0().truncate())
+                .children((row.key != row.title).then(|| meta(&row.key).min_w_0().truncate()))
                 .child(
                     div()
                         .flex_1()
@@ -65,7 +65,7 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
                 .flex()
                 .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
                 .child(multiplan_repository_label(&row.repository, scale))
-                .child(meta(&row.group).min_w_0().truncate()),
+                .child(meta(&row.group).flex_none()),
         )
         .child(
             div()

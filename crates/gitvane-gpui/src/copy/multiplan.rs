@@ -52,8 +52,16 @@ pub const MULTIPLAN_READ_UNREAD: &str = "Unread";
 pub const MULTIPLAN_READ_READ: &str = "Read";
 pub const MULTIPLAN_READ_CHANGED: &str = "Changed";
 
+fn counted(count: usize, singular: &str, plural: &str) -> String {
+    format!("{count} {}", if count == 1 { singular } else { plural })
+}
+
 pub fn multiplan_totals(prs: usize, repositories: usize, approved: usize) -> String {
-    format!("{prs} PRs · {repositories} repositories · {approved} approved")
+    format!(
+        "{} · {} · {approved} approved",
+        counted(prs, "PR", "PRs"),
+        counted(repositories, "repository", "repositories")
+    )
 }
 
 pub fn multiplan_open_questions(count: usize) -> String {

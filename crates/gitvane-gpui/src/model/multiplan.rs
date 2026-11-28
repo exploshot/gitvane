@@ -218,7 +218,6 @@ pub struct MultiplanGraphView {
     pub columns: Vec<MultiplanStepColumn>,
     edges: Vec<MultiplanEdgeView>,
     scene: Scene,
-    pub linked: bool,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
 }
@@ -632,14 +631,7 @@ impl MultiplanGraphView {
             .collect();
         let scene =
             Scene::new((0..rects.len()).collect(), rects, scene_edges, frames).with_routes(routes);
-        Ok(Self {
-            columns,
-            edges,
-            scene,
-            linked: !graph.blocking_edges.is_empty() || !graph.relates_edges.is_empty(),
-            path_line,
-            cycle_line,
-        })
+        Ok(Self { columns, edges, scene, path_line, cycle_line })
     }
 }
 

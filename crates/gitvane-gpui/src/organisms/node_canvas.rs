@@ -540,7 +540,7 @@ pub fn framed_canvas(
         .child(canvas_frame(focus, bounds, body, on_action))
 }
 
-pub fn canvas_frame(
+fn canvas_frame(
     focus: &FocusHandle,
     bounds: &CanvasBounds,
     body: Div,

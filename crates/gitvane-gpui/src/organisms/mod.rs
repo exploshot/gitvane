@@ -145,8 +145,8 @@ pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
 pub use multiplan_panel::PanelHandlers;
 pub use node_canvas::{
-    CanvasAction, CanvasHandler, HunkSource, NodeCanvas, canvas_frame, canvas_layers,
-    framed_canvas, node_canvas, visible_cards, wire_layer,
+    CanvasAction, CanvasHandler, HunkSource, NodeCanvas, canvas_layers, framed_canvas, node_canvas,
+    visible_cards, wire_layer,
 };
 pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,

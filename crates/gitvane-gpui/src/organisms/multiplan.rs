@@ -304,7 +304,7 @@ fn pr_panel(
 fn graph_node(
     node: &MultiplanGraphNodeView,
     focused: bool,
-    rect: &Rect,
+    rect: Rect,
     scale: f32,
 ) -> impl IntoElement {
     surface(SurfaceVariant::Standard)
@@ -350,7 +350,7 @@ fn dependencies(
     let scene = view.scene();
     let cards = visible_cards(scene, canvas.viewport, |slot, rect| {
         let node = view.nodes().nth(slot)?;
-        Some(graph_node(node, focus == Some(node.row.id.as_str()), &rect, canvas.viewport.scale))
+        Some(graph_node(node, focus == Some(node.row.id.as_str()), rect, canvas.viewport.scale))
     });
     let body =
         canvas_layers(canvas.viewport, scene, None, cards, canvas.bounds, canvas.on_canvas, false);

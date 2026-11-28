@@ -187,10 +187,13 @@ pub(crate) fn tree_without_intent_to_add(
     committed.write_tree_to(repo).map_err(|err| git_err("index_write_tree", err))
 }
 
-pub(crate) fn staged_tree(repo: &Repository) -> Result<git2::Tree<'_>, Error> {
-    let index = repo.index().map_err(|err| git_err("repo_index", err))?;
+pub(crate) fn staged_tree(
+    repo: &Repository,
+    map_git_error: impl Fn(git2::Error) -> Error,
+) -> Result<git2::Tree<'_>, Error> {
+    let index = repo.index().map_err(&map_git_error)?;
     let tree_oid = tree_without_intent_to_add(repo, &index)?;
-    repo.find_tree(tree_oid).map_err(|err| git_err("find_tree", err))
+    repo.find_tree(tree_oid).map_err(map_git_error)
 }
 
 fn write_commit(

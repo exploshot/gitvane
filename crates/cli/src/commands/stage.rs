@@ -182,7 +182,7 @@ pub async fn restore(paths: Vec<String>, yes: bool, target: &Target) -> Result<O
     if !yes {
         return Err(Error::Validation { reason: RESTORE_CONFIRM_REQUIRED.to_owned() }.into());
     }
-    let paths = path_arguments(paths, target)?;
+    let paths = path_arguments(&paths, target)?;
     let result = target.mutate(MutationOperation::RestorePaths { paths }).await?;
     let MutationResult::RestorePaths(paths) = result else {
         return Err(crate::reply::result_mismatch(RESTORE_COMMAND));

@@ -2323,7 +2323,8 @@ fn finish_commit(
 }
 
 fn amend_edit_commit(repository: &Repository) -> Result<Oid, Error> {
-    let tree = crate::commit::staged_tree(repository)?;
+    let tree =
+        crate::commit::staged_tree(repository, |err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     let head = head_commit_at(repository, REBASE_AMEND_STEP)?;
     head.amend(Some(DETACHED_HEAD_REF), None, None, None, None, Some(&tree))
         .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))
@@ -3026,7 +3027,9 @@ fn commit_cherry_pick(
     source_commit: &Commit<'_>,
     message: &str,
 ) -> Result<Oid, Error> {
-    let tree = crate::commit::staged_tree(repository)?;
+    let tree = crate::commit::staged_tree(repository, |err| {
+        rebase_git_error(REBASE_CHERRY_PICK_STEP, err)
+    })?;
     let parent = head_commit_at(repository, REBASE_CHERRY_PICK_STEP)?;
     let committer = source
         .committer_from_env()
@@ -3041,7 +3044,8 @@ fn amend_cherry_pick(
     source_commit: &Commit<'_>,
     action: RebaseAction,
 ) -> Result<Oid, Error> {
-    let tree = crate::commit::staged_tree(repository)?;
+    let tree =
+        crate::commit::staged_tree(repository, |err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     let head = head_commit_at(repository, REBASE_AMEND_STEP)?;
     let message = match action {
         RebaseAction::Squash => {

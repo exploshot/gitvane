@@ -6,6 +6,7 @@ use shared_types::{BranchRef, BranchRemoteContainment, RefKind};
 
 use crate::branches::list_branch_refs;
 use crate::repository::{git_err, open_repository};
+use crate::revision::resolve_revision;
 
 const OPERATION: &str = "branch_containment";
 const WORD_BITS: usize = u64::BITS as usize;
@@ -42,6 +43,24 @@ pub fn list_branch_remote_containment(
             })
         })
         .collect()
+}
+
+pub fn list_branches_containing(repo_path: &str, revision: &str) -> Result<Vec<BranchRef>, Error> {
+    let target = parse_oid(&resolve_revision(repo_path, revision)?)?;
+    let repo = open_repository(repo_path)?;
+    let mut containing = Vec::new();
+    for branch in list_branch_refs(repo_path)? {
+        if matches!(branch.kind, RefKind::Tag) {
+            continue;
+        }
+        let tip = parse_oid(&branch.target_sha)?;
+        let contains = tip == target
+            || repo.graph_descendant_of(tip, target).map_err(|error| git_err(OPERATION, error))?;
+        if contains {
+            containing.push(branch);
+        }
+    }
+    Ok(containing)
 }
 
 fn parse_oid(sha: &str) -> Result<Oid, Error> {

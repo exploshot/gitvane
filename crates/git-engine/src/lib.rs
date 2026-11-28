@@ -117,7 +117,7 @@ pub use agent_worktrees::{
     position_agent_worktree, recover_agent_worktree_microvm_gitdir, refuse_filtered_agent_worktree,
     remove_clean_agent_worktree, remove_terminal_agent_worktree, validate_agent_worktree_directory,
 };
-pub use branch_containment::list_branch_remote_containment;
+pub use branch_containment::{list_branch_remote_containment, list_branches_containing};
 pub use branch_fast_forward::fast_forward_branch;
 pub use branch_hygiene::protected_worktree_base_branches;
 pub use branch_integration::{

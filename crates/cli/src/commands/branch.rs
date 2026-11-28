@@ -356,6 +356,8 @@ pub enum BranchCommand {
     List {
         #[arg(help = "List local branches with the remote branches containing their heads", long)]
         contained_in_remote: bool,
+        #[arg(help = "List branches whose head contains this revision", long, value_name = "REV", conflicts_with = "contained_in_remote", value_parser = crate::parse_text)]
+        contains: Option<String>,
     },
     #[command(about = CREATE_ABOUT)]
     Create {
@@ -511,8 +513,13 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                 classify_hygiene(target, base, stale_after_days, HYGIENE_COMMAND).await
             }
         }
-        BranchCommand::List { contained_in_remote: false } => list(target).await,
-        BranchCommand::List { contained_in_remote: true } => list_contained(target).await,
+        BranchCommand::List { contained_in_remote: false, contains: None } => list(target).await,
+        BranchCommand::List { contained_in_remote: true, contains: None } => {
+            list_contained(target).await
+        }
+        BranchCommand::List { contains: Some(revision), .. } => {
+            list_containing(target, revision).await
+        }
         BranchCommand::Create { name, start, checkout } => {
             create(target, name, start, checkout).await
         }
@@ -841,6 +848,14 @@ async fn cleanup_branches(
 
 async fn list(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::Branches {}).await?;
+    let ReadResult::Branches(branches) = &result else {
+        return Err(result_mismatch(LIST_COMMAND));
+    };
+    Output::new(LIST_COMMAND, &result, views::branches(branches))
+}
+
+async fn list_containing(target: &Target, revision: String) -> Result<Output, Failure> {
+    let result = target.read(ReadOperation::BranchesContaining { revision }).await?;
     let ReadResult::Branches(branches) = &result else {
         return Err(result_mismatch(LIST_COMMAND));
     };

@@ -253,6 +253,9 @@ pub enum ReadOperation {
     Branches {},
     BranchRefs {},
     BranchRemoteContainment {},
+    BranchesContaining {
+        revision: String,
+    },
     PrepareBranchCleanup {
         base_ref: String,
         stale_after_days: u32,
@@ -523,6 +526,7 @@ impl ReadOperation {
             Self::Branches { .. } => "list_branches",
             Self::BranchRefs { .. } => "list_branch_refs",
             Self::BranchRemoteContainment { .. } => "list_branch_remote_containment",
+            Self::BranchesContaining { .. } => "list_branches_containing",
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
             Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
@@ -616,6 +620,7 @@ impl ReadOperation {
             Self::Branches { .. } => GitOperationKind::BackgroundRead,
             Self::BranchRefs { .. } => GitOperationKind::Read,
             Self::BranchRemoteContainment { .. } => GitOperationKind::HeavyRead,
+            Self::BranchesContaining { .. } => GitOperationKind::Read,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
@@ -825,7 +830,9 @@ impl ReadResult {
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
                 | (
                     Self::Branches(_),
-                    ReadOperation::Branches { .. } | ReadOperation::BranchRefs { .. }
+                    ReadOperation::Branches { .. }
+                        | ReadOperation::BranchRefs { .. }
+                        | ReadOperation::BranchesContaining { .. }
                 )
                 | (Self::BranchRemoteContainment(_), ReadOperation::BranchRemoteContainment { .. })
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
@@ -1604,6 +1611,9 @@ fn dispatch_read(
         ReadOperation::BranchRemoteContainment {} => {
             git_engine::list_branch_remote_containment(path)
                 .map(ReadResult::BranchRemoteContainment)
+        }
+        ReadOperation::BranchesContaining { revision } => {
+            Ok(ReadResult::Branches(git_engine::list_branches_containing(path, &revision)?))
         }
         ReadOperation::BranchRefs {} => {
             Ok(ReadResult::Branches(git_engine::list_branch_refs(path)?))

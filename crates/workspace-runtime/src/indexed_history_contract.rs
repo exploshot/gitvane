@@ -319,6 +319,7 @@ impl ReadOperation {
             | Self::Branches { .. }
             | Self::BranchRefs { .. }
             | Self::BranchRemoteContainment { .. }
+            | Self::BranchesContaining { .. }
             | Self::Tags { .. }
             | Self::Status { .. }
             | Self::StatusSnapshot { .. }

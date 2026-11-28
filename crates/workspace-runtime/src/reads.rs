@@ -477,7 +477,6 @@ pub enum ReadResult {
     ListFiles(Vec<String>),
     ReadObject(git_engine::ObjectRead),
     ListTree(Vec<git_engine::TreeEntry>),
-    ArchiveTree(Vec<u8>),
     GrepTree(git_engine::GrepReport),
     FileBlame(FileBlame),
     GraphPage(GraphPage),
@@ -772,7 +771,6 @@ impl ReadResult {
         into_list_files => ListFiles: Vec<String>,
         into_read_object => ReadObject: git_engine::ObjectRead,
         into_list_tree => ListTree: Vec<git_engine::TreeEntry>,
-        into_archive_tree => ArchiveTree: Vec<u8>,
         into_grep_tree => GrepTree: git_engine::GrepReport,
         into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
@@ -895,11 +893,13 @@ impl ReadResult {
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
                 | (Self::FileHistory(_), ReadOperation::FileHistory { .. })
-                | (Self::FileAtRevision(_), ReadOperation::FileAtRevision { .. })
+                | (
+                    Self::FileAtRevision(_),
+                    ReadOperation::FileAtRevision { .. } | ReadOperation::ArchiveTree { .. },
+                )
                 | (Self::ListFiles(_), ReadOperation::ListFiles { .. })
                 | (Self::ReadObject(_), ReadOperation::ReadObject { .. })
                 | (Self::ListTree(_), ReadOperation::ListTree { .. })
-                | (Self::ArchiveTree(_), ReadOperation::ArchiveTree { .. })
                 | (Self::GrepTree(_), ReadOperation::GrepTree { .. })
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
@@ -1804,7 +1804,7 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::ArchiveTree { revision, format } => {
-            Ok(ReadResult::ArchiveTree(git_engine::archive_tree(path, &revision, format)?))
+            Ok(ReadResult::FileAtRevision(git_engine::archive_tree(path, &revision, format)?))
         }
         ReadOperation::GrepTree { pattern, revision, pathspecs } => Ok(ReadResult::GrepTree(
             git_engine::grep_tree(path, &pattern, revision.as_deref(), &pathspecs, checkpoint)?,

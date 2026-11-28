@@ -760,7 +760,7 @@ impl ReadResult {
                             && git_engine::is_canonical_oid(&entry.oid)
                     })
             }
-            (Self::ArchiveTree(archive), ReadOperation::ArchiveTree { .. }) => {
+            (Self::FileAtRevision(archive), ReadOperation::ArchiveTree { .. }) => {
                 archive.len() <= git_engine::MAX_ARCHIVE_BYTES
             }
             (Self::GrepTree(report), ReadOperation::GrepTree { .. }) => {

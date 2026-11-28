@@ -48,9 +48,8 @@ pub async fn run(
     format: git_engine::ArchiveFormat,
     output: String,
 ) -> Result<Output, Failure> {
-    let archive =
-        target.read(ReadOperation::ArchiveTree { revision: revision.clone(), format }).await?;
-    let bytes = archive.into_archive_tree()?;
+    let read = ReadOperation::ArchiveTree { revision: revision.clone(), format };
+    let bytes = target.read(read).await?.into_file_at_revision()?;
     write_atomically(Path::new(&output), &bytes)?;
     let text = format!("{output}{NEWLINE}");
     let data = ArchiveWritten { revision, output, bytes: bytes.len() };

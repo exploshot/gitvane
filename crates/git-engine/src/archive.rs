@@ -40,8 +40,8 @@ impl ArchiveFormat {
     }
 }
 
-fn io_failure(error: io::Error, revision: &str) -> Error {
-    match error.kind() {
+fn io_failure(revision: &str) -> impl Fn(io::Error) -> Error + '_ {
+    move |error| match error.kind() {
         io::ErrorKind::FileTooLarge => refused(revision, ARCHIVE_TOO_LARGE),
         io::ErrorKind::QuotaExceeded => refused(revision, ARCHIVE_INPUT_TOO_LARGE),
         _ => Error::Repo { operation: OPERATION, path: None, detail: error.to_string() },
@@ -66,7 +66,6 @@ impl<W: Write> Write for CappedWriter<W> {
 fn write_archive<W: Write>(repo_path: &str, revision: &str, sink: W) -> Result<W, Error> {
     let repo = open_repository(repo_path)?;
     let tree = revision_tree(&repo, revision)?;
-    let io_failure = |error| io_failure(error, revision);
     let entries = walk_entries(
         &tree,
         true,
@@ -98,15 +97,16 @@ fn write_archive<W: Write>(repo_path: &str, revision: &str, sink: W) -> Result<W
                 .map_err(|_| refused(&display, NON_UTF8_SYMLINK_TARGET))?;
             header.set_entry_type(EntryType::Symlink);
             header.set_mode(PERMISSION_MASK);
-            builder.append_link(&mut header, path, target).map_err(io_failure)?;
+            header.set_size(0);
+            builder.append_link(&mut header, path, target).map_err(io_failure(revision))?;
             continue;
         }
         header.set_entry_type(EntryType::Regular);
         header.set_mode(mode & PERMISSION_MASK);
         header.set_size(content.len() as u64);
-        builder.append_data(&mut header, path, content).map_err(io_failure)?;
+        builder.append_data(&mut header, path, content).map_err(io_failure(revision))?;
     }
-    builder.into_inner().map_err(io_failure)
+    builder.into_inner().map_err(io_failure(revision))
 }
 
 pub fn archive_tree(
@@ -122,7 +122,7 @@ pub fn archive_tree(
             let input =
                 CappedWriter(encoder, 0, MAX_ARCHIVE_INPUT_BYTES, io::ErrorKind::QuotaExceeded);
             let encoder = write_archive(repo_path, revision, input)?.0;
-            Ok(encoder.finish().map_err(|error| io_failure(error, revision))?.0)
+            Ok(encoder.finish().map_err(io_failure(revision))?.0)
         }
     }
 }

@@ -1,13 +1,11 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
 use gpui::{Div, Entity, SharedString, div, px};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, Stroke, SurfaceVariant,
-    TextEditHandler, badge, button, count_badge, edge_layer, heading, input_field, meta_text,
-    muted_text, pressable, section_title, surface, text_input, toggle,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
+    badge, button, count_badge, edge_layer, heading, input_field, meta_text, muted_text, pressable,
+    section_title, surface, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -321,7 +319,7 @@ fn dependencies(
     on_pick: &dyn Fn(&str) -> ClickHandler,
     side: Option<Div>,
 ) -> Div {
-    let strokes: Rc<[Stroke]> = view.strokes().into();
+    let (segments, arrows) = view.strokes();
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()
@@ -341,7 +339,7 @@ fn dependencies(
                         .flex()
                         .items_start()
                         .gap(px(theme::MULTIPLAN_COLUMN_GAP_PX))
-                        .child(edge_layer(Rc::clone(&strokes), strokes))
+                        .child(edge_layer(segments.into(), arrows.into()))
                         .children(
                             view.columns.iter().map(|column| step_column(column, focus, on_pick)),
                         ),

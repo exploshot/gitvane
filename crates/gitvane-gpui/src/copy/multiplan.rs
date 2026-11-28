@@ -5,6 +5,7 @@ pub const JOB_LOADING_MULTIPLAN: &str = "Loading multiplan";
 pub const MULTIPLAN_LIST_FAILED: &str = "Could not load multiplans";
 pub const MULTIPLAN_LOAD_FAILED: &str = "Could not load the multiplan";
 pub const MULTIPLAN_MISSING_PR: &str = "Multiplan PR unavailable";
+pub const MULTIPLAN_UNROUTABLE_EDGE: &str = "Multiplan dependency cannot be routed";
 pub const MULTIPLAN_MISSING_GROUP: &str = "Multiplan group unavailable";
 pub const MULTIPLAN_EMPTY: &str = "No multiplans";
 pub const MULTIPLAN_REASON_SEPARATOR: &str = " · ";

@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, div, px};
+use gpui::{Div, SharedString, div, px};
 
 use crate::atoms::{BadgeTone, ClickHandler, badge, muted_text};
 use crate::model::MultiplanNextView;
@@ -8,7 +8,7 @@ use crate::theme;
 
 pub fn multiplan_rank_row(
     next: &MultiplanNextView,
-    id: gpui::SharedString,
+    id: SharedString,
     on_open: ClickHandler,
 ) -> Div {
     div().flex().flex_col().gap_1().child(muted_text(next.reason_line.clone())).child(

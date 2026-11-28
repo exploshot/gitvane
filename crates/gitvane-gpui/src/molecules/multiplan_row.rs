@@ -17,14 +17,14 @@ pub fn multiplan_repository_label(label: &MultiplanRepositoryLabel, scale: f32) 
     div()
         .flex()
         .min_w_0()
-        .overflow_hidden()
         .items_baseline()
         .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
         .child(
             div()
                 .text_size(px(theme::TYPE_ROW_SECONDARY_PX * scale))
                 .text_color(rgb(theme::palette().text_secondary))
-                .flex_none()
+                .min_w_0()
+                .truncate()
                 .child(SharedString::from(label.name.clone())),
         )
         .children(label.path.clone().map(|path| {

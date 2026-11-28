@@ -1,3 +1,5 @@
+use super::plural;
+
 pub const JOB_LOADING_DEPENDENCIES: &str = "Loading dependency analysis";
 pub const DEPENDENCY_FAILED: &str = "Dependency analysis failed";
 pub const DEPENDENCY_STATUS_CLEAR: &str = "No known vulnerabilities found";
@@ -65,10 +67,6 @@ pub const DEPENDENCY_REMOVED: &str = "Removed dependencies";
 pub const DEPENDENCY_INCOMPARABLE: &str = "Incomparable dependencies";
 const DEPENDENCY_SEPARATOR: &str = " · ";
 const DEPENDENCY_ARROW: &str = "→";
-
-pub(super) fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
-}
 
 pub fn dependency_summary_line(dependencies: usize, advisories: usize, clear: bool) -> String {
     let mut parts = vec![plural(dependencies, "dependency", "dependencies")];

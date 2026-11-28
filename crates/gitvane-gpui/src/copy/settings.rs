@@ -222,10 +222,9 @@ const EFFECT_LINE_SEPARATOR: &str = ": ";
 pub fn effect_session_tabs(session: SavedSession) -> String {
     match session {
         SavedSession::Absent | SavedSession::Tabs(0) => EFFECT_SESSION_NONE.to_owned(),
-        SavedSession::Tabs(count) => format!(
-            "{} will be restored on the next launch.",
-            super::dependency_insights::plural(count, "tab", "tabs")
-        ),
+        SavedSession::Tabs(count) => {
+            format!("{} will be restored on the next launch.", super::plural(count, "tab", "tabs"))
+        }
     }
 }
 

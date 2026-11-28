@@ -1,3 +1,5 @@
+use super::plural;
+
 pub const MENU_SELECT_COMMIT: &str = "Select commit";
 pub const MENU_DELETE_REMOTE_BRANCH: &str = "Delete remote branch";
 pub const MENU_REASON_REMOTE_DELETE: &str =
@@ -202,16 +204,12 @@ pub const MENU_DELETE_FOLDER_BRANCHES: &str = "Delete local branches in folder";
 pub const MENU_DELETE_FOLDER_REMOTE_BRANCHES: &str = "Delete remote branches in folder";
 pub const MENU_REASON_FOLDER_NOTHING_DELETABLE: &str = "No branch in this folder can be deleted";
 
-fn plural_branches(count: usize) -> String {
-    format!("{count} {}", if count == 1 { "branch" } else { "branches" })
-}
-
 pub fn menu_delete_folder_branches(count: usize) -> String {
-    format!("Delete {} in folder", plural_branches(count))
+    format!("Delete {} in folder", plural(count, "branch", "branches"))
 }
 
 pub fn menu_delete_folder_remote_branches(count: usize) -> String {
-    format!("Delete {} on remote in folder", plural_branches(count))
+    format!("Delete {} on remote in folder", plural(count, "branch", "branches"))
 }
 
 pub fn folder_subject(prefix: &str, count: usize, remote: Option<&str>, skipped: usize) -> String {
@@ -221,5 +219,5 @@ pub fn folder_subject(prefix: &str, count: usize, remote: Option<&str>, skipped:
     } else {
         format!(", {skipped} skipped (checked out or in a worktree)")
     };
-    format!("{} in {prefix}{location}{skipped}", plural_branches(count))
+    format!("{} in {prefix}{location}{skipped}", plural(count, "branch", "branches"))
 }

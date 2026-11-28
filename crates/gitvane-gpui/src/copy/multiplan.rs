@@ -1,4 +1,4 @@
-use super::dependency_insights::plural;
+use super::plural;
 
 pub const MULTIPLAN_TAB: &str = "Multiplan";
 pub const MULTIPLAN_LOADING: &str = "Loading multiplans…";

@@ -274,6 +274,7 @@ fn state_body(
                     ))
                     .child(muted_text(copy::MULTIPLAN_APPROVAL_CONFIRM)),
             )
+            .children(reason(approval))
             .child(button(
                 ButtonKind::Primary,
                 MULTIPLAN_APPROVE_ID,
@@ -292,51 +293,51 @@ fn state_body(
         _ => copy::MULTIPLAN_START_ACTION,
     };
     let startable = approval.can_start && state != MultiplanDetailState::Approval;
-    body.children(reason(approval))
-        .children(
-            startable.then(|| {
+    body.child(
+        inline_row()
+            .children(startable.then(|| {
                 button(ButtonKind::Primary, MULTIPLAN_START_ID, start_label, true, on_start)
-            }),
-        )
-        .child(button(
-            ButtonKind::Ghost,
-            MULTIPLAN_ASK_ID,
-            match panel.ask {
-                Some(_) => copy::MULTIPLAN_CANCEL,
-                None => copy::MULTIPLAN_ASK_ACTION,
-            },
-            panel.can_ask,
-            on_ask(AskAction::Toggle),
-        ))
-        .children(panel.ask.as_ref().map(|ask| ask_form(ask, panel.can_ask, on_ask, on_ask_edit)))
+            }))
+            .child(button(
+                ButtonKind::Ghost,
+                MULTIPLAN_ASK_ID,
+                match panel.ask {
+                    Some(_) => copy::MULTIPLAN_CANCEL,
+                    None => copy::MULTIPLAN_ASK_ACTION,
+                },
+                panel.can_ask,
+                on_ask(AskAction::Toggle),
+            )),
+    )
+    .children(panel.ask.as_ref().map(|ask| ask_form(ask, panel.can_ask, on_ask, on_ask_edit)))
 }
 
 pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_>) -> AnyElement {
-    let Some((approval, panel)) =
-        tab.approval().filter(|approval| approval.summary.is_some()).zip(tab.panel())
+    let Some(((approval, panel), [previous, next])) = tab
+        .approval()
+        .filter(|approval| approval.summary.is_some())
+        .zip(tab.panel())
+        .zip(tab.neighbours())
     else {
         return pull_request_detail_empty();
     };
-    let (previous, next) = tab.neighbours();
     let MultiplanDetailHandlers { on_pick, on_close, on_mark_read, on_repository, panel: actions } =
         handlers;
     let on_action = actions.on_action;
-    let nav = |id, icon, label, target: Option<String>| {
-        target.map(|pr| {
-            icon_button(id, icon, label, IconButtonKind::Compact { enabled: true }, on_pick(&pr))
-        })
+    let nav = |id, icon, label, (target, enabled): (String, bool)| {
+        icon_button(id, icon, label, IconButtonKind::Compact { enabled }, on_pick(&target))
     };
     let render_question = |item: &MultiplanQuestionView| question(item, on_action);
     let toolbar = inline_row()
         .child(div().flex_1().min_w_0().child(section_title(panel.heading.clone())))
         .child(badge(panel.read.label.clone(), panel.read.tone))
-        .children(nav(
+        .child(nav(
             MULTIPLAN_PREVIOUS_ID,
             IconName::ChevronUp,
             copy::MULTIPLAN_PANEL_PREVIOUS,
             previous,
         ))
-        .children(nav(MULTIPLAN_NEXT_ID, IconName::ChevronDown, copy::MULTIPLAN_PANEL_NEXT, next))
+        .child(nav(MULTIPLAN_NEXT_ID, IconName::ChevronDown, copy::MULTIPLAN_PANEL_NEXT, next))
         .child(icon_button(
             MULTIPLAN_CLOSE_ID,
             IconName::X,
@@ -346,6 +347,7 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
         ));
     let body = div()
         .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
+        .children(panel.branch.clone().map(meta_text))
         .children(panel.repository.as_ref().map(|notice| {
             inline_row().child(badge(notice.pill.label.clone(), notice.pill.tone)).child(button(
                 ButtonKind::Secondary,
@@ -370,12 +372,12 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
             &panel.unblocks,
             on_pick,
         ))
-        .child(button(
+        .child(inline_row().child(button(
             ButtonKind::Ghost,
             MULTIPLAN_MARK_READ_ID,
             copy::MULTIPLAN_MARK_READ_ACTION,
             panel.can_mark_read,
             on_mark_read,
-        ));
+        )));
     detail_frame(div().child(toolbar), body).into_any_element()
 }

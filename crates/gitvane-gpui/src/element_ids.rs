@@ -372,7 +372,6 @@ pub const MULTIPLAN_RETRY_ID: &str = "multiplan-retry";
 pub const MULTIPLAN_REPOSITORY_FILTER_PREFIX: &str = "multiplan-repository-filter-";
 pub const MULTIPLAN_ADD_PRS_ID: &str = "multiplan-add-prs";
 pub const MULTIPLAN_WINDOW_ENABLED_ID: &str = "multiplan-window-enabled";
-pub const MULTIPLAN_STACK_ID: &str = "multiplan-stack";
 pub const MULTIPLAN_STACK_EMPTY_ID: &str = "multiplan-stack-empty";
 pub const MULTIPLAN_STACK_CANCEL_ID: &str = "multiplan-stack-cancel";
 pub const MULTIPLAN_WINDOW_APPLY_ID: &str = "multiplan-window-apply";

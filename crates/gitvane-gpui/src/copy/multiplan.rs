@@ -14,7 +14,6 @@ pub const MULTIPLAN_LOAD_FAILED: &str = "Could not load the multiplan";
 pub const MULTIPLAN_MISSING_PR: &str = "Multiplan PR unavailable";
 pub const MULTIPLAN_MISSING_GROUP: &str = "Multiplan group unavailable";
 pub const MULTIPLAN_EMPTY: &str = "No multiplans";
-pub const MULTIPLAN_REASON_SEPARATOR: &str = " · ";
 pub const MULTIPLAN_QUEUE: &str = "Work queue";
 pub const MULTIPLAN_ACTION_APPROVE: &str = "Approve";
 pub const MULTIPLAN_ACTION_VIEW: &str = "View";
@@ -22,8 +21,9 @@ pub const MULTIPLAN_SEARCH_PLACEHOLDER: &str = "Search work queue by key, title,
 pub const MULTIPLAN_NO_MATCH: &str = "No work queue PRs match this search.";
 pub const MULTIPLAN_NEXT: &str = "Do next";
 pub const MULTIPLAN_NO_PRS: &str = "No active PRs";
-pub const MULTIPLAN_NO_RANKED: &str = "No next PRs";
-pub const MULTIPLAN_MINUTES_UNKNOWN: &str = "Minutes unknown";
+pub const MULTIPLAN_NOTHING_NEXT: &str = "Nothing needs you. Queued builds run in the window.";
+pub const MULTIPLAN_THEN: &str = "Then";
+pub const MULTIPLAN_WHY_PAUSED: &str = "Approved. Builds are paused.";
 pub const MULTIPLAN_EMPTY_DETAIL: &str =
     "A multiplan groups open PRs, orders them by dependency and builds them overnight.";
 
@@ -46,9 +46,6 @@ pub const MULTIPLAN_CI_RUNNING: &str = "CI running";
 pub const MULTIPLAN_CI_FLAKY: &str = "CI flaky";
 pub const MULTIPLAN_CI_UNKNOWN: &str = "CI unknown";
 
-pub const MULTIPLAN_SIZE_S: &str = "Size S";
-pub const MULTIPLAN_SIZE_M: &str = "Size M";
-pub const MULTIPLAN_SIZE_L: &str = "Size L";
 pub const MULTIPLAN_READ_UNREAD: &str = "Unread";
 pub const MULTIPLAN_READ_READ: &str = "Read";
 pub const MULTIPLAN_READ_CHANGED: &str = "Changed";
@@ -69,24 +66,26 @@ pub fn multiplan_builds(start: &str) -> String {
     format!("Builds tonight {start}")
 }
 
-pub fn multiplan_unblocks(count: usize) -> String {
-    format!("Unblocks {count}")
+pub fn multiplan_why_answer(dependents: usize) -> String {
+    match dependents {
+        0 => "A planner question holds this build.".to_owned(),
+        _ => format!(
+            "A planner question holds this build and {}.",
+            plural(dependents, "dependent item", "dependent items")
+        ),
+    }
 }
 
-pub fn multiplan_extra_keys(count: usize) -> String {
-    format!("+{count}")
+pub fn multiplan_why_approve(revision: i64) -> String {
+    format!("Revision {revision} of the plan waits for your approval.")
 }
 
-pub fn multiplan_eligible(count: usize) -> String {
-    format!("{count} eligible")
+pub fn multiplan_why_window(start: &str) -> String {
+    format!("Approved. Builds when the window opens at {start}.")
 }
 
-pub fn multiplan_minutes(minutes: i64) -> String {
-    format!("{minutes} min")
-}
-
-pub fn multiplan_context(cost: u8) -> String {
-    format!("Context {cost}")
+pub fn multiplan_wants_merge(branch: &str) -> String {
+    format!("Wants to merge {branch}")
 }
 
 pub fn multiplan_matching(matching: usize, total: usize) -> String {
@@ -136,10 +135,6 @@ pub const MULTIPLAN_VERIFY_UPSTREAM_CI: &str = "upstream CI";
 
 pub fn multiplan_approve_branch(prefix: &str) -> String {
     format!("Target branch must start with {prefix}")
-}
-
-pub fn multiplan_approval_counts(pending: usize, changed: usize, approved: usize) -> String {
-    format!("{pending} pending · {changed} changed · {approved} approved")
 }
 
 pub fn multiplan_dotted(head: &str, tail: &str) -> String {
@@ -215,7 +210,7 @@ pub const JOB_CHANGING_MULTIPLAN_WINDOW: &str = "Changing build window";
 pub const MULTIPLAN_WINDOW_FAILED: &str = "Could not change the build window";
 pub const MULTIPLAN_ADD_ACTION: &str = "Add";
 pub const MULTIPLAN_NAME_PLACEHOLDER: &str = "Multiplan name";
-pub const MULTIPLAN_NO_WINDOW: &str = "No build window";
+pub const MULTIPLAN_SET_WINDOW: &str = "Set build window";
 pub const MULTIPLAN_GOAL_PLACEHOLDER: &str = "Programme goal";
 pub const MULTIPLAN_GOAL_ACTION: &str = "Save goal";
 pub const JOB_CHANGING_MULTIPLAN_GOAL: &str = "Changing goal";

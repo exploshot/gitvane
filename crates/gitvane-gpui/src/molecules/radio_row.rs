@@ -6,7 +6,7 @@ use crate::theme;
 
 fn radio(selected: bool) -> Div {
     let palette = theme::palette();
-    let edge = if selected { palette.accent } else { palette.border };
+    let edge = if selected { palette.accent } else { palette.control_border };
     div()
         .flex()
         .flex_none()

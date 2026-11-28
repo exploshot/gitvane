@@ -122,11 +122,8 @@ fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_
             node(
                 Node {
                     id: prefixed_id(MULTIPLAN_SWITCH_PREFIX, &choice.id),
-                    label: SharedString::from(copy::programme_nav_label(
-                        &choice.title,
-                        choice.needs_you,
-                    )),
-                    count: choice.items.map(|items| items.to_string()),
+                    label: SharedString::from(choice.title.clone()),
+                    count: None,
                     selected: view.multiplan_selected && choice.active,
                     cursor: false,
                     enabled: true,

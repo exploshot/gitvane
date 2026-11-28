@@ -42,7 +42,6 @@ pub struct MultiplanBuildTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanApprovalView {
-    pub counts: String,
     pub target: Option<MultiplanBuildTarget>,
     pub summary: Option<MultiplanSummaryView>,
     pub show_confirm: bool,
@@ -135,7 +134,6 @@ impl MultiplanApprovalView {
         busy: bool,
     ) -> Result<Self> {
         let states = approval_states(snapshot)?;
-        let count = |wanted| states.iter().filter(|entry| entry.state == wanted).count();
         let selection = selected
             .and_then(|id| snapshot.prs.iter().find(|pr| pr.id == id))
             .map(|pr| {
@@ -158,11 +156,6 @@ impl MultiplanApprovalView {
         let can_build = !busy && target.is_some() && selection.is_some_and(|(pr, _)| available(pr));
         let reason = approve_reason(busy, selection, target.is_some(), confirmed);
         Ok(Self {
-            counts: copy::multiplan_approval_counts(
-                count(MultiplanApprovalState::Pending),
-                count(MultiplanApprovalState::Changed),
-                count(MultiplanApprovalState::Approved),
-            ),
             summary: selection.map(|(pr, state)| summary(snapshot, pr, state)),
             show_confirm: selection
                 .is_some_and(|(_, state)| state != MultiplanApprovalState::Approved),

@@ -4,10 +4,10 @@ use shared_errors::Result;
 use shared_types::{
     RepositoryUnavailableReason,
     multiplan::{
-        MultiplanAskRequest, MultiplanDependencyKind, MultiplanPr, MultiplanPrStatus,
-        MultiplanQuestion, MultiplanQuestionState, MultiplanQuestionTransitionRequest,
-        MultiplanRepositoryState, MultiplanSnapshot, MultiplanVerifyLocation,
-        MultiplanVerifyOutcome,
+        MultiplanAskRequest, MultiplanDependencyKind, MultiplanPr, MultiplanPrSource,
+        MultiplanPrStatus, MultiplanQuestion, MultiplanQuestionState,
+        MultiplanQuestionTransitionRequest, MultiplanRepositoryState, MultiplanSnapshot,
+        MultiplanVerifyLocation, MultiplanVerifyOutcome,
     },
 };
 use workspace_runtime::multiplan_actions::QuestionCommand;
@@ -117,6 +117,7 @@ pub enum MultiplanDetailState {
 pub struct MultiplanPanelView {
     pub state: MultiplanDetailState,
     pub heading: String,
+    pub branch: Option<String>,
     pub read: PillView,
     pub repository: Option<MultiplanRepositoryNotice>,
     pub checks: Vec<MultiplanVerifyCheckView>,
@@ -289,7 +290,17 @@ impl MultiplanTab {
                 | MultiplanPrStatus::ReadyMerge
                 | MultiplanPrStatus::Merged => MultiplanDetailState::Ready,
             },
-            heading: copy::multiplan_dotted(&pr.key, &pr.title),
+            heading: if pr.key == pr.title {
+                pr.title.clone()
+            } else {
+                copy::multiplan_dotted(&pr.key, &pr.title)
+            },
+            branch: match &pr.source {
+                MultiplanPrSource::Local { branch_ref } => branch_ref
+                    .strip_prefix(copy::GIT_LOCAL_BRANCH_PREFIX)
+                    .map(copy::multiplan_wants_merge),
+                MultiplanPrSource::Provider { .. } => None,
+            },
             read: read_pill(snapshot, pr),
             repository,
             checks: pr
@@ -396,8 +407,8 @@ impl MultiplanTab {
                     .get(id)
                     .cloned()
                     .ok_or_else(|| invalid(copy::MULTIPLAN_NEEDS_OPTION))?;
-                let note = self.panel.note.trim();
-                let note = (!note.is_empty()).then(|| note.to_owned());
+                let trimmed = self.panel.note.trim();
+                let note = (!trimmed.is_empty()).then(|| trimmed.to_owned());
                 (id, QuestionCommand::Answer { option_id, note })
             }
             QuestionAction::Reopen(id) => (id, QuestionCommand::Reopen),

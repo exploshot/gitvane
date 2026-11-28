@@ -1,8 +1,10 @@
-use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use std::rc::Rc;
 
-use crate::atoms::badge_scaled;
-use crate::element_ids::multiplan_row_selector;
+use gpui::prelude::*;
+use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
+
+use crate::atoms::{ButtonKind, ClickHandler, badge, badge_scaled, button, meta_text, pressable};
+use crate::element_ids::{MULTIPLAN_ROW_ID_SUFFIX, multiplan_row_selector};
 use crate::model::{MultiplanRepositoryLabel, MultiplanRowView};
 use crate::theme;
 
@@ -77,4 +79,45 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
                     row.pills.iter().map(|pill| badge_scaled(pill.label.clone(), pill.tone, scale)),
                 ),
         )
+}
+
+pub fn multiplan_queue_row(
+    row: &MultiplanRowView,
+    action: (&'static str, ButtonKind),
+    id: SharedString,
+    on_open: ClickHandler,
+) -> Stateful<Div> {
+    let (label, kind) = action;
+    let on_open = Rc::new(on_open);
+    let on_row = Rc::clone(&on_open);
+    let row_id = SharedString::from(format!("{id}{MULTIPLAN_ROW_ID_SUFFIX}"));
+    let selector = multiplan_row_selector(&row.key);
+    let content = div()
+        .debug_selector(move || selector.clone())
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .children((row.key != row.title).then(|| meta_text(row.key.clone())))
+        .child(div().flex_1().min_w_0().child(SharedString::from(row.title.clone())))
+        .child(multiplan_repository_label(&row.repository, 1.0).flex_none())
+        .children(row.pills.first().map(|pill| badge(pill.label.clone(), pill.tone)));
+    pressable(
+        div().h(px(theme::MULTIPLAN_QUEUE_ROW_HEIGHT_PX)).flex().items_center().gap_2(),
+        row_id,
+        true,
+        move |event, window, cx| on_row(event, window, cx),
+    )
+    .child(content)
+    .child(button(
+        kind,
+        id,
+        SharedString::from(label),
+        true,
+        move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            on_open(event, window, cx);
+        },
+    ))
 }

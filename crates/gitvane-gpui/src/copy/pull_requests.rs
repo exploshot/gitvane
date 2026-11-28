@@ -1,5 +1,6 @@
 pub const PR_CARD_TITLE: &str = "Pull requests";
 pub const PR_NAV_INBOX: &str = "Inbox";
+pub const PR_NAV_PROGRAMMES: &str = "Programmes";
 pub const PR_NAV_FILTERS: &str = "Filters";
 pub const PR_NAV_VIEWS: &str = "Views";
 pub const PR_SYNCING: &str = "Syncing…";
@@ -219,4 +220,13 @@ pub fn pr_filter_chip(label: &str) -> String {
 pub fn saved_chip_label(negated: bool, field: &str, value: &str) -> String {
     let prefix = if negated { "Not " } else { "" };
     format!("{prefix}{field}: {value}")
+}
+
+pub fn programme_nav_label(title: &str, needs_you: Option<usize>) -> String {
+    match needs_you {
+        Some(count) if count > 0 => {
+            format!("{title} · {count} {} need you", if count == 1 { "item" } else { "items" })
+        }
+        _ => title.to_owned(),
+    }
 }

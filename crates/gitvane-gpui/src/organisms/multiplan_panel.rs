@@ -103,19 +103,15 @@ fn question(
         )
 }
 
-fn group<T>(
-    title: &'static str,
-    empty: &'static str,
-    items: &[T],
-    render: impl Fn(&T) -> Div,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(section_title(title))
-        .children(items.is_empty().then(|| muted_text(empty)))
-        .children(items.iter().map(render))
+fn group<T>(title: &'static str, items: &[T], render: impl Fn(&T) -> Div) -> Option<Div> {
+    (!items.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(section_title(title))
+            .children(items.iter().map(render))
+    })
 }
 
 fn ask_form(
@@ -178,18 +174,8 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
                 on_repository,
             ))
         }))
-        .child(group(
-            copy::MULTIPLAN_VERIFICATION,
-            copy::MULTIPLAN_NO_CHECKS,
-            &view.checks,
-            verify_check,
-        ))
-        .child(group(
-            copy::MULTIPLAN_PANEL_OPEN,
-            copy::MULTIPLAN_NO_OPEN,
-            &view.open,
-            render_question,
-        ))
+        .children(group(copy::MULTIPLAN_VERIFICATION, &view.checks, verify_check))
+        .children(group(copy::MULTIPLAN_PANEL_OPEN, &view.open, render_question))
         .children((!view.open.is_empty()).then(|| {
             text_input(MULTIPLAN_NOTE_ID, &view.note, copy::MULTIPLAN_NOTE_PLACEHOLDER, on_note)
                 .multiline(MULTIPLAN_NOTE_MIN_HEIGHT_PX)
@@ -206,18 +192,8 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
             toggle_ask,
         ))
         .children(view.ask.as_ref().map(|ask| ask_form(ask, view.can_ask, on_ask, on_ask_edit)))
-        .child(group(
-            copy::MULTIPLAN_PANEL_ANSWERED,
-            copy::MULTIPLAN_NO_ANSWERED,
-            &view.answered,
-            render_question,
-        ))
-        .child(group(
-            copy::MULTIPLAN_PANEL_SUGGESTIONS,
-            copy::MULTIPLAN_NO_SUGGESTIONS,
-            &view.suggested,
-            render_question,
-        ))
+        .children(group(copy::MULTIPLAN_PANEL_ANSWERED, &view.answered, render_question))
+        .children(group(copy::MULTIPLAN_PANEL_SUGGESTIONS, &view.suggested, render_question))
         .child(button(
             ButtonKind::Secondary,
             MULTIPLAN_MARK_READ_ID,

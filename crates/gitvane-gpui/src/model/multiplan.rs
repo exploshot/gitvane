@@ -53,6 +53,7 @@ pub struct MultiplanBoardView {
     pub title: String,
     pub action: &'static str,
     pub tone: BadgeTone,
+    pub needs_you: bool,
     pub rows: Vec<MultiplanRowView>,
 }
 
@@ -69,7 +70,6 @@ pub enum WindowField {
     Start,
     End,
     Zone,
-    Days,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,7 +77,7 @@ struct WindowDraft {
     start: String,
     end: String,
     zone: String,
-    days: String,
+    days: Vec<i32>,
     enabled: bool,
 }
 
@@ -88,25 +88,11 @@ impl WindowDraft {
                 start: window.local_start.clone(),
                 end: window.local_end.as_ref().map_or_else(String::new, Clone::clone),
                 zone: window.zone.clone(),
-                days: window
-                    .days
-                    .iter()
-                    .map(i32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(WINDOW_DAY_SEPARATOR),
+                days: window.days.clone(),
                 enabled: window.enabled,
             },
             None => Self { enabled: true, ..Self::default() },
         }
-    }
-
-    fn days(&self) -> Result<Vec<i32>> {
-        self.days
-            .split(WINDOW_DAY_SEPARATOR)
-            .map(str::trim)
-            .filter(|day| !day.is_empty())
-            .map(|day| day.parse().map_err(|_| invalid(copy::MULTIPLAN_WINDOW_DAYS_INVALID)))
-            .collect()
     }
 }
 
@@ -237,9 +223,9 @@ pub struct MultiplanChoice {
     pub id: String,
     pub title: String,
     pub active: bool,
+    pub items: Option<usize>,
+    pub needs_you: Option<usize>,
 }
-
-const WINDOW_DAY_SEPARATOR: &str = ",";
 
 pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
     match listing.discovery_state {
@@ -653,6 +639,10 @@ impl MultiplanAnalysisView {
                     title: board_title(snapshot, group.bucket),
                     action,
                     tone,
+                    needs_you: matches!(
+                        group.bucket,
+                        MultiplanBucket::NeedsAnswer | MultiplanBucket::NeedsApproval
+                    ),
                     rows,
                 })
             })
@@ -696,6 +686,9 @@ pub struct MultiplanTab {
     nearby: Vec<MultiplanPr>,
     pub(crate) nearby_loaded: bool,
     pub(crate) nearby_open: bool,
+    pub(crate) window_open: bool,
+    pub(crate) goal_editing: bool,
+    repository_filter: Option<String>,
     window: WindowDraft,
     goal: String,
     stack_pick: StackPick,
@@ -724,6 +717,9 @@ impl Default for MultiplanTab {
             nearby: Vec::new(),
             nearby_loaded: false,
             nearby_open: false,
+            window_open: false,
+            goal_editing: false,
+            repository_filter: None,
             window: WindowDraft::of(None),
             goal: String::new(),
             stack_pick: StackPick::default(),
@@ -807,7 +803,6 @@ impl MultiplanTab {
             WindowField::Start => &self.window.start,
             WindowField::End => &self.window.end,
             WindowField::Zone => &self.window.zone,
-            WindowField::Days => &self.window.days,
         }
     }
 
@@ -842,7 +837,7 @@ impl MultiplanTab {
     pub fn window_ready(&self) -> bool {
         !self.window.start.trim().is_empty()
             && !self.window.zone.trim().is_empty()
-            && !matches!(self.window.days(), Ok(days) if days.is_empty())
+            && !self.window.days.is_empty()
     }
 
     pub fn set_window_field(&mut self, field: WindowField, text: String) {
@@ -850,8 +845,40 @@ impl MultiplanTab {
             WindowField::Start => self.window.start = text,
             WindowField::End => self.window.end = text,
             WindowField::Zone => self.window.zone = text,
-            WindowField::Days => self.window.days = text,
         }
+    }
+
+    pub fn window_day(&self, day: i32) -> bool {
+        self.window.days.contains(&day)
+    }
+
+    pub fn toggle_window_day(&mut self, day: i32) {
+        if let Some(index) = self.window.days.iter().position(|known| *known == day) {
+            self.window.days.remove(index);
+        } else {
+            self.window.days.push(day);
+            self.window.days.sort_unstable();
+        }
+    }
+
+    pub fn repository_counts(&self) -> Vec<(String, usize)> {
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for row in self.analysis.iter().flat_map(|view| &view.board).flat_map(|group| &group.rows) {
+            match counts.iter_mut().find(|(name, _)| *name == row.repository.name) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((row.repository.name.clone(), 1)),
+            }
+        }
+        counts
+    }
+
+    pub fn repository_filter(&self) -> Option<&str> {
+        self.repository_filter.as_deref()
+    }
+
+    pub fn toggle_repository_filter(&mut self, name: &str) {
+        let same = self.repository_filter.as_deref() == Some(name);
+        self.repository_filter = (!same).then(|| name.to_owned());
     }
 
     pub fn toggle_window_enabled(&mut self) {
@@ -866,7 +893,7 @@ impl MultiplanTab {
             zone: self.window.zone.trim().to_owned(),
             local_start: self.window.start.trim().to_owned(),
             local_end: (!end.is_empty()).then(|| end.to_owned()),
-            days: self.window.days()?,
+            days: self.window.days.clone(),
             enabled: self.window.enabled,
         };
         Ok((snapshot.multiplan.id.clone(), window, snapshot.multiplan.revision))
@@ -970,8 +997,17 @@ impl MultiplanTab {
             .iter()
             .flat_map(|view| view.board.iter())
             .filter_map(|group| {
-                let rows: Vec<_> =
-                    group.rows.iter().filter(|row| row.matches(&needle)).cloned().collect();
+                let rows: Vec<_> = group
+                    .rows
+                    .iter()
+                    .filter(|row| row.matches(&needle))
+                    .filter(|row| {
+                        self.repository_filter
+                            .as_deref()
+                            .is_none_or(|name| row.repository.name == name)
+                    })
+                    .cloned()
+                    .collect();
                 (!rows.is_empty()).then(|| MultiplanBoardView { rows, ..group.clone() })
             })
             .collect()
@@ -1055,10 +1091,22 @@ impl MultiplanTab {
     pub fn choices(&self) -> Vec<MultiplanChoice> {
         self.multiplans
             .iter()
-            .map(|multiplan| MultiplanChoice {
-                id: multiplan.id.clone(),
-                title: multiplan.title.clone(),
-                active: self.current.as_deref() == Some(multiplan.id.as_str()),
+            .map(|multiplan| {
+                let active = self.current.as_deref() == Some(multiplan.id.as_str());
+                let board = self.analysis.as_ref().filter(|_| active).map(|view| &view.board);
+                MultiplanChoice {
+                    id: multiplan.id.clone(),
+                    title: multiplan.title.clone(),
+                    active,
+                    items: board.map(|groups| groups.iter().map(|group| group.rows.len()).sum()),
+                    needs_you: board.map(|groups| {
+                        groups
+                            .iter()
+                            .filter(|group| group.needs_you)
+                            .map(|group| group.rows.len())
+                            .sum()
+                    }),
+                }
             })
             .collect()
     }
@@ -1096,6 +1144,9 @@ impl MultiplanTab {
         self.confirmed = false;
         self.nearby.clear();
         self.nearby_loaded = false;
+        self.repository_filter = None;
+        self.goal_editing = false;
+        self.window_open = false;
         self.reset_panel();
     }
 

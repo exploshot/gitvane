@@ -10,11 +10,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_TAB_ID, PR_NAV_SELECTOR, PR_SAVED_SCROLL_ID, SAVED_NEW_VIEW_ID,
-    SAVED_SAVE_CURRENT_ID, pull_request_filter_id, saved_row_action_id, saved_row_selector,
+    MULTIPLAN_SWITCH_PREFIX, MULTIPLAN_TAB_ID, PR_NAV_SELECTOR, PR_SAVED_SCROLL_ID,
+    SAVED_NEW_VIEW_ID, SAVED_SAVE_CURRENT_ID, prefixed_id, pull_request_filter_id,
+    saved_row_action_id, saved_row_selector,
 };
 use crate::model::{
-    SavedAction, SavedField, SavedKind, SavedPullRequests, SavedRow, ViewMove, filter_label,
+    MultiplanChoice, SavedAction, SavedField, SavedKind, SavedPullRequests, SavedRow, ViewMove,
+    filter_label,
 };
 use crate::molecules::{STASH_ROW_GROUP, group_heading, stash_row_actions};
 use crate::organisms::SavedHandler;
@@ -25,12 +27,14 @@ pub struct PullRequestNavView<'a> {
     pub counts: Option<DashboardPullRequestCounts>,
     pub filter: DashboardPullRequestFilter,
     pub multiplan_selected: bool,
+    pub programmes: Vec<MultiplanChoice>,
     pub saved: &'a SavedPullRequests,
 }
 
 pub struct PullRequestNavHandlers<'a> {
     pub on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
     pub on_multiplan: ClickHandler,
+    pub on_programme: &'a dyn Fn(&str) -> ClickHandler,
     pub on_action: &'a SavedHandler,
 }
 
@@ -71,14 +75,10 @@ fn node(
         .debug_selector(move || selector)
 }
 
-fn inbox(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) -> Div {
+fn inbox(view: &PullRequestNavView<'_>, handlers: &PullRequestNavHandlers<'_>) -> Div {
     let active = (!view.multiplan_selected).then_some(view.filter);
-    let on_multiplan = handlers.on_multiplan;
-    div()
-        .flex()
-        .flex_col()
-        .child(group_heading(copy::PR_NAV_INBOX, None))
-        .children(DashboardPullRequestFilter::ORDERED.into_iter().map(|filter| {
+    div().flex().flex_col().child(group_heading(copy::PR_NAV_INBOX, None)).children(
+        DashboardPullRequestFilter::ORDERED.into_iter().map(|filter| {
             let handler = (handlers.on_filter)(filter);
             node(
                 Node {
@@ -92,8 +92,14 @@ fn inbox(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) ->
                 },
                 move |event, window, cx| handler(event, window, cx),
             )
-        }))
-        .child(node(
+        }),
+    )
+}
+
+fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) -> Div {
+    let on_multiplan = handlers.on_multiplan;
+    let opener = view.programmes.is_empty().then(|| {
+        node(
             Node {
                 id: SharedString::from(MULTIPLAN_TAB_ID),
                 label: SharedString::from(copy::MULTIPLAN_TAB),
@@ -104,7 +110,31 @@ fn inbox(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) ->
                 leading: None,
             },
             move |event, window, cx| on_multiplan(event, window, cx),
-        ))
+        )
+    });
+    div()
+        .flex()
+        .flex_col()
+        .child(group_heading(copy::PR_NAV_PROGRAMMES, None))
+        .children(opener)
+        .children(view.programmes.iter().map(|choice| {
+            let handler = (handlers.on_programme)(&choice.id);
+            node(
+                Node {
+                    id: prefixed_id(MULTIPLAN_SWITCH_PREFIX, &choice.id),
+                    label: SharedString::from(copy::programme_nav_label(
+                        &choice.title,
+                        choice.needs_you,
+                    )),
+                    count: choice.items.map(|items| items.to_string()),
+                    selected: view.multiplan_selected && choice.active,
+                    cursor: false,
+                    enabled: true,
+                    leading: None,
+                },
+                move |event, window, cx| handler(event, window, cx),
+            )
+        }))
 }
 
 fn saved_node(
@@ -205,7 +235,8 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
     let filters =
         saved_section(SavedKind::Filter, copy::PR_NAV_FILTERS, saved, Some(add_filter), on_action);
     let views = saved_section(SavedKind::View, copy::PR_NAV_VIEWS, saved, add_view, on_action);
-    let inbox = inbox(&view, handlers);
+    let inbox = inbox(&view, &handlers);
+    let programmes = programmes(&view, handlers);
     surface(SurfaceVariant::Island)
         .flex_none()
         .h_full()
@@ -221,6 +252,7 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
                 .size_full()
                 .overflow_y_scroll()
                 .child(inbox)
+                .child(programmes)
                 .children(filters)
                 .children(views),
         )

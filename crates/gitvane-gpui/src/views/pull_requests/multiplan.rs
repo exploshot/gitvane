@@ -38,6 +38,12 @@ impl PullRequestPanel {
         cx.notify();
     }
 
+    pub(super) fn open_programme(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.multiplan.selected = true;
+        self.saved.set_applied(None);
+        self.select_multiplan(id, cx);
+    }
+
     pub(super) fn select_multiplan(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.multiplan.select(id) {
             self.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
@@ -84,6 +90,7 @@ impl PullRequestPanel {
     }
 
     pub(super) fn change_multiplan_window(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.window_open = false;
         let request = self.multiplan.window_request();
         self.request_multiplan_action(
             copy::JOB_CHANGING_MULTIPLAN_WINDOW,
@@ -95,6 +102,7 @@ impl PullRequestPanel {
     }
 
     pub(super) fn change_multiplan_goal(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.goal_editing = false;
         let request = self.multiplan.goal_request();
         self.request_multiplan_action(
             copy::JOB_CHANGING_MULTIPLAN_GOAL,
@@ -159,6 +167,25 @@ impl PullRequestPanel {
             }
             Err(error) => self.report_multiplan(copy::MULTIPLAN_STACK_CREATE_FAILED, &error, cx),
         }
+    }
+
+    pub(super) fn open_multiplan_goal(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.goal_editing = true;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_multiplan_window_editor(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.window_open = !self.multiplan.window_open;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_multiplan_repository_filter(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.multiplan.toggle_repository_filter(name);
+        cx.notify();
     }
 
     pub(super) fn toggle_multiplan_nearby(&mut self, cx: &mut Context<Self>) {

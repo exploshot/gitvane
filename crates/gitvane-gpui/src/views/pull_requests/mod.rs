@@ -744,7 +744,6 @@ impl Render for PullRequestPanel {
                 let owned = id.to_owned();
                 Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, &owned, cx)))
             };
-        let on_select = |id: &str| on_keyed(Self::select_multiplan, id);
         let on_section = |section: MultiplanSection| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.multiplan.section = section;
@@ -768,6 +767,15 @@ impl Render for PullRequestPanel {
                     this.multiplan_ask_action(action, cx)
                 }))
             };
+        let on_window_day = |day: i32| -> ClickHandler {
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.multiplan.toggle_window_day(day);
+                cx.notify()
+            }))
+        };
+        let on_repository_filter =
+            |name: &str| on_keyed(Self::toggle_multiplan_repository_filter, name);
+        let on_nearby_toggle = || on_panel(Self::toggle_multiplan_nearby);
         let on_stack_open = || on_panel(Self::open_multiplan_stack_pick);
         let on_stack_repository =
             |path: &str| on_keyed(Self::choose_multiplan_stack_repository, path);
@@ -789,13 +797,13 @@ impl Render for PullRequestPanel {
             multiplan_view(
                 &self.multiplan,
                 MultiplanHandlers {
-                    on_select: &on_select,
                     on_section: &on_section,
                     on_pick: &on_pick,
                     on_confirm: on_panel(Self::toggle_multiplan_confirm),
                     on_approve: on_panel(Self::approve_multiplan_pr),
                     on_start: on_panel(Self::start_multiplan_pr_build),
                     on_refresh: on_panel(Self::refresh_multiplan_builds),
+                    on_retry: on_panel(Self::open_multiplan),
                     on_action: &on_question,
                     on_ask: &on_ask,
                     on_ask_edit: &on_ask_edit,
@@ -813,16 +821,20 @@ impl Render for PullRequestPanel {
                     },
                     on_create: on_panel(Self::create_multiplan),
                     on_add: &on_add,
+                    on_goal_open: on_panel(Self::open_multiplan_goal),
                     on_goal_edit: on_edit(MultiplanTab::set_goal),
                     on_goal_apply: on_panel(Self::change_multiplan_goal),
+                    on_window_open: on_panel(Self::toggle_multiplan_window_editor),
                     on_window_edit: &on_window_edit,
+                    on_window_day: &on_window_day,
+                    on_repository_filter: &on_repository_filter,
                     on_window_enabled: on_panel(Self::toggle_multiplan_window_enabled),
                     on_stack_open: &on_stack_open,
                     on_stack_cancel: on_panel(Self::close_multiplan_stack_pick),
                     on_stack_repository: &on_stack_repository,
                     on_stack_pick: &on_stack_pick,
                     on_window_apply: on_panel(Self::change_multiplan_window),
-                    on_nearby_toggle: on_panel(Self::toggle_multiplan_nearby),
+                    on_nearby_toggle: &on_nearby_toggle,
                     canvas_bounds: &self.graph_bounds,
                     canvas_focus: &self.graph_focus,
                     on_canvas: &on_canvas,
@@ -867,6 +879,7 @@ impl Render for PullRequestPanel {
         let nav = (centre.is_some() && !hidden).then(|| {
             let on_multiplan: ClickHandler =
                 Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.open_multiplan(cx)));
+            let on_programme = |id: &str| on_keyed(Self::open_programme, id);
             pull_request_nav(
                 PullRequestNavView {
                     width_px: self.nav.width(),
@@ -876,11 +889,13 @@ impl Render for PullRequestPanel {
                     },
                     filter: self.filter,
                     multiplan_selected: self.multiplan.selected,
+                    programmes: self.multiplan.choices(),
                     saved: &self.saved,
                 },
                 PullRequestNavHandlers {
                     on_filter: &on_filter,
                     on_multiplan,
+                    on_programme: &on_programme,
                     on_action: &on_action,
                 },
             )

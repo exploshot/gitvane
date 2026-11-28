@@ -14,7 +14,7 @@ use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use gpui::Keystroke;
 
 use super::edge_router::{CORNER_RADIUS_PX, rounded_polyline, route_edges};
-use super::node_canvas::{HALF, Point2, Rect, dashed};
+use super::node_canvas::{Rect, dashed};
 use super::stack_label;
 use super::{MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex};
 use crate::atoms::{BadgeTone, Stroke};
@@ -187,11 +187,6 @@ fn cell_origin((column, row): GraphCell) -> Vertex {
 fn cell_rect(cell: GraphCell) -> Rect {
     let (x, y) = cell_origin(cell);
     Rect::new(x, y, theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX, theme::MULTIPLAN_NODE_HEIGHT_PX)
-}
-
-fn straight_route(edge: &MultiplanEdgeView) -> Vec<Point2> {
-    let (from, to) = (cell_rect(edge.from), cell_rect(edge.to));
-    vec![(from.right(), from.y + from.height * HALF), (to.x, to.y + to.height * HALF)]
 }
 
 fn flat_index(columns: &[MultiplanStepColumn], (column, row): GraphCell) -> usize {
@@ -615,11 +610,12 @@ impl MultiplanGraphView {
             .collect();
         let mut segments = Vec::new();
         let mut arrows = Vec::new();
-        for ((edge, lit), route) in edges.iter().zip(critical).zip(route_edges(&rects, &ends)) {
-            let route = match route {
-                Some(route) => route,
-                None => straight_route(edge),
-            };
+        let routed = edges
+            .iter()
+            .zip(critical)
+            .zip(route_edges(&rects, &ends))
+            .filter_map(|((edge, lit), route)| route.map(|route| (edge, lit, route)));
+        for (edge, lit, route) in routed {
             let smooth = rounded_polyline(&route, CORNER_RADIUS_PX);
             let pattern = edge.relates.then_some(theme::MULTIPLAN_RELATES_DASH_PX);
             for pair in smooth.windows(2) {

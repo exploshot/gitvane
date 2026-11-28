@@ -22,14 +22,16 @@ pub fn multiplan_board_row(
         .items_center()
         .gap_2()
         .cursor_pointer()
-        .on_click(move |event, window, cx| on_open(event, window, cx))
+        .on_click(move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            on_open(event, window, cx)
+        })
         .child(multiplan_row(row, 1.0).flex_1().min_w_0())
         .child(button(
             ButtonKind::Secondary,
             id,
             SharedString::from(action),
             true,
-            Box::new(move |event, window, cx| {
+            Box::new(move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
                 cx.stop_propagation();
                 on_button(event, window, cx);
             }),

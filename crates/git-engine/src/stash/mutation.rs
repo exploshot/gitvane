@@ -48,6 +48,14 @@ const OVERWRITTEN_LOCAL_CHANGES: Status = Status::WT_MODIFIED
 
 pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEntry, Error> {
     let mut repository = open_repository(repo_path)?;
+    let index = repository.index().map_err(|err| git_err(SAVE_OPERATION, err))?;
+    if let Some(entry) = index.iter().find(crate::commit::is_intent_to_add) {
+        let paths = vec![String::from_utf8_lossy(&entry.path).into_owned()];
+        return Err(refused(
+            SAVE_OPERATION,
+            StashMutationRefusal::LocalChangesWouldBeOverwritten { paths },
+        ));
+    }
     mark_same_second_index_entries_for_content_check(&repository)?;
     require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
     let signature = repository
@@ -61,17 +69,9 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     if request.keep_index {
         flags |= StashFlags::KEEP_INDEX;
     }
-    let mut index = repository.index().map_err(|err| git_err(SAVE_OPERATION, err))?;
-    let kept: Vec<_> =
-        index.iter().filter(|entry| !crate::commit::is_intent_to_add(entry)).collect();
-    index.clear().map_err(|err| git_err(SAVE_OPERATION, err))?;
-    kept.iter()
-        .try_for_each(|entry| index.add(entry).map_err(|err| git_err(SAVE_OPERATION, err)))?;
-    let saved = repository.stash_save2(&signature, request.message.as_deref(), Some(flags));
-    if saved.is_err() {
-        index.read(true).map_err(|err| git_err(SAVE_OPERATION, err))?;
-    }
-    saved.map_err(|err| git_err(SAVE_OPERATION, err))?;
+    repository
+        .stash_save2(&signature, request.message.as_deref(), Some(flags))
+        .map_err(|err| git_err(SAVE_OPERATION, err))?;
 
     newest_entry(SAVE_OPERATION, repo_path)
 }

@@ -58,8 +58,7 @@ fn migrated_record(path: &std::path::Path, key: &[u8]) -> Vec<u8> {
     let database = Database::create(path).expect("raw open");
     let transaction = database.begin_read().expect("raw read");
     let table = transaction.open_table(RAW_RECORDS).expect("raw table");
-    let value = table.get(key).expect("get").expect("record kept").value().to_vec();
-    value
+    table.get(key).expect("get").expect("record kept").value().to_vec()
 }
 
 #[test]

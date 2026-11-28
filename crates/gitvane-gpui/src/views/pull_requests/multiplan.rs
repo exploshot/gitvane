@@ -8,8 +8,8 @@ use super::{PullRequestPanel, RepositoryActionRequested};
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    AskAction, GraphKey, GraphMove, MultiplanLoad, MultiplanSection, QuestionAction,
-    available_stacks, ensure_build_started,
+    AskAction, GraphKey, GraphMove, MultiplanLoad, MultiplanPopover, MultiplanSection,
+    QuestionAction, available_stacks, ensure_build_started,
 };
 use crate::organisms::CanvasAction;
 use crate::pull_requests::PullRequestRuntime;
@@ -58,13 +58,23 @@ impl PullRequestPanel {
             generation,
             loading,
             cx,
-            |panel, analysis, cx| {
+            move |panel, analysis, cx| {
                 if let Err(error) = panel.multiplan.set_analysis(&analysis) {
+                    panel.multiplan.load = MultiplanLoad::Failed;
                     panel.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+                    return;
                 }
+                panel.load_multiplan_nearby(generation, cx);
             },
         );
-        let nearby = self.runtime.multiplan_nearby(id.to_owned());
+        cx.notify();
+    }
+
+    fn load_multiplan_nearby(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(id) = self.multiplan.current().map(str::to_owned) else {
+            return;
+        };
+        let nearby = self.runtime.multiplan_nearby(id);
         self.spawn_multiplan(
             copy::JOB_LOADING_MULTIPLAN_NEARBY,
             copy::MULTIPLAN_NEARBY_FAILED,
@@ -73,7 +83,6 @@ impl PullRequestPanel {
             cx,
             |panel, nearby, _| panel.multiplan.set_nearby(nearby),
         );
-        cx.notify();
     }
 
     pub(super) fn add_multiplan_pr(&mut self, pr_id: &str, cx: &mut Context<Self>) {
@@ -90,7 +99,6 @@ impl PullRequestPanel {
     }
 
     pub(super) fn change_multiplan_window(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.window_open = false;
         let request = self.multiplan.window_request();
         self.request_multiplan_action(
             copy::JOB_CHANGING_MULTIPLAN_WINDOW,
@@ -102,7 +110,6 @@ impl PullRequestPanel {
     }
 
     pub(super) fn change_multiplan_goal(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.goal_editing = false;
         let request = self.multiplan.goal_request();
         self.request_multiplan_action(
             copy::JOB_CHANGING_MULTIPLAN_GOAL,
@@ -162,6 +169,7 @@ impl PullRequestPanel {
                     copy::JOB_CREATING_MULTIPLAN_FROM_STACK,
                     copy::MULTIPLAN_STACK_CREATE_FAILED,
                     creating,
+                    None,
                     cx,
                 );
             }
@@ -169,13 +177,27 @@ impl PullRequestPanel {
         }
     }
 
-    pub(super) fn open_multiplan_goal(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.goal_editing = true;
+    pub(super) fn toggle_multiplan_goal(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.toggle_goal_editor();
         cx.notify();
     }
 
-    pub(super) fn toggle_multiplan_window_editor(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.window_open = !self.multiplan.window_open;
+    pub(super) fn toggle_multiplan_popover(
+        &mut self,
+        kind: MultiplanPopover,
+        cx: &mut Context<Self>,
+    ) {
+        self.multiplan.toggle_popover(kind);
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_multiplan_popover(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.close_popover();
+        cx.notify();
+    }
+
+    pub(super) fn copy_multiplan_hash(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.mark_hash_copied();
         cx.notify();
     }
 
@@ -185,11 +207,6 @@ impl PullRequestPanel {
         cx: &mut Context<Self>,
     ) {
         self.multiplan.toggle_repository_filter(name);
-        cx.notify();
-    }
-
-    pub(super) fn toggle_multiplan_nearby(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.nearby_open = !self.multiplan.nearby_open;
         cx.notify();
     }
 
@@ -203,6 +220,7 @@ impl PullRequestPanel {
             copy::JOB_CREATING_MULTIPLAN,
             copy::MULTIPLAN_CREATE_FAILED,
             creating,
+            Some(MultiplanPopover::Add),
             cx,
         );
     }
@@ -212,6 +230,7 @@ impl PullRequestPanel {
         label: &'static str,
         failure: &'static str,
         creating: impl Future<Output = Result<MultiplanAnalysis>> + 'static,
+        open: Option<MultiplanPopover>,
         cx: &mut Context<Self>,
     ) {
         let generation = self.multiplan_generation;
@@ -221,12 +240,13 @@ impl PullRequestPanel {
             latch.set(false);
             outcome
         };
-        self.spawn_multiplan(label, failure, generation, settled, cx, |panel, created, cx| {
+        self.spawn_multiplan(label, failure, generation, settled, cx, move |panel, created, cx| {
             let multiplan = created.snapshot.multiplan;
             let id = multiplan.id.clone();
             panel.multiplan.close_stack_pick();
             panel.multiplan.add_created(multiplan);
             panel.select_multiplan(&id, cx);
+            panel.multiplan.popover = open;
         });
         cx.notify();
     }

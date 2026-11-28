@@ -236,7 +236,7 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
         saved_section(SavedKind::Filter, copy::PR_NAV_FILTERS, saved, Some(add_filter), on_action);
     let views = saved_section(SavedKind::View, copy::PR_NAV_VIEWS, saved, add_view, on_action);
     let inbox = inbox(&view, &handlers);
-    let programmes = programmes(&view, handlers);
+    let programme_list = programmes(&view, handlers);
     surface(SurfaceVariant::Island)
         .flex_none()
         .h_full()
@@ -252,7 +252,7 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
                 .size_full()
                 .overflow_y_scroll()
                 .child(inbox)
-                .child(programmes)
+                .child(programme_list)
                 .children(filters)
                 .children(views),
         )

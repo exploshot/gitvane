@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, SharedString, deferred, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, deferred, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge,
@@ -216,51 +216,50 @@ fn sections(
     .collect()
 }
 
-pub fn pull_request_detail(
-    detail: &PullRequestDetail<'_>,
-    on_action: &RepositoryPullRequestsHandler,
-) -> AnyElement {
-    let row = detail.row;
-    let palette = theme::palette();
+pub fn detail_frame(header: Div, body: Div) -> Stateful<Div> {
     div()
         .id(REPO_PR_DETAIL_ID)
         .flex()
         .flex_col()
         .size_full()
         .child(
-            div()
+            header
                 .flex()
                 .flex_col()
                 .flex_none()
                 .gap_3()
                 .p(px(theme::DETAIL_PADDING_PX))
                 .border_b_1()
-                .border_color(rgb(palette.border))
-                .child(header(row, on_action))
-                .children(person_row(row))
-                .child(pull_request_action_bar(
-                    row,
-                    &detail.bar,
-                    RepositoryPullRequestsAction::Bar,
-                    on_action,
-                )),
+                .border_color(rgb(theme::palette().border)),
         )
         .child(
-            div()
-                .id(REPO_PR_DETAIL_SCROLL_ID)
+            body.id(REPO_PR_DETAIL_SCROLL_ID)
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
                 .gap(px(theme::DETAIL_SECTION_GAP_PX))
-                .p(px(theme::DETAIL_PADDING_PX))
-                .children(sections(row, &detail.bar, on_action))
-                .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
-                .children(detail.preview.map(|preview| pr_preview_panel(preview, on_action))),
+                .p(px(theme::DETAIL_PADDING_PX)),
         )
-        .children(detail.confirmation.as_ref().map(|text| action_confirmation(text, on_action)))
-        .into_any_element()
+}
+
+pub fn pull_request_detail(
+    detail: &PullRequestDetail<'_>,
+    on_action: &RepositoryPullRequestsHandler,
+) -> AnyElement {
+    let row = detail.row;
+    detail_frame(
+        div().child(header(row, on_action)).children(person_row(row)).child(
+            pull_request_action_bar(row, &detail.bar, RepositoryPullRequestsAction::Bar, on_action),
+        ),
+        div()
+            .children(sections(row, &detail.bar, on_action))
+            .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
+            .children(detail.preview.map(|preview| pr_preview_panel(preview, on_action))),
+    )
+    .children(detail.confirmation.as_ref().map(|text| action_confirmation(text, on_action)))
+    .into_any_element()
 }
 
 fn action_confirmation(

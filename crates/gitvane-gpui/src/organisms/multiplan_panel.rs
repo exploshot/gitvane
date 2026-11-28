@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, ClipboardItem, Div, SharedString, Window, div, px, rgb};
+use gpui::{AnyElement, App, ClickEvent, ClipboardItem, Div, SharedString, Window, div, px};
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconButtonKind, IconName, TextEditHandler, badge, button,
@@ -9,18 +9,20 @@ use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_ACCEPT_ID, MULTIPLAN_ANSWER_ID, MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID,
     MULTIPLAN_ASK_ID, MULTIPLAN_ASK_OPTIONS_ID, MULTIPLAN_ASK_PROMPT_ID, MULTIPLAN_ASK_SUBMIT_ID,
-    MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_DISMISS_ID, MULTIPLAN_HINT_SELECTOR,
-    MULTIPLAN_LINK_PREFIX, MULTIPLAN_MARK_READ_ID, MULTIPLAN_NEXT_ID, MULTIPLAN_NOTE_ID,
+    MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_DEPENDS_LINK_PREFIX, MULTIPLAN_DISMISS_ID,
+    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_MARK_READ_ID, MULTIPLAN_NEXT_ID, MULTIPLAN_NOTE_ID,
     MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_PREVIOUS_ID, MULTIPLAN_REOPEN_ID,
     MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
-    REPO_PR_DETAIL_SCROLL_ID, detail_hash_copy_selector, multiplan_question_button_id, prefixed_id,
+    MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector, multiplan_question_button_id,
+    prefixed_id,
 };
 use crate::model::{
-    AskAction, AskDraft, AskField, MultiplanApprovalView, MultiplanDetailState, MultiplanLink,
-    MultiplanPanelView, MultiplanQuestionView, MultiplanSummaryView, MultiplanTab,
-    MultiplanVerifyCheckView, QuestionAction,
+    AskAction, AskDraft, AskField, MultiplanApprovalView, MultiplanDetailState, MultiplanPanelView,
+    MultiplanQuestionView, MultiplanSummaryView, MultiplanTab, MultiplanVerifyCheckView,
+    QuestionAction,
 };
-use crate::molecules::{hash_copy_button, inline_row, labelled_pill, radio_row};
+use crate::molecules::{copy_button, inline_row, labelled_pill, radio_row};
+use crate::organisms::{detail_frame, pull_request_detail_empty};
 use crate::theme;
 
 pub struct PanelHandlers<'a> {
@@ -31,6 +33,7 @@ pub struct PanelHandlers<'a> {
     pub on_confirm: ClickHandler,
     pub on_approve: ClickHandler,
     pub on_start: ClickHandler,
+    pub on_copy_hash: ClickHandler,
 }
 
 pub struct MultiplanDetailHandlers<'a> {
@@ -160,24 +163,25 @@ fn ask_form(
         ))
 }
 
-fn content_hash(hash: &str) -> Div {
+fn content_hash(hash: &str, copied: bool, on_copy: ClickHandler) -> Div {
     let full = hash.to_owned();
-    let copy_hash = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-        cx.write_to_clipboard(ClipboardItem::new_string(full.clone()))
+    let copy_hash = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+        cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
+        on_copy(event, window, cx);
     };
     let short: String = hash.chars().take(theme::CONTENT_HASH_LEN).collect();
     inline_row()
         .child(muted_text(copy::MULTIPLAN_CONTENT_HASH))
         .child(mono_text(short, theme::palette().text_secondary))
-        .child(hash_copy_button(
+        .child(copy_button(
             SharedString::from(detail_hash_copy_selector(hash)),
-            hash,
-            IconName::Copy,
+            copy::MULTIPLAN_CONTENT_HASH_COPY.to_owned(),
+            if copied { IconName::Check } else { IconName::Copy },
             copy_hash,
         ))
 }
 
-fn summary(view: &MultiplanSummaryView) -> Div {
+fn summary(view: &MultiplanSummaryView, copied: bool, on_copy: ClickHandler) -> Div {
     div()
         .debug_selector(|| MULTIPLAN_SUMMARY_SELECTOR.to_owned())
         .flex()
@@ -185,7 +189,7 @@ fn summary(view: &MultiplanSummaryView) -> Div {
         .gap_1()
         .child(inline_row().child(badge(view.pill.label.clone(), view.pill.tone)))
         .child(muted_text(format!("{} {}", copy::MULTIPLAN_REVISION, view.revision)))
-        .child(content_hash(&view.content_hash))
+        .child(content_hash(&view.content_hash, copied, on_copy))
         .child(meta_text(copy::MULTIPLAN_DECISION_SUMMARY))
         .children(view.decisions.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_DECISIONS)))
         .children(view.decisions.iter().map(|decision| {
@@ -212,13 +216,13 @@ fn reason(view: &MultiplanApprovalView) -> Option<Div> {
 
 fn links(
     title: &'static str,
-    items: &[MultiplanLink],
+    prefix: &str,
+    items: &[(String, String)],
     on_pick: &dyn Fn(&str) -> ClickHandler,
 ) -> Option<Div> {
     (!items.is_empty()).then(|| {
         inline_row().flex_wrap().child(muted_text(title)).children(items.iter().map(|(id, key)| {
-            let link = prefixed_id(MULTIPLAN_LINK_PREFIX, id);
-            button(ButtonKind::Ghost, link, key.clone(), true, on_pick(id))
+            button(ButtonKind::Ghost, prefixed_id(prefix, id), key.clone(), true, on_pick(id))
         }))
     })
 }
@@ -228,13 +232,21 @@ fn state_body(
     approval: &MultiplanApprovalView,
     handlers: PanelHandlers<'_>,
 ) -> Div {
-    let PanelHandlers { on_action, on_ask, on_ask_edit, on_note, on_confirm, on_approve, on_start } =
-        handlers;
-    let body = div().flex().flex_col().gap_2();
-    match panel.state {
-        MultiplanDetailState::Question => body
-            .children(panel.open.iter().map(|item| question(item, on_action)))
-            .child(
+    let PanelHandlers {
+        on_action,
+        on_ask,
+        on_ask_edit,
+        on_note,
+        on_confirm,
+        on_approve,
+        on_start,
+        on_copy_hash,
+    } = handlers;
+    let state = panel.state;
+    let column = div().flex().flex_col().gap_2();
+    let body = match state {
+        MultiplanDetailState::Question => {
+            column.children(panel.open.iter().map(|item| question(item, on_action))).child(
                 text_input(
                     MULTIPLAN_NOTE_ID,
                     &panel.note,
@@ -243,22 +255,15 @@ fn state_body(
                 )
                 .multiline(theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX),
             )
-            .child(button(
-                ButtonKind::Ghost,
-                MULTIPLAN_ASK_ID,
-                match panel.ask {
-                    Some(_) => copy::MULTIPLAN_STACK_CANCEL,
-                    None => copy::MULTIPLAN_ASK_ACTION,
-                },
-                panel.can_ask,
-                on_ask(AskAction::Toggle),
-            ))
-            .children(
-                panel.ask.as_ref().map(|ask| ask_form(ask, panel.can_ask, on_ask, on_ask_edit)),
-            ),
-        MultiplanDetailState::Approval => body
+        }
+        MultiplanDetailState::Approval => column
             .debug_selector(|| MULTIPLAN_APPROVAL_SELECTOR.to_owned())
-            .children(approval.summary.as_ref().map(summary))
+            .children(
+                approval
+                    .summary
+                    .as_ref()
+                    .map(|view| summary(view, panel.hash_copied, on_copy_hash)),
+            )
             .child(
                 inline_row()
                     .child(toggle(
@@ -275,50 +280,54 @@ fn state_body(
                 copy::MULTIPLAN_APPROVE_ACTION,
                 approval.can_approve,
                 on_approve,
-            ))
-            .children(reason(approval)),
+            )),
         MultiplanDetailState::Verify => {
-            body.children(group(copy::MULTIPLAN_VERIFICATION, &panel.checks, verify_check))
+            column.children(group(copy::MULTIPLAN_VERIFICATION, &panel.checks, verify_check))
         }
-        MultiplanDetailState::Ready => body.children(reason(approval)).child(button(
-            ButtonKind::Primary,
-            MULTIPLAN_START_ID,
-            copy::MULTIPLAN_START_ACTION,
-            approval.can_start,
-            on_start,
-        )),
-        MultiplanDetailState::Running => body.child(muted_text(copy::MULTIPLAN_RUNNING)),
-        MultiplanDetailState::Waiting => body.children(reason(approval)),
-    }
+        MultiplanDetailState::Ready => column,
+        MultiplanDetailState::Running => column.child(muted_text(copy::MULTIPLAN_RUNNING)),
+    };
+    let start_label = match state {
+        MultiplanDetailState::Verify => copy::MULTIPLAN_RERUN_ACTION,
+        _ => copy::MULTIPLAN_START_ACTION,
+    };
+    let startable = approval.can_start && state != MultiplanDetailState::Approval;
+    body.children(reason(approval))
+        .children(
+            startable.then(|| {
+                button(ButtonKind::Primary, MULTIPLAN_START_ID, start_label, true, on_start)
+            }),
+        )
+        .child(button(
+            ButtonKind::Ghost,
+            MULTIPLAN_ASK_ID,
+            match panel.ask {
+                Some(_) => copy::MULTIPLAN_CANCEL,
+                None => copy::MULTIPLAN_ASK_ACTION,
+            },
+            panel.can_ask,
+            on_ask(AskAction::Toggle),
+        ))
+        .children(panel.ask.as_ref().map(|ask| ask_form(ask, panel.can_ask, on_ask, on_ask_edit)))
 }
 
-pub fn multiplan_detail(
-    tab: &MultiplanTab,
-    handlers: MultiplanDetailHandlers<'_>,
-) -> Option<AnyElement> {
-    let approval = tab.approval().filter(|approval| approval.summary.is_some())?;
-    let panel = tab.panel()?;
+pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_>) -> AnyElement {
+    let Some((approval, panel)) =
+        tab.approval().filter(|approval| approval.summary.is_some()).zip(tab.panel())
+    else {
+        return pull_request_detail_empty();
+    };
     let (previous, next) = tab.neighbours();
     let MultiplanDetailHandlers { on_pick, on_close, on_mark_read, on_repository, panel: actions } =
         handlers;
     let on_action = actions.on_action;
     let nav = |id, icon, label, target: Option<String>| {
-        target.map(|target| {
-            icon_button(
-                id,
-                icon,
-                label,
-                IconButtonKind::Compact { enabled: true },
-                on_pick(&target),
-            )
+        target.map(|pr| {
+            icon_button(id, icon, label, IconButtonKind::Compact { enabled: true }, on_pick(&pr))
         })
     };
     let render_question = |item: &MultiplanQuestionView| question(item, on_action);
     let toolbar = inline_row()
-        .flex_none()
-        .p(px(theme::DETAIL_PADDING_PX))
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
         .child(div().flex_1().min_w_0().child(section_title(panel.heading.clone())))
         .child(badge(panel.read.label.clone(), panel.read.tone))
         .children(nav(
@@ -336,15 +345,7 @@ pub fn multiplan_detail(
             on_close,
         ));
     let body = div()
-        .id(REPO_PR_DETAIL_SCROLL_ID)
         .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .gap(px(theme::DETAIL_SECTION_GAP_PX))
-        .p(px(theme::DETAIL_PADDING_PX))
         .children(panel.repository.as_ref().map(|notice| {
             inline_row().child(badge(notice.pill.label.clone(), notice.pill.tone)).child(button(
                 ButtonKind::Secondary,
@@ -357,8 +358,18 @@ pub fn multiplan_detail(
         .child(state_body(&panel, approval, actions))
         .children(group(copy::MULTIPLAN_PANEL_ANSWERED, &panel.answered, render_question))
         .children(group(copy::MULTIPLAN_PANEL_SUGGESTIONS, &panel.suggested, render_question))
-        .children(links(copy::MULTIPLAN_DEPENDS_ON, &panel.depends_on, on_pick))
-        .children(links(copy::MULTIPLAN_UNBLOCKS, &panel.unblocks, on_pick))
+        .children(links(
+            copy::MULTIPLAN_DEPENDS_ON,
+            MULTIPLAN_DEPENDS_LINK_PREFIX,
+            &panel.depends_on,
+            on_pick,
+        ))
+        .children(links(
+            copy::MULTIPLAN_UNBLOCKS,
+            MULTIPLAN_UNBLOCKS_LINK_PREFIX,
+            &panel.unblocks,
+            on_pick,
+        ))
         .child(button(
             ButtonKind::Ghost,
             MULTIPLAN_MARK_READ_ID,
@@ -366,5 +377,5 @@ pub fn multiplan_detail(
             panel.can_mark_read,
             on_mark_read,
         ));
-    Some(div().flex().flex_col().size_full().child(toolbar).child(body).into_any_element())
+    detail_frame(div().child(toolbar), body).into_any_element()
 }

@@ -4,10 +4,10 @@ use shared_errors::Result;
 use shared_types::{
     RepositoryUnavailableReason,
     multiplan::{
-        MultiplanAskRequest, MultiplanDependency, MultiplanDependencyKind, MultiplanPr,
-        MultiplanPrStatus, MultiplanQuestion, MultiplanQuestionState,
-        MultiplanQuestionTransitionRequest, MultiplanRepositoryState, MultiplanSnapshot,
-        MultiplanVerifyLocation, MultiplanVerifyOutcome,
+        MultiplanAskRequest, MultiplanDependencyKind, MultiplanPr, MultiplanPrStatus,
+        MultiplanQuestion, MultiplanQuestionState, MultiplanQuestionTransitionRequest,
+        MultiplanRepositoryState, MultiplanSnapshot, MultiplanVerifyLocation,
+        MultiplanVerifyOutcome,
     },
 };
 use workspace_runtime::multiplan_actions::QuestionCommand;
@@ -50,6 +50,7 @@ pub struct MultiplanPanelInput {
     choices: HashMap<String, String>,
     note: String,
     ask: AskDraft,
+    copied: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,10 +111,7 @@ pub enum MultiplanDetailState {
     Verify,
     Ready,
     Running,
-    Waiting,
 }
-
-pub type MultiplanLink = (String, String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanPanelView {
@@ -129,24 +127,25 @@ pub struct MultiplanPanelView {
     pub ask: Option<AskDraft>,
     pub can_ask: bool,
     pub can_mark_read: bool,
-    pub depends_on: Vec<MultiplanLink>,
-    pub unblocks: Vec<MultiplanLink>,
+    pub hash_copied: bool,
+    pub depends_on: Vec<(String, String)>,
+    pub unblocks: Vec<(String, String)>,
 }
 
-type DependencyEnds = fn(&MultiplanDependency) -> (&str, &str);
-
-fn links(
-    snapshot: &MultiplanSnapshot,
-    pr: &MultiplanPr,
-    ends: DependencyEnds,
-) -> Vec<MultiplanLink> {
+fn links(snapshot: &MultiplanSnapshot, pr: &MultiplanPr, upstream: bool) -> Vec<(String, String)> {
     snapshot
         .dependencies
         .iter()
         .filter(|dependency| dependency.kind != MultiplanDependencyKind::Relates)
-        .map(ends)
-        .filter(|(own, _)| *own == pr.id)
-        .filter_map(|(_, other)| snapshot.prs.iter().find(|linked| linked.id == other))
+        .filter_map(|dependency| {
+            let (own, other) = if upstream {
+                (&dependency.to_pr_id, &dependency.from_pr_id)
+            } else {
+                (&dependency.from_pr_id, &dependency.to_pr_id)
+            };
+            (*own == pr.id).then_some(other)
+        })
+        .filter_map(|other| snapshot.prs.iter().find(|linked| &linked.id == other))
         .map(|linked| (linked.id.clone(), linked.key.clone()))
         .collect()
 }
@@ -283,12 +282,12 @@ impl MultiplanTab {
             state: match pr.status {
                 _ if !open.is_empty() => MultiplanDetailState::Question,
                 _ if pending => MultiplanDetailState::Approval,
+                MultiplanPrStatus::WaitsYou => MultiplanDetailState::Question,
                 MultiplanPrStatus::NeedsFix => MultiplanDetailState::Verify,
-                MultiplanPrStatus::NotStarted => MultiplanDetailState::Ready,
                 MultiplanPrStatus::InProgress => MultiplanDetailState::Running,
-                MultiplanPrStatus::WaitsYou
+                MultiplanPrStatus::NotStarted
                 | MultiplanPrStatus::ReadyMerge
-                | MultiplanPrStatus::Merged => MultiplanDetailState::Waiting,
+                | MultiplanPrStatus::Merged => MultiplanDetailState::Ready,
             },
             heading: copy::multiplan_dotted(&pr.key, &pr.title),
             read: read_pill(snapshot, pr),
@@ -310,12 +309,9 @@ impl MultiplanTab {
             ask: self.panel.ask.open.then(|| self.panel.ask.clone()),
             can_ask: !locked,
             can_mark_read: !self.busy,
-            depends_on: links(snapshot, pr, |dependency| {
-                (dependency.to_pr_id.as_str(), dependency.from_pr_id.as_str())
-            }),
-            unblocks: links(snapshot, pr, |dependency| {
-                (dependency.from_pr_id.as_str(), dependency.to_pr_id.as_str())
-            }),
+            hash_copied: self.panel.copied,
+            depends_on: links(snapshot, pr, true),
+            unblocks: links(snapshot, pr, false),
         })
     }
 
@@ -374,6 +370,10 @@ impl MultiplanTab {
 
     pub fn set_note(&mut self, note: String) {
         self.panel.note = note;
+    }
+
+    pub fn mark_hash_copied(&mut self) {
+        self.panel.copied = true;
     }
 
     pub(super) fn reset_panel(&mut self) {

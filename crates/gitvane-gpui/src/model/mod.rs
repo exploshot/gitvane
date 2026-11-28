@@ -300,7 +300,7 @@ pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use multiplan::{
     GraphKey, GraphMove, MultiplanAnalysisView, MultiplanBoardView, MultiplanChoice,
-    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNextView,
+    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNextView, MultiplanPopover,
     MultiplanRepositoryLabel, MultiplanRowView, MultiplanSection, MultiplanTab, WindowField,
     available_stacks,
 };
@@ -309,9 +309,9 @@ pub use multiplan_approval::{
     ensure_build_started,
 };
 pub use multiplan_panel::{
-    AskAction, AskDraft, AskField, MultiplanDetailState, MultiplanLink, MultiplanOptionView,
-    MultiplanPanelInput, MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice,
-    MultiplanVerifyCheckView, QuestionAction, RepositoryAction,
+    AskAction, AskDraft, AskField, MultiplanDetailState, MultiplanOptionView, MultiplanPanelInput,
+    MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice, MultiplanVerifyCheckView,
+    QuestionAction, RepositoryAction,
 };
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,

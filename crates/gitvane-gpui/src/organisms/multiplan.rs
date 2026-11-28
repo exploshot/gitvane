@@ -1,35 +1,35 @@
 use gpui::prelude::*;
-use gpui::{Div, Entity, FocusHandle, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, Entity, FocusHandle, SharedString, div, px, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, MouseDownHandler, SurfaceVariant,
-    TextEditHandler, badge, button, count_badge, heading, input_field, meta_text, muted_text,
-    section_title, skeleton_line, surface, text_input, toggle,
+    TextEditHandler, TooltipExt, badge, button, count_badge, heading, input_field, meta_text,
+    muted_text, skeleton_line, surface, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_CREATE_ID,
-    MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID,
-    MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NEARBY_TOGGLE_ID, MULTIPLAN_NEXT_OPEN_PREFIX, MULTIPLAN_NEXT_SELECTOR,
+    MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_EMPTY_SELECTOR,
+    MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID,
+    MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_NEARBY_ROW_PREFIX,
+    MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_OPEN_PREFIX, MULTIPLAN_NEXT_SELECTOR,
     MULTIPLAN_NODE_PREFIX, MULTIPLAN_OPEN_PREFIX, MULTIPLAN_REFRESH_ID,
     MULTIPLAN_REPOSITORY_FILTER_PREFIX, MULTIPLAN_RETRY_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID,
-    MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX,
-    MULTIPLAN_STACK_EMPTY_ID, MULTIPLAN_STACK_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
-    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
-    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_SHOW_DEPENDENCIES_ID, MULTIPLAN_STACK_CANCEL_ID,
+    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_EMPTY_ID, MULTIPLAN_STACK_ID,
+    MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
+    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
+    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, MultiplanAnalysisView, MultiplanBoardView, MultiplanGraphNodeView,
-    MultiplanGraphView, MultiplanLoad, MultiplanSection, MultiplanTab, Rect, Viewport, WindowField,
-    stack_label,
+    MultiplanGraphView, MultiplanLoad, MultiplanPopover, MultiplanSection, MultiplanTab, Rect,
+    Viewport, WindowField, stack_label,
 };
 use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card, inline_row,
-    multiplan_queue_row, multiplan_repository_label, multiplan_section, selectable_tab,
+    multiplan_queue_row, panel_header, selectable_tab,
 };
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
@@ -37,68 +37,48 @@ use crate::theme;
 pub struct MultiplanHandlers<'a> {
     pub on_section: &'a dyn Fn(MultiplanSection) -> ClickHandler,
     pub on_pick: &'a dyn Fn(&str) -> ClickHandler,
-    pub on_refresh: ClickHandler,
     pub on_retry: ClickHandler,
     pub on_title: TextEditHandler,
     pub on_title_enter: ActionHandler<()>,
     pub on_create: ClickHandler,
-    pub on_add: &'a dyn Fn(&str) -> ClickHandler,
+    pub on_stack_open: &'a dyn Fn() -> ClickHandler,
+    pub on_stack_cancel: ClickHandler,
+    pub on_stack_repository: &'a dyn Fn(&str) -> ClickHandler,
+    pub on_stack_pick: &'a dyn Fn(&str) -> ClickHandler,
+    pub canvas_bounds: &'a CanvasBounds,
+    pub canvas_focus: &'a FocusHandle,
+    pub on_canvas: &'a CanvasHandler,
+    pub overview: OverviewHandlers<'a>,
+}
+
+pub struct OverviewHandlers<'a> {
     pub search: &'a Entity<InputState>,
-    pub on_goal_open: ClickHandler,
+    pub on_refresh: ClickHandler,
+    pub on_add: &'a dyn Fn(&str) -> ClickHandler,
+    pub on_goal_toggle: &'a dyn Fn() -> ClickHandler,
     pub on_goal_edit: TextEditHandler,
     pub on_goal_apply: ClickHandler,
-    pub on_window_open: ClickHandler,
-    pub on_window_dismiss: MouseDownHandler,
+    pub on_popover: &'a dyn Fn(MultiplanPopover) -> ClickHandler,
+    pub on_popover_dismiss: &'a dyn Fn() -> MouseDownHandler,
     pub on_window_edit: &'a dyn Fn(WindowField) -> TextEditHandler,
     pub on_window_day: &'a dyn Fn(i32) -> ClickHandler,
     pub on_window_enabled: ClickHandler,
     pub on_window_apply: ClickHandler,
     pub on_repository_filter: &'a dyn Fn(&str) -> ClickHandler,
-    pub on_stack_open: &'a dyn Fn() -> ClickHandler,
-    pub on_stack_cancel: ClickHandler,
-    pub on_stack_repository: &'a dyn Fn(&str) -> ClickHandler,
-    pub on_stack_pick: &'a dyn Fn(&str) -> ClickHandler,
-    pub on_nearby_toggle: &'a dyn Fn() -> ClickHandler,
-    pub canvas_bounds: &'a CanvasBounds,
-    pub canvas_focus: &'a FocusHandle,
-    pub on_canvas: &'a CanvasHandler,
 }
 
-struct GoalEdit {
-    on_open: ClickHandler,
-    on_edit: TextEditHandler,
-    on_apply: ClickHandler,
+fn section(title: &'static str, count: Option<String>) -> Div {
+    surface(SurfaceVariant::Standard)
+        .p_3()
+        .gap_2()
+        .child(panel_header(title).p_0().children(count.map(count_badge)))
 }
 
-struct WindowEdit<'a> {
-    on_open: ClickHandler,
-    on_dismiss: MouseDownHandler,
-    on_edit: &'a dyn Fn(WindowField) -> TextEditHandler,
-    on_day: &'a dyn Fn(i32) -> ClickHandler,
-    on_enabled: ClickHandler,
-    on_apply: ClickHandler,
-}
-
-struct HeaderEdits<'a> {
-    goal: GoalEdit,
-    window: WindowEdit<'a>,
-}
-
-fn guide() -> Div {
-    div().flex().flex_wrap().justify_center().gap_4().children(
-        copy::MULTIPLAN_GUIDE_STEPS.iter().enumerate().map(|(index, (title, detail))| {
-            div()
-                .w(px(theme::MULTIPLAN_STEP_WIDTH_PX))
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(section_title(copy::numbered_step_title(index + 1, title)))
-                .child(muted_text(*detail))
-        }),
-    )
-}
-
-fn queue_group(group: &MultiplanBoardView, on_pick: &dyn Fn(&str) -> ClickHandler) -> Div {
+fn queue_group(
+    tab: &MultiplanTab,
+    group: &MultiplanBoardView,
+    on_pick: &dyn Fn(&str) -> ClickHandler,
+) -> Div {
     div()
         .flex()
         .flex_col()
@@ -111,8 +91,9 @@ fn queue_group(group: &MultiplanBoardView, on_pick: &dyn Fn(&str) -> ClickHandle
         .children(group.rows.iter().map(|row| {
             multiplan_queue_row(
                 row,
-                (group.action, ButtonKind::Secondary),
-                prefixed_id(MULTIPLAN_OPEN_PREFIX, &row.id),
+                None,
+                group.action,
+                (prefixed_id(MULTIPLAN_OPEN_PREFIX, &row.id), tab.picked_pr() == Some(&row.id)),
                 on_pick(&row.id),
             )
         }))
@@ -126,110 +107,140 @@ fn work_queue(
     let total = tab.queue_total();
     let groups = tab.visible_board();
     let matching: usize = groups.iter().map(|group| group.rows.len()).sum();
-    multiplan_section(copy::MULTIPLAN_QUEUE, copy::multiplan_matching(matching, total))
+    section(copy::MULTIPLAN_QUEUE, Some(copy::multiplan_matching(matching, total)))
         .debug_selector(|| MULTIPLAN_BOARD_SELECTOR.to_owned())
         .flex_1()
         .child(div().w(px(theme::MULTIPLAN_SEARCH_WIDTH_PX)).child(input_field(search)))
         .children((total == 0).then(|| muted_text(copy::MULTIPLAN_NO_PRS)))
         .children((total > 0 && groups.is_empty()).then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
-        .children(groups.iter().map(|group| queue_group(group, on_pick)))
+        .children(groups.iter().map(|group| queue_group(tab, group, on_pick)))
 }
 
-fn do_next(view: &MultiplanAnalysisView, on_pick: &dyn Fn(&str) -> ClickHandler) -> Div {
-    multiplan_section(copy::MULTIPLAN_NEXT, view.next.len().to_string())
+fn do_next(
+    view: &MultiplanAnalysisView,
+    tab: &MultiplanTab,
+    on_pick: &dyn Fn(&str) -> ClickHandler,
+) -> Div {
+    section(copy::MULTIPLAN_NEXT, Some(view.next.len().to_string()))
         .debug_selector(|| MULTIPLAN_NEXT_SELECTOR.to_owned())
         .w(px(theme::MULTIPLAN_NEXT_WIDTH_PX))
         .flex_none()
         .children(view.next.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_RANKED)))
         .children(view.next.iter().map(|next| {
-            let kind = if next.rank == 1 { ButtonKind::Primary } else { ButtonKind::Secondary };
+            let id = &next.row.id;
             div().flex().flex_col().gap_1().child(muted_text(next.reason_line.clone())).child(
-                inline_row()
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(theme::MULTIPLAN_RANK_BADGE_WIDTH_PX))
-                            .child(badge(next.rank.to_string(), BadgeTone::Accent)),
-                    )
-                    .child(div().flex_1().min_w_0().child(multiplan_queue_row(
-                        &next.row,
-                        (next.action, kind),
-                        prefixed_id(MULTIPLAN_NEXT_OPEN_PREFIX, &next.row.id),
-                        on_pick(&next.row.id),
-                    ))),
+                multiplan_queue_row(
+                    &next.row,
+                    Some(next.rank.to_string()),
+                    next.action,
+                    (prefixed_id(MULTIPLAN_NEXT_OPEN_PREFIX, id), tab.picked_pr() == Some(id)),
+                    on_pick(id),
+                ),
             )
         }))
 }
 
-fn critical_path(line: &str) -> Div {
-    surface(SurfaceVariant::Standard)
-        .p_3()
-        .gap_2()
-        .child(section_title(copy::MULTIPLAN_CRITICAL_PATH))
-        .child(muted_text(line.to_owned()))
+fn critical_path(line: &str, on_show: ClickHandler) -> Div {
+    section(copy::MULTIPLAN_CRITICAL_PATH, None).child(muted_text(line.to_owned())).child(
+        div().flex().child(button(
+            ButtonKind::Ghost,
+            MULTIPLAN_SHOW_DEPENDENCIES_ID,
+            copy::MULTIPLAN_SHOW_DEPENDENCIES,
+            true,
+            on_show,
+        )),
+    )
 }
 
 fn repositories(tab: &MultiplanTab, on_filter: &dyn Fn(&str) -> ClickHandler) -> Div {
     let counts = tab.repository_counts();
-    multiplan_section(copy::MULTIPLAN_REPOSITORIES, counts.len().to_string()).children(
-        counts.into_iter().map(|(name, count)| {
-            let kind = if tab.repository_filter() == Some(name.as_str()) {
+    section(copy::MULTIPLAN_REPOSITORIES, Some(counts.len().to_string())).children(
+        counts.into_iter().map(|(label, count)| {
+            let kind = if tab.repository_filter() == Some(label.name.as_str()) {
                 ButtonKind::Secondary
             } else {
                 ButtonKind::Ghost
             };
-            let handler = on_filter(&name);
             button(
                 kind,
-                prefixed_id(MULTIPLAN_REPOSITORY_FILTER_PREFIX, &name),
-                format!("{name} · {count}"),
+                prefixed_id(MULTIPLAN_REPOSITORY_FILTER_PREFIX, &label.name),
+                copy::multiplan_dotted(&label.name, &count.to_string()),
                 true,
-                handler,
+                on_filter(&label.name),
             )
+            .when_some(label.path, |chip, path| chip.hint(path))
         }),
     )
 }
 
-fn goal_line(tab: &MultiplanTab, GoalEdit { on_open, on_edit, on_apply }: GoalEdit) -> Div {
-    let editing = tab.goal_editing;
-    let read_label = if tab.goal().is_empty() {
-        SharedString::from(copy::MULTIPLAN_GOAL_ADD)
-    } else {
-        SharedString::from(tab.goal().to_owned())
-    };
+fn goal_line(
+    tab: &MultiplanTab,
+    on_toggle: &dyn Fn() -> ClickHandler,
+    on_edit: TextEditHandler,
+    on_apply: ClickHandler,
+) -> Div {
+    let busy = tab.busy();
+    if !tab.goal_editing {
+        let label =
+            tab.saved_goal().map_or_else(|| copy::MULTIPLAN_GOAL_ADD.to_owned(), str::to_owned);
+        return inline_row().debug_selector(|| MULTIPLAN_GOAL_SELECTOR.to_owned()).child(button(
+            ButtonKind::Ghost,
+            MULTIPLAN_GOAL_OPEN_ID,
+            label,
+            !busy,
+            on_toggle(),
+        ));
+    }
     inline_row()
         .debug_selector(|| MULTIPLAN_GOAL_SELECTOR.to_owned())
-        .children((!editing).then(|| {
-            button(ButtonKind::Ghost, MULTIPLAN_GOAL_OPEN_ID, read_label, !tab.busy(), on_open)
-        }))
-        .children(editing.then(|| {
-            div().w(px(theme::MULTIPLAN_GOAL_FIELD_WIDTH_PX)).child(text_input(
-                MULTIPLAN_GOAL_ID,
-                tab.goal(),
-                copy::MULTIPLAN_GOAL_PLACEHOLDER,
-                on_edit,
-            ))
-        }))
-        .children(editing.then(|| {
-            button(
-                ButtonKind::Secondary,
-                MULTIPLAN_GOAL_APPLY_ID,
-                copy::MULTIPLAN_GOAL_ACTION,
-                !tab.busy() && tab.goal_changed(),
-                on_apply,
-            )
-        }))
+        .child(div().w(px(theme::MULTIPLAN_GOAL_FIELD_WIDTH_PX)).child(text_input(
+            MULTIPLAN_GOAL_ID,
+            tab.goal(),
+            copy::MULTIPLAN_GOAL_PLACEHOLDER,
+            on_edit,
+        )))
+        .child(button(
+            ButtonKind::Secondary,
+            MULTIPLAN_GOAL_APPLY_ID,
+            copy::MULTIPLAN_GOAL_ACTION,
+            !busy && tab.goal_changed(),
+            on_apply,
+        ))
+        .child(button(
+            ButtonKind::Ghost,
+            MULTIPLAN_GOAL_CANCEL_ID,
+            copy::MULTIPLAN_CANCEL,
+            true,
+            on_toggle(),
+        ))
 }
 
 fn overview_page(
     view: &MultiplanAnalysisView,
     tab: &MultiplanTab,
-    search: &Entity<InputState>,
     on_pick: &dyn Fn(&str) -> ClickHandler,
-    on_refresh: ClickHandler,
-    HeaderEdits { goal, window }: HeaderEdits<'_>,
-    on_repository_filter: &dyn Fn(&str) -> ClickHandler,
+    on_section: &dyn Fn(MultiplanSection) -> ClickHandler,
+    handlers: OverviewHandlers<'_>,
 ) -> Div {
+    let OverviewHandlers {
+        search,
+        on_refresh,
+        on_add,
+        on_goal_toggle,
+        on_goal_edit,
+        on_goal_apply,
+        on_popover,
+        on_popover_dismiss,
+        on_window_edit,
+        on_window_day,
+        on_window_enabled,
+        on_window_apply,
+        on_repository_filter,
+    } = handlers;
+    let editor = (tab.popover == Some(MultiplanPopover::Window)).then(|| {
+        window_editor(tab, on_window_edit, on_window_day, on_window_enabled, on_window_apply)
+            .into_any_element()
+    });
     let title_row = div()
         .flex()
         .flex_wrap()
@@ -241,7 +252,8 @@ fn overview_page(
                 .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
                 .child(muted_text(view.totals.clone())),
         )
-        .child(window_chip(tab, window))
+        .child(window_chip(tab, on_popover(MultiplanPopover::Window), editor, on_popover_dismiss()))
+        .child(add_popover(tab, on_popover(MultiplanPopover::Add), on_popover_dismiss(), on_add))
         .children(tab.approval().map(|status| {
             inline_row().child(muted_text(status.counts.clone())).child(button(
                 ButtonKind::Secondary,
@@ -255,14 +267,23 @@ fn overview_page(
         .flex()
         .flex_col()
         .gap_3()
-        .child(div().flex().flex_col().gap_2().child(title_row).child(goal_line(tab, goal)))
+        .child(div().flex().flex_col().gap_2().child(title_row).child(goal_line(
+            tab,
+            on_goal_toggle,
+            on_goal_edit,
+            on_goal_apply,
+        )))
         .child(div().flex().items_start().gap_3().child(work_queue(tab, search, on_pick)).child({
             div()
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(do_next(view, on_pick))
-                .children(view.graph.path_line.as_deref().map(critical_path))
+                .child(do_next(view, tab, on_pick))
+                .children(
+                    view.graph.path_line.as_deref().map(|line| {
+                        critical_path(line, on_section(MultiplanSection::Dependencies))
+                    }),
+                )
                 .child(repositories(tab, on_repository_filter))
         }))
 }
@@ -370,7 +391,6 @@ fn create_form(
     on_enter: &ActionHandler<()>,
     on_create: ClickHandler,
     on_stack: ClickHandler,
-    on_add: ClickHandler,
 ) -> Div {
     inline_row()
         .child(
@@ -385,18 +405,11 @@ fn create_form(
             ),
         )
         .child(button(
-            ButtonKind::Secondary,
-            MULTIPLAN_CREATE_ID,
-            copy::MULTIPLAN_CREATE_ACTION,
-            !tab.title.trim().is_empty() && !tab.busy(),
-            on_create,
-        ))
-        .child(button(
             ButtonKind::Primary,
             MULTIPLAN_ADD_PRS_ID,
             copy::MULTIPLAN_ADD_PRS_ACTION,
-            true,
-            on_add,
+            !tab.title.trim().is_empty() && !tab.busy(),
+            on_create,
         ))
         .child(button(
             ButtonKind::Secondary,
@@ -415,7 +428,7 @@ fn stack_picker(
 ) -> Div {
     let repositories = tab.stack_repositories();
     let choices = tab.stack_choices();
-    multiplan_section(copy::MULTIPLAN_STACK_ACTION, repositories.len().to_string())
+    section(copy::MULTIPLAN_STACK_ACTION, Some(repositories.len().to_string()))
         .children(
             repositories.is_empty().then(|| muted_text(copy::MULTIPLAN_STACK_NO_REPOSITORIES)),
         )
@@ -445,7 +458,7 @@ fn stack_picker(
         .child(button(
             ButtonKind::Ghost,
             MULTIPLAN_STACK_CANCEL_ID,
-            copy::MULTIPLAN_STACK_CANCEL,
+            copy::MULTIPLAN_CANCEL,
             true,
             on_cancel,
         ))
@@ -458,7 +471,8 @@ fn window_editor(
     on_enabled: ClickHandler,
     on_apply: ClickHandler,
 ) -> Div {
-    let field = |field: WindowField, id: &'static str, placeholder: &'static str| {
+    let busy = tab.busy();
+    let text_field = |field: WindowField, id: &'static str, placeholder: &'static str| {
         div().w(px(theme::MULTIPLAN_WINDOW_FIELD_WIDTH_PX)).child(text_input(
             id,
             tab.window_field(field),
@@ -471,17 +485,17 @@ fn window_editor(
         .gap_2()
         .child(
             inline_row()
-                .child(field(
+                .child(text_field(
                     WindowField::Start,
                     MULTIPLAN_WINDOW_START_ID,
                     copy::MULTIPLAN_WINDOW_START_PLACEHOLDER,
                 ))
-                .child(field(
+                .child(text_field(
                     WindowField::End,
                     MULTIPLAN_WINDOW_END_ID,
                     copy::MULTIPLAN_WINDOW_END_PLACEHOLDER,
                 ))
-                .child(field(
+                .child(text_field(
                     WindowField::Zone,
                     MULTIPLAN_WINDOW_ZONE_ID,
                     copy::MULTIPLAN_WINDOW_ZONE_PLACEHOLDER,
@@ -489,186 +503,204 @@ fn window_editor(
         )
         .child(inline_row().children((0_i32..).zip(copy::MULTIPLAN_WEEKDAYS).map(
             |(day, label)| {
+                let handler: ClickHandler = if busy { Box::new(|_, _, _| {}) } else { on_day(day) };
                 selectable_tab(
                     prefixed_id(MULTIPLAN_WINDOW_DAY_PREFIX, &day.to_string()),
                     label,
                     tab.window_day(day),
-                    on_day(day),
+                    handler,
                 )
             },
         )))
         .child(
             inline_row()
-                .child(toggle(
-                    MULTIPLAN_WINDOW_ENABLED_ID,
-                    tab.window_enabled(),
-                    !tab.busy(),
-                    on_enabled,
-                ))
+                .child(toggle(MULTIPLAN_WINDOW_ENABLED_ID, tab.window_enabled(), !busy, on_enabled))
                 .child(muted_text(copy::MULTIPLAN_WINDOW_ENABLED)),
         )
         .child(button(
             ButtonKind::Secondary,
             MULTIPLAN_WINDOW_APPLY_ID,
             copy::MULTIPLAN_WINDOW_ACTION,
-            !tab.busy() && tab.window_ready(),
+            !busy && tab.window_ready(),
             on_apply,
         ))
 }
 
 fn window_chip(
     tab: &MultiplanTab,
-    WindowEdit { on_open, on_dismiss, on_edit, on_day, on_enabled, on_apply }: WindowEdit<'_>,
+    on_open: ClickHandler,
+    editor: Option<AnyElement>,
+    on_dismiss: MouseDownHandler,
 ) -> Div {
-    let line = match tab.window() {
-        Some(window) => copy::multiplan_window(&window.local_start, &window.zone, window.enabled),
-        None => copy::MULTIPLAN_NO_WINDOW.to_owned(),
+    let chip = match tab.window() {
+        Some(window) => button(
+            ButtonKind::Secondary,
+            MULTIPLAN_WINDOW_CHIP_ID,
+            copy::multiplan_window(
+                &window.local_start,
+                window.local_end.as_deref(),
+                &window.days,
+                window.enabled,
+            ),
+            true,
+            on_open,
+        )
+        .hint(window.zone.clone()),
+        None => button(
+            ButtonKind::Secondary,
+            MULTIPLAN_WINDOW_CHIP_ID,
+            copy::MULTIPLAN_NO_WINDOW,
+            true,
+            on_open,
+        ),
     };
-    let open = tab.window_open;
+    dropdown_host(chip, editor, theme::MULTIPLAN_POPOVER_WIDTH_PX, DropdownAlign::Start, on_dismiss)
+        .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
+}
+
+fn add_popover(
+    tab: &MultiplanTab,
+    on_open: ClickHandler,
+    on_dismiss: MouseDownHandler,
+    on_add: &dyn Fn(&str) -> ClickHandler,
+) -> Div {
+    let rows = tab.nearby();
+    let panel = (tab.popover == Some(MultiplanPopover::Add)).then(|| {
+        surface(SurfaceVariant::Standard)
+            .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
+            .p_3()
+            .gap_2()
+            .children(
+                (tab.nearby_loaded && rows.is_empty())
+                    .then(|| muted_text(copy::MULTIPLAN_NEARBY_EMPTY)),
+            )
+            .children(rows.iter().map(|(pr, repository)| {
+                inline_row()
+                    .id(prefixed_id(MULTIPLAN_NEARBY_ROW_PREFIX, &pr.id))
+                    .child(meta_text(pr.key.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(SharedString::from(pr.title.clone())),
+                    )
+                    .child(meta_text(repository.name.clone()).flex_none())
+                    .child(button(
+                        ButtonKind::Secondary,
+                        prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),
+                        copy::MULTIPLAN_ADD_ACTION,
+                        !tab.busy(),
+                        on_add(&pr.id),
+                    ))
+                    .when_some(repository.path.clone(), |row, path| row.hint(path))
+            }))
+            .into_any_element()
+    });
     dropdown_host(
-        button(ButtonKind::Secondary, MULTIPLAN_WINDOW_CHIP_ID, line, true, on_open),
-        open.then(|| window_editor(tab, on_edit, on_day, on_enabled, on_apply).into_any_element()),
-        theme::MULTIPLAN_WINDOW_POPOVER_WIDTH_PX,
+        button(
+            ButtonKind::Secondary,
+            MULTIPLAN_ADD_PRS_ID,
+            copy::MULTIPLAN_ADD_PRS_ACTION,
+            true,
+            on_open,
+        ),
+        panel,
+        theme::MULTIPLAN_POPOVER_WIDTH_PX,
         DropdownAlign::Start,
         on_dismiss,
     )
-    .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
-}
-
-fn nearby(
-    tab: &MultiplanTab,
-    on_add: &dyn Fn(&str) -> ClickHandler,
-    on_toggle: ClickHandler,
-) -> Div {
-    let rows = tab.nearby();
-    let open = tab.nearby_open;
-    let label = if open { copy::MULTIPLAN_NEARBY_HIDE } else { copy::MULTIPLAN_NEARBY_SHOW };
-    multiplan_section(copy::MULTIPLAN_NEARBY, rows.len().to_string())
-        .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
-        .child(button(ButtonKind::Secondary, MULTIPLAN_NEARBY_TOGGLE_ID, label, true, on_toggle))
-        .children(
-            (open && tab.nearby_loaded && rows.is_empty())
-                .then(|| muted_text(copy::MULTIPLAN_NEARBY_EMPTY)),
-        )
-        .children(rows.into_iter().filter(|_| open).map(|(pr, repository)| {
-            inline_row()
-                .child(meta_text(pr.key.clone()))
-                .child(
-                    div().flex_1().min_w_0().truncate().child(SharedString::from(pr.title.clone())),
-                )
-                .child(multiplan_repository_label(&repository))
-                .child(button(
-                    ButtonKind::Secondary,
-                    prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),
-                    copy::MULTIPLAN_ADD_ACTION,
-                    !tab.busy(),
-                    on_add(&pr.id),
-                ))
-        }))
 }
 
 pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
-    let on_title = handlers.on_title;
-    let on_title_enter = handlers.on_title_enter;
-    let on_create = handlers.on_create;
+    let MultiplanHandlers {
+        on_section,
+        on_pick,
+        on_retry,
+        on_title,
+        on_title_enter,
+        on_create,
+        on_stack_open,
+        on_stack_cancel,
+        on_stack_repository,
+        on_stack_pick,
+        canvas_bounds,
+        canvas_focus,
+        on_canvas,
+        overview: overview_handlers,
+    } = handlers;
     let overview = tab.section == MultiplanSection::Overview;
-    let body = match tab.load {
-        MultiplanLoad::Idle => div(),
-        MultiplanLoad::Failed => {
-            inline_row().child(badge(copy::MULTIPLAN_LIST_FAILED, BadgeTone::Danger)).child(button(
-                ButtonKind::Secondary,
-                MULTIPLAN_RETRY_ID,
-                copy::MULTIPLAN_RETRY_ACTION,
-                true,
-                handlers.on_retry,
-            ))
-        }
-        MultiplanLoad::Loading => div().flex().flex_col().gap_2().children(
-            (0..theme::MULTIPLAN_SKELETON_ROWS)
-                .map(|_| skeleton_line(theme::MULTIPLAN_SKELETON_WIDTH_FRACTION)),
-        ),
-        MultiplanLoad::Loaded => div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .children(tab.is_empty().then(|| {
-                centred_empty_state(
-                    IconName::Layers,
-                    copy::MULTIPLAN_EMPTY,
-                    copy::MULTIPLAN_EMPTY_DETAIL,
-                    MULTIPLAN_EMPTY_SELECTOR,
-                )
-                .child(create_form(
-                    tab,
-                    on_title,
-                    &on_title_enter,
-                    on_create,
-                    (handlers.on_stack_open)(),
-                    (handlers.on_nearby_toggle)(),
-                ))
-                .child(guide())
-            }))
-            .children((!tab.is_empty()).then(|| {
-                div().flex().child(button(
-                    ButtonKind::Secondary,
-                    MULTIPLAN_STACK_ID,
-                    copy::MULTIPLAN_STACK_ACTION,
-                    true,
-                    (handlers.on_stack_open)(),
-                ))
-            }))
-            .children(tab.stack_pick_open().then(|| {
-                stack_picker(
-                    tab,
-                    handlers.on_stack_repository,
-                    handlers.on_stack_pick,
-                    handlers.on_stack_cancel,
-                )
-            }))
-            .children(tab.analysis().map(|_| section_tabs(tab, handlers.on_section)))
-            .children(tab.analysis().filter(|_| !overview).map(|view| {
-                dependencies(
-                    &view.graph,
-                    tab.graph_focus(),
-                    GraphCanvasProps {
-                        viewport: tab.canvas.viewport(),
-                        bounds: handlers.canvas_bounds,
-                        focus: handlers.canvas_focus,
-                        on_canvas: handlers.on_canvas,
-                    },
-                )
-            }))
-            .children(tab.analysis().filter(|_| overview).map(|view| {
-                overview_page(
-                    view,
-                    tab,
-                    handlers.search,
-                    handlers.on_pick,
-                    handlers.on_refresh,
-                    HeaderEdits {
-                        goal: GoalEdit {
-                            on_open: handlers.on_goal_open,
-                            on_edit: handlers.on_goal_edit,
-                            on_apply: handlers.on_goal_apply,
-                        },
-                        window: WindowEdit {
-                            on_open: handlers.on_window_open,
-                            on_dismiss: handlers.on_window_dismiss,
-                            on_edit: handlers.on_window_edit,
-                            on_day: handlers.on_window_day,
-                            on_enabled: handlers.on_window_enabled,
-                            on_apply: handlers.on_window_apply,
-                        },
-                    },
-                    handlers.on_repository_filter,
-                )
-            }))
-            .children(
-                tab.analysis()
-                    .filter(|_| overview)
-                    .map(|_| nearby(tab, handlers.on_add, (handlers.on_nearby_toggle)())),
-            ),
+    let failed = if tab.current().is_some() {
+        copy::MULTIPLAN_LOAD_FAILED
+    } else {
+        copy::MULTIPLAN_LIST_FAILED
     };
+    let body =
+        match tab.load {
+            MultiplanLoad::Idle => div(),
+            MultiplanLoad::Failed => {
+                inline_row().child(badge(failed, BadgeTone::Danger)).child(button(
+                    ButtonKind::Secondary,
+                    MULTIPLAN_RETRY_ID,
+                    copy::MULTIPLAN_RETRY_ACTION,
+                    true,
+                    on_retry,
+                ))
+            }
+            MultiplanLoad::Loading => div().flex().flex_col().gap_2().children(
+                (0..theme::MULTIPLAN_SKELETON_ROWS)
+                    .map(|_| skeleton_line(theme::MULTIPLAN_SKELETON_WIDTH_FRACTION)),
+            ),
+            MultiplanLoad::Loaded => {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .children(tab.is_empty().then(|| {
+                        centred_empty_state(
+                            IconName::Layers,
+                            copy::MULTIPLAN_EMPTY,
+                            copy::MULTIPLAN_EMPTY_DETAIL,
+                            MULTIPLAN_EMPTY_SELECTOR,
+                        )
+                        .child(create_form(
+                            tab,
+                            on_title,
+                            &on_title_enter,
+                            on_create,
+                            on_stack_open(),
+                        ))
+                    }))
+                    .children((!tab.is_empty()).then(|| {
+                        div().flex().child(button(
+                            ButtonKind::Secondary,
+                            MULTIPLAN_STACK_ID,
+                            copy::MULTIPLAN_STACK_ACTION,
+                            true,
+                            on_stack_open(),
+                        ))
+                    }))
+                    .children(tab.stack_pick_open().then(|| {
+                        stack_picker(tab, on_stack_repository, on_stack_pick, on_stack_cancel)
+                    }))
+                    .children(tab.analysis().map(|_| section_tabs(tab, on_section)))
+                    .children(tab.analysis().filter(|_| !overview).map(|view| {
+                        dependencies(
+                            &view.graph,
+                            tab.graph_focus(),
+                            GraphCanvasProps {
+                                viewport: tab.canvas.viewport(),
+                                bounds: canvas_bounds,
+                                focus: canvas_focus,
+                                on_canvas,
+                            },
+                        )
+                    }))
+                    .children(tab.analysis().filter(|_| overview).map(|view| {
+                        overview_page(view, tab, on_pick, on_section, overview_handlers)
+                    }))
+            }
+        };
     div()
         .debug_selector(|| MULTIPLAN_VIEW_SELECTOR.to_owned())
         .flex()

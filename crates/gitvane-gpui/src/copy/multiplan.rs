@@ -5,6 +5,7 @@ pub const MULTIPLAN_RETRY_ACTION: &str = "Retry";
 pub const MULTIPLAN_GOAL_ADD: &str = "Add a goal";
 pub const MULTIPLAN_REPOSITORIES: &str = "Repositories";
 pub const MULTIPLAN_CRITICAL_PATH: &str = "Critical path";
+pub const MULTIPLAN_SHOW_DEPENDENCIES: &str = "Show in Dependencies";
 pub const MULTIPLAN_ADD_PRS_ACTION: &str = "Add pull requests";
 pub const JOB_LOADING_MULTIPLANS: &str = "Loading multiplans";
 pub const JOB_LOADING_MULTIPLAN: &str = "Loading multiplan";
@@ -25,12 +26,6 @@ pub const MULTIPLAN_NO_RANKED: &str = "No next PRs";
 pub const MULTIPLAN_MINUTES_UNKNOWN: &str = "Minutes unknown";
 pub const MULTIPLAN_EMPTY_DETAIL: &str =
     "A multiplan groups open PRs, orders them by dependency and builds them overnight.";
-pub const MULTIPLAN_GUIDE_STEPS: [(&str, &str); 4] = [
-    ("Add PRs", "Pick open PRs from your repositories."),
-    ("Dependencies", "See which PRs block others."),
-    ("Approve", "Answer open questions, then approve."),
-    ("Build window", "Approved PRs build inside your window."),
-];
 
 pub const MULTIPLAN_BUCKET_NEEDS_ANSWER: &str = "Answer a question";
 pub const MULTIPLAN_BUCKET_NEEDS_APPROVAL: &str = "Approve to build";
@@ -106,9 +101,11 @@ pub const MULTIPLAN_APPROVAL_CONFIRM: &str =
     "I approve this plan, verification checks, and the decisions shown above.";
 pub const MULTIPLAN_APPROVE_ACTION: &str = "Approve PR";
 pub const MULTIPLAN_START_ACTION: &str = "Start approved build";
+pub const MULTIPLAN_RERUN_ACTION: &str = "Re-run";
 pub const MULTIPLAN_REFRESH_ACTION: &str = "Refresh queued builds";
 pub const MULTIPLAN_REVISION: &str = "Multiplan revision";
 pub const MULTIPLAN_CONTENT_HASH: &str = "Content being approved";
+pub const MULTIPLAN_CONTENT_HASH_COPY: &str = "Copy content hash";
 pub const MULTIPLAN_DECISION_SUMMARY: &str = "Decision summary";
 pub const MULTIPLAN_NO_DECISIONS: &str = "No decisions recorded";
 pub const MULTIPLAN_UNANSWERED: &str = "No current answer";
@@ -198,17 +195,14 @@ pub fn multiplan_recommended_option(label: &str) -> String {
     format!("{label} (recommended)")
 }
 
-pub const MULTIPLAN_NEARBY: &str = "Not in this programme";
 pub const MULTIPLAN_NEARBY_EMPTY: &str = "No other open pull requests";
-pub const MULTIPLAN_NEARBY_SHOW: &str = "Show";
-pub const MULTIPLAN_NEARBY_HIDE: &str = "Hide";
 pub const MULTIPLAN_WINDOW_START_PLACEHOLDER: &str = "Start HH:MM";
 pub const MULTIPLAN_WINDOW_END_PLACEHOLDER: &str = "End HH:MM";
 pub const MULTIPLAN_WINDOW_ZONE_PLACEHOLDER: &str = "Time zone";
 pub const MULTIPLAN_WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const MULTIPLAN_WINDOW_ENABLED: &str = "Enabled";
 pub const MULTIPLAN_STACK_ACTION: &str = "Create from stack";
-pub const MULTIPLAN_STACK_CANCEL: &str = "Cancel";
+pub const MULTIPLAN_CANCEL: &str = "Cancel";
 pub const MULTIPLAN_STACK_NO_REPOSITORIES: &str = "No recent repositories";
 pub const MULTIPLAN_STACKS_UNAVAILABLE: &str = "Repository is unavailable";
 pub const MULTIPLAN_STACK_NO_STACKS: &str = "No stacks in this repository";
@@ -221,7 +215,6 @@ pub const JOB_CHANGING_MULTIPLAN_WINDOW: &str = "Changing build window";
 pub const MULTIPLAN_WINDOW_FAILED: &str = "Could not change the build window";
 pub const MULTIPLAN_ADD_ACTION: &str = "Add";
 pub const MULTIPLAN_NAME_PLACEHOLDER: &str = "Multiplan name";
-pub const MULTIPLAN_CREATE_ACTION: &str = "Create multiplan";
 pub const MULTIPLAN_NO_WINDOW: &str = "No build window";
 pub const MULTIPLAN_GOAL_PLACEHOLDER: &str = "Programme goal";
 pub const MULTIPLAN_GOAL_ACTION: &str = "Save goal";
@@ -234,9 +227,18 @@ pub const MULTIPLAN_NEARBY_FAILED: &str = "Could not load nearby pull requests";
 pub const MULTIPLAN_ADD_FAILED: &str = "Could not add the pull request";
 pub const MULTIPLAN_CREATE_FAILED: &str = "Could not create the multiplan";
 
-pub fn multiplan_window(start: &str, zone: &str, enabled: bool) -> String {
-    let state = if enabled { "on" } else { "off" };
-    format!("Build window {start} {zone} · {state}")
+pub fn multiplan_window(start: &str, end: Option<&str>, days: &[i32], enabled: bool) -> String {
+    let span = end.map_or_else(|| start.to_owned(), |finish| format!("{start}–{finish}"));
+    let picked: Vec<(i32, &str)> =
+        (0_i32..).zip(MULTIPLAN_WEEKDAYS).filter(|(day, _)| days.contains(day)).collect();
+    let run = picked.len() > 2
+        && picked.windows(2).all(|pair| matches!(pair, [(a, _), (b, _)] if *b == a + 1));
+    let names = match (picked.first(), picked.last()) {
+        (Some((_, first)), Some((_, last))) if run => format!("{first}–{last}"),
+        _ => picked.iter().map(|(_, name)| *name).collect::<Vec<_>>().join(", "),
+    };
+    let state = if enabled { "" } else { " · off" };
+    format!("Builds {span} · {names}{state}")
 }
 
 pub const MULTIPLAN_SECTION_OVERVIEW: &str = "Overview";

@@ -1,43 +1,26 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
 
-use crate::atoms::{ButtonKind, ClickHandler, badge, button, meta_text, pressable};
+use crate::atoms::{
+    BadgeTone, ButtonKind, ClickHandler, TooltipExt, badge, button, meta_text, pressable,
+    selected_wash, status_dot,
+};
 use crate::element_ids::{MULTIPLAN_ROW_ID_SUFFIX, multiplan_row_selector};
-use crate::model::{MultiplanRepositoryLabel, MultiplanRowView};
+use crate::model::MultiplanRowView;
+use crate::molecules::inline_row;
 use crate::theme;
-
-pub fn multiplan_repository_label(label: &MultiplanRepositoryLabel) -> Div {
-    div()
-        .flex()
-        .min_w_0()
-        .items_baseline()
-        .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX))
-        .child(
-            div()
-                .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
-                .text_color(rgb(theme::palette().text_secondary))
-                .min_w_0()
-                .truncate()
-                .child(SharedString::from(label.name.clone())),
-        )
-        .children(
-            label.path.clone().map(|path| {
-                meta_text(path).font_family(theme::MONO_FONT_FAMILY).min_w_0().truncate()
-            }),
-        )
-}
 
 pub fn multiplan_queue_row(
     row: &MultiplanRowView,
-    action: (&'static str, ButtonKind),
-    id: SharedString,
+    lead: Option<String>,
+    action: Option<&'static str>,
+    (id, selected): (SharedString, bool),
     on_open: ClickHandler,
 ) -> Stateful<Div> {
-    let (label, kind) = action;
-    let on_open = Rc::new(on_open);
-    let on_row = Rc::clone(&on_open);
+    let shared = Rc::new(on_open);
+    let on_row = Rc::clone(&shared);
     let row_id = SharedString::from(format!("{id}{MULTIPLAN_ROW_ID_SUFFIX}"));
     let selector = multiplan_row_selector(&row.key);
     let content = div()
@@ -47,25 +30,37 @@ pub fn multiplan_queue_row(
         .min_w_0()
         .items_center()
         .gap_2()
+        .children(lead.map(|rank| badge(rank, BadgeTone::Accent)))
         .children((row.key != row.title).then(|| meta_text(row.key.clone())))
-        .child(div().flex_1().min_w_0().child(SharedString::from(row.title.clone())))
-        .child(multiplan_repository_label(&row.repository).flex_none())
-        .children(row.pills.first().map(|pill| badge(pill.label.clone(), pill.tone)));
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(row.title.clone())))
+        .child(meta_text(row.repository.name.clone()).flex_none())
+        .children(row.pills.first().map(|pill| {
+            inline_row()
+                .flex_none()
+                .child(status_dot(pill.tone.color()))
+                .child(meta_text(pill.label.clone()))
+        }));
     pressable(
-        div().h(px(theme::MULTIPLAN_QUEUE_ROW_HEIGHT_PX)).flex().items_center().gap_2(),
+        selected_wash(
+            div().h(px(theme::MULTIPLAN_QUEUE_ROW_HEIGHT_PX)).flex().items_center().gap_2(),
+            selected,
+        ),
         row_id,
         true,
         move |event, window, cx| on_row(event, window, cx),
     )
+    .when_some(row.repository.path.clone(), |host, path| host.hint(path))
     .child(content)
-    .child(button(
-        kind,
-        id,
-        SharedString::from(label),
-        true,
-        move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
-            cx.stop_propagation();
-            on_open(event, window, cx);
-        },
-    ))
+    .children(action.map(|label| {
+        button(
+            ButtonKind::Secondary,
+            id,
+            SharedString::from(label),
+            true,
+            move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                shared(event, window, cx);
+            },
+        )
+    }))
 }

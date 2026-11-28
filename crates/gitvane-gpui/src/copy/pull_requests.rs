@@ -1,3 +1,5 @@
+use super::plural;
+
 pub const PR_CARD_TITLE: &str = "Pull requests";
 pub const PR_NAV_INBOX: &str = "Inbox";
 pub const PR_NAV_PROGRAMMES: &str = "Programmes";
@@ -225,7 +227,7 @@ pub fn saved_chip_label(negated: bool, field: &str, value: &str) -> String {
 pub fn programme_nav_label(title: &str, needs_you: Option<usize>) -> String {
     match needs_you {
         Some(count) if count > 0 => {
-            format!("{title} · {count} {} need you", if count == 1 { "item" } else { "items" })
+            format!("{title} · {} you", plural(count, "item needs", "items need"))
         }
         _ => title.to_owned(),
     }

@@ -52,7 +52,7 @@ pub struct MultiplanRowView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanBoardView {
     pub title: String,
-    pub action: &'static str,
+    pub action: Option<&'static str>,
     pub tone: BadgeTone,
     pub needs_you: bool,
     pub rows: Vec<MultiplanRowView>,
@@ -61,9 +61,15 @@ pub struct MultiplanBoardView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanNextView {
     pub rank: usize,
-    pub action: &'static str,
+    pub action: Option<&'static str>,
     pub row: MultiplanRowView,
     pub reason_line: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiplanPopover {
+    Window,
+    Add,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +178,12 @@ fn column_rect(column: usize, rows: usize) -> Rect {
 
 fn cell_rect((column, row): GraphCell) -> Rect {
     let frame = column_rect(column, row);
-    Rect::new(frame.x, frame.height, frame.width, flow_card_height(true))
+    Rect::new(
+        frame.x,
+        frame.height + theme::MULTIPLAN_NODE_GAP_PX,
+        frame.width,
+        flow_card_height(true),
+    )
 }
 
 fn flat_index(columns: &[StepColumn], (column, row): GraphCell) -> usize {
@@ -222,24 +233,24 @@ pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
     }
 }
 
-fn bucket_style(bucket: MultiplanBucket) -> (&'static str, &'static str, BadgeTone) {
+fn bucket_style(bucket: MultiplanBucket) -> (&'static str, Option<&'static str>, BadgeTone) {
     match bucket {
-        MultiplanBucket::NeedsAnswer => {
-            (copy::MULTIPLAN_BUCKET_NEEDS_ANSWER, copy::MULTIPLAN_ANSWER_ACTION, BadgeTone::Warning)
-        }
+        MultiplanBucket::NeedsAnswer => (
+            copy::MULTIPLAN_BUCKET_NEEDS_ANSWER,
+            Some(copy::MULTIPLAN_ANSWER_ACTION),
+            BadgeTone::Warning,
+        ),
         MultiplanBucket::NeedsApproval => (
             copy::MULTIPLAN_BUCKET_NEEDS_APPROVAL,
-            copy::MULTIPLAN_ACTION_APPROVE,
+            Some(copy::MULTIPLAN_ACTION_APPROVE),
             BadgeTone::Accent,
         ),
         MultiplanBucket::ReadyToBuild => {
-            (copy::MULTIPLAN_BUCKET_READY, copy::MULTIPLAN_ACTION_VIEW, BadgeTone::Success)
+            (copy::MULTIPLAN_BUCKET_READY, Some(copy::MULTIPLAN_ACTION_VIEW), BadgeTone::Success)
         }
-        MultiplanBucket::Waiting => {
-            (copy::MULTIPLAN_BUCKET_WAITING, copy::MULTIPLAN_ACTION_VIEW, BadgeTone::Neutral)
-        }
+        MultiplanBucket::Waiting => (copy::MULTIPLAN_BUCKET_WAITING, None, BadgeTone::Neutral),
         MultiplanBucket::InProgress => {
-            (copy::MULTIPLAN_BUCKET_IN_PROGRESS, copy::MULTIPLAN_ACTION_VIEW, BadgeTone::Info)
+            (copy::MULTIPLAN_BUCKET_IN_PROGRESS, Some(copy::MULTIPLAN_ACTION_VIEW), BadgeTone::Info)
         }
     }
 }
@@ -651,8 +662,7 @@ pub struct MultiplanTab {
     pub(super) panel: MultiplanPanelInput,
     nearby: Vec<MultiplanPr>,
     pub(crate) nearby_loaded: bool,
-    pub(crate) nearby_open: bool,
-    pub(crate) window_open: bool,
+    pub(crate) popover: Option<MultiplanPopover>,
     pub(crate) goal_editing: bool,
     repository_filter: Option<String>,
     window: WindowDraft,
@@ -682,8 +692,7 @@ impl Default for MultiplanTab {
             panel: MultiplanPanelInput::default(),
             nearby: Vec::new(),
             nearby_loaded: false,
-            nearby_open: false,
-            window_open: false,
+            popover: None,
             goal_editing: false,
             repository_filter: None,
             window: WindowDraft::of(None),
@@ -776,6 +785,33 @@ impl MultiplanTab {
         &self.goal
     }
 
+    pub fn saved_goal(&self) -> Option<&str> {
+        self.snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.multiplan.goal.as_deref())
+            .filter(|goal| !goal.is_empty())
+    }
+
+    fn reset_goal(&mut self) {
+        self.goal = self.saved_goal().map_or_else(String::new, str::to_owned);
+    }
+
+    pub fn toggle_goal_editor(&mut self) {
+        self.goal_editing = !self.goal_editing;
+        self.reset_goal();
+    }
+
+    pub fn toggle_popover(&mut self, kind: MultiplanPopover) {
+        let opening = self.popover != Some(kind);
+        self.close_popover();
+        self.popover = opening.then_some(kind);
+    }
+
+    pub fn close_popover(&mut self) {
+        self.popover = None;
+        self.window = WindowDraft::of(self.window());
+    }
+
     pub fn goal_changed(&self) -> bool {
         let draft = self.goal.trim();
         self.snapshot.as_ref().is_some_and(|snapshot| {
@@ -827,12 +863,12 @@ impl MultiplanTab {
         }
     }
 
-    pub fn repository_counts(&self) -> Vec<(String, usize)> {
-        let mut counts: Vec<(String, usize)> = Vec::new();
+    pub fn repository_counts(&self) -> Vec<(MultiplanRepositoryLabel, usize)> {
+        let mut counts: Vec<(MultiplanRepositoryLabel, usize)> = Vec::new();
         for row in self.analysis.iter().flat_map(|view| &view.board).flat_map(|group| &group.rows) {
-            match counts.iter_mut().find(|(name, _)| *name == row.repository.name) {
+            match counts.iter_mut().find(|(label, _)| label.name == row.repository.name) {
                 Some((_, count)) => *count += 1,
-                None => counts.push((row.repository.name.clone(), 1)),
+                None => counts.push((row.repository.clone(), 1)),
             }
         }
         counts
@@ -920,6 +956,10 @@ impl MultiplanTab {
 
     pub fn nearby(&self) -> Vec<(&MultiplanPr, MultiplanRepositoryLabel)> {
         self.nearby.iter().map(|pr| (pr, repository_label(pr))).collect()
+    }
+
+    pub fn picked_pr(&self) -> Option<&str> {
+        self.approval_pr.as_deref()
     }
 
     pub fn set_nearby(&mut self, nearby: Vec<MultiplanPr>) {
@@ -1098,6 +1138,7 @@ impl MultiplanTab {
         self.current = Some(id.to_owned());
         self.clear_loaded();
         self.busy = false;
+        self.load = MultiplanLoad::Loading;
         Ok(())
     }
 
@@ -1112,7 +1153,7 @@ impl MultiplanTab {
         self.nearby_loaded = false;
         self.repository_filter = None;
         self.goal_editing = false;
-        self.window_open = false;
+        self.popover = None;
         self.reset_panel();
     }
 
@@ -1126,16 +1167,18 @@ impl MultiplanTab {
         let current = &analysis.snapshot;
         let previous = self.snapshot.replace(current.clone());
         if previous.as_ref().is_none_or(|before| before.multiplan.goal != current.multiplan.goal) {
-            match &current.multiplan.goal {
-                Some(goal) => self.goal.clone_from(goal),
-                None => self.goal.clear(),
-            }
+            self.goal_editing = false;
+            self.reset_goal();
         }
         if previous.as_ref().is_none_or(|before| before.build_window != current.build_window) {
             self.window = WindowDraft::of(current.build_window.as_ref());
+            self.popover.take_if(|open| *open == MultiplanPopover::Window);
         }
         self.approval_pr.take_if(|id| !current.prs.iter().any(|pr| &pr.id == id));
+        let known = self.repository_counts();
+        self.repository_filter.take_if(|name| !known.iter().any(|(label, _)| &label.name == name));
         self.confirmed = false;
+        self.load = MultiplanLoad::Loaded;
         self.prune_nearby();
         self.reset_panel();
         self.rebuild_approval()

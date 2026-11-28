@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{ClickHandler, hover_wash, meta_text, pressable, selected_wash};
 use crate::theme;
@@ -52,7 +52,11 @@ pub fn radio_row(
         ),
         id,
         true,
-        on_click,
+        move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if !selected {
+                on_click(event, window, cx);
+            }
+        },
     )
     .debug_selector(move || selector.to_string());
     hover_wash(row)

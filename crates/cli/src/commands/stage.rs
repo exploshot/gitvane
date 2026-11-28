@@ -14,7 +14,6 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const STAGE_COMMAND: &str = "stage";
 const UNSTAGE_COMMAND: &str = "unstage";
 const RESTORE_COMMAND: &str = "restore";
-pub const RESTORE_YES_HELP: &str = "Confirm discarding the working-tree changes";
 pub const PATH_HELP: &str = "File path relative to the current directory";
 pub const ALL_HELP: &str = "Stage the whole worktree, like . from the repository root";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";

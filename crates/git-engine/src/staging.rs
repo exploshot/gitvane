@@ -19,11 +19,11 @@ use shared_types::{HunkLineSelection, HunkSelection};
 use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     repository::{git_err, open_repository},
-    validation::{
-        validated_index_entry_path, validated_path, validated_pathspec, validated_repo_path,
-    },
+    validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
 };
 
+const INDEX_STAGE_MASK: u16 = 0x3000;
+const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
 const SELECTION_ID_BYTES: usize = 40;
 const UNSUPPORTED_PARTIAL: &str =
@@ -629,18 +629,24 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, E
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force().update_index(false).disable_pathspec_match(true);
     for path in paths {
-        validated_index_entry_path(&repo, path)?;
-        let relative = validated_path(path)?;
-        let mut directory_prefix = relative.as_os_str().as_bytes().to_vec();
-        directory_prefix.push(PATHSPEC_DIRECTORY_MARKER as u8);
-        let tracked = index.iter().any(|entry| {
-            entry.path.as_slice() == relative.as_os_str().as_bytes()
-                || entry.path.starts_with(&directory_prefix)
-        });
-        if !tracked {
+        let spec = validated_pathspec(path)?;
+        if !spec.is_empty() {
+            validated_index_entry_path(&repo, path)?;
+            checkout.path(spec.as_slice());
+        }
+        let mut covered = index
+            .iter()
+            .filter(|entry| spec.is_empty() || literal_pathspec_covers(&spec, &entry.path))
+            .peekable();
+        if covered.peek().is_none() {
             return Err(Error::StagePathspecUnmatched { path: path.clone() });
         }
-        checkout.path(relative);
+        if covered.any(|entry| entry.flags & INDEX_STAGE_MASK != 0) {
+            return Err(Error::Staging {
+                operation: "restore_paths",
+                detail: format!("{UNMERGED_PATH}: {path}"),
+            });
+        }
     }
     repo.checkout_index(Some(&mut index), Some(&mut checkout))
         .map_err(|err| staging_err("restore_paths", err))?;

@@ -131,6 +131,9 @@ const WORKTREE_PATH_INSIDE_LINKED_WORKTREE: &str =
     "worktree path must be outside existing linked worktrees";
 const WORKTREE_PATH_TRAVERSAL: &str = "worktree path must not contain parent components";
 const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
+const WORKTREE_PATH_REGISTERED: &str = "worktree path is already a registered worktree";
+const DETACHED_HEAD_LABEL: &str = "detached";
+const UNBORN_HEAD_LABEL: &str = "unborn";
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
 const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
 const GIT_PROGRAM: &str = "git";
@@ -5287,19 +5290,39 @@ fn resolve_add_worktree_path(
     }
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-            Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY))
+            Err(occupied_path_error(repo, &target)?)
         }
         Ok(_) => {
             let mut entries = std::fs::read_dir(&target)
                 .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
             if entries.next().is_some() {
-                return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY));
+                return Err(occupied_path_error(repo, &target)?);
             }
             Ok(target)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(target),
         Err(error) => Err(worktree_err(ADD_OPERATION, &error.to_string())),
     }
+}
+
+fn occupied_path_error(repo: &Repository, target: &Path) -> Result<Error, Error> {
+    let registered =
+        worktree_records(repo)?.into_iter().find(|record| Path::new(&record.path) == target);
+    let Some(record) = registered else {
+        return Ok(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY));
+    };
+    let branch = match &record.branch_name {
+        Some(name) => name.as_str(),
+        None => DETACHED_HEAD_LABEL,
+    };
+    let head = match &record.head_oid {
+        Some(oid) => oid.as_str(),
+        None => UNBORN_HEAD_LABEL,
+    };
+    Ok(invalid_worktree(
+        ADD_OPERATION,
+        &format!("{WORKTREE_PATH_REGISTERED} (branch {branch}, HEAD {head})"),
+    ))
 }
 
 fn resolve_user_chosen_path(

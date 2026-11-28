@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Entity, FocusHandle, SharedString, div, px, rgb};
+use gpui::{Div, Entity, FocusHandle, SharedString, div, px};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
@@ -30,8 +30,8 @@ use crate::model::{
     WindowField, stack_label,
 };
 use crate::molecules::{
-    centred_empty_state, multiplan_board_row, multiplan_rank_row, multiplan_row, multiplan_section,
-    selectable_tab,
+    centred_empty_state, multiplan_board_row, multiplan_meta_text, multiplan_rank_row,
+    multiplan_row, multiplan_section, selectable_tab,
 };
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
@@ -331,15 +331,13 @@ fn graph_node(
                     badge_scaled(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning, scale)
                 }))
                 .children((!node.depends_on.is_empty()).then(|| {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(theme::TYPE_META_PX * scale))
-                        .text_color(rgb(theme::palette().text_muted))
-                        .child(SharedString::from(copy::multiplan_depends_on(
-                            &node.depends_on.join(", "),
-                        )))
+                    multiplan_meta_text(
+                        copy::multiplan_depends_on(&node.depends_on.join(", ")),
+                        scale,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                 }))
         }))
 }
@@ -401,10 +399,7 @@ fn section_tabs(tab: &MultiplanTab, on_section: &dyn Fn(MultiplanSection) -> Cli
         ),
     ];
     div().flex().gap_2().children(sections.into_iter().map(|(section, id, label)| {
-        let handler = on_section(section);
-        selectable_tab(id.into(), label, tab.section == section, move |event, window, cx| {
-            handler(event, window, cx)
-        })
+        selectable_tab(id.into(), label, tab.section == section, on_section(section))
     }))
 }
 

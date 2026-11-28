@@ -171,6 +171,7 @@ pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;
 pub use multiplan_board_row::multiplan_board_row;
 pub use multiplan_rank_row::multiplan_rank_row;
+pub(crate) use multiplan_row::multiplan_meta_text;
 pub use multiplan_row::multiplan_row;
 pub use multiplan_section::multiplan_section;
 pub use option_row::{muted_row, option_row, recovery_row};

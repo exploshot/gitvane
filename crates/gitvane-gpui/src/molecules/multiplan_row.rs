@@ -6,14 +6,16 @@ use crate::element_ids::multiplan_row_selector;
 use crate::model::MultiplanRowView;
 use crate::theme;
 
+pub(crate) fn multiplan_meta_text(text: impl Into<SharedString>, scale: f32) -> Div {
+    div()
+        .text_size(px(theme::TYPE_META_PX * scale))
+        .text_color(rgb(theme::palette().text_muted))
+        .child(text.into())
+}
+
 pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
     let selector = multiplan_row_selector(&row.key);
-    let meta = |text: &String| {
-        div()
-            .text_size(px(theme::TYPE_META_PX * scale))
-            .text_color(rgb(theme::palette().text_muted))
-            .child(SharedString::from(text.clone()))
-    };
+    let meta = |text: &String| multiplan_meta_text(text.clone(), scale);
     div()
         .debug_selector(move || selector.clone())
         .flex()

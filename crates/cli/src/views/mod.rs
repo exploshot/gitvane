@@ -65,7 +65,7 @@ pub use refs::{deleted as ref_deleted, set as ref_set};
 pub use remote::render as remotes;
 pub use reset::render as reset;
 pub use revert::render as revert;
-pub use stage::{staged, unstaged};
+pub use stage::{restored, staged, unstaged};
 pub use stash::applied as stash_applied;
 pub use stash::render as stashes;
 pub use stash::saved as stash_saved;

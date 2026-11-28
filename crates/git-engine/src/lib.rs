@@ -333,7 +333,9 @@ pub use stack_submission::{
     plan_stack_subtree_submission_for_creation, verify_submission_preview_is_current,
     verify_submission_preview_is_current_for_creation,
 };
-pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_file, unstage_hunk};
+pub use staging::{
+    discard_hunk, ignore_file, restore_paths, stage_file, stage_hunk, unstage_file, unstage_hunk,
+};
 pub use stash::{
     StashShowConfig, apply_stash, drop_stash, list_stashes, pop_stash, save_stash,
     stash_show_config, stash_show_patch,

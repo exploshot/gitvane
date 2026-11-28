@@ -129,6 +129,7 @@ const REF_ABOUT: &str = "Create, update and delete arbitrary references";
 const STASH_ABOUT: &str = "Inspect and manage stashes";
 const STAGE_ABOUT: &str = "Stage one or more paths";
 const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
+const RESTORE_ABOUT: &str = "Discard working-tree changes to tracked paths";
 const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree";
 const MERGE_ABOUT: &str = "Start, continue or abort a merge";
 const RESET_ABOUT: &str = "Reset a branch to a commit";
@@ -496,6 +497,13 @@ pub enum Command {
         args: stage::PathsArgs,
         #[arg(long, help = stage::EXACT_HELP, requires = "paths", conflicts_with = "hunk")]
         exact: bool,
+    },
+    #[command(about = RESTORE_ABOUT)]
+    Restore {
+        #[arg(value_name = "PATH", required = true, help = stage::PATH_HELP, value_parser = crate::parse_text)]
+        paths: Vec<String>,
+        #[arg(long, help = stage::RESTORE_YES_HELP)]
+        yes: bool,
     },
     #[command(about = COMMIT_ABOUT)]
     Commit {
@@ -1107,6 +1115,7 @@ async fn dispatch(
             stage::stage(args, all, update, exact, force, target).await
         }
         Command::Unstage { args, exact } => stage::unstage(args, exact, target).await,
+        Command::Restore { paths, yes } => stage::restore(paths, yes, target).await,
         Command::Commit { args } => commit::run(args, target).await,
         Command::Reset { args } => reset::reset(args, target).await,
         Command::Revert { args } => reset::revert(args, target).await,

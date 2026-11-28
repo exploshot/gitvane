@@ -67,6 +67,9 @@ pub enum MutationOperation {
     DiscardHunk {
         selection: HunkSelection,
     },
+    RestorePaths {
+        paths: Vec<String>,
+    },
     ApplyPatch {
         request: PatchApplyRequest,
     },
@@ -354,6 +357,7 @@ pub enum MutationResult {
     IgnoreFile(()),
     WriteProjectConfig(usize),
     DiscardHunk(()),
+    RestorePaths(Vec<String>),
     ApplyPatch(PatchApplyOutcome),
     ExecuteRebase(RebaseExecution),
     RunNativeRebase(RebaseExecution),
@@ -457,6 +461,7 @@ impl MutationOperation {
         match self {
             Self::SaveWorkingFile { .. }
             | Self::DiscardHunk { .. }
+            | Self::RestorePaths { .. }
             | Self::ApplyPatch { .. }
             | Self::ResolveConflicts { .. }
             | Self::StageFile { .. }
@@ -486,6 +491,7 @@ impl MutationOperation {
             Self::IgnoreFile { .. } => "ignore_file",
             Self::WriteProjectConfig { .. } => "write_project_config",
             Self::DiscardHunk { .. } => "discard_hunk",
+            Self::RestorePaths { .. } => "restore_paths",
             Self::ApplyPatch { .. } => "apply_patch",
             Self::ExecuteRebase { .. } => "execute_rebase_plan",
             Self::RunNativeRebase { .. } => "run_native_rebase",
@@ -577,6 +583,7 @@ impl MutationResult {
         into_ignore_file => IgnoreFile: (),
         into_write_project_config => WriteProjectConfig: usize,
         into_discard_hunk => DiscardHunk: (),
+        into_restore_paths => RestorePaths: Vec<String>,
         into_apply_patch => ApplyPatch: PatchApplyOutcome,
         into_execute_rebase_plan => ExecuteRebase: RebaseExecution,
         into_run_native_rebase => RunNativeRebase: RebaseExecution,
@@ -658,6 +665,7 @@ impl MutationResult {
                 | (Self::IgnoreFile(_), MutationOperation::IgnoreFile { .. })
                 | (Self::WriteProjectConfig(_), MutationOperation::WriteProjectConfig { .. })
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
+                | (Self::RestorePaths(_), MutationOperation::RestorePaths { .. })
                 | (Self::ApplyPatch(_), MutationOperation::ApplyPatch { .. })
                 | (Self::ExecuteRebase(_), MutationOperation::ExecuteRebase { .. })
                 | (Self::RunNativeRebase(_), MutationOperation::RunNativeRebase { .. })
@@ -946,6 +954,9 @@ fn dispatch_mutation(
         MutationOperation::WriteProjectConfig { files } => {
             git_engine::write_project_files(path, &files, &CONFIG_PATHS)
                 .map(MutationResult::WriteProjectConfig)
+        }
+        MutationOperation::RestorePaths { paths } => {
+            git_engine::restore_paths(path, &paths).map(MutationResult::RestorePaths)
         }
         MutationOperation::DiscardHunk { selection } => {
             git_engine::discard_hunk(path, &selection).map(MutationResult::DiscardHunk)

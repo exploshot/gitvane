@@ -417,7 +417,7 @@ fn read_bounded(source: impl Read, limit: usize) -> Result<String, Failure> {
         .map_err(|_| Error::Validation { reason: INPUT_NOT_UTF8.to_owned() }.into())
 }
 
-fn confirmed(yes: bool) -> Result<(), Failure> {
+pub(crate) fn confirmed(yes: bool) -> Result<(), Failure> {
     if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
 }
 

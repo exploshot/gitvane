@@ -19,9 +19,12 @@ use shared_types::{HunkLineSelection, HunkSelection};
 use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     repository::{git_err, open_repository},
-    validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
+    validation::{
+        validated_index_entry_path, validated_path, validated_pathspec, validated_repo_path,
+    },
 };
 
+const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
 const SELECTION_ID_BYTES: usize = 40;
 const UNSUPPORTED_PARTIAL: &str =
     "partial operations require a modified regular text file with unchanged mode and path";
@@ -614,6 +617,34 @@ pub fn stage_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Erro
 
 pub fn unstage_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {
     apply_selection(repo_path, selection, true, true, ApplyLocation::Index)
+}
+
+pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, Error> {
+    if paths.is_empty() {
+        return Err(Error::Validation { reason: RESTORE_PATHS_REQUIRED.to_owned() });
+    }
+    let repo = open_repository(repo_path)?;
+    let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+    index.read(true).map_err(|err| staging_err("index_read", err))?;
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force().update_index(false).disable_pathspec_match(true);
+    for path in paths {
+        validated_index_entry_path(&repo, path)?;
+        let relative = validated_path(path)?;
+        let mut directory_prefix = relative.as_os_str().as_bytes().to_vec();
+        directory_prefix.push(PATHSPEC_DIRECTORY_MARKER as u8);
+        let tracked = index.iter().any(|entry| {
+            entry.path.as_slice() == relative.as_os_str().as_bytes()
+                || entry.path.starts_with(&directory_prefix)
+        });
+        if !tracked {
+            return Err(Error::StagePathspecUnmatched { path: path.clone() });
+        }
+        checkout.path(relative);
+    }
+    repo.checkout_index(Some(&mut index), Some(&mut checkout))
+        .map_err(|err| staging_err("restore_paths", err))?;
+    Ok(paths.to_vec())
 }
 
 pub fn discard_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {

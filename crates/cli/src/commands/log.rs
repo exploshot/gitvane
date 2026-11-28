@@ -58,6 +58,10 @@ pub async fn blame(target: &Target, path: &str, revision: Option<&str>) -> Resul
 const CURSOR_SEPARATOR: char = ':';
 const SELECTION_SEPARATOR: char = '~';
 const HIDDEN_REF_PREFIX: char = '^';
+const RANGE_SEPARATOR: &str = "..";
+const SYMMETRIC_RANGE_SEPARATOR: &str = "...";
+const RANGE_DEFAULT_REVISION: &str = "HEAD";
+const SYMMETRIC_RANGE_UNSUPPORTED: &str = "symmetric A...B ranges are not supported; use A..B";
 const LIMIT_NOT_A_NUMBER: &str = "limit must be a positive integer";
 const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
@@ -91,6 +95,29 @@ fn validation(reason: &str) -> Error {
 
 fn encode_json(value: &(impl Serialize + ?Sized), failure: &str) -> Result<Vec<u8>, Error> {
     serde_json::to_vec(value).map_err(|error| validation(&format!("{failure}: {error}")))
+}
+
+fn expand_ranges(refs: Vec<String>) -> Result<Vec<String>, Error> {
+    let mut expanded = Vec::with_capacity(refs.len());
+    for reference in refs {
+        if reference.starts_with(HIDDEN_REF_PREFIX) {
+            expanded.push(reference);
+            continue;
+        }
+        if reference.contains(SYMMETRIC_RANGE_SEPARATOR) {
+            return Err(validation(SYMMETRIC_RANGE_UNSUPPORTED));
+        }
+        match reference.split_once(RANGE_SEPARATOR) {
+            Some((from, to)) => {
+                let from = if from.is_empty() { RANGE_DEFAULT_REVISION } else { from };
+                let to = if to.is_empty() { RANGE_DEFAULT_REVISION } else { to };
+                expanded.push(format!("{HIDDEN_REF_PREFIX}{from}"));
+                expanded.push(to.to_owned());
+            }
+            None => expanded.push(reference),
+        }
+    }
+    Ok(expanded)
 }
 
 fn commit_sha(sha: &str, oneline: bool) -> String {
@@ -249,6 +276,7 @@ async fn path_history(
     refs: Vec<String>,
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
+    let refs = expand_ranges(refs)?;
     let mut positive = Vec::new();
     let mut hidden = Vec::new();
     for reference in &refs {
@@ -452,6 +480,7 @@ async fn walk(
     mut emit: impl FnMut(GraphPage, String) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
     let WalkOptions { limit, cursor, graph, filter, oneline, refs, render_text } = options;
+    let refs = expand_ranges(refs)?;
     let complete_history = limit.is_none() && cursor.is_none();
     let limit = match limit {
         Some(limit) => limit,

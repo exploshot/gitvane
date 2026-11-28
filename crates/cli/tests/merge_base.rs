@@ -62,7 +62,6 @@ fn is_ancestor_reports_an_unknown_revision_as_a_typed_error() {
     let fixture = common::repository();
     let head = fixture.head.to_string();
     let pairs = [(MISSING_REVISION, head.as_str()), (head.as_str(), MISSING_REVISION)];
-    assert!(!pairs.is_empty());
     for (ancestor, descendant) in pairs {
         let (exit, _) =
             json_in(&fixture.path, ["merge-base", "--is-ancestor", ancestor, descendant]);

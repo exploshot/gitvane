@@ -1,5 +1,4 @@
-use git2::ErrorCode;
-use git2::Oid;
+use git2::{ErrorCode, Oid, Repository};
 use shared_errors::Error;
 
 use crate::repository::{git_err, open_repository};

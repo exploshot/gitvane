@@ -74,7 +74,7 @@ pub use submodule::{inspect as submodule_inspect, list as submodules};
 pub use subtree::{entry as subtree_entry, list as subtrees, pushed as subtree_pushed};
 pub use tag::render as tag_created;
 pub use tag::{deleted as tag_deleted, list as tags};
-pub use transport::{fetch, pull, push, push_delete};
+pub use transport::{fetch, pull, push, push_delete, push_worktree_note};
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::overview as worktree_overview;
 pub use worktrees::recovery as merge_cleanup_recovery;

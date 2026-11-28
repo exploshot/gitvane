@@ -231,6 +231,21 @@ async fn publish(
     expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
+    let source_branch_name = match source_branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
+        Some(name) => name,
+        None => &source_branch,
+    };
+    let branches = target.read(ReadOperation::BranchRefs {}).await?;
+    let ReadResult::Branches(branches) = &branches else {
+        return Err(result_mismatch(PUSH_COMMAND));
+    };
+    let local_branches =
+        || branches.iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch));
+    let source_is_local = local_branches().any(|branch| branch.name == source_branch_name);
+    let off_head_source = local_branches()
+        .any(|branch| branch.name == source_branch_name && !branch.is_head)
+        .then(|| local_branches().find(|branch| branch.is_head))
+        .flatten();
     let operation = TransportOperation::PushRefspec {
         request: shared_types::PushRefspecRequest {
             remote_name: remote.clone(),
@@ -244,12 +259,8 @@ async fn publish(
     let TransportResult::PushRefspec(outcome) = result else {
         return Err(result_mismatch(PUSH_COMMAND));
     };
-    let source_branch_name = match source_branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
-        Some(name) => name,
-        None => &source_branch,
-    };
     let upstream_warning = async {
-        if set_upstream && source_names_a_local_branch(target, source_branch_name).await? {
+        if set_upstream && source_is_local {
             set_branch_upstream_after_push(
                 target,
                 &remote,
@@ -263,7 +274,16 @@ async fn publish(
         }
     }
     .await;
-    let output = Output::new(PUSH_COMMAND, result, views::push(outcome))?;
+    let mut text = views::push(outcome);
+    if let Some(head) = off_head_source {
+        text.push_str(&views::push_worktree_note(
+            outcome,
+            head,
+            source_branch_name,
+            &destination_branch,
+        ));
+    }
+    let output = Output::new(PUSH_COMMAND, result, text)?;
     let upstream_warning = match upstream_warning {
         Ok(UpstreamSetupOutcome::Skipped) => None,
         Ok(UpstreamSetupOutcome::Configured(warning)) => warning,
@@ -283,19 +303,6 @@ async fn publish(
         (None, None) => None,
     };
     Ok(output.with_warning(warning))
-}
-
-async fn source_names_a_local_branch(
-    target: &Target,
-    source_branch: &str,
-) -> Result<bool, Failure> {
-    let result = target.read(ReadOperation::BranchRefs {}).await?;
-    let ReadResult::Branches(branches) = &result else {
-        return Err(result_mismatch(PUSH_COMMAND));
-    };
-    Ok(branches
-        .iter()
-        .any(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == source_branch))
 }
 
 async fn set_branch_upstream_after_push(

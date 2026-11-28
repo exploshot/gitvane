@@ -1,6 +1,6 @@
 use super::{render_table, sanitize};
 use shared_types::{
-    DeleteRemoteBranchOutcome, FetchOutcome, PullOutcome, PullRefusalReason, PullStatus,
+    BranchRef, DeleteRemoteBranchOutcome, FetchOutcome, PullOutcome, PullRefusalReason, PullStatus,
     PushOutcome, PushWarning,
 };
 
@@ -87,6 +87,31 @@ pub fn push(outcome: &PushOutcome) -> String {
         remote_oid,
     ];
     format!("{}{}", render_table(PUSH_TITLE, PUSH_HEADERS, vec![row]), warnings(&outcome.warnings))
+}
+
+pub fn push_worktree_note(
+    outcome: &PushOutcome,
+    head: &BranchRef,
+    source: &str,
+    destination: &str,
+) -> String {
+    let mut note = format!(
+        "pushed local ref {} at {}; this worktree is on {} at {}\n",
+        sanitize(source),
+        sanitize(&outcome.local_oid),
+        sanitize(&head.name),
+        sanitize(&head.target_sha)
+    );
+    let up_to_date = outcome.advertised_remote_oid.as_deref() == Some(outcome.local_oid.as_str());
+    if up_to_date && head.target_sha != outcome.local_oid {
+        note.push_str(&format!(
+            "hint: gv push {} {}:{}\n",
+            sanitize(&outcome.remote_name),
+            sanitize(&head.name),
+            sanitize(destination)
+        ));
+    }
+    note
 }
 
 pub fn push_delete(outcome: &DeleteRemoteBranchOutcome) -> String {

@@ -1,6 +1,7 @@
 mod branch_integration;
 mod worktree_path;
-pub use worktree_path::{WorktreePathState, registered_worktree_message};
+pub use worktree_path::WorktreePathState;
+use worktree_path::registered_worktree_message;
 mod merge_recovery;
 pub use merge_recovery::MergeRecoveryRejection;
 mod branch_upstream;

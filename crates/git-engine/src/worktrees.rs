@@ -5352,6 +5352,7 @@ fn resolve_outside_repository_path(
     if target.starts_with(&root) {
         return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_REPOSITORY));
     }
+    reject_registered_worktree_path(repo, &target, operation)?;
     for record in worktree_records(repo)? {
         let registered_path = Path::new(&record.path);
         if target.starts_with(registered_path) {
@@ -5367,7 +5368,11 @@ fn reject_registered_worktree_path(
     operation: &'static str,
 ) -> Result<(), Error> {
     for record in worktree_records(repo)? {
-        let registered = canonicalize_missing_target(Path::new(&record.path), operation)?;
+        let registered = match canonicalize_missing_target(Path::new(&record.path), operation) {
+            Ok(canonical) => canonical,
+            Err(Error::Worktree { .. }) => lexically_normalised(Path::new(&record.path)),
+            Err(error) => return Err(error),
+        };
         if registered != target {
             continue;
         }
@@ -5385,6 +5390,20 @@ fn reject_registered_worktree_path(
         });
     }
     Ok(())
+}
+
+fn lexically_normalised(path: &Path) -> PathBuf {
+    let mut normalised = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalised.pop();
+            }
+            other => normalised.push(other),
+        }
+    }
+    normalised
 }
 
 fn canonicalize_missing_target(

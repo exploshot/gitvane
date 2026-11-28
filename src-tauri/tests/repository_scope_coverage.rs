@@ -299,7 +299,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "BranchRefs",
         "list_branch_refs",
         "../crates/cli/src/commands/transport.rs",
-        "source_names_a_local_branch",
+        "push_branch_refs",
     ),
     (
         "MergeRecovery",

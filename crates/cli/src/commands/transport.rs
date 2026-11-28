@@ -6,8 +6,8 @@ use providers::token_credentials::EnvFileCredentialSource;
 use shared_errors::Error;
 use shared_errors::ErrorClass;
 use shared_types::{
-    BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy, PullRefusalReason,
-    PullRequest, PullStatus, RefKind,
+    BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy,
+    PullRefusalReason, PullRequest, PullStatus, RefKind,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -222,6 +222,14 @@ fn split_push_refspec(branch: String) -> Result<(String, String), Failure> {
     }
 }
 
+async fn push_branch_refs(target: &Target) -> Result<Vec<BranchRef>, Failure> {
+    let result = target.read(ReadOperation::BranchRefs {}).await?;
+    let ReadResult::Branches(branches) = result else {
+        return Err(result_mismatch(PUSH_COMMAND));
+    };
+    Ok(branches)
+}
+
 async fn publish(
     target: &Target,
     remote: String,
@@ -235,10 +243,7 @@ async fn publish(
         Some(name) => name,
         None => &source_branch,
     };
-    let branches = target.read(ReadOperation::BranchRefs {}).await?;
-    let ReadResult::Branches(branches) = &branches else {
-        return Err(result_mismatch(PUSH_COMMAND));
-    };
+    let branches = push_branch_refs(target).await?;
     let local_branches =
         || branches.iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch));
     let source_is_local = local_branches().any(|branch| branch.name == source_branch_name);

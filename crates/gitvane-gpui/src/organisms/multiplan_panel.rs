@@ -41,14 +41,13 @@ fn question(
     view: &MultiplanQuestionView,
     on_action: &dyn Fn(QuestionAction) -> ClickHandler,
 ) -> Div {
-    let id = view.id.clone();
     let action = |suffix: &str, label: &'static str, build: fn(String) -> QuestionAction| {
         button(
             ButtonKind::Secondary,
             multiplan_question_button_id(&view.id, suffix),
             label,
             true,
-            on_action(build(id.clone())),
+            on_action(build(view.id.clone())),
         )
     };
     div()

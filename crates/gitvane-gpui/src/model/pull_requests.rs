@@ -133,6 +133,12 @@ pub struct PillView {
     pub tone: BadgeTone,
 }
 
+impl PillView {
+    pub fn new(label: impl Into<String>, tone: BadgeTone) -> Self {
+        Self { label: label.into(), tone }
+    }
+}
+
 pub(super) fn author_text(author: Option<&str>) -> String {
     match author {
         Some(login) => login.to_owned(),
@@ -142,7 +148,7 @@ pub(super) fn author_text(author: Option<&str>) -> String {
 
 pub(super) fn ci_pill(label: String) -> PillView {
     let failed = CI_FAILURE_STATES.contains(&label.to_lowercase().as_str());
-    PillView { label, tone: if failed { BadgeTone::Danger } else { BadgeTone::Neutral } }
+    PillView::new(label, if failed { BadgeTone::Danger } else { BadgeTone::Neutral })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,30 +256,22 @@ pub(super) fn decision_pill(decision: PrReviewDecision) -> PillView {
         PrReviewDecision::ChangesRequested => (copy::PR_CHANGES_REQUESTED, BadgeTone::Danger),
         PrReviewDecision::ReviewRequired => (copy::PR_REVIEW_REQUIRED, BadgeTone::Warning),
     };
-    PillView { label: label.to_owned(), tone }
+    PillView::new(label, tone)
 }
 
 fn pills(row: &DashboardPullRequestRow) -> Vec<PillView> {
     let inbox = &row.inbox_row;
-    let draft = inbox
-        .is_draft
-        .then(|| PillView { label: copy::PR_DRAFT.to_owned(), tone: BadgeTone::Neutral });
+    let draft = inbox.is_draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
     let decision = inbox.pull_request.review_decision.map(decision_pill);
     let ci = inbox.ci_status.clone().map(ci_pill);
     let size = if inbox.change_size_too_large {
-        Some(PillView {
-            label: copy::PR_CHANGE_SIZE_TOO_LARGE.to_owned(),
-            tone: BadgeTone::Warning,
-        })
+        Some(PillView::new(copy::PR_CHANGE_SIZE_TOO_LARGE, BadgeTone::Warning))
     } else if let Some((additions, deletions)) = inbox.additions.zip(inbox.deletions) {
-        Some(PillView {
-            label: copy::pr_change_size(additions, deletions),
-            tone: BadgeTone::Neutral,
-        })
+        Some(PillView::new(copy::pr_change_size(additions, deletions), BadgeTone::Neutral))
     } else {
         inbox
             .changes_count
-            .map(|count| PillView { label: copy::pr_file_count(count), tone: BadgeTone::Neutral })
+            .map(|count| PillView::new(copy::pr_file_count(count), BadgeTone::Neutral))
     };
     [draft, decision, ci, size].into_iter().flatten().collect()
 }
@@ -366,7 +364,7 @@ fn mergeability_pill(mergeability: Option<PullRequestMergeability>, blocked: boo
         }
         None => (copy::REPO_PR_MERGEABILITY_UNKNOWN, BadgeTone::Neutral),
     };
-    PillView { label: label.to_owned(), tone }
+    PillView::new(label, tone)
 }
 
 fn reviewer_view(reviewer: &PullRequestReviewerDisplay) -> ReviewerView {
@@ -391,7 +389,7 @@ fn reviewer_view(reviewer: &PullRequestReviewerDisplay) -> ReviewerView {
                 (copy::REPO_PR_REVIEWER_DISMISSED, BadgeTone::Neutral)
             }
         };
-        PillView { label: label.to_owned(), tone }
+        PillView::new(label, tone)
     });
     ReviewerView { login: reviewer.login.clone(), state }
 }
@@ -497,5 +495,5 @@ pub fn state_pill(state: &PrQueryState) -> PillView {
         PrQueryState::Closed => (copy::REPO_PR_STATE_CLOSED, BadgeTone::Neutral),
         PrQueryState::Locked => (copy::REPO_PR_STATE_LOCKED, BadgeTone::Neutral),
     };
-    PillView { label: label.to_owned(), tone }
+    PillView::new(label, tone)
 }

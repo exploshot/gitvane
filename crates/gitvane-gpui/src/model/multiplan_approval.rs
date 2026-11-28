@@ -57,7 +57,7 @@ fn state_pill(state: MultiplanApprovalState) -> PillView {
         MultiplanApprovalState::Changed => (copy::MULTIPLAN_APPROVAL_CHANGED, BadgeTone::Warning),
         MultiplanApprovalState::Approved => (copy::MULTIPLAN_APPROVAL_APPROVED, BadgeTone::Success),
     };
-    PillView { label: label.to_owned(), tone }
+    PillView::new(label, tone)
 }
 
 fn local_target_branch(pr: &MultiplanPr) -> Option<String> {

@@ -479,7 +479,7 @@ fn create_form(
             div().w(px(theme::MULTIPLAN_NAME_FIELD_WIDTH_PX)).child(
                 text_input(
                     MULTIPLAN_TITLE_ID,
-                    tab.title(),
+                    &tab.title,
                     copy::MULTIPLAN_NAME_PLACEHOLDER,
                     on_title,
                 )
@@ -490,7 +490,7 @@ fn create_form(
             ButtonKind::Secondary,
             MULTIPLAN_CREATE_ID,
             copy::MULTIPLAN_CREATE_ACTION,
-            !tab.title().trim().is_empty() && !tab.busy(),
+            !tab.title.trim().is_empty() && !tab.busy(),
             on_create,
         ))
         .child(stack_button(ButtonKind::Primary, MULTIPLAN_STACK_EMPTY_ID, on_stack))
@@ -625,13 +625,13 @@ fn nearby(
     on_toggle: ClickHandler,
 ) -> Div {
     let rows = tab.nearby();
-    let open = tab.nearby_open();
+    let open = tab.nearby_open;
     let label = if open { copy::MULTIPLAN_NEARBY_HIDE } else { copy::MULTIPLAN_NEARBY_SHOW };
     multiplan_section(copy::MULTIPLAN_NEARBY, rows.len().to_string())
         .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
         .child(button(ButtonKind::Secondary, MULTIPLAN_NEARBY_TOGGLE_ID, label, true, on_toggle))
         .children(
-            (open && tab.nearby_loaded() && rows.is_empty())
+            (open && tab.nearby_loaded && rows.is_empty())
                 .then(|| muted_text(copy::MULTIPLAN_NEARBY_EMPTY)),
         )
         .children(

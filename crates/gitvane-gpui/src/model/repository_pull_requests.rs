@@ -67,13 +67,12 @@ fn linked_row(
         .filter(|number| *number > 0)
         .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
     let draft = (pull_request.display.draft == Some(true))
-        .then(|| PillView { label: copy::PR_DRAFT.to_owned(), tone: BadgeTone::Neutral });
+        .then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
     let decision = pull_request.review_decision.map(decision_pill);
     let ci = pull_request.display.ci_rollup.clone().map(ci_pill);
     let size = pull_request.display.additions.zip(pull_request.display.deletions).map(
-        |(additions, deletions)| PillView {
-            label: copy::pr_change_size(additions, deletions),
-            tone: BadgeTone::Neutral,
+        |(additions, deletions)| {
+            PillView::new(copy::pr_change_size(additions, deletions), BadgeTone::Neutral)
         },
     );
     Ok(PullRequestRowView {

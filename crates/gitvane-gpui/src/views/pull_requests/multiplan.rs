@@ -162,12 +162,12 @@ impl PullRequestPanel {
     }
 
     pub(super) fn toggle_multiplan_nearby(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.toggle_nearby();
+        self.multiplan.nearby_open = !self.multiplan.nearby_open;
         cx.notify();
     }
 
     pub(super) fn create_multiplan(&mut self, cx: &mut Context<Self>) {
-        let title = self.multiplan.title().trim().to_owned();
+        let title = self.multiplan.title.trim().to_owned();
         if title.is_empty() || self.multiplan.busy() {
             return;
         }

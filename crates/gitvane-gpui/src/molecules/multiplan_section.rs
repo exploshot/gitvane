@@ -13,13 +13,8 @@ pub fn labelled_pill(text: impl Into<SharedString>, pill: &PillView) -> Div {
 }
 
 pub fn multiplan_section(title: &'static str, count: impl Into<SharedString>) -> Div {
-    surface(SurfaceVariant::Standard).p_3().gap_2().child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(section_title(title))
-            .child(count_badge(count)),
-    )
+    surface(SurfaceVariant::Standard)
+        .p_3()
+        .gap_2()
+        .child(inline_row().justify_between().child(section_title(title)).child(count_badge(count)))
 }

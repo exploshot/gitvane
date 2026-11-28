@@ -9,7 +9,6 @@ pub const MULTIPLAN_MISSING_GROUP: &str = "Multiplan group unavailable";
 pub const MULTIPLAN_EMPTY: &str = "No multiplans";
 pub const MULTIPLAN_REASON_SEPARATOR: &str = " · ";
 pub const MULTIPLAN_QUEUE: &str = "Work queue";
-pub const MULTIPLAN_ACTION_ANSWER: &str = "Answer";
 pub const MULTIPLAN_ACTION_APPROVE: &str = "Approve";
 pub const MULTIPLAN_ACTION_VIEW: &str = "View";
 pub const MULTIPLAN_SEARCH_PLACEHOLDER: &str = "Search work queue by key, title, or repository";

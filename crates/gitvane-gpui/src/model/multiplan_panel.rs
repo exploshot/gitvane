@@ -134,10 +134,7 @@ fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryNotice> {
             open(),
         ),
     };
-    Some(MultiplanRepositoryNotice {
-        pill: PillView { label: label.to_owned(), tone: BadgeTone::Warning },
-        action,
-    })
+    Some(MultiplanRepositoryNotice { pill: PillView::new(label, BadgeTone::Warning), action })
 }
 
 fn location_label(location: MultiplanVerifyLocation) -> &'static str {
@@ -158,7 +155,7 @@ fn outcome_pill(outcome: MultiplanVerifyOutcome) -> PillView {
         MultiplanVerifyOutcome::Passed => (copy::MULTIPLAN_OUTCOME_PASSED, BadgeTone::Success),
         MultiplanVerifyOutcome::Failed => (copy::MULTIPLAN_OUTCOME_FAILED, BadgeTone::Danger),
     };
-    PillView { label: label.to_owned(), tone }
+    PillView::new(label, tone)
 }
 
 fn state_pill(state: MultiplanQuestionState) -> PillView {
@@ -171,7 +168,7 @@ fn state_pill(state: MultiplanQuestionState) -> PillView {
         }
         MultiplanQuestionState::Answered => (copy::MULTIPLAN_QUESTION_ANSWERED, BadgeTone::Success),
     };
-    PillView { label: label.to_owned(), tone }
+    PillView::new(label, tone)
 }
 
 pub(super) fn pr_questions<'a>(

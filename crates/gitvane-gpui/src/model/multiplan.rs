@@ -67,28 +67,6 @@ pub enum WindowField {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct GoalDraft {
-    text: String,
-}
-
-impl GoalDraft {
-    fn of(goal: Option<&str>) -> Self {
-        match goal {
-            Some(goal) => Self { text: goal.to_owned() },
-            None => Self { text: String::new() },
-        }
-    }
-
-    fn differs_from(&self, goal: Option<&str>) -> bool {
-        let draft = self.text.trim();
-        match goal {
-            Some(goal) => goal != draft,
-            None => !draft.is_empty(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 struct WindowDraft {
     start: String,
     end: String,
@@ -292,7 +270,7 @@ fn bucket_label(bucket: MultiplanBucket) -> &'static str {
 
 fn bucket_action(bucket: MultiplanBucket) -> &'static str {
     match bucket {
-        MultiplanBucket::NeedsAnswer => copy::MULTIPLAN_ACTION_ANSWER,
+        MultiplanBucket::NeedsAnswer => copy::MULTIPLAN_ANSWER_ACTION,
         MultiplanBucket::NeedsApproval => copy::MULTIPLAN_ACTION_APPROVE,
         MultiplanBucket::ReadyToBuild | MultiplanBucket::Waiting | MultiplanBucket::InProgress => {
             copy::MULTIPLAN_ACTION_VIEW
@@ -327,7 +305,7 @@ fn status_pill(status: MultiplanPrStatus) -> PillView {
         MultiplanPrStatus::InProgress => (copy::MULTIPLAN_STATUS_IN_PROGRESS, BadgeTone::Accent),
         MultiplanPrStatus::Merged => (copy::MULTIPLAN_STATUS_MERGED, BadgeTone::Success),
     };
-    PillView { label: label.to_owned(), tone }
+    PillView::new(label, tone)
 }
 
 fn ci_pill(ci: MultiplanCiStatus) -> PillView {
@@ -338,7 +316,7 @@ fn ci_pill(ci: MultiplanCiStatus) -> PillView {
         MultiplanCiStatus::Flaky => (copy::MULTIPLAN_CI_FLAKY, BadgeTone::Warning),
         MultiplanCiStatus::Unknown => (copy::MULTIPLAN_CI_UNKNOWN, BadgeTone::Neutral),
     };
-    PillView { label: label.to_owned(), tone }
+    PillView::new(label, tone)
 }
 
 pub(super) fn read_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> PillView {
@@ -353,15 +331,14 @@ pub(super) fn read_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> PillV
         }
         Some(_) => (copy::MULTIPLAN_READ_CHANGED, BadgeTone::Warning),
     };
-    PillView { label: label.to_owned(), tone }
+    PillView::new(label, tone)
 }
 
 fn open_questions_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> Option<PillView> {
     let count = pr_questions(snapshot, pr)
         .filter(|question| question.state == MultiplanQuestionState::Open)
         .count();
-    (count > 0)
-        .then(|| PillView { label: copy::multiplan_open_questions(count), tone: BadgeTone::Accent })
+    (count > 0).then(|| PillView::new(copy::multiplan_open_questions(count), BadgeTone::Accent))
 }
 
 fn repository_label(pr: &MultiplanPr) -> String {
@@ -734,12 +711,12 @@ pub struct MultiplanTab {
     approval: Option<MultiplanApprovalView>,
     pub(super) panel: MultiplanPanelInput,
     nearby: Vec<MultiplanPr>,
-    nearby_loaded: bool,
-    nearby_open: bool,
+    pub nearby_loaded: bool,
+    pub nearby_open: bool,
     window: WindowDraft,
-    goal: GoalDraft,
+    goal: String,
     stack_pick: StackPick,
-    title: String,
+    pub title: String,
     query: String,
     graph_focus: Option<String>,
     pub canvas: PanZoom,
@@ -765,7 +742,7 @@ impl Default for MultiplanTab {
             nearby_loaded: false,
             nearby_open: false,
             window: WindowDraft::of(None),
-            goal: GoalDraft::of(None),
+            goal: String::new(),
             stack_pick: StackPick::default(),
             title: String::new(),
             query: String::new(),
@@ -842,14 +819,6 @@ impl MultiplanTab {
         Rc::clone(&self.creating)
     }
 
-    pub fn nearby_open(&self) -> bool {
-        self.nearby_open
-    }
-
-    pub fn toggle_nearby(&mut self) {
-        self.nearby_open = !self.nearby_open;
-    }
-
     pub fn window_field(&self, field: WindowField) -> &str {
         match field {
             WindowField::Start => &self.window.start,
@@ -860,24 +829,25 @@ impl MultiplanTab {
     }
 
     pub fn goal(&self) -> &str {
-        &self.goal.text
+        &self.goal
     }
 
     pub fn goal_changed(&self) -> bool {
-        self.snapshot
-            .as_ref()
-            .is_some_and(|snapshot| self.goal.differs_from(snapshot.multiplan.goal.as_deref()))
+        let draft = self.goal.trim();
+        self.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.multiplan.goal.as_deref().map_or(!draft.is_empty(), |goal| goal != draft)
+        })
     }
 
     pub fn set_goal(&mut self, text: String) {
-        self.goal.text = text;
+        self.goal = text;
     }
 
     pub fn goal_request(&self) -> Result<(String, String, i64)> {
         let snapshot = self.loaded_snapshot()?;
         Ok((
             snapshot.multiplan.id.clone(),
-            self.goal.text.trim().to_owned(),
+            self.goal.trim().to_owned(),
             snapshot.multiplan.revision,
         ))
     }
@@ -972,10 +942,6 @@ impl MultiplanTab {
         Ok((title, path, stack_id.to_owned()))
     }
 
-    pub fn nearby_loaded(&self) -> bool {
-        self.nearby_loaded
-    }
-
     pub fn nearby(&self) -> Vec<MultiplanNearbyView> {
         self.nearby
             .iter()
@@ -1019,10 +985,6 @@ impl MultiplanTab {
         self.snapshot.as_ref().and_then(|snapshot| snapshot.build_window.as_ref())
     }
 
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
     pub fn query_is_empty(&self) -> bool {
         self.query.is_empty()
     }
@@ -1061,14 +1023,15 @@ impl MultiplanTab {
         if self.analysis.as_ref().is_some_and(|view| view.graph.contains(id)) {
             self.graph_focus = Some(id.to_owned());
         }
-        self.approval_pr = Some(id.to_owned());
-        self.confirmed = false;
-        self.reset_panel();
-        self.rebuild_approval()
+        self.show_approval_pr(Some(id.to_owned()))
     }
 
     pub fn close_approval_pr(&mut self) -> Result<()> {
-        self.approval_pr = None;
+        self.show_approval_pr(None)
+    }
+
+    fn show_approval_pr(&mut self, id: Option<String>) -> Result<()> {
+        self.approval_pr = id;
         self.confirmed = false;
         self.reset_panel();
         self.rebuild_approval()
@@ -1170,28 +1133,18 @@ impl MultiplanTab {
         }
         self.analysis = Some(view);
         self.revalidate_graph_focus();
-        let window_changed = self
-            .snapshot
-            .as_ref()
-            .is_none_or(|previous| previous.build_window != analysis.snapshot.build_window);
-        let goal_changed = self
-            .snapshot
-            .as_ref()
-            .is_none_or(|previous| previous.multiplan.goal != analysis.snapshot.multiplan.goal);
-        self.snapshot = Some(analysis.snapshot.clone());
-        if goal_changed {
-            self.goal = GoalDraft::of(analysis.snapshot.multiplan.goal.as_deref());
+        let current = &analysis.snapshot;
+        let previous = self.snapshot.replace(current.clone());
+        if previous.as_ref().is_none_or(|before| before.multiplan.goal != current.multiplan.goal) {
+            match &current.multiplan.goal {
+                Some(goal) => self.goal.clone_from(goal),
+                None => self.goal.clear(),
+            }
         }
-        if window_changed {
-            self.window = WindowDraft::of(analysis.snapshot.build_window.as_ref());
+        if previous.as_ref().is_none_or(|before| before.build_window != current.build_window) {
+            self.window = WindowDraft::of(current.build_window.as_ref());
         }
-        if !self
-            .approval_pr
-            .as_ref()
-            .is_some_and(|id| analysis.snapshot.prs.iter().any(|pr| &pr.id == id))
-        {
-            self.approval_pr = None;
-        }
+        self.approval_pr.take_if(|id| !current.prs.iter().any(|pr| &pr.id == id));
         self.confirmed = false;
         self.prune_nearby();
         self.reset_panel();

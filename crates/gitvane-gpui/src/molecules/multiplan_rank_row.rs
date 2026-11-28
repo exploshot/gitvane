@@ -3,7 +3,7 @@ use gpui::{Div, div, px};
 
 use crate::atoms::{BadgeTone, ClickHandler, badge, muted_text};
 use crate::model::MultiplanNextView;
-use crate::molecules::multiplan_board_row;
+use crate::molecules::{inline_row, multiplan_board_row};
 use crate::theme;
 
 pub fn multiplan_rank_row(
@@ -12,10 +12,7 @@ pub fn multiplan_rank_row(
     on_open: ClickHandler,
 ) -> Div {
     div().flex().flex_col().gap_1().child(muted_text(next.reason_line.clone())).child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
+        inline_row()
             .child(
                 div()
                     .flex_none()

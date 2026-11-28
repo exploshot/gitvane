@@ -172,7 +172,7 @@ pub use mode_pill::mode_pill;
 pub use multiplan_board_row::multiplan_board_row;
 pub use multiplan_rank_row::multiplan_rank_row;
 pub(crate) use multiplan_row::multiplan_meta_text;
-pub use multiplan_row::multiplan_row;
+pub use multiplan_row::{multiplan_repository_label, multiplan_row};
 pub use multiplan_section::{inline_row, labelled_pill, multiplan_section};
 pub use option_row::{muted_row, option_row, recovery_row};
 pub use overflow_menu::{OverflowItem, OverflowMenu, overflow_menu};

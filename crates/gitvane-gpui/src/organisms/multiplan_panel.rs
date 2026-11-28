@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, div};
+use gpui::{Div, div, px};
 
 use crate::atoms::{
     ButtonKind, ClickHandler, TextEditHandler, badge, button, meta_text, muted_text, section_title,
@@ -17,7 +17,7 @@ use crate::model::{
     MultiplanVerifyCheckView, QuestionAction,
 };
 use crate::molecules::{inline_row, labelled_pill};
-use crate::theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX;
+use crate::theme::{MULTIPLAN_NOTE_MIN_HEIGHT_PX, TYPE_ROW_SECONDARY_PX};
 
 pub struct PanelHandlers<'a> {
     pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
@@ -35,7 +35,18 @@ fn verify_check(view: &MultiplanVerifyCheckView) -> Div {
         .flex()
         .flex_col()
         .gap_1()
-        .child(labelled_pill(view.label.clone(), &view.outcome))
+        .child(
+            inline_row()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(TYPE_ROW_SECONDARY_PX))
+                        .child(view.label.clone()),
+                )
+                .child(badge(view.location.label.clone(), view.location.tone))
+                .child(badge(view.outcome.label.clone(), view.outcome.tone)),
+        )
         .children(view.evidence.clone().map(muted_text))
 }
 

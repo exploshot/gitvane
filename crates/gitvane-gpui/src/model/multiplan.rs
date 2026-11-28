@@ -33,11 +33,17 @@ pub enum MultiplanLoad {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanRepositoryLabel {
+    pub name: String,
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanRowView {
     pub id: String,
     pub key: String,
     pub title: String,
-    pub repository: String,
+    pub repository: MultiplanRepositoryLabel,
     pub group: String,
     pub pills: Vec<PillView>,
 }
@@ -312,12 +318,13 @@ fn open_questions_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> Option
     (count > 0).then(|| PillView::new(copy::multiplan_open_questions(count), BadgeTone::Accent))
 }
 
-fn repository_label(pr: &MultiplanPr) -> String {
-    if pr.repository.owner.is_empty() {
+fn repository_label(pr: &MultiplanPr) -> MultiplanRepositoryLabel {
+    let name = if pr.repository.owner.is_empty() {
         pr.repository.name.clone()
     } else {
         format!("{}/{}", pr.repository.owner, pr.repository.name)
-    }
+    };
+    MultiplanRepositoryLabel { name, path: pr.repository.local_path.clone() }
 }
 
 pub(super) fn missing_pr() -> Error {
@@ -408,8 +415,9 @@ fn approved_count(snapshot: &MultiplanSnapshot) -> usize {
 
 impl MultiplanRowView {
     fn matches(&self, needle: &str) -> bool {
-        [&self.key, &self.title, &self.repository, &self.group]
-            .iter()
+        [&self.key, &self.title, &self.repository.name, &self.group]
+            .into_iter()
+            .chain(self.repository.path.as_ref())
             .any(|field| field.to_lowercase().contains(needle))
     }
 }
@@ -925,7 +933,7 @@ impl MultiplanTab {
         Ok((title, path, stack_id.to_owned()))
     }
 
-    pub fn nearby(&self) -> Vec<(&MultiplanPr, String)> {
+    pub fn nearby(&self) -> Vec<(&MultiplanPr, MultiplanRepositoryLabel)> {
         self.nearby.iter().map(|pr| (pr, repository_label(pr))).collect()
     }
 

@@ -298,8 +298,9 @@ pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use multiplan::{
     GraphKey, GraphMove, MultiplanAnalysisView, MultiplanBoardView, MultiplanChoice,
-    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNextView, MultiplanRowView,
-    MultiplanSection, MultiplanStepColumn, MultiplanTab, WindowField, available_stacks,
+    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNextView,
+    MultiplanRepositoryLabel, MultiplanRowView, MultiplanSection, MultiplanStepColumn,
+    MultiplanTab, WindowField, available_stacks,
 };
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,

@@ -27,12 +27,12 @@ use crate::element_ids::{
 use crate::model::{
     AskAction, AskField, CanvasBounds, MultiplanAnalysisView, MultiplanApprovalView,
     MultiplanBoardView, MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad,
-    MultiplanSection, MultiplanSummaryView, MultiplanTab, QuestionAction, Rect, Viewport,
-    WindowField, stack_label,
+    MultiplanRepositoryLabel, MultiplanSection, MultiplanSummaryView, MultiplanTab, QuestionAction,
+    Rect, Viewport, WindowField, stack_label,
 };
 use crate::molecules::{
     centred_empty_state, inline_row, multiplan_board_row, multiplan_meta_text, multiplan_rank_row,
-    multiplan_row, multiplan_section, selectable_tab,
+    multiplan_repository_label, multiplan_row, multiplan_section, selectable_tab,
 };
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
@@ -589,14 +589,14 @@ fn window_line(
 
 fn nearby_row(
     pr: &MultiplanPr,
-    repository: String,
+    repository: &MultiplanRepositoryLabel,
     enabled: bool,
     on_add: &dyn Fn(&str) -> ClickHandler,
 ) -> Div {
     inline_row()
         .child(meta_text(pr.key.clone()))
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(pr.title.clone())))
-        .child(meta_text(repository))
+        .child(multiplan_repository_label(repository, 1.0))
         .child(button(
             ButtonKind::Secondary,
             prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),
@@ -624,7 +624,7 @@ fn nearby(
         .children(
             rows.into_iter()
                 .filter(|_| open)
-                .map(|(pr, repository)| nearby_row(pr, repository, !tab.busy(), on_add)),
+                .map(|(pr, repository)| nearby_row(pr, &repository, !tab.busy(), on_add)),
         )
 }
 

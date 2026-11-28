@@ -97,6 +97,7 @@ pub struct MultiplanRepositoryNotice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanVerifyCheckView {
     pub label: String,
+    pub location: PillView,
     pub outcome: PillView,
     pub evidence: Option<String>,
 }
@@ -250,7 +251,8 @@ impl MultiplanTab {
                 .verify_checks
                 .iter()
                 .map(|check| MultiplanVerifyCheckView {
-                    label: copy::multiplan_dotted(&check.label, location_label(check.where_to_run)),
+                    label: check.label.clone(),
+                    location: PillView::new(location_label(check.where_to_run), BadgeTone::Neutral),
                     outcome: outcome_pill(check.outcome),
                     evidence: check.evidence.clone(),
                 })

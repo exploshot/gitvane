@@ -224,10 +224,6 @@ fn directory_text(path: &str) -> String {
     }
 }
 
-fn validation(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
-}
-
 fn encoded(text: &str) -> String {
     text.bytes().fold(String::new(), |mut out, byte| {
         if byte.is_ascii_alphanumeric() || UNRESERVED.contains(&char::from(byte)) {
@@ -455,7 +451,7 @@ impl SourceForm {
         let user = self.text(SourceField::User).trim();
         let port = match self.text(SourceField::Port).trim() {
             EMPTY => SSH_CONFIG_PORT,
-            text => text.parse::<u16>().map_err(|_| validation(copy::REMOTE_PORT_INVALID))?,
+            text => text.parse::<u16>().map_err(|_| super::invalid(copy::REMOTE_PORT_INVALID))?,
         };
         RemoteDirectoryRequest::new(
             self.text(SourceField::Host).trim().to_owned(),
@@ -592,7 +588,7 @@ impl SourceForm {
     }
 
     pub fn remote_uri(&self) -> Result<String> {
-        let draft = self.check_remote().map_err(|violation| validation(violation.message))?;
+        let draft = self.check_remote().map_err(|violation| super::invalid(violation.message))?;
         remote_open_uri(draft.host, draft.port, draft.path, draft.user, &draft.label)
     }
 }

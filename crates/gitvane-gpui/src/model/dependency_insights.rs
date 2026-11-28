@@ -13,7 +13,7 @@ use gitvane_core::dependency_local::{
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
@@ -25,7 +25,6 @@ use shared_types::{
     ReleaseState, waiver_cap,
 };
 
-use super::LoadGate;
 use super::dependency_compare::{
     CompareResult, DeltaFilter, DeltaProfile, DependencyCompareSummary, DependencyDeltaDetailView,
     DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body, delta_detail,
@@ -39,6 +38,7 @@ use super::dependency_policy_form::{
     TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
+use super::{LoadGate, invalid};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
 use crate::model::insights::day_label;
@@ -296,10 +296,6 @@ pub struct DependencyInsightsModel {
     slots: HashMap<String, DetailSlot>,
     tokens: DependencyTokens,
     inventory: InventoryState,
-}
-
-fn policy_error(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
 }
 
 pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyStatus {
@@ -2022,9 +2018,9 @@ impl DependencyInsightsModel {
 
     pub fn open_policy_form(&mut self, kind: PolicyKind) -> Result<()> {
         let (_, facts) =
-            self.selected_node().ok_or_else(|| policy_error(copy::DEPENDENCY_POLICY_NO_TARGET))?;
+            self.selected_node().ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_NO_TARGET))?;
         if kind == PolicyKind::Stay && !matches!(facts.update(), Some(UpdateKind::Major)) {
-            return Err(policy_error(copy::DEPENDENCY_POLICY_STAY_UNAVAILABLE));
+            return Err(invalid(copy::DEPENDENCY_POLICY_STAY_UNAVAILABLE));
         }
         match self.inventory.form.as_mut() {
             Some(form) => form.kind = kind,
@@ -2058,10 +2054,10 @@ impl DependencyInsightsModel {
     pub fn policy_draft(&self, set_by: &str, today: i64) -> Result<DependencyPolicyDraft> {
         let (Some(form), Some(target)) = (self.inventory.form.as_ref(), self.policy_target())
         else {
-            return Err(policy_error(copy::DEPENDENCY_POLICY_NO_TARGET));
+            return Err(invalid(copy::DEPENDENCY_POLICY_NO_TARGET));
         };
         if !form.missing(!target.advisories.is_empty()).is_empty() {
-            return Err(policy_error(copy::DEPENDENCY_POLICY_INCOMPLETE));
+            return Err(invalid(copy::DEPENDENCY_POLICY_INCOMPLETE));
         }
         Ok(form.build(&target, today, set_by))
     }
@@ -2071,7 +2067,7 @@ impl DependencyInsightsModel {
             .policies
             .get(index)
             .map(DependencyPolicy::group)
-            .ok_or_else(|| policy_error(copy::DEPENDENCY_POLICY_STALE))
+            .ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_STALE))
     }
 
     pub fn selection_scanned(&self) -> bool {

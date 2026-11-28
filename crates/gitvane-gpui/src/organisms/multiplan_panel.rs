@@ -56,7 +56,7 @@ fn question(
                     multiplan_question_button_id(&view.id, &option.id),
                     option.label.clone(),
                     !option.chosen,
-                    move |e, w, cx| handler(e, w, cx),
+                    handler,
                 )
             }))
         }))
@@ -128,7 +128,7 @@ fn ask_form(
 ) -> Div {
     let field = |id, text: &str, placeholder, which| {
         let edit = on_edit(which);
-        text_input(id, text, placeholder, move |text, window, cx| edit(text, window, cx))
+        text_input(id, text, placeholder, edit)
     };
     let submit = on_ask(AskAction::Submit);
     div()
@@ -155,7 +155,7 @@ fn ask_form(
             MULTIPLAN_ASK_SUBMIT_ID,
             copy::MULTIPLAN_ASK_SUBMIT_ACTION,
             enabled,
-            move |event, window, cx| submit(event, window, cx),
+            submit,
         ))
 }
 
@@ -177,13 +177,8 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
         )
         .child(group(copy::MULTIPLAN_PANEL_OPEN, copy::MULTIPLAN_NO_OPEN, &view.open, on_action))
         .children((!view.open.is_empty()).then(|| {
-            text_input(
-                MULTIPLAN_NOTE_ID,
-                &view.note,
-                copy::MULTIPLAN_NOTE_PLACEHOLDER,
-                move |text, window, cx| on_note(text, window, cx),
-            )
-            .multiline(MULTIPLAN_NOTE_MIN_HEIGHT_PX)
+            text_input(MULTIPLAN_NOTE_ID, &view.note, copy::MULTIPLAN_NOTE_PLACEHOLDER, on_note)
+                .multiline(MULTIPLAN_NOTE_MIN_HEIGHT_PX)
         }))
         .child(button(
             ButtonKind::Secondary,
@@ -194,7 +189,7 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
                 copy::MULTIPLAN_ASK_ACTION
             },
             view.can_ask,
-            move |event, window, cx| toggle_ask(event, window, cx),
+            toggle_ask,
         ))
         .children(view.ask.as_ref().map(|ask| ask_form(ask, view.can_ask, on_ask, on_ask_edit)))
         .child(group(
@@ -214,6 +209,6 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
             MULTIPLAN_MARK_READ_ID,
             copy::MULTIPLAN_MARK_READ_ACTION,
             view.can_mark_read,
-            move |event, window, cx| on_mark_read(event, window, cx),
+            on_mark_read,
         ))
 }

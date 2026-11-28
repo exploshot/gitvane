@@ -12,6 +12,7 @@ use crate::model::{
     available_stacks, ensure_build_started,
 };
 use crate::organisms::CanvasAction;
+use crate::pull_requests::PullRequestRuntime;
 
 impl PullRequestPanel {
     pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
@@ -70,48 +71,38 @@ impl PullRequestPanel {
     }
 
     pub(super) fn add_multiplan_pr(&mut self, pr_id: &str, cx: &mut Context<Self>) {
-        match self.multiplan.add_request(pr_id) {
-            Ok((id, identity, revision)) => {
-                let work = self.runtime.add_multiplan_provider(id, identity, revision);
-                self.run_multiplan_action(
-                    copy::JOB_ADDING_MULTIPLAN_PR,
-                    copy::MULTIPLAN_ADD_FAILED,
-                    work,
-                    cx,
-                );
-            }
-            Err(error) => self.report_multiplan(copy::MULTIPLAN_ADD_FAILED, &error, cx),
-        }
+        let request = self.multiplan.add_request(pr_id);
+        self.request_multiplan_action(
+            copy::JOB_ADDING_MULTIPLAN_PR,
+            copy::MULTIPLAN_ADD_FAILED,
+            request,
+            |runtime, (id, identity, revision)| {
+                runtime.add_multiplan_provider(id, identity, revision)
+            },
+            cx,
+        );
     }
 
     pub(super) fn change_multiplan_window(&mut self, cx: &mut Context<Self>) {
-        match self.multiplan.window_request() {
-            Ok((id, window, revision)) => {
-                let work = self.runtime.set_multiplan_window(id, window, revision);
-                self.run_multiplan_action(
-                    copy::JOB_CHANGING_MULTIPLAN_WINDOW,
-                    copy::MULTIPLAN_WINDOW_FAILED,
-                    work,
-                    cx,
-                );
-            }
-            Err(error) => self.report_multiplan(copy::MULTIPLAN_WINDOW_FAILED, &error, cx),
-        }
+        let request = self.multiplan.window_request();
+        self.request_multiplan_action(
+            copy::JOB_CHANGING_MULTIPLAN_WINDOW,
+            copy::MULTIPLAN_WINDOW_FAILED,
+            request,
+            |runtime, (id, window, revision)| runtime.set_multiplan_window(id, window, revision),
+            cx,
+        );
     }
 
     pub(super) fn change_multiplan_goal(&mut self, cx: &mut Context<Self>) {
-        match self.multiplan.goal_request() {
-            Ok((id, goal, revision)) => {
-                let work = self.runtime.set_multiplan_goal(id, goal, revision);
-                self.run_multiplan_action(
-                    copy::JOB_CHANGING_MULTIPLAN_GOAL,
-                    copy::MULTIPLAN_GOAL_FAILED,
-                    work,
-                    cx,
-                );
-            }
-            Err(error) => self.report_multiplan(copy::MULTIPLAN_GOAL_FAILED, &error, cx),
-        }
+        let request = self.multiplan.goal_request();
+        self.request_multiplan_action(
+            copy::JOB_CHANGING_MULTIPLAN_GOAL,
+            copy::MULTIPLAN_GOAL_FAILED,
+            request,
+            |runtime, (id, goal, revision)| runtime.set_multiplan_goal(id, goal, revision),
+            cx,
+        );
     }
 
     pub(super) fn toggle_multiplan_window_enabled(&mut self, cx: &mut Context<Self>) {
@@ -378,28 +369,27 @@ impl PullRequestPanel {
         if self.multiplan.busy() {
             return;
         }
-        match self.multiplan.question_request(&action) {
-            Ok((transition, command)) => {
-                let work = self.runtime.question_command(transition, command);
-                self.run_multiplan_action(label, failure, work, cx);
-            }
-            Err(error) => self.report_multiplan(failure, &error, cx),
-        }
+        let request = self.multiplan.question_request(&action);
+        self.request_multiplan_action(
+            label,
+            failure,
+            request,
+            |runtime, (transition, command)| runtime.question_command(transition, command),
+            cx,
+        );
     }
 
     pub(super) fn mark_multiplan_read(&mut self, cx: &mut Context<Self>) {
-        match self.multiplan.read_target() {
-            Ok((id, pr_id, revision, content_hash)) => {
-                let work = self.runtime.mark_multiplan_read(id, pr_id, revision, content_hash);
-                self.run_multiplan_action(
-                    copy::JOB_MARKING_MULTIPLAN_READ,
-                    copy::MULTIPLAN_READ_FAILED,
-                    work,
-                    cx,
-                );
-            }
-            Err(error) => self.report_multiplan(copy::MULTIPLAN_READ_FAILED, &error, cx),
-        }
+        let request = self.multiplan.read_target();
+        self.request_multiplan_action(
+            copy::JOB_MARKING_MULTIPLAN_READ,
+            copy::MULTIPLAN_READ_FAILED,
+            request,
+            |runtime, (id, pr_id, revision, content_hash)| {
+                runtime.mark_multiplan_read(id, pr_id, revision, content_hash)
+            },
+            cx,
+        );
     }
 
     pub(super) fn multiplan_ask_action(&mut self, action: AskAction, cx: &mut Context<Self>) {
@@ -412,19 +402,34 @@ impl PullRequestPanel {
                 if self.multiplan.busy() {
                     return;
                 }
-                match self.multiplan.ask_request() {
-                    Ok(request) => {
-                        let work = self.runtime.ask_multiplan_question(request);
-                        self.run_multiplan_action(
-                            copy::JOB_ASKING_MULTIPLAN,
-                            copy::MULTIPLAN_ASK_FAILED,
-                            work,
-                            cx,
-                        );
-                    }
-                    Err(error) => self.report_multiplan(copy::MULTIPLAN_ASK_FAILED, &error, cx),
-                }
+                let request = self.multiplan.ask_request();
+                self.request_multiplan_action(
+                    copy::JOB_ASKING_MULTIPLAN,
+                    copy::MULTIPLAN_ASK_FAILED,
+                    request,
+                    PullRequestRuntime::ask_multiplan_question,
+                    cx,
+                );
             }
+        }
+    }
+
+    fn request_multiplan_action<Input, Work>(
+        &mut self,
+        label: &'static str,
+        failure: &'static str,
+        request: Result<Input>,
+        start: impl FnOnce(&PullRequestRuntime, Input) -> Work,
+        cx: &mut Context<Self>,
+    ) where
+        Work: Future<Output = Result<MultiplanAnalysis>> + 'static,
+    {
+        match request {
+            Ok(input) => {
+                let work = start(&self.runtime, input);
+                self.run_multiplan_action(label, failure, work, cx);
+            }
+            Err(error) => self.report_multiplan(failure, &error, cx),
         }
     }
 

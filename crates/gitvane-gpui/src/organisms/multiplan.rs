@@ -9,19 +9,19 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
-    MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR,
-    MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
-    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEARBY_TOGGLE_ID,
-    MULTIPLAN_NEXT_ID, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_PREVIOUS_ID, MULTIPLAN_REFRESH_ID,
-    MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_STACK_CANCEL_ID,
-    MULTIPLAN_STACK_EMPTY_ID, MULTIPLAN_STACK_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_DAYS_ID, MULTIPLAN_WINDOW_ENABLED_ID,
-    MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID,
-    MULTIPLAN_WINDOW_ZONE_ID, multiplan_add_id, multiplan_next_open_id, multiplan_node_id,
-    multiplan_open_id, multiplan_stack_choice_id, multiplan_stack_repository_id,
-    multiplan_switch_id,
+    MULTIPLAN_ADD_PREFIX, MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID,
+    MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID,
+    MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_SELECTOR,
+    MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
+    MULTIPLAN_NEARBY_TOGGLE_ID, MULTIPLAN_NEXT_ID, MULTIPLAN_NEXT_OPEN_PREFIX,
+    MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_NODE_PREFIX, MULTIPLAN_OPEN_PREFIX, MULTIPLAN_PREVIOUS_ID,
+    MULTIPLAN_REFRESH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID,
+    MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_EMPTY_ID,
+    MULTIPLAN_STACK_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_START_ID,
+    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_SWITCH_PREFIX, MULTIPLAN_TITLE_ID,
+    MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID,
+    MULTIPLAN_WINDOW_DAYS_ID, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
+    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, MultiplanAnalysisView, MultiplanApprovalView,
@@ -126,7 +126,12 @@ fn queue_group(group: &MultiplanBoardView, on_pick: &dyn Fn(&str) -> ClickHandle
                 .child(count_badge(group.rows.len().to_string())),
         )
         .children(group.rows.iter().map(|row| {
-            multiplan_board_row(row, group.action, multiplan_open_id(&row.id), on_pick(&row.id))
+            multiplan_board_row(
+                row,
+                group.action,
+                prefixed_id(MULTIPLAN_OPEN_PREFIX, &row.id),
+                on_pick(&row.id),
+            )
         }))
 }
 
@@ -154,7 +159,11 @@ fn do_next(view: &MultiplanAnalysisView, on_pick: &dyn Fn(&str) -> ClickHandler)
         .flex_none()
         .children(view.next.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_RANKED)))
         .children(view.next.iter().map(|next| {
-            multiplan_rank_row(next, multiplan_next_open_id(&next.row.id), on_pick(&next.row.id))
+            multiplan_rank_row(
+                next,
+                prefixed_id(MULTIPLAN_NEXT_OPEN_PREFIX, &next.row.id),
+                on_pick(&next.row.id),
+            )
         }))
 }
 
@@ -185,7 +194,7 @@ fn header(
                     MULTIPLAN_REFRESH_ID,
                     copy::MULTIPLAN_REFRESH_ACTION,
                     approval.can_refresh,
-                    move |event, window, cx| on_refresh(event, window, cx),
+                    on_refresh,
                 ),
             )
         }));
@@ -203,14 +212,14 @@ fn goal_line(tab: &MultiplanTab, edit: GoalEdit) -> Div {
             MULTIPLAN_GOAL_ID,
             tab.goal(),
             copy::MULTIPLAN_GOAL_PLACEHOLDER,
-            move |text, window, cx| on_edit(text, window, cx),
+            on_edit,
         )))
         .child(button(
             ButtonKind::Secondary,
             MULTIPLAN_GOAL_APPLY_ID,
             copy::MULTIPLAN_GOAL_ACTION,
             !tab.busy() && tab.goal_changed(),
-            move |event, window, cx| on_apply(event, window, cx),
+            on_apply,
         ))
 }
 
@@ -297,7 +306,7 @@ fn pr_panel(
                     MULTIPLAN_CLOSE_ID,
                     copy::MULTIPLAN_PANEL_CLOSE,
                     true,
-                    move |event, window, cx| on_close(event, window, cx),
+                    on_close,
                 )),
         )
         .children(tab.panel().map(|panel_view| multiplan_panel(&panel_view, panel)))
@@ -321,7 +330,7 @@ fn graph_node(
         .rounded(px(theme::CANVAS_CARD_RADIUS_PX * scale))
         .overflow_hidden()
         .cursor_pointer()
-        .id(multiplan_node_id(&node.row.id))
+        .id(prefixed_id(MULTIPLAN_NODE_PREFIX, &node.row.id))
         .when(focused, |card| card.shadow(vec![theme::focus_ring_shadow()]))
         .child(multiplan_row(&node.row, scale))
         .children((node.on_path || !node.depends_on.is_empty()).then(|| {
@@ -453,12 +462,7 @@ fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers) -> Div {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(toggle(
-                    MULTIPLAN_CONFIRM_ID,
-                    view.confirmed,
-                    view.can_confirm,
-                    move |event, window, cx| on_confirm(event, window, cx),
-                ))
+                .child(toggle(MULTIPLAN_CONFIRM_ID, view.confirmed, view.can_confirm, on_confirm))
                 .child(muted_text(copy::MULTIPLAN_APPROVAL_CONFIRM))
         }))
         .child(
@@ -471,14 +475,14 @@ fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers) -> Div {
                     MULTIPLAN_APPROVE_ID,
                     copy::MULTIPLAN_APPROVE_ACTION,
                     view.can_approve,
-                    move |event, window, cx| on_approve(event, window, cx),
+                    on_approve,
                 ))
                 .child(button(
                     ButtonKind::Secondary,
                     MULTIPLAN_START_ID,
                     copy::MULTIPLAN_START_ACTION,
                     view.can_start,
-                    move |event, window, cx| on_start(event, window, cx),
+                    on_start,
                 )),
         )
         .children(view.reason.clone().map(|reason| {
@@ -503,7 +507,7 @@ fn create_form(
                     MULTIPLAN_TITLE_ID,
                     tab.title(),
                     copy::MULTIPLAN_NAME_PLACEHOLDER,
-                    move |text, window, cx| on_title(text, window, cx),
+                    on_title,
                 )
                 .on_enter_action(on_enter, ()),
             ),
@@ -513,7 +517,7 @@ fn create_form(
             MULTIPLAN_CREATE_ID,
             copy::MULTIPLAN_CREATE_ACTION,
             !tab.title().trim().is_empty() && !tab.busy(),
-            move |event, window, cx| on_create(event, window, cx),
+            on_create,
         ))
         .child(stack_button(ButtonKind::Primary, MULTIPLAN_STACK_EMPTY_ID, on_stack))
 }
@@ -540,7 +544,7 @@ fn window_field(
         id,
         tab.window_field(field),
         placeholder,
-        move |text, window, cx| handler(text, window, cx),
+        handler,
     ))
 }
 
@@ -560,10 +564,10 @@ fn stack_picker(
             let handler = on_repository(path);
             button(
                 ButtonKind::Secondary,
-                multiplan_stack_repository_id(path),
+                prefixed_id(MULTIPLAN_STACK_REPOSITORY_PREFIX, path),
                 path.clone(),
                 true,
-                move |event, window, cx| handler(event, window, cx),
+                handler,
             )
         }))
         .children(
@@ -575,10 +579,10 @@ fn stack_picker(
             let handler = on_pick(stack.id.as_str());
             button(
                 ButtonKind::Primary,
-                multiplan_stack_choice_id(stack.id.as_str()),
+                prefixed_id(MULTIPLAN_STACK_CHOICE_PREFIX, stack.id.as_str()),
                 stack_label(stack),
                 !tab.busy(),
-                move |event, window, cx| handler(event, window, cx),
+                handler,
             )
         }))
         .child(button(
@@ -586,7 +590,7 @@ fn stack_picker(
             MULTIPLAN_STACK_CANCEL_ID,
             copy::MULTIPLAN_STACK_CANCEL,
             true,
-            move |event, window, cx| on_cancel(event, window, cx),
+            on_cancel,
         ))
 }
 
@@ -617,7 +621,7 @@ fn window_line(tab: &MultiplanTab, edit: WindowEdit<'_>) -> Div {
                     MULTIPLAN_WINDOW_ENABLED_ID,
                     tab.window_enabled(),
                     !tab.busy(),
-                    move |event, window, cx| on_enabled(event, window, cx),
+                    on_enabled,
                 ))
                 .child(muted_text(copy::MULTIPLAN_WINDOW_ENABLED)),
         )
@@ -626,7 +630,7 @@ fn window_line(tab: &MultiplanTab, edit: WindowEdit<'_>) -> Div {
             MULTIPLAN_WINDOW_APPLY_ID,
             copy::MULTIPLAN_WINDOW_ACTION,
             !tab.busy() && tab.window_ready(),
-            move |event, window, cx| on_apply(event, window, cx),
+            on_apply,
         ))
 }
 
@@ -645,10 +649,10 @@ fn nearby_row(
         .child(meta_text(view.repository.clone()))
         .child(button(
             ButtonKind::Secondary,
-            multiplan_add_id(&view.id),
+            prefixed_id(MULTIPLAN_ADD_PREFIX, &view.id),
             copy::MULTIPLAN_ADD_ACTION,
             enabled,
-            move |event, window, cx| handler(event, window, cx),
+            handler,
         ))
 }
 
@@ -662,13 +666,7 @@ fn nearby(
     let label = if open { copy::MULTIPLAN_NEARBY_HIDE } else { copy::MULTIPLAN_NEARBY_SHOW };
     multiplan_section(copy::MULTIPLAN_NEARBY, rows.len().to_string())
         .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
-        .child(button(
-            ButtonKind::Secondary,
-            MULTIPLAN_NEARBY_TOGGLE_ID,
-            label,
-            true,
-            move |event, window, cx| on_toggle(event, window, cx),
-        ))
+        .child(button(ButtonKind::Secondary, MULTIPLAN_NEARBY_TOGGLE_ID, label, true, on_toggle))
         .children(
             (open && tab.nearby_loaded() && rows.is_empty())
                 .then(|| muted_text(copy::MULTIPLAN_NEARBY_EMPTY)),
@@ -737,10 +735,10 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                         let handler = (handlers.on_select)(&choice.id);
                         button(
                             ButtonKind::Secondary,
-                            multiplan_switch_id(&choice.id),
+                            prefixed_id(MULTIPLAN_SWITCH_PREFIX, &choice.id),
                             choice.title,
                             !choice.active,
-                            move |event, window, cx| handler(event, window, cx),
+                            handler,
                         )
                     },
                 ),

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use shared_errors::Result;
 use shared_types::multiplan::{
-    MultiplanAskRequest, MultiplanQuestion, MultiplanQuestionState,
+    MultiplanAskRequest, MultiplanPr, MultiplanQuestion, MultiplanQuestionState,
     MultiplanQuestionTransitionRequest, MultiplanSnapshot,
 };
 use workspace_runtime::multiplan_actions::QuestionCommand;
@@ -95,6 +95,29 @@ fn state_pill(state: MultiplanQuestionState) -> PillView {
     PillView { label: label.to_owned(), tone }
 }
 
+pub(super) fn pr_questions<'a>(
+    snapshot: &'a MultiplanSnapshot,
+    pr: &'a MultiplanPr,
+) -> impl Iterator<Item = &'a MultiplanQuestion> {
+    snapshot
+        .questions
+        .iter()
+        .filter(move |question| question.pr_id.as_deref() == Some(pr.id.as_str()))
+}
+
+pub(super) fn recorded_answer(
+    snapshot: &MultiplanSnapshot,
+    question: &MultiplanQuestion,
+) -> (Option<String>, Option<String>) {
+    let recorded = snapshot.decisions.iter().find(|candidate| {
+        candidate.question_id == question.id
+            && candidate.question_content_hash == question.content_hash
+    });
+    let answer = recorded
+        .and_then(|found| question.options.iter().find(|option| option.id == found.option_id));
+    (answer.map(|option| option.label.clone()), recorded.and_then(|found| found.note.clone()))
+}
+
 fn question_view(
     snapshot: &MultiplanSnapshot,
     question: &MultiplanQuestion,
@@ -102,13 +125,7 @@ fn question_view(
     busy: bool,
 ) -> MultiplanQuestionView {
     let chosen = input.choices.get(&question.id);
-    let decision = snapshot.decisions.iter().find(|decision| {
-        decision.question_id == question.id
-            && decision.question_content_hash == question.content_hash
-    });
-    let answer = decision.and_then(|decision| {
-        question.options.iter().find(|option| option.id == decision.option_id)
-    });
+    let (answer, note) = recorded_answer(snapshot, question);
     let state = question.state;
     MultiplanQuestionView {
         id: question.id.clone(),
@@ -128,8 +145,8 @@ fn question_view(
                 chosen: chosen == Some(&option.id),
             })
             .collect(),
-        answer: answer.map(|option| option.label.clone()),
-        note: decision.and_then(|decision| decision.note.clone()),
+        answer,
+        note,
         choosable: state == MultiplanQuestionState::Open,
         can_answer: !busy && state == MultiplanQuestionState::Open && chosen.is_some(),
         can_reopen: !busy && state == MultiplanQuestionState::Answered,
@@ -142,12 +159,8 @@ impl MultiplanTab {
         let snapshot = self.snapshot.as_ref()?;
         let pr = snapshot.prs.iter().find(|pr| Some(&pr.id) == self.approval_pr.as_ref())?;
         let group = |wanted: MultiplanQuestionState| {
-            snapshot
-                .questions
-                .iter()
-                .filter(|question| {
-                    question.pr_id.as_deref() == Some(pr.id.as_str()) && question.state == wanted
-                })
+            pr_questions(snapshot, pr)
+                .filter(|question| question.state == wanted)
                 .map(|question| question_view(snapshot, question, &self.panel, self.busy))
                 .collect::<Vec<_>>()
         };
@@ -181,8 +194,7 @@ impl MultiplanTab {
     }
 
     pub fn ask_request(&self) -> Result<MultiplanAskRequest> {
-        let snapshot =
-            self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
+        let snapshot = self.loaded_snapshot()?;
         let pr = self.approval_pr.clone().ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
         let draft = &self.panel.ask;
         Ok(MultiplanAskRequest {
@@ -219,8 +231,7 @@ impl MultiplanTab {
         &self,
         action: &QuestionAction,
     ) -> Result<(MultiplanQuestionTransitionRequest, QuestionCommand)> {
-        let snapshot =
-            self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
+        let snapshot = self.loaded_snapshot()?;
         let (id, command) = match action {
             QuestionAction::Choose { .. } => {
                 return Err(invalid(copy::MULTIPLAN_QUESTION_MISSING));
@@ -256,8 +267,7 @@ impl MultiplanTab {
     }
 
     pub fn read_target(&self) -> Result<(String, String, i64, String)> {
-        let snapshot =
-            self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
+        let snapshot = self.loaded_snapshot()?;
         let pr = snapshot
             .prs
             .iter()

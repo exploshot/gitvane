@@ -6,6 +6,7 @@ use shared_types::multiplan::{
 };
 use workspace_runtime::multiplan::approval_states;
 
+use super::multiplan_panel::{pr_questions, recorded_answer};
 use super::{PillView, invalid};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -87,29 +88,16 @@ fn summary(
     pr: &MultiplanPr,
     state: MultiplanApprovalState,
 ) -> MultiplanSummaryView {
-    let decisions = snapshot
-        .questions
-        .iter()
+    let decisions = pr_questions(snapshot, pr)
         .filter(|question| {
-            question.pr_id.as_deref() == Some(pr.id.as_str())
-                && !matches!(
-                    question.state,
-                    MultiplanQuestionState::Suggested | MultiplanQuestionState::Withdrawn
-                )
+            !matches!(
+                question.state,
+                MultiplanQuestionState::Suggested | MultiplanQuestionState::Withdrawn
+            )
         })
         .map(|question| {
-            let decision = snapshot.decisions.iter().find(|decision| {
-                decision.question_id == question.id
-                    && decision.question_content_hash == question.content_hash
-            });
-            let option = decision.and_then(|decision| {
-                question.options.iter().find(|option| option.id == decision.option_id)
-            });
-            MultiplanDecisionLine {
-                prompt: question.prompt.clone(),
-                answer: option.map(|option| option.label.clone()),
-                note: decision.and_then(|decision| decision.note.clone()),
-            }
+            let (answer, note) = recorded_answer(snapshot, question);
+            MultiplanDecisionLine { prompt: question.prompt.clone(), answer, note }
         })
         .collect();
     MultiplanSummaryView {

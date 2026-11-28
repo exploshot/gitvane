@@ -373,44 +373,20 @@ pub const MULTIPLAN_NEARBY_TOGGLE_ID: &str = "multiplan-nearby-toggle";
 pub const MULTIPLAN_GRAPH_SELECTOR: &str = "multiplan-graph";
 pub const MULTIPLAN_SECTION_OVERVIEW_ID: &str = "multiplan-section-overview";
 pub const MULTIPLAN_SECTION_DEPENDENCIES_ID: &str = "multiplan-section-dependencies";
-const MULTIPLAN_ADD_PREFIX: &str = "multiplan-add-";
-const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
-const MULTIPLAN_STACK_REPOSITORY_PREFIX: &str = "multiplan-stack-repository-";
-const MULTIPLAN_STACK_CHOICE_PREFIX: &str = "multiplan-stack-choice-";
+pub const MULTIPLAN_ADD_PREFIX: &str = "multiplan-add-";
+pub const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
+pub const MULTIPLAN_STACK_REPOSITORY_PREFIX: &str = "multiplan-stack-repository-";
+pub const MULTIPLAN_STACK_CHOICE_PREFIX: &str = "multiplan-stack-choice-";
 const MULTIPLAN_ROW_PREFIX: &str = "multiplan-row-";
-const MULTIPLAN_OPEN_PREFIX: &str = "multiplan-open-";
-const MULTIPLAN_NEXT_OPEN_PREFIX: &str = "multiplan-next-open-";
-const MULTIPLAN_NODE_PREFIX: &str = "multiplan-node-";
+pub const MULTIPLAN_OPEN_PREFIX: &str = "multiplan-open-";
+pub const MULTIPLAN_NEXT_OPEN_PREFIX: &str = "multiplan-next-open-";
+pub const MULTIPLAN_NODE_PREFIX: &str = "multiplan-node-";
 pub const MULTIPLAN_CLOSE_ID: &str = "multiplan-close";
 pub const MULTIPLAN_PREVIOUS_ID: &str = "multiplan-previous";
 pub const MULTIPLAN_NEXT_ID: &str = "multiplan-next";
 
-pub fn multiplan_node_id(id: &str) -> SharedString {
-    SharedString::from(format!("{MULTIPLAN_NODE_PREFIX}{id}"))
-}
-
-pub fn multiplan_open_id(id: &str) -> SharedString {
-    SharedString::from(format!("{MULTIPLAN_OPEN_PREFIX}{id}"))
-}
-
-pub fn multiplan_next_open_id(id: &str) -> SharedString {
-    SharedString::from(format!("{MULTIPLAN_NEXT_OPEN_PREFIX}{id}"))
-}
-
-pub fn multiplan_add_id(id: &str) -> SharedString {
-    SharedString::from(format!("{MULTIPLAN_ADD_PREFIX}{id}"))
-}
-
-pub fn multiplan_stack_repository_id(path: &str) -> SharedString {
-    SharedString::from(format!("{MULTIPLAN_STACK_REPOSITORY_PREFIX}{path}"))
-}
-
-pub fn multiplan_stack_choice_id(id: &str) -> SharedString {
-    SharedString::from(format!("{MULTIPLAN_STACK_CHOICE_PREFIX}{id}"))
-}
-
-pub fn multiplan_switch_id(id: &str) -> SharedString {
-    SharedString::from(format!("{MULTIPLAN_SWITCH_PREFIX}{id}"))
+pub fn prefixed_id(prefix: &str, id: &str) -> SharedString {
+    SharedString::from(format!("{prefix}{id}"))
 }
 
 pub fn multiplan_row_selector(key: &str) -> String {

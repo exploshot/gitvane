@@ -14,6 +14,7 @@ use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use gpui::Keystroke;
 
 use super::edge_router::route_edges;
+use super::multiplan_panel::pr_questions;
 use super::node_canvas::{
     MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame, hit_test,
 };
@@ -356,13 +357,8 @@ pub(super) fn read_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> PillV
 }
 
 fn open_questions_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> Option<PillView> {
-    let count = snapshot
-        .questions
-        .iter()
-        .filter(|question| {
-            question.pr_id.as_deref() == Some(pr.id.as_str())
-                && question.state == MultiplanQuestionState::Open
-        })
+    let count = pr_questions(snapshot, pr)
+        .filter(|question| question.state == MultiplanQuestionState::Open)
         .count();
     (count > 0)
         .then(|| PillView { label: copy::multiplan_open_questions(count), tone: BadgeTone::Accent })
@@ -780,6 +776,10 @@ impl Default for MultiplanTab {
 }
 
 impl MultiplanTab {
+    pub(super) fn loaded_snapshot(&self) -> Result<&MultiplanSnapshot> {
+        self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))
+    }
+
     pub fn current(&self) -> Option<&str> {
         self.current.as_deref()
     }
@@ -874,8 +874,7 @@ impl MultiplanTab {
     }
 
     pub fn goal_request(&self) -> Result<(String, String, i64)> {
-        let snapshot =
-            self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
+        let snapshot = self.loaded_snapshot()?;
         Ok((
             snapshot.multiplan.id.clone(),
             self.goal.text.trim().to_owned(),
@@ -907,8 +906,7 @@ impl MultiplanTab {
     }
 
     pub fn window_request(&self) -> Result<(String, MultiplanBuildWindow, i64)> {
-        let snapshot =
-            self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
+        let snapshot = self.loaded_snapshot()?;
         let end = self.window.end.trim();
         let window = MultiplanBuildWindow {
             multiplan_id: snapshot.multiplan.id.clone(),
@@ -1003,8 +1001,7 @@ impl MultiplanTab {
     }
 
     pub fn add_request(&self, pr_id: &str) -> Result<(String, ProviderPrIdentity, i64)> {
-        let snapshot =
-            self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
+        let snapshot = self.loaded_snapshot()?;
         let candidate = self
             .nearby
             .iter()
@@ -1078,11 +1075,11 @@ impl MultiplanTab {
     }
 
     pub fn neighbours(&self) -> (Option<String>, Option<String>) {
-        let Some(prs) = self.snapshot.as_ref().map(|snapshot| &snapshot.prs) else {
-            return (None, None);
-        };
-        let Some(index) = prs.iter().position(|pr| Some(&pr.id) == self.approval_pr.as_ref())
-        else {
+        let Some((prs, index)) = self.snapshot.as_ref().and_then(|snapshot| {
+            let index =
+                snapshot.prs.iter().position(|pr| Some(&pr.id) == self.approval_pr.as_ref())?;
+            Some((&snapshot.prs, index))
+        }) else {
             return (None, None);
         };
         let previous = index.checked_sub(1).and_then(|at| prs.get(at)).map(|pr| pr.id.clone());
@@ -1137,15 +1134,7 @@ impl MultiplanTab {
             .filter(|id| multiplans.iter().any(|multiplan| &multiplan.id == *id))
             .cloned();
         if kept.is_none() {
-            self.analysis = None;
-            self.graph_focus = None;
-            self.snapshot = None;
-            self.approval = None;
-            self.approval_pr = None;
-            self.confirmed = false;
-            self.nearby.clear();
-            self.nearby_loaded = false;
-            self.reset_panel();
+            self.clear_loaded();
         }
         self.current = kept.or_else(|| multiplans.first().map(|multiplan| multiplan.id.clone()));
         self.multiplans = multiplans;
@@ -1157,17 +1146,21 @@ impl MultiplanTab {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
         }
         self.current = Some(id.to_owned());
+        self.clear_loaded();
+        self.busy = false;
+        Ok(())
+    }
+
+    fn clear_loaded(&mut self) {
         self.analysis = None;
         self.graph_focus = None;
         self.snapshot = None;
         self.approval = None;
         self.approval_pr = None;
         self.confirmed = false;
-        self.busy = false;
         self.nearby.clear();
         self.nearby_loaded = false;
         self.reset_panel();
-        Ok(())
     }
 
     pub fn set_analysis(&mut self, analysis: &MultiplanAnalysis) -> Result<()> {

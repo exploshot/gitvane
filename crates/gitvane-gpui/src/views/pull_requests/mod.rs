@@ -8,9 +8,9 @@ use gitvane_core::dashboard_pull_requests::{
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    App, AsyncApp, Bounds, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollHandle, WeakEntity, Window, div,
+    MouseUpEvent, Pixels, Render, ScrollHandle, WeakEntity, Window, div,
 };
 use shared_errors::Result;
 use shared_types::provider::ProviderKind;
@@ -38,11 +38,12 @@ use crate::model::{
 };
 use crate::molecules::PullRequestSummaryState;
 use crate::organisms::{
-    BrowserGroup, CanvasHandler, MultiplanHandlers, PullRequestCentreHandlers, PullRequestDetail,
-    PullRequestNavHandlers, PullRequestNavView, RepositoryPullRequestsHandler, SavedHandler,
-    filter_popover, multiplan_view, pull_request_centre, pull_request_detail,
-    pull_request_detail_empty, pull_request_detail_loading, pull_request_detail_pane,
-    pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
+    BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
+    PullRequestCentreHandlers, PullRequestDetail, PullRequestNavHandlers, PullRequestNavView,
+    RepositoryPullRequestsHandler, SavedHandler, filter_popover, multiplan_detail, multiplan_view,
+    pull_request_centre, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_loading, pull_request_detail_pane, pull_request_loading_card,
+    pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 use crate::shortcuts::TAB_OWNER_CONTEXT;
@@ -110,6 +111,7 @@ pub struct PullRequestPanel {
     announced_notices: Vec<MessageKey>,
     multiplan: MultiplanTab,
     graph_bounds: CanvasBounds,
+    window_bounds: Rc<Cell<Bounds<Pixels>>>,
     graph_focus: FocusHandle,
     multiplan_generation: u64,
     query: String,
@@ -146,6 +148,7 @@ impl PullRequestPanel {
             announced_notices: Vec::new(),
             multiplan: MultiplanTab::default(),
             graph_bounds: Rc::new(Cell::new(Rect::default())),
+            window_bounds: Rc::new(Cell::new(Bounds::default())),
             graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
             query: String::new(),
@@ -799,19 +802,9 @@ impl Render for PullRequestPanel {
                 MultiplanHandlers {
                     on_section: &on_section,
                     on_pick: &on_pick,
-                    on_confirm: on_panel(Self::toggle_multiplan_confirm),
-                    on_approve: on_panel(Self::approve_multiplan_pr),
-                    on_start: on_panel(Self::start_multiplan_pr_build),
                     on_refresh: on_panel(Self::refresh_multiplan_builds),
                     on_retry: on_panel(Self::open_multiplan),
-                    on_action: &on_question,
-                    on_ask: &on_ask,
-                    on_ask_edit: &on_ask_edit,
-                    on_note: on_edit(MultiplanTab::set_note),
-                    on_mark_read: on_panel(Self::mark_multiplan_read),
-                    on_repository: on_panel(Self::open_multiplan_repository),
                     on_title: on_edit(MultiplanTab::set_title),
-                    on_close: on_panel(Self::close_multiplan_pr),
                     search: &multiplan_search,
                     on_title_enter: {
                         let creator = cx.entity();
@@ -824,6 +817,7 @@ impl Render for PullRequestPanel {
                     on_goal_open: on_panel(Self::open_multiplan_goal),
                     on_goal_edit: on_edit(MultiplanTab::set_goal),
                     on_goal_apply: on_panel(Self::change_multiplan_goal),
+                    window_bounds: &self.window_bounds,
                     on_window_open: on_panel(Self::toggle_multiplan_window_editor),
                     on_window_edit: &on_window_edit,
                     on_window_day: &on_window_day,
@@ -842,6 +836,30 @@ impl Render for PullRequestPanel {
             )
             .into_any_element()
         });
+        let multiplan_detail_body = self
+            .multiplan
+            .selected
+            .then(|| {
+                multiplan_detail(
+                    &self.multiplan,
+                    MultiplanDetailHandlers {
+                        on_pick: &on_pick,
+                        on_close: on_panel(Self::close_multiplan_pr),
+                        on_confirm: on_panel(Self::toggle_multiplan_confirm),
+                        on_approve: on_panel(Self::approve_multiplan_pr),
+                        on_start: on_panel(Self::start_multiplan_pr_build),
+                        panel: PanelHandlers {
+                            on_action: &on_question,
+                            on_ask: &on_ask,
+                            on_ask_edit: &on_ask_edit,
+                            on_note: on_edit(MultiplanTab::set_note),
+                            on_mark_read: on_panel(Self::mark_multiplan_read),
+                            on_repository: on_panel(Self::open_multiplan_repository),
+                        },
+                    },
+                )
+            })
+            .flatten();
         let handlers = PullRequestCentreHandlers {
             on_filter: &on_filter,
             on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),
@@ -908,8 +926,9 @@ impl Render for PullRequestPanel {
                 }
             });
         let selected = self.selected_row();
-        let detail_body = match &selected {
-            Some(row) => pull_request_detail(
+        let detail_body = match (multiplan_detail_body, &selected) {
+            (Some(body), _) => body,
+            (None, Some(row)) => pull_request_detail(
                 &PullRequestDetail {
                     row,
                     ci: None,
@@ -919,8 +938,8 @@ impl Render for PullRequestPanel {
                 },
                 &on_bar,
             ),
-            None if loading => pull_request_detail_loading(),
-            None => pull_request_detail_empty(),
+            (None, None) if loading => pull_request_detail_loading(),
+            (None, None) => pull_request_detail_empty(),
         };
         let handle = split_pane_handle(
             PR_DETAIL_SPLIT_HANDLE_ID,

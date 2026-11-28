@@ -158,7 +158,8 @@ pub use provider_review::{
 pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
 pub use pull_request_centre::{DismissHandler, PullRequestCentreHandlers, pull_request_centre};
 pub use pull_request_detail::{
-    PullRequestDetail, pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
+    MultiplanDetailHandlers, PullRequestDetail, multiplan_detail, pull_request_detail,
+    pull_request_detail_empty, pull_request_detail_pane,
 };
 pub use pull_request_nav::{PullRequestNavHandlers, PullRequestNavView, pull_request_nav};
 pub use pull_request_preview_panel::pr_preview_panel;

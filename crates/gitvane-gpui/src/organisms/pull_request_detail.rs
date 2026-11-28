@@ -4,21 +4,26 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, deferred, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge,
-    caps_title, icon_button, markdown_text, meta_text, muted_text, surface,
+    BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, SurfaceVariant, action_click,
+    avatar, badge, button, caps_title, icon_button, markdown_text, meta_text, muted_text, surface,
+    toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
-    REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
-    REPO_PR_OPEN_BROWSER_ID,
+    MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID,
+    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEXT_ID, MULTIPLAN_PREVIOUS_ID, MULTIPLAN_START_ID,
+    MULTIPLAN_SUMMARY_SELECTOR, PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR,
+    REPO_PR_DESCRIPTION_ID, REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID,
+    REPO_PR_DETAIL_SCROLL_ID, REPO_PR_OPEN_BROWSER_ID,
 };
 use crate::model::{
-    CiInsightsBody, ManagementConfirmation, PreviewPanelView, PullRequestBarAction,
-    PullRequestBarView, PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction,
-    ReviewTarget, control_block, initials, state_pill,
+    CiInsightsBody, ManagementConfirmation, MultiplanApprovalView, MultiplanSummaryView,
+    MultiplanTab, PreviewPanelView, PullRequestBarAction, PullRequestBarView, PullRequestControl,
+    PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget, control_block, initials,
+    state_pill,
 };
-use crate::molecules::{control_button, empty_state, pull_request_action_bar};
+use crate::molecules::{control_button, empty_state, inline_row, pull_request_action_bar};
+use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
 use crate::organisms::{
     RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, modal_frame,
     pr_preview_panel,
@@ -303,4 +308,158 @@ pub fn pull_request_detail_pane(width_px: f32, body: AnyElement) -> Div {
         .w(px(width_px))
         .debug_selector(|| REPO_PR_ASIDE_SELECTOR.to_owned())
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+}
+
+pub struct MultiplanDetailHandlers<'a> {
+    pub on_pick: &'a dyn Fn(&str) -> ClickHandler,
+    pub on_close: ClickHandler,
+    pub on_confirm: ClickHandler,
+    pub on_approve: ClickHandler,
+    pub on_start: ClickHandler,
+    pub panel: PanelHandlers<'a>,
+}
+
+fn neighbour_button(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    target: Option<String>,
+    on_pick: &dyn Fn(&str) -> ClickHandler,
+) -> impl IntoElement {
+    let enabled = target.is_some();
+    let handler: ClickHandler = match target {
+        Some(id) => on_pick(&id),
+        None => Box::new(|_, _, _| {}),
+    };
+    icon_button(id, icon, label, IconButtonKind::Compact { enabled }, handler)
+}
+
+pub fn multiplan_detail(
+    tab: &MultiplanTab,
+    handlers: MultiplanDetailHandlers<'_>,
+) -> Option<AnyElement> {
+    let view = tab.approval().filter(|approval| approval.summary.is_some())?;
+    let MultiplanDetailHandlers { on_pick, on_close, on_confirm, on_approve, on_start, panel } =
+        handlers;
+    let (previous, next) = tab.neighbours();
+    let palette = theme::palette();
+    let toolbar = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .p(px(theme::DETAIL_PADDING_PX))
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        .child(neighbour_button(
+            MULTIPLAN_PREVIOUS_ID,
+            IconName::ChevronLeft,
+            copy::MULTIPLAN_PANEL_PREVIOUS,
+            previous,
+            on_pick,
+        ))
+        .child(neighbour_button(
+            MULTIPLAN_NEXT_ID,
+            IconName::ChevronRight,
+            copy::MULTIPLAN_PANEL_NEXT,
+            next,
+            on_pick,
+        ))
+        .child(icon_button(
+            MULTIPLAN_CLOSE_ID,
+            IconName::X,
+            copy::MULTIPLAN_PANEL_CLOSE,
+            IconButtonKind::Compact { enabled: true },
+            on_close,
+        ));
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(toolbar)
+            .child(
+                div()
+                    .id(REPO_PR_DETAIL_SCROLL_ID)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap(px(theme::DETAIL_SECTION_GAP_PX))
+                    .p(px(theme::DETAIL_PADDING_PX))
+                    .children(tab.panel().map(|panel_view| multiplan_panel(&panel_view, panel)))
+                    .child(approval(view, on_confirm, on_approve, on_start)),
+            )
+            .into_any_element(),
+    )
+}
+
+fn summary(view: &MultiplanSummaryView) -> Div {
+    div()
+        .debug_selector(|| MULTIPLAN_SUMMARY_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(inline_row().child(badge(view.pill.label.clone(), view.pill.tone)))
+        .child(muted_text(format!("{} {}", copy::MULTIPLAN_REVISION, view.revision)))
+        .child(muted_text(format!("{} {}", copy::MULTIPLAN_CONTENT_HASH, view.content_hash)))
+        .child(meta_text(copy::MULTIPLAN_DECISION_SUMMARY))
+        .children(view.decisions.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_DECISIONS)))
+        .children(view.decisions.iter().map(|decision| {
+            let answer = match &decision.answer {
+                Some(label) => label.as_str(),
+                None => copy::MULTIPLAN_UNANSWERED,
+            };
+            div()
+                .flex()
+                .flex_col()
+                .child(muted_text(decision.prompt.clone()))
+                .child(meta_text(answer.to_owned()))
+                .children(decision.note.clone().map(muted_text))
+        }))
+        .child(meta_text(copy::MULTIPLAN_STEPS))
+        .children(view.steps.iter().cloned().map(muted_text))
+}
+
+fn approval(
+    view: &MultiplanApprovalView,
+    on_confirm: ClickHandler,
+    on_approve: ClickHandler,
+    on_start: ClickHandler,
+) -> Div {
+    div()
+        .debug_selector(|| MULTIPLAN_APPROVAL_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(view.summary.as_ref().map(summary))
+        .children(view.show_confirm.then(|| {
+            inline_row()
+                .child(toggle(MULTIPLAN_CONFIRM_ID, view.confirmed, view.can_confirm, on_confirm))
+                .child(muted_text(copy::MULTIPLAN_APPROVAL_CONFIRM))
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(button(
+                    ButtonKind::Secondary,
+                    MULTIPLAN_APPROVE_ID,
+                    copy::MULTIPLAN_APPROVE_ACTION,
+                    view.can_approve,
+                    on_approve,
+                ))
+                .child(button(
+                    ButtonKind::Secondary,
+                    MULTIPLAN_START_ID,
+                    copy::MULTIPLAN_START_ACTION,
+                    view.can_start,
+                    on_start,
+                )),
+        )
+        .children(view.reason.clone().map(|reason| {
+            div().debug_selector(|| MULTIPLAN_HINT_SELECTOR.to_owned()).child(muted_text(reason))
+        }))
 }

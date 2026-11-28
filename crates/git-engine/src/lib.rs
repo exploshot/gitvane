@@ -231,7 +231,7 @@ pub use local_pull_request_merge::{
     merge_local_pull_request_with_rendezvous,
 };
 pub use merge::{
-    MergeOutcome, MergeStatus, abort_merge, continue_merge, require_fast_forward, start_merge,
+    MergeOutcome, MergeStatus, abort_merge, continue_merge, start_fast_forward_merge, start_merge,
     structurally_resolved_merge_paths,
 };
 pub use merge_cleanup::{

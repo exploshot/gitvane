@@ -44,6 +44,7 @@ const RESULT_MISMATCH: &str = "repository mutation response does not match its o
 const LOCAL_REVIEW_THREAD_COUNT_OVERFLOW: &str =
     "unresolved local review thread count exceeds this platform";
 const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
+const MERGE_MODES_CONFLICT: &str = "no_ff and ff_only cannot both be set";
 const MERGE_AWAITS_RESOLUTION: &str = "merge awaits resolution";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1030,8 +1031,8 @@ fn dispatch_mutation(
             git_engine::abort_rebase(path, pause).map(MutationResult::AbortRebase)
         }
         MutationOperation::StartMerge { revision, no_ff, ff_only, message, cleanup } => {
-            if ff_only {
-                git_engine::require_fast_forward(path, &revision)?;
+            if no_ff && ff_only {
+                return Err(Error::Validation { reason: MERGE_MODES_CONFLICT.to_owned() });
             }
             let candidate = if cleanup {
                 Some(git_engine::validate_merge_cleanup_branch(path, &revision)?)
@@ -1042,14 +1043,25 @@ fn dispatch_mutation(
                 Some(candidate) => format!("refs/heads/{}", candidate.branch_name),
                 None => revision,
             };
-            let mut outcome = git_engine::start_merge(
-                path,
-                &merge_revision,
-                no_ff,
-                message.as_deref(),
-                environment,
-                crate::repository_settings::policy_at(path)?,
-            )?;
+            let policy = crate::repository_settings::policy_at(path)?;
+            let mut outcome = if ff_only {
+                git_engine::start_fast_forward_merge(
+                    path,
+                    &merge_revision,
+                    message.as_deref(),
+                    environment,
+                    policy,
+                )?
+            } else {
+                git_engine::start_merge(
+                    path,
+                    &merge_revision,
+                    no_ff,
+                    message.as_deref(),
+                    environment,
+                    policy,
+                )?
+            };
             if let Some(candidate) = candidate {
                 if matches!(
                     outcome.status,

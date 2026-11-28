@@ -75,6 +75,29 @@ pub fn start_merge(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
+    let flag = no_ff.then_some(NO_FF);
+    run_merge(repo_path, revision, flag, message, environment, policy)
+}
+
+pub fn start_fast_forward_merge(
+    repo_path: &str,
+    revision: &str,
+    message: Option<&str>,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+) -> Result<MergeOutcome, Error> {
+    require_fast_forward(repo_path, revision)?;
+    run_merge(repo_path, revision, Some(FF_ONLY), message, environment, policy)
+}
+
+fn run_merge(
+    repo_path: &str,
+    revision: &str,
+    flag: Option<&str>,
+    message: Option<&str>,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+) -> Result<MergeOutcome, Error> {
     if message.is_some_and(|value| value.contains('\0')) {
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
     }
@@ -86,8 +109,8 @@ pub fn start_merge(
     let before = head_oid(&repo)?;
     let mut command = command(&repo, environment)?;
     command.arg(MERGE).arg(NO_EDIT);
-    if no_ff {
-        command.arg(NO_FF);
+    if let Some(flag) = flag {
+        command.arg(flag);
     }
     if let Some(message) = message {
         command.arg(MESSAGE).arg(message);
@@ -116,11 +139,12 @@ pub fn start_merge(
     })
 }
 
-pub fn require_fast_forward(repo_path: &str, revision: &str) -> Result<(), Error> {
+fn require_fast_forward(repo_path: &str, revision: &str) -> Result<(), Error> {
     let target = Oid::from_str(&crate::revision::resolve_revision(repo_path, revision)?)
         .map_err(|error| git_err(MERGE, error))?;
     let repo = open_repository(repo_path)?;
-    let head = Oid::from_str(&head_oid(&repo)?).map_err(|error| git_err(MERGE, error))?;
+    let head_ref = repo.head().map_err(|error| git_err(HEAD, error))?;
+    let head = head_ref.peel_to_commit().map_err(|error| git_err(HEAD, error))?.id();
     let descends = |ancestor: Oid, descendant: Oid| {
         repo.graph_descendant_of(descendant, ancestor).map_err(|error| git_err(MERGE, error))
     };
@@ -128,14 +152,21 @@ pub fn require_fast_forward(repo_path: &str, revision: &str) -> Result<(), Error
         return Ok(());
     }
     let mut walk = repo.revwalk().map_err(|error| git_err(MERGE, error))?;
-    walk.push(target).map_err(|error| git_err(MERGE, error))?;
-    walk.hide(head).map_err(|error| git_err(MERGE, error))?;
-    let diverged = walk
-        .take(MAX_REPORTED_DIVERGED_COMMITS)
+    walk.push(head).map_err(|error| git_err(MERGE, error))?;
+    walk.hide(target).map_err(|error| git_err(MERGE, error))?;
+    let mut diverged = walk
+        .take(MAX_REPORTED_DIVERGED_COMMITS + 1)
         .map(|oid| oid.map(|oid| oid.to_string()).map_err(|error| git_err(MERGE, error)))
         .collect::<Result<Vec<_>, _>>()?;
+    if diverged.len() > MAX_REPORTED_DIVERGED_COMMITS {
+        diverged.truncate(MAX_REPORTED_DIVERGED_COMMITS);
+        diverged.push(TRUNCATION_MARKER.to_owned());
+    }
     Err(Error::BranchFastForwardRefused {
-        branch_name: revision.to_owned(),
+        branch_name: head_ref
+            .shorthand()
+            .ok_or_else(|| process_error(INVALID_HEAD_NAME.to_owned()))?
+            .to_owned(),
         detail: format!("{NOT_FAST_FORWARD}{}", diverged.join(DIVERGED_COMMIT_SEPARATOR)),
     })
 }

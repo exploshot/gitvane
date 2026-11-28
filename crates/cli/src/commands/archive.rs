@@ -36,8 +36,11 @@ fn temporary_path(output: &Path) -> Result<PathBuf, Error> {
 
 fn write_atomically(output: &Path, bytes: &[u8]) -> Result<(), Error> {
     let temporary = temporary_path(output)?;
-    let written = File::create_new(&temporary)
-        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+    let mut file =
+        File::create_new(&temporary).map_err(|error| write_error(output, error.to_string()))?;
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
         .and_then(|()| fs::rename(&temporary, output));
     if let Err(error) = written {
         let detail = match fs::remove_file(&temporary) {

@@ -99,6 +99,7 @@ tauri-plugin-deep-link = "=2.4.10"
 tauri-plugin-opener = "=2.5.5"
 tauri-plugin-single-instance = { version = "=2.4.4", features = ["deep-link"] }
 tempfile = "3"
+tar = { version = "0.4", default-features = false }
 serde_yaml = "=0.9.34"
 serde-saphyr = { version = "=1.3.0", default-features = false, features = ["deserialize", "serialize"] }
 semver = "1"

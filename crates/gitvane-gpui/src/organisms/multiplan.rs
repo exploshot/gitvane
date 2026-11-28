@@ -113,8 +113,7 @@ fn work_queue(
         .debug_selector(|| MULTIPLAN_BOARD_SELECTOR.to_owned())
         .flex_1()
         .child(div().w(px(theme::MULTIPLAN_SEARCH_WIDTH_PX)).child(input_field(search)))
-        .children((total == 0).then(guide))
-        .children((total > 0 && groups.is_empty()).then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
+        .children(groups.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
         .children(groups.iter().map(|group| queue_group(tab, graph, group, on_pick)))
 }
 
@@ -240,7 +239,9 @@ fn programme_page(
     on_pick: &dyn Fn(&str) -> ClickHandler,
     on_section: &dyn Fn(MultiplanSection) -> ClickHandler,
     handlers: OverviewHandlers<'_>,
+    on_stack: Option<ClickHandler>,
 ) -> Div {
+    let empty = tab.section == MultiplanSection::Overview && tab.queue_total() == 0;
     let editor = (tab.popover == Some(MultiplanPopover::Window)).then(|| {
         window_editor(
             tab,
@@ -270,8 +271,14 @@ fn programme_page(
         .child(div().flex_1())
         .child(section_tabs(tab, on_section))
         .child(window_chip(tab, on_popover(MultiplanPopover::Window), editor, on_dismiss()))
-        .children((!tab.composing()).then(|| {
-            add_popover(tab, on_popover(MultiplanPopover::Add), on_dismiss(), handlers.on_add)
+        .children((!tab.composing() && !empty).then(|| {
+            add_popover(
+                ButtonKind::Secondary,
+                tab,
+                on_popover(MultiplanPopover::Add),
+                on_dismiss(),
+                handlers.on_add,
+            )
         }))
         .child(icon_button(
             MULTIPLAN_REFRESH_ID,
@@ -283,6 +290,16 @@ fn programme_page(
             handlers.on_refresh,
         ));
     let body = match tab.section {
+        MultiplanSection::Overview if empty => empty_programme(
+            on_stack,
+            add_popover(
+                ButtonKind::Primary,
+                tab,
+                on_popover(MultiplanPopover::Add),
+                on_dismiss(),
+                handlers.on_add,
+            ),
+        ),
         MultiplanSection::Overview => div()
             .flex()
             .items_start()
@@ -450,6 +467,25 @@ fn create_form(
         ))
 }
 
+fn empty_programme(on_stack: Option<ClickHandler>, add: Div) -> Div {
+    centred_empty_state(
+        IconName::Layers,
+        copy::MULTIPLAN_PROGRAMME_EMPTY,
+        copy::MULTIPLAN_PROGRAMME_EMPTY_DETAIL,
+        MULTIPLAN_EMPTY_SELECTOR,
+    )
+    .children(on_stack.map(|on_stack| {
+        inline_row().child(add).child(button(
+            ButtonKind::Secondary,
+            MULTIPLAN_STACK_OPEN_ID,
+            copy::MULTIPLAN_STACK_ACTION,
+            true,
+            on_stack,
+        ))
+    }))
+    .child(guide())
+}
+
 fn guide() -> Div {
     div().flex().flex_col().gap_2().children((1..).zip(copy::MULTIPLAN_GUIDE).map(
         |(number, (title, detail))| {
@@ -599,6 +635,7 @@ fn window_chip(
 }
 
 fn add_popover(
+    kind: ButtonKind,
     tab: &MultiplanTab,
     on_open: ClickHandler,
     on_dismiss: MouseDownHandler,
@@ -638,13 +675,7 @@ fn add_popover(
             .into_any_element()
     });
     dropdown_host(
-        button(
-            ButtonKind::Secondary,
-            MULTIPLAN_ADD_PRS_ID,
-            copy::MULTIPLAN_ADD_PRS_ACTION,
-            true,
-            on_open,
-        ),
+        button(kind, MULTIPLAN_ADD_PRS_ID, copy::MULTIPLAN_ADD_PRS_ACTION, true, on_open),
         panel,
         theme::MULTIPLAN_POPOVER_WIDTH_PX,
         DropdownAlign::Start,
@@ -657,6 +688,11 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
         copy::MULTIPLAN_LOAD_FAILED
     } else {
         copy::MULTIPLAN_LIST_FAILED
+    };
+    let (form_stack, page_stack) = if tab.composing() {
+        (Some(handlers.on_stack_open), None)
+    } else {
+        (None, Some(handlers.on_stack_open))
     };
     let body = match tab.load {
         MultiplanLoad::Idle => div(),
@@ -677,13 +713,13 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
             .flex()
             .flex_col()
             .gap_3()
-            .children(tab.composing().then(|| {
+            .children(form_stack.map(|on_stack| {
                 let form = create_form(
                     tab,
                     handlers.on_title,
                     &handlers.on_title_enter,
                     handlers.on_create,
-                    handlers.on_stack_open,
+                    on_stack,
                 );
                 if tab.is_empty() {
                     centred_empty_state(
@@ -707,7 +743,14 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                 )
             }))
             .children(tab.analysis().map(|view| {
-                programme_page(view, tab, handlers.on_pick, handlers.on_section, handlers.overview)
+                programme_page(
+                    view,
+                    tab,
+                    handlers.on_pick,
+                    handlers.on_section,
+                    handlers.overview,
+                    page_stack,
+                )
             })),
     };
     div()

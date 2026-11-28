@@ -26,6 +26,9 @@ pub const MULTIPLAN_WHY_PAUSED: &str = "Approved. Builds are paused.";
 pub const MULTIPLAN_EMPTY_DETAIL: &str =
     "A multiplan groups open PRs, orders them by dependency and builds them overnight.";
 
+pub const MULTIPLAN_PROGRAMME_EMPTY: &str = "No pull requests in this programme yet";
+pub const MULTIPLAN_PROGRAMME_EMPTY_DETAIL: &str = "Add pull requests or start from a stack. GitVane orders them by dependency and builds them inside your build window.";
+
 pub const MULTIPLAN_GUIDE: [(&str, &str); 4] = [
     ("Add pull requests", "From any connected repository."),
     ("Check the order", "Dependencies show which pull request must merge first."),

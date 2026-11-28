@@ -1,4 +1,6 @@
 mod branch_integration;
+mod worktree_path;
+pub use worktree_path::{WorktreePathState, registered_worktree_message};
 mod merge_recovery;
 pub use merge_recovery::MergeRecoveryRejection;
 mod branch_upstream;
@@ -952,6 +954,15 @@ pub enum Error {
 
     #[error("branch '{branch_name}' is already checked out in worktree '{worktree_path}'")]
     WorktreeBranchCheckedOut { branch_name: String, worktree_path: String },
+
+    #[error("{}", registered_worktree_message(operation, *state, worktree_path, branch_name.as_deref(), head_oid.as_deref()))]
+    WorktreePathRegistered {
+        operation: &'static str,
+        state: WorktreePathState,
+        worktree_path: String,
+        branch_name: Option<String>,
+        head_oid: Option<String>,
+    },
 
     #[error("revert of {commit_oid} refused: {detail}")]
     RevertRefused { commit_oid: String, detail: String },

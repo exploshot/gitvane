@@ -670,6 +670,7 @@ define_ipc_error_codes! {
     shared_errors::Error::WorktreeRollbackFailed { .. } => WorktreeRollbackFailed,
     shared_errors::Error::LocalCheckCleanupFailed { .. } => Worktree,
     shared_errors::Error::WorktreeBranchCheckedOut { .. } => Worktree,
+    shared_errors::Error::WorktreePathRegistered { .. } => Worktree,
     shared_errors::Error::WorktreeLockedByAgent { .. } => WorktreeLockedByAgent,
     shared_errors::Error::Store { .. } => Store,
     shared_errors::Error::StoreBusy { .. } => StoreBusy,

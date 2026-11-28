@@ -12,7 +12,7 @@ use shared_types::saved_pr_view_ipc::{
     SavedPrViewRejectionReason,
 };
 
-use super::form_focus::FieldFocus;
+use super::{form_focus::FieldFocus, invalid};
 use crate::copy;
 
 pub const SAVED_NAME_MAX_CHARS: usize = 120;
@@ -274,10 +274,6 @@ fn rejection_detail(reason: &SavedPrViewRejectionReason) -> String {
         SavedPrViewRejectionReason::UnsupportedPredicate { predicate } => predicate.clone(),
         SavedPrViewRejectionReason::Undecodable { detail } => detail.clone(),
     }
-}
-
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
 }
 
 fn checked_name(name: &str) -> Result<String> {

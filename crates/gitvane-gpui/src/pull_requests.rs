@@ -135,10 +135,7 @@ impl PullRequestRuntime {
 
     pub fn multiplan_analysis(&self, id: String) -> RuntimeFuture<MultiplanAnalysis> {
         let environment = Arc::clone(&self.environment);
-        run_on(&self.handle, async move {
-            workspace_runtime::multiplan_imports::current_analysis(environment.store(), &id, None)
-                .await
-        })
+        run_on(&self.handle, async move { current_analysis(environment.store(), &id, None).await })
     }
 
     pub fn multiplan_nearby(&self, id: String) -> RuntimeFuture<Vec<MultiplanPr>> {

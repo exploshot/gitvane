@@ -15,8 +15,7 @@ use gpui::Keystroke;
 
 use super::edge_router::route_edges;
 use super::node_canvas::{PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame, hit_test};
-use super::stack_label;
-use super::{MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex};
+use super::{MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex, invalid, stack_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_UP};
@@ -276,10 +275,6 @@ pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
             Err(invalid(copy::MULTIPLAN_STACKS_UNAVAILABLE))
         }
     }
-}
-
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
 }
 
 fn bucket_label(bucket: MultiplanBucket) -> &'static str {

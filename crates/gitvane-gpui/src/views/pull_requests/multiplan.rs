@@ -8,7 +8,7 @@ use super::PullRequestPanel;
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    AskField, GraphKey, GraphMove, MultiplanLoad, MultiplanSection, QuestionAction, WindowField,
+    AskAction, GraphKey, GraphMove, MultiplanLoad, MultiplanSection, QuestionAction,
     available_stacks, ensure_build_started,
 };
 use crate::organisms::CanvasAction;
@@ -114,21 +114,6 @@ impl PullRequestPanel {
         }
     }
 
-    pub(super) fn type_multiplan_goal(&mut self, text: String, cx: &mut Context<Self>) {
-        self.multiplan.set_goal(text);
-        cx.notify();
-    }
-
-    pub(super) fn type_multiplan_window(
-        &mut self,
-        field: WindowField,
-        text: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.multiplan.set_window_field(field, text);
-        cx.notify();
-    }
-
     pub(super) fn toggle_multiplan_window_enabled(&mut self, cx: &mut Context<Self>) {
         self.multiplan.toggle_window_enabled();
         cx.notify();
@@ -225,11 +210,6 @@ impl PullRequestPanel {
             panel.multiplan.add_created(multiplan);
             panel.select_multiplan(&id, cx);
         });
-        cx.notify();
-    }
-
-    pub(super) fn type_multiplan_title(&mut self, title: String, cx: &mut Context<Self>) {
-        self.multiplan.set_title(title);
         cx.notify();
     }
 
@@ -385,26 +365,6 @@ impl PullRequestPanel {
                 cx.notify();
                 return;
             }
-            QuestionAction::ToggleAsk => {
-                self.multiplan.toggle_ask();
-                cx.notify();
-                return;
-            }
-            QuestionAction::SubmitAsk => {
-                match self.multiplan.ask_request() {
-                    Ok(request) => {
-                        let work = self.runtime.ask_multiplan_question(request);
-                        self.run_multiplan_action(
-                            copy::JOB_ASKING_MULTIPLAN,
-                            copy::MULTIPLAN_ASK_FAILED,
-                            work,
-                            cx,
-                        );
-                    }
-                    Err(error) => self.report_multiplan(copy::MULTIPLAN_ASK_FAILED, &error, cx),
-                }
-                return;
-            }
             QuestionAction::Answer(_) => {
                 (copy::JOB_ANSWERING_MULTIPLAN, copy::MULTIPLAN_ANSWER_FAILED)
             }
@@ -415,6 +375,9 @@ impl PullRequestPanel {
                 (copy::JOB_RESOLVING_MULTIPLAN, copy::MULTIPLAN_SUGGESTION_FAILED)
             }
         };
+        if self.multiplan.busy() {
+            return;
+        }
         match self.multiplan.question_request(&action) {
             Ok((transition, command)) => {
                 let work = self.runtime.question_command(transition, command);
@@ -439,19 +402,30 @@ impl PullRequestPanel {
         }
     }
 
-    pub(super) fn type_multiplan_ask(
-        &mut self,
-        field: AskField,
-        text: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.multiplan.set_ask_field(field, text);
-        cx.notify();
-    }
-
-    pub(super) fn type_multiplan_note(&mut self, note: String, cx: &mut Context<Self>) {
-        self.multiplan.set_note(note);
-        cx.notify();
+    pub(super) fn multiplan_ask_action(&mut self, action: AskAction, cx: &mut Context<Self>) {
+        match action {
+            AskAction::Toggle => {
+                self.multiplan.toggle_ask();
+                cx.notify();
+            }
+            AskAction::Submit => {
+                if self.multiplan.busy() {
+                    return;
+                }
+                match self.multiplan.ask_request() {
+                    Ok(request) => {
+                        let work = self.runtime.ask_multiplan_question(request);
+                        self.run_multiplan_action(
+                            copy::JOB_ASKING_MULTIPLAN,
+                            copy::MULTIPLAN_ASK_FAILED,
+                            work,
+                            cx,
+                        );
+                    }
+                    Err(error) => self.report_multiplan(copy::MULTIPLAN_ASK_FAILED, &error, cx),
+                }
+            }
+        }
     }
 
     fn run_multiplan_action(

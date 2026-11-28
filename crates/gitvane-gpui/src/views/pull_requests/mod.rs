@@ -28,12 +28,12 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
 };
 use crate::model::{
-    AskField, CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanSection, MultiplanTab,
-    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
-    PullRequestCommand, PullRequestKey, PullRequestNotice, PullRequestRowView, QuestionAction,
-    Rect, RepositoryPullRequestsAction, ReviewTarget, SavedAction, SavedPullRequests, SplitDrag,
-    SplitLayout, SplitSide, WindowField, cursor_target, escape_step, filter_chips, is_browsable,
-    pull_request_notices, sync_failure_detail,
+    AskAction, AskField, CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanSection,
+    MultiplanTab, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestNotice,
+    PullRequestRowView, QuestionAction, Rect, RepositoryPullRequestsAction, ReviewTarget,
+    SavedAction, SavedPullRequests, SplitDrag, SplitLayout, SplitSide, WindowField, cursor_target,
+    escape_step, filter_chips, is_browsable, pull_request_notices, sync_failure_detail,
 };
 use crate::molecules::PullRequestSummaryState;
 use crate::organisms::{
@@ -51,6 +51,18 @@ mod multiplan;
 mod saved;
 
 pub struct AccountsRestored;
+
+fn edit_multiplan(
+    entity: Entity<PullRequestPanel>,
+    apply: impl Fn(&mut MultiplanTab, String) + 'static,
+) -> TextEditHandler {
+    Box::new(move |text, _, cx| {
+        entity.update(cx, |this, cx| {
+            apply(&mut this.multiplan, text);
+            cx.notify();
+        })
+    })
+}
 
 fn hidden_count_key() -> MessageKey {
     MessageKey {
@@ -739,18 +751,21 @@ impl Render for PullRequestPanel {
             let id = id.to_owned();
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.add_multiplan_pr(&id, cx)))
         };
+        let on_edit = |apply: fn(&mut MultiplanTab, String)| -> TextEditHandler {
+            edit_multiplan(cx.entity(), apply)
+        };
         let on_window_edit = |field: WindowField| -> TextEditHandler {
-            let entity = cx.entity();
-            Box::new(move |text, _, cx| {
-                entity.update(cx, |this, cx| this.type_multiplan_window(field, text, cx))
-            })
+            edit_multiplan(cx.entity(), move |tab, text| tab.set_window_field(field, text))
         };
         let on_ask_edit = |field: AskField| -> TextEditHandler {
-            let entity = cx.entity();
-            Box::new(move |text, _, cx| {
-                entity.update(cx, |this, cx| this.type_multiplan_ask(field, text, cx))
-            })
+            edit_multiplan(cx.entity(), move |tab, text| tab.set_ask_field(field, text))
         };
+        let on_ask =
+            |action: AskAction| -> ClickHandler {
+                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.multiplan_ask_action(action, cx)
+                }))
+            };
         let on_stack_open = || -> ClickHandler {
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.open_multiplan_stack_pick(cx)))
         };
@@ -802,22 +817,13 @@ impl Render for PullRequestPanel {
                             this.refresh_multiplan_builds(cx)
                         })),
                         on_action: &on_question,
+                        on_ask: &on_ask,
                         on_ask_edit: &on_ask_edit,
-                        on_note: Box::new({
-                            let entity = cx.entity();
-                            move |text, _, cx| {
-                                entity.update(cx, |this, cx| this.type_multiplan_note(text, cx))
-                            }
-                        }),
+                        on_note: on_edit(MultiplanTab::set_note),
                         on_mark_read: Box::new(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.mark_multiplan_read(cx)),
                         ),
-                        on_title: Box::new({
-                            let entity = cx.entity();
-                            move |text, _, cx| {
-                                entity.update(cx, |this, cx| this.type_multiplan_title(text, cx))
-                            }
-                        }),
+                        on_title: on_edit(MultiplanTab::set_title),
                         on_close: Box::new(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.close_multiplan_pr(cx)),
                         ),
@@ -832,12 +838,7 @@ impl Render for PullRequestPanel {
                             cx.listener(|this, _: &ClickEvent, _, cx| this.create_multiplan(cx)),
                         ),
                         on_add: &on_add,
-                        on_goal_edit: Box::new({
-                            let entity = cx.entity();
-                            move |text, _, cx| {
-                                entity.update(cx, |this, cx| this.type_multiplan_goal(text, cx))
-                            }
-                        }),
+                        on_goal_edit: on_edit(MultiplanTab::set_goal),
                         on_goal_apply: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.change_multiplan_goal(cx)
                         })),

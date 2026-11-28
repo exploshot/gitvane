@@ -12,12 +12,13 @@ use crate::element_ids::{
     MULTIPLAN_NOTE_ID, MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_REOPEN_ID, multiplan_question_button_id,
 };
 use crate::model::{
-    AskField, MultiplanAskView, MultiplanPanelView, MultiplanQuestionView, QuestionAction,
+    AskAction, AskDraft, AskField, MultiplanPanelView, MultiplanQuestionView, QuestionAction,
 };
 use crate::theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX;
 
 pub struct PanelHandlers<'a> {
     pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
+    pub on_ask: &'a dyn Fn(AskAction) -> ClickHandler,
     pub on_ask_edit: &'a dyn Fn(AskField) -> TextEditHandler,
     pub on_note: TextEditHandler,
     pub on_mark_read: ClickHandler,
@@ -120,15 +121,16 @@ fn group(
 }
 
 fn ask_form(
-    ask: &MultiplanAskView,
-    on_action: &dyn Fn(QuestionAction) -> ClickHandler,
+    ask: &AskDraft,
+    enabled: bool,
+    on_ask: &dyn Fn(AskAction) -> ClickHandler,
     on_edit: &dyn Fn(AskField) -> TextEditHandler,
 ) -> Div {
     let field = |id, text: &str, placeholder, which| {
         let edit = on_edit(which);
         text_input(id, text, placeholder, move |text, window, cx| edit(text, window, cx))
     };
-    let submit = on_action(QuestionAction::SubmitAsk);
+    let submit = on_ask(AskAction::Submit);
     div()
         .flex()
         .flex_col()
@@ -152,14 +154,14 @@ fn ask_form(
             ButtonKind::Secondary,
             MULTIPLAN_ASK_SUBMIT_ID,
             copy::MULTIPLAN_ASK_SUBMIT_ACTION,
-            ask.can_submit,
+            enabled,
             move |event, window, cx| submit(event, window, cx),
         ))
 }
 
 pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -> Div {
-    let PanelHandlers { on_action, on_ask_edit, on_note, on_mark_read } = handlers;
-    let toggle_ask = on_action(QuestionAction::ToggleAsk);
+    let PanelHandlers { on_action, on_ask, on_ask_edit, on_note, on_mark_read } = handlers;
+    let toggle_ask = on_ask(AskAction::Toggle);
     div()
         .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
         .flex()
@@ -187,14 +189,14 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
             ButtonKind::Secondary,
             MULTIPLAN_ASK_ID,
             if view.ask.is_some() {
-                copy::MULTIPLAN_ASK_CANCEL_ACTION
+                copy::MULTIPLAN_STACK_CANCEL
             } else {
                 copy::MULTIPLAN_ASK_ACTION
             },
             view.can_ask,
             move |event, window, cx| toggle_ask(event, window, cx),
         ))
-        .children(view.ask.as_ref().map(|ask| ask_form(ask, on_action, on_ask_edit)))
+        .children(view.ask.as_ref().map(|ask| ask_form(ask, view.can_ask, on_ask, on_ask_edit)))
         .child(group(
             copy::MULTIPLAN_PANEL_ANSWERED,
             copy::MULTIPLAN_NO_ANSWERED,

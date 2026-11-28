@@ -307,7 +307,7 @@ pub use multiplan_approval::{
     ensure_build_started,
 };
 pub use multiplan_panel::{
-    AskField, MultiplanAskView, MultiplanOptionView, MultiplanPanelInput, MultiplanPanelView,
+    AskAction, AskDraft, AskField, MultiplanOptionView, MultiplanPanelInput, MultiplanPanelView,
     MultiplanQuestionView, QuestionAction,
 };
 pub use node_canvas::{
@@ -439,6 +439,10 @@ pub use working_tree::{
 };
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};
+
+fn invalid(reason: &str) -> shared_errors::Error {
+    shared_errors::Error::Validation { reason: reason.to_owned() }
+}
 
 fn failure_text(failure: &DashboardFailure) -> String {
     format!("{}: {}", failure.code, failure.detail)

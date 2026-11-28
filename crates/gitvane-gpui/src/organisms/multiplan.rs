@@ -24,10 +24,10 @@ use crate::element_ids::{
     multiplan_switch_id,
 };
 use crate::model::{
-    AskField, CanvasBounds, MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView,
-    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNearbyView,
-    MultiplanSection, MultiplanSummaryView, MultiplanTab, QuestionAction, Rect, Viewport,
-    WindowField, stack_label,
+    AskAction, AskField, CanvasBounds, MultiplanAnalysisView, MultiplanApprovalView,
+    MultiplanBoardView, MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad,
+    MultiplanNearbyView, MultiplanSection, MultiplanSummaryView, MultiplanTab, QuestionAction,
+    Rect, Viewport, WindowField, stack_label,
 };
 use crate::molecules::{
     centred_empty_state, multiplan_board_row, multiplan_meta_text, multiplan_rank_row,
@@ -46,6 +46,7 @@ pub struct MultiplanHandlers<'a> {
     pub on_start: ClickHandler,
     pub on_refresh: ClickHandler,
     pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
+    pub on_ask: &'a dyn Fn(AskAction) -> ClickHandler,
     pub on_ask_edit: &'a dyn Fn(AskField) -> TextEditHandler,
     pub on_note: TextEditHandler,
     pub on_mark_read: ClickHandler,
@@ -698,6 +699,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                 },
                 panel: PanelHandlers {
                     on_action: handlers.on_action,
+                    on_ask: handlers.on_ask,
                     on_ask_edit: handlers.on_ask_edit,
                     on_note: handlers.on_note,
                     on_mark_read: handlers.on_mark_read,

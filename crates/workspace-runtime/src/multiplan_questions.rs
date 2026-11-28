@@ -14,11 +14,11 @@ use store::{
     SqlStore, load_multiplan, refresh_multiplan_content_hashes, save_multiplan_at_revision,
 };
 
-pub const MAX_PROMPT_BYTES: usize = 4_096;
-pub const MAX_OPTION_BYTES: usize = 1_024;
+const MAX_PROMPT_BYTES: usize = 4_096;
+const MAX_OPTION_BYTES: usize = 1_024;
 const MAX_NOTE_BYTES: usize = 4_096;
-pub const MAX_OPTIONS: usize = 16;
-pub const MIN_OPTIONS: usize = 2;
+const MAX_OPTIONS: usize = 16;
+const MIN_OPTIONS: usize = 2;
 const QUESTION_ID_RANDOM_BYTES: usize = 16;
 pub const LOCAL_DECISION_ACTOR: &str = "local-user";
 const RULE_DEFER: &str = "Defer";
@@ -95,7 +95,7 @@ fn refused(reason: MultiplanRejection) -> Error {
     Error::Multiplan { reason }
 }
 
-pub fn text_valid(value: &str, maximum: usize) -> bool {
+fn text_valid(value: &str, maximum: usize) -> bool {
     !value.trim().is_empty() && value.len() <= maximum && !value.chars().any(char::is_control)
 }
 

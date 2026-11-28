@@ -1,4 +1,4 @@
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::multiplan::{
     MultiplanApprovalState, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
@@ -6,7 +6,7 @@ use shared_types::multiplan::{
 };
 use workspace_runtime::multiplan::approval_states;
 
-use super::PillView;
+use super::{PillView, invalid};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -49,10 +49,6 @@ pub struct MultiplanApprovalView {
     pub can_approve: bool,
     pub can_start: bool,
     pub can_refresh: bool,
-}
-
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
 }
 
 fn state_pill(state: MultiplanApprovalState) -> PillView {

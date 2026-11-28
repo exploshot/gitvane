@@ -35,7 +35,7 @@ const LOCALE_OVERRIDE: &str = "LC_ALL";
 const LANGUAGE_OVERRIDE: &str = "LANGUAGE";
 const C_LOCALE: &str = "C";
 const INDEX_LOCK_PREFIX: &str = "Unable to create '";
-const INDEX_LOCK_SUFFIX: &str = "index.lock': File exists";
+const INDEX_LOCK_SUFFIX: &str = ".lock': File exists";
 const PATHSPEC_UNMATCHED_MESSAGE: &str = "did not match any files";
 const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
@@ -184,6 +184,7 @@ pub fn unstage_paths_with_retry(
             original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
         }
         let mut matching_paths = BTreeSet::new();
+        let mut operands = Vec::with_capacity(paths.len());
         for path in paths {
             validated_index_entry_path(&repo, path)?;
             let relative = crate::validation::validated_path(path)?;
@@ -235,6 +236,7 @@ pub fn intent_to_add_paths_with_retry(
             if ignored_literal_path(&repo, &index, relative.as_os_str().as_bytes(), true)? {
                 return Err(Error::StagePathIgnored { paths: vec![path.clone()] });
             }
+            operands.push(relative.into_os_string());
         }
         let workdir = repo
             .workdir()
@@ -248,7 +250,7 @@ pub fn intent_to_add_paths_with_retry(
             .env(LOCALE_OVERRIDE, C_LOCALE)
             .env_remove(LANGUAGE_OVERRIDE)
             .args(INTENT_TO_ADD_ARGS)
-            .args(paths);
+            .args(&operands);
         let output = capture_capped_output(
             &mut command,
             INTENT_TO_ADD_OPERATION,

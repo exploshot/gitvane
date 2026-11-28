@@ -513,14 +513,12 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                 classify_hygiene(target, base, stale_after_days, HYGIENE_COMMAND).await
             }
         }
-        BranchCommand::List { contained_in_remote: false, contains: None } => {
-            list(target, ReadOperation::Branches {}).await
-        }
+        BranchCommand::List { contained_in_remote: false, contains: None } => list(target).await,
         BranchCommand::List { contained_in_remote: true, contains: None } => {
             list_contained(target).await
         }
         BranchCommand::List { contains: Some(revision), .. } => {
-            list(target, ReadOperation::BranchesContaining { revision }).await
+            list_containing(target, revision).await
         }
         BranchCommand::Create { name, start, checkout } => {
             create(target, name, start, checkout).await
@@ -848,8 +846,15 @@ async fn cleanup_branches(
     }
 }
 
-async fn list(target: &Target, operation: ReadOperation) -> Result<Output, Failure> {
-    let result = target.read(operation).await?;
+async fn list(target: &Target) -> Result<Output, Failure> {
+    render_branches(target.read(ReadOperation::Branches {}).await?)
+}
+
+async fn list_containing(target: &Target, revision: String) -> Result<Output, Failure> {
+    render_branches(target.read(ReadOperation::BranchesContaining { revision }).await?)
+}
+
+fn render_branches(result: ReadResult) -> Result<Output, Failure> {
     let ReadResult::Branches(branches) = &result else {
         return Err(result_mismatch(LIST_COMMAND));
     };

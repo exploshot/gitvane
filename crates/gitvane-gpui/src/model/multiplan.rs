@@ -66,7 +66,7 @@ pub enum WindowField {
     Days,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct WindowDraft {
     start: String,
     end: String,
@@ -90,13 +90,7 @@ impl WindowDraft {
                     .join(WINDOW_DAY_SEPARATOR),
                 enabled: window.enabled,
             },
-            None => Self {
-                start: String::new(),
-                end: String::new(),
-                zone: String::new(),
-                days: String::new(),
-                enabled: true,
-            },
+            None => Self { enabled: true, ..Self::default() },
         }
     }
 
@@ -144,6 +138,7 @@ pub struct MultiplanEdgeView {
     from: GraphCell,
     to: GraphCell,
     relates: bool,
+    lit: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,14 +228,6 @@ pub struct MultiplanAnalysisView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MultiplanNearbyView {
-    pub id: String,
-    pub key: String,
-    pub title: String,
-    pub repository: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanChoice {
     pub id: String,
     pub title: String,
@@ -258,41 +245,25 @@ pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
     }
 }
 
-fn bucket_label(bucket: MultiplanBucket) -> &'static str {
+fn bucket_style(bucket: MultiplanBucket) -> (&'static str, &'static str, BadgeTone) {
     match bucket {
-        MultiplanBucket::NeedsAnswer => copy::MULTIPLAN_BUCKET_NEEDS_ANSWER,
-        MultiplanBucket::NeedsApproval => copy::MULTIPLAN_BUCKET_NEEDS_APPROVAL,
-        MultiplanBucket::ReadyToBuild => copy::MULTIPLAN_BUCKET_READY,
-        MultiplanBucket::Waiting => copy::MULTIPLAN_BUCKET_WAITING,
-        MultiplanBucket::InProgress => copy::MULTIPLAN_BUCKET_IN_PROGRESS,
-    }
-}
-
-fn bucket_action(bucket: MultiplanBucket) -> &'static str {
-    match bucket {
-        MultiplanBucket::NeedsAnswer => copy::MULTIPLAN_ANSWER_ACTION,
-        MultiplanBucket::NeedsApproval => copy::MULTIPLAN_ACTION_APPROVE,
-        MultiplanBucket::ReadyToBuild | MultiplanBucket::Waiting | MultiplanBucket::InProgress => {
-            copy::MULTIPLAN_ACTION_VIEW
+        MultiplanBucket::NeedsAnswer => {
+            (copy::MULTIPLAN_BUCKET_NEEDS_ANSWER, copy::MULTIPLAN_ANSWER_ACTION, BadgeTone::Warning)
         }
-    }
-}
-
-fn bucket_tone(bucket: MultiplanBucket) -> BadgeTone {
-    match bucket {
-        MultiplanBucket::NeedsAnswer => BadgeTone::Warning,
-        MultiplanBucket::NeedsApproval => BadgeTone::Accent,
-        MultiplanBucket::ReadyToBuild => BadgeTone::Success,
-        MultiplanBucket::Waiting => BadgeTone::Neutral,
-        MultiplanBucket::InProgress => BadgeTone::Info,
-    }
-}
-
-fn size_label(size: MultiplanSize) -> &'static str {
-    match size {
-        MultiplanSize::S => copy::MULTIPLAN_SIZE_S,
-        MultiplanSize::M => copy::MULTIPLAN_SIZE_M,
-        MultiplanSize::L => copy::MULTIPLAN_SIZE_L,
+        MultiplanBucket::NeedsApproval => (
+            copy::MULTIPLAN_BUCKET_NEEDS_APPROVAL,
+            copy::MULTIPLAN_ACTION_APPROVE,
+            BadgeTone::Accent,
+        ),
+        MultiplanBucket::ReadyToBuild => {
+            (copy::MULTIPLAN_BUCKET_READY, copy::MULTIPLAN_ACTION_VIEW, BadgeTone::Success)
+        }
+        MultiplanBucket::Waiting => {
+            (copy::MULTIPLAN_BUCKET_WAITING, copy::MULTIPLAN_ACTION_VIEW, BadgeTone::Neutral)
+        }
+        MultiplanBucket::InProgress => {
+            (copy::MULTIPLAN_BUCKET_IN_PROGRESS, copy::MULTIPLAN_ACTION_VIEW, BadgeTone::Info)
+        }
     }
 }
 
@@ -377,7 +348,7 @@ fn board_title(snapshot: &MultiplanSnapshot, bucket: MultiplanBucket) -> String 
         Some(window) if bucket == MultiplanBucket::ReadyToBuild && window.enabled => {
             copy::multiplan_builds(&window.local_start)
         }
-        _ => bucket_label(bucket).to_owned(),
+        _ => bucket_style(bucket).0.to_owned(),
     }
 }
 
@@ -394,7 +365,14 @@ fn next_view(
         reasons.push(copy::multiplan_extra_keys(hidden));
     }
     reasons.push(copy::multiplan_eligible(reason.eligible_descendant_count));
-    reasons.push(size_label(reason.size).to_owned());
+    reasons.push(
+        match reason.size {
+            MultiplanSize::S => copy::MULTIPLAN_SIZE_S,
+            MultiplanSize::M => copy::MULTIPLAN_SIZE_M,
+            MultiplanSize::L => copy::MULTIPLAN_SIZE_L,
+        }
+        .to_owned(),
+    );
     reasons.push(match reason.estimated_minutes {
         Some(minutes) => copy::multiplan_minutes(minutes),
         None => copy::MULTIPLAN_MINUTES_UNKNOWN.to_owned(),
@@ -402,7 +380,7 @@ fn next_view(
     reasons.push(copy::multiplan_context(reason.context_switch_cost));
     Ok(MultiplanNextView {
         rank: index + 1,
-        action: bucket_action(ranked.bucket),
+        action: bucket_style(ranked.bucket).1,
         row: row_view(snapshot, &ranked.pr_id)?,
         reason_line: reasons.join(copy::MULTIPLAN_REASON_SEPARATOR),
     })
@@ -568,27 +546,27 @@ impl MultiplanGraphView {
                 Ok::<_, Error>(copy::multiplan_cycle(&edges.join(", ")))
             })
             .transpose()?;
-        let mut columns: Vec<MultiplanStepColumn> = Vec::new();
-        for step in 0..steps.len() {
-            let members: Vec<MultiplanGraphNodeView> = nodes
-                .iter()
-                .filter(|(node_step, _)| *node_step == step)
-                .map(|(_, node)| node.clone())
-                .collect();
-            if !members.is_empty() {
-                columns.push(MultiplanStepColumn {
-                    title: copy::multiplan_build_step(columns.len() + 1),
-                    nodes: members,
-                });
-            }
-        }
+        let columns: Vec<MultiplanStepColumn> = (0..steps.len())
+            .map(|step| {
+                nodes
+                    .iter()
+                    .filter(|(node_step, _)| *node_step == step)
+                    .map(|(_, node)| node.clone())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|members| !members.is_empty())
+            .enumerate()
+            .map(|(index, members)| MultiplanStepColumn {
+                title: copy::multiplan_build_step(index + 1),
+                nodes: members,
+            })
+            .collect();
         let tagged = graph
             .blocking_edges
             .iter()
             .map(|edge| (edge, false))
             .chain(graph.relates_edges.iter().map(|edge| (edge, true)));
         let mut edges = Vec::new();
-        let mut critical_edges = Vec::new();
         for (edge, relates) in tagged {
             let cell =
                 |id: &str| cell_of(&columns, id).ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR));
@@ -596,15 +574,13 @@ impl MultiplanGraphView {
                 from: cell(&edge.from_pr_id)?,
                 to: cell(&edge.to_pr_id)?,
                 relates,
-            });
-            critical_edges.push(
-                !relates
+                lit: !relates
                     && critical.is_some_and(|path| {
                         path.pr_ids.iter().zip(path.pr_ids.iter().skip(1)).any(|(first, next)| {
                             *first == edge.from_pr_id && *next == edge.to_pr_id
                         })
                     }),
-            );
+            });
         }
         let rects: Vec<Rect> = columns
             .iter()
@@ -620,15 +596,14 @@ impl MultiplanGraphView {
         let routes = route_edges(&rects, &ends);
         let scene_edges = edges
             .iter()
-            .zip(critical_edges)
             .zip(&ends)
-            .map(|((edge, lit), (from, to))| SceneEdge {
+            .map(|(edge, (from, to))| SceneEdge {
                 from: *from,
                 to: *to,
                 dash: edge.relates.then_some(theme::MULTIPLAN_RELATES_DASH_PX),
                 label: None,
                 pinned: None,
-                lit,
+                lit: edge.lit,
                 directed: !edge.relates,
             })
             .collect();
@@ -666,10 +641,11 @@ impl MultiplanAnalysisView {
                     .iter()
                     .map(|id| row_view(snapshot, id))
                     .collect::<Result<Vec<_>>>()?;
+                let (_, action, tone) = bucket_style(group.bucket);
                 Ok(MultiplanBoardView {
                     title: board_title(snapshot, group.bucket),
-                    action: bucket_action(group.bucket),
-                    tone: bucket_tone(group.bucket),
+                    action,
+                    tone,
                     rows,
                 })
             })
@@ -942,16 +918,8 @@ impl MultiplanTab {
         Ok((title, path, stack_id.to_owned()))
     }
 
-    pub fn nearby(&self) -> Vec<MultiplanNearbyView> {
-        self.nearby
-            .iter()
-            .map(|pr| MultiplanNearbyView {
-                id: pr.id.clone(),
-                key: pr.key.clone(),
-                title: pr.title.clone(),
-                repository: repository_label(pr),
-            })
-            .collect()
+    pub fn nearby(&self) -> Vec<(&MultiplanPr, String)> {
+        self.nearby.iter().map(|pr| (pr, repository_label(pr))).collect()
     }
 
     pub fn set_nearby(&mut self, nearby: Vec<MultiplanPr>) {
@@ -1038,15 +1006,17 @@ impl MultiplanTab {
     }
 
     pub fn neighbours(&self) -> (Option<String>, Option<String>) {
-        let Some((prs, index)) = self.snapshot.as_ref().and_then(|snapshot| {
-            let index =
-                snapshot.prs.iter().position(|pr| Some(&pr.id) == self.approval_pr.as_ref())?;
-            Some((&snapshot.prs, index))
-        }) else {
+        let Some(snapshot) = &self.snapshot else {
             return (None, None);
         };
-        let previous = index.checked_sub(1).and_then(|at| prs.get(at)).map(|pr| pr.id.clone());
-        (previous, prs.get(index + 1).map(|pr| pr.id.clone()))
+        let Some(index) =
+            snapshot.prs.iter().position(|pr| Some(&pr.id) == self.approval_pr.as_ref())
+        else {
+            return (None, None);
+        };
+        let neighbour =
+            |slot: Option<usize>| slot.and_then(|at| snapshot.prs.get(at)).map(|pr| pr.id.clone());
+        (neighbour(index.checked_sub(1)), neighbour(Some(index + 1)))
     }
 
     pub fn toggle_confirmed(&mut self) -> Result<()> {

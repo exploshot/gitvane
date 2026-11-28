@@ -736,26 +736,23 @@ impl Render for PullRequestPanel {
         let on_action: SavedHandler = Rc::new(move |action, cx: &mut App| {
             entity.update(cx, |panel, cx| panel.saved_action(action, cx))
         });
-        let on_select = |id: &str| -> ClickHandler {
-            let id = id.to_owned();
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.select_multiplan(&id, cx)))
+        let on_panel = |action: fn(&mut Self, &mut Context<Self>)| -> ClickHandler {
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, cx)))
         };
+        let on_keyed =
+            |action: fn(&mut Self, &str, &mut Context<Self>), id: &str| -> ClickHandler {
+                let owned = id.to_owned();
+                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, &owned, cx)))
+            };
+        let on_select = |id: &str| on_keyed(Self::select_multiplan, id);
         let on_section = |section: MultiplanSection| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.multiplan.section = section;
                 cx.notify()
             }))
         };
-        let on_pick = |id: &str| -> ClickHandler {
-            let id = id.to_owned();
-            Box::new(
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_multiplan_pr(&id, cx)),
-            )
-        };
-        let on_add = |id: &str| -> ClickHandler {
-            let id = id.to_owned();
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.add_multiplan_pr(&id, cx)))
-        };
+        let on_pick = |id: &str| on_keyed(Self::pick_multiplan_pr, id);
+        let on_add = |id: &str| on_keyed(Self::add_multiplan_pr, id);
         let on_edit = |apply: fn(&mut MultiplanTab, String)| -> TextEditHandler {
             edit_multiplan(cx.entity(), apply)
         };
@@ -771,21 +768,10 @@ impl Render for PullRequestPanel {
                     this.multiplan_ask_action(action, cx)
                 }))
             };
-        let on_stack_open = || -> ClickHandler {
-            Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.open_multiplan_stack_pick(cx)))
-        };
-        let on_stack_repository = |path: &str| -> ClickHandler {
-            let path = path.to_owned();
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.choose_multiplan_stack_repository(&path, cx)
-            }))
-        };
-        let on_stack_pick = |id: &str| -> ClickHandler {
-            let id = id.to_owned();
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.create_multiplan_from_stack(&id, cx)
-            }))
-        };
+        let on_stack_open = || on_panel(Self::open_multiplan_stack_pick);
+        let on_stack_repository =
+            |path: &str| on_keyed(Self::choose_multiplan_stack_repository, path);
+        let on_stack_pick = |id: &str| on_keyed(Self::create_multiplan_from_stack, id);
         let on_question = |action: QuestionAction| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.multiplan_question_action(action.clone(), cx)
@@ -799,80 +785,51 @@ impl Render for PullRequestPanel {
                 entity.update(cx, |panel, cx| panel.multiplan_canvas_action(action, cx))
             })
         };
-        let multiplan =
-            self.multiplan.selected.then(|| {
-                multiplan_view(
-                    &self.multiplan,
-                    MultiplanHandlers {
-                        on_select: &on_select,
-                        on_section: &on_section,
-                        on_pick: &on_pick,
-                        on_confirm: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.toggle_multiplan_confirm(cx)
-                        })),
-                        on_approve: Box::new(
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.approve_multiplan_pr(cx)
-                            }),
-                        ),
-                        on_start: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.start_multiplan_pr_build(cx)
-                        })),
-                        on_refresh: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.refresh_multiplan_builds(cx)
-                        })),
-                        on_action: &on_question,
-                        on_ask: &on_ask,
-                        on_ask_edit: &on_ask_edit,
-                        on_note: on_edit(MultiplanTab::set_note),
-                        on_mark_read: Box::new(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.mark_multiplan_read(cx)),
-                        ),
-                        on_repository: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.open_multiplan_repository(cx)
-                        })),
-                        on_title: on_edit(MultiplanTab::set_title),
-                        on_close: Box::new(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.close_multiplan_pr(cx)),
-                        ),
-                        search: &multiplan_search,
-                        on_title_enter: {
-                            let entity = cx.entity();
-                            Rc::new(move |_, cx| {
-                                entity.update(cx, |this, cx| this.create_multiplan(cx))
-                            })
-                        },
-                        on_create: Box::new(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.create_multiplan(cx)),
-                        ),
-                        on_add: &on_add,
-                        on_goal_edit: on_edit(MultiplanTab::set_goal),
-                        on_goal_apply: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.change_multiplan_goal(cx)
-                        })),
-                        on_window_edit: &on_window_edit,
-                        on_window_enabled: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.toggle_multiplan_window_enabled(cx)
-                        })),
-                        on_stack_open: &on_stack_open,
-                        on_stack_cancel: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.close_multiplan_stack_pick(cx)
-                        })),
-                        on_stack_repository: &on_stack_repository,
-                        on_stack_pick: &on_stack_pick,
-                        on_window_apply: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.change_multiplan_window(cx)
-                        })),
-                        on_nearby_toggle: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.toggle_multiplan_nearby(cx)
-                        })),
-                        canvas_bounds: &self.graph_bounds,
-                        canvas_focus: &self.graph_focus,
-                        on_canvas: &on_canvas,
+        let multiplan = self.multiplan.selected.then(|| {
+            multiplan_view(
+                &self.multiplan,
+                MultiplanHandlers {
+                    on_select: &on_select,
+                    on_section: &on_section,
+                    on_pick: &on_pick,
+                    on_confirm: on_panel(Self::toggle_multiplan_confirm),
+                    on_approve: on_panel(Self::approve_multiplan_pr),
+                    on_start: on_panel(Self::start_multiplan_pr_build),
+                    on_refresh: on_panel(Self::refresh_multiplan_builds),
+                    on_action: &on_question,
+                    on_ask: &on_ask,
+                    on_ask_edit: &on_ask_edit,
+                    on_note: on_edit(MultiplanTab::set_note),
+                    on_mark_read: on_panel(Self::mark_multiplan_read),
+                    on_repository: on_panel(Self::open_multiplan_repository),
+                    on_title: on_edit(MultiplanTab::set_title),
+                    on_close: on_panel(Self::close_multiplan_pr),
+                    search: &multiplan_search,
+                    on_title_enter: {
+                        let creator = cx.entity();
+                        Rc::new(move |_, cx| {
+                            creator.update(cx, |this, cx| this.create_multiplan(cx))
+                        })
                     },
-                )
-                .into_any_element()
-            });
+                    on_create: on_panel(Self::create_multiplan),
+                    on_add: &on_add,
+                    on_goal_edit: on_edit(MultiplanTab::set_goal),
+                    on_goal_apply: on_panel(Self::change_multiplan_goal),
+                    on_window_edit: &on_window_edit,
+                    on_window_enabled: on_panel(Self::toggle_multiplan_window_enabled),
+                    on_stack_open: &on_stack_open,
+                    on_stack_cancel: on_panel(Self::close_multiplan_stack_pick),
+                    on_stack_repository: &on_stack_repository,
+                    on_stack_pick: &on_stack_pick,
+                    on_window_apply: on_panel(Self::change_multiplan_window),
+                    on_nearby_toggle: on_panel(Self::toggle_multiplan_nearby),
+                    canvas_bounds: &self.graph_bounds,
+                    canvas_focus: &self.graph_focus,
+                    on_canvas: &on_canvas,
+                },
+            )
+            .into_any_element()
+        });
         let handlers = PullRequestCentreHandlers {
             on_filter: &on_filter,
             on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),

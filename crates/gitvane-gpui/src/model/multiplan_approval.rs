@@ -107,25 +107,21 @@ fn approve_reason(
     has_target: bool,
     confirmed: bool,
 ) -> Option<String> {
-    if busy {
-        return Some(copy::MULTIPLAN_APPROVE_BUSY.to_owned());
-    }
-    let Some((pr, state)) = selection else {
-        return Some(copy::MULTIPLAN_APPROVE_NEEDS_PR.to_owned());
+    let fixed = match selection {
+        _ if busy => copy::MULTIPLAN_APPROVE_BUSY,
+        None => copy::MULTIPLAN_APPROVE_NEEDS_PR,
+        Some((pr, _)) if matches!(pr.status, MultiplanPrStatus::Merged) => {
+            copy::MULTIPLAN_APPROVE_MERGED
+        }
+        Some((_, MultiplanApprovalState::Approved)) => copy::MULTIPLAN_APPROVE_ALREADY,
+        Some((pr, _)) if !available(pr) => copy::MULTIPLAN_APPROVE_UNAVAILABLE,
+        Some(_) if !has_target => {
+            return Some(copy::multiplan_approve_branch(copy::GIT_LOCAL_BRANCH_PREFIX));
+        }
+        Some(_) if !confirmed => copy::MULTIPLAN_APPROVE_NEEDS_CONFIRMATION,
+        Some(_) => return None,
     };
-    if matches!(pr.status, MultiplanPrStatus::Merged) {
-        return Some(copy::MULTIPLAN_APPROVE_MERGED.to_owned());
-    }
-    if matches!(state, MultiplanApprovalState::Approved) {
-        return Some(copy::MULTIPLAN_APPROVE_ALREADY.to_owned());
-    }
-    if !available(pr) {
-        return Some(copy::MULTIPLAN_APPROVE_UNAVAILABLE.to_owned());
-    }
-    if !has_target {
-        return Some(copy::multiplan_approve_branch(copy::GIT_LOCAL_BRANCH_PREFIX));
-    }
-    (!confirmed).then(|| copy::MULTIPLAN_APPROVE_NEEDS_CONFIRMATION.to_owned())
+    Some(fixed.to_owned())
 }
 
 impl MultiplanApprovalView {

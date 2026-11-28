@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, Entity, FocusHandle, SharedString, div, px};
 use gpui_component::input::InputState;
+use shared_types::multiplan::MultiplanPr;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
@@ -26,8 +27,8 @@ use crate::element_ids::{
 use crate::model::{
     AskAction, AskField, CanvasBounds, MultiplanAnalysisView, MultiplanApprovalView,
     MultiplanBoardView, MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad,
-    MultiplanNearbyView, MultiplanSection, MultiplanSummaryView, MultiplanTab, QuestionAction,
-    Rect, Viewport, WindowField, stack_label,
+    MultiplanSection, MultiplanSummaryView, MultiplanTab, QuestionAction, Rect, Viewport,
+    WindowField, stack_label,
 };
 use crate::molecules::{
     centred_empty_state, inline_row, multiplan_board_row, multiplan_meta_text, multiplan_rank_row,
@@ -94,22 +95,17 @@ struct ApprovalHandlers {
     on_start: ClickHandler,
 }
 
-fn guide_step(number: usize, title: &'static str, detail: &'static str) -> Div {
-    div()
-        .w(px(theme::MULTIPLAN_STEP_WIDTH_PX))
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(section_title(copy::numbered_step_title(number, title)))
-        .child(muted_text(detail))
-}
-
 fn guide() -> Div {
     div().flex().flex_wrap().justify_center().gap_4().children(
-        copy::MULTIPLAN_GUIDE_STEPS
-            .iter()
-            .enumerate()
-            .map(|(index, (title, detail))| guide_step(index + 1, title, detail)),
+        copy::MULTIPLAN_GUIDE_STEPS.iter().enumerate().map(|(index, (title, detail))| {
+            div()
+                .w(px(theme::MULTIPLAN_STEP_WIDTH_PX))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(section_title(copy::numbered_step_title(index + 1, title)))
+                .child(muted_text(*detail))
+        }),
     )
 }
 
@@ -165,40 +161,7 @@ fn do_next(view: &MultiplanAnalysisView, on_pick: &dyn Fn(&str) -> ClickHandler)
         }))
 }
 
-fn header(
-    view: &MultiplanAnalysisView,
-    tab: &MultiplanTab,
-    approval: Option<&MultiplanApprovalView>,
-    on_refresh: ClickHandler,
-    edits: HeaderEdits<'_>,
-) -> Div {
-    let HeaderEdits { goal: goal_edit, window: window_edit } = edits;
-    let title_row = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_3()
-        .child(heading(view.title.clone()))
-        .child(
-            div()
-                .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
-                .child(muted_text(view.totals.clone())),
-        )
-        .child(window_line(tab, window_edit))
-        .children(approval.map(|approval| {
-            inline_row().child(muted_text(approval.counts.clone())).child(button(
-                ButtonKind::Secondary,
-                MULTIPLAN_REFRESH_ID,
-                copy::MULTIPLAN_REFRESH_ACTION,
-                approval.can_refresh,
-                on_refresh,
-            ))
-        }));
-    div().flex().flex_col().gap_2().child(title_row).child(goal_line(tab, goal_edit))
-}
-
-fn goal_line(tab: &MultiplanTab, edit: GoalEdit) -> Div {
-    let GoalEdit { on_edit, on_apply } = edit;
+fn goal_line(tab: &MultiplanTab, GoalEdit { on_edit, on_apply }: GoalEdit) -> Div {
     inline_row()
         .debug_selector(|| MULTIPLAN_GOAL_SELECTOR.to_owned())
         .child(div().w(px(theme::MULTIPLAN_GOAL_FIELD_WIDTH_PX)).child(text_input(
@@ -222,15 +185,36 @@ fn overview_page(
     search: &Entity<InputState>,
     on_pick: &dyn Fn(&str) -> ClickHandler,
     on_refresh: ClickHandler,
-    edits: HeaderEdits<'_>,
+    HeaderEdits { goal, window }: HeaderEdits<'_>,
     side: Option<Div>,
 ) -> Div {
     let open = side.is_some();
+    let title_row = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_3()
+        .child(heading(view.title.clone()))
+        .child(
+            div()
+                .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
+                .child(muted_text(view.totals.clone())),
+        )
+        .child(window_line(tab, window))
+        .children(tab.approval().map(|status| {
+            inline_row().child(muted_text(status.counts.clone())).child(button(
+                ButtonKind::Secondary,
+                MULTIPLAN_REFRESH_ID,
+                copy::MULTIPLAN_REFRESH_ACTION,
+                status.can_refresh,
+                on_refresh,
+            ))
+        }));
     div()
         .flex()
         .flex_col()
         .gap_3()
-        .child(header(view, tab, tab.approval(), on_refresh, edits))
+        .child(div().flex().flex_col().gap_2().child(title_row).child(goal_line(tab, goal)))
         .child(
             div()
                 .flex()
@@ -429,8 +413,10 @@ fn summary(view: &MultiplanSummaryView) -> Div {
         .children(view.steps.iter().cloned().map(muted_text))
 }
 
-fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers) -> Div {
-    let ApprovalHandlers { on_confirm, on_approve, on_start } = handlers;
+fn approval(
+    view: &MultiplanApprovalView,
+    ApprovalHandlers { on_confirm, on_approve, on_start }: ApprovalHandlers,
+) -> Div {
     div()
         .debug_selector(|| MULTIPLAN_APPROVAL_SELECTOR.to_owned())
         .flex()
@@ -511,12 +497,11 @@ fn window_field(
         WindowField::Zone => (MULTIPLAN_WINDOW_ZONE_ID, copy::MULTIPLAN_WINDOW_ZONE_PLACEHOLDER),
         WindowField::Days => (MULTIPLAN_WINDOW_DAYS_ID, copy::MULTIPLAN_WINDOW_DAYS_PLACEHOLDER),
     };
-    let handler = on_edit(field);
     div().w(px(theme::MULTIPLAN_WINDOW_FIELD_WIDTH_PX)).child(text_input(
         id,
         tab.window_field(field),
         placeholder,
-        handler,
+        on_edit(field),
     ))
 }
 
@@ -533,13 +518,12 @@ fn stack_picker(
             repositories.is_empty().then(|| muted_text(copy::MULTIPLAN_STACK_NO_REPOSITORIES)),
         )
         .children(repositories.iter().map(|path| {
-            let handler = on_repository(path);
             button(
                 ButtonKind::Secondary,
                 prefixed_id(MULTIPLAN_STACK_REPOSITORY_PREFIX, path),
                 path.clone(),
                 true,
-                handler,
+                on_repository(path),
             )
         }))
         .children(
@@ -548,13 +532,12 @@ fn stack_picker(
                 .then(|| muted_text(copy::MULTIPLAN_STACK_NO_STACKS)),
         )
         .children(choices.into_iter().flatten().map(|stack| {
-            let handler = on_pick(stack.id.as_str());
             button(
                 ButtonKind::Primary,
                 prefixed_id(MULTIPLAN_STACK_CHOICE_PREFIX, stack.id.as_str()),
                 stack_label(stack),
                 !tab.busy(),
-                handler,
+                on_pick(stack.id.as_str()),
             )
         }))
         .child(button(
@@ -566,8 +549,10 @@ fn stack_picker(
         ))
 }
 
-fn window_line(tab: &MultiplanTab, edit: WindowEdit<'_>) -> Div {
-    let WindowEdit { on_edit, on_enabled, on_apply } = edit;
+fn window_line(
+    tab: &MultiplanTab,
+    WindowEdit { on_edit, on_enabled, on_apply }: WindowEdit<'_>,
+) -> Div {
     let line = match tab.window() {
         Some(window) => copy::multiplan_window(&window.local_start, &window.zone, window.enabled),
         None => copy::MULTIPLAN_NO_WINDOW.to_owned(),
@@ -601,21 +586,21 @@ fn window_line(tab: &MultiplanTab, edit: WindowEdit<'_>) -> Div {
 }
 
 fn nearby_row(
-    view: &MultiplanNearbyView,
+    pr: &MultiplanPr,
+    repository: String,
     enabled: bool,
     on_add: &dyn Fn(&str) -> ClickHandler,
 ) -> Div {
-    let handler = on_add(&view.id);
     inline_row()
-        .child(meta_text(view.key.clone()))
-        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(view.title.clone())))
-        .child(meta_text(view.repository.clone()))
+        .child(meta_text(pr.key.clone()))
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(pr.title.clone())))
+        .child(meta_text(repository))
         .child(button(
             ButtonKind::Secondary,
-            prefixed_id(MULTIPLAN_ADD_PREFIX, &view.id),
+            prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),
             copy::MULTIPLAN_ADD_ACTION,
             enabled,
-            handler,
+            on_add(&pr.id),
         ))
 }
 
@@ -635,9 +620,9 @@ fn nearby(
                 .then(|| muted_text(copy::MULTIPLAN_NEARBY_EMPTY)),
         )
         .children(
-            open.then(|| rows.iter().map(|row| nearby_row(row, !tab.busy(), on_add)))
-                .into_iter()
-                .flatten(),
+            rows.into_iter()
+                .filter(|_| open)
+                .map(|(pr, repository)| nearby_row(pr, repository, !tab.busy(), on_add)),
         )
 }
 

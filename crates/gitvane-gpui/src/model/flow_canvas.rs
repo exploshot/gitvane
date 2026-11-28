@@ -246,7 +246,7 @@ impl Default for FlowCanvasSession {
 
 impl FlowCanvasSession {
     pub fn viewport(&self) -> &Viewport {
-        &self.pan_zoom.viewport()
+        self.pan_zoom.viewport()
     }
 
     pub fn scene(&self) -> &Scene {
@@ -283,7 +283,7 @@ impl FlowCanvasSession {
         let Some(definition) = &self.definition else {
             return Gesture::Pan;
         };
-        let ports = flow_ports(definition, &self.scene, &self.pan_zoom.viewport());
+        let ports = flow_ports(definition, &self.scene, self.pan_zoom.viewport());
         if let Some(port) = port_at(&ports, point).and_then(|index| ports.get(index)) {
             return Gesture::Wire {
                 slot: port.slot,

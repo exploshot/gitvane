@@ -891,6 +891,7 @@ impl ReviewView {
             CanvasAction::Wheel { delta_x, delta_y, at } if delta_y.abs() >= delta_x.abs() => {
                 self.constellation.wheel(delta_y, at)
             }
+            CanvasAction::Wheel { .. } => {}
             CanvasAction::Pinch { delta, at } => self.constellation.pinch(delta, at),
             CanvasAction::Zoom { direction, at } => self.constellation.zoom_step(direction, at),
             CanvasAction::DragBegin(point) => self.constellation.begin_drag(point),

@@ -22,8 +22,9 @@ use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
-    Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanBuildWindow, MultiplanPr,
-    MultiplanQuestionTransitionRequest, MultiplanQueuedBuild, ProviderPrIdentity,
+    Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanAskRequest,
+    MultiplanBuildWindow, MultiplanPr, MultiplanQuestionTransitionRequest, MultiplanQueuedBuild,
+    ProviderPrIdentity,
 };
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
@@ -36,7 +37,10 @@ use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::multiplan_actions::{
     QuestionCommand, apply_question_command, create, goal_set, mark_read_now, window_set,
 };
-use workspace_runtime::multiplan_imports::{add_provider, create_from_stack, nearby};
+use workspace_runtime::multiplan_imports::{
+    add_provider, create_from_stack, current_analysis, nearby,
+};
+use workspace_runtime::multiplan_questions::ask_question;
 
 use crate::copy;
 use crate::model::{SavedSnapshot, SavedViewEntry};
@@ -234,6 +238,18 @@ impl PullRequestRuntime {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
             apply_question_command(environment.store(), transition, command).await
+        })
+    }
+
+    pub fn ask_multiplan_question(
+        &self,
+        request: MultiplanAskRequest,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            let multiplan_id = request.multiplan_id.clone();
+            ask_question(environment.store(), request, now_ms()?)?;
+            current_analysis(environment.store(), &multiplan_id, None).await
         })
     }
 

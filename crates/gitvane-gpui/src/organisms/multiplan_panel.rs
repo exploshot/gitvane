@@ -7,14 +7,18 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_ACCEPT_ID, MULTIPLAN_ANSWER_ID, MULTIPLAN_DISMISS_ID, MULTIPLAN_MARK_READ_ID,
+    MULTIPLAN_ACCEPT_ID, MULTIPLAN_ANSWER_ID, MULTIPLAN_ASK_ID, MULTIPLAN_ASK_OPTIONS_ID,
+    MULTIPLAN_ASK_PROMPT_ID, MULTIPLAN_ASK_SUBMIT_ID, MULTIPLAN_DISMISS_ID, MULTIPLAN_MARK_READ_ID,
     MULTIPLAN_NOTE_ID, MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_REOPEN_ID, multiplan_question_button_id,
 };
-use crate::model::{MultiplanPanelView, MultiplanQuestionView, QuestionAction};
+use crate::model::{
+    AskField, MultiplanAskView, MultiplanPanelView, MultiplanQuestionView, QuestionAction,
+};
 use crate::theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX;
 
 pub struct PanelHandlers<'a> {
     pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
+    pub on_ask_edit: &'a dyn Fn(AskField) -> TextEditHandler,
     pub on_note: TextEditHandler,
     pub on_mark_read: ClickHandler,
 }
@@ -115,8 +119,47 @@ fn group(
         .children(questions.iter().map(|view| question(view, on_action)))
 }
 
+fn ask_form(
+    ask: &MultiplanAskView,
+    on_action: &dyn Fn(QuestionAction) -> ClickHandler,
+    on_edit: &dyn Fn(AskField) -> TextEditHandler,
+) -> Div {
+    let field = |id, text: &str, placeholder, which| {
+        let edit = on_edit(which);
+        text_input(id, text, placeholder, move |text, window, cx| edit(text, window, cx))
+    };
+    let submit = on_action(QuestionAction::SubmitAsk);
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(field(
+            MULTIPLAN_ASK_PROMPT_ID,
+            &ask.prompt,
+            copy::MULTIPLAN_ASK_PROMPT_PLACEHOLDER,
+            AskField::Prompt,
+        ))
+        .child(
+            field(
+                MULTIPLAN_ASK_OPTIONS_ID,
+                &ask.options,
+                copy::MULTIPLAN_ASK_OPTIONS_PLACEHOLDER,
+                AskField::Options,
+            )
+            .multiline(MULTIPLAN_NOTE_MIN_HEIGHT_PX),
+        )
+        .child(button(
+            ButtonKind::Secondary,
+            MULTIPLAN_ASK_SUBMIT_ID,
+            copy::MULTIPLAN_ASK_SUBMIT_ACTION,
+            ask.can_submit,
+            move |event, window, cx| submit(event, window, cx),
+        ))
+}
+
 pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -> Div {
-    let PanelHandlers { on_action, on_note, on_mark_read } = handlers;
+    let PanelHandlers { on_action, on_ask_edit, on_note, on_mark_read } = handlers;
+    let toggle_ask = on_action(QuestionAction::ToggleAsk);
     div()
         .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
         .flex()
@@ -140,6 +183,18 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
             )
             .multiline(MULTIPLAN_NOTE_MIN_HEIGHT_PX)
         }))
+        .child(button(
+            ButtonKind::Secondary,
+            MULTIPLAN_ASK_ID,
+            if view.ask.is_some() {
+                copy::MULTIPLAN_ASK_CANCEL_ACTION
+            } else {
+                copy::MULTIPLAN_ASK_ACTION
+            },
+            view.can_ask,
+            move |event, window, cx| toggle_ask(event, window, cx),
+        ))
+        .children(view.ask.as_ref().map(|ask| ask_form(ask, on_action, on_ask_edit)))
         .child(group(
             copy::MULTIPLAN_PANEL_ANSWERED,
             copy::MULTIPLAN_NO_ANSWERED,

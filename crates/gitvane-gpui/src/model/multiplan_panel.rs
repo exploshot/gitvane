@@ -1,11 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use shared_errors::{Error, Result};
 use shared_types::multiplan::{
-    MultiplanQuestion, MultiplanQuestionState, MultiplanQuestionTransitionRequest,
-    MultiplanSnapshot,
+    MultiplanAskRequest, MultiplanQuestion, MultiplanQuestionState,
+    MultiplanQuestionTransitionRequest, MultiplanSnapshot,
 };
 use workspace_runtime::multiplan_actions::QuestionCommand;
+use workspace_runtime::multiplan_questions::{
+    MAX_OPTION_BYTES, MAX_OPTIONS, MAX_PROMPT_BYTES, MIN_OPTIONS, text_valid,
+};
 
 use super::multiplan::read_pill;
 use super::{MultiplanTab, PillView};
@@ -19,12 +22,28 @@ pub enum QuestionAction {
     Reopen(String),
     Accept(String),
     Dismiss(String),
+    ToggleAsk,
+    SubmitAsk,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskField {
+    Prompt,
+    Options,
+}
+
+#[derive(Debug, Clone, Default)]
+struct AskDraft {
+    open: bool,
+    prompt: String,
+    options: String,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct MultiplanPanelInput {
     choices: HashMap<String, String>,
     note: String,
+    ask: AskDraft,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +69,13 @@ pub struct MultiplanQuestionView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanAskView {
+    pub prompt: String,
+    pub options: String,
+    pub can_submit: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanPanelView {
     pub heading: String,
     pub read: PillView,
@@ -57,6 +83,8 @@ pub struct MultiplanPanelView {
     pub answered: Vec<MultiplanQuestionView>,
     pub suggested: Vec<MultiplanQuestionView>,
     pub note: String,
+    pub ask: Option<MultiplanAskView>,
+    pub can_ask: bool,
     pub can_mark_read: bool,
 }
 
@@ -140,12 +168,63 @@ impl MultiplanTab {
             answered: group(MultiplanQuestionState::Answered),
             suggested: group(MultiplanQuestionState::Suggested),
             note: self.panel.note.clone(),
+            ask: self.panel.ask.open.then(|| MultiplanAskView {
+                prompt: self.panel.ask.prompt.clone(),
+                options: self.panel.ask.options.clone(),
+                can_submit: !self.busy && self.ask_request().is_ok(),
+            }),
+            can_ask: !self.busy,
             can_mark_read: !self.busy,
         })
     }
 
     pub fn choose_option(&mut self, question: &str, option: &str) {
         self.panel.choices.insert(question.to_owned(), option.to_owned());
+    }
+
+    pub fn toggle_ask(&mut self) {
+        self.panel.ask = AskDraft { open: !self.panel.ask.open, ..AskDraft::default() };
+    }
+
+    pub fn set_ask_field(&mut self, field: AskField, text: String) {
+        let ask = &mut self.panel.ask;
+        match field {
+            AskField::Prompt => ask.prompt = text,
+            AskField::Options => ask.options = text,
+        }
+    }
+
+    pub fn ask_request(&self) -> Result<MultiplanAskRequest> {
+        let snapshot =
+            self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
+        let pr = self.approval_pr.clone().ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+        let draft = &self.panel.ask;
+        let prompt = draft.prompt.trim().to_owned();
+        let options: Vec<String> = draft
+            .options
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let distinct = options.iter().collect::<HashSet<_>>().len() == options.len();
+        let valid = text_valid(&prompt, MAX_PROMPT_BYTES)
+            && (MIN_OPTIONS..=MAX_OPTIONS).contains(&options.len())
+            && options.iter().all(|option| text_valid(option, MAX_OPTION_BYTES))
+            && distinct;
+        if !valid {
+            return Err(invalid(copy::MULTIPLAN_ASK_INVALID));
+        }
+        Ok(MultiplanAskRequest {
+            multiplan_id: snapshot.multiplan.id.clone(),
+            pr_id: Some(pr),
+            prompt,
+            options,
+            recommended_option_index: None,
+            recommendation_note: None,
+            required: true,
+            expected_revision: snapshot.multiplan.revision,
+        })
     }
 
     pub fn note(&self) -> &str {
@@ -167,7 +246,9 @@ impl MultiplanTab {
         let snapshot =
             self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
         let (id, command) = match action {
-            QuestionAction::Choose { .. } => {
+            QuestionAction::Choose { .. }
+            | QuestionAction::ToggleAsk
+            | QuestionAction::SubmitAsk => {
                 return Err(invalid(copy::MULTIPLAN_QUESTION_MISSING));
             }
             QuestionAction::Answer(id) => {

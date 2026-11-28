@@ -8,7 +8,7 @@ use super::PullRequestPanel;
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    GraphKey, GraphMove, MultiplanLoad, MultiplanSection, QuestionAction, WindowField,
+    AskField, GraphKey, GraphMove, MultiplanLoad, MultiplanSection, QuestionAction, WindowField,
     available_stacks, ensure_build_started,
 };
 use crate::organisms::CanvasAction;
@@ -385,6 +385,26 @@ impl PullRequestPanel {
                 cx.notify();
                 return;
             }
+            QuestionAction::ToggleAsk => {
+                self.multiplan.toggle_ask();
+                cx.notify();
+                return;
+            }
+            QuestionAction::SubmitAsk => {
+                match self.multiplan.ask_request() {
+                    Ok(request) => {
+                        let work = self.runtime.ask_multiplan_question(request);
+                        self.run_multiplan_action(
+                            copy::JOB_ASKING_MULTIPLAN,
+                            copy::MULTIPLAN_ASK_FAILED,
+                            work,
+                            cx,
+                        );
+                    }
+                    Err(error) => self.report_multiplan(copy::MULTIPLAN_ASK_FAILED, &error, cx),
+                }
+                return;
+            }
             QuestionAction::Answer(_) => {
                 (copy::JOB_ANSWERING_MULTIPLAN, copy::MULTIPLAN_ANSWER_FAILED)
             }
@@ -417,6 +437,16 @@ impl PullRequestPanel {
             }
             Err(error) => self.report_multiplan(copy::MULTIPLAN_READ_FAILED, &error, cx),
         }
+    }
+
+    pub(super) fn type_multiplan_ask(
+        &mut self,
+        field: AskField,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.multiplan.set_ask_field(field, text);
+        cx.notify();
     }
 
     pub(super) fn type_multiplan_note(&mut self, note: String, cx: &mut Context<Self>) {

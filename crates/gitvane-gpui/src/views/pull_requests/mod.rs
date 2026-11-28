@@ -28,7 +28,7 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
 };
 use crate::model::{
-    CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanSection, MultiplanTab,
+    AskField, CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanSection, MultiplanTab,
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
     PullRequestCommand, PullRequestKey, PullRequestNotice, PullRequestRowView, QuestionAction,
     Rect, RepositoryPullRequestsAction, ReviewTarget, SavedAction, SavedPullRequests, SplitDrag,
@@ -745,6 +745,12 @@ impl Render for PullRequestPanel {
                 entity.update(cx, |this, cx| this.type_multiplan_window(field, text, cx))
             })
         };
+        let on_ask_edit = |field: AskField| -> TextEditHandler {
+            let entity = cx.entity();
+            Box::new(move |text, _, cx| {
+                entity.update(cx, |this, cx| this.type_multiplan_ask(field, text, cx))
+            })
+        };
         let on_stack_open = || -> ClickHandler {
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.open_multiplan_stack_pick(cx)))
         };
@@ -796,6 +802,7 @@ impl Render for PullRequestPanel {
                             this.refresh_multiplan_builds(cx)
                         })),
                         on_action: &on_question,
+                        on_ask_edit: &on_ask_edit,
                         on_note: Box::new({
                             let entity = cx.entity();
                             move |text, _, cx| {

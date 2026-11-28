@@ -171,6 +171,7 @@ impl<'a> OperationContext<'a> {
             operations: vec![MutationOperation::StartMerge {
                 revision: source.name.clone(),
                 no_ff: false,
+                ff_only: false,
                 message: None,
                 cleanup: false,
             }],

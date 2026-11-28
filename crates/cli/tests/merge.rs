@@ -22,6 +22,7 @@ fn merge_start_rejects_a_successful_abort_response() {
     let operation = MutationOperation::StartMerge {
         revision: THEIRS.to_owned(),
         no_ff: false,
+        ff_only: false,
         message: None,
         cleanup: false,
     };

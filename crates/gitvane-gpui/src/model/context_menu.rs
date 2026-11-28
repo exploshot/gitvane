@@ -1109,6 +1109,7 @@ fn effect_on_mainline(
                 MutationOperation::StartMerge {
                     revision: branch.name.clone(),
                     no_ff: false,
+                    ff_only: false,
                     message: None,
                     cleanup: false,
                 },

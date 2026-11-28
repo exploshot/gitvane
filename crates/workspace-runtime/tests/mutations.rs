@@ -426,6 +426,7 @@ async fn merge_cleanup_mutation_deletes_only_the_merged_local_ref() {
         MutationOperation::StartMerge {
             revision: "finished".into(),
             no_ff: false,
+            ff_only: false,
             message: None,
             cleanup: true,
         },
@@ -938,6 +939,7 @@ async fn merge_cleanup_does_not_force_delete_the_branch() {
         MutationOperation::StartMerge {
             revision: "finished".into(),
             no_ff: false,
+            ff_only: false,
             message: None,
             cleanup: true,
         },
@@ -968,6 +970,7 @@ async fn merge_cleanup_merges_the_validated_branch_when_tag_has_same_name() {
         MutationOperation::StartMerge {
             revision: "finished".into(),
             no_ff: false,
+            ff_only: false,
             message: None,
             cleanup: true,
         },

@@ -93,6 +93,8 @@ pub enum MutationOperation {
     StartMerge {
         revision: String,
         no_ff: bool,
+        #[serde(default)]
+        ff_only: bool,
         message: Option<String>,
         #[serde(default)]
         cleanup: bool,
@@ -1016,7 +1018,10 @@ fn dispatch_mutation(
         MutationOperation::AbortRebase { pause } => {
             git_engine::abort_rebase(path, pause).map(MutationResult::AbortRebase)
         }
-        MutationOperation::StartMerge { revision, no_ff, message, cleanup } => {
+        MutationOperation::StartMerge { revision, no_ff, ff_only, message, cleanup } => {
+            if ff_only {
+                git_engine::require_fast_forward(path, &revision)?;
+            }
             let candidate = if cleanup {
                 Some(git_engine::validate_merge_cleanup_branch(path, &revision)?)
             } else {

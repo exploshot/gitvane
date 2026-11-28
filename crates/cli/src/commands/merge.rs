@@ -30,6 +30,8 @@ pub enum MergeCommand {
         revision: String,
         #[arg(long, help = "Create a merge commit even when fast-forward is possible")]
         no_ff: bool,
+        #[arg(long, conflicts_with = "no_ff", help = "Refuse unless the merge fast-forwards")]
+        ff_only: bool,
         #[arg(short = 'm', help = "Use this merge commit message", value_parser = crate::parse_text)]
         message: Option<String>,
         #[arg(long, help = "Remove the merged local branch and its clean worktree")]
@@ -62,9 +64,10 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
             let text = recovery_text(&state);
             return Output::new(STATUS_COMMAND, &ReadResult::MergeRecovery(state), text);
         }
-        MergeCommand::Start { revision, no_ff, message, cleanup } => {
-            (MutationOperation::StartMerge { revision, no_ff, message, cleanup }, START_COMMAND)
-        }
+        MergeCommand::Start { revision, no_ff, ff_only, message, cleanup } => (
+            MutationOperation::StartMerge { revision, no_ff, ff_only, message, cleanup },
+            START_COMMAND,
+        ),
         MergeCommand::Continue { cleanup, session_json, resolution_paths, message } => {
             let expected = expected_session(target, session_json).await?;
             (

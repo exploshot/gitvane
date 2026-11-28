@@ -32,6 +32,10 @@ const ARGUMENT_TERMINATOR: &str = "--";
 const WORKING_DIRECTORY_FLAG: &str = "-C";
 const REPOSITORY_PATH_REQUIRED: &str = "merge requires a repository worktree";
 const HEAD: &str = "HEAD";
+const NOT_FAST_FORWARD: &str =
+    "the current tip is not an ancestor of the target; diverged commits: ";
+const DIVERGED_COMMIT_SEPARATOR: &str = ", ";
+const MAX_REPORTED_DIVERGED_COMMITS: usize = 20;
 const INVALID_MESSAGE: &str = "merge message contains NUL";
 const BLANK_MESSAGE: &str = "merge message is blank";
 const INVALID_STATE: &str = "repository is not in a merge";
@@ -109,6 +113,30 @@ pub fn start_merge(
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
         discard_backup: None,
+    })
+}
+
+pub fn require_fast_forward(repo_path: &str, revision: &str) -> Result<(), Error> {
+    let target = Oid::from_str(&crate::revision::resolve_revision(repo_path, revision)?)
+        .map_err(|error| git_err(MERGE, error))?;
+    let repo = open_repository(repo_path)?;
+    let head = Oid::from_str(&head_oid(&repo)?).map_err(|error| git_err(MERGE, error))?;
+    let descends = |ancestor: Oid, descendant: Oid| {
+        repo.graph_descendant_of(descendant, ancestor).map_err(|error| git_err(MERGE, error))
+    };
+    if head == target || descends(head, target)? || descends(target, head)? {
+        return Ok(());
+    }
+    let mut walk = repo.revwalk().map_err(|error| git_err(MERGE, error))?;
+    walk.push(target).map_err(|error| git_err(MERGE, error))?;
+    walk.hide(head).map_err(|error| git_err(MERGE, error))?;
+    let diverged = walk
+        .take(MAX_REPORTED_DIVERGED_COMMITS)
+        .map(|oid| oid.map(|oid| oid.to_string()).map_err(|error| git_err(MERGE, error)))
+        .collect::<Result<Vec<_>, _>>()?;
+    Err(Error::BranchFastForwardRefused {
+        branch_name: revision.to_owned(),
+        detail: format!("{NOT_FAST_FORWARD}{}", diverged.join(DIVERGED_COMMIT_SEPARATOR)),
     })
 }
 

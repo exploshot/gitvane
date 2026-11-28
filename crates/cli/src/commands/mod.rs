@@ -73,6 +73,7 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const STATUS_ABOUT: &str = "Show the working tree status";
+const STATUS_SHORT_HELP: &str = "Print one XY line per changed path, untracked included";
 const STORE_ABOUT: &str = "Inspect, verify, compact, export and import the storage engine";
 const SETTINGS_ABOUT: &str = "Inspect and change application settings";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
@@ -296,7 +297,10 @@ pub enum Command {
     #[command(about = SCHEMA_ABOUT)]
     Schema,
     #[command(about = STATUS_ABOUT)]
-    Status,
+    Status {
+        #[arg(long, help = STATUS_SHORT_HELP)]
+        short: bool,
+    },
     #[command(about = WORKTREE_ABOUT)]
     Worktree {
         #[command(subcommand)]
@@ -999,7 +1003,7 @@ async fn dispatch(
         Command::Review { command } => review::run(command, target, global).await,
         Command::Git { command } => git::run(command, target, mcp).await,
         Command::Schema => schema::run(),
-        Command::Status => status::run(target).await,
+        Command::Status { short } => status::run(target, short).await,
         Command::Worktree { command } => worktree::run(command, target, placement).await,
         Command::Submodule { command } => submodule::run(command, target, mcp).await,
         Command::Subtree { command } => subtree::run(command, target, mcp).await,

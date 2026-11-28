@@ -144,6 +144,21 @@ fn status_reports_modified_and_untracked_entries_in_json_and_table() {
 }
 
 #[test]
+fn status_short_lists_untracked_and_modified_paths_like_git() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    std::fs::write(fixture.path.join(UNTRACKED), "new\n").unwrap();
+    let short = gv_in(&fixture.path, ["status", "--short"]);
+    assert!(short.status.success());
+    let text = String::from_utf8(short.stdout).unwrap();
+    let untracked_lines = text.lines().filter(|line| line.starts_with("?? ")).count();
+    assert_eq!(untracked_lines, 1, "{text}");
+    assert!(text.contains(&format!("?? \"{UNTRACKED}\"\n")), "{text}");
+    assert!(text.contains(&format!(" M {TRACKED}\n")), "{text}");
+    assert_eq!(text.lines().count(), 2, "{text}");
+}
+
+#[test]
 fn status_untracked_modes_match_stock_git_in_json_and_table() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();

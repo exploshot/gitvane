@@ -1,14 +1,17 @@
+use super::ls_files::push_quoted;
 use crate::data_dir;
 use crate::reply::{Failure, Output, result_mismatch};
-use crate::target::Target;
+use crate::target::{PathDisplay, Target};
 use crate::views;
 use serde::Serialize;
 use shared_types::profile_writer::ProfileWriterState;
+use shared_types::{RepositoryStatus, WorkingTreeStatus};
 use store::engine::MetricsSnapshot;
 use workspace_runtime::profile_writer::derive_profile_writer_state;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "status";
+const RENAME_ARROW: &str = " -> ";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,21 +23,58 @@ struct StatusReport<'a> {
     engine_metrics: Option<MetricsSnapshot>,
 }
 
-pub async fn run(target: &Target) -> Result<Output, Failure> {
+pub async fn run(target: &Target, short: bool) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::Status {}).await?;
     let ReadResult::Status(status) = &result else {
         return Err(result_mismatch(COMMAND));
     };
     let profile_writer = derive_profile_writer_state(target.daemon_runtime()).await;
-    let mut text = views::status(status, &target.path_display()?)?;
-    if let Some(line) = views::profile_writer(profile_writer) {
-        text.push_str(&line);
-    }
     let engine_metrics = engine_metrics()?;
-    if let Some(metrics) = &engine_metrics {
-        text.push_str(&views::engine_metrics(metrics));
+    let paths = target.path_display()?;
+    let mut text = if short { short_text(status, &paths)? } else { views::status(status, &paths)? };
+    if !short {
+        if let Some(line) = views::profile_writer(profile_writer) {
+            text.push_str(&line);
+        }
+        if let Some(metrics) = &engine_metrics {
+            text.push_str(&views::engine_metrics(metrics));
+        }
     }
     Output::new(COMMAND, &StatusReport { result: &result, profile_writer, engine_metrics }, text)
+}
+
+fn short_text(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, Failure> {
+    let mut text = String::new();
+    for entry in &status.entries {
+        let index = match entry.worktree_status {
+            WorkingTreeStatus::Untracked | WorkingTreeStatus::Ignored => entry.worktree_status,
+            _ => entry.index_status,
+        };
+        text.push(short_letter(index));
+        text.push(short_letter(entry.worktree_status));
+        text.push(' ');
+        if let Some(original) = &entry.orig_path {
+            push_quoted(&mut text, &paths.path(original)?);
+            text.push_str(RENAME_ARROW);
+        }
+        push_quoted(&mut text, &paths.path(&entry.path)?);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+fn short_letter(status: WorkingTreeStatus) -> char {
+    match status {
+        WorkingTreeStatus::Unmodified => ' ',
+        WorkingTreeStatus::Modified => 'M',
+        WorkingTreeStatus::Added => 'A',
+        WorkingTreeStatus::Deleted => 'D',
+        WorkingTreeStatus::Renamed => 'R',
+        WorkingTreeStatus::Copied => 'C',
+        WorkingTreeStatus::Untracked => '?',
+        WorkingTreeStatus::Ignored => '!',
+        WorkingTreeStatus::Conflicted => 'U',
+    }
 }
 
 fn engine_metrics() -> Result<Option<MetricsSnapshot>, Failure> {

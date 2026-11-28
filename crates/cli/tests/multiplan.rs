@@ -66,6 +66,7 @@ async fn multiplan_approve_cli_persists_a_per_pr_receipt() {
             content_hash: HASH.to_owned(),
             repository_ids: vec![REPOSITORY_ID.to_owned()],
             agent_questions_enabled: false,
+            goal: None,
             created_at_ms: 1,
             updated_at_ms: 1,
         },

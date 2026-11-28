@@ -1,7 +1,7 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::multiplan::{
-    Multiplan, MultiplanAnalysis, MultiplanAnswerRequest, MultiplanBuildWindow, MultiplanPr,
+    MULTIPLAN_GOAL_MAX_CHARS, Multiplan, MultiplanAnalysis, MultiplanAnswerRequest, MultiplanBuildWindow, MultiplanPr,
     MultiplanQuestionTransitionRequest, MultiplanRankedPr, MultiplanReadMark, MultiplanSnapshot,
     MultiplanSuggestionResolution, MultiplanSuggestionResolutionRequest,
 };
@@ -23,6 +23,7 @@ pub enum QuestionCommand {
 pub const NEXT_LIMIT: usize = 5;
 const ID_RANDOM_BYTES: usize = 16;
 const INITIAL_REVISION: i64 = 1;
+const GOAL_TOO_LONG: &str = "multiplan goal exceeds the maximum length";
 
 fn refused(reason: MultiplanRejection) -> Error {
     Error::Multiplan { reason }
@@ -43,6 +44,7 @@ pub(crate) fn new_snapshot(title: String, now_ms: i64) -> Result<MultiplanSnapsh
         multiplan: Multiplan {
             id: format!("multiplan-{:x}", Sha256::digest(random)),
             title,
+            goal: None,
             revision: INITIAL_REVISION,
             content_hash: String::new(),
             repository_ids: Vec::new(),
@@ -225,6 +227,34 @@ pub async fn mark_read_now(
     expected_content_hash: &str,
 ) -> Result<MultiplanAnalysis> {
     mark_read(store, multiplan_id, pr_id, expected_revision, expected_content_hash, now_ms()?).await
+}
+
+fn normalized_goal(raw: &str) -> Result<Option<String>> {
+    let goal = raw.trim();
+    if goal.is_empty() {
+        return Ok(None);
+    }
+    if goal.chars().count() > MULTIPLAN_GOAL_MAX_CHARS {
+        return Err(Error::Validation { reason: GOAL_TOO_LONG.to_owned() });
+    }
+    Ok(Some(goal.to_owned()))
+}
+
+pub fn goal_get(store: &SqlStore, multiplan_id: &str) -> Result<Option<String>> {
+    Ok(load_and_analyse_multiplan(store, multiplan_id, None)?.snapshot.multiplan.goal)
+}
+
+pub async fn goal_set(
+    store: &SqlStore,
+    multiplan_id: &str,
+    goal: &str,
+    expected_revision: i64,
+    now_ms: i64,
+) -> Result<MultiplanAnalysis> {
+    let goal = normalized_goal(goal)?;
+    let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
+    snapshot.multiplan.goal = goal;
+    commit(store, snapshot, expected_revision, now_ms)
 }
 
 pub fn window_get(store: &SqlStore, multiplan_id: &str) -> Result<Option<MultiplanBuildWindow>> {

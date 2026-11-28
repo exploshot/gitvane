@@ -6,6 +6,7 @@ use specta::Type;
 
 use crate::repository_unavailable::RepositoryUnavailableReason;
 
+pub const MULTIPLAN_GOAL_MAX_CHARS: usize = 280;
 const FULL_PATH_SEPARATOR: char = '/';
 const GIT_DIRECTORY_NAME: &str = ".git";
 const INVALID_REPOSITORY_NAME: &str = "multiplan repository has no owner and name";
@@ -15,6 +16,7 @@ const INVALID_REPOSITORY_NAME: &str = "multiplan repository has no owner and nam
 pub struct Multiplan {
     pub id: String,
     pub title: String,
+    pub goal: Option<String>,
     pub revision: i64,
     pub content_hash: String,
     pub repository_ids: Vec<String>,

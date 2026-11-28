@@ -109,6 +109,7 @@ fn fixture() -> MultiplanSnapshot {
             content_hash: hash('a'),
             repository_ids: vec!["missing-repository".to_owned()],
             agent_questions_enabled: false,
+            goal: None,
             created_at_ms: 1,
             updated_at_ms: 2,
         },

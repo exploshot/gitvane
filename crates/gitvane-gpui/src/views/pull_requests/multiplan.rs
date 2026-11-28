@@ -98,6 +98,26 @@ impl PullRequestPanel {
         }
     }
 
+    pub(super) fn change_multiplan_goal(&mut self, cx: &mut Context<Self>) {
+        match self.multiplan.goal_request() {
+            Ok((id, goal, revision)) => {
+                let work = self.runtime.set_multiplan_goal(id, goal, revision);
+                self.run_multiplan_action(
+                    copy::JOB_CHANGING_MULTIPLAN_GOAL,
+                    copy::MULTIPLAN_GOAL_FAILED,
+                    work,
+                    cx,
+                );
+            }
+            Err(error) => self.report_multiplan(copy::MULTIPLAN_GOAL_FAILED, &error, cx),
+        }
+    }
+
+    pub(super) fn type_multiplan_goal(&mut self, text: String, cx: &mut Context<Self>) {
+        self.multiplan.set_goal(text);
+        cx.notify();
+    }
+
     pub(super) fn type_multiplan_window(
         &mut self,
         field: WindowField,

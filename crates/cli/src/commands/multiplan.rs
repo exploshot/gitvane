@@ -34,11 +34,15 @@ const MULTIPLAN_ADD: &str = "multiplan.add";
 const MULTIPLAN_SHOW: &str = "multiplan.show";
 const MULTIPLAN_NEXT: &str = "multiplan.next";
 const MULTIPLAN_WINDOW: &str = "multiplan.window";
+const MULTIPLAN_GOAL: &str = "multiplan.goal";
 const CREATE_ABOUT: &str = "Create a multiplan, optionally from a local stack";
 const ADD_ABOUT: &str = "Add a provider pull request to a multiplan";
 const LIST_ABOUT: &str = "List multiplans, optionally filtered by --repo";
 const SHOW_ABOUT: &str = "Show a multiplan and its current analysis";
 const NEXT_ABOUT: &str = "List the next ranked pull requests in a multiplan";
+const GOAL_ABOUT: &str = "Show or update a multiplan's goal; empty text clears it";
+const GOAL_TEXT_HELP: &str = "New goal text";
+const GOAL_REVISION_HELP: &str = "Expected multiplan revision, required when updating the goal";
 const WINDOW_ABOUT: &str = "Show or update a multiplan's build window";
 const TITLE_HELP: &str = "Multiplan title";
 const STACK_HELP: &str = "Local stack name to import from --repo";
@@ -116,6 +120,15 @@ pub enum MultiplanCommand {
         revision: i64,
         #[arg(long, help = PR_CONTENT_HASH_HELP)]
         content_hash: String,
+    },
+    #[command(about = GOAL_ABOUT)]
+    Goal {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
+        #[arg(help = GOAL_TEXT_HELP)]
+        text: Option<String>,
+        #[arg(long, requires = "text", help = GOAL_REVISION_HELP)]
+        revision: Option<i64>,
     },
     #[command(about = WINDOW_ABOUT)]
     Window {
@@ -357,6 +370,22 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                     "{APPROVE_SUCCESS_LABEL} {pr_key} {APPROVE_REVISION_LABEL} {}\n",
                     receipt.multiplan_revision
                 ),
+            )
+        }
+        MultiplanCommand::Goal { multiplan_id, text, revision } => {
+            let Some(text) = text else {
+                let goal = multiplan_actions::goal_get(&store, &multiplan_id)?;
+                let line = goal.as_deref().map_or_else(String::new, |goal| format!("{goal}\n"));
+                return Output::new(MULTIPLAN_GOAL, &goal, line);
+            };
+            let revision = revision.ok_or_else(|| refused(MultiplanRejection::InvalidState))?;
+            let analysis =
+                multiplan_actions::goal_set(&store, &multiplan_id, &text, revision, now_ms()?)
+                    .await?;
+            Output::new(
+                MULTIPLAN_GOAL,
+                &analysis,
+                format!("{}\n", analysis.snapshot.multiplan.revision),
             )
         }
         MultiplanCommand::Window {

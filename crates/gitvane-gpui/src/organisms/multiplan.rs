@@ -11,7 +11,8 @@ use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
     MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR,
-    MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
+    MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
+    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
     MULTIPLAN_NEARBY_TOGGLE_ID, MULTIPLAN_NEXT_ID, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_PREVIOUS_ID,
     MULTIPLAN_REFRESH_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID,
     MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_EMPTY_ID, MULTIPLAN_STACK_ID, MULTIPLAN_START_ID,
@@ -50,6 +51,8 @@ pub struct MultiplanHandlers<'a> {
     pub on_add: &'a dyn Fn(&str) -> ClickHandler,
     pub search: &'a Entity<InputState>,
     pub on_close: ClickHandler,
+    pub on_goal_edit: TextEditHandler,
+    pub on_goal_apply: ClickHandler,
     pub on_window_edit: &'a dyn Fn(WindowField) -> TextEditHandler,
     pub on_window_enabled: ClickHandler,
     pub on_window_apply: ClickHandler,
@@ -58,6 +61,11 @@ pub struct MultiplanHandlers<'a> {
     pub on_stack_repository: &'a dyn Fn(&str) -> ClickHandler,
     pub on_stack_pick: &'a dyn Fn(&str) -> ClickHandler,
     pub on_nearby_toggle: ClickHandler,
+}
+
+struct GoalEdit {
+    on_edit: TextEditHandler,
+    on_apply: ClickHandler,
 }
 
 struct WindowEdit<'a> {
@@ -142,9 +150,10 @@ fn header(
     tab: &MultiplanTab,
     approval: Option<&MultiplanApprovalView>,
     on_refresh: ClickHandler,
+    goal_edit: GoalEdit,
     window_edit: WindowEdit<'_>,
 ) -> Div {
-    div()
+    let title_row = div()
         .flex()
         .flex_wrap()
         .items_center()
@@ -166,7 +175,30 @@ fn header(
                     move |event, window, cx| on_refresh(event, window, cx),
                 ),
             )
-        }))
+        }));
+    div().flex().flex_col().gap_2().child(title_row).child(goal_line(tab, goal_edit))
+}
+
+fn goal_line(tab: &MultiplanTab, edit: GoalEdit) -> Div {
+    let GoalEdit { on_edit, on_apply } = edit;
+    div()
+        .debug_selector(|| MULTIPLAN_GOAL_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().w(px(theme::MULTIPLAN_GOAL_FIELD_WIDTH_PX)).child(text_input(
+            MULTIPLAN_GOAL_ID,
+            tab.goal(),
+            copy::MULTIPLAN_GOAL_PLACEHOLDER,
+            move |text, window, cx| on_edit(text, window, cx),
+        )))
+        .child(button(
+            ButtonKind::Secondary,
+            MULTIPLAN_GOAL_APPLY_ID,
+            copy::MULTIPLAN_GOAL_ACTION,
+            !tab.busy() && tab.goal_changed(),
+            move |event, window, cx| on_apply(event, window, cx),
+        ))
 }
 
 fn overview_page(
@@ -175,6 +207,7 @@ fn overview_page(
     search: &Entity<InputState>,
     on_pick: &dyn Fn(&str) -> ClickHandler,
     on_refresh: ClickHandler,
+    goal_edit: GoalEdit,
     window_edit: WindowEdit<'_>,
     side: Option<Div>,
 ) -> Div {
@@ -183,7 +216,7 @@ fn overview_page(
         .flex()
         .flex_col()
         .gap_3()
-        .child(header(view, tab, tab.approval(), on_refresh, window_edit))
+        .child(header(view, tab, tab.approval(), on_refresh, goal_edit, window_edit))
         .child(
             div()
                 .flex()
@@ -734,6 +767,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     handlers.search,
                     handlers.on_pick,
                     handlers.on_refresh,
+                    GoalEdit { on_edit: handlers.on_goal_edit, on_apply: handlers.on_goal_apply },
                     WindowEdit {
                         on_edit: handlers.on_window_edit,
                         on_enabled: handlers.on_window_enabled,

@@ -902,10 +902,9 @@ impl TryFrom<Multiplan> for MultiplanRow {
     }
 }
 
-impl TryFrom<MultiplanRow> for Multiplan {
-    type Error = Error;
-
-    fn try_from(value: MultiplanRow) -> Result<Self> {
+impl MultiplanRow {
+    fn into_multiplan(self, goal: Option<String>) -> Result<Multiplan> {
+        let value = self;
         let agent_questions_enabled = match value.agent_questions_enabled {
             0 => false,
             1 => true,
@@ -916,6 +915,7 @@ impl TryFrom<MultiplanRow> for Multiplan {
             title: value.title,
             revision: value.revision,
             content_hash: value.content_hash,
+            goal,
             repository_ids: decode(&value.repository_ids_json)?,
             agent_questions_enabled,
             created_at_ms: value.created_at_ms,
@@ -1211,6 +1211,7 @@ pub struct StoredMultiplan {
     pub(crate) approvals: Vec<ApprovalRow>,
     read_marks: Vec<ReadMarkRow>,
     build_window: Option<BuildWindowRow>,
+    pub(crate) goal: Option<String>,
 }
 
 pub(crate) struct LoadedMultiplan {
@@ -1332,7 +1333,9 @@ fn stored_from(snapshot: MultiplanSnapshot) -> Result<StoredMultiplan> {
             dependency_text(dependency.kind),
         ))
     });
+    let goal = snapshot.multiplan.goal.clone();
     Ok(StoredMultiplan {
+        goal,
         multiplan: MultiplanRow::try_from(snapshot.multiplan)?,
         groups: snapshot.groups.into_iter().map(GroupRow::from).collect(),
         prs: snapshot.prs.into_iter().map(PrRow::from_pr).collect::<Result<_>>()?,
@@ -1446,7 +1449,7 @@ fn build_snapshot(snapshot: &Snapshot, stored: StoredMultiplan) -> Result<Multip
     read_marks
         .sort_by(|left, right| (&left.pr_id, &left.read_by).cmp(&(&right.pr_id, &right.read_by)));
     Ok(MultiplanSnapshot {
-        multiplan: Multiplan::try_from(stored.multiplan)?,
+        multiplan: stored.multiplan.into_multiplan(stored.goal)?,
         groups,
         prs,
         dependencies,
@@ -1523,13 +1526,15 @@ pub fn list_multiplans(store: &SqlStore) -> Result<Vec<Multiplan>> {
         if entries.len() > MAX_MULTIPLAN_ENTRIES {
             return Err(invalid());
         }
-        let mut rows: Vec<MultiplanRow> =
-            entries.into_iter().map(|(_, record)| record.value.multiplan).collect();
-        rows.sort_by(|left, right| {
+        let mut rows: Vec<(MultiplanRow, Option<String>)> = entries
+            .into_iter()
+            .map(|(_, record)| (record.value.multiplan, record.value.goal))
+            .collect();
+        rows.sort_by(|(left, _), (right, _)| {
             (std::cmp::Reverse(left.updated_at_ms), &left.id)
                 .cmp(&(std::cmp::Reverse(right.updated_at_ms), &right.id))
         });
-        rows.into_iter().map(Multiplan::try_from).collect()
+        rows.into_iter().map(|(row, goal)| row.into_multiplan(goal)).collect()
     })
 }
 

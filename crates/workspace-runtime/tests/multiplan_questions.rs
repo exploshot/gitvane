@@ -65,6 +65,7 @@ fn fixture(agent_questions_enabled: bool) -> MultiplanSnapshot {
             content_hash: hash('b'),
             repository_ids: vec![REPOSITORY_ID.to_owned()],
             agent_questions_enabled,
+            goal: None,
             created_at_ms: 1,
             updated_at_ms: 2,
         },

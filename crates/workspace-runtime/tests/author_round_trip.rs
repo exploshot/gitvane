@@ -1698,6 +1698,7 @@ async fn prepare_multiplan_package(
             content_hash: MULTIPLAN_INITIAL_HASH.to_owned(),
             repository_ids: vec![MULTIPLAN_REPOSITORY_ID.to_owned()],
             agent_questions_enabled: false,
+            goal: None,
             created_at_ms: FEEDBACK_TIME,
             updated_at_ms: FEEDBACK_TIME,
         },

@@ -1,10 +1,10 @@
 use gpui::prelude::*;
-use gpui::{Div, Entity, SharedString, div, px};
+use gpui::{Div, Entity, FocusHandle, SharedString, div, px, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
-    badge, button, count_badge, edge_layer, heading, input_field, meta_text, muted_text, pressable,
+    badge, button, count_badge, heading, input_field, meta_text, muted_text, pressable,
     section_title, surface, text_input, toggle,
 };
 use crate::copy;
@@ -24,14 +24,16 @@ use crate::element_ids::{
     multiplan_switch_id,
 };
 use crate::model::{
-    MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView, MultiplanGraphNodeView,
-    MultiplanGraphView, MultiplanLoad, MultiplanNearbyView, MultiplanSection, MultiplanStepColumn,
-    MultiplanSummaryView, MultiplanTab, QuestionAction, WindowField, stack_label,
+    CULL_MARGIN_PX, CanvasBounds, MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView,
+    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNearbyView,
+    MultiplanSection, MultiplanSummaryView, MultiplanTab, QuestionAction, Rect, Viewport,
+    WindowField, stack_label, visible_indices,
 };
 use crate::molecules::{
     centred_empty_state, multiplan_board_row, multiplan_rank_row, multiplan_row, multiplan_section,
 };
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
+use crate::organisms::{CanvasHandler, canvas_frame, canvas_layers};
 use crate::theme;
 
 pub struct MultiplanHandlers<'a> {
@@ -61,6 +63,9 @@ pub struct MultiplanHandlers<'a> {
     pub on_stack_repository: &'a dyn Fn(&str) -> ClickHandler,
     pub on_stack_pick: &'a dyn Fn(&str) -> ClickHandler,
     pub on_nearby_toggle: ClickHandler,
+    pub canvas_bounds: &'a CanvasBounds,
+    pub canvas_focus: &'a FocusHandle,
+    pub on_canvas: &'a CanvasHandler,
 }
 
 struct GoalEdit {
@@ -299,13 +304,18 @@ fn pr_panel(
 fn graph_node(
     node: &MultiplanGraphNodeView,
     focused: bool,
+    rect: &Rect,
     on_pick: &dyn Fn(&str) -> ClickHandler,
 ) -> impl IntoElement {
     let handler = on_pick(&node.row.id);
     pressable(
         surface(SurfaceVariant::Standard)
+            .absolute()
+            .left(px(rect.x))
+            .top(px(rect.y))
+            .w(px(rect.width))
+            .h(px(rect.height))
             .p_2()
-            .h(px(theme::MULTIPLAN_NODE_HEIGHT_PX))
             .overflow_hidden(),
         multiplan_node_id(&node.row.id),
         true,
@@ -322,41 +332,35 @@ fn graph_node(
     }))
 }
 
-fn step_column(
-    column: &MultiplanStepColumn,
-    focus: Option<&str>,
-    on_pick: &dyn Fn(&str) -> ClickHandler,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(theme::MULTIPLAN_NODE_GAP_PX))
-        .w(px(theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX))
-        .flex_none()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(px(theme::MULTIPLAN_COLUMN_HEADER_PX))
-                .child(section_title(column.title.clone()))
-                .child(count_badge(column.nodes.len().to_string())),
-        )
-        .children(
-            column
-                .nodes
-                .iter()
-                .map(|node| graph_node(node, focus == Some(node.row.id.as_str()), on_pick)),
-        )
+struct GraphCanvasProps<'a> {
+    viewport: &'a Viewport,
+    bounds: &'a CanvasBounds,
+    focus: &'a FocusHandle,
+    on_canvas: &'a CanvasHandler,
 }
 
 fn dependencies(
     view: &MultiplanGraphView,
     focus: Option<&str>,
+    canvas: GraphCanvasProps<'_>,
     on_pick: &dyn Fn(&str) -> ClickHandler,
     side: Option<Div>,
 ) -> Div {
-    let (segments, arrows) = view.strokes();
+    let scene = view.scene();
+    let nodes: Vec<&MultiplanGraphNodeView> = view.nodes().collect();
+    let cards = visible_indices(&scene.nodes, canvas.viewport, CULL_MARGIN_PX)
+        .into_iter()
+        .filter_map(|slot| {
+            let node = nodes.get(slot)?;
+            let rect = canvas.viewport.screen_rect(scene.nodes.get(slot)?);
+            Some(
+                graph_node(node, focus == Some(node.row.id.as_str()), &rect, on_pick)
+                    .into_any_element(),
+            )
+        })
+        .collect();
+    let body =
+        canvas_layers(canvas.viewport, scene, None, cards, canvas.bounds, canvas.on_canvas, false);
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()
@@ -372,14 +376,15 @@ fn dependencies(
                 .gap_3()
                 .child(
                     div()
-                        .relative()
                         .flex()
-                        .items_start()
-                        .gap(px(theme::MULTIPLAN_COLUMN_GAP_PX))
-                        .child(edge_layer(segments, arrows))
-                        .children(
-                            view.columns.iter().map(|column| step_column(column, focus, on_pick)),
-                        ),
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(theme::MULTIPLAN_GRAPH_HEIGHT_PX))
+                        .overflow_hidden()
+                        .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
+                        .border_1()
+                        .border_color(rgb(theme::palette().border))
+                        .child(canvas_frame(canvas.focus, canvas.bounds, body, canvas.on_canvas)),
                 )
                 .children(side),
         )
@@ -762,7 +767,18 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
             }))
             .children(tab.analysis().map(|_| section_tabs(tab, handlers.on_section)))
             .children(tab.analysis().filter(|_| !overview).map(|view| {
-                dependencies(&view.graph, tab.graph_focus(), handlers.on_pick, graph_side)
+                dependencies(
+                    &view.graph,
+                    tab.graph_focus(),
+                    GraphCanvasProps {
+                        viewport: tab.canvas.viewport(),
+                        bounds: handlers.canvas_bounds,
+                        focus: handlers.canvas_focus,
+                        on_canvas: handlers.on_canvas,
+                    },
+                    handlers.on_pick,
+                    graph_side,
+                )
             }))
             .children(tab.analysis().filter(|_| overview).map(|view| {
                 overview_page(

@@ -8,9 +8,10 @@ use super::PullRequestPanel;
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    GraphKey, MultiplanLoad, MultiplanSection, QuestionAction, WindowField, available_stacks,
-    ensure_build_started,
+    GraphKey, GraphMove, MultiplanLoad, MultiplanSection, QuestionAction, WindowField,
+    available_stacks, ensure_build_started,
 };
+use crate::organisms::CanvasAction;
 
 impl PullRequestPanel {
     pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
@@ -260,6 +261,27 @@ impl PullRequestPanel {
         }
         cx.notify();
         true
+    }
+
+    pub(super) fn multiplan_canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
+        let canvas = &mut self.multiplan.canvas;
+        match action {
+            CanvasAction::Wheel { delta_y, .. } => canvas.wheel(delta_y),
+            CanvasAction::Pinch { delta, at } => canvas.pinch(delta, at),
+            CanvasAction::Zoom { direction, at } => canvas.zoom_step(direction, at),
+            CanvasAction::DragBegin(point) => canvas.begin_drag(point),
+            CanvasAction::DragMove(point) => canvas.drag_to(point),
+            CanvasAction::DragEnd => canvas.end_drag(),
+            CanvasAction::Jump(world) => canvas.jump_to(world),
+            CanvasAction::Fit => canvas.fit(),
+            CanvasAction::Step(delta) => self.multiplan.move_graph_focus(if delta > 0 {
+                GraphMove::Right
+            } else {
+                GraphMove::Left
+            }),
+            _ => {}
+        }
+        cx.notify();
     }
 
     pub(super) fn close_multiplan_pr(&mut self, cx: &mut Context<Self>) {

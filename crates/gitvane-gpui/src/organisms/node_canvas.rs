@@ -551,7 +551,18 @@ pub fn canvas_frame(
             let delta = event.delta.pixel_delta(px(theme::CANVAS_WHEEL_LINE_PX));
             let (across, delta_y) = (f32::from(delta.x), f32::from(delta.y));
             if delta_y.abs() >= across.abs() {
-                handler(CanvasAction::Wheel { delta_y, at: local(&bounds, event.position) }, cx);
+                let at = local(&bounds, event.position);
+                handler(
+                    if event.modifiers.secondary(cx) {
+                        CanvasAction::Pinch {
+                            delta: -delta_y * theme::CANVAS_WHEEL_ZOOM_PER_PX,
+                            at,
+                        }
+                    } else {
+                        CanvasAction::Wheel { delta_y, at }
+                    },
+                    cx,
+                );
             }
             cx.stop_propagation();
         }

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -27,16 +28,16 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
 };
 use crate::model::{
-    CardMove, EscapeStep, FilterChipTarget, MultiplanSection, MultiplanTab, PullRequestBarAction,
-    PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
-    PullRequestKey, PullRequestNotice, PullRequestRowView, QuestionAction,
-    RepositoryPullRequestsAction, ReviewTarget, SavedAction, SavedPullRequests, SplitDrag,
+    CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanSection, MultiplanTab,
+    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
+    PullRequestCommand, PullRequestKey, PullRequestNotice, PullRequestRowView, QuestionAction,
+    Rect, RepositoryPullRequestsAction, ReviewTarget, SavedAction, SavedPullRequests, SplitDrag,
     SplitLayout, SplitSide, WindowField, cursor_target, escape_step, filter_chips, is_browsable,
     pull_request_notices, sync_failure_detail,
 };
 use crate::molecules::PullRequestSummaryState;
 use crate::organisms::{
-    BrowserGroup, MultiplanHandlers, PullRequestCentreHandlers, PullRequestDetail,
+    BrowserGroup, CanvasHandler, MultiplanHandlers, PullRequestCentreHandlers, PullRequestDetail,
     PullRequestNavHandlers, PullRequestNavView, RepositoryPullRequestsHandler, SavedHandler,
     filter_popover, multiplan_view, pull_request_centre, pull_request_detail,
     pull_request_detail_empty, pull_request_detail_loading, pull_request_detail_pane,
@@ -95,6 +96,8 @@ pub struct PullRequestPanel {
     sweep_pending: bool,
     announced_notices: Vec<MessageKey>,
     multiplan: MultiplanTab,
+    graph_bounds: CanvasBounds,
+    graph_focus: FocusHandle,
     multiplan_generation: u64,
     query: String,
     search: Option<SearchInput>,
@@ -129,6 +132,8 @@ impl PullRequestPanel {
             sweep_pending: false,
             announced_notices: Vec::new(),
             multiplan: MultiplanTab::default(),
+            graph_bounds: Rc::new(Cell::new(Rect::default())),
+            graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
             query: String::new(),
             search: None,
@@ -760,6 +765,14 @@ impl Render for PullRequestPanel {
                 this.multiplan_question_action(action.clone(), cx)
             }))
         };
+        let graph_area = self.graph_bounds.get();
+        self.multiplan.settle_graph((graph_area.width, graph_area.height));
+        let on_canvas: CanvasHandler = {
+            let entity = cx.entity();
+            Rc::new(move |action, cx: &mut App| {
+                entity.update(cx, |panel, cx| panel.multiplan_canvas_action(action, cx))
+            })
+        };
         let multiplan =
             self.multiplan.selected.then(|| {
                 multiplan_view(
@@ -837,6 +850,9 @@ impl Render for PullRequestPanel {
                         on_nearby_toggle: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.toggle_multiplan_nearby(cx)
                         })),
+                        canvas_bounds: &self.graph_bounds,
+                        canvas_focus: &self.graph_focus,
+                        on_canvas: &on_canvas,
                     },
                 )
                 .into_any_element()

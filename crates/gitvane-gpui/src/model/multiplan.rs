@@ -13,11 +13,14 @@ use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 
 use gpui::Keystroke;
 
-use super::edge_router::{CORNER_RADIUS_PX, rounded_polyline, route_edges};
-use super::node_canvas::{Rect, dashed};
+use super::edge_router::route_edges;
+use super::node_canvas::{
+    CanvasInteraction, FLOW_FIT_MAX_SCALE, HALF, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene,
+    SceneEdge, SceneFrame, Viewport,
+};
 use super::stack_label;
 use super::{MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex};
-use crate::atoms::{BadgeTone, Stroke};
+use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_UP};
 use crate::theme;
@@ -211,6 +214,17 @@ fn cell_rect(cell: GraphCell) -> Rect {
     Rect::new(x, y, theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX, theme::MULTIPLAN_NODE_HEIGHT_PX)
 }
 
+fn column_rect(column: usize, rows: usize) -> Rect {
+    let (x, _) = cell_origin((column, 0));
+    let stride = theme::MULTIPLAN_NODE_HEIGHT_PX + theme::MULTIPLAN_NODE_GAP_PX;
+    Rect::new(
+        x,
+        0.0,
+        theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX,
+        theme::MULTIPLAN_COLUMN_HEADER_PX + theme::MULTIPLAN_NODE_GAP_PX + rows as f32 * stride,
+    )
+}
+
 fn flat_index(columns: &[MultiplanStepColumn], (column, row): GraphCell) -> usize {
     columns.iter().take(column).map(|step| step.nodes.len()).sum::<usize>() + row
 }
@@ -221,12 +235,102 @@ fn cell_of(columns: &[MultiplanStepColumn], id: &str) -> Option<GraphCell> {
     })
 }
 
+#[derive(Debug, Clone)]
+pub struct GraphCanvas {
+    viewport: Viewport,
+    interaction: CanvasInteraction,
+    content: Option<Rect>,
+    fitted: Option<String>,
+}
+
+impl Default for GraphCanvas {
+    fn default() -> Self {
+        Self {
+            viewport: Viewport::new((0.0, 0.0)),
+            interaction: CanvasInteraction::default(),
+            content: None,
+            fitted: None,
+        }
+    }
+}
+
+impl GraphCanvas {
+    pub fn viewport(&self) -> &Viewport {
+        &self.viewport
+    }
+
+    fn settle(&mut self, id: &str, size: Point2, content: Option<Rect>) {
+        self.viewport.size = size;
+        self.content = content;
+        let measured = size.0 > 0.0 && size.1 > 0.0;
+        if measured && content.is_some() && self.fitted.as_deref() != Some(id) {
+            self.fitted = Some(id.to_owned());
+            self.fit();
+        }
+    }
+
+    pub fn fit(&mut self) {
+        if let Some(content) = self.content {
+            self.viewport.fit_scaled(content, MINIMAP_FIT_RESERVE_PX, FLOW_FIT_MAX_SCALE);
+        }
+    }
+
+    fn clamp(&mut self) {
+        if let Some(content) = self.content {
+            self.viewport.clamp(content);
+        }
+    }
+
+    fn zoom(&mut self, factor: f32, pointer: Point2) {
+        self.viewport.zoom_at(factor, pointer, theme::MULTIPLAN_ZOOM_RANGE);
+        self.clamp();
+    }
+
+    pub fn wheel(&mut self, delta_y: f32) {
+        self.viewport.pan_by(0.0, delta_y);
+        self.clamp();
+    }
+
+    pub fn pinch(&mut self, delta: f32, pointer: Point2) {
+        self.zoom(1.0 + delta, pointer);
+    }
+
+    pub fn zoom_step(&mut self, direction: isize, pointer: Point2) {
+        self.zoom(1.0 + direction as f32 * theme::MULTIPLAN_ZOOM_STEP, pointer);
+    }
+
+    pub fn begin_drag(&mut self, point: Point2) {
+        self.interaction.begin(point);
+    }
+
+    pub fn drag_to(&mut self, point: Point2) {
+        if let Some((dx, dy)) = self.interaction.drag_to(point) {
+            self.viewport.pan_by(dx, dy);
+            self.clamp();
+        }
+    }
+
+    pub fn end_drag(&mut self) {
+        self.interaction.end();
+    }
+
+    pub fn jump_to(&mut self, world: Point2) {
+        let half = (self.viewport.size.0 * HALF, self.viewport.size.1 * HALF);
+        self.viewport.keep_under(half, world);
+        self.clamp();
+    }
+
+    fn reveal(&mut self, target: Rect) {
+        self.viewport.reveal(target);
+        self.clamp();
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MultiplanGraphView {
     pub columns: Vec<MultiplanStepColumn>,
     edges: Vec<MultiplanEdgeView>,
-    segments: Rc<[Stroke]>,
-    arrows: Rc<[Stroke]>,
+    scene: Scene,
     pub linked: bool,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
@@ -474,8 +578,17 @@ fn build_steps(graph: &MultiplanGraphSnapshot) -> Vec<usize> {
 }
 
 impl MultiplanGraphView {
-    pub fn strokes(&self) -> (Rc<[Stroke]>, Rc<[Stroke]>) {
-        (Rc::clone(&self.segments), Rc::clone(&self.arrows))
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    pub fn nodes(&self) -> impl Iterator<Item = &MultiplanGraphNodeView> {
+        self.columns.iter().flat_map(|step| step.nodes.iter())
+    }
+
+    fn rect_of(&self, id: &str) -> Option<Rect> {
+        let cell = cell_of(&self.columns, id)?;
+        self.scene.nodes.get(flat_index(&self.columns, cell)).copied()
     }
 
     fn first_node(&self) -> Option<String> {
@@ -630,30 +743,34 @@ impl MultiplanGraphView {
             .iter()
             .map(|edge| (flat_index(&columns, edge.from), flat_index(&columns, edge.to)))
             .collect();
-        let mut segments = Vec::new();
-        let mut arrows = Vec::new();
-        let routed = edges
+        let routes = route_edges(&rects, &ends);
+        let scene_edges = edges
             .iter()
             .zip(critical)
-            .zip(route_edges(&rects, &ends))
-            .filter_map(|((edge, lit), route)| route.map(|route| (edge, lit, route)));
-        for (edge, lit, route) in routed {
-            let smooth = rounded_polyline(&route, CORNER_RADIUS_PX);
-            let pattern = edge.relates.then_some(theme::MULTIPLAN_RELATES_DASH_PX);
-            for pair in smooth.windows(2) {
-                if let [a, b] = pair {
-                    segments.extend(dashed(*a, *b, pattern).into_iter().map(|(a, b)| (a, b, lit)));
-                }
-            }
-            if let (false, [.., tail, tip]) = (edge.relates, smooth.as_slice()) {
-                arrows.push((*tail, *tip, lit));
-            }
-        }
+            .zip(&ends)
+            .map(|((edge, lit), (from, to))| SceneEdge {
+                from: *from,
+                to: *to,
+                dash: edge.relates.then_some(theme::MULTIPLAN_RELATES_DASH_PX),
+                label: None,
+                pinned: None,
+                lit,
+            })
+            .collect();
+        let frames = columns
+            .iter()
+            .enumerate()
+            .map(|(column, step)| SceneFrame {
+                rect: column_rect(column, step.nodes.len()),
+                title: step.title.clone(),
+            })
+            .collect();
+        let scene =
+            Scene::new((0..rects.len()).collect(), rects, scene_edges, frames).with_routes(routes);
         Ok(Self {
             columns,
             edges,
-            segments: segments.into(),
-            arrows: arrows.into(),
+            scene,
             linked: !graph.blocking_edges.is_empty() || !graph.relates_edges.is_empty(),
             path_line,
             cycle_line,
@@ -727,6 +844,7 @@ pub struct MultiplanTab {
     title: String,
     query: String,
     graph_focus: Option<String>,
+    pub canvas: GraphCanvas,
 }
 
 impl Default for MultiplanTab {
@@ -754,6 +872,7 @@ impl Default for MultiplanTab {
             title: String::new(),
             query: String::new(),
             graph_focus: None,
+            canvas: GraphCanvas::default(),
         }
     }
 }
@@ -785,13 +904,23 @@ impl MultiplanTab {
     }
 
     pub fn move_graph_focus(&mut self, movement: GraphMove) {
-        let next = self
-            .analysis
-            .as_ref()
-            .zip(self.graph_focus.as_deref())
-            .and_then(|(view, from)| view.graph.step(from, movement));
-        if next.is_some() {
-            self.graph_focus = next;
+        let Some(view) = self.analysis.as_ref() else {
+            return;
+        };
+        let Some(next) =
+            self.graph_focus.as_deref().and_then(|from| view.graph.step(from, movement))
+        else {
+            return;
+        };
+        if let Some(rect) = view.graph.rect_of(&next) {
+            self.canvas.reveal(rect);
+        }
+        self.graph_focus = Some(next);
+    }
+
+    pub fn settle_graph(&mut self, size: Point2) {
+        if let Some(view) = self.analysis.as_ref() {
+            self.canvas.settle(&view.id, size, view.graph.scene.bounds);
         }
     }
 

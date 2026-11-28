@@ -121,6 +121,20 @@ impl Viewport {
         self.pan = (screen.0 - world.0 * self.scale, screen.1 - world.1 * self.scale);
     }
 
+    pub fn zoom_at(&mut self, factor: f32, pointer: Point2, (min, max): Point2) {
+        let world = self.to_world(pointer);
+        self.scale = (self.scale * factor).clamp(min, max);
+        self.keep_under(pointer, world);
+    }
+
+    pub fn reveal(&mut self, target: Rect) {
+        let view = Rect::new(0.0, 0.0, self.size.0, self.size.1);
+        let shown = self.screen_rect(&target);
+        if !(view.contains((shown.x, shown.y)) && view.contains((shown.right(), shown.bottom()))) {
+            self.center_on(target);
+        }
+    }
+
     pub fn clamp(&mut self, content: Rect) {
         self.pan = (
             clamp_axis(self.pan.0, content.x * self.scale, content.width * self.scale, self.size.0),

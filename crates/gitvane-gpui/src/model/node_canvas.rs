@@ -19,6 +19,7 @@ pub const MINIMAP_HEIGHT_PX: f32 = 140.0;
 pub const MINIMAP_MARGIN_PX: f32 = 16.0;
 pub const MINIMAP_MIN_MARK_PX: f32 = 3.0;
 pub const MAX_DASH_SEGMENTS: f32 = 48.0;
+const ZOOM_PERCENT: f32 = 100.0;
 
 pub const HALF: f32 = 0.5;
 
@@ -118,6 +119,10 @@ impl Viewport {
 
     pub fn to_world(&self, (x, y): Point2) -> Point2 {
         ((x - self.pan.0) / self.scale, (y - self.pan.1) / self.scale)
+    }
+
+    pub fn zoom_percent(&self) -> u8 {
+        (self.scale * ZOOM_PERCENT).round() as u8
     }
 
     pub fn visible_world(&self, margin: f32) -> Rect {

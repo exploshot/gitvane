@@ -14,11 +14,12 @@ use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use gpui::Keystroke;
 
 use super::edge_router::route_edges;
+use super::flow_canvas::flow_card_height;
 use super::multiplan_panel::pr_questions;
 use super::node_canvas::{
     MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame, hit_test,
 };
-use super::{MultiplanApprovalView, MultiplanPanelInput, PillView, Vertex, invalid, stack_label};
+use super::{MultiplanApprovalView, MultiplanPanelInput, PillView, invalid, stack_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_UP};
@@ -113,15 +114,10 @@ pub enum MultiplanSection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanGraphNodeView {
     pub row: MultiplanRowView,
-    pub depends_on: Vec<String>,
     pub on_path: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MultiplanStepColumn {
-    pub title: String,
-    pub nodes: Vec<MultiplanGraphNodeView>,
-}
+type StepColumn = Vec<MultiplanGraphNodeView>;
 
 type GraphCell = (usize, usize);
 
@@ -164,44 +160,34 @@ impl GraphKey {
     }
 }
 
-fn cell_origin((column, row): GraphCell) -> Vertex {
-    (
-        column as f32 * (theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX + theme::MULTIPLAN_COLUMN_GAP_PX),
-        theme::MULTIPLAN_COLUMN_HEADER_PX
-            + theme::MULTIPLAN_NODE_GAP_PX
-            + row as f32 * (theme::MULTIPLAN_NODE_HEIGHT_PX + theme::MULTIPLAN_NODE_GAP_PX),
-    )
-}
-
-fn cell_rect(cell: GraphCell) -> Rect {
-    let (x, y) = cell_origin(cell);
-    Rect::new(x, y, theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX, theme::MULTIPLAN_NODE_HEIGHT_PX)
-}
-
 fn column_rect(column: usize, rows: usize) -> Rect {
-    let (x, _) = cell_origin((column, 0));
-    let stride = theme::MULTIPLAN_NODE_HEIGHT_PX + theme::MULTIPLAN_NODE_GAP_PX;
     Rect::new(
-        x,
+        column as f32 * (theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX + theme::MULTIPLAN_COLUMN_GAP_PX),
         0.0,
         theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX,
-        theme::MULTIPLAN_COLUMN_HEADER_PX + theme::MULTIPLAN_NODE_GAP_PX + rows as f32 * stride,
+        theme::MULTIPLAN_COLUMN_HEADER_PX
+            + rows as f32 * (flow_card_height(true) + theme::MULTIPLAN_NODE_GAP_PX),
     )
 }
 
-fn flat_index(columns: &[MultiplanStepColumn], (column, row): GraphCell) -> usize {
-    columns.iter().take(column).map(|step| step.nodes.len()).sum::<usize>() + row
+fn cell_rect((column, row): GraphCell) -> Rect {
+    let frame = column_rect(column, row);
+    Rect::new(frame.x, frame.height, frame.width, flow_card_height(true))
 }
 
-fn cell_of(columns: &[MultiplanStepColumn], id: &str) -> Option<GraphCell> {
+fn flat_index(columns: &[StepColumn], (column, row): GraphCell) -> usize {
+    columns.iter().take(column).map(Vec::len).sum::<usize>() + row
+}
+
+fn cell_of(columns: &[StepColumn], id: &str) -> Option<GraphCell> {
     columns.iter().enumerate().find_map(|(column, step)| {
-        step.nodes.iter().position(|node| node.row.id == id).map(|row| (column, row))
+        step.iter().position(|node| node.row.id == id).map(|row| (column, row))
     })
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MultiplanGraphView {
-    pub columns: Vec<MultiplanStepColumn>,
+    columns: Vec<StepColumn>,
     edges: Vec<MultiplanEdgeView>,
     scene: Scene,
     pub path_line: Option<String>,
@@ -438,7 +424,7 @@ impl MultiplanGraphView {
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &MultiplanGraphNodeView> {
-        self.columns.iter().flat_map(|step| step.nodes.iter())
+        self.columns.iter().flatten()
     }
 
     fn rect_of(&self, id: &str) -> Option<Rect> {
@@ -447,7 +433,7 @@ impl MultiplanGraphView {
     }
 
     fn first_node(&self) -> Option<String> {
-        self.columns.first()?.nodes.first().map(|node| node.row.id.clone())
+        self.columns.first()?.first().map(|node| node.row.id.clone())
     }
 
     fn contains(&self, id: &str) -> bool {
@@ -461,7 +447,7 @@ impl MultiplanGraphView {
             GraphMove::Up => (cell.0, cell.1.checked_sub(1)?),
             GraphMove::Down => (cell.0, cell.1 + 1),
         };
-        self.columns.get(column)?.nodes.get(row).map(|node| node.row.id.clone())
+        self.columns.get(column)?.get(row).map(|node| node.row.id.clone())
     }
 
     fn neighbour(&self, cell: GraphCell, movement: GraphMove) -> Option<GraphCell> {
@@ -496,22 +482,9 @@ impl MultiplanGraphView {
             .iter()
             .zip(&steps)
             .map(|(pr, step)| {
-                let depends_on = graph
-                    .blocking_edges
-                    .iter()
-                    .filter(|edge| edge.to_pr_id == pr.id)
-                    .map(|edge| key_of(&edge.from_pr_id))
-                    .collect::<Result<Vec<_>>>()?;
                 let on_path =
                     critical.is_some_and(|path| path.pr_ids.iter().any(|id| id == &pr.id));
-                Ok((
-                    *step,
-                    MultiplanGraphNodeView {
-                        row: row_view(snapshot, &pr.id)?,
-                        depends_on,
-                        on_path,
-                    },
-                ))
+                Ok((*step, MultiplanGraphNodeView { row: row_view(snapshot, &pr.id)?, on_path }))
             })
             .collect::<Result<Vec<_>>>()?;
         let path_line = critical
@@ -547,7 +520,7 @@ impl MultiplanGraphView {
                 Ok::<_, Error>(copy::multiplan_cycle(&edges.join(", ")))
             })
             .transpose()?;
-        let columns: Vec<MultiplanStepColumn> = (0..steps.len())
+        let columns: Vec<StepColumn> = (0..steps.len())
             .map(|step| {
                 nodes
                     .iter()
@@ -556,11 +529,6 @@ impl MultiplanGraphView {
                     .collect::<Vec<_>>()
             })
             .filter(|members| !members.is_empty())
-            .enumerate()
-            .map(|(index, members)| MultiplanStepColumn {
-                title: copy::multiplan_build_step(index + 1),
-                nodes: members,
-            })
             .collect();
         let tagged = graph
             .blocking_edges
@@ -585,9 +553,7 @@ impl MultiplanGraphView {
         let rects: Vec<Rect> = columns
             .iter()
             .enumerate()
-            .flat_map(|(column, step)| {
-                (0..step.nodes.len()).map(move |row| cell_rect((column, row)))
-            })
+            .flat_map(|(column, step)| (0..step.len()).map(move |row| cell_rect((column, row))))
             .collect();
         let ends: Vec<(usize, usize)> = edges
             .iter()
@@ -611,8 +577,8 @@ impl MultiplanGraphView {
             .iter()
             .enumerate()
             .map(|(column, step)| SceneFrame {
-                rect: column_rect(column, step.nodes.len()),
-                title: copy::multiplan_column_title(&step.title, step.nodes.len()),
+                rect: column_rect(column, step.len()),
+                title: copy::multiplan_column_title(column + 1, step.len()),
             })
             .collect();
         let scene =

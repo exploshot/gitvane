@@ -1,13 +1,10 @@
-use std::cell::Cell;
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{Bounds, Div, Entity, FocusHandle, Pixels, SharedString, div, px};
+use gpui::{Div, Entity, FocusHandle, SharedString, div, px, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, TextEditHandler,
-    badge, badge_scaled, button, count_badge, heading, input_field, meta_text, muted_text,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, MouseDownHandler, SurfaceVariant,
+    TextEditHandler, badge, button, count_badge, heading, input_field, meta_text, muted_text,
     section_title, skeleton_line, surface, text_input, toggle,
 };
 use crate::copy;
@@ -31,8 +28,8 @@ use crate::model::{
     stack_label,
 };
 use crate::molecules::{
-    centred_empty_state, inline_row, multiplan_meta_text, multiplan_queue_row,
-    multiplan_repository_label, multiplan_row, multiplan_section, popover_host, selectable_tab,
+    DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card, inline_row,
+    multiplan_queue_row, multiplan_repository_label, multiplan_section, selectable_tab,
 };
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
@@ -51,7 +48,7 @@ pub struct MultiplanHandlers<'a> {
     pub on_goal_edit: TextEditHandler,
     pub on_goal_apply: ClickHandler,
     pub on_window_open: ClickHandler,
-    pub window_bounds: &'a Rc<Cell<Bounds<Pixels>>>,
+    pub on_window_dismiss: MouseDownHandler,
     pub on_window_edit: &'a dyn Fn(WindowField) -> TextEditHandler,
     pub on_window_day: &'a dyn Fn(i32) -> ClickHandler,
     pub on_window_enabled: ClickHandler,
@@ -75,6 +72,7 @@ struct GoalEdit {
 
 struct WindowEdit<'a> {
     on_open: ClickHandler,
+    on_dismiss: MouseDownHandler,
     on_edit: &'a dyn Fn(WindowField) -> TextEditHandler,
     on_day: &'a dyn Fn(i32) -> ClickHandler,
     on_enabled: ClickHandler,
@@ -229,7 +227,6 @@ fn overview_page(
     search: &Entity<InputState>,
     on_pick: &dyn Fn(&str) -> ClickHandler,
     on_refresh: ClickHandler,
-    window_bounds: Rc<Cell<Bounds<Pixels>>>,
     HeaderEdits { goal, window }: HeaderEdits<'_>,
     on_repository_filter: &dyn Fn(&str) -> ClickHandler,
 ) -> Div {
@@ -244,7 +241,7 @@ fn overview_page(
                 .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
                 .child(muted_text(view.totals.clone())),
         )
-        .child(window_chip(tab, window_bounds, window))
+        .child(window_chip(tab, window))
         .children(tab.approval().map(|status| {
             inline_row().child(muted_text(status.counts.clone())).child(button(
                 ButtonKind::Secondary,
@@ -270,43 +267,48 @@ fn overview_page(
         }))
 }
 
-fn graph_node(
-    node: &MultiplanGraphNodeView,
-    focused: bool,
-    rect: Rect,
-    scale: f32,
-) -> impl IntoElement {
-    surface(SurfaceVariant::Standard)
+fn graph_node(node: &MultiplanGraphNodeView, focused: bool, rect: Rect, scale: f32) -> Div {
+    let palette = theme::palette();
+    flow_node_card(&FlowNodeCard {
+        selector: prefixed_id(MULTIPLAN_NODE_PREFIX, &node.row.id),
+        kind: &node.row.key,
+        label: &node.row.title,
+        meta: node.row.repository.name.clone(),
+        accent: if node.on_path { palette.accent } else { palette.text_muted },
+        bar: node.on_path,
+        rect,
+        selected: focused,
+        state: node.row.pills.first().map(|pill| (pill.tone, pill.label.as_str())),
+        scale,
+    })
+}
+
+fn legend(path_line: Option<&str>) -> Div {
+    let palette = theme::palette();
+    let stroke = |width: f32, colour: u32| {
+        div().w(px(width)).h(px(theme::CANVAS_EDGE_WIDTH_PX)).bg(rgb(colour))
+    };
+    let (dash, gap) = theme::MULTIPLAN_RELATES_DASH_PX;
+    let dashed = div()
+        .flex()
+        .gap(px(gap))
+        .children((0..theme::MULTIPLAN_LEGEND_DASHES).map(|_| stroke(dash, palette.text_faint)));
+    let entry =
+        |swatch: Div, label: SharedString| inline_row().child(swatch).child(meta_text(label));
+    surface(SurfaceVariant::Island)
         .absolute()
-        .left(px(rect.x))
-        .top(px(rect.y))
-        .w(px(rect.width))
-        .h(px(rect.height))
-        .border(px(theme::PANEL_BORDER_PX * scale))
-        .p(px(theme::CANVAS_CARD_PADDING_PX * scale))
-        .rounded(px(theme::CANVAS_CARD_RADIUS_PX * scale))
-        .overflow_hidden()
-        .cursor_pointer()
-        .id(prefixed_id(MULTIPLAN_NODE_PREFIX, &node.row.id))
-        .when(focused, |card| card.shadow(vec![theme::focus_ring_shadow()]))
-        .child(multiplan_row(&node.row, scale))
-        .children((node.on_path || !node.depends_on.is_empty()).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
-                .children(node.on_path.then(|| {
-                    badge_scaled(copy::MULTIPLAN_ON_CRITICAL_PATH, BadgeTone::Warning, scale)
-                }))
-                .children((!node.depends_on.is_empty()).then(|| {
-                    multiplan_meta_text(
-                        copy::multiplan_depends_on(&node.depends_on.join(", ")),
-                        scale,
-                    )
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                }))
+        .left(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .bottom(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .p_2()
+        .flex_row()
+        .gap_3()
+        .child(entry(
+            stroke(theme::MULTIPLAN_LEGEND_SWATCH_PX, palette.text_faint),
+            copy::MULTIPLAN_LEGEND_MUST.into(),
+        ))
+        .child(entry(dashed, copy::MULTIPLAN_LEGEND_RELATED.into()))
+        .children(path_line.map(|line| {
+            entry(stroke(theme::MULTIPLAN_LEGEND_SWATCH_PX, palette.accent), line.to_owned().into())
         }))
 }
 
@@ -328,14 +330,14 @@ fn dependencies(
         Some(graph_node(node, focus == Some(node.row.id.as_str()), rect, canvas.viewport.scale))
     });
     let body =
-        canvas_layers(canvas.viewport, scene, None, cards, canvas.bounds, canvas.on_canvas, false);
+        canvas_layers(canvas.viewport, scene, None, cards, canvas.bounds, canvas.on_canvas, false)
+            .child(legend(view.path_line.as_deref()));
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .gap_3()
         .children(view.nodes().next().is_none().then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
-        .children(view.path_line.clone().map(|line| badge(line, BadgeTone::Warning)))
         .children(view.cycle_line.clone().map(|line| badge(line, BadgeTone::Danger)))
         .child(
             framed_canvas(canvas.focus, canvas.bounds, body, canvas.on_canvas)
@@ -516,19 +518,19 @@ fn window_editor(
 
 fn window_chip(
     tab: &MultiplanTab,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
-    WindowEdit { on_open, on_edit, on_day, on_enabled, on_apply }: WindowEdit<'_>,
+    WindowEdit { on_open, on_dismiss, on_edit, on_day, on_enabled, on_apply }: WindowEdit<'_>,
 ) -> Div {
     let line = match tab.window() {
         Some(window) => copy::multiplan_window(&window.local_start, &window.zone, window.enabled),
         None => copy::MULTIPLAN_NO_WINDOW.to_owned(),
     };
     let open = tab.window_open;
-    popover_host(
+    dropdown_host(
         button(ButtonKind::Secondary, MULTIPLAN_WINDOW_CHIP_ID, line, true, on_open),
         open.then(|| window_editor(tab, on_edit, on_day, on_enabled, on_apply).into_any_element()),
-        bounds,
         theme::MULTIPLAN_WINDOW_POPOVER_WIDTH_PX,
+        DropdownAlign::Start,
+        on_dismiss,
     )
     .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
 }
@@ -554,7 +556,7 @@ fn nearby(
                 .child(
                     div().flex_1().min_w_0().truncate().child(SharedString::from(pr.title.clone())),
                 )
-                .child(multiplan_repository_label(&repository, 1.0))
+                .child(multiplan_repository_label(&repository))
                 .child(button(
                     ButtonKind::Secondary,
                     prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),
@@ -643,7 +645,6 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     handlers.search,
                     handlers.on_pick,
                     handlers.on_refresh,
-                    handlers.window_bounds.clone(),
                     HeaderEdits {
                         goal: GoalEdit {
                             on_open: handlers.on_goal_open,
@@ -652,6 +653,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                         },
                         window: WindowEdit {
                             on_open: handlers.on_window_open,
+                            on_dismiss: handlers.on_window_dismiss,
                             on_edit: handlers.on_window_edit,
                             on_day: handlers.on_window_day,
                             on_enabled: handlers.on_window_enabled,

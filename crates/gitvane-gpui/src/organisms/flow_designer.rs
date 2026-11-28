@@ -40,13 +40,13 @@ pub fn flow_designer(
         .collect();
     let mut cards = visible_cards(scene, viewport, |slot, rect| {
         let card = steps.get(slot)?;
-        Some(flow_node_card(&FlowNodeCard {
+        Some(flow_node_card(&FlowNodeCard::step(
             card,
             rect,
-            selected: model.step() == Some(card.id.as_str()),
-            state: states.get(card.id.as_str()).copied(),
-            scale: viewport.scale,
-        }))
+            model.step() == Some(card.id.as_str()),
+            states.get(card.id.as_str()).copied(),
+            viewport.scale,
+        )))
     });
     let ports = flow_ports(definition, scene, viewport);
     let port_rects: Vec<Rect> = ports.iter().map(|port| port.rect).collect();

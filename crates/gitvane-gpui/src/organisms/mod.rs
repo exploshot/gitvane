@@ -143,7 +143,7 @@ pub use message_list::message_list;
 pub use modal_overlay::{FocusTrap, dismissable_overlay, modal_frame, modal_frame_sized};
 pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
-pub use multiplan_panel::PanelHandlers;
+pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
 pub use node_canvas::{
     CanvasAction, CanvasHandler, HunkSource, NodeCanvas, canvas_layers, framed_canvas, node_canvas,
     visible_cards, wire_layer,
@@ -158,8 +158,7 @@ pub use provider_review::{
 pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
 pub use pull_request_centre::{DismissHandler, PullRequestCentreHandlers, pull_request_centre};
 pub use pull_request_detail::{
-    MultiplanDetailHandlers, PullRequestDetail, multiplan_detail, pull_request_detail,
-    pull_request_detail_empty, pull_request_detail_pane,
+    PullRequestDetail, pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
 };
 pub use pull_request_nav::{PullRequestNavHandlers, PullRequestNavView, pull_request_nav};
 pub use pull_request_preview_panel::pr_preview_panel;

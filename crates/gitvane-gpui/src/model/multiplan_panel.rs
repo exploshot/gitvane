@@ -4,7 +4,8 @@ use shared_errors::Result;
 use shared_types::{
     RepositoryUnavailableReason,
     multiplan::{
-        MultiplanAskRequest, MultiplanPr, MultiplanQuestion, MultiplanQuestionState,
+        MultiplanAskRequest, MultiplanDependency, MultiplanDependencyKind, MultiplanPr,
+        MultiplanPrStatus, MultiplanQuestion, MultiplanQuestionState,
         MultiplanQuestionTransitionRequest, MultiplanRepositoryState, MultiplanSnapshot,
         MultiplanVerifyLocation, MultiplanVerifyOutcome,
     },
@@ -102,8 +103,21 @@ pub struct MultiplanVerifyCheckView {
     pub evidence: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiplanDetailState {
+    Question,
+    Approval,
+    Verify,
+    Ready,
+    Running,
+    Waiting,
+}
+
+pub type MultiplanLink = (String, String);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanPanelView {
+    pub state: MultiplanDetailState,
     pub heading: String,
     pub read: PillView,
     pub repository: Option<MultiplanRepositoryNotice>,
@@ -115,6 +129,26 @@ pub struct MultiplanPanelView {
     pub ask: Option<AskDraft>,
     pub can_ask: bool,
     pub can_mark_read: bool,
+    pub depends_on: Vec<MultiplanLink>,
+    pub unblocks: Vec<MultiplanLink>,
+}
+
+type DependencyEnds = fn(&MultiplanDependency) -> (&str, &str);
+
+fn links(
+    snapshot: &MultiplanSnapshot,
+    pr: &MultiplanPr,
+    ends: DependencyEnds,
+) -> Vec<MultiplanLink> {
+    snapshot
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.kind != MultiplanDependencyKind::Relates)
+        .map(ends)
+        .filter(|(own, _)| *own == pr.id)
+        .filter_map(|(_, other)| snapshot.prs.iter().find(|linked| linked.id == other))
+        .map(|linked| (linked.id.clone(), linked.key.clone()))
+        .collect()
 }
 
 fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryNotice> {
@@ -243,7 +277,19 @@ impl MultiplanTab {
                 .map(|question| question_view(snapshot, question, &self.panel, locked))
                 .collect::<Vec<_>>()
         };
+        let open = group(MultiplanQuestionState::Open);
+        let pending = self.approval().is_some_and(|view| view.show_confirm);
         Some(MultiplanPanelView {
+            state: match pr.status {
+                _ if !open.is_empty() => MultiplanDetailState::Question,
+                _ if pending => MultiplanDetailState::Approval,
+                MultiplanPrStatus::NeedsFix => MultiplanDetailState::Verify,
+                MultiplanPrStatus::NotStarted => MultiplanDetailState::Ready,
+                MultiplanPrStatus::InProgress => MultiplanDetailState::Running,
+                MultiplanPrStatus::WaitsYou
+                | MultiplanPrStatus::ReadyMerge
+                | MultiplanPrStatus::Merged => MultiplanDetailState::Waiting,
+            },
             heading: copy::multiplan_dotted(&pr.key, &pr.title),
             read: read_pill(snapshot, pr),
             repository,
@@ -257,13 +303,19 @@ impl MultiplanTab {
                     evidence: check.evidence.clone(),
                 })
                 .collect(),
-            open: group(MultiplanQuestionState::Open),
+            open,
             answered: group(MultiplanQuestionState::Answered),
             suggested: group(MultiplanQuestionState::Suggested),
             note: self.panel.note.clone(),
             ask: self.panel.ask.open.then(|| self.panel.ask.clone()),
             can_ask: !locked,
             can_mark_read: !self.busy,
+            depends_on: links(snapshot, pr, |dependency| {
+                (dependency.to_pr_id.as_str(), dependency.from_pr_id.as_str())
+            }),
+            unblocks: links(snapshot, pr, |dependency| {
+                (dependency.from_pr_id.as_str(), dependency.to_pr_id.as_str())
+            }),
         })
     }
 

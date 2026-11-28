@@ -33,10 +33,10 @@ fn has_meta(node: &FlowNode) -> bool {
     node.settings.role.is_some() || node.settings.provider.is_some()
 }
 
-fn node_height(node: &FlowNode) -> f32 {
+pub fn flow_card_height(meta: bool) -> f32 {
     let rows =
         [theme::FLOW_NODE_KIND_ROW_PX, theme::FLOW_NODE_LABEL_ROW_PX, theme::FLOW_NODE_META_ROW_PX];
-    let shown = if has_meta(node) { rows.len() } else { rows.len() - 1 };
+    let shown = if meta { rows.len() } else { rows.len() - 1 };
     let gaps = (shown - 1) as f32 * theme::CANVAS_CARD_GAP_PX;
     rows.iter().take(shown).sum::<f32>() + gaps + 2.0 * (theme::CANVAS_CARD_PADDING_PX + 1.0)
 }
@@ -51,7 +51,7 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
                 node.position.x as f32,
                 node.position.y as f32,
                 theme::FLOW_NODE_WIDTH_PX,
-                node_height(node),
+                flow_card_height(has_meta(node)),
             )
         })
         .collect();

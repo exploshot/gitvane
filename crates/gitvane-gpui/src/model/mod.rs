@@ -209,7 +209,9 @@ pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};
-pub use flow_canvas::{DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene};
+pub use flow_canvas::{
+    DragOutcome, FlowCanvasSession, FlowPort, flow_card_height, flow_ports, flow_scene,
+};
 pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
 pub use flow_library::{
     FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name, flow_version_label,
@@ -299,17 +301,17 @@ pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, M
 pub use multiplan::{
     GraphKey, GraphMove, MultiplanAnalysisView, MultiplanBoardView, MultiplanChoice,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNextView,
-    MultiplanRepositoryLabel, MultiplanRowView, MultiplanSection, MultiplanStepColumn,
-    MultiplanTab, WindowField, available_stacks,
+    MultiplanRepositoryLabel, MultiplanRowView, MultiplanSection, MultiplanTab, WindowField,
+    available_stacks,
 };
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,
     ensure_build_started,
 };
 pub use multiplan_panel::{
-    AskAction, AskDraft, AskField, MultiplanOptionView, MultiplanPanelInput, MultiplanPanelView,
-    MultiplanQuestionView, MultiplanRepositoryNotice, MultiplanVerifyCheckView, QuestionAction,
-    RepositoryAction,
+    AskAction, AskDraft, AskField, MultiplanDetailState, MultiplanLink, MultiplanOptionView,
+    MultiplanPanelInput, MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice,
+    MultiplanVerifyCheckView, QuestionAction, RepositoryAction,
 };
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,

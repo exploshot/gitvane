@@ -8,9 +8,9 @@ use gitvane_core::dashboard_pull_requests::{
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Bounds, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Render, ScrollHandle, WeakEntity, Window, div,
+    MouseUpEvent, Render, ScrollHandle, WeakEntity, Window, div,
 };
 use shared_errors::Result;
 use shared_types::provider::ProviderKind;
@@ -111,7 +111,6 @@ pub struct PullRequestPanel {
     announced_notices: Vec<MessageKey>,
     multiplan: MultiplanTab,
     graph_bounds: CanvasBounds,
-    window_bounds: Rc<Cell<Bounds<Pixels>>>,
     graph_focus: FocusHandle,
     multiplan_generation: u64,
     query: String,
@@ -148,7 +147,6 @@ impl PullRequestPanel {
             announced_notices: Vec::new(),
             multiplan: MultiplanTab::default(),
             graph_bounds: Rc::new(Cell::new(Rect::default())),
-            window_bounds: Rc::new(Cell::new(Bounds::default())),
             graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
             query: String::new(),
@@ -817,7 +815,10 @@ impl Render for PullRequestPanel {
                     on_goal_open: on_panel(Self::open_multiplan_goal),
                     on_goal_edit: on_edit(MultiplanTab::set_goal),
                     on_goal_apply: on_panel(Self::change_multiplan_goal),
-                    window_bounds: &self.window_bounds,
+                    on_window_dismiss: Box::new(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.multiplan.window_open = false;
+                        cx.notify()
+                    })),
                     on_window_open: on_panel(Self::toggle_multiplan_window_editor),
                     on_window_edit: &on_window_edit,
                     on_window_day: &on_window_day,
@@ -845,16 +846,16 @@ impl Render for PullRequestPanel {
                     MultiplanDetailHandlers {
                         on_pick: &on_pick,
                         on_close: on_panel(Self::close_multiplan_pr),
-                        on_confirm: on_panel(Self::toggle_multiplan_confirm),
-                        on_approve: on_panel(Self::approve_multiplan_pr),
-                        on_start: on_panel(Self::start_multiplan_pr_build),
+                        on_mark_read: on_panel(Self::mark_multiplan_read),
+                        on_repository: on_panel(Self::open_multiplan_repository),
                         panel: PanelHandlers {
                             on_action: &on_question,
                             on_ask: &on_ask,
                             on_ask_edit: &on_ask_edit,
                             on_note: on_edit(MultiplanTab::set_note),
-                            on_mark_read: on_panel(Self::mark_multiplan_read),
-                            on_repository: on_panel(Self::open_multiplan_repository),
+                            on_confirm: on_panel(Self::toggle_multiplan_confirm),
+                            on_approve: on_panel(Self::approve_multiplan_pr),
+                            on_start: on_panel(Self::start_multiplan_pr_build),
                         },
                     },
                 )

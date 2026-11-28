@@ -163,9 +163,11 @@ pub const MULTIPLAN_OUTCOME_PLANNED: &str = "Planned";
 pub const MULTIPLAN_OUTCOME_RUNNING: &str = "Running";
 pub const MULTIPLAN_OUTCOME_PASSED: &str = "Passed";
 pub const MULTIPLAN_OUTCOME_FAILED: &str = "Failed";
-pub const MULTIPLAN_PANEL_OPEN: &str = "Open questions";
 pub const MULTIPLAN_PANEL_ANSWERED: &str = "Answered questions";
 pub const MULTIPLAN_PANEL_SUGGESTIONS: &str = "Suggestions";
+pub const MULTIPLAN_DEPENDS_ON: &str = "Depends on";
+pub const MULTIPLAN_UNBLOCKS: &str = "Unblocks";
+pub const MULTIPLAN_RUNNING: &str = "Building in a sandbox. Progress is in Background jobs.";
 pub const MULTIPLAN_NOTE_PLACEHOLDER: &str = "Optional note for the answer";
 pub const MULTIPLAN_ANSWER_ACTION: &str = "Answer";
 pub const MULTIPLAN_REOPEN_ACTION: &str = "Reopen";
@@ -241,7 +243,8 @@ pub const MULTIPLAN_SECTION_OVERVIEW: &str = "Overview";
 pub const MULTIPLAN_SECTION_DEPENDENCIES: &str = "Dependencies";
 pub const MULTIPLAN_GRAPH_EMPTY: &str = "No dependencies yet";
 pub const MULTIPLAN_GRAPH_ARROW: &str = " → ";
-pub const MULTIPLAN_ON_CRITICAL_PATH: &str = "Critical path";
+pub const MULTIPLAN_LEGEND_MUST: &str = "Must merge first";
+pub const MULTIPLAN_LEGEND_RELATED: &str = "Related";
 
 pub fn multiplan_critical_path(keys: &str, minutes: i64) -> String {
     format!("Critical path {keys} · {minutes} min")
@@ -251,14 +254,6 @@ pub fn multiplan_cycle(edges: &str) -> String {
     format!("Blocking cycle {edges}")
 }
 
-pub fn multiplan_build_step(number: usize) -> String {
-    format!("Build step {number}")
-}
-
-pub fn multiplan_column_title(title: &str, count: usize) -> String {
-    format!("{title} ({count})")
-}
-
-pub fn multiplan_depends_on(keys: &str) -> String {
-    format!("Depends on {keys}")
+pub fn multiplan_column_title(step: usize, count: usize) -> String {
+    format!("Build step {step} · {}", plural(count, "item", "items"))
 }

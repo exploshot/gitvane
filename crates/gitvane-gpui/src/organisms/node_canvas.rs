@@ -8,13 +8,14 @@ use gpui::{
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, action_click, button, control_button, edge_layer,
-    skeleton_line,
+    meta_text, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
     KEY_BACKSPACE, KEY_DELETE, KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO,
     NODE_CANVAS_ANALYSE_ID, NODE_CANVAS_FIT_ID, NODE_CANVAS_FIT_WIDTH_ID,
     NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
+    NODE_CANVAS_ZOOM_IN_ID, NODE_CANVAS_ZOOM_OUT_ID,
 };
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
@@ -222,7 +223,24 @@ fn minimap_layer(
     )
 }
 
-fn fit_control(fit_width: bool, on_action: &CanvasHandler) -> Div {
+fn fit_control(
+    viewport: &Viewport,
+    bounds: &CanvasBounds,
+    fit_width: bool,
+    on_action: &CanvasHandler,
+) -> Div {
+    let at = canvas_centre(bounds);
+    let zoom = |id: &'static str, glyph, tooltip: &'static str, direction| {
+        let action = CanvasAction::Zoom { direction, at };
+        control_button(id, glyph, None, tooltip.into(), true, action_click(on_action, action))
+            .debug_selector(move || id.to_owned())
+    };
+    let percent = div()
+        .min_w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(meta_text(copy::percent_label(viewport.zoom_percent())));
     let width = fit_width.then(|| {
         control_button(
             NODE_CANVAS_FIT_WIDTH_ID,
@@ -241,6 +259,9 @@ fn fit_control(fit_width: bool, on_action: &CanvasHandler) -> Div {
         .flex()
         .gap(px(theme::TOOLBAR_GAP_PX))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(zoom(NODE_CANVAS_ZOOM_OUT_ID, IconName::Minus, copy::SHORTCUT_ZOOM_OUT_LABEL, -1))
+        .child(percent)
+        .child(zoom(NODE_CANVAS_ZOOM_IN_ID, IconName::Plus, copy::SHORTCUT_ZOOM_IN_LABEL, 1))
         .children(width)
         .child(
             control_button(
@@ -401,7 +422,7 @@ pub fn canvas_layers(
         .children(cards)
         .children(pinned)
         .children(minimap_layer(viewport, scene, viewport.size, on_action, bounds))
-        .child(fit_control(fit_width, on_action))
+        .child(fit_control(viewport, bounds, fit_width, on_action))
 }
 
 pub fn wire_layer(wire: (Point2, Point2)) -> Div {

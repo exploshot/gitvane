@@ -4,7 +4,9 @@ use crate::target::Target;
 use crate::views;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::{CommitNode, DiffFile, DiffTarget, GraphPageRequest, GraphSeedFilter};
+use shared_types::{
+    CommitNode, DiffFile, DiffFileStats, DiffTarget, GraphPageRequest, GraphSeedFilter,
+};
 use std::path::{Component, Path};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -17,6 +19,8 @@ const INVALID_TREE_PATH: &str = "revision path must be relative and contain no '
 struct ShowResult {
     commit: CommitNode,
     files: Vec<DiffFile>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stats: Vec<DiffFileStats>,
 }
 
 #[derive(Serialize)]
@@ -25,7 +29,12 @@ struct ShowListing {
     data: ShowResult,
 }
 
-pub async fn run(target: &Target, revision: &str, no_patch: bool) -> Result<Output, Failure> {
+pub async fn run(
+    target: &Target,
+    revision: &str,
+    no_patch: bool,
+    stat: bool,
+) -> Result<Output, Failure> {
     if let Some((revision, path)) = revision.split_once(':') {
         return file_at_revision(target, revision, path).await;
     }
@@ -53,7 +62,10 @@ pub async fn run(target: &Target, revision: &str, no_patch: bool) -> Result<Outp
         );
         return Output::new(
             COMMAND,
-            &ShowListing { operation: COMMAND, data: ShowResult { commit, files: Vec::new() } },
+            &ShowListing {
+                operation: COMMAND,
+                data: ShowResult { commit, files: Vec::new(), stats: Vec::new() },
+            },
             text,
         );
     }
@@ -61,6 +73,32 @@ pub async fn run(target: &Target, revision: &str, no_patch: bool) -> Result<Outp
         Some(parent) => DiffTarget::TreeToTree { old_sha: parent.clone(), new_sha: sha },
         None => DiffTarget::EmptyTreeToTree { new_sha: sha },
     };
+    if stat {
+        let result = target
+            .read(ReadOperation::DiffStats {
+                target: diff_target,
+                paths: Vec::new(),
+                tracked_only: true,
+            })
+            .await?;
+        let ReadResult::DiffStats(stats) = result else {
+            return Err(result_mismatch(COMMAND));
+        };
+        let text = format!(
+            "{COMMIT_PREFIX}{}\n{}\n\n{}",
+            views::sanitize(&commit.sha),
+            views::sanitize(&commit.summary),
+            views::diff_stats(&stats)
+        );
+        return Output::new(
+            COMMAND,
+            &ShowListing {
+                operation: COMMAND,
+                data: ShowResult { commit, files: Vec::new(), stats },
+            },
+            text,
+        );
+    }
     let result =
         target.read_diff_with_progress(ReadOperation::Diff { target: diff_target }).await?;
     let ReadResult::Diff(mut files) = result else {
@@ -79,7 +117,7 @@ pub async fn run(target: &Target, revision: &str, no_patch: bool) -> Result<Outp
         .for_each(|line| line.raw_content.clear());
     Output::new(
         COMMAND,
-        &ShowListing { operation: COMMAND, data: ShowResult { commit, files } },
+        &ShowListing { operation: COMMAND, data: ShowResult { commit, files, stats: Vec::new() } },
         text,
     )
 }

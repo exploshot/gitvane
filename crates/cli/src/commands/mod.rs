@@ -373,8 +373,10 @@ pub enum Command {
     Show {
         #[arg(help = "Revision to show", value_parser = crate::parse_text)]
         revision: String,
-        #[arg(long, help = "Show commit metadata without the patch")]
+        #[arg(long, help = "Show commit metadata without the patch", conflicts_with = "stat")]
         no_patch: bool,
+        #[arg(long, help = "Show per-file change counts instead of the patch")]
+        stat: bool,
     },
     #[command(about = GRAPH_ABOUT)]
     Graph {
@@ -1034,7 +1036,9 @@ async fn dispatch(
         Command::MergeBase { ancestor, descendant, .. } => {
             revision::is_ancestor(target, &ancestor, &descendant).await
         }
-        Command::Show { revision, no_patch } => show::run(target, &revision, no_patch).await,
+        Command::Show { revision, no_patch, stat } => {
+            show::run(target, &revision, no_patch, stat).await
+        }
         Command::Graph { command: Some(command), limit, cursor, solo_ref, hidden_ref, pinned } => {
             if limit.is_some()
                 || cursor.is_some()

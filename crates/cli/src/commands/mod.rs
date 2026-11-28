@@ -502,7 +502,7 @@ pub enum Command {
     Restore {
         #[arg(value_name = "PATH", required = true, help = stage::PATH_HELP, value_parser = crate::parse_text)]
         paths: Vec<String>,
-        #[arg(long, help = git::CONFIRM_HELP)]
+        #[arg(long, help = stage::RESTORE_CONFIRM_HELP)]
         yes: bool,
     },
     #[command(about = COMMIT_ABOUT)]

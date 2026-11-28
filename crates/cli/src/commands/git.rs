@@ -72,7 +72,7 @@ const PATCH_HELP: &str = "Git diff text to apply";
 const OID_HELP: &str = "Commit object id";
 const REF_HELP: &str = "Target revision";
 const HUNK_ID_HELP: &str = "Digest checked id from gv diff --hunks";
-pub(crate) const CONFIRM_HELP: &str = "Confirm after reviewing the plan or diff";
+const CONFIRM_HELP: &str = "Confirm after reviewing the plan or diff";
 const BASE_HELP: &str = "First commit object id";
 const HEAD_HELP: &str = "Second commit object id";
 const INPUT_FILE_HELP: &str = "Read input from a file, or - for standard input";
@@ -417,7 +417,7 @@ fn read_bounded(source: impl Read, limit: usize) -> Result<String, Failure> {
         .map_err(|_| Error::Validation { reason: INPUT_NOT_UTF8.to_owned() }.into())
 }
 
-pub(crate) fn confirmed(yes: bool) -> Result<(), Failure> {
+fn confirmed(yes: bool) -> Result<(), Failure> {
     if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
 }
 

@@ -14,6 +14,9 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const STAGE_COMMAND: &str = "stage";
 const UNSTAGE_COMMAND: &str = "unstage";
 const RESTORE_COMMAND: &str = "restore";
+const RESTORED: &str = "Restored";
+const RESTORE_CONFIRM_REQUIRED: &str = "restore discards working-tree changes and requires --yes";
+pub const RESTORE_CONFIRM_HELP: &str = "Confirm discarding the working-tree changes";
 pub const PATH_HELP: &str = "File path relative to the current directory";
 pub const ALL_HELP: &str = "Stage the whole worktree, like . from the repository root";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
@@ -135,14 +138,16 @@ pub async fn unstage(args: PathsArgs, exact: bool, target: &Target) -> Result<Ou
 }
 
 pub async fn restore(paths: Vec<String>, yes: bool, target: &Target) -> Result<Output, Failure> {
-    super::git::confirmed(yes)?;
+    if !yes {
+        return Err(Error::Validation { reason: RESTORE_CONFIRM_REQUIRED.to_owned() }.into());
+    }
     let paths =
         paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
     let result = target.mutate(MutationOperation::RestorePaths { paths }).await?;
     let MutationResult::RestorePaths(paths) = result else {
         return Err(crate::reply::result_mismatch(RESTORE_COMMAND));
     };
-    let text = views::restored(&paths);
+    let text = views::path_action(RESTORED, &paths);
     Output::new(RESTORE_COMMAND, &StageOutcome { paths }, text)
 }
 

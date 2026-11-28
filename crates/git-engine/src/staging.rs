@@ -173,13 +173,9 @@ pub fn unstage_paths_with_retry(
         for path in paths {
             validated_index_entry_path(&repo, path)?;
             let relative = crate::validation::validated_path(path)?;
-            let mut directory_prefix = relative.as_os_str().as_bytes().to_vec();
-            directory_prefix.push(PATHSPEC_DIRECTORY_MARKER as u8);
             let mut matched = false;
             for entry in original.iter().chain(index.iter()) {
-                if entry.path.as_slice() == relative.as_os_str().as_bytes()
-                    || entry.path.starts_with(&directory_prefix)
-                {
+                if literal_pathspec_covers(relative.as_os_str().as_bytes(), &entry.path) {
                     matching_paths.insert(PathBuf::from(OsStr::from_bytes(&entry.path)));
                     matched = true;
                 }
@@ -627,11 +623,11 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, E
     index.read(true).map_err(|err| staging_err("index_read", err))?;
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force().update_index(false).disable_pathspec_match(true);
+    let mut specs = Vec::with_capacity(paths.len());
     for path in paths {
         let spec = validated_pathspec(path)?;
         if !spec.is_empty() {
             validated_index_entry_path(&repo, path)?;
-            checkout.path(spec.as_slice());
         }
         let mut covered = index
             .iter()
@@ -645,6 +641,12 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, E
                 operation: "restore_paths",
                 detail: format!("{UNMERGED_PATH}: {path}"),
             });
+        }
+        specs.push(spec);
+    }
+    if specs.iter().all(|spec| !spec.is_empty()) {
+        for spec in &specs {
+            checkout.path(spec.as_slice());
         }
     }
     repo.checkout_index(Some(&mut index), Some(&mut checkout))

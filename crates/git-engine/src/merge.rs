@@ -32,11 +32,7 @@ const ARGUMENT_TERMINATOR: &str = "--";
 const WORKING_DIRECTORY_FLAG: &str = "-C";
 const REPOSITORY_PATH_REQUIRED: &str = "merge requires a repository worktree";
 const HEAD: &str = "HEAD";
-const NOT_FAST_FORWARD: &str =
-    "the current tip is not an ancestor of the target; diverged commits: ";
-const DIVERGED_COMMIT_SEPARATOR: &str = ", ";
-const TRUNCATION_MARKER: &str = "...";
-const MAX_REPORTED_DIVERGED_COMMITS: usize = 20;
+const NOT_FAST_FORWARD: &str = "the current tip is not an ancestor of the target";
 const INVALID_MESSAGE: &str = "merge message contains NUL";
 const BLANK_MESSAGE: &str = "merge message is blank";
 const INVALID_STATE: &str = "repository is not in a merge";
@@ -87,7 +83,6 @@ pub fn start_fast_forward_merge(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
-    require_fast_forward(repo_path, revision)?;
     run_merge(repo_path, revision, Some(FF_ONLY), message, environment, policy)
 }
 
@@ -121,6 +116,14 @@ fn run_merge(
         capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
     let after = open_repository(repo_path)?;
     if !output.status.success() {
+        let refusal = if flag == Some(FF_ONLY) && after.state() == RepositoryState::Clean {
+            diverged_refusal(repo_path, revision)?
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            return Err(refusal);
+        }
         return paused_merge_or_error(&after, &output, policy);
     }
     let oid = head_oid(&after)?;
@@ -140,7 +143,7 @@ fn run_merge(
     })
 }
 
-fn require_fast_forward(repo_path: &str, revision: &str) -> Result<(), Error> {
+fn diverged_refusal(repo_path: &str, revision: &str) -> Result<Option<Error>, Error> {
     let target = Oid::from_str(&crate::revision::resolve_revision(repo_path, revision)?)
         .map_err(|error| git_err(MERGE, error))?;
     let repo = open_repository(repo_path)?;
@@ -150,23 +153,12 @@ fn require_fast_forward(repo_path: &str, revision: &str) -> Result<(), Error> {
         repo.graph_descendant_of(descendant, ancestor).map_err(|error| git_err(MERGE, error))
     };
     if head == target || descends(head, target)? || descends(target, head)? {
-        return Ok(());
+        return Ok(None);
     }
-    let mut walk = repo.revwalk().map_err(|error| git_err(MERGE, error))?;
-    walk.push(head).map_err(|error| git_err(MERGE, error))?;
-    walk.hide(target).map_err(|error| git_err(MERGE, error))?;
-    let mut diverged = walk
-        .take(MAX_REPORTED_DIVERGED_COMMITS + 1)
-        .map(|oid| oid.map(|oid| oid.to_string()).map_err(|error| git_err(MERGE, error)))
-        .collect::<Result<Vec<_>, _>>()?;
-    if diverged.len() > MAX_REPORTED_DIVERGED_COMMITS {
-        diverged.truncate(MAX_REPORTED_DIVERGED_COMMITS);
-        diverged.push(TRUNCATION_MARKER.to_owned());
-    }
-    Err(Error::BranchFastForwardRefused {
+    Ok(Some(Error::BranchFastForwardRefused {
         branch_name: head_ref.shorthand().map_err(|error| git_err(HEAD, error))?.to_owned(),
-        detail: format!("{NOT_FAST_FORWARD}{}", diverged.join(DIVERGED_COMMIT_SEPARATOR)),
-    })
+        detail: NOT_FAST_FORWARD.to_owned(),
+    }))
 }
 
 pub(crate) fn fast_forward_merge(

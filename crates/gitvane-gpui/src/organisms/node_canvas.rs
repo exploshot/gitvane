@@ -513,6 +513,33 @@ pub fn node_canvas(props: &NodeCanvas<'_>, on_action: &CanvasHandler) -> Div {
     canvas_frame(props.focus, props.bounds, body, on_action)
 }
 
+pub fn visible_cards<E: IntoElement>(
+    scene: &Scene,
+    viewport: &Viewport,
+    mut build: impl FnMut(usize, Rect) -> Option<E>,
+) -> Vec<AnyElement> {
+    visible_indices(&scene.nodes, viewport, CULL_MARGIN_PX)
+        .into_iter()
+        .filter_map(|slot| build(slot, viewport.screen_rect(scene.nodes.get(slot)?)))
+        .map(IntoElement::into_any_element)
+        .collect()
+}
+
+pub fn framed_canvas(
+    focus: &FocusHandle,
+    bounds: &CanvasBounds,
+    body: Div,
+    on_action: &CanvasHandler,
+) -> Div {
+    div()
+        .flex()
+        .overflow_hidden()
+        .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
+        .border_1()
+        .border_color(rgb(theme::palette().border))
+        .child(canvas_frame(focus, bounds, body, on_action))
+}
+
 pub fn canvas_frame(
     focus: &FocusHandle,
     bounds: &CanvasBounds,

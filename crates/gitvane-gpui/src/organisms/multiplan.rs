@@ -24,16 +24,16 @@ use crate::element_ids::{
     multiplan_switch_id,
 };
 use crate::model::{
-    CULL_MARGIN_PX, CanvasBounds, MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView,
+    CanvasBounds, MultiplanAnalysisView, MultiplanApprovalView, MultiplanBoardView,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNearbyView,
     MultiplanSection, MultiplanSummaryView, MultiplanTab, QuestionAction, Rect, Viewport,
-    WindowField, stack_label, visible_indices,
+    WindowField, stack_label,
 };
 use crate::molecules::{
     centred_empty_state, multiplan_board_row, multiplan_rank_row, multiplan_row, multiplan_section,
 };
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
-use crate::organisms::{CanvasHandler, canvas_frame, canvas_layers};
+use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
 
 pub struct MultiplanHandlers<'a> {
@@ -348,18 +348,10 @@ fn dependencies(
     side: Option<Div>,
 ) -> Div {
     let scene = view.scene();
-    let nodes: Vec<&MultiplanGraphNodeView> = view.nodes().collect();
-    let cards = visible_indices(&scene.nodes, canvas.viewport, CULL_MARGIN_PX)
-        .into_iter()
-        .filter_map(|slot| {
-            let node = nodes.get(slot)?;
-            let rect = canvas.viewport.screen_rect(scene.nodes.get(slot)?);
-            Some(
-                graph_node(node, focus == Some(node.row.id.as_str()), &rect, canvas.viewport.scale)
-                    .into_any_element(),
-            )
-        })
-        .collect();
+    let cards = visible_cards(scene, canvas.viewport, |slot, rect| {
+        let node = view.nodes().nth(slot)?;
+        Some(graph_node(node, focus == Some(node.row.id.as_str()), &rect, canvas.viewport.scale))
+    });
     let body =
         canvas_layers(canvas.viewport, scene, None, cards, canvas.bounds, canvas.on_canvas, false);
     div()
@@ -376,16 +368,10 @@ fn dependencies(
                 .items_start()
                 .gap_3()
                 .child(
-                    div()
-                        .flex()
+                    framed_canvas(canvas.focus, canvas.bounds, body, canvas.on_canvas)
                         .flex_1()
                         .min_w_0()
-                        .h(px(theme::MULTIPLAN_GRAPH_HEIGHT_PX))
-                        .overflow_hidden()
-                        .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
-                        .border_1()
-                        .border_color(rgb(theme::palette().border))
-                        .child(canvas_frame(canvas.focus, canvas.bounds, body, canvas.on_canvas)),
+                        .h(px(theme::MULTIPLAN_GRAPH_HEIGHT_PX)),
                 )
                 .children(side),
         )

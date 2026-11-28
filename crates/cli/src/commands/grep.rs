@@ -9,7 +9,8 @@ const NEWLINE: char = '\n';
 const SEPARATOR: char = ':';
 const TRUNCATED_NOTE: &str = "results truncated at the match or scan limit";
 const LINES_TRUNCATED_NOTE: &str = "long lines truncated";
-const SKIPPED_NOTE: &str = "files skipped (binary, oversized, unreadable or non-UTF-8)";
+const SKIPPED_NOTE: &str =
+    "files skipped (binary, oversized, unavailable, changed, unsupported or non-UTF-8 path)";
 
 fn incomplete_warning(report: &GrepReport) -> Option<String> {
     let mut notes = Vec::new();

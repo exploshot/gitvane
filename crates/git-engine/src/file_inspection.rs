@@ -158,6 +158,7 @@ pub(crate) fn walk_entries<T>(
     tree: &Tree<'_>,
     recursive: bool,
     limit: usize,
+    operation: &'static str,
     overflow: Error,
     mut map: impl FnMut(&str, &git2::TreeEntry<'_>) -> T,
 ) -> Result<Vec<T>, Error> {
@@ -185,7 +186,7 @@ pub(crate) fn walk_entries<T>(
     if found.len() > limit {
         return Err(overflow);
     }
-    walked.map_err(|error| git_err(OPERATION, error))?;
+    walked.map_err(|error| git_err(operation, error))?;
     Ok(found)
 }
 
@@ -199,6 +200,7 @@ pub(crate) fn tracked_files(
             &revision_tree(repo, revision)?,
             true,
             MAX_TRACKED_FILES,
+            OPERATION,
             too_many,
             |root, entry| TrackedFile {
                 path: [root.as_bytes(), entry.name_bytes()].concat(),

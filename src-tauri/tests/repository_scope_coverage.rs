@@ -403,7 +403,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "BranchesContaining",
         "list_branches_containing",
         "../crates/cli/src/commands/branch.rs",
-        "list_containing",
+        "list",
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 50;

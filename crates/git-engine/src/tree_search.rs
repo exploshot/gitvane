@@ -69,6 +69,7 @@ pub(crate) fn collect_entries(
         tree,
         recursive,
         MAX_TREE_ENTRIES,
+        OPERATION,
         refused(prefix, TREE_TOO_LARGE),
         |root, item| {
             let path = format!("{prefix}{root}{}", utf8_path(item.name_bytes())?);
@@ -129,11 +130,19 @@ fn search_lines(
     }
 }
 
-fn working_content(root: &Path, path: &str) -> Option<Vec<u8>> {
-    inspect_working_image_at(root, path).ok().and_then(|inspection| match inspection {
-        WorkingImageInspection::Ready(inspection) => Some(inspection.bytes),
-        WorkingImageInspection::TooLarge { .. } | WorkingImageInspection::Unavailable(_) => None,
-    })
+fn working_content(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
+    match inspect_working_image_at(root, path) {
+        Ok(WorkingImageInspection::Ready(inspection)) => Ok(Some(inspection.bytes)),
+        Ok(WorkingImageInspection::TooLarge { .. } | WorkingImageInspection::Unavailable(_)) => {
+            Ok(None)
+        }
+        Err(
+            Error::WorkingFileStale { .. }
+            | Error::WorkingFileUnsupported { .. }
+            | Error::Validation { .. },
+        ) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub fn grep_tree(
@@ -184,7 +193,7 @@ pub fn grep_tree(
                 }
             }
             Some(root) => {
-                working = working_content(root, &path);
+                working = working_content(root, &path)?;
                 working.as_deref()
             }
         };

@@ -514,14 +514,12 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
             }
         }
         BranchCommand::List { contained_in_remote: false, contains: None } => {
-            list(target, ReadOperation::Branches {}).await
+            list(target, None).await
         }
         BranchCommand::List { contained_in_remote: true, contains: None } => {
             list_contained(target).await
         }
-        BranchCommand::List { contains: Some(revision), .. } => {
-            list(target, ReadOperation::BranchesContaining { revision }).await
-        }
+        BranchCommand::List { contains: Some(revision), .. } => list(target, Some(revision)).await,
         BranchCommand::Create { name, start, checkout } => {
             create(target, name, start, checkout).await
         }
@@ -848,7 +846,11 @@ async fn cleanup_branches(
     }
 }
 
-async fn list(target: &Target, operation: ReadOperation) -> Result<Output, Failure> {
+async fn list(target: &Target, contains: Option<String>) -> Result<Output, Failure> {
+    let operation = match contains {
+        Some(revision) => ReadOperation::BranchesContaining { revision },
+        None => ReadOperation::Branches {},
+    };
     let result = target.read(operation).await?;
     let ReadResult::Branches(branches) = &result else {
         return Err(result_mismatch(LIST_COMMAND));

@@ -320,8 +320,16 @@ fn repository_label(pr: &MultiplanPr) -> String {
     }
 }
 
+pub(super) fn missing_pr() -> Error {
+    invalid(copy::MULTIPLAN_MISSING_PR)
+}
+
 pub(super) fn find_pr<'a>(snapshot: &'a MultiplanSnapshot, id: &str) -> Result<&'a MultiplanPr> {
-    snapshot.prs.iter().find(|pr| pr.id == id).ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))
+    snapshot
+        .prs
+        .iter()
+        .find(|pr| pr.id == id)
+        .ok_or_else(|| Error::Validation { reason: copy::multiplan_missing_pr(id) })
 }
 
 fn row_view(snapshot: &MultiplanSnapshot, id: &str) -> Result<MultiplanRowView> {
@@ -487,7 +495,7 @@ impl MultiplanGraphView {
                 .iter()
                 .find(|pr| pr.id == id)
                 .map(|pr| pr.key.clone())
-                .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))
+                .ok_or_else(missing_pr)
         };
         let steps = build_steps(graph);
         let nodes = graph
@@ -534,7 +542,7 @@ impl MultiplanGraphView {
                             .blocking_edges
                             .iter()
                             .find(|edge| &edge.id == id)
-                            .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+                            .ok_or_else(missing_pr)?;
                         Ok(format!(
                             "{}{}{}",
                             key_of(&edge.from_pr_id)?,
@@ -568,8 +576,7 @@ impl MultiplanGraphView {
             .chain(graph.relates_edges.iter().map(|edge| (edge, true)));
         let mut edges = Vec::new();
         for (edge, relates) in tagged {
-            let cell =
-                |id: &str| cell_of(&columns, id).ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR));
+            let cell = |id: &str| cell_of(&columns, id).ok_or_else(missing_pr);
             edges.push(MultiplanEdgeView {
                 from: cell(&edge.from_pr_id)?,
                 to: cell(&edge.to_pr_id)?,
@@ -687,12 +694,12 @@ pub struct MultiplanTab {
     approval: Option<MultiplanApprovalView>,
     pub(super) panel: MultiplanPanelInput,
     nearby: Vec<MultiplanPr>,
-    pub nearby_loaded: bool,
-    pub nearby_open: bool,
+    pub(crate) nearby_loaded: bool,
+    pub(crate) nearby_open: bool,
     window: WindowDraft,
     goal: String,
     stack_pick: StackPick,
-    pub title: String,
+    pub(crate) title: String,
     query: String,
     graph_focus: Option<String>,
     pub canvas: PanZoom,
@@ -936,16 +943,12 @@ impl MultiplanTab {
 
     pub fn add_request(&self, pr_id: &str) -> Result<(String, ProviderPrIdentity, i64)> {
         let snapshot = self.loaded_snapshot()?;
-        let candidate = self
-            .nearby
-            .iter()
-            .find(|pr| pr.id == pr_id)
-            .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+        let candidate = self.nearby.iter().find(|pr| pr.id == pr_id).ok_or_else(missing_pr)?;
         match &candidate.source {
             MultiplanPrSource::Provider { identity } => {
                 Ok((snapshot.multiplan.id.clone(), identity.clone(), snapshot.multiplan.revision))
             }
-            MultiplanPrSource::Local { .. } => Err(invalid(copy::MULTIPLAN_MISSING_PR)),
+            MultiplanPrSource::Local { .. } => Err(missing_pr()),
         }
     }
 

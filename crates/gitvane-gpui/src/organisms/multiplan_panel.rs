@@ -28,6 +28,8 @@ pub struct PanelHandlers<'a> {
     pub on_repository: ClickHandler,
 }
 
+type QuestionBuild = fn(String) -> QuestionAction;
+
 fn verify_check(view: &MultiplanVerifyCheckView) -> Div {
     div()
         .flex()
@@ -41,7 +43,7 @@ fn question(
     view: &MultiplanQuestionView,
     on_action: &dyn Fn(QuestionAction) -> ClickHandler,
 ) -> Div {
-    let action = |suffix: &str, label: &'static str, build: fn(String) -> QuestionAction| {
+    let action = |suffix: &str, label: &'static str, build: QuestionBuild| {
         button(
             ButtonKind::Secondary,
             multiplan_question_button_id(&view.id, suffix),
@@ -50,6 +52,13 @@ fn question(
             on_action(build(view.id.clone())),
         )
     };
+    let (answer, reopen, resolve) = (view.can_answer, view.can_reopen, view.can_resolve);
+    let actions: [(bool, &str, &'static str, QuestionBuild); 4] = [
+        (answer, MULTIPLAN_ANSWER_ID, copy::MULTIPLAN_ANSWER_ACTION, QuestionAction::Answer),
+        (reopen, MULTIPLAN_REOPEN_ID, copy::MULTIPLAN_REOPEN_ACTION, QuestionAction::Reopen),
+        (resolve, MULTIPLAN_ACCEPT_ID, copy::MULTIPLAN_ACCEPT_ACTION, QuestionAction::Accept),
+        (resolve, MULTIPLAN_DISMISS_ID, copy::MULTIPLAN_DISMISS_ACTION, QuestionAction::Dismiss),
+    ];
     div()
         .flex()
         .flex_col()
@@ -74,37 +83,12 @@ fn question(
             }))
         }))
         .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .children(view.can_answer.then(|| {
-                    action(
-                        MULTIPLAN_ANSWER_ID,
-                        copy::MULTIPLAN_ANSWER_ACTION,
-                        QuestionAction::Answer,
-                    )
-                }))
-                .children(view.can_reopen.then(|| {
-                    action(
-                        MULTIPLAN_REOPEN_ID,
-                        copy::MULTIPLAN_REOPEN_ACTION,
-                        QuestionAction::Reopen,
-                    )
-                }))
-                .children(view.can_resolve.then(|| {
-                    inline_row()
-                        .child(action(
-                            MULTIPLAN_ACCEPT_ID,
-                            copy::MULTIPLAN_ACCEPT_ACTION,
-                            QuestionAction::Accept,
-                        ))
-                        .child(action(
-                            MULTIPLAN_DISMISS_ID,
-                            copy::MULTIPLAN_DISMISS_ACTION,
-                            QuestionAction::Dismiss,
-                        ))
-                })),
+            div().flex().flex_wrap().items_center().gap_2().children(
+                actions
+                    .into_iter()
+                    .filter(|(shown, ..)| *shown)
+                    .map(|(_, id, label, build)| action(id, label, build)),
+            ),
         )
 }
 
@@ -129,11 +113,8 @@ fn ask_form(
     on_ask: &dyn Fn(AskAction) -> ClickHandler,
     on_edit: &dyn Fn(AskField) -> TextEditHandler,
 ) -> Div {
-    let field = |id, text: &str, placeholder, which| {
-        let edit = on_edit(which);
-        text_input(id, text, placeholder, edit)
-    };
-    let submit = on_ask(AskAction::Submit);
+    let field =
+        |id, text: &str, placeholder, which| text_input(id, text, placeholder, on_edit(which));
     div()
         .flex()
         .flex_col()
@@ -158,7 +139,7 @@ fn ask_form(
             MULTIPLAN_ASK_SUBMIT_ID,
             copy::MULTIPLAN_ASK_SUBMIT_ACTION,
             enabled,
-            submit,
+            on_ask(AskAction::Submit),
         ))
 }
 

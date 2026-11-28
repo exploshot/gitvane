@@ -479,11 +479,13 @@ fn create_form(
             !tab.title.trim().is_empty() && !tab.busy(),
             on_create,
         ))
-        .child(stack_button(ButtonKind::Primary, MULTIPLAN_STACK_EMPTY_ID, on_stack))
-}
-
-fn stack_button(kind: ButtonKind, id: &'static str, on_click: ClickHandler) -> impl IntoElement {
-    button(kind, id, copy::MULTIPLAN_STACK_ACTION, true, on_click)
+        .child(button(
+            ButtonKind::Primary,
+            MULTIPLAN_STACK_EMPTY_ID,
+            copy::MULTIPLAN_STACK_ACTION,
+            true,
+            on_stack,
+        ))
 }
 
 fn window_field(
@@ -693,9 +695,11 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                 ),
             ))
             .children((!tab.is_empty()).then(|| {
-                div().flex().child(stack_button(
+                div().flex().child(button(
                     ButtonKind::Secondary,
                     MULTIPLAN_STACK_ID,
+                    copy::MULTIPLAN_STACK_ACTION,
+                    true,
                     (handlers.on_stack_open)(),
                 ))
             }))

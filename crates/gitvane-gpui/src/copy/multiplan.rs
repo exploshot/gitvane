@@ -135,12 +135,12 @@ pub fn multiplan_approval_counts(pending: usize, changed: usize, approved: usize
     format!("{pending} pending · {changed} changed · {approved} approved")
 }
 
-pub fn multiplan_check_line(label: &str, location: &str) -> String {
-    format!("{label} · {location}")
+pub fn multiplan_dotted(head: &str, tail: &str) -> String {
+    format!("{head} · {tail}")
 }
 
-pub fn multiplan_pr_choice(key: &str, title: &str) -> String {
-    format!("{key} · {title}")
+pub fn multiplan_missing_pr(id: &str) -> String {
+    format!("{MULTIPLAN_MISSING_PR}: {id}")
 }
 
 pub const MULTIPLAN_REPOSITORY_NOT_OPENED: &str = "Not open locally";

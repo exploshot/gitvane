@@ -11,7 +11,7 @@ use shared_types::{
 };
 use workspace_runtime::multiplan_actions::QuestionCommand;
 
-use super::multiplan::{find_pr, read_pill};
+use super::multiplan::{find_pr, missing_pr, read_pill};
 use super::{MultiplanTab, PillView, invalid};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -243,17 +243,14 @@ impl MultiplanTab {
                 .collect::<Vec<_>>()
         };
         Some(MultiplanPanelView {
-            heading: copy::multiplan_pr_choice(&pr.key, &pr.title),
+            heading: copy::multiplan_dotted(&pr.key, &pr.title),
             read: read_pill(snapshot, pr),
             repository,
             checks: pr
                 .verify_checks
                 .iter()
                 .map(|check| MultiplanVerifyCheckView {
-                    label: copy::multiplan_check_line(
-                        &check.label,
-                        location_label(check.where_to_run),
-                    ),
+                    label: copy::multiplan_dotted(&check.label, location_label(check.where_to_run)),
                     outcome: outcome_pill(check.outcome),
                     evidence: check.evidence.clone(),
                 })
@@ -279,7 +276,7 @@ impl MultiplanTab {
     }
 
     fn selected_pr<'a>(&self, snapshot: &'a MultiplanSnapshot) -> Result<&'a MultiplanPr> {
-        let id = self.approval_pr.as_deref().ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+        let id = self.approval_pr.as_deref().ok_or_else(missing_pr)?;
         find_pr(snapshot, id)
     }
 
@@ -297,7 +294,7 @@ impl MultiplanTab {
 
     pub fn ask_request(&self) -> Result<MultiplanAskRequest> {
         let snapshot = self.loaded_snapshot()?;
-        let pr = self.approval_pr.clone().ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+        let pr = self.approval_pr.clone().ok_or_else(missing_pr)?;
         let draft = &self.panel.ask;
         Ok(MultiplanAskRequest {
             multiplan_id: snapshot.multiplan.id.clone(),

@@ -6,8 +6,11 @@ use shared_types::multiplan::{
 };
 use workspace_runtime::multiplan::approval_states;
 
-use super::multiplan_panel::{pr_questions, recorded_answer};
-use super::{PillView, invalid};
+use super::{
+    PillView, invalid,
+    multiplan::missing_pr,
+    multiplan_panel::{pr_questions, recorded_answer},
+};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -140,7 +143,7 @@ impl MultiplanApprovalView {
                     .iter()
                     .find(|entry| entry.pr_id == pr.id)
                     .map(|entry| (pr, entry.state))
-                    .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))
+                    .ok_or_else(missing_pr)
             })
             .transpose()?;
         let branch = selection.and_then(|(pr, _)| local_target_branch(pr));

@@ -26,6 +26,7 @@ pub mod json_payload;
 pub mod layer;
 pub mod lease;
 pub mod log;
+pub mod cat_file;
 pub mod ls_files;
 pub mod merge;
 pub mod multiplan;
@@ -103,6 +104,11 @@ const LS_FILES_ABOUT: &str = "List tracked paths in the index or a revision";
 const LS_FILES_REV_HELP: &str = "List the tree of this revision instead of the index";
 const LS_FILES_NUL_HELP: &str = "Separate paths with NUL instead of newline";
 const LS_FILES_PATHSPEC_HELP: &str = "Only list paths equal to or under these paths";
+const CAT_FILE_ABOUT: &str = "Print the type or the contents of a Git object";
+const CAT_FILE_TYPE_HELP: &str = "Print the object type";
+const CAT_FILE_PRETTY_HELP: &str = "Pretty-print the object";
+const CAT_FILE_OBJECT_HELP: &str = "Object ID or revision";
+const CAT_FILE_MODE_GROUP: &str = "cat_file_mode";
 const REV_PARSE_ABOUT: &str = "Print the commit ID a revision resolves to";
 const MERGE_BASE_ABOUT: &str = "Test ancestry between two revisions";
 const MERGE_BASE_IS_ANCESTOR_HELP: &str =
@@ -355,6 +361,18 @@ pub enum Command {
         nul: bool,
         #[arg(value_name = "PATHSPEC", help = LS_FILES_PATHSPEC_HELP, value_parser = crate::parse_text)]
         pathspecs: Vec<String>,
+    },
+    #[command(
+        about = CAT_FILE_ABOUT,
+        group(clap::ArgGroup::new(CAT_FILE_MODE_GROUP).required(true).multiple(false).args(["kind_only", "pretty"]))
+    )]
+    CatFile {
+        #[arg(short = 't', help = CAT_FILE_TYPE_HELP)]
+        kind_only: bool,
+        #[arg(short = 'p', help = CAT_FILE_PRETTY_HELP)]
+        pretty: bool,
+        #[arg(value_name = "OBJECT", help = CAT_FILE_OBJECT_HELP, value_parser = crate::parse_text)]
+        object: String,
     },
     #[command(about = REV_PARSE_ABOUT)]
     RevParse {
@@ -1039,6 +1057,9 @@ async fn dispatch(
         Command::Blame { path, rev } => log::blame(target, &path, rev.as_deref()).await,
         Command::LsFiles { rev, nul, pathspecs } => {
             ls_files::run(target, rev, pathspecs, nul).await
+        }
+        Command::CatFile { kind_only, object, .. } => {
+            cat_file::run(target, object, kind_only).await
         }
         Command::RevParse { revision } => revision::rev_parse(target, &revision).await,
         Command::MergeBase { ancestor, descendant, .. } => {

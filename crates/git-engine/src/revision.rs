@@ -5,6 +5,7 @@ use crate::repository::{git_err, open_repository};
 
 const RESOLVE_REVISION: &str = "resolve_revision";
 const INVALID_REVISION: &str = "revision is invalid";
+const MAX_REVISION_BYTES: usize = 4096;
 const RESOLVE_MERGE_BASE: &str = "resolve_merge_base";
 const IS_ANCESTOR: &str = "is_ancestor";
 const MIN_OID_PREFIX_LENGTH: usize = 4;
@@ -34,22 +35,29 @@ pub fn resolve_commit_oid_prefix(repo_path: &str, prefix: &str) -> Result<String
     Ok(commit.id().to_string())
 }
 
-pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error> {
+pub(crate) fn revparse_checked<'repo>(
+    repo: &'repo git2::Repository,
+    revision: &str,
+) -> Result<git2::Object<'repo>, Error> {
     if revision.is_empty()
-        || revision.as_bytes().contains(&0)
+        || revision.len() > MAX_REVISION_BYTES
         || revision.chars().any(char::is_control)
     {
         return Err(Error::Validation { reason: INVALID_REVISION.to_owned() });
     }
-    let repo = open_repository(repo_path)?;
-    let object = repo.revparse_single(revision).map_err(|error| match error.code() {
+    repo.revparse_single(revision).map_err(|error| match error.code() {
         ErrorCode::NotFound => Error::RevisionNotFound { revision: revision.to_owned() },
         ErrorCode::UnbornBranch | ErrorCode::InvalidSpec | ErrorCode::Invalid => {
             Error::Validation { reason: format!("{INVALID_REVISION}: {revision}") }
         }
         ErrorCode::Ambiguous => Error::RevisionAmbiguous { revision: revision.to_owned() },
         _ => git_err(RESOLVE_REVISION, error),
-    })?;
+    })
+}
+
+pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error> {
+    let repo = open_repository(repo_path)?;
+    let object = revparse_checked(&repo, revision)?;
     let commit = object.peel_to_commit().map_err(|error| match error.code() {
         ErrorCode::Peel | ErrorCode::NotFound | ErrorCode::InvalidSpec => {
             Error::RevisionNotCommit { revision: revision.to_owned() }

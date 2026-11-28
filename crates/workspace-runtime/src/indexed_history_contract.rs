@@ -53,6 +53,14 @@ fn optional_revision(revision: Option<&str>) -> bool {
     })
 }
 
+fn pathspecs_valid(pathspecs: &[String]) -> bool {
+    pathspecs.len() <= STAGED_PATHS
+        && pathspecs.iter().all(|spec| {
+            file_path(spec.trim_end_matches(DIRECTORY_SEPARATOR))
+                && !spec.starts_with(PATHSPEC_NEGATION)
+        })
+}
+
 fn invalid(reason: &'static str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
@@ -275,12 +283,7 @@ impl ReadOperation {
                 file_path(path) && optional_revision(Some(revision))
             }
             Self::ListFiles { revision, pathspecs } => {
-                pathspecs.len() <= STAGED_PATHS
-                    && pathspecs.iter().all(|spec| {
-                        file_path(spec.trim_end_matches(DIRECTORY_SEPARATOR))
-                            && !spec.starts_with(PATHSPEC_NEGATION)
-                    })
-                    && optional_revision(revision.as_deref())
+                pathspecs_valid(pathspecs) && optional_revision(revision.as_deref())
             }
             Self::GraphRefsPage { request } => {
                 snapshot(&request.snapshot_id) && request.offset <= FILTER_REFS as u32
@@ -360,7 +363,9 @@ impl ReadOperation {
                         .validated()
                         .is_ok()
             }
-            Self::ResolveRevision { revision, .. } | Self::BranchesContaining { revision } => {
+            Self::ResolveRevision { revision, .. }
+            | Self::BranchesContaining { revision }
+            | Self::ReadObject { object: revision } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES
                     && !revision.chars().any(char::is_control)
@@ -783,6 +788,7 @@ impl ReadResult {
                 | Self::FileHistory(_)
                 | Self::FileAtRevision(_)
                 | Self::FileBlame(_)
+                | Self::ReadObject(_)
                 | Self::Stashes(_)
                 | Self::StashShowConfig(_)
                 | Self::StashShowPatch(_)

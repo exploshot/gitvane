@@ -292,6 +292,7 @@ const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
 const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
     ("ListFiles", "list_files", "../crates/cli/src/commands/ls_files.rs", "run"),
+    ("ReadObject", "read_object", "../crates/cli/src/commands/cat_file.rs", "run"),
     (
         "BranchRefs",
         "list_branch_refs",

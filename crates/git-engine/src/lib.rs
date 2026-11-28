@@ -72,6 +72,7 @@ mod repository_unavailable;
 mod reset;
 mod revert;
 mod review_diff;
+mod object_inspection;
 mod revision;
 mod scan_checkpoint;
 pub mod signing;
@@ -319,6 +320,7 @@ pub use review_diff::{
     ReviewDiffPatchUnavailableReason, ReviewDiffSimilarityPolicy, checked_review_file_diff,
     exact_tree_to_tree_review_evidence, review_commit_pair_present, review_head_commit_present,
 };
+pub use object_inspection::{ObjectRead, read_object};
 pub use revision::{
     FirstParentCommit, FirstParentWindow, first_parent_window, is_ancestor,
     resolve_commit_oid_prefix, resolve_merge_base, resolve_revision,

@@ -333,6 +333,9 @@ pub enum ReadOperation {
         revision: Option<String>,
         pathspecs: Vec<String>,
     },
+    ReadObject {
+        object: String,
+    },
     FileBlame {
         path: String,
         revision: Option<String>,
@@ -457,6 +460,7 @@ pub enum ReadResult {
     FileHistory(Vec<FileHistoryEntry>),
     FileAtRevision(Vec<u8>),
     ListFiles(Vec<String>),
+    ReadObject(git_engine::ObjectRead),
     FileBlame(FileBlame),
     GraphPage(GraphPage),
     GraphRefsPage(GraphRefsPage),
@@ -553,6 +557,7 @@ impl ReadOperation {
             Self::FileHistory { .. } => "get_file_history",
             Self::FileAtRevision { .. } => "get_file_at_revision",
             Self::ListFiles { .. } => "list_files",
+            Self::ReadObject { .. } => "read_object",
             Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::GraphRefsPage { .. } => "get_commit_graph_refs_page",
@@ -651,7 +656,7 @@ impl ReadOperation {
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
             Self::FileHistory { .. } | Self::FileAtRevision { .. } => GitOperationKind::HeavyRead,
-            Self::ListFiles { .. } => GitOperationKind::Read,
+            Self::ListFiles { .. } | Self::ReadObject { .. } => GitOperationKind::Read,
             Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
             Self::GraphPage { .. } | Self::LogPage { .. } => GitOperationKind::IndexedRead,
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
@@ -741,6 +746,7 @@ impl ReadResult {
         into_file_history => FileHistory: Vec<FileHistoryEntry>,
         into_file_at_revision => FileAtRevision: Vec<u8>,
         into_list_files => ListFiles: Vec<String>,
+        into_read_object => ReadObject: git_engine::ObjectRead,
         into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
         into_graph_refs_page => GraphRefsPage: GraphRefsPage,
@@ -864,6 +870,7 @@ impl ReadResult {
                 | (Self::FileHistory(_), ReadOperation::FileHistory { .. })
                 | (Self::FileAtRevision(_), ReadOperation::FileAtRevision { .. })
                 | (Self::ListFiles(_), ReadOperation::ListFiles { .. })
+                | (Self::ReadObject(_), ReadOperation::ReadObject { .. })
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
                 | (Self::GraphRefsPage(_), ReadOperation::GraphRefsPage { .. })
@@ -1755,6 +1762,9 @@ fn dispatch_read(
         ReadOperation::ListFiles { revision, pathspecs } => Ok(ReadResult::ListFiles(
             git_engine::list_files(path, revision.as_deref(), &pathspecs)?,
         )),
+        ReadOperation::ReadObject { object } => {
+            Ok(ReadResult::ReadObject(git_engine::read_object(path, &object)?))
+        }
         ReadOperation::FileBlame { path: file, revision } => {
             progress(0, None)?;
             let blame = crate::file_inspection::blame(

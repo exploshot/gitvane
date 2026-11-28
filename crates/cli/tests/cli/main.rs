@@ -30,6 +30,8 @@ mod branch_blocker_contract;
 mod branch_hygiene_leases;
 #[path = "../branch_integration.rs"]
 mod branch_integration;
+#[path = "../cat_file.rs"]
+mod cat_file;
 #[path = "../changelog.rs"]
 mod changelog;
 #[path = "../checkout.rs"]

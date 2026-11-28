@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::multiplan::{
-    Multiplan, MultiplanApproval, MultiplanApprovedDecision, MultiplanBuildWindow,
-    MultiplanCiStatus, MultiplanDecision, MultiplanDependency, MultiplanDependencyKind,
-    MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanQuestion,
-    MultiplanQuestionOption, MultiplanQuestionSource, MultiplanQuestionState, MultiplanReadMark,
-    MultiplanRepository, MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot, MultiplanStep,
-    MultiplanVerifyCheck, ProviderPrIdentity,
+    MULTIPLAN_GOAL_MAX_CHARS, Multiplan, MultiplanApproval, MultiplanApprovedDecision,
+    MultiplanBuildWindow, MultiplanCiStatus, MultiplanDecision, MultiplanDependency,
+    MultiplanDependencyKind, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanQuestion, MultiplanQuestionOption, MultiplanQuestionSource, MultiplanQuestionState,
+    MultiplanReadMark, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
+    MultiplanSnapshot, MultiplanStep, MultiplanVerifyCheck, ProviderPrIdentity,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 
@@ -246,6 +246,14 @@ fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
 
 fn text_ok(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
+}
+
+fn goal_ok(goal: Option<&str>) -> bool {
+    goal.is_none_or(|goal| {
+        goal.trim() == goal
+            && goal.chars().count() <= MULTIPLAN_GOAL_MAX_CHARS
+            && text_ok(goal, MAX_TEXT_BYTES)
+    })
 }
 
 fn id_ok(value: &str) -> bool {
@@ -624,6 +632,7 @@ fn validate_snapshot(snapshot: &MultiplanSnapshot) -> Result<()> {
     let multiplan = &snapshot.multiplan;
     if !id_ok(&multiplan.id)
         || !text_ok(&multiplan.title, MAX_TEXT_BYTES)
+        || !goal_ok(multiplan.goal.as_deref())
         || !hash_ok(&multiplan.content_hash)
         || multiplan.revision < 0
         || multiplan.created_at_ms < 0
@@ -904,22 +913,21 @@ impl TryFrom<Multiplan> for MultiplanRow {
 
 impl MultiplanRow {
     fn into_multiplan(self, goal: Option<String>) -> Result<Multiplan> {
-        let value = self;
-        let agent_questions_enabled = match value.agent_questions_enabled {
+        let agent_questions_enabled = match self.agent_questions_enabled {
             0 => false,
             1 => true,
             _ => return Err(invalid()),
         };
-        Ok(Self {
-            id: value.id,
-            title: value.title,
-            revision: value.revision,
-            content_hash: value.content_hash,
+        Ok(Multiplan {
+            id: self.id,
+            title: self.title,
+            revision: self.revision,
+            content_hash: self.content_hash,
             goal,
-            repository_ids: decode(&value.repository_ids_json)?,
+            repository_ids: decode(&self.repository_ids_json)?,
             agent_questions_enabled,
-            created_at_ms: value.created_at_ms,
-            updated_at_ms: value.updated_at_ms,
+            created_at_ms: self.created_at_ms,
+            updated_at_ms: self.updated_at_ms,
         })
     }
 }
@@ -1333,10 +1341,11 @@ fn stored_from(snapshot: MultiplanSnapshot) -> Result<StoredMultiplan> {
             dependency_text(dependency.kind),
         ))
     });
-    let goal = snapshot.multiplan.goal.clone();
+    let mut multiplan = snapshot.multiplan;
+    let goal = multiplan.goal.take();
     Ok(StoredMultiplan {
         goal,
-        multiplan: MultiplanRow::try_from(snapshot.multiplan)?,
+        multiplan: MultiplanRow::try_from(multiplan)?,
         groups: snapshot.groups.into_iter().map(GroupRow::from).collect(),
         prs: snapshot.prs.into_iter().map(PrRow::from_pr).collect::<Result<_>>()?,
         dependencies: dependencies.into_iter().map(DependencyRow::from).collect(),

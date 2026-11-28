@@ -65,6 +65,28 @@ pub enum WindowField {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct GoalDraft {
+    text: String,
+}
+
+impl GoalDraft {
+    fn of(goal: Option<&str>) -> Self {
+        match goal {
+            Some(goal) => Self { text: goal.to_owned() },
+            None => Self { text: String::new() },
+        }
+    }
+
+    fn differs_from(&self, goal: Option<&str>) -> bool {
+        let draft = self.text.trim();
+        match goal {
+            Some(goal) => goal != draft,
+            None => !draft.is_empty(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct WindowDraft {
     start: String,
     end: String,
@@ -700,7 +722,7 @@ pub struct MultiplanTab {
     nearby_loaded: bool,
     nearby_open: bool,
     window: WindowDraft,
-    goal: String,
+    goal: GoalDraft,
     stack_pick: StackPick,
     title: String,
     query: String,
@@ -727,7 +749,7 @@ impl Default for MultiplanTab {
             nearby_loaded: false,
             nearby_open: false,
             window: WindowDraft::of(None),
-            goal: String::new(),
+            goal: GoalDraft::of(None),
             stack_pick: StackPick::default(),
             title: String::new(),
             query: String::new(),
@@ -800,17 +822,17 @@ impl MultiplanTab {
     }
 
     pub fn goal(&self) -> &str {
-        &self.goal
+        &self.goal.text
     }
 
     pub fn goal_changed(&self) -> bool {
-        self.snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot.multiplan.goal.as_deref().map_or("", |goal| goal) != self.goal.trim()
-        })
+        self.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| self.goal.differs_from(snapshot.multiplan.goal.as_deref()))
     }
 
     pub fn set_goal(&mut self, text: String) {
-        self.goal = text;
+        self.goal.text = text;
     }
 
     pub fn goal_request(&self) -> Result<(String, String, i64)> {
@@ -818,7 +840,7 @@ impl MultiplanTab {
             self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
         Ok((
             snapshot.multiplan.id.clone(),
-            self.goal.trim().to_owned(),
+            self.goal.text.trim().to_owned(),
             snapshot.multiplan.revision,
         ))
     }
@@ -1127,8 +1149,7 @@ impl MultiplanTab {
             .is_none_or(|previous| previous.multiplan.goal != analysis.snapshot.multiplan.goal);
         self.snapshot = Some(analysis.snapshot.clone());
         if goal_changed {
-            self.goal =
-                analysis.snapshot.multiplan.goal.as_ref().map_or_else(String::new, Clone::clone);
+            self.goal = GoalDraft::of(analysis.snapshot.multiplan.goal.as_deref());
         }
         if window_changed {
             self.window = WindowDraft::of(analysis.snapshot.build_window.as_ref());

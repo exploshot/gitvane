@@ -1,7 +1,7 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::multiplan::{
-    MULTIPLAN_GOAL_MAX_CHARS, Multiplan, MultiplanAnalysis, MultiplanAnswerRequest, MultiplanBuildWindow, MultiplanPr,
+    Multiplan, MultiplanAnalysis, MultiplanAnswerRequest, MultiplanBuildWindow, MultiplanPr,
     MultiplanQuestionTransitionRequest, MultiplanRankedPr, MultiplanReadMark, MultiplanSnapshot,
     MultiplanSuggestionResolution, MultiplanSuggestionResolutionRequest,
 };
@@ -23,7 +23,6 @@ pub enum QuestionCommand {
 pub const NEXT_LIMIT: usize = 5;
 const ID_RANDOM_BYTES: usize = 16;
 const INITIAL_REVISION: i64 = 1;
-const GOAL_TOO_LONG: &str = "multiplan goal exceeds the maximum length";
 
 fn refused(reason: MultiplanRejection) -> Error {
     Error::Multiplan { reason }
@@ -229,15 +228,8 @@ pub async fn mark_read_now(
     mark_read(store, multiplan_id, pr_id, expected_revision, expected_content_hash, now_ms()?).await
 }
 
-fn normalized_goal(raw: &str) -> Result<Option<String>> {
-    let goal = raw.trim();
-    if goal.is_empty() {
-        return Ok(None);
-    }
-    if goal.chars().count() > MULTIPLAN_GOAL_MAX_CHARS {
-        return Err(Error::Validation { reason: GOAL_TOO_LONG.to_owned() });
-    }
-    Ok(Some(goal.to_owned()))
+fn normalized_goal(raw: &str) -> Option<String> {
+    Some(raw.trim()).filter(|goal| !goal.is_empty()).map(str::to_owned)
 }
 
 pub fn goal_get(store: &SqlStore, multiplan_id: &str) -> Result<Option<String>> {
@@ -251,8 +243,12 @@ pub async fn goal_set(
     expected_revision: i64,
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
-    let goal = normalized_goal(goal)?;
-    let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
+    let goal = normalized_goal(goal);
+    let analysis = checked_analysis(store, multiplan_id, expected_revision).await?;
+    if analysis.snapshot.multiplan.goal == goal {
+        return Ok(analysis);
+    }
+    let mut snapshot = analysis.snapshot;
     snapshot.multiplan.goal = goal;
     commit(store, snapshot, expected_revision, now_ms)
 }

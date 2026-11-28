@@ -52,7 +52,7 @@ fn missing_repository() -> MultiplanRepositoryState {
     MultiplanRepositoryState::Unavailable { reason: RepositoryUnavailableReason::Missing }
 }
 
-fn fixture() -> MultiplanSnapshot {
+pub(crate) fn fixture() -> MultiplanSnapshot {
     let first = MultiplanPr {
         id: FIRST_PR_ID.to_owned(),
         multiplan_id: MULTIPLAN_ID.to_owned(),

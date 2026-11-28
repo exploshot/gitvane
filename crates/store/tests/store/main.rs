@@ -69,6 +69,8 @@ mod mcp_approvals;
 mod migration_seam;
 #[path = "../multiplan.rs"]
 mod multiplan;
+#[path = "../multiplan_goal_migration.rs"]
+mod multiplan_goal_migration;
 #[cfg(unix)]
 #[path = "../owned_remote_data.rs"]
 mod owned_remote_data;

@@ -258,8 +258,7 @@ fn row(
 fn rows_of(status: &RepositoryStatus) -> Vec<WorkingRow> {
     let mut rows = Vec::new();
     for entry in &status.entries {
-        let conflicted = matches!(entry.index_status, WorkingTreeStatus::Conflicted)
-            || matches!(entry.worktree_status, WorkingTreeStatus::Conflicted);
+        let conflicted = entry.is_conflicted();
         if conflicted {
             rows.push(row(
                 WorkingGroup::Conflicted,

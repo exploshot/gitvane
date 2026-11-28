@@ -1,4 +1,4 @@
-use super::ls_files::push_quoted;
+use crate::quote::push_quoted;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use git_engine::GrepReport;
@@ -38,7 +38,7 @@ pub async fn run(
         .into_grep_tree()?;
     let mut text = String::new();
     for found in &report.matches {
-        push_quoted(&mut text, &found.path);
+        push_quoted(&mut text, &found.path, false);
         text.push_str(&format!("{SEPARATOR}{}{SEPARATOR}{}{NEWLINE}", found.line, found.text));
     }
     let warning = incomplete_warning(&report);

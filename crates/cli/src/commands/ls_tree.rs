@@ -1,4 +1,4 @@
-use super::ls_files::push_quoted;
+use crate::quote::push_quoted;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use workspace_runtime::reads::ReadOperation;
@@ -23,7 +23,7 @@ pub async fn run(
         if !name_only {
             text.push_str(&format!("{} {} {}{TAB}", entry.mode, entry.kind, entry.oid));
         }
-        push_quoted(&mut text, &entry.path);
+        push_quoted(&mut text, &entry.path, false);
         text.push(NEWLINE);
     }
     Output::new(COMMAND, &OperationResult { operation: COMMAND, data: entries }, text)

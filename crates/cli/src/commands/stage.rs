@@ -91,7 +91,9 @@ async fn stage_tracked(target: &Target) -> Result<Output, Failure> {
         .filter(|entry| {
             matches!(
                 entry.worktree_status,
-                WorkingTreeStatus::Modified | WorkingTreeStatus::Deleted
+                WorkingTreeStatus::Modified
+                    | WorkingTreeStatus::Deleted
+                    | WorkingTreeStatus::TypeChanged
             )
         })
         .map(|entry| entry.path)

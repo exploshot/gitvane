@@ -20,6 +20,7 @@ export const REPOSITORY_STATUS_COPY = {
     untracked: 'Untracked',
     ignored: 'Ignored',
     conflicted: 'Conflicted',
+    typeChanged: 'Type changed',
   } satisfies Record<WorkingTreeStatus, string>,
   renamedPath: (original: string, current: string) => `${original} → ${current}`,
 } as const
@@ -34,6 +35,7 @@ export const STATUS_CODE_LETTERS = {
   untracked: 'U',
   ignored: 'I',
   conflicted: '!',
+  typeChanged: 'T',
 } as const satisfies Record<WorkingTreeStatus, string>
 
 export const STATUS_CODE_TONES = {
@@ -46,6 +48,7 @@ export const STATUS_CODE_TONES = {
   untracked: 'text-teal',
   ignored: 'text-tx3',
   conflicted: 'text-red',
+  typeChanged: 'text-amber',
 } as const satisfies Record<WorkingTreeStatus, string>
 
 export const REPOSITORY_STATUS_GROUPS = ['staged', 'unstaged', 'untracked'] as const

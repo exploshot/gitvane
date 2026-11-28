@@ -516,6 +516,16 @@ pub struct StatusEntry {
     pub worktree_status: WorkingTreeStatus,
 }
 
+impl StatusEntry {
+    pub fn is_conflicted(&self) -> bool {
+        use WorkingTreeStatus::{Added, Conflicted, Deleted};
+        matches!(
+            (self.index_status, self.worktree_status),
+            (Conflicted, _) | (_, Conflicted) | (Added, Added) | (Deleted, Deleted)
+        )
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryStatus {

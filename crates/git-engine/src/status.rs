@@ -470,11 +470,12 @@ fn cli_status_entries(
             }
             b'u' => {
                 let fields = status_fields(record, STATUS_UNMERGED_FIELDS)?;
+                let (index, worktree) = status_columns(fields[STATUS_CODE_FIELD])?;
                 StatusEntry {
                     path: crate::path_identity::encode(fields[STATUS_UNMERGED_PATH_FIELD]),
                     orig_path: None,
-                    index_status: WorkingTreeStatus::Conflicted,
-                    worktree_status: WorkingTreeStatus::Conflicted,
+                    index_status: index,
+                    worktree_status: worktree,
                 }
             }
             b'?' => {
@@ -507,17 +508,21 @@ fn status_entry(
     path_field: usize,
     orig_path: Option<String>,
 ) -> Result<StatusEntry, Error> {
-    let code = fields[STATUS_CODE_FIELD];
-    if code.len() != STATUS_CODE_BYTES {
-        return Err(status_malformed());
-    }
+    let (index_status, worktree_status) = status_columns(fields[STATUS_CODE_FIELD])?;
     let path = crate::path_identity::encode(fields[path_field]);
     Ok(StatusEntry {
         orig_path: orig_path.filter(|original| *original != path),
         path,
-        index_status: status_code(code[0])?,
-        worktree_status: status_code(code[1])?,
+        index_status,
+        worktree_status,
     })
+}
+
+fn status_columns(code: &[u8]) -> Result<(WorkingTreeStatus, WorkingTreeStatus), Error> {
+    if code.len() != STATUS_CODE_BYTES {
+        return Err(status_malformed());
+    }
+    Ok((status_code(code[0])?, status_code(code[1])?))
 }
 
 fn status_code(code: u8) -> Result<WorkingTreeStatus, Error> {

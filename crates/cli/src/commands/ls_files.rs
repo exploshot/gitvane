@@ -1,3 +1,4 @@
+use crate::quote::push_quoted;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use std::io::IsTerminal;
@@ -21,7 +22,7 @@ pub async fn run(
         if nul {
             text.push_str(path);
         } else {
-            push_quoted(&mut text, path);
+            push_quoted(&mut text, path, false);
         }
         text.push(separator);
     }
@@ -29,19 +30,4 @@ pub async fn run(
         Output::new(COMMAND, &OperationResult { operation: COMMAND, data: paths }, text)?;
     output.raw_text = nul && !std::io::stdout().is_terminal();
     Ok(output)
-}
-
-pub(crate) fn push_quoted(text: &mut String, path: &str) {
-    let start = text.len();
-    for byte in path.bytes() {
-        match byte {
-            b'"' | b'\\' => text.extend(['\\', char::from(byte)]),
-            b' '..=b'~' => text.push(char::from(byte)),
-            _ => text.push_str(&format!("\\{byte:03o}")),
-        }
-    }
-    if text[start..] != *path {
-        text.insert(start, '"');
-        text.push('"');
-    }
 }

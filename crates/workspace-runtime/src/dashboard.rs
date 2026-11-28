@@ -243,11 +243,6 @@ pub struct RepositorySummary {
     pub operations: Option<InProgressOperations>,
 }
 
-fn is_conflicted(entry: &StatusEntry) -> bool {
-    matches!(entry.index_status, WorkingTreeStatus::Conflicted)
-        || matches!(entry.worktree_status, WorkingTreeStatus::Conflicted)
-}
-
 fn is_tracked_change(status: WorkingTreeStatus) -> bool {
     !matches!(
         status,
@@ -269,7 +264,7 @@ pub fn summarize(
     let conflicts: HashSet<&str> = status
         .entries
         .iter()
-        .filter(|entry| is_conflicted(entry))
+        .filter(|entry| entry.is_conflicted())
         .map(|entry| entry.path.as_str())
         .collect();
     let changed: HashSet<&str> = status

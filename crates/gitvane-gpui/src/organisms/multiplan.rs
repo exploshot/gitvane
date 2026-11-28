@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, FocusHandle, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, Entity, FocusHandle, SharedString, Stateful, div, px, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
@@ -113,7 +113,7 @@ fn work_queue(
         .debug_selector(|| MULTIPLAN_BOARD_SELECTOR.to_owned())
         .flex_1()
         .child(div().w(px(theme::MULTIPLAN_SEARCH_WIDTH_PX)).child(input_field(search)))
-        .children(groups.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
+        .children((total > 0 && groups.is_empty()).then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
         .children(groups.iter().map(|group| queue_group(tab, graph, group, on_pick)))
 }
 
@@ -241,7 +241,7 @@ fn programme_page(
     handlers: OverviewHandlers<'_>,
     on_stack: Option<ClickHandler>,
 ) -> Div {
-    let empty = tab.section == MultiplanSection::Overview && tab.queue_total() == 0;
+    let empty = tab.section == MultiplanSection::Overview && view.graph.nodes().next().is_none();
     let editor = (tab.popover == Some(MultiplanPopover::Window)).then(|| {
         window_editor(
             tab,
@@ -254,6 +254,9 @@ fn programme_page(
     });
     let on_popover = handlers.on_popover;
     let on_dismiss = handlers.on_popover_dismiss;
+    let add = |kind| {
+        add_popover(kind, tab, on_popover(MultiplanPopover::Add), on_dismiss(), handlers.on_add)
+    };
     let header = inline_row()
         .gap_3()
         .child(
@@ -271,15 +274,7 @@ fn programme_page(
         .child(div().flex_1())
         .child(section_tabs(tab, on_section))
         .child(window_chip(tab, on_popover(MultiplanPopover::Window), editor, on_dismiss()))
-        .children((!tab.composing() && !empty).then(|| {
-            add_popover(
-                ButtonKind::Secondary,
-                tab,
-                on_popover(MultiplanPopover::Add),
-                on_dismiss(),
-                handlers.on_add,
-            )
-        }))
+        .children((!tab.composing() && !empty).then(|| add(ButtonKind::Secondary)))
         .child(icon_button(
             MULTIPLAN_REFRESH_ID,
             IconName::RefreshCw,
@@ -290,16 +285,9 @@ fn programme_page(
             handlers.on_refresh,
         ));
     let body = match tab.section {
-        MultiplanSection::Overview if empty => empty_programme(
-            on_stack,
-            add_popover(
-                ButtonKind::Primary,
-                tab,
-                on_popover(MultiplanPopover::Add),
-                on_dismiss(),
-                handlers.on_add,
-            ),
-        ),
+        MultiplanSection::Overview if empty => empty_programme(on_stack.map(|on_stack| {
+            inline_row().child(add(ButtonKind::Primary)).child(stack_button(on_stack))
+        })),
         MultiplanSection::Overview => div()
             .flex()
             .items_start()
@@ -452,37 +440,37 @@ fn create_form(
             ),
         )
         .child(button(
-            if tab.analysis().is_some() { ButtonKind::Secondary } else { ButtonKind::Primary },
+            if tab.analysis().is_some_and(|view| view.graph.nodes().next().is_some()) {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Primary
+            },
             MULTIPLAN_CREATE_ID,
             copy::MULTIPLAN_ADD_PRS_ACTION,
             !tab.title.trim().is_empty() && !tab.busy(),
             on_create,
         ))
-        .child(button(
-            ButtonKind::Secondary,
-            MULTIPLAN_STACK_OPEN_ID,
-            copy::MULTIPLAN_STACK_ACTION,
-            true,
-            on_stack,
-        ))
+        .child(stack_button(on_stack))
 }
 
-fn empty_programme(on_stack: Option<ClickHandler>, add: Div) -> Div {
+fn stack_button(on_stack: ClickHandler) -> Stateful<Div> {
+    button(
+        ButtonKind::Secondary,
+        MULTIPLAN_STACK_OPEN_ID,
+        copy::MULTIPLAN_STACK_ACTION,
+        true,
+        on_stack,
+    )
+}
+
+fn empty_programme(actions: Option<Div>) -> Div {
     centred_empty_state(
         IconName::Layers,
         copy::MULTIPLAN_PROGRAMME_EMPTY,
         copy::MULTIPLAN_PROGRAMME_EMPTY_DETAIL,
         MULTIPLAN_EMPTY_SELECTOR,
     )
-    .children(on_stack.map(|on_stack| {
-        inline_row().child(add).child(button(
-            ButtonKind::Secondary,
-            MULTIPLAN_STACK_OPEN_ID,
-            copy::MULTIPLAN_STACK_ACTION,
-            true,
-            on_stack,
-        ))
-    }))
+    .children(actions)
     .child(guide())
 }
 

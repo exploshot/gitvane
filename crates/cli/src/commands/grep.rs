@@ -1,3 +1,4 @@
+use super::ls_files::{push_quoted, quoted};
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use workspace_runtime::reads::ReadOperation;
@@ -18,8 +19,12 @@ pub async fn run(
         .into_grep_tree()?;
     let mut text = String::new();
     for found in &report.matches {
-        super::ls_files::push_quoted(&mut text, &found.path);
-        text.push_str(&format!("{SEPARATOR}{}{SEPARATOR}{}{NEWLINE}", found.line, found.text));
+        push_quoted(&mut text, &found.path);
+        text.push_str(&format!(
+            "{SEPARATOR}{}{SEPARATOR}{}{NEWLINE}",
+            found.line,
+            quoted(&found.text)
+        ));
     }
     Output::new(COMMAND, &OperationResult { operation: COMMAND, data: report }, text)
 }

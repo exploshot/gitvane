@@ -10,6 +10,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 pub const AUTHOR: &str = "CLI fixture";
 pub const EMAIL: &str = "cli@example.invalid";
 pub const TRACKED: &str = "tracked.txt";
+pub const NESTED: &str = "dir/inner.txt";
 
 #[cfg(unix)]
 const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
@@ -70,7 +71,7 @@ pub fn repository() -> Fixture {
     Fixture { temp, path, repo, head }
 }
 
-pub fn commit_file(fixture: &Fixture, relative: &str, content: &str) {
+pub fn commit_file(fixture: &Fixture, relative: &str, content: impl AsRef<[u8]>) {
     let full = fixture.path.join(relative);
     std::fs::create_dir_all(full.parent().unwrap()).unwrap();
     std::fs::write(&full, content).unwrap();
@@ -84,6 +85,18 @@ pub fn commit_file(fixture: &Fixture, relative: &str, content: &str) {
         .repo
         .commit(Some("HEAD"), &signature, &signature, "add file", &tree, &[&parent])
         .unwrap();
+}
+
+fn paths_of(items: &Value) -> Vec<String> {
+    items.as_array().unwrap().iter().map(|item| item["path"].as_str().unwrap().to_owned()).collect()
+}
+
+pub fn paths(reply: &Value) -> Vec<String> {
+    paths_of(&reply["result"]["data"])
+}
+
+pub fn matched(reply: &Value) -> Vec<String> {
+    paths_of(&reply["result"]["data"]["matches"])
 }
 
 pub fn create_contained_branch(fixture: &Fixture, name: &str) {
@@ -105,25 +118,12 @@ pub fn create_contained_branch(fixture: &Fixture, name: &str) {
 pub fn two_hunk_repository() -> (Fixture, usize) {
     let fixture = repository();
     let base = (0..30).map(|line| format!("line {line}\n")).collect::<String>();
-    std::fs::write(fixture.path.join(TRACKED), &base).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "baseline", &tree, &[&parent])
-        .unwrap();
+    commit_file(&fixture, TRACKED, &base);
     let modified = base.replace("line 2\n", "changed 2\n").replace("line 25\n", "changed 25\n");
     std::fs::write(fixture.path.join(TRACKED), &modified).unwrap();
     let changed_lines =
         base.lines().zip(modified.lines()).filter(|(before, after)| before != after).count();
     assert!(changed_lines > 0);
-    drop(parent);
-    drop(tree);
-    drop(index);
     (fixture, changed_lines)
 }
 

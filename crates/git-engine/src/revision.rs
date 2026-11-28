@@ -1,4 +1,4 @@
-use git2::{ErrorCode, Oid, Repository};
+use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 
 use crate::repository::{git_err, open_repository};
@@ -55,16 +55,22 @@ pub(crate) fn revparse_checked<'repo>(
     })
 }
 
-pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error> {
-    let repo = open_repository(repo_path)?;
-    let object = revparse_checked(&repo, revision)?;
-    let commit = object.peel_to_commit().map_err(|error| match error.code() {
+pub(crate) fn revparse_peeled<'repo>(
+    repo: &'repo git2::Repository,
+    revision: &str,
+    kind: ObjectType,
+) -> Result<git2::Object<'repo>, Error> {
+    revparse_checked(repo, revision)?.peel(kind).map_err(|error| match error.code() {
         ErrorCode::Peel | ErrorCode::NotFound | ErrorCode::InvalidSpec => {
             Error::RevisionNotCommit { revision: revision.to_owned() }
         }
         _ => git_err(RESOLVE_REVISION, error),
-    })?;
-    Ok(commit.id().to_string())
+    })
+}
+
+pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error> {
+    let repo = open_repository(repo_path)?;
+    Ok(revparse_peeled(&repo, revision, ObjectType::Commit)?.id().to_string())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

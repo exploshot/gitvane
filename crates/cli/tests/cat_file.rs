@@ -50,11 +50,11 @@ fn cat_file_reports_unknown_object_and_requires_one_mode() {
 #[test]
 fn cat_file_types_a_binary_blob_that_pretty_print_refuses() {
     let fixture = common::repository();
-    commit_file(&fixture, "binary.dat", "a\0b");
+    commit_file(&fixture, "binary.dat", [0xff_u8, 0xfe, 0x61]);
     let (exit, reply) = json_in(&fixture.path, ["cat-file", "-t", "HEAD:binary.dat"]);
     assert_eq!(exit, 0);
     assert_eq!(reply["result"]["data"], "blob");
     let (exit, reply) = json_in(&fixture.path, ["cat-file", "-p", "HEAD:binary.dat"]);
-    assert_ne!(exit, 0);
-    assert_failure(&reply, "file_inspection_refused", "unsupported");
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "file_inspection_refused", "refused");
 }

@@ -9,7 +9,7 @@ use shared_errors::Error;
 use shared_types::{FileBlame, FileBlameLine, FileHistoryEntry};
 
 use crate::repository::{git_err, open_repository};
-use crate::revision::revparse_checked;
+use crate::revision::revparse_peeled;
 use crate::validation::validated_diff_path;
 
 const OPERATION: &str = "file_inspection";
@@ -27,6 +27,9 @@ const NON_UTF8_PATH: &str = "tracked path is not UTF-8";
 const INVALID_TEXT: &str = "file is not UTF-8 text";
 const LINE_MISSING: &str = "blame line is missing";
 const TOO_MANY_LINES: &str = "file has too many lines to blame";
+const MAX_TRACKED_FILES: usize = 1_000_000;
+const TOO_MANY_FILES: &str = "repository has too many tracked files";
+const REPOSITORY_ROOT: &str = ".";
 
 pub(crate) fn refused(path: &str, reason: &'static str) -> Error {
     Error::FileInspectionRefused { path: path.to_owned(), reason }
@@ -80,10 +83,8 @@ fn revision_commit<'repo>(
     revision: Option<&str>,
 ) -> Result<git2::Commit<'repo>, Error> {
     let selected = revision.map_or(DEFAULT_REVISION, |value| value);
-    revparse_checked(repo, selected)?.peel_to_commit().map_err(|error| match error.code() {
-        ErrorCode::Peel => Error::RevisionNotCommit { revision: selected.to_owned() },
-        _ => git_err(OPERATION, error),
-    })
+    repo.find_commit(revparse_peeled(repo, selected, ObjectType::Commit)?.id())
+        .map_err(|error| git_err(OPERATION, error))
 }
 
 fn parent_path(
@@ -154,7 +155,7 @@ pub(crate) fn tracked_files(
         let tree = revision_commit(repo, Some(revision))?
             .tree()
             .map_err(|error| git_err(OPERATION, error))?;
-        tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+        let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
             if entry.kind() != Some(ObjectType::Tree) {
                 files.push(TrackedFile {
                     path: [root.as_bytes(), entry.name_bytes()].concat(),
@@ -162,16 +163,23 @@ pub(crate) fn tracked_files(
                     mode: entry.filemode(),
                 });
             }
-            TreeWalkResult::Ok
-        })
-        .map_err(|error| git_err(OPERATION, error))?;
+            if files.len() > MAX_TRACKED_FILES { TreeWalkResult::Abort } else { TreeWalkResult::Ok }
+        });
+        if files.len() > MAX_TRACKED_FILES {
+            return Err(refused(REPOSITORY_ROOT, TOO_MANY_FILES));
+        }
+        walked.map_err(|error| git_err(OPERATION, error))?;
     } else {
         let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+        if index.len() > MAX_TRACKED_FILES {
+            return Err(refused(REPOSITORY_ROOT, TOO_MANY_FILES));
+        }
         files.extend(index.iter().map(|entry| TrackedFile {
             path: entry.path,
             id: entry.id,
             mode: entry.mode as i32,
         }));
+        files.dedup_by(|later, earlier| later.path == earlier.path);
     }
     Ok(files)
 }

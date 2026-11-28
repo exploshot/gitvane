@@ -29,6 +29,8 @@ const INSIGHT_SNAPSHOT_BYTES: usize = 64;
 const FILE_PATH_BYTES: usize = 4096;
 const DIRECTORY_SEPARATOR: char = '/';
 const PATHSPEC_NEGATION: char = '!';
+const TREE_MODES: [&str; 5] = ["040000", "100644", "100755", "120000", "160000"];
+const OBJECT_KINDS: [&str; 4] = ["blob", "tree", "commit", "tag"];
 const SHA_LENGTHS: [usize; 2] = [40, 64];
 const REF_PREFIX: &str = "refs/";
 const LOCAL_REF_PREFIX: &str = "refs/heads/";
@@ -286,10 +288,7 @@ impl ReadOperation {
                 pathspecs_valid(pathspecs) && optional_revision(revision.as_deref())
             }
             Self::ListTree { revision, path, .. } => {
-                optional_revision(Some(revision))
-                    && path
-                        .as_deref()
-                        .is_none_or(|value| file_path(value.trim_end_matches(DIRECTORY_SEPARATOR)))
+                optional_revision(Some(revision)) && pathspecs_valid(path.as_slice())
             }
             Self::GrepTree { pattern, revision, pathspecs } => {
                 !pattern.is_empty()
@@ -752,11 +751,21 @@ impl ReadResult {
             }
             (Self::ListTree(entries), ReadOperation::ListTree { .. }) => {
                 entries.len() <= git_engine::MAX_TREE_ENTRIES
-                    && entries.iter().all(|entry| file_path(&entry.path))
+                    && entries.iter().all(|entry| {
+                        file_path(&entry.path)
+                            && TREE_MODES.contains(&entry.mode.as_str())
+                            && OBJECT_KINDS.contains(&entry.kind.as_str())
+                            && git_engine::is_canonical_oid(&entry.oid)
+                    })
             }
             (Self::GrepTree(report), ReadOperation::GrepTree { .. }) => {
                 report.matches.len() <= git_engine::MAX_GREP_MATCHES
-                    && report.matches.iter().all(|found| file_path(&found.path))
+                    && report.matches.iter().all(|found| {
+                        file_path(&found.path) && found.line > 0 && !found.text.contains('\n')
+                    })
+            }
+            (Self::ReadObject(read), ReadOperation::ReadObject { .. }) => {
+                OBJECT_KINDS.contains(&read.kind.as_str())
             }
             (
                 Self::Remotes(_)
@@ -808,7 +817,6 @@ impl ReadResult {
                 | Self::FileHistory(_)
                 | Self::FileAtRevision(_)
                 | Self::FileBlame(_)
-                | Self::ReadObject(_)
                 | Self::Stashes(_)
                 | Self::StashShowConfig(_)
                 | Self::StashShowPatch(_)

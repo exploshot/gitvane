@@ -1,17 +1,6 @@
 use crate::common;
 
-use common::{TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in};
-
-const NESTED: &str = "dir/inner.txt";
-
-fn paths(reply: &serde_json::Value) -> Vec<String> {
-    reply["result"]["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|entry| entry["path"].as_str().unwrap().to_owned())
-        .collect()
-}
+use common::{NESTED, TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in, paths};
 
 #[test]
 fn ls_tree_distinguishes_recursive_path_and_file_listings() {
@@ -29,7 +18,9 @@ fn ls_tree_distinguishes_recursive_path_and_file_listings() {
     let (_, recursive) = json_in(&fixture.path, ["ls-tree", "-r", "HEAD"]);
     assert_eq!(paths(&recursive), [NESTED, TRACKED]);
 
-    let (_, inside) = json_in(&fixture.path, ["ls-tree", "HEAD", "dir"]);
+    let (_, entry) = json_in(&fixture.path, ["ls-tree", "HEAD", "dir"]);
+    assert_eq!(paths(&entry), ["dir"]);
+    let (_, inside) = json_in(&fixture.path, ["ls-tree", "HEAD", "dir/"]);
     assert_eq!(paths(&inside), [NESTED]);
 
     let (_, file) = json_in(&fixture.path, ["ls-tree", "HEAD", TRACKED]);
@@ -48,6 +39,6 @@ fn ls_tree_reports_unknown_revision_and_absent_path() {
     assert_eq!(exit, 3);
     assert_failure(&reply, "revision_not_found", "not_found");
     let (exit, reply) = json_in(&fixture.path, ["ls-tree", "HEAD", "absent"]);
-    assert_eq!(exit, 3);
+    assert_eq!(exit, 4);
     assert_failure(&reply, "revision_file_not_found", "not_found");
 }

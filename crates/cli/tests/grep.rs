@@ -1,17 +1,8 @@
 use crate::common;
 
-use common::{TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in};
-
-const NESTED: &str = "dir/inner.txt";
-
-fn matched(reply: &serde_json::Value) -> Vec<String> {
-    reply["result"]["data"]["matches"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|found| found["path"].as_str().unwrap().to_owned())
-        .collect()
-}
+use common::{
+    NESTED, TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in, matched,
+};
 
 #[test]
 fn grep_reads_revision_and_working_tree_separately() {

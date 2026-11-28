@@ -4,6 +4,7 @@ pub mod agent_bus;
 pub mod agent_conflict;
 pub mod agent_tool;
 pub mod branch;
+pub mod cat_file;
 pub mod changelog;
 pub mod checkout;
 pub mod checks;
@@ -17,6 +18,7 @@ pub mod feedback;
 pub mod flow;
 pub mod git;
 pub mod graph;
+pub mod grep;
 pub mod history;
 pub mod insights;
 pub mod integrate;
@@ -26,8 +28,8 @@ pub mod json_payload;
 pub mod layer;
 pub mod lease;
 pub mod log;
-pub mod cat_file;
 pub mod ls_files;
+pub mod ls_tree;
 pub mod merge;
 pub mod multiplan;
 pub mod pr;
@@ -109,6 +111,15 @@ const CAT_FILE_TYPE_HELP: &str = "Print the object type";
 const CAT_FILE_PRETTY_HELP: &str = "Pretty-print the object";
 const CAT_FILE_OBJECT_HELP: &str = "Object ID or revision";
 const CAT_FILE_MODE_GROUP: &str = "cat_file_mode";
+const LS_TREE_ABOUT: &str = "List the entries of a tree at a revision";
+const LS_TREE_REVISION_HELP: &str = "Revision whose tree is listed";
+const LS_TREE_PATH_HELP: &str = "Directory inside the tree to list";
+const LS_TREE_RECURSIVE_HELP: &str = "Descend into subtrees and list only files";
+const LS_TREE_NAME_ONLY_HELP: &str = "Print only the path of each entry";
+const GREP_ABOUT: &str = "Search tracked file contents for a regular expression";
+const GREP_PATTERN_HELP: &str = "Regular expression to search for";
+const GREP_REVISION_HELP: &str = "Revision to search instead of the working tree";
+const GREP_PATHSPEC_HELP: &str = "Limit the search to these pathspecs";
 const REV_PARSE_ABOUT: &str = "Print the commit ID a revision resolves to";
 const MERGE_BASE_ABOUT: &str = "Test ancestry between two revisions";
 const MERGE_BASE_IS_ANCESTOR_HELP: &str =
@@ -373,6 +384,26 @@ pub enum Command {
         pretty: bool,
         #[arg(value_name = "OBJECT", help = CAT_FILE_OBJECT_HELP, value_parser = crate::parse_text)]
         object: String,
+    },
+    #[command(about = LS_TREE_ABOUT)]
+    LsTree {
+        #[arg(value_name = "REV", help = LS_TREE_REVISION_HELP, value_parser = crate::parse_text)]
+        rev: String,
+        #[arg(value_name = "PATH", help = LS_TREE_PATH_HELP, value_parser = crate::parse_text)]
+        path: Option<String>,
+        #[arg(short = 'r', help = LS_TREE_RECURSIVE_HELP)]
+        recursive: bool,
+        #[arg(long, help = LS_TREE_NAME_ONLY_HELP)]
+        name_only: bool,
+    },
+    #[command(about = GREP_ABOUT)]
+    Grep {
+        #[arg(help = GREP_PATTERN_HELP, value_parser = crate::parse_text)]
+        pattern: String,
+        #[arg(value_name = "REV", help = GREP_REVISION_HELP, value_parser = crate::parse_text)]
+        rev: Option<String>,
+        #[arg(last = true, value_name = "PATHSPEC", help = GREP_PATHSPEC_HELP, value_parser = crate::parse_text)]
+        pathspecs: Vec<String>,
     },
     #[command(about = REV_PARSE_ABOUT)]
     RevParse {
@@ -1060,6 +1091,12 @@ async fn dispatch(
         }
         Command::CatFile { kind_only, object, .. } => {
             cat_file::run(target, object, kind_only).await
+        }
+        Command::LsTree { rev, path, recursive, name_only } => {
+            ls_tree::run(target, rev, path, recursive, name_only).await
+        }
+        Command::Grep { pattern, rev, pathspecs } => {
+            grep::run(target, pattern, rev, pathspecs).await
         }
         Command::RevParse { revision } => revision::rev_parse(target, &revision).await,
         Command::MergeBase { ancestor, descendant, .. } => {

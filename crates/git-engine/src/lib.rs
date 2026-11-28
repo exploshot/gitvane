@@ -53,6 +53,7 @@ mod merge_discard;
 mod merge_recovery;
 mod native_rebase;
 pub mod network_timeouts;
+mod object_inspection;
 mod overlap;
 mod patch;
 mod path_identity;
@@ -72,7 +73,6 @@ mod repository_unavailable;
 mod reset;
 mod revert;
 mod review_diff;
-mod object_inspection;
 mod revision;
 mod scan_checkpoint;
 pub mod signing;
@@ -91,6 +91,7 @@ pub mod structural_parse;
 pub mod structural_policy;
 pub mod structural_print;
 pub mod structural_replay;
+mod tree_search;
 pub use structural_policy::StructuralPolicy;
 mod ref_write;
 mod submodules;
@@ -254,6 +255,7 @@ pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     run_native_rebase_onto, skip_native_rebase,
 };
+pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{
     BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges,
     changed_ranges_bounded,
@@ -320,7 +322,6 @@ pub use review_diff::{
     ReviewDiffPatchUnavailableReason, ReviewDiffSimilarityPolicy, checked_review_file_diff,
     exact_tree_to_tree_review_evidence, review_commit_pair_present, review_head_commit_present,
 };
-pub use object_inspection::{ObjectRead, read_object};
 pub use revision::{
     FirstParentCommit, FirstParentWindow, first_parent_window, is_ancestor,
     resolve_commit_oid_prefix, resolve_merge_base, resolve_revision,
@@ -357,6 +358,7 @@ pub use subtrees::{
     pull_subtree_with_remote, push_subtree_with_remote, subtree_source,
 };
 pub use tags::{create_tag, delete_tag, list_tags};
+pub use tree_search::{GrepMatch, GrepReport, TreeEntry, grep_tree, list_tree};
 pub use validation::{STACK_RESTACK_WORKTREE_DIR_NAME, is_canonical_oid};
 pub use watch_paths::{
     RepositoryWatchRelevance, repository_recovery_ref_watch_root, repository_recovery_watch_roots,

@@ -22,6 +22,7 @@ const DATE_BIN_COUNT: usize = 64;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
 const REVISION_BYTES: usize = 4096;
+const GREP_PATTERN_BYTES: usize = 4096;
 const SUBJECT_BYTES: usize = 16_384;
 const STAGED_PATHS: usize = 10_000;
 const STAGED_PATH_BYTES: usize = 4096;
@@ -284,6 +285,18 @@ impl ReadOperation {
             }
             Self::ListFiles { revision, pathspecs } => {
                 pathspecs_valid(pathspecs) && optional_revision(revision.as_deref())
+            }
+            Self::ListTree { revision, path, .. } => {
+                optional_revision(Some(revision))
+                    && path
+                        .as_deref()
+                        .is_none_or(|value| file_path(value.trim_end_matches(DIRECTORY_SEPARATOR)))
+            }
+            Self::GrepTree { pattern, revision, pathspecs } => {
+                !pattern.is_empty()
+                    && pattern.len() <= GREP_PATTERN_BYTES
+                    && pathspecs_valid(pathspecs)
+                    && optional_revision(revision.as_deref())
             }
             Self::GraphRefsPage { request } => {
                 snapshot(&request.snapshot_id) && request.offset <= FILTER_REFS as u32
@@ -789,6 +802,8 @@ impl ReadResult {
                 | Self::FileAtRevision(_)
                 | Self::FileBlame(_)
                 | Self::ReadObject(_)
+                | Self::ListTree(_)
+                | Self::GrepTree(_)
                 | Self::Stashes(_)
                 | Self::StashShowConfig(_)
                 | Self::StashShowPatch(_)

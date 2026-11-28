@@ -78,6 +78,8 @@ mod flow;
 mod git_editing;
 #[path = "../graph.rs"]
 mod graph;
+#[path = "../grep.rs"]
+mod grep;
 #[path = "../help.rs"]
 mod help;
 #[path = "../history.rs"]
@@ -108,6 +110,8 @@ mod local_review_quality;
 mod local_review_workflows;
 #[path = "../log.rs"]
 mod log;
+#[path = "../ls_tree.rs"]
+mod ls_tree;
 #[path = "../mcp.rs"]
 mod mcp;
 #[path = "../merge.rs"]

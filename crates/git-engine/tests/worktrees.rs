@@ -5770,6 +5770,11 @@ fn assert_outside_worktree_overlap_error(nested: bool) {
     let relative = target
         .strip_prefix(fixture.path.parent().expect("repository parent"))
         .expect("sibling relative path");
+    let expected = if nested {
+        "worktree path must be outside existing linked worktrees"
+    } else {
+        "worktree path is already used by a linked worktree"
+    };
     for record in &records {
         for input in [target.as_path(), relative] {
             let error = git_engine::add_worktree_with_placement(
@@ -5781,19 +5786,9 @@ fn assert_outside_worktree_overlap_error(nested: bool) {
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .expect_err("registered worktree overlap must fail");
-            if nested {
-                assert!(matches!(
-                    error,
-                    Error::Worktree { operation: "add", detail }
-                        if detail == "worktree path must be outside existing linked worktrees"
-                ));
-            } else {
-                assert!(matches!(
-                    error,
-                    Error::WorktreeBranchCheckedOut { branch_name, .. }
-                        if branch_name == FEATURE_BRANCH
-                ));
-            }
+            assert!(
+                matches!(error, Error::Worktree { operation: "add", detail } if detail == expected)
+            );
         }
     }
     assert!(fixture.repo.find_branch(ORDER_SECOND_BRANCH, git2::BranchType::Local).is_err());

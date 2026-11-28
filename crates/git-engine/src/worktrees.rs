@@ -126,12 +126,11 @@ const WORKTREE_PATH_HAS_NO_EXISTING_ANCESTOR: &str = "worktree path has no exist
 const WORKTREE_PATH_MUST_NAME_DIRECTORY: &str = "worktree path must name a directory";
 const WORKTREE_PATH_TARGETS_METADATA: &str = "worktree path targets repository metadata";
 const WORKTREE_PATH_INSIDE_REPOSITORY: &str = "worktree path must be outside the repository";
+const WORKTREE_PATH_ALREADY_USED: &str = "worktree path is already used by a linked worktree";
 const WORKTREE_PATH_INSIDE_LINKED_WORKTREE: &str =
     "worktree path must be outside existing linked worktrees";
 const WORKTREE_PATH_TRAVERSAL: &str = "worktree path must not contain parent components";
 const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
-const REGISTERED_WORKTREE_UNREADABLE: &str = "registered worktree details could not be read";
-const DETACHED_HEAD_LABEL: &str = "(detached)";
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
 const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
 const GIT_PROGRAM: &str = "git";
@@ -5288,39 +5287,18 @@ fn resolve_add_worktree_path(
     }
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-            Err(occupied_path_error(repo, &target)?)
+            Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY))
         }
         Ok(_) => {
             let mut entries = std::fs::read_dir(&target)
                 .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
             if entries.next().is_some() {
-                return Err(occupied_path_error(repo, &target)?);
+                return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY));
             }
             Ok(target)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(target),
         Err(error) => Err(worktree_err(ADD_OPERATION, &error.to_string())),
-    }
-}
-
-fn occupied_path_error(repo: &Repository, target: &Path) -> Result<Error, Error> {
-    for record in worktree_records(repo)? {
-        if paths_match(Path::new(&record.path), target)? {
-            return Ok(registered_worktree_error(&record));
-        }
-    }
-    Ok(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY))
-}
-
-fn registered_worktree_error(record: &Worktree) -> Error {
-    if record.unavailable_reason.is_some() {
-        return worktree_err(ADD_OPERATION, REGISTERED_WORKTREE_UNREADABLE);
-    }
-    let checked_out =
-        record.branch_name.as_deref().or(record.head_oid.as_deref()).unwrap_or(DETACHED_HEAD_LABEL);
-    Error::WorktreeBranchCheckedOut {
-        branch_name: checked_out.to_owned(),
-        worktree_path: record.path.clone(),
     }
 }
 
@@ -5376,8 +5354,8 @@ fn resolve_outside_repository_path(
     }
     for record in worktree_records(repo)? {
         let registered_path = Path::new(&record.path);
-        if paths_match(registered_path, &target)? {
-            return Err(registered_worktree_error(&record));
+        if target == registered_path {
+            return Err(invalid_worktree(operation, WORKTREE_PATH_ALREADY_USED));
         }
         if target.starts_with(registered_path) {
             return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_LINKED_WORKTREE));

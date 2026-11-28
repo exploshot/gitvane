@@ -69,7 +69,7 @@ pub use stage::{render as path_action, staged, unstaged};
 pub use stash::applied as stash_applied;
 pub use stash::render as stashes;
 pub use stash::saved as stash_saved;
-pub use status::{engine_metrics, profile_writer, render as status};
+pub use status::{RENAME_ARROW, engine_metrics, letter, profile_writer, render as status};
 pub use submodule::{inspect as submodule_inspect, list as submodules};
 pub use subtree::{entry as subtree_entry, list as subtrees, pushed as subtree_pushed};
 pub use tag::render as tag_created;

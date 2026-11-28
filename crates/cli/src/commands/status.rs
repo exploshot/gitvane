@@ -11,8 +11,11 @@ use workspace_runtime::profile_writer::derive_profile_writer_state;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "status";
-const RENAME_ARROW: &str = " -> ";
 const DIRECTORY_SUFFIX: &str = "/";
+const CURRENT_DIRECTORY: &str = "./";
+const UNMODIFIED_COLUMN: &str = " ";
+const COLUMN_SEPARATOR: char = ' ';
+const LINE_END: char = '\n';
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,26 +51,29 @@ fn short_text(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, 
     let mut text = String::new();
     for entry in &status.entries {
         text.extend(short_columns(entry));
-        text.push(' ');
+        text.push(COLUMN_SEPARATOR);
         if let Some(original) = &entry.orig_path {
             push_quoted(&mut text, &directory_path(paths, original)?, true);
-            text.push_str(RENAME_ARROW);
+            text.push_str(views::RENAME_ARROW);
         }
         push_quoted(&mut text, &directory_path(paths, &entry.path)?, true);
-        text.push('\n');
+        text.push(LINE_END);
     }
     Ok(text)
 }
 
 fn directory_path(paths: &PathDisplay, path: &str) -> Result<String, Failure> {
-    let mut shown = paths.path(path)?;
-    if path.ends_with(DIRECTORY_SUFFIX) && !shown.ends_with(DIRECTORY_SUFFIX) {
-        shown.push_str(DIRECTORY_SUFFIX);
+    let shown = paths.path(path)?;
+    if !path.ends_with(DIRECTORY_SUFFIX) || shown.ends_with(DIRECTORY_SUFFIX) {
+        return Ok(shown);
     }
-    Ok(shown)
+    if shown.is_empty() {
+        return Ok(CURRENT_DIRECTORY.to_owned());
+    }
+    Ok(format!("{shown}{DIRECTORY_SUFFIX}"))
 }
 
-fn short_columns(entry: &StatusEntry) -> [char; 2] {
+fn short_columns(entry: &StatusEntry) -> [&'static str; 2] {
     let index = match entry.worktree_status {
         WorkingTreeStatus::Untracked | WorkingTreeStatus::Ignored => entry.worktree_status,
         _ => entry.index_status,
@@ -75,18 +81,10 @@ fn short_columns(entry: &StatusEntry) -> [char; 2] {
     [short_letter(index), short_letter(entry.worktree_status)]
 }
 
-fn short_letter(status: WorkingTreeStatus) -> char {
+fn short_letter(status: WorkingTreeStatus) -> &'static str {
     match status {
-        WorkingTreeStatus::Unmodified => ' ',
-        WorkingTreeStatus::Modified => 'M',
-        WorkingTreeStatus::TypeChanged => 'T',
-        WorkingTreeStatus::Added => 'A',
-        WorkingTreeStatus::Deleted => 'D',
-        WorkingTreeStatus::Renamed => 'R',
-        WorkingTreeStatus::Copied => 'C',
-        WorkingTreeStatus::Untracked => '?',
-        WorkingTreeStatus::Ignored => '!',
-        WorkingTreeStatus::Conflicted => 'U',
+        WorkingTreeStatus::Unmodified => UNMODIFIED_COLUMN,
+        _ => views::letter(status),
     }
 }
 

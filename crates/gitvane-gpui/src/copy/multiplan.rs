@@ -144,6 +144,17 @@ pub fn multiplan_pr_choice(key: &str, title: &str) -> String {
     format!("{key} · {title}")
 }
 
+pub const MULTIPLAN_REPOSITORY_NOT_OPENED: &str = "Not open locally";
+pub const MULTIPLAN_REPOSITORY_MISSING: &str = "Path missing";
+pub const MULTIPLAN_REPOSITORY_INVALID: &str = "Not a repository";
+pub const MULTIPLAN_REPOSITORY_DENIED: &str = "Path not readable";
+pub const MULTIPLAN_REPOSITORY_OPEN_ACTION: &str = "Open repository";
+pub const MULTIPLAN_REPOSITORY_CLONE_ACTION: &str = "Clone repository";
+pub const MULTIPLAN_NO_CHECKS: &str = "No verification checks";
+pub const MULTIPLAN_OUTCOME_PLANNED: &str = "Planned";
+pub const MULTIPLAN_OUTCOME_RUNNING: &str = "Running";
+pub const MULTIPLAN_OUTCOME_PASSED: &str = "Passed";
+pub const MULTIPLAN_OUTCOME_FAILED: &str = "Failed";
 pub const MULTIPLAN_PANEL_OPEN: &str = "Open questions";
 pub const MULTIPLAN_PANEL_ANSWERED: &str = "Answered questions";
 pub const MULTIPLAN_PANEL_SUGGESTIONS: &str = "Suggestions";

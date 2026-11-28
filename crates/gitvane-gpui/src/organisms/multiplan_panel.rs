@@ -9,10 +9,12 @@ use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_ACCEPT_ID, MULTIPLAN_ANSWER_ID, MULTIPLAN_ASK_ID, MULTIPLAN_ASK_OPTIONS_ID,
     MULTIPLAN_ASK_PROMPT_ID, MULTIPLAN_ASK_SUBMIT_ID, MULTIPLAN_DISMISS_ID, MULTIPLAN_MARK_READ_ID,
-    MULTIPLAN_NOTE_ID, MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_REOPEN_ID, multiplan_question_button_id,
+    MULTIPLAN_NOTE_ID, MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_REOPEN_ID,
+    MULTIPLAN_REPOSITORY_ACTION_ID, multiplan_question_button_id,
 };
 use crate::model::{
-    AskAction, AskDraft, AskField, MultiplanPanelView, MultiplanQuestionView, QuestionAction,
+    AskAction, AskDraft, AskField, MultiplanPanelView, MultiplanQuestionView,
+    MultiplanVerifyCheckView, QuestionAction,
 };
 use crate::theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX;
 
@@ -22,6 +24,23 @@ pub struct PanelHandlers<'a> {
     pub on_ask_edit: &'a dyn Fn(AskField) -> TextEditHandler,
     pub on_note: TextEditHandler,
     pub on_mark_read: ClickHandler,
+    pub on_repository: ClickHandler,
+}
+
+fn verify_check(view: &MultiplanVerifyCheckView) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(meta_text(view.label.clone()))
+                .child(badge(view.outcome.label.clone(), view.outcome.tone)),
+        )
+        .children(view.evidence.clone().map(muted_text))
 }
 
 fn question(
@@ -105,19 +124,19 @@ fn question(
         )
 }
 
-fn group(
+fn group<T>(
     title: &'static str,
     empty: &'static str,
-    questions: &[MultiplanQuestionView],
-    on_action: &dyn Fn(QuestionAction) -> ClickHandler,
+    items: &[T],
+    render: impl Fn(&T) -> Div,
 ) -> Div {
     div()
         .flex()
         .flex_col()
         .gap_2()
         .child(section_title(title))
-        .children(questions.is_empty().then(|| muted_text(empty)))
-        .children(questions.iter().map(|view| question(view, on_action)))
+        .children(items.is_empty().then(|| muted_text(empty)))
+        .children(items.iter().map(render))
 }
 
 fn ask_form(
@@ -160,7 +179,8 @@ fn ask_form(
 }
 
 pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -> Div {
-    let PanelHandlers { on_action, on_ask, on_ask_edit, on_note, on_mark_read } = handlers;
+    let PanelHandlers { on_action, on_ask, on_ask_edit, on_note, on_mark_read, on_repository } =
+        handlers;
     let toggle_ask = on_ask(AskAction::Toggle);
     div()
         .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
@@ -175,7 +195,29 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
                 .child(section_title(view.heading.clone()))
                 .child(badge(view.read.label.clone(), view.read.tone)),
         )
-        .child(group(copy::MULTIPLAN_PANEL_OPEN, copy::MULTIPLAN_NO_OPEN, &view.open, on_action))
+        .children(view.repository.as_ref().map(|notice| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(badge(notice.pill.label.clone(), notice.pill.tone))
+                .child(button(
+                    ButtonKind::Secondary,
+                    MULTIPLAN_REPOSITORY_ACTION_ID,
+                    notice.action.label(),
+                    true,
+                    on_repository,
+                ))
+        }))
+        .child(group(
+            copy::MULTIPLAN_VERIFICATION,
+            copy::MULTIPLAN_NO_CHECKS,
+            &view.checks,
+            verify_check,
+        ))
+        .child(group(copy::MULTIPLAN_PANEL_OPEN, copy::MULTIPLAN_NO_OPEN, &view.open, |item| {
+            question(item, on_action)
+        }))
         .children((!view.open.is_empty()).then(|| {
             text_input(MULTIPLAN_NOTE_ID, &view.note, copy::MULTIPLAN_NOTE_PLACEHOLDER, on_note)
                 .multiline(MULTIPLAN_NOTE_MIN_HEIGHT_PX)
@@ -196,13 +238,13 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
             copy::MULTIPLAN_PANEL_ANSWERED,
             copy::MULTIPLAN_NO_ANSWERED,
             &view.answered,
-            on_action,
+            |item| question(item, on_action),
         ))
         .child(group(
             copy::MULTIPLAN_PANEL_SUGGESTIONS,
             copy::MULTIPLAN_NO_SUGGESTIONS,
             &view.suggested,
-            on_action,
+            |item| question(item, on_action),
         ))
         .child(button(
             ButtonKind::Secondary,

@@ -2,7 +2,7 @@ use shared_errors::Result;
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::multiplan::{
     MultiplanApprovalState, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
-    MultiplanQuestionState, MultiplanRepositoryState, MultiplanSnapshot, MultiplanVerifyLocation,
+    MultiplanQuestionState, MultiplanRepositoryState, MultiplanSnapshot,
 };
 use workspace_runtime::multiplan::approval_states;
 
@@ -25,7 +25,6 @@ pub struct MultiplanSummaryView {
     pub content_hash: String,
     pub decisions: Vec<MultiplanDecisionLine>,
     pub steps: Vec<String>,
-    pub checks: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,17 +58,6 @@ fn state_pill(state: MultiplanApprovalState) -> PillView {
         MultiplanApprovalState::Approved => (copy::MULTIPLAN_APPROVAL_APPROVED, BadgeTone::Success),
     };
     PillView { label: label.to_owned(), tone }
-}
-
-fn location_label(location: MultiplanVerifyLocation) -> &'static str {
-    match location {
-        MultiplanVerifyLocation::Unit => copy::MULTIPLAN_VERIFY_UNIT,
-        MultiplanVerifyLocation::Sandbox => copy::MULTIPLAN_VERIFY_SANDBOX,
-        MultiplanVerifyLocation::PrCi => copy::MULTIPLAN_VERIFY_PR_CI,
-        MultiplanVerifyLocation::ReviewEnv => copy::MULTIPLAN_VERIFY_REVIEW_ENV,
-        MultiplanVerifyLocation::Hardware => copy::MULTIPLAN_VERIFY_HARDWARE,
-        MultiplanVerifyLocation::UpstreamCi => copy::MULTIPLAN_VERIFY_UPSTREAM_CI,
-    }
 }
 
 fn local_target_branch(pr: &MultiplanPr) -> Option<String> {
@@ -106,13 +94,6 @@ fn summary(
         content_hash: pr.content_hash.clone(),
         decisions,
         steps: pr.steps.iter().map(|step| step.label.clone()).collect(),
-        checks: pr
-            .verify_checks
-            .iter()
-            .map(|check| {
-                copy::multiplan_check_line(&check.label, location_label(check.where_to_run))
-            })
-            .collect(),
     }
 }
 

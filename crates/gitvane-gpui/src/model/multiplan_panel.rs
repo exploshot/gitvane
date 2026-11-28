@@ -1,9 +1,13 @@
 use std::collections::HashMap;
 
 use shared_errors::Result;
-use shared_types::multiplan::{
-    MultiplanAskRequest, MultiplanPr, MultiplanQuestion, MultiplanQuestionState,
-    MultiplanQuestionTransitionRequest, MultiplanSnapshot,
+use shared_types::{
+    RepositoryUnavailableReason,
+    multiplan::{
+        MultiplanAskRequest, MultiplanPr, MultiplanQuestion, MultiplanQuestionState,
+        MultiplanQuestionTransitionRequest, MultiplanRepositoryState, MultiplanSnapshot,
+        MultiplanVerifyLocation, MultiplanVerifyOutcome,
+    },
 };
 use workspace_runtime::multiplan_actions::QuestionCommand;
 
@@ -70,9 +74,39 @@ pub struct MultiplanQuestionView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositoryAction {
+    Open(Option<String>),
+    Clone,
+}
+
+impl RepositoryAction {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Open(_) => copy::MULTIPLAN_REPOSITORY_OPEN_ACTION,
+            Self::Clone => copy::MULTIPLAN_REPOSITORY_CLONE_ACTION,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanRepositoryNotice {
+    pub pill: PillView,
+    pub action: RepositoryAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanVerifyCheckView {
+    pub label: String,
+    pub outcome: PillView,
+    pub evidence: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanPanelView {
     pub heading: String,
     pub read: PillView,
+    pub repository: Option<MultiplanRepositoryNotice>,
+    pub checks: Vec<MultiplanVerifyCheckView>,
     pub open: Vec<MultiplanQuestionView>,
     pub answered: Vec<MultiplanQuestionView>,
     pub suggested: Vec<MultiplanQuestionView>,
@@ -80,6 +114,51 @@ pub struct MultiplanPanelView {
     pub ask: Option<AskDraft>,
     pub can_ask: bool,
     pub can_mark_read: bool,
+}
+
+fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryNotice> {
+    let open = || RepositoryAction::Open(pr.repository.local_path.clone());
+    let (label, action) = match &pr.repository_state {
+        MultiplanRepositoryState::Available => return None,
+        MultiplanRepositoryState::NotOpenedLocally => {
+            (copy::MULTIPLAN_REPOSITORY_NOT_OPENED, RepositoryAction::Clone)
+        }
+        MultiplanRepositoryState::Unavailable { reason } => (
+            match reason {
+                RepositoryUnavailableReason::Missing => copy::MULTIPLAN_REPOSITORY_MISSING,
+                RepositoryUnavailableReason::InvalidRepository => {
+                    copy::MULTIPLAN_REPOSITORY_INVALID
+                }
+                RepositoryUnavailableReason::PermissionDenied => copy::MULTIPLAN_REPOSITORY_DENIED,
+            },
+            open(),
+        ),
+    };
+    Some(MultiplanRepositoryNotice {
+        pill: PillView { label: label.to_owned(), tone: BadgeTone::Warning },
+        action,
+    })
+}
+
+fn location_label(location: MultiplanVerifyLocation) -> &'static str {
+    match location {
+        MultiplanVerifyLocation::Unit => copy::MULTIPLAN_VERIFY_UNIT,
+        MultiplanVerifyLocation::Sandbox => copy::MULTIPLAN_VERIFY_SANDBOX,
+        MultiplanVerifyLocation::PrCi => copy::MULTIPLAN_VERIFY_PR_CI,
+        MultiplanVerifyLocation::ReviewEnv => copy::MULTIPLAN_VERIFY_REVIEW_ENV,
+        MultiplanVerifyLocation::Hardware => copy::MULTIPLAN_VERIFY_HARDWARE,
+        MultiplanVerifyLocation::UpstreamCi => copy::MULTIPLAN_VERIFY_UPSTREAM_CI,
+    }
+}
+
+fn outcome_pill(outcome: MultiplanVerifyOutcome) -> PillView {
+    let (label, tone) = match outcome {
+        MultiplanVerifyOutcome::Planned => (copy::MULTIPLAN_OUTCOME_PLANNED, BadgeTone::Neutral),
+        MultiplanVerifyOutcome::Running => (copy::MULTIPLAN_OUTCOME_RUNNING, BadgeTone::Accent),
+        MultiplanVerifyOutcome::Passed => (copy::MULTIPLAN_OUTCOME_PASSED, BadgeTone::Success),
+        MultiplanVerifyOutcome::Failed => (copy::MULTIPLAN_OUTCOME_FAILED, BadgeTone::Danger),
+    };
+    PillView { label: label.to_owned(), tone }
 }
 
 fn state_pill(state: MultiplanQuestionState) -> PillView {
@@ -158,27 +237,52 @@ impl MultiplanTab {
     pub fn panel(&self) -> Option<MultiplanPanelView> {
         let snapshot = self.snapshot.as_ref()?;
         let pr = snapshot.prs.iter().find(|pr| Some(&pr.id) == self.approval_pr.as_ref())?;
+        let repository = repository_notice(pr);
+        let locked = self.busy || repository.is_some();
         let group = |wanted: MultiplanQuestionState| {
             pr_questions(snapshot, pr)
                 .filter(|question| question.state == wanted)
-                .map(|question| question_view(snapshot, question, &self.panel, self.busy))
+                .map(|question| question_view(snapshot, question, &self.panel, locked))
                 .collect::<Vec<_>>()
         };
         Some(MultiplanPanelView {
             heading: copy::multiplan_pr_choice(&pr.key, &pr.title),
             read: read_pill(snapshot, pr),
+            repository,
+            checks: pr
+                .verify_checks
+                .iter()
+                .map(|check| MultiplanVerifyCheckView {
+                    label: copy::multiplan_check_line(
+                        &check.label,
+                        location_label(check.where_to_run),
+                    ),
+                    outcome: outcome_pill(check.outcome),
+                    evidence: check.evidence.clone(),
+                })
+                .collect(),
             open: group(MultiplanQuestionState::Open),
             answered: group(MultiplanQuestionState::Answered),
             suggested: group(MultiplanQuestionState::Suggested),
             note: self.panel.note.clone(),
             ask: self.panel.ask.open.then(|| self.panel.ask.clone()),
-            can_ask: !self.busy,
+            can_ask: !locked,
             can_mark_read: !self.busy,
         })
     }
 
     pub fn choose_option(&mut self, question: &str, option: &str) {
         self.panel.choices.insert(question.to_owned(), option.to_owned());
+    }
+
+    pub fn repository_action(&self) -> Result<Option<RepositoryAction>> {
+        let snapshot = self.loaded_snapshot()?;
+        let pr = snapshot
+            .prs
+            .iter()
+            .find(|pr| Some(&pr.id) == self.approval_pr.as_ref())
+            .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+        Ok(repository_notice(pr).map(|notice| notice.action))
     }
 
     pub fn toggle_ask(&mut self) {

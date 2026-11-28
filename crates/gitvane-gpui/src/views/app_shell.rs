@@ -24,11 +24,11 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, d
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
-    RemoteHealthBoard, RemoteStep, RepositoryChoice, RepositoryDisplay, RepositoryShortcut,
-    RepositorySurface, RepositoryTarget, ReviewTarget, RunDraft, SettingsDestination, ShellHistory,
-    ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag,
-    TabEntry, TabModel, TabRect, TabStatus, palette_entries, repository_display, shell_entries,
-    unavailable_line, unavailable_reason,
+    RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
+    RepositoryShortcut, RepositorySurface, RepositoryTarget, ReviewTarget, RunDraft,
+    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
+    SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus, palette_entries,
+    repository_display, shell_entries, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -51,9 +51,9 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentsView, DashboardEvent, DashboardView,
-    FeedbackView, ProviderAccountsChanged, RepositoryEvent, RepositoryHeader, RepositoryView,
-    ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
-    StatusFooter,
+    FeedbackView, ProviderAccountsChanged, RepositoryActionRequested, RepositoryEvent,
+    RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
+    SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
@@ -274,6 +274,17 @@ impl AppShell {
             .detach();
             cx.subscribe(&panel, |this, _, _: &AccountsSettingsRequested, cx| {
                 this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
+            })
+            .detach();
+            cx.subscribe(&panel, |this, _, event: &RepositoryActionRequested, cx| {
+                match &event.0 {
+                    RepositoryAction::Open(Some(path)) => {
+                        this.open_repository(PathBuf::from(path), cx)
+                    }
+                    RepositoryAction::Open(None) => this.open_repository_picker(cx),
+                    RepositoryAction::Clone => this.open_source_dialog(SourceKind::Clone, cx),
+                }
+                cx.notify();
             })
             .detach();
             cx.subscribe(&panel, |this, _, event: &ReviewRequested, cx| {

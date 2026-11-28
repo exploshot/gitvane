@@ -4,7 +4,7 @@ use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
-use super::PullRequestPanel;
+use super::{PullRequestPanel, RepositoryActionRequested};
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
@@ -266,6 +266,14 @@ impl PullRequestPanel {
             | CanvasAction::Delete => {}
         }
         cx.notify();
+    }
+
+    pub(super) fn open_multiplan_repository(&mut self, cx: &mut Context<Self>) {
+        match self.multiplan.repository_action() {
+            Ok(Some(action)) => cx.emit(RepositoryActionRequested(action)),
+            Ok(None) => {}
+            Err(error) => self.report_multiplan(copy::MULTIPLAN_MISSING_PR, &error, cx),
+        }
     }
 
     pub(super) fn close_multiplan_pr(&mut self, cx: &mut Context<Self>) {

@@ -308,7 +308,8 @@ pub use multiplan_approval::{
 };
 pub use multiplan_panel::{
     AskAction, AskDraft, AskField, MultiplanOptionView, MultiplanPanelInput, MultiplanPanelView,
-    MultiplanQuestionView, QuestionAction,
+    MultiplanQuestionView, MultiplanRepositoryNotice, MultiplanVerifyCheckView, QuestionAction,
+    RepositoryAction,
 };
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,

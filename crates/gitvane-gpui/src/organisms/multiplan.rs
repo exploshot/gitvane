@@ -50,6 +50,7 @@ pub struct MultiplanHandlers<'a> {
     pub on_ask_edit: &'a dyn Fn(AskField) -> TextEditHandler,
     pub on_note: TextEditHandler,
     pub on_mark_read: ClickHandler,
+    pub on_repository: ClickHandler,
     pub on_title: TextEditHandler,
     pub on_title_enter: ActionHandler<()>,
     pub on_create: ClickHandler,
@@ -445,8 +446,6 @@ fn summary(view: &MultiplanSummaryView) -> Div {
         }))
         .child(meta_text(copy::MULTIPLAN_STEPS))
         .children(view.steps.iter().cloned().map(muted_text))
-        .child(meta_text(copy::MULTIPLAN_VERIFICATION))
-        .children(view.checks.iter().cloned().map(muted_text))
 }
 
 fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers) -> Div {
@@ -701,6 +700,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     on_ask_edit: handlers.on_ask_edit,
                     on_note: handlers.on_note,
                     on_mark_read: handlers.on_mark_read,
+                    on_repository: handlers.on_repository,
                 },
             },
         )

@@ -31,9 +31,10 @@ use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanSection,
     MultiplanTab, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
     PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestNotice,
-    PullRequestRowView, QuestionAction, Rect, RepositoryPullRequestsAction, ReviewTarget,
-    SavedAction, SavedPullRequests, SplitDrag, SplitLayout, SplitSide, WindowField, cursor_target,
-    escape_step, filter_chips, is_browsable, pull_request_notices, sync_failure_detail,
+    PullRequestRowView, QuestionAction, Rect, RepositoryAction, RepositoryPullRequestsAction,
+    ReviewTarget, SavedAction, SavedPullRequests, SplitDrag, SplitLayout, SplitSide, WindowField,
+    cursor_target, escape_step, filter_chips, is_browsable, pull_request_notices,
+    sync_failure_detail,
 };
 use crate::molecules::PullRequestSummaryState;
 use crate::organisms::{
@@ -684,6 +685,10 @@ pub struct ReviewRequested(pub ReviewTarget);
 
 impl EventEmitter<ReviewRequested> for PullRequestPanel {}
 
+pub struct RepositoryActionRequested(pub RepositoryAction);
+
+impl EventEmitter<RepositoryActionRequested> for PullRequestPanel {}
+
 pub struct AccountsSettingsRequested;
 
 impl EventEmitter<AccountsSettingsRequested> for PullRequestPanel {}
@@ -823,6 +828,9 @@ impl Render for PullRequestPanel {
                         on_mark_read: Box::new(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.mark_multiplan_read(cx)),
                         ),
+                        on_repository: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.open_multiplan_repository(cx)
+                        })),
                         on_title: on_edit(MultiplanTab::set_title),
                         on_close: Box::new(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.close_multiplan_pr(cx)),

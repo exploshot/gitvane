@@ -2361,6 +2361,7 @@ pub const IMAGE_SWIPE_SELECTOR: &str = "image-swipe";
 pub const MULTIPLAN_PANEL_SELECTOR: &str = "multiplan-panel";
 pub const MULTIPLAN_NOTE_ID: &str = "multiplan-note";
 pub const MULTIPLAN_MARK_READ_ID: &str = "multiplan-mark-read";
+pub const MULTIPLAN_REPOSITORY_ACTION_ID: &str = "multiplan-repository-action";
 pub const MULTIPLAN_ASK_ID: &str = "multiplan-ask";
 pub const MULTIPLAN_ASK_SUBMIT_ID: &str = "multiplan-ask-submit";
 pub const MULTIPLAN_ASK_PROMPT_ID: &str = "multiplan-ask-prompt";

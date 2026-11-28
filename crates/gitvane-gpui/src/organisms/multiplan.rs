@@ -512,11 +512,11 @@ fn create_form(
             !tab.title().trim().is_empty() && !tab.busy(),
             move |event, window, cx| on_create(event, window, cx),
         ))
-        .child(stack_button(MULTIPLAN_STACK_EMPTY_ID, on_stack))
+        .child(stack_button(ButtonKind::Primary, MULTIPLAN_STACK_EMPTY_ID, on_stack))
 }
 
-fn stack_button(id: &'static str, on_click: ClickHandler) -> impl IntoElement {
-    button(ButtonKind::Primary, id, copy::MULTIPLAN_STACK_ACTION, true, move |event, window, cx| {
+fn stack_button(kind: ButtonKind, id: &'static str, on_click: ClickHandler) -> impl IntoElement {
+    button(kind, id, copy::MULTIPLAN_STACK_ACTION, true, move |event, window, cx| {
         on_click(event, window, cx)
     })
 }
@@ -740,10 +740,13 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     },
                 ),
             ))
-            .children(
-                (!tab.is_empty())
-                    .then(|| stack_button(MULTIPLAN_STACK_ID, (handlers.on_stack_open)())),
-            )
+            .children((!tab.is_empty()).then(|| {
+                div().flex().child(stack_button(
+                    ButtonKind::Secondary,
+                    MULTIPLAN_STACK_ID,
+                    (handlers.on_stack_open)(),
+                ))
+            }))
             .children(tab.stack_pick_open().then(|| {
                 stack_picker(
                     tab,

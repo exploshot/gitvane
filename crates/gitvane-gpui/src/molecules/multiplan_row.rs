@@ -18,6 +18,8 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
         .debug_selector(move || selector.clone())
         .flex()
         .flex_col()
+        .w_full()
+        .min_w_0()
         .gap(px(theme::MULTIPLAN_ROW_GAP_PX * scale))
         .py(px(theme::MULTIPLAN_ROW_GAP_PX * scale))
         .text_size(px(theme::TYPE_ROW_PRIMARY_PX * scale))
@@ -26,7 +28,7 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
-                .child(meta(&row.key))
+                .child(meta(&row.key).min_w_0().truncate())
                 .child(
                     div()
                         .flex_1()

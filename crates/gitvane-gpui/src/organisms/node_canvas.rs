@@ -151,6 +151,12 @@ fn minimap_layer(
     bounds: &CanvasBounds,
 ) -> Option<Div> {
     let content = scene.bounds?;
+    let visible = viewport.visible_world(0.0);
+    if visible.contains((content.x, content.y))
+        && visible.contains((content.right(), content.bottom()))
+    {
+        return None;
+    }
     let frame = minimap_frame(canvas_size);
     let map = Minimap::new(content, (frame.width, frame.height))?;
     let marked: Vec<&Rect> = if scene.frames.is_empty() {

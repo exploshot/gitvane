@@ -39,14 +39,22 @@ fn is_ancestor_exit_codes_follow_the_history() {
         (&main, &side, NOT_ANCESTOR_EXIT),
         (&side, &main, NOT_ANCESTOR_EXIT),
     ];
-    let population = cases.len();
-    assert!(population >= 6);
+    let tips = [&root, &main, &side];
+    assert_eq!(tips.iter().collect::<std::collections::HashSet<_>>().len(), 3);
+    for tip in [&main, &side] {
+        let mut walk = fixture.repo.revwalk().unwrap();
+        walk.push(git2::Oid::from_str(tip).unwrap()).unwrap();
+        assert_eq!(walk.count(), 2);
+    }
+    let mut exits_seen = std::collections::BTreeSet::new();
     for (ancestor, descendant, expected) in cases {
         let (exit, reply) =
             json_in(&fixture.path, ["merge-base", "--is-ancestor", ancestor, descendant]);
         assert_eq!(exit, expected, "{ancestor} {descendant}");
         assert_eq!(reply["result"]["data"], expected == 0);
+        exits_seen.insert(exit);
     }
+    assert_eq!(exits_seen, std::collections::BTreeSet::from([0, NOT_ANCESTOR_EXIT]));
 }
 
 #[test]

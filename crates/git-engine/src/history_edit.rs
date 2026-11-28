@@ -159,18 +159,6 @@ fn require_rewritable(repository: &Repository, head: Oid, target: Oid) -> Result
     Err(refused(target, UNREACHABLE_DETAIL))
 }
 
-pub(crate) fn reachable_from_head(
-    repository: &Repository,
-    head: Oid,
-    target: Oid,
-    operation: &'static str,
-) -> Result<bool, Error> {
-    if head == target {
-        return Ok(true);
-    }
-    repository.graph_descendant_of(head, target).map_err(|err| git_err(operation, err))
-}
-
 fn rewrite_base(repository: &Repository, edit: &HistoryEdit, target: Oid) -> Result<Oid, Error> {
     let commit = find_commit(repository, target, HISTORY_EDIT)?;
     match edit {

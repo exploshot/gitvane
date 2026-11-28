@@ -74,7 +74,7 @@ pub async fn run(
         None => DiffTarget::EmptyTreeToTree { new_sha: sha },
     };
     if stat {
-        let stats = stat_entries(target, diff_target, Vec::new(), false).await?;
+        let stats = stat_entries(target, COMMAND, diff_target, Vec::new(), false).await?;
         let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
         return Output::new(
             COMMAND,

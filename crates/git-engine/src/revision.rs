@@ -2,7 +2,6 @@ use git2::ErrorCode;
 use git2::Oid;
 use shared_errors::Error;
 
-use crate::history_edit::reachable_from_head;
 use crate::repository::{git_err, open_repository};
 
 const RESOLVE_REVISION: &str = "resolve_revision";
@@ -138,4 +137,16 @@ pub fn is_ancestor(
 fn parse_oid(sha: &str) -> Result<Oid, Error> {
     Oid::from_str(sha)
         .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })
+}
+
+pub(crate) fn reachable_from_head(
+    repository: &Repository,
+    head: Oid,
+    target: Oid,
+    operation: &'static str,
+) -> Result<bool, Error> {
+    if head == target {
+        return Ok(true);
+    }
+    repository.graph_descendant_of(head, target).map_err(|err| git_err(operation, err))
 }

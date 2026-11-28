@@ -504,7 +504,8 @@ async fn stats(
     include_untracked: bool,
 ) -> Result<Output, Failure> {
     if paths.is_empty() {
-        let stats = stat_entries(target, diff_target, Vec::new(), include_untracked).await?;
+        let stats =
+            stat_entries(target, COMMAND, diff_target, Vec::new(), include_untracked).await?;
         let text = views::diff_stats(&stats);
         return Output::new(COMMAND, &ReadResult::DiffStats(stats), text);
     }
@@ -534,7 +535,8 @@ async fn stats(
     let mut stats = Vec::new();
     for batch in selected.chunks(MAX_STATS_PATHS) {
         stats.extend(
-            stat_entries(target, diff_target.clone(), batch.to_vec(), include_untracked).await?,
+            stat_entries(target, COMMAND, diff_target.clone(), batch.to_vec(), include_untracked)
+                .await?,
         );
     }
     let text = views::diff_stats(&stats);
@@ -575,6 +577,7 @@ fn diff_path_argument(target: &Target, path: &str) -> Result<String, Failure> {
 
 pub(crate) async fn stat_entries(
     target: &Target,
+    command: &'static str,
     diff_target: DiffTarget,
     paths: Vec<String>,
     include_untracked: bool,
@@ -587,7 +590,7 @@ pub(crate) async fn stat_entries(
         })
         .await?;
     let ReadResult::DiffStats(stats) = result else {
-        return Err(result_mismatch(COMMAND));
+        return Err(result_mismatch(command));
     };
     Ok(stats)
 }

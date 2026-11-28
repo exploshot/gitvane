@@ -761,7 +761,7 @@ impl ReadResult {
                     })
             }
             (Self::ArchiveTree(archive), ReadOperation::ArchiveTree { .. }) => {
-                archive.bytes.len() <= git_engine::MAX_ARCHIVE_BYTES
+                archive.len() <= git_engine::MAX_ARCHIVE_BYTES
             }
             (Self::GrepTree(report), ReadOperation::GrepTree { .. }) => {
                 report.matches.len() <= git_engine::MAX_GREP_MATCHES

@@ -30,18 +30,16 @@ fn write_atomically(output: &Path, bytes: &[u8]) -> Result<(), Error> {
         PathBuf::from(format!("{}.{}.{TEMPORARY_SUFFIX}", output.display(), std::process::id()));
     let mut file =
         File::create_new(&temporary).map_err(|error| write_error(output, error.to_string()))?;
-    let written = file
-        .write_all(bytes)
+    file.write_all(bytes)
         .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&temporary, output));
-    if let Err(error) = written {
-        let detail = match fs::remove_file(&temporary) {
-            Ok(()) => error.to_string(),
-            Err(cleanup) => format!("{error}; {CLEANUP_FAILED}: {cleanup}"),
-        };
-        return Err(write_error(output, detail));
-    }
-    Ok(())
+        .and_then(|()| fs::rename(&temporary, output))
+        .map_err(|error| {
+            let detail = match fs::remove_file(&temporary) {
+                Ok(()) => error.to_string(),
+                Err(cleanup) => format!("{error}; {CLEANUP_FAILED}: {cleanup}"),
+            };
+            write_error(output, detail)
+        })
 }
 
 pub async fn run(

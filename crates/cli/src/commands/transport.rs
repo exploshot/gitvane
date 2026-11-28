@@ -281,7 +281,7 @@ async fn publish(
     }
     .await;
     let mut text = views::push(outcome);
-    if let Some(head) = off_head_source {
+    if let Some(head) = &off_head_source {
         text.push_str(&views::push_worktree_note(
             outcome,
             head,

@@ -50,10 +50,7 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
                 .items_center()
                 .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
                 .children(
-                    row.pills
-                        .iter()
-                        .take(theme::MULTIPLAN_NODE_MAX_PILLS)
-                        .map(|pill| badge_scaled(pill.label.clone(), pill.tone, scale)),
+                    row.pills.iter().map(|pill| badge_scaled(pill.label.clone(), pill.tone, scale)),
                 ),
         )
 }

@@ -59,6 +59,10 @@ impl Rect {
         x >= self.x && x <= self.right() && y >= self.y && y <= self.bottom()
     }
 
+    pub fn encloses(&self, other: &Rect) -> bool {
+        self.contains((other.x, other.y)) && self.contains((other.right(), other.bottom()))
+    }
+
     pub fn intersects(&self, other: &Rect) -> bool {
         self.x < other.right()
             && other.x < self.right()
@@ -135,9 +139,7 @@ impl Viewport {
     }
 
     pub fn shows_all(&self, content: Rect) -> bool {
-        let visible = self.visible_world(0.0);
-        visible.contains((content.x, content.y))
-            && visible.contains((content.right(), content.bottom()))
+        self.visible_world(0.0).encloses(&content)
     }
 
     pub fn reveal(&mut self, target: Rect, minimap_shown: bool) {
@@ -165,9 +167,7 @@ impl Viewport {
             .chain(steps)
             .filter(|step| {
                 let moved = placed.translated(*step);
-                view.contains((moved.x, moved.y))
-                    && view.contains((moved.right(), moved.bottom()))
-                    && !obstacles.iter().any(|o| moved.intersects(o))
+                view.encloses(&moved) && !obstacles.iter().any(|o| moved.intersects(o))
             })
             .min_by(|a, b| (a.0.abs() + a.1.abs()).total_cmp(&(b.0.abs() + b.1.abs())));
         let (dx, dy) = clear.map_or(to_view, |step| (to_view.0 + step.0, to_view.1 + step.1));

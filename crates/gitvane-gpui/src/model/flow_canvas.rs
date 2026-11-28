@@ -5,9 +5,7 @@ use workspace_runtime::flows;
 
 use super::edge_router::{arrow_bounds, route_edges, settle, wire_spans};
 use super::flow_edits::moved_position;
-use super::node_canvas::{
-    HALF, PanZoom, Point2, Rect, Scene, SceneEdge, Viewport, hit_test, step_target,
-};
+use super::node_canvas::{HALF, PanZoom, Point2, Rect, Scene, SceneEdge, Viewport, hit_test};
 use crate::copy;
 use crate::theme;
 
@@ -213,11 +211,6 @@ pub enum DragOutcome {
     Selected(usize),
     Moved { slot: usize, position: FlowPosition },
     Connected { from: usize, outcome: &'static str, to: usize },
-}
-
-pub fn step_node(count: usize, current: Option<usize>, delta: isize) -> Option<usize> {
-    let order: Vec<usize> = (0..count).collect();
-    step_target(&order, current, delta)
 }
 
 pub struct FlowCanvasSession {

@@ -28,7 +28,7 @@ use crate::model::{
     AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
     FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
     ReplayOutcome, RepositoryChoice, RunControl, RunDraft, Selection, SplitSide, canvas_centre,
-    step_node,
+    step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
@@ -1017,7 +1017,8 @@ impl AgentsView {
             CanvasAction::Jump(world) => self.canvas.pan_zoom().jump_to(world),
             CanvasAction::Fit => self.canvas.pan_zoom().fit(),
             CanvasAction::Step(delta) => {
-                picked = step_node(count, self.model.step_slot(), delta);
+                let order: Vec<usize> = (0..count).collect();
+                picked = step_target(&order, self.model.step_slot(), delta);
                 if let Some(index) = picked {
                     self.canvas.reveal(index);
                 }

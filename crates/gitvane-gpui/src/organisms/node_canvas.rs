@@ -151,7 +151,8 @@ fn minimap_layer(
     bounds: &CanvasBounds,
 ) -> Option<Div> {
     let content = scene.bounds?;
-    if viewport.shows_all(content) {
+    let visible = viewport.visible_world(0.0);
+    if visible.encloses(&content) {
         return None;
     }
     let frame = minimap_frame(canvas_size);
@@ -173,7 +174,7 @@ fn minimap_layer(
             )
         })
         .collect();
-    let framed = map.rect(&viewport.visible_world(0.0));
+    let framed = map.rect(&visible);
     let view = Rect::new(
         framed.x,
         framed.y,

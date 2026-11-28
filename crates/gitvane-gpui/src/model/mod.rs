@@ -209,9 +209,7 @@ pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};
-pub use flow_canvas::{
-    DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene, step_node,
-};
+pub use flow_canvas::{DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene};
 pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
 pub use flow_library::{
     FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name, flow_version_label,

@@ -15,7 +15,6 @@ const REVISION_PAIR_LEN: usize = 2;
 const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
 const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
-const MULTIPLE_PATHS_UNSUPPORTED: &str = "--hunks accepts at most one explicit path filter";
 const HUNKS_OPERATION: &str = "diffHunks";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
@@ -157,18 +156,13 @@ pub async fn hunks(
     let diff_target = target_selector(target, staged, commit, range).await?;
     validate_paths(target, &diff_target, &normalized, literal_path_count).await?;
     let paths = normalized.into_iter().filter(|path| !path.is_empty()).collect::<Vec<_>>();
-    let mut requested = paths.into_iter();
-    let (files, filtered) = match (requested.next(), requested.next()) {
-        (None, _) => match target
-            .read_diff_with_progress(ReadOperation::Diff { target: diff_target })
-            .await?
-        {
-            ReadResult::Diff(files) => (files, false),
+    let filtered = !paths.is_empty();
+    let files = if filtered {
+        selected_files_for_paths(target, diff_target, paths).await?
+    } else {
+        match target.read_diff_with_progress(ReadOperation::Diff { target: diff_target }).await? {
+            ReadResult::Diff(files) => files,
             _ => return Err(result_mismatch(COMMAND)),
-        },
-        (Some(path), None) => (selected_files(target, diff_target, &path).await?, true),
-        (Some(_), Some(_)) => {
-            return Err(Error::Validation { reason: MULTIPLE_PATHS_UNSUPPORTED.to_owned() }.into());
         }
     };
     let entries = list_hunks(&files)?;
@@ -396,6 +390,16 @@ async fn multiple_files(
     diff_target: DiffTarget,
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
+    let files = selected_files_for_paths(target, diff_target, paths).await?;
+    let text = if files.is_empty() { String::new() } else { views::diff_patch(&files) };
+    Output::new(COMMAND, &ReadResult::Diff(files), text)
+}
+
+async fn selected_files_for_paths(
+    target: &Target,
+    diff_target: DiffTarget,
+    paths: Vec<String>,
+) -> Result<Vec<DiffFile>, Failure> {
     let mut files = Vec::new();
     let mut seen = HashSet::new();
     for path in paths {
@@ -411,8 +415,7 @@ async fn multiple_files(
             .or(left.old_path.as_deref())
             .cmp(&right.new_path.as_deref().or(right.old_path.as_deref()))
     });
-    let text = if files.is_empty() { String::new() } else { views::diff_patch(&files) };
-    Output::new(COMMAND, &ReadResult::Diff(files), text)
+    Ok(files)
 }
 
 async fn selected_files(

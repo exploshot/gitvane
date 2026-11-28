@@ -14,6 +14,7 @@ import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryCommandOptionsStore } from '@/stores/repositoryCommandOptions'
 import { commands } from '@/api/ipcCommands'
+import { isConflictedEntry } from '@/constants/repositoryStatus'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, RepositoryCommandOptions, Result } from '@/types/generated/bindings'
 import { ephemeralJobId, issueJobId } from '@/utils/jobId'
 import { isFetchOutcome } from '@/composables/fetchOutcome'
@@ -52,7 +53,7 @@ export function useRepositoryCommands() {
   const commandLockOwners = new Map<TabId | null, symbol>()
   const busy = computed(() => pending.value || repository.loadState !== 'ready' || repository.repoPath === null
     || repository.branchCheckoutPending || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
-  const stagedCount = computed(() => repository.status?.entries.filter(entry => !['unmodified', 'ignored', 'untracked', 'conflicted'].includes(entry.indexStatus)).length ?? 0)
+  const stagedCount = computed(() => repository.status?.entries.filter(entry => !isConflictedEntry(entry) && !['unmodified', 'ignored', 'untracked'].includes(entry.indexStatus)).length ?? 0)
   const deletableBranches = computed(() => repository.localBranches.filter(branch => !branch.isHead
     && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
   watch([() => repository.repoPath, () => repository.activeTabId, () => repository.loadGeneration], () => {

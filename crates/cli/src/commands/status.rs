@@ -12,6 +12,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "status";
 const RENAME_ARROW: &str = " -> ";
+const DIRECTORY_SUFFIX: &str = "/";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,13 +50,21 @@ fn short_text(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, 
         text.extend(short_columns(entry));
         text.push(' ');
         if let Some(original) = &entry.orig_path {
-            push_quoted(&mut text, &paths.path(original)?, true);
+            push_quoted(&mut text, &directory_path(paths, original)?, true);
             text.push_str(RENAME_ARROW);
         }
-        push_quoted(&mut text, &paths.path(&entry.path)?, true);
+        push_quoted(&mut text, &directory_path(paths, &entry.path)?, true);
         text.push('\n');
     }
     Ok(text)
+}
+
+fn directory_path(paths: &PathDisplay, path: &str) -> Result<String, Failure> {
+    let mut shown = paths.path(path)?;
+    if path.ends_with(DIRECTORY_SUFFIX) && !shown.ends_with(DIRECTORY_SUFFIX) {
+        shown.push_str(DIRECTORY_SUFFIX);
+    }
+    Ok(shown)
 }
 
 fn short_columns(entry: &StatusEntry) -> [char; 2] {

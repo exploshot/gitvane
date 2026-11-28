@@ -11,6 +11,7 @@ import { useRebaseStore } from '@/stores/rebase'
 import { CHERRY_PICK_COPY } from '@/constants/cherryPick'
 import { useCherryPickStore } from '@/stores/cherryPick'
 import { useRepositoryStore } from '@/stores/repository'
+import { isConflictedEntry } from '@/constants/repositoryStatus'
 import type { BranchIntegrationRequest, RebaseRecovery, StatusEntry } from '@/types/generated/bindings'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
@@ -44,10 +45,6 @@ export interface RepositoryOperationInput {
 
 function branchLabel(reference: string): string {
   return visibleRepositoryText(integrationBranchName(reference))
-}
-
-function isConflicted(entry: StatusEntry): boolean {
-  return entry.indexStatus === 'conflicted' || entry.worktreeStatus === 'conflicted'
 }
 
 export function describeRepositoryOperation(input: RepositoryOperationInput): RepositoryOperation | null {
@@ -84,7 +81,7 @@ export function describeRepositoryOperation(input: RepositoryOperationInput): Re
       canAbort: input.cherryPickReady && !input.cherryPickPending,
     }
   }
-  const unmerged = input.statusEntries.filter(isConflicted).length
+  const unmerged = input.statusEntries.filter(isConflictedEntry).length
   if (unmerged === 0) return null
   return { kind: 'workingTree', label: copy.workingTree, conflicts: unmerged, canContinue: false, canAbort: false }
 }

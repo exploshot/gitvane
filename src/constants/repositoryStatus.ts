@@ -1,4 +1,11 @@
-import type { WorkingTreeStatus } from '@/types/generated/bindings'
+import type { StatusEntry, WorkingTreeStatus } from '@/types/generated/bindings'
+
+export function isConflictedEntry(entry: StatusEntry): boolean {
+  const { indexStatus, worktreeStatus } = entry
+  return indexStatus === 'conflicted' || worktreeStatus === 'conflicted'
+    || (indexStatus === 'added' && worktreeStatus === 'added')
+    || (indexStatus === 'deleted' && worktreeStatus === 'deleted')
+}
 
 export const REPOSITORY_STATUS_COPY = {
   heading: 'Working tree',

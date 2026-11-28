@@ -2,7 +2,7 @@ import { computed } from 'vue'
 import type { ComputedRef } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
+import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, isConflictedEntry } from '@/constants/repositoryStatus'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { useRepositoryStore } from '@/stores/repository'
 import type { StatusEntry, WorkingTreeStatus } from '@/types/generated/bindings'
@@ -32,9 +32,9 @@ function isTrackedChange(status: WorkingTreeStatus): boolean {
 export function belongsToGroup(entry: StatusEntry, group: RepositoryStatusGroup): boolean {
   switch (group) {
     case 'staged':
-      return isTrackedChange(entry.indexStatus) && entry.indexStatus !== 'conflicted'
+      return isTrackedChange(entry.indexStatus) && !isConflictedEntry(entry)
     case 'unstaged':
-      return isTrackedChange(entry.worktreeStatus) || entry.indexStatus === 'conflicted'
+      return isTrackedChange(entry.worktreeStatus) || isConflictedEntry(entry)
     case 'untracked':
       return entry.worktreeStatus === 'untracked'
   }

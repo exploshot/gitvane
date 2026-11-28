@@ -1,7 +1,7 @@
 import { computed } from 'vue'
 import type { ComputedRef } from 'vue'
 
-import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
+import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, isConflictedEntry } from '@/constants/repositoryStatus'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { belongsToGroup, useStatusEntries } from '@/composables/useRepositoryStatusGroups'
 import type { StatusEntry, WorkingTreeStatus } from '@/types/generated/bindings'
@@ -16,7 +16,7 @@ export interface WorkingTreeRow {
 
 function rowStatus(entry: StatusEntry, group: RepositoryStatusGroup): WorkingTreeStatus {
   if (group === 'staged') return entry.indexStatus
-  if (entry.indexStatus === 'conflicted') return 'conflicted'
+  if (isConflictedEntry(entry)) return 'conflicted'
   return entry.worktreeStatus
 }
 

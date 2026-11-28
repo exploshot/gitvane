@@ -10,5 +10,4 @@ export const COUPLING_COPY = {
     `${path} usually changes with ${companion}, which is not staged for this commit.`,
 } as const
 
-export const COUPLING_STAGED_IGNORED = new Set(['unmodified', 'ignored', 'untracked', 'conflicted'])
 export const COUPLING_RENAMED_FILE_KIND = 'renamed'

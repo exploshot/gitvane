@@ -1,7 +1,7 @@
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { isWorktreeState } from '@/composables/useWorktrees'
 import type { WorktreeRow } from '@/composables/useWorktrees'
-import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
+import { REPOSITORY_STATUS_COPY, isConflictedEntry } from '@/constants/repositoryStatus'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
 export interface GraphWorktree {
@@ -24,7 +24,7 @@ function changeCounts(status: RepositoryStatus): GraphChangeCounts | null {
       || !Object.hasOwn(REPOSITORY_STATUS_COPY.statuses, entry.worktreeStatus)) return null
     const states = [entry.indexStatus, entry.worktreeStatus]
     if (states.every(state => state === 'unmodified' || state === 'ignored')) continue
-    const kind = states.includes('conflicted') ? 'conflicted' : states.includes('deleted') ? 'deleted'
+    const kind = isConflictedEntry(entry) ? 'conflicted' : states.includes('deleted') ? 'deleted'
       : states.some(state => state === 'added' || state === 'untracked' || state === 'copied') ? 'added' : 'modified'
     paths.set(entry.path, kind)
   }

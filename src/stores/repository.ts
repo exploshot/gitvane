@@ -42,7 +42,7 @@ import { DIFF_COPY } from '@/constants/diff'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { WorkingListScope } from '@/constants/repositoryWorkbench'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
-import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
+import { REPOSITORY_STATUS_COPY, isConflictedEntry } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -2112,7 +2112,7 @@ export const useRepositoryStore = defineStore('repository', {
             ...entry,
             indexStatus: verb === 'stage'
               ? entry.worktreeStatus === 'untracked' ? 'added' : entry.worktreeStatus
-              : entry.worktreeStatus === 'conflicted' ? 'conflicted' : 'unmodified',
+              : isConflictedEntry(entry) ? entry.indexStatus : 'unmodified',
           }),
         }
       }

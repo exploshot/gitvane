@@ -1,7 +1,7 @@
 use crate::common;
 
 use clap::Parser;
-use common::{AUTHOR, EMAIL, assert_failure, gv_in, json_in};
+use common::{AUTHOR, EMAIL, assert_failure, commit_on, gv_in, json_in};
 use gitvane_cli::commands::insights::{
     GroupBy, activity, activity_read_failure, settle_activity, wait_for_activity,
 };
@@ -324,38 +324,10 @@ fn graph_insights_commands_preserve_the_snapshot_seed_filter() {
 
 fn merge_graph_repository() -> (common::Fixture, git2::Oid, git2::Oid, git2::Oid) {
     let fixture = common::repository();
-    let root = fixture.repo.find_commit(fixture.head).unwrap();
-    let tree = root.tree().unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let main =
-        fixture.repo.commit(Some("HEAD"), &signature, &signature, "main", &tree, &[&root]).unwrap();
-    let side = fixture
-        .repo
-        .commit(Some("refs/heads/topic"), &signature, &signature, "side", &tree, &[&root])
-        .unwrap();
-    let side_commit = fixture.repo.find_commit(side).unwrap();
-    let topic = fixture
-        .repo
-        .commit(Some("refs/heads/topic"), &signature, &signature, "topic", &tree, &[&side_commit])
-        .unwrap();
-    let main_commit = fixture.repo.find_commit(main).unwrap();
-    let topic_commit = fixture.repo.find_commit(topic).unwrap();
-    fixture
-        .repo
-        .commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            "merge",
-            &tree,
-            &[&main_commit, &topic_commit],
-        )
-        .unwrap();
-    drop(topic_commit);
-    drop(main_commit);
-    drop(side_commit);
-    drop(tree);
-    drop(root);
+    let main = commit_on(&fixture.repo, "HEAD", &[fixture.head], "main");
+    let side = commit_on(&fixture.repo, "refs/heads/topic", &[fixture.head], "side");
+    let topic = commit_on(&fixture.repo, "refs/heads/topic", &[side], "topic");
+    commit_on(&fixture.repo, "HEAD", &[main, topic], "merge");
     (fixture, main, side, topic)
 }
 
@@ -455,21 +427,9 @@ fn graph_rejects_a_lane_outside_the_bounded_layout() {
 #[test]
 fn graph_renders_merge_lanes_and_json_edges_from_a_repository() {
     let fixture = common::repository();
-    let tree = fixture.repo.find_commit(fixture.head).unwrap().tree().unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let root = fixture.repo.find_commit(fixture.head).unwrap();
-    let main =
-        fixture.repo.commit(Some("HEAD"), &signature, &signature, "main", &tree, &[&root]).unwrap();
-    let side = fixture
-        .repo
-        .commit(Some("refs/heads/topic"), &signature, &signature, "side", &tree, &[&root])
-        .unwrap();
-    let main_commit = fixture.repo.find_commit(main).unwrap();
-    let side_commit = fixture.repo.find_commit(side).unwrap();
-    let merge = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "merge", &tree, &[&main_commit, &side_commit])
-        .unwrap();
+    let main = commit_on(&fixture.repo, "HEAD", &[fixture.head], "main");
+    let side = commit_on(&fixture.repo, "refs/heads/topic", &[fixture.head], "side");
+    let merge = commit_on(&fixture.repo, "HEAD", &[main, side], "merge");
     let expected_nodes = [merge, main, side, fixture.head];
     let expected_count = expected_nodes.len();
     assert!(!expected_nodes.is_empty());
@@ -919,15 +879,9 @@ async fn graph_index_progress_repeated_polls_share_one_live_target() {
 #[test]
 fn graph_pages_reconstruct_the_full_graph_across_processes() {
     let fixture = common::repository();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
     let mut parent = fixture.head;
     for message in ["second", "third", "fourth", "fifth"] {
-        let tree = fixture.repo.find_commit(parent).unwrap().tree().unwrap();
-        let commit = fixture.repo.find_commit(parent).unwrap();
-        parent = fixture
-            .repo
-            .commit(Some("HEAD"), &signature, &signature, message, &tree, &[&commit])
-            .unwrap();
+        parent = commit_on(&fixture.repo, "HEAD", &[parent], message);
     }
     let (full_exit, full) = json_in(&fixture.path, ["graph"]);
     assert_eq!(full_exit, 0, "{full}");
@@ -1007,16 +961,8 @@ fn graph_pages_keep_selected_seed_filter_and_pin_across_cursors() {
 #[test]
 fn graph_page_excludes_a_hidden_seed_reference() {
     let fixture = common::repository();
-    let root = fixture.repo.find_commit(fixture.head).unwrap();
-    let tree = root.tree().unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let main =
-        fixture.repo.commit(Some("HEAD"), &signature, &signature, "main", &tree, &[&root]).unwrap();
-    let topic = fixture
-        .repo
-        .commit(Some("refs/heads/topic"), &signature, &signature, "topic", &tree, &[&root])
-        .unwrap();
-    let topic = topic.to_string();
+    let main = commit_on(&fixture.repo, "HEAD", &[fixture.head], "main");
+    let topic = commit_on(&fixture.repo, "refs/heads/topic", &[fixture.head], "topic").to_string();
     let (exit, reply) = json_in(
         &fixture.path,
         ["graph", "--hidden-ref", &topic, "--hidden-ref", "refs/heads/topic"],
@@ -1074,21 +1020,9 @@ fn graph_includes_a_detached_head_commit_and_its_parent() {
 #[test]
 fn graph_single_row_page_renders_parent_lanes_beyond_the_page() {
     let fixture = common::repository();
-    let tree = fixture.repo.find_commit(fixture.head).unwrap().tree().unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let root = fixture.repo.find_commit(fixture.head).unwrap();
-    let main =
-        fixture.repo.commit(Some("HEAD"), &signature, &signature, "main", &tree, &[&root]).unwrap();
-    let side = fixture
-        .repo
-        .commit(Some("refs/heads/side"), &signature, &signature, "side", &tree, &[&root])
-        .unwrap();
-    let main = fixture.repo.find_commit(main).unwrap();
-    let side = fixture.repo.find_commit(side).unwrap();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "merge", &tree, &[&main, &side])
-        .unwrap();
+    let main = commit_on(&fixture.repo, "HEAD", &[fixture.head], "main");
+    let side = commit_on(&fixture.repo, "refs/heads/side", &[fixture.head], "side");
+    commit_on(&fixture.repo, "HEAD", &[main, side], "merge");
     let output = gv_in(&fixture.path, ["graph", "--limit", "1"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let text = String::from_utf8(output.stdout).unwrap();

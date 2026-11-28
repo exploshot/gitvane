@@ -94,7 +94,7 @@ pub fn names(files: &[DiffFileSummary], with_status: bool) -> String {
                 output.push('\t');
             }
         }
-        output.push_str(&path_label(&file.old_path, &file.new_path));
+        output.push_str(&display_path(&file.new_path, &file.old_path));
         output.push('\n');
     }
     output
@@ -107,14 +107,6 @@ fn status_letter(status: DiffFileStatus) -> &'static str {
         DiffFileStatus::Deleted => "D",
         DiffFileStatus::Renamed => "R",
         DiffFileStatus::Copied => "C",
-    }
-}
-
-fn path_label(old_path: &Option<String>, new_path: &Option<String>) -> String {
-    match (old_path, new_path) {
-        (_, Some(new)) => sanitize(new),
-        (Some(old), None) => sanitize(old),
-        (None, None) => UNKNOWN_PATH.to_owned(),
     }
 }
 

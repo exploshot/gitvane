@@ -87,6 +87,26 @@ pub fn commit_file(fixture: &Fixture, relative: &str, content: impl AsRef<[u8]>)
         .unwrap();
 }
 
+pub fn commit_on(
+    repo: &git2::Repository,
+    reference: &str,
+    parents: &[git2::Oid],
+    message: &str,
+) -> git2::Oid {
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parents: Vec<_> = parents.iter().map(|parent| repo.find_commit(*parent).unwrap()).collect();
+    let parent_refs: Vec<_> = parents.iter().collect();
+    repo.commit(
+        Some(reference),
+        &signature,
+        &signature,
+        message,
+        &parents[0].tree().unwrap(),
+        &parent_refs,
+    )
+    .unwrap()
+}
+
 fn paths_of(items: &Value) -> Vec<String> {
     items.as_array().unwrap().iter().map(|item| item["path"].as_str().unwrap().to_owned()).collect()
 }

@@ -584,8 +584,8 @@ pub fn build_rebase_plan(
 ) -> Result<RebasePlan, Error> {
     ensure_no_active_rebase(repo_path)?;
     let repository = open_repository(repo_path)?;
-    let upstream = parse_oid(upstream_oid)?;
-    let head = parse_oid(head_oid)?;
+    let upstream = validated_oid(upstream_oid)?;
+    let head = validated_oid(head_oid)?;
     let range = commit_range(&repository, upstream, head, REBASE_BUILD_STEP)?;
     let steps = range
         .into_iter()
@@ -634,8 +634,8 @@ pub(crate) fn execute_pull_fast_forward(
 }
 
 fn validate_publication_plan(source: &Repository, plan: &RebasePlan) -> Result<Oid, Error> {
-    let target = parse_oid(&plan.upstream_oid)?;
-    let previous = parse_oid(&plan.head_oid)?;
+    let target = validated_oid(&plan.upstream_oid)?;
+    let previous = validated_oid(&plan.head_oid)?;
     if !plan.steps.is_empty()
         || !source
             .graph_descendant_of(target, previous)
@@ -689,11 +689,11 @@ fn execute_plan_registered(
     if expected_branch.is_some_and(|expected| expected != source_branch) {
         return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL));
     }
-    validate_source_tip(source, &source_branch, parse_oid(&plan.head_oid)?)?;
+    validate_source_tip(source, &source_branch, validated_oid(&plan.head_oid)?)?;
     require_clean_source(source)?;
     if !publication_only {
         run_pre_rebase_hook(source, &plan.upstream_oid, environment)?;
-        validate_source_tip(source, &source_branch, parse_oid(&plan.head_oid)?)?;
+        validate_source_tip(source, &source_branch, validated_oid(&plan.head_oid)?)?;
         require_clean_source(source)?;
     }
     let mut session = RebaseSession {
@@ -837,7 +837,7 @@ fn continue_registered(
                 .get(session.next_step_index)
                 .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
             let commit = repository
-                .find_commit(parse_oid(&step.commit_oid)?)
+                .find_commit(validated_oid(&step.commit_oid)?)
                 .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
             let head = apply_index(source, &repository, step, &commit)?;
             checkpoint_commit(&repository, &mut session, head)?;
@@ -849,7 +849,7 @@ fn continue_registered(
             }
         }
         SessionPhase::Committing { ref head_oid } => {
-            let head = parse_oid(head_oid)?;
+            let head = validated_oid(head_oid)?;
             finish_commit(&repository, &mut session, head)?;
             if matches!(session.phase, SessionPhase::Edit) {
                 return release_session(
@@ -908,7 +908,7 @@ fn run_session(
                 source,
                 repository,
                 session,
-                parse_oid(&execution.sequencer_head_oid)?,
+                validated_oid(&execution.sequencer_head_oid)?,
             ) {
                 session.phase = SessionPhase::Replay;
                 write_rebase_session(repository, session)?;
@@ -921,7 +921,7 @@ fn run_session(
                 source,
                 repository,
                 session,
-                parse_oid(&execution.sequencer_head_oid)?,
+                validated_oid(&execution.sequencer_head_oid)?,
             )?;
             if !session.publication_only && !session.post_rewrite_ran {
                 if let Err(error) = run_post_rewrite_hook(source, &session.rewritten, environment) {
@@ -2090,15 +2090,15 @@ fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oi
         return Err(Error::RebasePlanEmpty);
     }
 
-    let upstream = parse_oid(&plan.upstream_oid)?;
-    let head = parse_oid(&plan.head_oid)?;
+    let upstream = validated_oid(&plan.upstream_oid)?;
+    let head = validated_oid(&plan.head_oid)?;
     let range = commit_range(repository, upstream, head, REBASE_PARSE_STEP)?;
     let range_by_oid: HashMap<Oid, Option<&str>> =
         range.iter().map(|commit| (commit.oid, commit.subject.as_deref())).collect();
     let mut seen_oids = HashSet::new();
     let mut applied_commit_count = NO_APPLIED_COMMITS;
     for step in &plan.steps {
-        let oid = parse_oid(&step.commit_oid)?;
+        let oid = validated_oid(&step.commit_oid)?;
         let Some(source_subject) = range_by_oid.get(&oid) else {
             return Err(Error::RebasePlanCommitOutsideRange { oid: oid.to_string() });
         };
@@ -2152,8 +2152,8 @@ pub fn rebase_availability(
     head_oid: &str,
 ) -> Result<RebaseAvailability, Error> {
     let repository = open_repository(repo_path)?;
-    let upstream = parse_oid(upstream_oid)?;
-    let head = parse_oid(head_oid)?;
+    let upstream = validated_oid(upstream_oid)?;
+    let head = validated_oid(head_oid)?;
     repository
         .find_commit(upstream)
         .map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
@@ -2218,7 +2218,7 @@ fn replay_plan(
             write_rebase_session(repository, session)?;
             continue;
         }
-        let oid = parse_oid(&step.commit_oid)?;
+        let oid = validated_oid(&step.commit_oid)?;
         let source_commit = repository
             .find_commit(oid)
             .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
@@ -2406,7 +2406,7 @@ fn recover_rewritten_mappings(
         .map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?
         .peel_to_commit()
         .map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
-    let upstream = parse_oid(&session.plan.upstream_oid)?;
+    let upstream = validated_oid(&session.plan.upstream_oid)?;
     while cursor.id() != upstream {
         chain.push(cursor.id().to_string());
         if chain.len() > session.next_step_index {
@@ -2494,7 +2494,7 @@ fn validate_rebase_session(
                 || sequencer_repository
                     .refname_to_id(DETACHED_HEAD_REF)
                     .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?
-                    != parse_oid(head_oid)?
+                    != validated_oid(head_oid)?
             {
                 return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL));
             }
@@ -2515,7 +2515,7 @@ fn validate_rebase_session(
     }
     let next_step_index = usize::try_from(pause.next_step_index)
         .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
-    parse_oid(&pause.edit_commit_oid)?;
+    validated_oid(&pause.edit_commit_oid)?;
     if !session.publication_only && matches!(session.phase, SessionPhase::Complete { .. }) {
         let position = session
             .plan
@@ -2772,7 +2772,7 @@ fn persist_rebase_result(
     session: &mut RebaseSession,
     head: Oid,
 ) -> Result<(), SessionFailure> {
-    let expected = parse_oid(&session.plan.head_oid)?;
+    let expected = validated_oid(&session.plan.head_oid)?;
     if source_branch(source_repository)? != session.source_branch {
         return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL).into());
     }
@@ -3092,10 +3092,6 @@ fn amend_cherry_pick(
     };
     head.amend(None, None, None, None, Some(&message), Some(&tree))
         .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))
-}
-
-fn parse_oid(value: &str) -> Result<Oid, Error> {
-    validated_oid(value)
 }
 
 fn validate_step_message(step: &RebaseStep, source_subject: Option<&str>) -> Result<(), Error> {

@@ -1,22 +1,14 @@
 use crate::common;
 
-use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in};
+use common::{TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in};
 use gitvane_cli::{Failure, GlobalArgs, Target, commands::show};
 use shared_errors::Error;
 use std::os::unix::fs::symlink;
-use std::path::Path;
 
 #[test]
 fn show_resolves_short_id_and_parent_expression() {
     let fixture = common::repository();
-    std::fs::write(fixture.path.join(TRACKED), "second\n").unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    commit_file(&fixture, TRACKED, "second\n");
     let short = &fixture.head.to_string()[..8];
     for revision in [short, "HEAD~1"] {
         let (exit, reply) = json_in(&fixture.path, ["show", revision]);

@@ -395,11 +395,10 @@ fn ignored_literal_path(
         Err(err) => return Err(staging_io_err("stage_ignore_metadata", err)),
     };
     let tracked = INDEX_STAGES.iter().any(|stage| index.get_path(relative, *stage).is_some())
-        || (metadata.is_dir() && {
-            let mut directory_prefix = relative.as_os_str().as_bytes().to_vec();
-            directory_prefix.push(PATHSPEC_DIRECTORY_MARKER as u8);
-            index.iter().any(|entry| entry.path.starts_with(&directory_prefix))
-        });
+        || (metadata.is_dir()
+            && index.iter().any(|entry| {
+                literal_pathspec_covers(relative.as_os_str().as_bytes(), &entry.path)
+            }));
     if tracked {
         return Ok(false);
     }

@@ -1,36 +1,18 @@
 use crate::common;
 
-use common::{AUTHOR, EMAIL, json_in};
+use common::{commit_on, json_in};
 
 const NOT_ANCESTOR_EXIT: i32 = 1;
 const NOT_FOUND_EXIT: i32 = 3;
 const MISSING_REVISION: &str = "missing-revision";
 
-fn commit_on(
-    repo: &git2::Repository,
-    reference: &str,
-    parent: git2::Oid,
-    message: &str,
-) -> git2::Oid {
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let parent = repo.find_commit(parent).unwrap();
-    repo.commit(
-        Some(reference),
-        &signature,
-        &signature,
-        message,
-        &parent.tree().unwrap(),
-        &[&parent],
-    )
-    .unwrap()
-}
-
 #[test]
 fn is_ancestor_exit_codes_follow_the_history() {
     let fixture = common::repository();
     let root = fixture.head.to_string();
-    let main = commit_on(&fixture.repo, "HEAD", fixture.head, "main work").to_string();
-    let side = commit_on(&fixture.repo, "refs/heads/side", fixture.head, "side work").to_string();
+    let main = commit_on(&fixture.repo, "HEAD", &[fixture.head], "main work").to_string();
+    let side =
+        commit_on(&fixture.repo, "refs/heads/side", &[fixture.head], "side work").to_string();
     let cases = [
         (&root, &main, 0),
         (&root, &side, 0),

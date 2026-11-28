@@ -116,13 +116,8 @@ fn run_merge(
         capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
     let after = open_repository(repo_path)?;
     if !output.status.success() {
-        let refusal = if flag == Some(FF_ONLY) && after.state() == RepositoryState::Clean {
-            diverged_refusal(repo_path, revision)?
-        } else {
-            None
-        };
-        if let Some(refusal) = refusal {
-            return Err(refusal);
+        if flag == Some(FF_ONLY) && after.state() == RepositoryState::Clean {
+            refuse_diverged(repo_path, revision)?;
         }
         return paused_merge_or_error(&after, &output, policy);
     }
@@ -143,7 +138,7 @@ fn run_merge(
     })
 }
 
-fn diverged_refusal(repo_path: &str, revision: &str) -> Result<Option<Error>, Error> {
+fn refuse_diverged(repo_path: &str, revision: &str) -> Result<(), Error> {
     let target = Oid::from_str(&crate::revision::resolve_revision(repo_path, revision)?)
         .map_err(|error| git_err(MERGE, error))?;
     let repo = open_repository(repo_path)?;
@@ -153,12 +148,12 @@ fn diverged_refusal(repo_path: &str, revision: &str) -> Result<Option<Error>, Er
         repo.graph_descendant_of(descendant, ancestor).map_err(|error| git_err(MERGE, error))
     };
     if head == target || descends(head, target)? || descends(target, head)? {
-        return Ok(None);
+        return Ok(());
     }
-    Ok(Some(Error::BranchFastForwardRefused {
+    Err(Error::BranchFastForwardRefused {
         branch_name: head_ref.shorthand().map_err(|error| git_err(HEAD, error))?.to_owned(),
         detail: NOT_FAST_FORWARD.to_owned(),
-    }))
+    })
 }
 
 pub(crate) fn fast_forward_merge(

@@ -7,7 +7,6 @@ use crate::atoms::{
     ButtonKind, ClickHandler, TooltipExt, avatar, button, meta_text, pressable, selected_wash,
     status_dot,
 };
-use crate::copy;
 use crate::element_ids::{MULTIPLAN_ROW_ID_SUFFIX, multiplan_row_selector};
 use crate::model::MultiplanRowView;
 use crate::molecules::inline_row;
@@ -25,11 +24,6 @@ pub fn multiplan_queue_row(
     let row_id = SharedString::from(format!("{id}{MULTIPLAN_ROW_ID_SUFFIX}"));
     let selector = multiplan_row_selector(&row.key);
     let palette = theme::palette();
-    let meta = if row.key == row.title {
-        row.repository.name.clone()
-    } else {
-        copy::multiplan_dotted(&row.key, &row.repository.name)
-    };
     let content = div()
         .debug_selector(move || selector.clone())
         .flex()
@@ -51,7 +45,7 @@ pub fn multiplan_queue_row(
                 .flex_1()
                 .min_w_0()
                 .child(SharedString::from(row.title.clone()))
-                .child(meta_text(meta)),
+                .child(meta_text(row.meta.clone())),
         )
         .children(row.pills.first().map(|pill| {
             inline_row()

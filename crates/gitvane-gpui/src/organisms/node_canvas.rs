@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, action_click, button, caps_title, control_button,
-    edge_layer, meta_text, skeleton_line,
+    ActionHandler, ButtonKind, IconName, action_click, button, control_button, edge_layer,
+    meta_text, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -139,7 +139,9 @@ fn frame_title(title: &str, rect: &Rect) -> Div {
         .flex()
         .items_center()
         .truncate()
-        .child(caps_title(title))
+        .text_size(px(theme::CANVAS_FRAME_TITLE_TEXT_PX))
+        .text_color(rgb(theme::palette().text_secondary))
+        .child(SharedString::from(title.to_owned()))
 }
 
 fn minimap_layer(

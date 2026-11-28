@@ -138,7 +138,20 @@ pub fn multiplan_approve_branch(prefix: &str) -> String {
 }
 
 pub fn multiplan_dotted(head: &str, tail: &str) -> String {
-    format!("{head} · {tail}")
+    format!("{head}{MULTIPLAN_META_SEPARATOR}{tail}")
+}
+
+pub fn multiplan_minutes(minutes: i64) -> String {
+    format!("{minutes} min")
+}
+
+pub fn programme_nav_label(title: &str, needs_you: Option<usize>) -> String {
+    match needs_you {
+        Some(count) if count > 0 => {
+            multiplan_dotted(title, &format!("{} you", plural(count, "item needs", "items need")))
+        }
+        _ => title.to_owned(),
+    }
 }
 
 pub fn multiplan_missing_pr(id: &str) -> String {
@@ -197,6 +210,11 @@ pub const MULTIPLAN_WINDOW_ZONE_PLACEHOLDER: &str = "Time zone";
 pub const MULTIPLAN_WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const MULTIPLAN_WINDOW_ENABLED: &str = "Enabled";
 pub const MULTIPLAN_STACK_ACTION: &str = "Create from stack";
+pub const MULTIPLAN_NEW_PROGRAMME: &str = "New programme";
+pub const MULTIPLAN_META_SEPARATOR: &str = " · ";
+pub const MULTIPLAN_SIZE_S: &str = "Size S";
+pub const MULTIPLAN_SIZE_M: &str = "Size M";
+pub const MULTIPLAN_SIZE_L: &str = "Size L";
 pub const MULTIPLAN_CANCEL: &str = "Cancel";
 pub const MULTIPLAN_STACK_NO_REPOSITORIES: &str = "No recent repositories";
 pub const MULTIPLAN_STACKS_UNAVAILABLE: &str = "Repository is unavailable";
@@ -252,5 +270,5 @@ pub fn multiplan_cycle(edges: &str) -> String {
 }
 
 pub fn multiplan_column_title(step: usize, count: usize) -> String {
-    format!("Build step {step} · {}", plural(count, "item", "items"))
+    format!("Build step {step} · {}", plural(count, "item", "items")).to_uppercase()
 }

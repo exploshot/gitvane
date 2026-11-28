@@ -10,9 +10,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_SWITCH_PREFIX, MULTIPLAN_TAB_ID, PR_NAV_SELECTOR, PR_SAVED_SCROLL_ID,
-    SAVED_NEW_VIEW_ID, SAVED_SAVE_CURRENT_ID, prefixed_id, pull_request_filter_id,
-    saved_row_action_id, saved_row_selector,
+    MULTIPLAN_NEW_ID, MULTIPLAN_SWITCH_PREFIX, MULTIPLAN_TAB_ID, PR_NAV_SELECTOR,
+    PR_SAVED_SCROLL_ID, SAVED_NEW_VIEW_ID, SAVED_SAVE_CURRENT_ID, prefixed_id,
+    pull_request_filter_id, saved_row_action_id, saved_row_selector,
 };
 use crate::model::{
     MultiplanChoice, SavedAction, SavedField, SavedKind, SavedPullRequests, SavedRow, ViewMove,
@@ -34,6 +34,7 @@ pub struct PullRequestNavView<'a> {
 pub struct PullRequestNavHandlers<'a> {
     pub on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
     pub on_multiplan: ClickHandler,
+    pub on_compose: ClickHandler,
     pub on_programme: &'a dyn Fn(&str) -> ClickHandler,
     pub on_action: &'a SavedHandler,
 }
@@ -98,6 +99,13 @@ fn inbox(view: &PullRequestNavView<'_>, handlers: &PullRequestNavHandlers<'_>) -
 
 fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) -> Div {
     let on_multiplan = handlers.on_multiplan;
+    let compose = icon_button(
+        MULTIPLAN_NEW_ID,
+        IconName::Plus,
+        copy::MULTIPLAN_NEW_PROGRAMME,
+        IconButtonKind::Compact { enabled: true },
+        handlers.on_compose,
+    );
     let opener = view.programmes.is_empty().then(|| {
         node(
             Node {
@@ -115,15 +123,18 @@ fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_
     div()
         .flex()
         .flex_col()
-        .child(group_heading(copy::PR_NAV_PROGRAMMES, None))
+        .child(group_heading(copy::PR_NAV_PROGRAMMES, Some(compose)))
         .children(opener)
         .children(view.programmes.iter().map(|choice| {
             let handler = (handlers.on_programme)(&choice.id);
             node(
                 Node {
                     id: prefixed_id(MULTIPLAN_SWITCH_PREFIX, &choice.id),
-                    label: SharedString::from(choice.title.clone()),
-                    count: None,
+                    label: SharedString::from(copy::programme_nav_label(
+                        &choice.title,
+                        choice.needs_you,
+                    )),
+                    count: choice.items.map(|items| items.to_string()),
                     selected: view.multiplan_selected && choice.active,
                     cursor: false,
                     enabled: true,

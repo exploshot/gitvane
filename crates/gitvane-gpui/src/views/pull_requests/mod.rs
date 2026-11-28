@@ -18,8 +18,8 @@ use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::atoms::{
-    ClickHandler, MouseDownHandler, SearchInput, SearchKey, TextEditHandler, search_key,
-    split_gutter, split_pane_handle, typing_in_field,
+    ActionHandler, ClickHandler, MouseDownHandler, SearchInput, SearchKey, TextEditHandler,
+    search_key, split_gutter, split_pane_handle, typing_in_field,
 };
 use crate::copy;
 use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
@@ -64,6 +64,33 @@ fn edit_multiplan(
             cx.notify();
         })
     })
+}
+
+fn tap_multiplan(
+    entity: Entity<PullRequestPanel>,
+    apply: impl Fn(&mut MultiplanTab) + 'static,
+) -> ClickHandler {
+    Box::new(move |_, _, cx| {
+        entity.update(cx, |this, cx| {
+            apply(&mut this.multiplan);
+            cx.notify();
+        })
+    })
+}
+
+fn on_value<T: Clone + 'static>(
+    entity: Entity<PullRequestPanel>,
+    value: T,
+    apply: fn(&mut PullRequestPanel, T, &mut Context<PullRequestPanel>),
+) -> ClickHandler {
+    Box::new(move |_, _, cx| entity.update(cx, |this, cx| apply(this, value.clone(), cx)))
+}
+
+fn forward<A: 'static>(
+    entity: Entity<PullRequestPanel>,
+    apply: fn(&mut PullRequestPanel, A, &mut Context<PullRequestPanel>),
+) -> ActionHandler<A> {
+    Rc::new(move |action, cx| entity.update(cx, |this, cx| apply(this, action, cx)))
 }
 
 fn hidden_count_key() -> MessageKey {
@@ -721,22 +748,12 @@ impl Render for PullRequestPanel {
             })
             .state()
             .clone();
-        let on_filter = |filter: DashboardPullRequestFilter| -> ClickHandler {
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_filter(filter, cx)))
+        let on_filter =
+            |filter: DashboardPullRequestFilter| on_value(cx.entity(), filter, Self::set_filter);
+        let on_chip = |target: FilterChipTarget| {
+            on_value(cx.entity(), SavedAction::RemoveChip(target), Self::saved_action)
         };
-        let on_row = |row: &PullRequestRowView| -> ClickHandler {
-            let row = row.clone();
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.select_row(&row.key, cx)))
-        };
-        let on_chip = |target: FilterChipTarget| -> ClickHandler {
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.saved_action(SavedAction::RemoveChip(target), cx)
-            }))
-        };
-        let entity = cx.entity();
-        let on_action: SavedHandler = Rc::new(move |action, cx: &mut App| {
-            entity.update(cx, |panel, cx| panel.saved_action(action, cx))
-        });
+        let on_action: SavedHandler = forward(cx.entity(), Self::saved_action);
         let on_panel = |action: fn(&mut Self, &mut Context<Self>)| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, cx)))
         };
@@ -745,11 +762,10 @@ impl Render for PullRequestPanel {
                 let owned = id.to_owned();
                 Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, &owned, cx)))
             };
-        let on_section = |section: MultiplanSection| -> ClickHandler {
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.multiplan.section = section;
-                cx.notify()
-            }))
+        let on_row = |row: &PullRequestRowView| on_keyed(Self::select_row, &row.key);
+        let on_tab = |apply: fn(&mut MultiplanTab)| tap_multiplan(cx.entity(), apply);
+        let on_section = |section: MultiplanSection| {
+            tap_multiplan(cx.entity(), move |tab| tab.section = section)
         };
         let on_pick = |id: &str| on_keyed(Self::pick_multiplan_pr, id);
         let on_add = |id: &str| on_keyed(Self::add_multiplan_pr, id);
@@ -762,48 +778,31 @@ impl Render for PullRequestPanel {
         let on_ask_edit = |field: AskField| -> TextEditHandler {
             edit_multiplan(cx.entity(), move |tab, text| tab.set_ask_field(field, text))
         };
-        let on_ask =
-            |action: AskAction| -> ClickHandler {
-                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.multiplan_ask_action(action, cx)
-                }))
-            };
-        let on_window_day = |day: i32| -> ClickHandler {
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.multiplan.toggle_window_day(day);
+        let on_ask = |action: AskAction| on_value(cx.entity(), action, Self::multiplan_ask_action);
+        let on_window_day =
+            |day: i32| tap_multiplan(cx.entity(), move |tab| tab.toggle_window_day(day));
+        let on_repository_filter = |name: &str| {
+            let owned = name.to_owned();
+            tap_multiplan(cx.entity(), move |tab| tab.toggle_repository_filter(&owned))
+        };
+        let on_goal_toggle = || on_tab(MultiplanTab::toggle_goal_editor);
+        let on_popover = |kind: MultiplanPopover| {
+            tap_multiplan(cx.entity(), move |tab| tab.toggle_popover(kind))
+        };
+        let on_popover_dismiss = || -> MouseDownHandler {
+            Box::new(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.multiplan.close_popover();
                 cx.notify()
             }))
         };
-        let on_repository_filter =
-            |name: &str| on_keyed(Self::toggle_multiplan_repository_filter, name);
-        let on_goal_toggle = || on_panel(Self::toggle_multiplan_goal);
-        let on_popover = |kind: MultiplanPopover| -> ClickHandler {
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.toggle_multiplan_popover(kind, cx)
-            }))
-        };
-        let on_popover_dismiss = || -> MouseDownHandler {
-            Box::new(
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.dismiss_multiplan_popover(cx)),
-            )
-        };
-        let on_stack_open = || on_panel(Self::open_multiplan_stack_pick);
         let on_stack_repository =
             |path: &str| on_keyed(Self::choose_multiplan_stack_repository, path);
         let on_stack_pick = |id: &str| on_keyed(Self::create_multiplan_from_stack, id);
-        let on_question = |action: QuestionAction| -> ClickHandler {
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.multiplan_question_action(action.clone(), cx)
-            }))
-        };
+        let on_question =
+            |action: QuestionAction| on_value(cx.entity(), action, Self::multiplan_question_action);
         let graph_area = self.graph_bounds.get();
         self.multiplan.settle_graph((graph_area.width, graph_area.height));
-        let on_canvas: CanvasHandler = {
-            let entity = cx.entity();
-            Rc::new(move |action, cx: &mut App| {
-                entity.update(cx, |panel, cx| panel.multiplan_canvas_action(action, cx))
-            })
-        };
+        let on_canvas: CanvasHandler = forward(cx.entity(), Self::multiplan_canvas_action);
         let multiplan = self.multiplan.selected.then(|| {
             multiplan_view(
                 &self.multiplan,
@@ -812,20 +811,12 @@ impl Render for PullRequestPanel {
                     on_pick: &on_pick,
                     on_retry: on_panel(Self::open_multiplan),
                     on_title: on_edit(MultiplanTab::set_title),
-                    on_title_enter: {
-                        let creator = cx.entity();
-                        Rc::new(move |_, cx| {
-                            creator.update(cx, |this, cx| this.create_multiplan(cx))
-                        })
-                    },
+                    on_title_enter: forward(cx.entity(), |this, _, cx| this.create_multiplan(cx)),
                     on_create: on_panel(Self::create_multiplan),
-                    on_stack_open: &on_stack_open,
-                    on_stack_cancel: on_panel(Self::close_multiplan_stack_pick),
+                    on_stack_open: on_panel(Self::open_multiplan_stack_pick),
+                    on_stack_cancel: on_tab(MultiplanTab::close_stack_pick),
                     on_stack_repository: &on_stack_repository,
                     on_stack_pick: &on_stack_pick,
-                    canvas_bounds: &self.graph_bounds,
-                    canvas_focus: &self.graph_focus,
-                    on_canvas: &on_canvas,
                     overview: OverviewHandlers {
                         search: &multiplan_search,
                         on_refresh: on_panel(Self::refresh_multiplan_builds),
@@ -837,9 +828,12 @@ impl Render for PullRequestPanel {
                         on_popover_dismiss: &on_popover_dismiss,
                         on_window_edit: &on_window_edit,
                         on_window_day: &on_window_day,
-                        on_window_enabled: on_panel(Self::toggle_multiplan_window_enabled),
+                        on_window_enabled: on_tab(MultiplanTab::toggle_window_enabled),
                         on_window_apply: on_panel(Self::change_multiplan_window),
                         on_repository_filter: &on_repository_filter,
+                        canvas_bounds: &self.graph_bounds,
+                        canvas_focus: &self.graph_focus,
+                        on_canvas: &on_canvas,
                     },
                 },
             )
@@ -861,17 +855,15 @@ impl Render for PullRequestPanel {
                         on_confirm: on_panel(Self::toggle_multiplan_confirm),
                         on_approve: on_panel(Self::approve_multiplan_pr),
                         on_start: on_panel(Self::start_multiplan_pr_build),
-                        on_copy_hash: on_panel(Self::copy_multiplan_hash),
+                        on_copy_hash: on_tab(MultiplanTab::mark_hash_copied),
                     },
                 },
             )
         });
         let handlers = PullRequestCentreHandlers {
             on_filter: &on_filter,
-            on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),
-            on_filters: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.saved_action(SavedAction::ToggleFilters, cx)
-            })),
+            on_sync: on_panel(Self::sweep),
+            on_filters: on_value(cx.entity(), SavedAction::ToggleFilters, Self::saved_action),
             on_dismiss_filters: Box::new(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                 this.saved_action(SavedAction::CloseFilters, cx)
             })),
@@ -901,8 +893,6 @@ impl Render for PullRequestPanel {
             .then(|| saved_forms(&self.saved, &on_action))
             .flatten();
         let nav = (centre.is_some() && !hidden).then(|| {
-            let on_multiplan: ClickHandler =
-                Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.open_multiplan(cx)));
             let on_programme = |id: &str| on_keyed(Self::open_programme, id);
             pull_request_nav(
                 PullRequestNavView {
@@ -918,19 +908,18 @@ impl Render for PullRequestPanel {
                 },
                 PullRequestNavHandlers {
                     on_filter: &on_filter,
-                    on_multiplan,
+                    on_multiplan: on_panel(Self::open_multiplan),
+                    on_compose: on_panel(Self::compose_multiplan),
                     on_programme: &on_programme,
                     on_action: &on_action,
                 },
             )
         });
-        let entity = cx.entity();
-        let on_bar: RepositoryPullRequestsHandler =
-            Rc::new(move |action: RepositoryPullRequestsAction, cx: &mut App| {
-                if let RepositoryPullRequestsAction::Bar(action) = action {
-                    entity.update(cx, |panel, cx| panel.bar_action(action, cx))
-                }
-            });
+        let on_bar: RepositoryPullRequestsHandler = forward(cx.entity(), |this, action, cx| {
+            if let RepositoryPullRequestsAction::Bar(bar) = action {
+                this.bar_action(bar, cx)
+            }
+        });
         let selected = self.selected_row();
         let detail_body = match (multiplan_detail_body, &selected) {
             (Some(body), _) => body,

@@ -120,9 +120,13 @@ impl PullRequestPanel {
         );
     }
 
-    pub(super) fn toggle_multiplan_window_enabled(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.toggle_window_enabled();
-        cx.notify();
+    pub(super) fn compose_multiplan(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.toggle_composing();
+        if self.multiplan.selected {
+            cx.notify();
+        } else {
+            self.open_multiplan(cx);
+        }
     }
 
     pub(super) fn open_multiplan_stack_pick(&mut self, cx: &mut Context<Self>) {
@@ -130,11 +134,6 @@ impl PullRequestPanel {
             Ok(paths) => self.multiplan.open_stack_pick(paths),
             Err(error) => self.report_multiplan(copy::MULTIPLAN_STACKS_FAILED, &error, cx),
         }
-        cx.notify();
-    }
-
-    pub(super) fn close_multiplan_stack_pick(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.close_stack_pick();
         cx.notify();
     }
 
@@ -175,39 +174,6 @@ impl PullRequestPanel {
             }
             Err(error) => self.report_multiplan(copy::MULTIPLAN_STACK_CREATE_FAILED, &error, cx),
         }
-    }
-
-    pub(super) fn toggle_multiplan_goal(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.toggle_goal_editor();
-        cx.notify();
-    }
-
-    pub(super) fn toggle_multiplan_popover(
-        &mut self,
-        kind: MultiplanPopover,
-        cx: &mut Context<Self>,
-    ) {
-        self.multiplan.toggle_popover(kind);
-        cx.notify();
-    }
-
-    pub(super) fn dismiss_multiplan_popover(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.close_popover();
-        cx.notify();
-    }
-
-    pub(super) fn copy_multiplan_hash(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.mark_hash_copied();
-        cx.notify();
-    }
-
-    pub(super) fn toggle_multiplan_repository_filter(
-        &mut self,
-        name: &str,
-        cx: &mut Context<Self>,
-    ) {
-        self.multiplan.toggle_repository_filter(name);
-        cx.notify();
     }
 
     pub(super) fn create_multiplan(&mut self, cx: &mut Context<Self>) {

@@ -5,7 +5,8 @@ use shared_errors::{Error, Result};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus,
     MultiplanGraphSnapshot, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
-    MultiplanQuestionState, MultiplanRankedPr, MultiplanSnapshot, ProviderPrIdentity,
+    MultiplanQuestionState, MultiplanRankedPr, MultiplanSize, MultiplanSnapshot,
+    ProviderPrIdentity,
 };
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
@@ -45,6 +46,7 @@ pub struct MultiplanRowView {
     pub title: String,
     pub repository: MultiplanRepositoryLabel,
     pub group: String,
+    pub meta: String,
     pub pills: Vec<PillView>,
 }
 
@@ -53,12 +55,13 @@ pub struct MultiplanBoardView {
     pub title: String,
     pub action: Option<&'static str>,
     pub tone: BadgeTone,
+    pub needs_you: bool,
     pub rows: Vec<MultiplanRowView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanNextView {
-    pub action: Option<&'static str>,
+    pub action: &'static str,
     pub row: MultiplanRowView,
     pub why: String,
 }
@@ -217,6 +220,8 @@ pub struct MultiplanChoice {
     pub id: String,
     pub title: String,
     pub active: bool,
+    pub items: Option<usize>,
+    pub needs_you: Option<usize>,
 }
 
 pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
@@ -325,12 +330,22 @@ fn row_view(snapshot: &MultiplanSnapshot, id: &str) -> Result<MultiplanRowView> 
         .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_GROUP))?;
     let mut pills = vec![status_pill(pr.status), ci_pill(pr.ci), read_pill(snapshot, pr)];
     pills.extend(open_questions_pill(snapshot, pr));
+    let repository = repository_label(pr);
+    let size = match pr.size {
+        MultiplanSize::S => copy::MULTIPLAN_SIZE_S,
+        MultiplanSize::M => copy::MULTIPLAN_SIZE_M,
+        MultiplanSize::L => copy::MULTIPLAN_SIZE_L,
+    };
+    let mut meta: Vec<String> = (pr.key != pr.title).then(|| pr.key.clone()).into_iter().collect();
+    meta.extend([repository.name.clone(), size.to_owned()]);
+    meta.extend(pr.estimated_minutes.map(copy::multiplan_minutes));
     Ok(MultiplanRowView {
         id: pr.id.clone(),
         key: pr.key.clone(),
         title: pr.title.clone(),
-        repository: repository_label(pr),
+        repository,
         group: group.label.clone(),
+        meta: meta.join(copy::MULTIPLAN_META_SEPARATOR),
         pills,
     })
 }
@@ -347,6 +362,7 @@ fn board_title(snapshot: &MultiplanSnapshot, bucket: MultiplanBucket) -> String 
 fn next_view(
     snapshot: &MultiplanSnapshot,
     ranked: &MultiplanRankedPr,
+    action: &'static str,
 ) -> Result<MultiplanNextView> {
     let why = match ranked.bucket {
         MultiplanBucket::NeedsAnswer => copy::multiplan_why_answer(ranked.reason.unblocked_count),
@@ -358,11 +374,7 @@ fn next_view(
             }
         }
     };
-    Ok(MultiplanNextView {
-        action: bucket_style(ranked.bucket).1,
-        row: row_view(snapshot, &ranked.pr_id)?,
-        why,
-    })
+    Ok(MultiplanNextView { action, row: row_view(snapshot, &ranked.pr_id)?, why })
 }
 
 fn approved_count(snapshot: &MultiplanSnapshot) -> usize {
@@ -602,6 +614,10 @@ impl MultiplanAnalysisView {
                     title: board_title(snapshot, group.bucket),
                     action,
                     tone,
+                    needs_you: matches!(
+                        group.bucket,
+                        MultiplanBucket::NeedsAnswer | MultiplanBucket::NeedsApproval
+                    ),
                     rows,
                 })
             })
@@ -609,7 +625,9 @@ impl MultiplanAnalysisView {
         let next = analysis
             .next
             .iter()
-            .map(|ranked| next_view(snapshot, ranked))
+            .filter_map(|ranked| {
+                bucket_style(ranked.bucket).1.map(|action| next_view(snapshot, ranked, action))
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             id: snapshot.multiplan.id.clone(),
@@ -638,6 +656,7 @@ pub struct MultiplanTab {
     pub(super) approval_pr: Option<String>,
     confirmed: bool,
     pub(super) busy: bool,
+    composing: bool,
     creating: Rc<Cell<bool>>,
     approval: Option<MultiplanApprovalView>,
     pub(super) panel: MultiplanPanelInput,
@@ -668,6 +687,7 @@ impl Default for MultiplanTab {
             approval_pr: None,
             confirmed: false,
             busy: false,
+            composing: false,
             creating: Rc::default(),
             approval: None,
             panel: MultiplanPanelInput::default(),
@@ -1011,6 +1031,15 @@ impl MultiplanTab {
     pub fn add_created(&mut self, multiplan: Multiplan) {
         self.multiplans.push(multiplan);
         self.title.clear();
+        self.composing = false;
+    }
+
+    pub fn toggle_composing(&mut self) {
+        self.composing = !self.composing;
+    }
+
+    pub fn composing(&self) -> bool {
+        self.composing || self.is_empty()
     }
 
     pub fn select_approval_pr(&mut self, id: &str) -> Result<()> {
@@ -1032,10 +1061,15 @@ impl MultiplanTab {
     }
 
     pub fn neighbours(&self) -> Option<[(String, bool); 2]> {
-        let prs = &self.snapshot.as_ref()?.prs;
-        let index = prs.iter().position(|pr| Some(&pr.id) == self.approval_pr.as_ref())?;
-        let last = prs.len() - 1;
-        let at = |slot: usize| prs.get(slot).map(|pr| pr.id.clone());
+        let ids: Vec<String> = self
+            .visible_board()
+            .into_iter()
+            .flat_map(|group| group.rows)
+            .map(|row| row.id)
+            .collect();
+        let index = ids.iter().position(|id| Some(id) == self.approval_pr.as_ref())?;
+        let last = ids.len() - 1;
+        let at = |slot: usize| ids.get(slot).cloned();
         Some([
             (at(index.saturating_sub(1))?, index > 0),
             (at((index + 1).min(last))?, index < last),
@@ -1075,10 +1109,22 @@ impl MultiplanTab {
     pub fn choices(&self) -> Vec<MultiplanChoice> {
         self.multiplans
             .iter()
-            .map(|multiplan| MultiplanChoice {
-                id: multiplan.id.clone(),
-                title: multiplan.title.clone(),
-                active: self.current.as_deref() == Some(multiplan.id.as_str()),
+            .map(|multiplan| {
+                let active = self.current.as_deref() == Some(multiplan.id.as_str());
+                let board = self.analysis.as_ref().filter(|_| active).map(|view| &view.board);
+                MultiplanChoice {
+                    id: multiplan.id.clone(),
+                    title: multiplan.title.clone(),
+                    active,
+                    items: board.map(|groups| groups.iter().map(|group| group.rows.len()).sum()),
+                    needs_you: board.map(|groups| {
+                        groups
+                            .iter()
+                            .filter(|group| group.needs_you)
+                            .map(|group| group.rows.len())
+                            .sum()
+                    }),
+                }
             })
             .collect()
     }

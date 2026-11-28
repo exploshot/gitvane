@@ -341,6 +341,7 @@ pub const CONSENT_DECLINE_ID: &str = "consent-decline";
 pub const CONSENT_DECLINE_SELECTOR: &str = "consent-decline";
 
 pub const MULTIPLAN_TAB_ID: &str = "multiplan-tab";
+pub const MULTIPLAN_NEW_ID: &str = "multiplan-new";
 pub const MULTIPLAN_VIEW_SELECTOR: &str = "multiplan-view";
 pub const MULTIPLAN_EMPTY_SELECTOR: &str = "multiplan-empty";
 pub const MULTIPLAN_TOTALS_SELECTOR: &str = "multiplan-totals";

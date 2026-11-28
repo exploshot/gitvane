@@ -61,7 +61,6 @@ const PATHSPEC_TRAILING_SPACE: char = ' ';
 const PATHSPEC_GLOB_CHARS: [char; 4] = ['*', '?', '[', '\\'];
 const PATHSPEC_DIRECTORY_MARKER: char = '/';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
-const INDEX_STAGE_MASK: u16 = 0x3000;
 const SKIP_INDEX_ENTRY: i32 = 1;
 const INDEX_ADD_PATH: &str = "index_add_path";
 

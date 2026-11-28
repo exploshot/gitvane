@@ -35,6 +35,7 @@ const HEAD: &str = "HEAD";
 const NOT_FAST_FORWARD: &str =
     "the current tip is not an ancestor of the target; diverged commits: ";
 const DIVERGED_COMMIT_SEPARATOR: &str = ", ";
+const TRUNCATION_MARKER: &str = "...";
 const MAX_REPORTED_DIVERGED_COMMITS: usize = 20;
 const INVALID_MESSAGE: &str = "merge message contains NUL";
 const BLANK_MESSAGE: &str = "merge message is blank";
@@ -163,10 +164,7 @@ fn require_fast_forward(repo_path: &str, revision: &str) -> Result<(), Error> {
         diverged.push(TRUNCATION_MARKER.to_owned());
     }
     Err(Error::BranchFastForwardRefused {
-        branch_name: head_ref
-            .shorthand()
-            .ok_or_else(|| process_error(INVALID_HEAD_NAME.to_owned()))?
-            .to_owned(),
+        branch_name: head_ref.shorthand().map_err(|error| git_err(HEAD, error))?.to_owned(),
         detail: format!("{NOT_FAST_FORWARD}{}", diverged.join(DIVERGED_COMMIT_SEPARATOR)),
     })
 }

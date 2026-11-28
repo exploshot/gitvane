@@ -288,6 +288,7 @@ impl ReadOperation {
             Self::ListFiles { revision, pathspecs } => {
                 pathspecs_valid(pathspecs) && optional_revision(revision.as_deref())
             }
+            Self::ArchiveTree { revision, .. } => optional_revision(Some(revision)),
             Self::ListTree { revision, path, .. } => {
                 optional_revision(Some(revision)) && pathspecs_valid(path.as_slice())
             }
@@ -758,6 +759,9 @@ impl ReadResult {
                             && OBJECT_KINDS.contains(&entry.kind.as_str())
                             && git_engine::is_canonical_oid(&entry.oid)
                     })
+            }
+            (Self::ArchiveTree(archive), ReadOperation::ArchiveTree { .. }) => {
+                archive.bytes.len() <= git_engine::MAX_ARCHIVE_BYTES
             }
             (Self::GrepTree(report), ReadOperation::GrepTree { .. }) => {
                 report.matches.len() <= git_engine::MAX_GREP_MATCHES

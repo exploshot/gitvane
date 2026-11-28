@@ -1,6 +1,7 @@
 mod agent_snapshot;
 mod agent_worktrees;
 mod anchor_source;
+mod archive;
 mod atomic_write;
 mod branch_containment;
 mod branch_fast_forward;
@@ -255,6 +256,7 @@ pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     run_native_rebase_onto, skip_native_rebase,
 };
+pub use archive::{ArchiveFormat, MAX_ARCHIVE_BYTES, TreeArchive, archive_tree};
 pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{
     BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges,

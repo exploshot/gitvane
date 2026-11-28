@@ -342,6 +342,10 @@ pub enum ReadOperation {
         path: Option<String>,
         recursive: bool,
     },
+    ArchiveTree {
+        revision: String,
+        format: git_engine::ArchiveFormat,
+    },
     GrepTree {
         pattern: String,
         revision: Option<String>,
@@ -473,6 +477,7 @@ pub enum ReadResult {
     ListFiles(Vec<String>),
     ReadObject(git_engine::ObjectRead),
     ListTree(Vec<git_engine::TreeEntry>),
+    ArchiveTree(git_engine::TreeArchive),
     GrepTree(git_engine::GrepReport),
     FileBlame(FileBlame),
     GraphPage(GraphPage),
@@ -572,6 +577,7 @@ impl ReadOperation {
             Self::ListFiles { .. } => "list_files",
             Self::ReadObject { .. } => "read_object",
             Self::ListTree { .. } => "list_tree",
+            Self::ArchiveTree { .. } => "archive_tree",
             Self::GrepTree { .. } => "grep_tree",
             Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
@@ -674,7 +680,7 @@ impl ReadOperation {
             Self::ListFiles { .. } | Self::ReadObject { .. } | Self::ListTree { .. } => {
                 GitOperationKind::Read
             }
-            Self::GrepTree { .. } => GitOperationKind::HeavyRead,
+            Self::ArchiveTree { .. } | Self::GrepTree { .. } => GitOperationKind::HeavyRead,
             Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
             Self::GraphPage { .. } | Self::LogPage { .. } => GitOperationKind::IndexedRead,
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
@@ -766,6 +772,7 @@ impl ReadResult {
         into_list_files => ListFiles: Vec<String>,
         into_read_object => ReadObject: git_engine::ObjectRead,
         into_list_tree => ListTree: Vec<git_engine::TreeEntry>,
+        into_archive_tree => ArchiveTree: git_engine::TreeArchive,
         into_grep_tree => GrepTree: git_engine::GrepReport,
         into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
@@ -892,6 +899,7 @@ impl ReadResult {
                 | (Self::ListFiles(_), ReadOperation::ListFiles { .. })
                 | (Self::ReadObject(_), ReadOperation::ReadObject { .. })
                 | (Self::ListTree(_), ReadOperation::ListTree { .. })
+                | (Self::ArchiveTree(_), ReadOperation::ArchiveTree { .. })
                 | (Self::GrepTree(_), ReadOperation::GrepTree { .. })
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
@@ -1794,6 +1802,9 @@ fn dispatch_read(
                 tree_path.as_deref(),
                 recursive,
             )?))
+        }
+        ReadOperation::ArchiveTree { revision, format } => {
+            Ok(ReadResult::ArchiveTree(git_engine::archive_tree(path, &revision, format)?))
         }
         ReadOperation::GrepTree { pattern, revision, pathspecs } => Ok(ReadResult::GrepTree(
             git_engine::grep_tree(path, &pattern, revision.as_deref(), &pathspecs, checkpoint)?,

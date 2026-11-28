@@ -3,6 +3,7 @@ pub mod agent;
 pub mod agent_bus;
 pub mod agent_conflict;
 pub mod agent_tool;
+pub mod archive;
 pub mod branch;
 pub mod cat_file;
 pub mod changelog;
@@ -117,6 +118,10 @@ const LS_TREE_REVISION_HELP: &str = "Revision whose tree is listed";
 const LS_TREE_PATH_HELP: &str = "Directory inside the tree to list";
 const LS_TREE_RECURSIVE_HELP: &str = "Descend into subtrees and list only files";
 const LS_TREE_NAME_ONLY_HELP: &str = "Print only the path of each entry";
+const ARCHIVE_ABOUT: &str = "Write the tree of a revision as a tar or tar.gz file";
+const ARCHIVE_REVISION_HELP: &str = "Revision whose tree is archived";
+const ARCHIVE_FORMAT_HELP: &str = "Archive format: tar or tar.gz";
+const ARCHIVE_OUTPUT_HELP: &str = "File to write the archive to";
 const GREP_ABOUT: &str = "Search tracked file contents for a regular expression";
 const GREP_PATTERN_HELP: &str = "Regular expression to search for";
 const GREP_REVISION_HELP: &str = "Revision to search instead of the working tree";
@@ -399,6 +404,15 @@ pub enum Command {
         recursive: bool,
         #[arg(long, help = LS_TREE_NAME_ONLY_HELP)]
         name_only: bool,
+    },
+    #[command(about = ARCHIVE_ABOUT)]
+    Archive {
+        #[arg(value_name = "REV", help = ARCHIVE_REVISION_HELP, value_parser = crate::parse_text)]
+        rev: String,
+        #[arg(long, help = ARCHIVE_FORMAT_HELP, value_parser = git_engine::ArchiveFormat::parse)]
+        format: git_engine::ArchiveFormat,
+        #[arg(short = 'o', long, value_name = "FILE", help = ARCHIVE_OUTPUT_HELP, value_parser = crate::parse_text)]
+        output: String,
     },
     #[command(about = GREP_ABOUT)]
     Grep {
@@ -1101,6 +1115,7 @@ async fn dispatch(
         Command::LsTree { rev, path, recursive, name_only } => {
             ls_tree::run(target, rev, path, recursive, name_only).await
         }
+        Command::Archive { rev, format, output } => archive::run(target, rev, format, output).await,
         Command::Grep { pattern, rev, pathspecs } => {
             grep::run(target, pattern, rev, pathspecs).await
         }

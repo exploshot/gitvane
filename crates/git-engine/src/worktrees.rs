@@ -5248,6 +5248,7 @@ fn resolve_add_worktree_path(
     input: &str,
     placement: AddPlacement,
 ) -> Result<PathBuf, Error> {
+    let records = worktree_records(repo)?;
     let target = match placement {
         AddPlacement::Public(WorktreePlacement::ContainedInRepository) => {
             let target = validated_repo_path(repo, input)
@@ -5258,7 +5259,7 @@ fn resolve_add_worktree_path(
             resolve_user_chosen_path(repo, input, ADD_OPERATION)?
         }
         AddPlacement::Public(WorktreePlacement::OutsideRepository) => {
-            resolve_outside_repository_path(repo, input, ADD_OPERATION)?
+            resolve_outside_repository_path(repo, &records, input, ADD_OPERATION)?
         }
         AddPlacement::Agent(run_id) => {
             let expected = agent_checkout_path(repo, run_id)?;
@@ -5272,7 +5273,7 @@ fn resolve_add_worktree_path(
             target
         }
     };
-    reject_registered_worktree_path(repo, &target, ADD_OPERATION)?;
+    reject_registered_worktree_path(&records, &target, ADD_OPERATION)?;
     let gitdir = if repo.is_worktree() {
         let main = main_repository(repo)?;
         canonicalize_path(main.path(), ADD_OPERATION)?
@@ -5322,6 +5323,7 @@ fn resolve_user_chosen_path(
 
 fn resolve_outside_repository_path(
     repo: &Repository,
+    records: &[Worktree],
     input: &str,
     operation: &'static str,
 ) -> Result<PathBuf, Error> {
@@ -5352,10 +5354,9 @@ fn resolve_outside_repository_path(
     if target.starts_with(&root) {
         return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_REPOSITORY));
     }
-    reject_registered_worktree_path(repo, &target, operation)?;
-    for record in worktree_records(repo)? {
+    for record in records {
         let registered_path = Path::new(&record.path);
-        if target.starts_with(registered_path) {
+        if target != registered_path && target.starts_with(registered_path) {
             return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_LINKED_WORKTREE));
         }
     }
@@ -5363,15 +5364,16 @@ fn resolve_outside_repository_path(
 }
 
 fn reject_registered_worktree_path(
-    repo: &Repository,
+    records: &[Worktree],
     target: &Path,
     operation: &'static str,
 ) -> Result<(), Error> {
-    for record in worktree_records(repo)? {
-        let registered = match canonicalize_missing_target(Path::new(&record.path), operation) {
-            Ok(canonical) => canonical,
-            Err(Error::Worktree { .. }) => lexically_normalised(Path::new(&record.path)),
-            Err(error) => return Err(error),
+    for record in records {
+        let registered = match record.unavailable_reason {
+            Some(
+                WorktreeUnavailableReason::Missing | WorktreeUnavailableReason::InvalidRepository,
+            ) => canonicalize_missing_target(Path::new(&record.path), operation)?,
+            Some(WorktreeUnavailableReason::PermissionDenied) | None => PathBuf::from(&record.path),
         };
         if registered != target {
             continue;
@@ -5384,26 +5386,12 @@ fn reject_registered_worktree_path(
         return Err(Error::WorktreePathRegistered {
             operation,
             state,
-            worktree_path: record.path,
-            branch_name: record.branch_name,
-            head_oid: record.head_oid,
+            worktree_path: record.path.clone(),
+            branch_name: record.branch_name.clone(),
+            head_oid: record.head_oid.clone(),
         });
     }
     Ok(())
-}
-
-fn lexically_normalised(path: &Path) -> PathBuf {
-    let mut normalised = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalised.pop();
-            }
-            other => normalised.push(other),
-        }
-    }
-    normalised
 }
 
 fn canonicalize_missing_target(

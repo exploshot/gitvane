@@ -88,6 +88,13 @@ fn validated_relative_path(path: &str, reject_controls: bool) -> Result<PathBuf,
 }
 
 pub(crate) fn validated_pathspec(pathspec: &str) -> Result<Vec<u8>, Error> {
+    let (magic, body) = crate::staging::split_pathspec_magic(pathspec);
+    let mut validated = magic.as_bytes().to_vec();
+    validated.extend(validated_pathspec_body(body)?);
+    Ok(validated)
+}
+
+fn validated_pathspec_body(pathspec: &str) -> Result<Vec<u8>, Error> {
     if pathspec.is_empty() || pathspec == "." {
         return Ok(Vec::new());
     }

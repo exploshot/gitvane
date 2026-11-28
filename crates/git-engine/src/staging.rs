@@ -27,6 +27,15 @@ use crate::{
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const GIT_PROGRAM: &str = "git";
 const INTENT_TO_ADD_ARGS: [&str; 3] = ["add", "--intent-to-add", "--"];
+const ADD_ARGS: [&str; 2] = ["add", "--"];
+const FORCE_ADD_ARGS: [&str; 3] = ["add", "--force", "--"];
+const STAGE_MAGIC_OPERATION: &str = "stage_pathspec_magic";
+const IGNORED_PATHS_HEADER: &str =
+    "The following paths are ignored by one of your .gitignore files:";
+const GIT_HINT_PREFIX: &str = "hint:";
+const PATHSPEC_MAGIC_OPEN: &str = ":(";
+const PATHSPEC_MAGIC_CLOSE: char = ')';
+const PATHSPEC_SHORT_MAGIC: [&str; 2] = [":!", ":^"];
 const INTENT_TO_ADD_OPERATION: &str = "intent_to_add";
 const INTENT_TO_ADD_OUTPUT_BYTES: usize = 64 * 1024;
 const LITERAL_PATHSPECS_ENV: &str = "GIT_LITERAL_PATHSPECS";
@@ -220,46 +229,10 @@ pub fn intent_to_add_paths_with_retry(
                 return Err(Error::StagePathIgnored { paths: vec![path.clone()] });
             }
         }
-        let workdir = repo
-            .workdir()
-            .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
         let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
-        let mut command = Command::new(GIT_PROGRAM);
-        command.current_dir(workdir);
-        select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
-        for variable in INHERITED_PATHSPEC_ENV {
-            command.env_remove(variable);
-        }
-        command
-            .env(LITERAL_PATHSPECS_ENV, LITERAL_PATHSPECS_ENABLED)
-            .env(LOCALE_OVERRIDE, C_LOCALE)
-            .env_remove(LANGUAGE_OVERRIDE)
-            .args(INTENT_TO_ADD_ARGS)
-            .args(operands);
-        let output = capture_capped_output(
-            &mut command,
-            INTENT_TO_ADD_OPERATION,
-            INTENT_TO_ADD_OUTPUT_BYTES,
-            INTENT_TO_ADD_OUTPUT_BYTES,
-        )?;
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains(INDEX_LOCK_PREFIX) && stderr.contains(INDEX_LOCK_SUFFIX) {
-            return Ok(IndexAttempt::Locked);
-        }
-        if !output.status.success() {
-            let unmatched = paths.iter().zip(operands).find(|(_, operand)| {
-                let named = format!(
-                    "{PATHSPEC_UNMATCHED_PREFIX}{}{PATHSPEC_UNMATCHED_SUFFIX}",
-                    operand.to_string_lossy()
-                );
-                stderr.lines().any(|line| line == named)
-            });
-            return Err(match unmatched {
-                Some((path, _)) => Error::StagePathspecUnmatched { path: path.clone() },
-                None => {
-                    Error::Git { operation: INTENT_TO_ADD_OPERATION, detail: stderr.into_owned() }
-                }
-            });
+        match run_index_git(repo, &INTENT_TO_ADD_ARGS, true, paths, operands)? {
+            IndexAttempt::Locked => return Ok(IndexAttempt::Locked),
+            IndexAttempt::Complete(()) => {}
         }
         index.read(true).map_err(|err| staging_err("index_read", err))?;
         let marked = index
@@ -272,6 +245,101 @@ pub fn intent_to_add_paths_with_retry(
             .collect();
         Ok(IndexAttempt::Complete(marked))
     })
+}
+
+fn run_index_git(
+    repo: &Repository,
+    args: &[&str],
+    literal: bool,
+    names: &[String],
+    operands: &[impl AsRef<OsStr>],
+) -> Result<IndexAttempt<()>, Error> {
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
+    let mut command = Command::new(GIT_PROGRAM);
+    command.current_dir(workdir);
+    select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
+    for variable in INHERITED_PATHSPEC_ENV {
+        command.env_remove(variable);
+    }
+    if literal {
+        command.env(LITERAL_PATHSPECS_ENV, LITERAL_PATHSPECS_ENABLED);
+    }
+    command.env(LOCALE_OVERRIDE, C_LOCALE).env_remove(LANGUAGE_OVERRIDE).args(args).args(operands);
+    let output = capture_capped_output(
+        &mut command,
+        INTENT_TO_ADD_OPERATION,
+        INTENT_TO_ADD_OUTPUT_BYTES,
+        INTENT_TO_ADD_OUTPUT_BYTES,
+    )?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains(INDEX_LOCK_PREFIX) && stderr.contains(INDEX_LOCK_SUFFIX) {
+        return Ok(IndexAttempt::Locked);
+    }
+    if output.status.success() {
+        return Ok(IndexAttempt::Complete(()));
+    }
+    if stderr.contains(IGNORED_PATHS_HEADER) {
+        let paths = stderr
+            .lines()
+            .skip_while(|line| *line != IGNORED_PATHS_HEADER)
+            .skip(1)
+            .take_while(|line| !line.starts_with(GIT_HINT_PREFIX))
+            .map(str::to_owned)
+            .collect();
+        return Err(Error::StagePathIgnored { paths });
+    }
+    let unmatched = names.iter().zip(operands).find(|(_, operand)| {
+        let named = format!(
+            "{PATHSPEC_UNMATCHED_PREFIX}{}{PATHSPEC_UNMATCHED_SUFFIX}",
+            operand.as_ref().to_string_lossy()
+        );
+        stderr.lines().any(|line| line == named)
+    });
+    Err(match unmatched {
+        Some((name, _)) => Error::StagePathspecUnmatched { path: name.clone() },
+        None => Error::Git { operation: INTENT_TO_ADD_OPERATION, detail: stderr.into_owned() },
+    })
+}
+
+pub fn split_pathspec_magic(spec: &str) -> (&str, &str) {
+    let long = spec
+        .strip_prefix(PATHSPEC_MAGIC_OPEN)
+        .and_then(|rest| rest.find(PATHSPEC_MAGIC_CLOSE))
+        .map(|close| PATHSPEC_MAGIC_OPEN.len() + close + PATHSPEC_MAGIC_CLOSE.len_utf8());
+    let short = PATHSPEC_SHORT_MAGIC
+        .iter()
+        .find(|marker| spec.starts_with(**marker))
+        .map(|marker| marker.len());
+    spec.split_at(long.or(short).unwrap_or(0))
+}
+
+fn stage_pathspecs_with_git(
+    repo: &Repository,
+    index: &mut Index,
+    names: &[String],
+    specs: &[Vec<u8>],
+    force: bool,
+) -> Result<IndexAttempt<StagePathspecOutcome>, Error> {
+    let before = index_entry_states(index);
+    let args: &[&str] = if force { &FORCE_ADD_ARGS } else { &ADD_ARGS };
+    let operands: Vec<&OsStr> = specs.iter().map(|spec| OsStr::from_bytes(spec)).collect();
+    if let IndexAttempt::Locked = run_index_git(repo, args, false, names, &operands)? {
+        return Ok(IndexAttempt::Locked);
+    }
+    index.read(true).map_err(|err| staging_err(STAGE_MAGIC_OPERATION, err))?;
+    let paths = changed_entry_paths(&before, &index_entry_states(index));
+    Ok(IndexAttempt::Complete(StagePathspecOutcome { paths, warnings: Vec::new() }))
+}
+
+fn changed_entry_paths(before: &IndexEntryStates, after: &IndexEntryStates) -> Vec<String> {
+    before
+        .iter()
+        .filter(|(key, state)| after.get(*key) != Some(*state))
+        .chain(after.iter().filter(|(key, _)| !before.contains_key(*key)))
+        .map(|((path, _), _)| crate::path_identity::encode(path))
+        .collect()
 }
 
 fn write_index<T>(index: &mut Index, value: T) -> Result<IndexAttempt<T>, Error> {
@@ -325,9 +393,14 @@ pub fn stage_pathspec_with_retry(
         .map(|(spec, literal)| if *literal { spec.clone() } else { escaped_libgit2_pathspec(spec) })
         .collect();
     let add_option = if force { IndexAddOption::FORCE } else { IndexAddOption::DEFAULT };
+    let magic = pathspecs.iter().any(|raw| !split_pathspec_magic(raw).0.is_empty());
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
+        if magic {
+            checkpoint()?;
+            return stage_pathspecs_with_git(&repo, &mut index, pathspecs, &specs, force);
+        }
         if !force {
             let mut ignored_paths: Vec<String> = Vec::new();
             for ((raw, spec), literal) in
@@ -402,13 +475,7 @@ fn stage_whole_repository(
 ) -> Result<StagePathspecOutcome, Error> {
     let before = index_entry_states(index);
     let outcome = stage_index_paths(index, &[], None, add_option)?;
-    let after = index_entry_states(index);
-    let changed = before
-        .iter()
-        .filter(|(key, state)| after.get(*key) != Some(*state))
-        .chain(after.iter().filter(|(key, _)| !before.contains_key(*key)))
-        .map(|((path, _), _)| crate::path_identity::encode(path))
-        .collect();
+    let changed = changed_entry_paths(&before, &index_entry_states(index));
     Ok(StagePathspecOutcome { paths: changed, warnings: outcome.warnings })
 }
 

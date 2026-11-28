@@ -74,7 +74,7 @@ pub async fn stage(
     if exact {
         return apply_exact(&paths, target, false).await;
     }
-    let pathspecs = if all { vec![String::new()] } else { path_arguments(&paths, target)? };
+    let pathspecs = if all { vec![String::new()] } else { pathspec_arguments(&paths, target)? };
     let outcome = stage_pathspecs(pathspecs, force, target).await?;
     let text = views::staged(&outcome.paths);
     let warning = outcome
@@ -130,6 +130,16 @@ async fn stage_pathspecs(
         return Err(crate::reply::result_mismatch(STAGE_COMMAND));
     };
     Ok(touched)
+}
+
+fn pathspec_arguments(paths: &[String], target: &Target) -> Result<Vec<String>, Failure> {
+    paths
+        .iter()
+        .map(|path| {
+            let (magic, body) = git_engine::split_pathspec_magic(path);
+            Ok(format!("{magic}{}", target.path_argument(body)?))
+        })
+        .collect()
 }
 
 fn path_arguments(paths: &[String], target: &Target) -> Result<Vec<String>, Failure> {

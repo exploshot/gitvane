@@ -359,6 +359,7 @@ fn stash_refusals_preserve_codes_and_serialize_only_discriminants() {
             Reason::LocalChangesWouldBeOverwritten { paths: vec!["private/path".into()] },
             "localChangesWouldBeOverwritten",
         ),
+        (Reason::IntentToAddEntry { path: "private/path".into() }, "intentToAddEntry"),
         (Reason::MissingIdentity, "missingIdentity"),
         (
             Reason::EntryMoved {

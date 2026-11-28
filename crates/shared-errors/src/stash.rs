@@ -15,6 +15,8 @@ pub enum StashMutationRefusal {
         render_conflict_paths(paths)
     )]
     LocalChangesWouldBeOverwritten { paths: Vec<String> },
+    #[error("cannot stash: {path} is an intent-to-add entry; add or reset it first")]
+    IntentToAddEntry { path: String },
     #[error("commit identity is not configured")]
     MissingIdentity,
     // see NGG-296: the stash at `index` was resolved by the caller against

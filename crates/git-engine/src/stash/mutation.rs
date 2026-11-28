@@ -32,6 +32,7 @@ const STASH_INDEX_PATH_MISSING: &str = "stash index has no on-disk path";
 const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the Unix epoch";
 const GITLINK_MODE: u32 = 0o160000;
 const INDEX_MODE_MASK: u32 = 0o170000;
+const INVALID_INTENT_TO_ADD_PATH: &str = "intent-to-add stash path is not valid UTF-8";
 const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid UTF-8";
 const MISSING_DELTA_PATH: &str = "stash change did not identify a path";
 const STASH_BASE_PARENT: usize = 0;
@@ -50,11 +51,10 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     let mut repository = open_repository(repo_path)?;
     let index = repository.index().map_err(|err| git_err(SAVE_OPERATION, err))?;
     if let Some(entry) = index.iter().find(crate::commit::is_intent_to_add) {
-        let paths = vec![String::from_utf8_lossy(&entry.path).into_owned()];
-        return Err(refused(
-            SAVE_OPERATION,
-            StashMutationRefusal::LocalChangesWouldBeOverwritten { paths },
-        ));
+        let path = String::from_utf8(entry.path).map_err(|error| Error::Validation {
+            reason: format!("{INVALID_INTENT_TO_ADD_PATH}: {error}"),
+        })?;
+        return Err(refused(SAVE_OPERATION, StashMutationRefusal::IntentToAddEntry { path }));
     }
     mark_same_second_index_entries_for_content_check(&repository)?;
     require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;

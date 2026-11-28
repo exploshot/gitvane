@@ -81,13 +81,33 @@ fn render_line(line: &DiffLine) -> String {
     format!("{marker}{content}\n")
 }
 
-pub fn names(files: &[DiffFileSummary]) -> String {
+pub fn names(files: &[DiffFileSummary], with_status: bool) -> String {
     let mut output = String::new();
     for file in files {
+        if with_status {
+            output.push_str(status_letter(file.status));
+            output.push('\t');
+            if file.status == DiffFileStatus::Renamed
+                && let Some(old) = &file.old_path
+            {
+                output.push_str(&sanitize(old));
+                output.push('\t');
+            }
+        }
         output.push_str(&path_label(&file.old_path, &file.new_path));
         output.push('\n');
     }
     output
+}
+
+fn status_letter(status: DiffFileStatus) -> &'static str {
+    match status {
+        DiffFileStatus::Added => "A",
+        DiffFileStatus::Modified => "M",
+        DiffFileStatus::Deleted => "D",
+        DiffFileStatus::Renamed => "R",
+        DiffFileStatus::Copied => "C",
+    }
 }
 
 fn path_label(old_path: &Option<String>, new_path: &Option<String>) -> String {

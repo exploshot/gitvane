@@ -18,7 +18,7 @@ const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
 const HUNKS_OPERATION: &str = "diffHunks";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
-    "--include-untracked requires --name-only or --stat";
+    "--include-untracked requires --name-only, --name-status or --stat";
 const INCLUDE_UNTRACKED_REQUIRES_WORKDIR: &str = "--include-untracked requires a working tree diff";
 const UNKNOWN_PATH: &str = "path '{path}' was not found; use --range <old>..<new> for revisions";
 const AMBIGUOUS_REVISION_PATH: &str =
@@ -61,6 +61,7 @@ pub struct DiffOptions {
     pub range: Option<DiffRange>,
     pub stat: bool,
     pub name_only: bool,
+    pub name_status: bool,
     pub include_untracked: bool,
     pub paths: Vec<String>,
     pub literal_path_count: usize,
@@ -73,11 +74,12 @@ pub async fn run(target: &Target, options: DiffOptions) -> Result<Output, Failur
         range,
         stat,
         name_only,
+        name_status,
         include_untracked,
         paths,
         literal_path_count,
     } = options;
-    if include_untracked && !stat && !name_only {
+    if include_untracked && !stat && !name_only && !name_status {
         return Err(
             Error::Validation { reason: INCLUDE_UNTRACKED_REQUIRES_LISTING.to_owned() }.into()
         );
@@ -100,8 +102,8 @@ pub async fn run(target: &Target, options: DiffOptions) -> Result<Output, Failur
     if stat {
         return stats(target, diff_target, paths, include_untracked).await;
     }
-    if name_only {
-        return files(target, diff_target, paths, include_untracked).await;
+    if name_only || name_status {
+        return files(target, diff_target, paths, include_untracked, name_status).await;
     }
     if root_filter {
         return full(target, diff_target, false).await;
@@ -474,6 +476,7 @@ async fn files(
     diff_target: DiffTarget,
     paths: Vec<String>,
     include_untracked: bool,
+    with_status: bool,
 ) -> Result<Output, Failure> {
     let result = target
         .read(ReadOperation::DiffFiles { target: diff_target, tracked_only: !include_untracked })
@@ -485,7 +488,7 @@ async fn files(
     let text = if selected.is_empty() && !paths.is_empty() {
         String::new()
     } else {
-        views::diff_names(&selected)
+        views::diff_names(&selected, with_status)
     };
     Output::new(COMMAND, &ReadResult::DiffFiles(selected), text)
 }

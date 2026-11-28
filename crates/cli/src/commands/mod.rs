@@ -115,6 +115,7 @@ const DIFF_COMMIT_HELP: &str = "Diff the working tree against this commit";
 const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
 const DIFF_STAT_HELP: &str = "Show line counts for the selected changes or paths";
 const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
+const DIFF_NAME_STATUS_HELP: &str = "Show the changed paths with an A, M, D, R or C status letter";
 const DIFF_INCLUDE_UNTRACKED_HELP: &str = "Include untracked files in names or stats";
 const DIFF_PATH_HELP: &str = "Limit the diff to this path relative to the current directory";
 const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
@@ -421,13 +422,15 @@ pub enum Command {
             value_parser = diff::parse_range
         )]
         range: Option<diff::DiffRange>,
-        #[arg(long, help = DIFF_STAT_HELP, conflicts_with = "name_only")]
+        #[arg(long, help = DIFF_STAT_HELP, conflicts_with_all = ["name_only", "name_status"])]
         stat: bool,
-        #[arg(long = "name-only", help = DIFF_NAME_ONLY_HELP)]
+        #[arg(long = "name-only", help = DIFF_NAME_ONLY_HELP, conflicts_with = "name_status")]
         name_only: bool,
+        #[arg(long = "name-status", help = DIFF_NAME_STATUS_HELP)]
+        name_status: bool,
         #[arg(long, help = DIFF_INCLUDE_UNTRACKED_HELP, conflicts_with_all = ["hunks", "staged", "commit", "range"])]
         include_untracked: bool,
-        #[arg(long, help = DIFF_HUNKS_HELP, conflicts_with_all = ["stat", "name_only"])]
+        #[arg(long, help = DIFF_HUNKS_HELP, conflicts_with_all = ["stat", "name_only", "name_status"])]
         hunks: bool,
         #[arg(value_name = "PATH", help = DIFF_PATH_HELP)]
         paths: Vec<String>,
@@ -1066,6 +1069,7 @@ async fn dispatch(
             range,
             stat,
             name_only,
+            name_status,
             include_untracked,
             hunks: false,
             paths,
@@ -1079,6 +1083,7 @@ async fn dispatch(
                     range,
                     stat,
                     name_only,
+                    name_status,
                     include_untracked,
                     paths,
                     literal_path_count,

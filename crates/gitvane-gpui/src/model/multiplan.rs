@@ -519,7 +519,9 @@ impl MultiplanGraphView {
         let rightward = movement == GraphMove::Right;
         self.edges
             .iter()
-            .filter(|edge| !edge.relates)
+            .enumerate()
+            .filter(|(index, edge)| !edge.relates && self.scene.route(*index).is_some())
+            .map(|(_, edge)| edge)
             .filter_map(|edge| match rightward {
                 true => (edge.from == cell).then_some(edge.to),
                 false => (edge.to == cell).then_some(edge.from),

@@ -17,6 +17,7 @@ pub const MINIMAP_MARGIN_PX: f32 = 16.0;
 pub const MINIMAP_MIN_MARK_PX: f32 = 3.0;
 pub const MINIMAP_FIT_RESERVE_PX: Point2 =
     (0.0, MINIMAP_HEIGHT_PX + MINIMAP_MARGIN_PX - FIT_PADDING_PX);
+pub const FIT_CONTROL_RESERVE_PX: Point2 = (180.0, 56.0);
 pub const MAX_DASH_SEGMENTS: f32 = 48.0;
 
 pub const HALF: f32 = 0.5;
@@ -132,7 +133,16 @@ impl Viewport {
     pub fn reveal(&mut self, target: Rect) {
         let view = Rect::new(0.0, 0.0, self.size.0, self.size.1);
         let shown = self.screen_rect(&target);
-        if !(view.contains((shown.x, shown.y)) && view.contains((shown.right(), shown.bottom()))) {
+        let fit = Rect::new(
+            self.size.0 - FIT_CONTROL_RESERVE_PX.0,
+            0.0,
+            FIT_CONTROL_RESERVE_PX.0,
+            FIT_CONTROL_RESERVE_PX.1,
+        );
+        let covered = shown.intersects(&minimap_frame(self.size)) || shown.intersects(&fit);
+        let inside =
+            view.contains((shown.x, shown.y)) && view.contains((shown.right(), shown.bottom()));
+        if covered || !inside {
             self.center_on(target);
         }
     }

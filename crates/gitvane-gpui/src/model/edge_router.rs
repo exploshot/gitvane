@@ -276,8 +276,42 @@ fn obstacles_around(nodes: &[Rect], stubs: &[Point2]) -> Vec<Rect> {
         .collect()
 }
 
+fn route_plans(nodes: &[Rect], plans: &[Plan<'_>], count: usize) -> Vec<Option<Vec<Point2>>> {
+    let slots = fractions(plans);
+    let mut routes = vec![None; count];
+    for plan in plans {
+        let (Some(&leaving), Some(&arriving)) =
+            (slots.get(&(plan.edge, true)), slots.get(&(plan.edge, false)))
+        else {
+            continue;
+        };
+        let exit = plan.out.port(plan.from, leaving);
+        let entry = plan.into.port(plan.to, arriving);
+        let (leave, arrive) = (plan.out.outward(), plan.into.outward());
+        let first = (exit.0 + leave.0 * ROUTE_CLEARANCE_PX, exit.1 + leave.1 * ROUTE_CLEARANCE_PX);
+        let last =
+            (entry.0 + arrive.0 * ROUTE_CLEARANCE_PX, entry.1 + arrive.1 * ROUTE_CLEARANCE_PX);
+        let obstacles = obstacles_around(nodes, &[first, last]);
+        let inner = search(
+            &obstacles,
+            &Waypoint { point: first, heading: plan.out.heading() },
+            &Waypoint { point: last, heading: plan.into.heading() ^ 1 },
+        );
+        let routed = inner.map(|inner| {
+            let mut path = vec![exit];
+            path.extend(inner);
+            path.push(entry);
+            simplified(path)
+        });
+        if let Some(slot) = routes.get_mut(plan.edge) {
+            *slot = routed;
+        }
+    }
+    routes
+}
+
 pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<Point2>>> {
-    let plans: Vec<Plan<'_>> = edges
+    let mut plans: Vec<Plan<'_>> = edges
         .iter()
         .enumerate()
         .filter_map(|(edge, (from_node, to_node))| {
@@ -287,41 +321,19 @@ pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<P
             Some(Plan { edge, ends: (from_node, to_node), from, to, out, into })
         })
         .collect();
-    let slots = fractions(&plans);
-    let mut routes = vec![None; edges.len()];
-    for plan in &plans {
-        let (Some(&leaving), Some(&arriving)) =
-            (slots.get(&(plan.edge, true)), slots.get(&(plan.edge, false)))
-        else {
-            continue;
-        };
-        let attempt = |out: Side, into: Side| {
-            let exit = out.port(plan.from, leaving);
-            let entry = into.port(plan.to, arriving);
-            let (leave, arrive) = (out.outward(), into.outward());
-            let first =
-                (exit.0 + leave.0 * ROUTE_CLEARANCE_PX, exit.1 + leave.1 * ROUTE_CLEARANCE_PX);
-            let last =
-                (entry.0 + arrive.0 * ROUTE_CLEARANCE_PX, entry.1 + arrive.1 * ROUTE_CLEARANCE_PX);
-            let obstacles = obstacles_around(nodes, &[first, last]);
-            let inner = search(
-                &obstacles,
-                &Waypoint { point: first, heading: out.heading() },
-                &Waypoint { point: last, heading: into.heading() ^ 1 },
-            )?;
-            let mut path = vec![exit];
-            path.extend(inner);
-            path.push(entry);
-            Some(simplified(path))
-        };
-        let routed = attempt(plan.out, plan.into).or_else(|| {
-            (!plan.out.horizontal()).then(|| attempt(Side::Right, Side::Right)).flatten()
-        });
-        if let Some(slot) = routes.get_mut(plan.edge) {
-            *slot = routed;
+    let mut routes = route_plans(nodes, &plans, edges.len());
+    let stranded: Vec<usize> = plans
+        .iter()
+        .filter(|plan| !plan.out.horizontal() && routes.get(plan.edge).is_some_and(Option::is_none))
+        .map(|plan| plan.edge)
+        .collect();
+    if !stranded.is_empty() {
+        for plan in plans.iter_mut().filter(|plan| stranded.contains(&plan.edge)) {
+            (plan.out, plan.into) = (Side::Right, Side::Right);
         }
+        routes = route_plans(nodes, &plans, edges.len());
     }
-    separate_lanes(&mut routes);
+    separate_lanes(&mut routes, nodes);
     routes
 }
 
@@ -342,6 +354,15 @@ impl Lane {
         }
     }
 
+    fn cuts(&self, nodes: &[Rect], coordinate: f32) -> bool {
+        let line = if self.vertical {
+            Rect::new(coordinate, self.low, 0.0, self.high - self.low)
+        } else {
+            Rect::new(self.low, coordinate, self.high - self.low, 0.0)
+        };
+        nodes.iter().any(|node| node.inflated(MERGE_EPSILON_PX).intersects(&line))
+    }
+
     fn crowds(&self, other: &Lane, coordinate: f32) -> bool {
         self.vertical == other.vertical
             && (other.coordinate - coordinate).abs() < LANE_STEP_PX * HALF
@@ -350,7 +371,7 @@ impl Lane {
     }
 }
 
-fn separate_lanes(routes: &mut [Option<Vec<Point2>>]) {
+fn separate_lanes(routes: &mut [Option<Vec<Point2>>], nodes: &[Rect]) {
     let mut taken: Vec<Lane> = Vec::new();
     for route in routes.iter_mut().flatten() {
         let last = route.len().saturating_sub(1);
@@ -363,6 +384,7 @@ fn separate_lanes(routes: &mut [Option<Vec<Point2>>]) {
             let attempts = if movable { &LANE_ATTEMPTS[..] } else { &LANE_ATTEMPTS[..1] };
             let shift = attempts.iter().map(|step| step * LANE_STEP_PX).find(|shift| {
                 !taken.iter().any(|other| lane.crowds(other, lane.coordinate + shift))
+                    && !lane.cuts(nodes, lane.coordinate + shift)
             });
             let Some(shift) = shift else {
                 taken.push(lane);

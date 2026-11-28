@@ -259,6 +259,9 @@ impl ReadOperation {
                     && start.checked_add(u64::from(*count)).is_some()
             }
             Self::ResolveMergeBase { base_sha, head_sha } => sha(base_sha) && sha(head_sha),
+            Self::IsAncestor { ancestor_sha, descendant_sha } => {
+                sha(ancestor_sha) && sha(descendant_sha)
+            }
             Self::BranchHygiene { stale_after_days, .. }
             | Self::PrepareBranchCleanup { stale_after_days, .. } => {
                 (crate::branch_hygiene::MIN_STALE_AFTER_DAYS
@@ -683,6 +686,7 @@ impl ReadResult {
             }
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
+            (Self::IsAncestor(_), ReadOperation::IsAncestor { .. }) => true,
             (Self::HistorySize(outcome), ReadOperation::HistorySize { .. }) => {
                 history_size(outcome)
             }

@@ -328,6 +328,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "../crates/cli/src/commands/revision.rs",
         "resolve_revision",
     ),
+    ("IsAncestor", "is_ancestor", "../crates/cli/src/commands/revision.rs", "is_ancestor"),
     ("Diff", "get_diff", "../crates/cli/src/commands/diff.rs", "full"),
     ("DiffPath", "get_diff_path", "../crates/cli/src/commands/diff.rs", "selected_files"),
     ("LogPage", "get_log_page", "../crates/cli/src/commands/log.rs", "walk"),

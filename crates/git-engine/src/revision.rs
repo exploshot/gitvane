@@ -7,6 +7,7 @@ use crate::repository::{git_err, open_repository};
 const RESOLVE_REVISION: &str = "resolve_revision";
 const INVALID_REVISION: &str = "revision is invalid";
 const RESOLVE_MERGE_BASE: &str = "resolve_merge_base";
+const IS_ANCESTOR: &str = "is_ancestor";
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 const OID_HEX_LENGTH: usize = 40;
 const MISSING_COMMIT_SUMMARY: &str = "commit has no summary";
@@ -123,4 +124,20 @@ pub fn resolve_merge_base(
     repo.merge_base(base.id(), head.id())
         .map(|oid| oid.to_string())
         .map_err(|error| git_err(RESOLVE_MERGE_BASE, error))
+}
+
+pub fn is_ancestor(
+    repo_path: &str,
+    ancestor_sha: &str,
+    descendant_sha: &str,
+) -> Result<bool, Error> {
+    let ancestor = Oid::from_str(ancestor_sha)
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })?;
+    let descendant = Oid::from_str(descendant_sha)
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })?;
+    let repo = open_repository(repo_path)?;
+    Ok(ancestor == descendant
+        || repo
+            .graph_descendant_of(descendant, ancestor)
+            .map_err(|error| git_err(IS_ANCESTOR, error))?)
 }

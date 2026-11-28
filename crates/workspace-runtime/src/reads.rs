@@ -276,6 +276,10 @@ pub enum ReadOperation {
         base_sha: String,
         head_sha: String,
     },
+    IsAncestor {
+        ancestor_sha: String,
+        descendant_sha: String,
+    },
     Status {},
     StatusSnapshot {
         paths: Vec<String>,
@@ -438,6 +442,7 @@ pub enum ReadResult {
     Tags(Vec<String>),
     ResolveRevision(String),
     ResolveMergeBase(String),
+    IsAncestor(bool),
     Status(RepositoryStatus),
     StatusSnapshot(git_engine::StatusSnapshot),
     ChangeToken(String),
@@ -532,6 +537,7 @@ impl ReadOperation {
             Self::Tags { .. } => "list_tags",
             Self::ResolveRevision { .. } => "resolve_revision",
             Self::ResolveMergeBase { .. } => "resolve_merge_base",
+            Self::IsAncestor { .. } => "is_ancestor",
             Self::Status { .. } => "get_repository_status",
             Self::StatusSnapshot { .. } => "get_status_snapshot",
             Self::ChangeToken { .. } => "get_repository_change_token",
@@ -626,6 +632,7 @@ impl ReadOperation {
             Self::Tags { .. } => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::ResolveMergeBase { .. } => GitOperationKind::Read,
+            Self::IsAncestor { .. } => GitOperationKind::Read,
             Self::Status { .. } => GitOperationKind::Read,
             Self::StatusSnapshot { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
@@ -718,6 +725,7 @@ impl ReadResult {
         into_tags => Tags: Vec<String>,
         into_configured_fetch_refspecs => ConfiguredFetchRefspecs: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
+        into_is_ancestor => IsAncestor: bool,
         into_resolve_revision => ResolveRevision: String,
         into_status => Status: RepositoryStatus,
         into_status_snapshot => StatusSnapshot: git_engine::StatusSnapshot,
@@ -840,6 +848,7 @@ impl ReadResult {
                 | (Self::Tags(_), ReadOperation::Tags { .. })
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
+                | (Self::IsAncestor(_), ReadOperation::IsAncestor { .. })
                 | (Self::Status(_), ReadOperation::Status { .. })
                 | (Self::StatusSnapshot(_), ReadOperation::StatusSnapshot { .. })
                 | (Self::ChangeToken(_), ReadOperation::ChangeToken { .. })
@@ -1654,6 +1663,10 @@ fn dispatch_read(
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path)?)),
         ReadOperation::ResolveRevision { revision } => {
             git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
+        }
+        ReadOperation::IsAncestor { ancestor_sha, descendant_sha } => {
+            git_engine::is_ancestor(path, &ancestor_sha, &descendant_sha)
+                .map(ReadResult::IsAncestor)
         }
         ReadOperation::ResolveMergeBase { base_sha, head_sha } => {
             git_engine::resolve_merge_base(path, &base_sha, &head_sha)

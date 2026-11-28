@@ -104,6 +104,9 @@ const LS_FILES_REV_HELP: &str = "List the tree of this revision instead of the i
 const LS_FILES_NUL_HELP: &str = "Separate paths with NUL instead of newline";
 const LS_FILES_PATHSPEC_HELP: &str = "Only list paths equal to or under these paths";
 const REV_PARSE_ABOUT: &str = "Print the commit ID a revision resolves to";
+const MERGE_BASE_ABOUT: &str = "Test ancestry between two revisions";
+const MERGE_BASE_IS_ANCESTOR_HELP: &str =
+    "Exit 0 when ANCESTOR is an ancestor of (or equal to) DESCENDANT, 1 when it is not";
 const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
 const DIFF_ABOUT: &str = "Show a diff";
 const DIFF_LONG_ABOUT: &str = "Show a diff. Positional OLD..NEW or two revisions select a range when unambiguous. A revision that also names a path in the compared sides is ambiguous; use -- to force path interpretation or --range a..b to select revisions explicitly. Paths after -- are always paths.";
@@ -355,6 +358,15 @@ pub enum Command {
     RevParse {
         #[arg(help = "Revision to resolve", value_parser = crate::parse_text)]
         revision: String,
+    },
+    #[command(about = MERGE_BASE_ABOUT)]
+    MergeBase {
+        #[arg(long, required = true, help = MERGE_BASE_IS_ANCESTOR_HELP)]
+        is_ancestor: bool,
+        #[arg(help = "Candidate ancestor revision", value_parser = crate::parse_text)]
+        ancestor: String,
+        #[arg(help = "Candidate descendant revision", value_parser = crate::parse_text)]
+        descendant: String,
     },
     #[command(about = SHOW_ABOUT)]
     Show {
@@ -1016,6 +1028,9 @@ async fn dispatch(
             ls_files::run(target, rev, pathspecs, nul).await
         }
         Command::RevParse { revision } => revision::rev_parse(target, &revision).await,
+        Command::MergeBase { ancestor, descendant, .. } => {
+            revision::is_ancestor(target, &ancestor, &descendant).await
+        }
         Command::Show { revision, no_patch } => show::run(target, &revision, no_patch).await,
         Command::Graph { command: Some(command), limit, cursor, solo_ref, hidden_ref, pinned } => {
             if limit.is_some()

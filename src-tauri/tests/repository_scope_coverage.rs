@@ -407,7 +407,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 50;
-const MUTATION_REGISTRY_VARIANTS: usize = 84;
+const MUTATION_REGISTRY_VARIANTS: usize = 85;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -459,6 +459,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "StageFile",
     "UnstageFile",
     "UnstagePaths",
+    "IntentToAddPaths",
     "StagePathspec",
     "StageHunk",
     "UnstageHunk",
@@ -494,7 +495,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "AbortBranchIntegrationRebase",
     "UndoBranchIntegration",
 ];
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 32] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 33] = [
     "RestorePaths",
     "WriteProjectConfig",
     "StartMerge",
@@ -513,6 +514,7 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 32] = [
     "AbortRevert",
     "StagePathspec",
     "UnstagePaths",
+    "IntentToAddPaths",
     "DeleteTag",
     "SetRef",
     "DeleteRef",

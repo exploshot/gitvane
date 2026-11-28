@@ -12,6 +12,9 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 const RESET_COMMAND: &str = "reset";
 const REVERT_COMMAND: &str = "revert";
 const OPERANDS_HELP: &str = "With --mode: the branch to reset and the target commit, branch name or full object id; without: paths to remove from the index, leaving the worktree";
+const PATHSPEC_UNMATCHED_CODE: &str = "stage_pathspec_unmatched";
+const MODE_REQUIRED: &str =
+    "operand resolves as a revision; to reset a branch pass --mode <soft|mixed|hard> BRANCH REV";
 const BRANCH_REV_REQUIRED: &str = "--mode requires exactly a branch and a revision";
 const EXPECTED_OID_HELP: &str = "Require this branch tip and a clean worktree; resets the branch in whichever worktree holds it";
 const MODE_HELP: &str = "Reset mode";
@@ -71,7 +74,7 @@ pub struct RevertArgs {
 
 pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> {
     let Some(mode) = args.mode else {
-        return stage::unstage_paths(RESET_COMMAND, &args.operands, target).await;
+        return reset_paths(&args.operands, target).await;
     };
     let [branch, rev] = <[String; 2]>::try_from(args.operands)
         .map_err(|_| Error::Validation { reason: BRANCH_REV_REQUIRED.to_owned() })?;
@@ -90,6 +93,19 @@ pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> 
     };
     let text = views::reset(&branch_name, outcome);
     Output::new(RESET_COMMAND, &result, text)
+}
+
+async fn reset_paths(operands: &[String], target: &Target) -> Result<Output, Failure> {
+    match stage::unstage_paths(RESET_COMMAND, operands, target).await {
+        Err(failure) if failure.code() == PATHSPEC_UNMATCHED_CODE => {
+            let revision = operands.first().ok_or(failure)?;
+            if resolve_revision(target, RESET_COMMAND, revision).await.is_ok() {
+                return Err(Error::Validation { reason: MODE_REQUIRED.to_owned() }.into());
+            }
+            Err(Error::StagePathspecUnmatched { path: revision.to_owned() }.into())
+        }
+        outcome => outcome,
+    }
 }
 
 pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure> {

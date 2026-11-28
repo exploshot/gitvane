@@ -174,6 +174,16 @@ pub fn amend_commit(
     write_commit(repo_path, request, true, environment)
 }
 
+fn tree_without_intent_to_add(repo: &Repository, index: &git2::Index) -> Result<git2::Oid, Error> {
+    let mut committed = git2::Index::new().map_err(|err| git_err("index_new", err))?;
+    for entry in index.iter() {
+        if entry.flags_extended & git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits() == 0 {
+            committed.add(&entry).map_err(|err| git_err("index_add", err))?;
+        }
+    }
+    committed.write_tree_to(repo).map_err(|err| git_err("index_write_tree", err))
+}
+
 fn write_commit(
     repo_path: &str,
     request: &CommitRequest,
@@ -185,7 +195,7 @@ fn write_commit(
     }
     validated_signature(&request.author)?;
     let repo = open_repository(repo_path)?;
-    let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+    let index = repo.index().map_err(|err| git_err("repo_index", err))?;
     if repo.state() != RepositoryState::Clean || index.has_conflicts() {
         return Err(commit_error(ACTIVE_OPERATION));
     }
@@ -193,7 +203,7 @@ fn write_commit(
     if amend && head.is_none() {
         return Err(commit_error(UNBORN_AMEND));
     }
-    let tree_oid = index.write_tree().map_err(|err| git_err("index_write_tree", err))?;
+    let tree_oid = tree_without_intent_to_add(&repo, &index)?;
     let unchanged = match &head {
         Some(head) => head.tree_id() == tree_oid,
         None => repo.find_tree(tree_oid).map_err(|err| git_err("find_tree", err))?.is_empty(),

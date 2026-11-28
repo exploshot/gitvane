@@ -22,9 +22,9 @@ use crate::{
     validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
 };
 
+const EXECUTABLE_BITS: u32 = 0o111;
 const INDEX_STAGE_MASK: u16 = 0x3000;
-const INDEX_ENTRY_EXTENDED: u16 = 0x4000;
-const INDEX_ENTRY_INTENT_TO_ADD: u16 = 0x2000;
+const INDEX_ENTRY_NAME_MASK: usize = 0xFFF;
 const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
 const SELECTION_ID_BYTES: usize = 40;
@@ -211,33 +211,61 @@ pub fn intent_to_add_paths_with_retry(
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
+    let empty_blob =
+        Oid::hash_object(git2::ObjectType::Blob, &[]).map_err(|err| git_err("empty_blob", err))?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
-        let empty_blob = repo.blob(&[]).map_err(|err| git_err("empty_blob", err))?;
+        let mut marked = Vec::new();
         for path in paths {
-            validated_index_entry_path(&repo, path)?;
+            let target = validated_index_entry_path(&repo, path)?;
             let relative = crate::validation::validated_path(path)?;
+            if [1, 2, 3].iter().any(|stage| index.get_path(&relative, *stage).is_some()) {
+                return Err(Error::Validation { reason: UNMERGED_PATH.to_owned() });
+            }
             if index.get_path(&relative, 0).is_some() {
                 continue;
             }
+            let metadata = match std::fs::symlink_metadata(&target) {
+                Ok(metadata) if !metadata.is_dir() => metadata,
+                Ok(_) => return Err(Error::StagePathspecUnmatched { path: path.clone() }),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(Error::StagePathspecUnmatched { path: path.clone() });
+                }
+                Err(err) => return Err(snapshot_io(err)),
+            };
             if ignored_literal_path(&repo, &index, relative.as_os_str().as_bytes(), true)? {
                 return Err(Error::StagePathIgnored { paths: vec![path.clone()] });
             }
-            index.add_path(&relative).map_err(|err| staging_err(INDEX_ADD_PATH, err))?;
-            let mut entry = index.get_path(&relative, 0).ok_or_else(|| Error::Staging {
-                operation: INDEX_ADD_PATH,
-                detail: format!("index entry missing after staging {}", relative.display()),
-            })?;
-            entry.id = empty_blob;
-            entry.file_size = 0;
-            entry.flags |= INDEX_ENTRY_EXTENDED;
-            entry.flags_extended |= INDEX_ENTRY_INTENT_TO_ADD;
+            let mode = if metadata.file_type().is_symlink() {
+                FileMode::Link
+            } else if metadata.permissions().mode() & EXECUTABLE_BITS != 0 {
+                FileMode::BlobExecutable
+            } else {
+                FileMode::Blob
+            };
+            let bytes = relative.as_os_str().as_bytes().to_vec();
+            let entry = git2::IndexEntry {
+                ctime: git2::IndexTime::new(0, 0),
+                mtime: git2::IndexTime::new(0, 0),
+                dev: 0,
+                ino: 0,
+                mode: u32::from(mode),
+                uid: 0,
+                gid: 0,
+                file_size: 0,
+                id: empty_blob,
+                flags: u16::try_from(bytes.len().min(INDEX_ENTRY_NAME_MASK))
+                    .map_err(|err| staging_err("index_entry_flags", err))?,
+                flags_extended: git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits(),
+                path: bytes,
+            };
             index.add(&entry).map_err(|err| staging_err("index_add", err))?;
+            marked.push(path.clone());
         }
         checkpoint()?;
         match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(paths.to_vec())),
+            Ok(()) => Ok(IndexAttempt::Complete(marked)),
             Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
             Err(error) => Err(staging_err("index_write", error)),
         }

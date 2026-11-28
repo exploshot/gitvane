@@ -1366,13 +1366,15 @@ fn dispatch_mutation(
             checkpoint,
         )
         .map(MutationResult::UnstagePaths),
-        MutationOperation::IntentToAddPaths { paths } => git_engine::intent_to_add_paths_with_retry(
-            path,
-            &paths,
-            &mut git_engine::SystemIndexLockWait,
-            checkpoint,
-        )
-        .map(MutationResult::IntentToAddPaths),
+        MutationOperation::IntentToAddPaths { paths } => {
+            git_engine::intent_to_add_paths_with_retry(
+                path,
+                &paths,
+                &mut git_engine::SystemIndexLockWait,
+                checkpoint,
+            )
+            .map(MutationResult::IntentToAddPaths)
+        }
         MutationOperation::StagePathspec { paths: pathspecs, force } => {
             git_engine::stage_pathspec_with_retry(
                 path,

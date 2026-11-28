@@ -30,7 +30,12 @@ const INTENT_TO_ADD_ARGS: [&str; 3] = ["add", "--intent-to-add", "--"];
 const INTENT_TO_ADD_OPERATION: &str = "intent_to_add";
 const INTENT_TO_ADD_OUTPUT_BYTES: usize = 64 * 1024;
 const LITERAL_PATHSPECS_ENV: &str = "GIT_LITERAL_PATHSPECS";
-const INDEX_LOCK_MESSAGE: &str = "index.lock";
+const LITERAL_PATHSPECS_ENABLED: &str = "1";
+const LOCALE_OVERRIDE: &str = "LC_ALL";
+const LANGUAGE_OVERRIDE: &str = "LANGUAGE";
+const C_LOCALE: &str = "C";
+const INDEX_LOCK_PREFIX: &str = "Unable to create '";
+const INDEX_LOCK_SUFFIX: &str = "index.lock': File exists";
 const PATHSPEC_UNMATCHED_MESSAGE: &str = "did not match any files";
 const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
@@ -227,11 +232,23 @@ pub fn intent_to_add_paths_with_retry(
             if INDEX_STAGES[1..].iter().any(|stage| index.get_path(&relative, *stage).is_some()) {
                 return Err(Error::Validation { reason: UNMERGED_PATH.to_owned() });
             }
+            if ignored_literal_path(&repo, &index, relative.as_os_str().as_bytes(), true)? {
+                return Err(Error::StagePathIgnored { paths: vec![path.clone()] });
+            }
         }
+        let workdir = repo
+            .workdir()
+            .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
         let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
         let mut command = Command::new(GIT_PROGRAM);
+        command.current_dir(workdir);
         select_repository_location(&mut command, &repo, GitEnvironmentPolicy::ScrubInherited)?;
-        command.env(LITERAL_PATHSPECS_ENV, "1").args(INTENT_TO_ADD_ARGS).args(paths);
+        command
+            .env(LITERAL_PATHSPECS_ENV, LITERAL_PATHSPECS_ENABLED)
+            .env(LOCALE_OVERRIDE, C_LOCALE)
+            .env_remove(LANGUAGE_OVERRIDE)
+            .args(INTENT_TO_ADD_ARGS)
+            .args(paths);
         let output = capture_capped_output(
             &mut command,
             INTENT_TO_ADD_OPERATION,
@@ -239,7 +256,7 @@ pub fn intent_to_add_paths_with_retry(
             INTENT_TO_ADD_OUTPUT_BYTES,
         )?;
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains(INDEX_LOCK_MESSAGE) {
+        if stderr.contains(INDEX_LOCK_PREFIX) && stderr.contains(INDEX_LOCK_SUFFIX) {
             return Ok(IndexAttempt::Locked);
         }
         if !output.status.success() {
@@ -259,7 +276,6 @@ pub fn intent_to_add_paths_with_retry(
             })
             .map(|entry| crate::path_identity::encode(&entry.path))
             .collect();
-        checkpoint()?;
         Ok(IndexAttempt::Complete(marked))
     })
 }

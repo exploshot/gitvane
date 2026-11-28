@@ -322,16 +322,21 @@ pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<P
         })
         .collect();
     let mut routes = route_plans(nodes, &plans, edges.len());
-    let stranded: Vec<usize> = plans
-        .iter()
+    let mut retried = false;
+    for plan in plans
+        .iter_mut()
         .filter(|plan| !plan.out.horizontal() && routes.get(plan.edge).is_some_and(Option::is_none))
-        .map(|plan| plan.edge)
-        .collect();
-    if !stranded.is_empty() {
-        for plan in plans.iter_mut().filter(|plan| stranded.contains(&plan.edge)) {
-            (plan.out, plan.into) = (Side::Right, Side::Right);
+    {
+        (plan.out, plan.into) = (Side::Right, Side::Right);
+        retried = true;
+    }
+    if retried {
+        let second = route_plans(nodes, &plans, edges.len());
+        for (route, retry) in routes.iter_mut().zip(second) {
+            if route.is_none() {
+                *route = retry;
+            }
         }
-        routes = route_plans(nodes, &plans, edges.len());
     }
     separate_lanes(&mut routes, nodes);
     routes

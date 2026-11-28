@@ -2,6 +2,8 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::theme;
+
 pub const DRAG_THRESHOLD_PX: f32 = 4.0;
 pub const FIT_PADDING_PX: f32 = 48.0;
 pub const FIT_MIN_SCALE: f32 = 0.4;
@@ -17,7 +19,6 @@ pub const MINIMAP_MARGIN_PX: f32 = 16.0;
 pub const MINIMAP_MIN_MARK_PX: f32 = 3.0;
 pub const MINIMAP_FIT_RESERVE_PX: Point2 =
     (0.0, MINIMAP_HEIGHT_PX + MINIMAP_MARGIN_PX - FIT_PADDING_PX);
-pub const FIT_CONTROL_RESERVE_PX: Point2 = (180.0, 56.0);
 pub const MAX_DASH_SEGMENTS: f32 = 48.0;
 
 pub const HALF: f32 = 0.5;
@@ -131,20 +132,33 @@ impl Viewport {
     }
 
     pub fn reveal(&mut self, target: Rect) {
-        let view = Rect::new(0.0, 0.0, self.size.0, self.size.1);
+        let obstacles = [minimap_frame(self.size), fit_control_frame(self.size)];
         let shown = self.screen_rect(&target);
-        let fit = Rect::new(
-            self.size.0 - FIT_CONTROL_RESERVE_PX.0,
-            0.0,
-            FIT_CONTROL_RESERVE_PX.0,
-            FIT_CONTROL_RESERVE_PX.1,
+        let to_view = (
+            axis_shift(shown.x, shown.right(), self.size.0),
+            axis_shift(shown.y, shown.bottom(), self.size.1),
         );
-        let covered = shown.intersects(&minimap_frame(self.size)) || shown.intersects(&fit);
-        let inside =
-            view.contains((shown.x, shown.y)) && view.contains((shown.right(), shown.bottom()));
-        if covered || !inside {
-            self.center_on(target);
-        }
+        let placed = shown.translated(to_view);
+        let view = Rect::new(0.0, 0.0, self.size.0, self.size.1);
+        let steps = obstacles.iter().flat_map(|o| {
+            [
+                (o.x - placed.right(), 0.0),
+                (o.right() - placed.x, 0.0),
+                (0.0, o.y - placed.bottom()),
+                (0.0, o.bottom() - placed.y),
+            ]
+        });
+        let clear = std::iter::once((0.0, 0.0))
+            .chain(steps)
+            .filter(|step| {
+                let moved = placed.translated(*step);
+                view.contains((moved.x, moved.y))
+                    && view.contains((moved.right(), moved.bottom()))
+                    && !obstacles.iter().any(|o| moved.intersects(o))
+            })
+            .min_by(|a, b| (a.0.abs() + a.1.abs()).total_cmp(&(b.0.abs() + b.1.abs())));
+        let (dx, dy) = clear.map_or(to_view, |step| (to_view.0 + step.0, to_view.1 + step.1));
+        self.pan_by(dx, dy);
     }
 
     pub fn clamp(&mut self, content: Rect) {
@@ -190,6 +204,10 @@ impl Viewport {
             self.pan.1 = FIT_PADDING_PX - target.y * self.scale;
         }
     }
+}
+
+fn axis_shift(low: f32, high: f32, extent: f32) -> f32 {
+    (extent - high).min(0.0).max(-low)
 }
 
 fn clamp_axis(pan: f32, origin: f32, extent: f32, viewport: f32) -> f32 {
@@ -380,6 +398,12 @@ impl Minimap {
     pub fn to_world(&self, (x, y): Point2) -> Point2 {
         ((x - self.offset.0) / self.scale, (y - self.offset.1) / self.scale)
     }
+}
+
+pub fn fit_control_frame(canvas: Point2) -> Rect {
+    let reach = theme::CANVAS_CONTROL_MARGIN_PX + theme::TOOLBAR_GAP_PX + theme::ICON_TINY_PX;
+    let width = reach + theme::CONTROL_BUTTON_PADDING_X_PX * 2.0;
+    Rect::new(canvas.0 - width, 0.0, width, reach + theme::CONTROL_BUTTON_PADDING_Y_PX * 2.0)
 }
 
 pub fn minimap_frame(canvas: Point2) -> Rect {

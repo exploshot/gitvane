@@ -16,8 +16,8 @@ pub(crate) fn multiplan_meta_text(text: impl Into<SharedString>, scale: f32) -> 
 pub fn multiplan_repository_label(label: &MultiplanRepositoryLabel, scale: f32) -> Div {
     div()
         .flex()
-        .flex_1()
         .min_w_0()
+        .overflow_hidden()
         .items_baseline()
         .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
         .child(
@@ -64,7 +64,7 @@ pub fn multiplan_row(row: &MultiplanRowView, scale: f32) -> Div {
             div()
                 .flex()
                 .gap(px(theme::MULTIPLAN_ROW_INLINE_GAP_PX * scale))
-                .child(multiplan_repository_label(&row.repository, scale))
+                .child(multiplan_repository_label(&row.repository, scale).flex_1())
                 .child(meta(&row.group).flex_none()),
         )
         .child(

@@ -1,3 +1,5 @@
+use super::dependency_insights::plural;
+
 pub const MULTIPLAN_TAB: &str = "Multiplan";
 pub const MULTIPLAN_LOADING: &str = "Loading multiplans…";
 pub const JOB_LOADING_MULTIPLANS: &str = "Loading multiplans";
@@ -52,15 +54,11 @@ pub const MULTIPLAN_READ_UNREAD: &str = "Unread";
 pub const MULTIPLAN_READ_READ: &str = "Read";
 pub const MULTIPLAN_READ_CHANGED: &str = "Changed";
 
-fn counted(count: usize, singular: &str, plural: &str) -> String {
-    format!("{count} {}", if count == 1 { singular } else { plural })
-}
-
 pub fn multiplan_totals(prs: usize, repositories: usize, approved: usize) -> String {
     format!(
         "{} · {} · {approved} approved",
-        counted(prs, "PR", "PRs"),
-        counted(repositories, "repository", "repositories")
+        plural(prs, "PR", "PRs"),
+        plural(repositories, "repository", "repositories")
     )
 }
 
@@ -93,7 +91,7 @@ pub fn multiplan_context(cost: u8) -> String {
 }
 
 pub fn multiplan_matching(matching: usize, total: usize) -> String {
-    format!("{matching} of {total} PRs")
+    format!("{matching} of {}", plural(total, "PR", "PRs"))
 }
 
 pub const MULTIPLAN_BUILD_UNAVAILABLE: &str = "Starting builds is unavailable here";

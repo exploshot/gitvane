@@ -184,7 +184,6 @@ pub fn unstage_paths_with_retry(
             original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
         }
         let mut matching_paths = BTreeSet::new();
-        let mut operands = Vec::with_capacity(paths.len());
         for path in paths {
             validated_index_entry_path(&repo, path)?;
             let relative = crate::validation::validated_path(path)?;
@@ -227,6 +226,7 @@ pub fn intent_to_add_paths_with_retry(
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let mut operands = Vec::with_capacity(paths.len());
         for path in paths {
             validated_index_entry_path(&repo, path)?;
             let relative = crate::validation::validated_path(path)?;
@@ -262,8 +262,12 @@ pub fn intent_to_add_paths_with_retry(
             return Ok(IndexAttempt::Locked);
         }
         if !output.status.success() {
-            return Err(match paths.iter().find(|path| stderr.contains(&format!("'{path}'"))) {
-                Some(path) if stderr.contains(PATHSPEC_UNMATCHED_MESSAGE) => {
+            let named = paths
+                .iter()
+                .zip(&operands)
+                .find(|(_, operand)| stderr.contains(&format!("'{}'", operand.to_string_lossy())));
+            return Err(match named {
+                Some((path, _)) if stderr.contains(PATHSPEC_UNMATCHED_MESSAGE) => {
                     Error::StagePathspecUnmatched { path: path.clone() }
                 }
                 _ => Error::Git { operation: INTENT_TO_ADD_OPERATION, detail: stderr.into_owned() },

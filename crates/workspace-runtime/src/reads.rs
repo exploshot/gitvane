@@ -620,7 +620,7 @@ impl ReadOperation {
             Self::Branches { .. } => GitOperationKind::BackgroundRead,
             Self::BranchRefs { .. } => GitOperationKind::Read,
             Self::BranchRemoteContainment { .. } => GitOperationKind::HeavyRead,
-            Self::BranchesContaining { .. } => GitOperationKind::Read,
+            Self::BranchesContaining { .. } => GitOperationKind::HeavyRead,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
@@ -1612,9 +1612,9 @@ fn dispatch_read(
             git_engine::list_branch_remote_containment(path)
                 .map(ReadResult::BranchRemoteContainment)
         }
-        ReadOperation::BranchesContaining { revision } => {
-            Ok(ReadResult::Branches(git_engine::list_branches_containing(path, &revision)?))
-        }
+        ReadOperation::BranchesContaining { revision } => Ok(ReadResult::Branches(
+            git_engine::list_branches_containing(path, &revision, checkpoint)?,
+        )),
         ReadOperation::BranchRefs {} => {
             Ok(ReadResult::Branches(git_engine::list_branch_refs(path)?))
         }

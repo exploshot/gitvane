@@ -155,8 +155,9 @@ pub async fn hunks(
         paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
     let diff_target = target_selector(target, staged, commit, range).await?;
     validate_paths(target, &diff_target, &normalized, literal_path_count).await?;
+    let root_filter = normalized.iter().any(String::is_empty);
     let paths = normalized.into_iter().filter(|path| !path.is_empty()).collect::<Vec<_>>();
-    let filtered = !paths.is_empty();
+    let filtered = !root_filter && !paths.is_empty();
     let files = if filtered {
         selected_files_for_paths(target, diff_target, paths).await?
     } else {

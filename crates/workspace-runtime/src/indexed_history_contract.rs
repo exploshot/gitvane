@@ -319,7 +319,6 @@ impl ReadOperation {
             | Self::Branches { .. }
             | Self::BranchRefs { .. }
             | Self::BranchRemoteContainment { .. }
-            | Self::BranchesContaining { .. }
             | Self::Tags { .. }
             | Self::Status { .. }
             | Self::StatusSnapshot { .. }
@@ -358,7 +357,7 @@ impl ReadOperation {
                         .validated()
                         .is_ok()
             }
-            Self::ResolveRevision { revision, .. } => {
+            Self::ResolveRevision { revision, .. } | Self::BranchesContaining { revision } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES
                     && !revision.chars().any(char::is_control)

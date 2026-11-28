@@ -4,7 +4,7 @@ use git2::{Oid, Sort};
 use shared_errors::Error;
 use shared_types::{BranchRef, BranchRemoteContainment, RefKind};
 
-use crate::branches::list_branch_refs;
+use crate::branches::{list_branch_refs, list_branches_with_checkpoint};
 use crate::repository::{git_err, open_repository};
 use crate::revision::resolve_revision;
 
@@ -45,11 +45,15 @@ pub fn list_branch_remote_containment(
         .collect()
 }
 
-pub fn list_branches_containing(repo_path: &str, revision: &str) -> Result<Vec<BranchRef>, Error> {
+pub fn list_branches_containing(
+    repo_path: &str,
+    revision: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<BranchRef>, Error> {
     let target = parse_oid(&resolve_revision(repo_path, revision)?)?;
     let repo = open_repository(repo_path)?;
     let mut containing = Vec::new();
-    for branch in list_branch_refs(repo_path)? {
+    for branch in list_branches_with_checkpoint(repo_path, checkpoint)? {
         if matches!(branch.kind, RefKind::Tag) {
             continue;
         }

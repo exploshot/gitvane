@@ -61,6 +61,7 @@ const HIDDEN_REF_PREFIX: char = '^';
 const RANGE_SEPARATOR: &str = "..";
 const SYMMETRIC_RANGE_SEPARATOR: &str = "...";
 const RANGE_DEFAULT_REVISION: &str = "HEAD";
+const RANGE_SIDE_HIDDEN: &str = "range sides must be plain revisions, not ^revision";
 const SYMMETRIC_RANGE_UNSUPPORTED: &str = "symmetric A...B ranges are not supported; use A..B";
 const LIMIT_NOT_A_NUMBER: &str = "limit must be a positive integer";
 const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
@@ -109,6 +110,9 @@ fn expand_ranges(refs: Vec<String>) -> Result<Vec<String>, Error> {
         }
         match reference.split_once(RANGE_SEPARATOR) {
             Some((from, to)) => {
+                if from.starts_with(HIDDEN_REF_PREFIX) || to.starts_with(HIDDEN_REF_PREFIX) {
+                    return Err(validation(RANGE_SIDE_HIDDEN));
+                }
                 let from = if from.is_empty() { RANGE_DEFAULT_REVISION } else { from };
                 let to = if to.is_empty() { RANGE_DEFAULT_REVISION } else { to };
                 expanded.push(format!("{HIDDEN_REF_PREFIX}{from}"));

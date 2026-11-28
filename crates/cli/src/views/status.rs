@@ -133,5 +133,6 @@ pub fn letter(status: WorkingTreeStatus) -> &'static str {
         WorkingTreeStatus::Untracked => "?",
         WorkingTreeStatus::Ignored => "!",
         WorkingTreeStatus::Conflicted => "U",
+        WorkingTreeStatus::TypeChanged => "T",
     }
 }

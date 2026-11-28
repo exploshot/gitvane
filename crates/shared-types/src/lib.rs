@@ -504,6 +504,7 @@ pub enum WorkingTreeStatus {
     Untracked,
     Ignored,
     Conflicted,
+    TypeChanged,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

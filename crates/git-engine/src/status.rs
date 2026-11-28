@@ -523,7 +523,8 @@ fn status_entry(
 fn status_code(code: u8) -> Result<WorkingTreeStatus, Error> {
     match code {
         b'.' => Ok(WorkingTreeStatus::Unmodified),
-        b'M' | b'T' => Ok(WorkingTreeStatus::Modified),
+        b'M' => Ok(WorkingTreeStatus::Modified),
+        b'T' => Ok(WorkingTreeStatus::TypeChanged),
         b'A' => Ok(WorkingTreeStatus::Added),
         b'D' => Ok(WorkingTreeStatus::Deleted),
         b'R' => Ok(WorkingTreeStatus::Renamed),

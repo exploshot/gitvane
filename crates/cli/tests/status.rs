@@ -151,11 +151,7 @@ fn status_short_lists_untracked_and_modified_paths_like_git() {
     let short = gv_in(&fixture.path, ["status", "--short"]);
     assert!(short.status.success());
     let text = String::from_utf8(short.stdout).unwrap();
-    let untracked_lines = text.lines().filter(|line| line.starts_with("?? ")).count();
-    assert_eq!(untracked_lines, 1, "{text}");
-    assert!(text.contains(&format!("?? \"{UNTRACKED}\"\n")), "{text}");
-    assert!(text.contains(&format!(" M {TRACKED}\n")), "{text}");
-    assert_eq!(text.lines().count(), 2, "{text}");
+    assert_eq!(text, format!(" M {TRACKED}\n?? \"{UNTRACKED}\"\n"));
 }
 
 #[test]

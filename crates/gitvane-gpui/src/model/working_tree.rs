@@ -226,7 +226,7 @@ pub struct WorkingTreeModel {
 fn status_code(status: WorkingTreeStatus) -> Option<StatusCode> {
     match status {
         WorkingTreeStatus::Unmodified | WorkingTreeStatus::Ignored => None,
-        WorkingTreeStatus::Modified => Some(StatusCode::Modified),
+        WorkingTreeStatus::Modified | WorkingTreeStatus::TypeChanged => Some(StatusCode::Modified),
         WorkingTreeStatus::Added => Some(StatusCode::Added),
         WorkingTreeStatus::Deleted => Some(StatusCode::Deleted),
         WorkingTreeStatus::Renamed => Some(StatusCode::Renamed),

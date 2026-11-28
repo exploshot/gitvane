@@ -25,17 +25,9 @@ fn write_error(path: &Path, detail: String) -> Error {
     Error::Repo { operation: WRITE_OPERATION, path: Some(path.to_path_buf()), detail }
 }
 
-fn temporary_path(output: &Path) -> Result<PathBuf, Error> {
-    let name = output.file_name().ok_or_else(|| Error::Validation {
-        reason: format!("output path {} has no file name", output.display()),
-    })?;
-    let mut temporary = name.to_os_string();
-    temporary.push(format!(".{}.{TEMPORARY_SUFFIX}", std::process::id()));
-    Ok(output.with_file_name(temporary))
-}
-
 fn write_atomically(output: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let temporary = temporary_path(output)?;
+    let temporary =
+        PathBuf::from(format!("{}.{}.{TEMPORARY_SUFFIX}", output.display(), std::process::id()));
     let mut file =
         File::create_new(&temporary).map_err(|error| write_error(output, error.to_string()))?;
     let written = file
@@ -60,7 +52,7 @@ pub async fn run(
 ) -> Result<Output, Failure> {
     let archive =
         target.read(ReadOperation::ArchiveTree { revision: revision.clone(), format }).await?;
-    let bytes = archive.into_archive_tree()?.bytes;
+    let bytes = archive.into_archive_tree()?;
     write_atomically(Path::new(&output), &bytes)?;
     let text = format!("{output}{NEWLINE}");
     let data = ArchiveWritten { revision, output, bytes: bytes.len() };

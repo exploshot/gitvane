@@ -36,7 +36,10 @@ const LANGUAGE_OVERRIDE: &str = "LANGUAGE";
 const C_LOCALE: &str = "C";
 const INDEX_LOCK_PREFIX: &str = "Unable to create '";
 const INDEX_LOCK_SUFFIX: &str = ".lock': File exists";
-const PATHSPEC_UNMATCHED_MESSAGE: &str = "did not match any files";
+const PATHSPEC_UNMATCHED_PREFIX: &str = "fatal: pathspec '";
+const PATHSPEC_UNMATCHED_SUFFIX: &str = "' did not match any files";
+const INHERITED_PATHSPEC_ENV: [&str; 3] =
+    ["GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"];
 const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
 const SELECTION_ID_BYTES: usize = 40;
@@ -146,11 +149,7 @@ pub fn stage_file_with_retry(
         }
 
         checkpoint()?;
-        match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(())),
-            Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
-            Err(error) => Err(staging_err("index_write", error)),
-        }
+        write_index(&mut index, ())
     })
 }
 
@@ -173,34 +172,28 @@ pub fn unstage_paths_with_retry(
     policy: &mut impl IndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
-    let repo = open_repository(repo_path)?;
-    retry_index_lock(repo_path, policy, &checkpoint, || {
-        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-        index.read(true).map_err(|err| staging_err("index_read", err))?;
-        let commit = head_commit(&repo)?;
+    index_paths_with_retry(repo_path, paths, policy, &checkpoint, |repo, index, operands| {
         let mut original = git2::Index::new().map_err(|err| staging_err("index_new", err))?;
-        if let Some(commit) = commit {
+        if let Some(commit) = head_commit(repo)? {
             let tree = commit.tree().map_err(|err| staging_err("head_tree", err))?;
             original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
         }
         let mut matching_paths = BTreeSet::new();
-        for path in paths {
-            validated_index_entry_path(&repo, path)?;
-            let relative = crate::validation::validated_path(path)?;
-            let mut matched = false;
-            for entry in original.iter().chain(index.iter()) {
-                if literal_pathspec_covers(relative.as_os_str().as_bytes(), &entry.path) {
-                    matching_paths.insert(PathBuf::from(OsStr::from_bytes(&entry.path)));
-                    matched = true;
-                }
-            }
-            if !matched {
+        for (path, relative) in paths.iter().zip(operands) {
+            let covered: Vec<_> = original
+                .iter()
+                .chain(index.iter())
+                .map(|entry| entry.path)
+                .filter(|entry| literal_pathspec_covers(relative.as_os_str().as_bytes(), entry))
+                .collect();
+            if covered.is_empty() {
                 return Err(Error::StagePathspecUnmatched { path: path.clone() });
             }
+            matching_paths.extend(covered);
         }
-        for relative in matching_paths {
-            let original_entry = original.get_path(&relative, 0);
-            match original_entry {
+        for covered in matching_paths {
+            let relative = PathBuf::from(OsStr::from_bytes(&covered));
+            match original.get_path(&relative, 0) {
                 Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
                 None => {
                     index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?
@@ -208,11 +201,7 @@ pub fn unstage_paths_with_retry(
             }
         }
         checkpoint()?;
-        match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(paths.to_vec())),
-            Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
-            Err(error) => Err(staging_err("index_write", error)),
-        }
+        write_index(index, paths.to_vec())
     })
 }
 
@@ -222,21 +211,14 @@ pub fn intent_to_add_paths_with_retry(
     policy: &mut impl IndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
-    let repo = open_repository(repo_path)?;
-    retry_index_lock(repo_path, policy, &checkpoint, || {
-        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-        index.read(true).map_err(|err| staging_err("index_read", err))?;
-        let mut operands = Vec::with_capacity(paths.len());
-        for path in paths {
-            validated_index_entry_path(&repo, path)?;
-            let relative = crate::validation::validated_path(path)?;
-            if INDEX_STAGES[1..].iter().any(|stage| index.get_path(&relative, *stage).is_some()) {
+    index_paths_with_retry(repo_path, paths, policy, &checkpoint, |repo, index, operands| {
+        for (path, relative) in paths.iter().zip(operands) {
+            if INDEX_STAGES[1..].iter().any(|stage| index.get_path(relative, *stage).is_some()) {
                 return Err(Error::Validation { reason: UNMERGED_PATH.to_owned() });
             }
-            if ignored_literal_path(&repo, &index, relative.as_os_str().as_bytes(), true)? {
+            if ignored_literal_path(repo, index, relative.as_os_str().as_bytes(), true)? {
                 return Err(Error::StagePathIgnored { paths: vec![path.clone()] });
             }
-            operands.push(relative.into_os_string());
         }
         let workdir = repo
             .workdir()
@@ -244,13 +226,16 @@ pub fn intent_to_add_paths_with_retry(
         let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
         let mut command = Command::new(GIT_PROGRAM);
         command.current_dir(workdir);
-        select_repository_location(&mut command, &repo, GitEnvironmentPolicy::ScrubInherited)?;
+        select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
+        for variable in INHERITED_PATHSPEC_ENV {
+            command.env_remove(variable);
+        }
         command
             .env(LITERAL_PATHSPECS_ENV, LITERAL_PATHSPECS_ENABLED)
             .env(LOCALE_OVERRIDE, C_LOCALE)
             .env_remove(LANGUAGE_OVERRIDE)
             .args(INTENT_TO_ADD_ARGS)
-            .args(&operands);
+            .args(operands);
         let output = capture_capped_output(
             &mut command,
             INTENT_TO_ADD_OPERATION,
@@ -262,15 +247,18 @@ pub fn intent_to_add_paths_with_retry(
             return Ok(IndexAttempt::Locked);
         }
         if !output.status.success() {
-            let named = paths
-                .iter()
-                .zip(&operands)
-                .find(|(_, operand)| stderr.contains(&format!("'{}'", operand.to_string_lossy())));
-            return Err(match named {
-                Some((path, _)) if stderr.contains(PATHSPEC_UNMATCHED_MESSAGE) => {
-                    Error::StagePathspecUnmatched { path: path.clone() }
+            let unmatched = paths.iter().zip(operands).find(|(_, operand)| {
+                let named = format!(
+                    "{PATHSPEC_UNMATCHED_PREFIX}{}{PATHSPEC_UNMATCHED_SUFFIX}",
+                    operand.to_string_lossy()
+                );
+                stderr.lines().any(|line| line == named)
+            });
+            return Err(match unmatched {
+                Some((path, _)) => Error::StagePathspecUnmatched { path: path.clone() },
+                None => {
+                    Error::Git { operation: INTENT_TO_ADD_OPERATION, detail: stderr.into_owned() }
                 }
-                _ => Error::Git { operation: INTENT_TO_ADD_OPERATION, detail: stderr.into_owned() },
             });
         }
         index.read(true).map_err(|err| staging_err("index_read", err))?;
@@ -283,6 +271,36 @@ pub fn intent_to_add_paths_with_retry(
             .map(|entry| crate::path_identity::encode(&entry.path))
             .collect();
         Ok(IndexAttempt::Complete(marked))
+    })
+}
+
+fn write_index<T>(index: &mut Index, value: T) -> Result<IndexAttempt<T>, Error> {
+    match index.write() {
+        Ok(()) => Ok(IndexAttempt::Complete(value)),
+        Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
+        Err(error) => Err(staging_err("index_write", error)),
+    }
+}
+
+fn index_paths_with_retry<T>(
+    repo_path: &str,
+    paths: &[String],
+    policy: &mut impl IndexLockWait,
+    checkpoint: &impl Fn() -> Result<(), Error>,
+    apply: impl Fn(&Repository, &mut Index, &[PathBuf]) -> Result<IndexAttempt<T>, Error>,
+) -> Result<T, Error> {
+    let repo = open_repository(repo_path)?;
+    retry_index_lock(repo_path, policy, checkpoint, || {
+        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+        index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let operands = paths
+            .iter()
+            .map(|path| {
+                validated_index_entry_path(&repo, path)?;
+                crate::validation::validated_path(path)
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        apply(&repo, &mut index, &operands)
     })
 }
 
@@ -354,11 +372,7 @@ pub fn stage_pathspec_with_retry(
             }
         }
         checkpoint()?;
-        match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(StagePathspecOutcome { paths: touched, warnings })),
-            Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
-            Err(error) => Err(staging_err("index_write", error)),
-        }
+        write_index(&mut index, StagePathspecOutcome { paths: touched, warnings })
     })
 }
 

@@ -26,7 +26,7 @@ pub const INTENT_TO_ADD_HELP: &str =
     "Record an untracked path in the index without staging its content";
 pub const EXACT_HELP: &str = "Treat one path as a literal file name";
 const EXACT_PATH_REQUIRED: &str = "--exact requires exactly one path";
-const STAGE_PATHSPEC_UNMATCHED_CODE: &str = "stage_pathspec_unmatched";
+pub const PATHSPEC_UNMATCHED_CODE: &str = "stage_pathspec_unmatched";
 const STALE_SELECTION_CODE: &str = "stale_hunk_selection";
 const EMBEDDED_REPOSITORY_WARNING: &str = "adding embedded git repository";
 
@@ -58,7 +58,15 @@ pub async fn stage(
         return stage_tracked(target).await;
     }
     if intent_to_add {
-        return mark_intent_to_add(&paths, target).await;
+        return apply_to_paths(
+            STAGE_COMMAND,
+            &paths,
+            target,
+            |paths| MutationOperation::IntentToAddPaths { paths },
+            MutationResult::into_intent_to_add_paths,
+            views::intent_to_add,
+        )
+        .await;
     }
     if let Some(id) = hunk {
         return apply_hunk(id, target, false).await;
@@ -66,11 +74,7 @@ pub async fn stage(
     if exact {
         return apply_exact(&paths, target, false).await;
     }
-    let pathspecs = if all {
-        vec![String::new()]
-    } else {
-        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?
-    };
+    let pathspecs = if all { vec![String::new()] } else { path_arguments(&paths, target)? };
     let outcome = stage_pathspecs(pathspecs, force, target).await?;
     let text = views::staged(&outcome.paths);
     let warning = outcome
@@ -85,18 +89,6 @@ pub async fn stage(
         .join("\n");
     let warning = if warning.is_empty() { None } else { Some(warning) };
     Ok(Output::new(STAGE_COMMAND, &outcome, text)?.with_warning(warning))
-}
-
-async fn mark_intent_to_add(paths: &[String], target: &Target) -> Result<Output, Failure> {
-    apply_to_paths(
-        STAGE_COMMAND,
-        paths,
-        target,
-        |paths| MutationOperation::IntentToAddPaths { paths },
-        MutationResult::into_intent_to_add_paths,
-        views::intent_to_add,
-    )
-    .await
 }
 
 async fn stage_tracked(target: &Target) -> Result<Output, Failure> {
@@ -140,6 +132,10 @@ async fn stage_pathspecs(
     Ok(touched)
 }
 
+fn path_arguments(paths: &[String], target: &Target) -> Result<Vec<String>, Failure> {
+    paths.iter().map(|path| target.path_argument(path)).collect()
+}
+
 pub async fn unstage(args: PathsArgs, exact: bool, target: &Target) -> Result<Output, Failure> {
     let PathsArgs { paths, hunk } = args;
     if let Some(id) = hunk {
@@ -175,8 +171,7 @@ async fn apply_to_paths(
     extract: fn(MutationResult) -> Result<Vec<String>, Error>,
     render: fn(&[String]) -> String,
 ) -> Result<Output, Failure> {
-    let paths =
-        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+    let paths = path_arguments(paths, target)?;
     let result = target.mutate(operation(paths)).await?;
     let paths = extract(result)?;
     let text = render(&paths);
@@ -187,8 +182,7 @@ pub async fn restore(paths: Vec<String>, yes: bool, target: &Target) -> Result<O
     if !yes {
         return Err(Error::Validation { reason: RESTORE_CONFIRM_REQUIRED.to_owned() }.into());
     }
-    let paths =
-        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+    let paths = path_arguments(paths, target)?;
     let result = target.mutate(MutationOperation::RestorePaths { paths }).await?;
     let MutationResult::RestorePaths(paths) = result else {
         return Err(crate::reply::result_mismatch(RESTORE_COMMAND));
@@ -209,7 +203,7 @@ async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result
         MutationOperation::StageFile { path: identity }
     };
     let result = target.mutate(operation).await.map_err(|failure| {
-        if failure.code() == STAGE_PATHSPEC_UNMATCHED_CODE {
+        if failure.code() == PATHSPEC_UNMATCHED_CODE {
             Error::StagePathspecUnmatched { path: requested_path.to_owned() }.into()
         } else {
             failure

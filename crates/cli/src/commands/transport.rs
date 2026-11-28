@@ -7,7 +7,7 @@ use shared_errors::Error;
 use shared_errors::ErrorClass;
 use shared_types::{
     BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy,
-    PullRefusalReason, PullRequest, PullStatus, RefKind,
+    PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -184,32 +184,35 @@ pub async fn push(
     expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    match (remote, branch) {
+    let (request, local_branches) = match (remote, branch) {
         (Some(remote), Some(branch)) if delete => {
-            delete_remote_branch(target, remote, branch, expected_remote_oid, token).await
+            return delete_remote_branch(target, remote, branch, expected_remote_oid, token).await;
         }
-        (Some(remote), Some(branch)) => {
-            let (source, destination) = split_push_refspec(branch)?;
-            publish(target, remote, source, destination, set_upstream, expected_remote_oid, token)
-                .await
+        (Some(remote_name), Some(branch)) => {
+            let (source_branch, destination_branch) = split_push_refspec(branch)?;
+            let request = PushRefspecRequest {
+                remote_name,
+                source_branch,
+                destination_branch,
+                expected_remote_oid,
+            };
+            (request, Some(push_branch_refs(target).await?))
         }
         _ => {
             let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
             let ReadResult::ConfiguredPushTarget(configured) = configured else {
                 return Err(result_mismatch(PUSH_COMMAND));
             };
-            publish(
-                target,
-                configured.remote_name,
-                configured.source_branch,
-                configured.destination_branch,
-                set_upstream,
+            let request = PushRefspecRequest {
+                remote_name: configured.remote_name,
+                source_branch: configured.source_branch,
+                destination_branch: configured.destination_branch,
                 expected_remote_oid,
-                token,
-            )
-            .await
+            };
+            (request, None)
         }
-    }
+    };
+    publish(target, request, local_branches, set_upstream, token).await
 }
 
 fn split_push_refspec(branch: String) -> Result<(String, String), Failure> {
@@ -227,38 +230,36 @@ async fn push_branch_refs(target: &Target) -> Result<Vec<BranchRef>, Failure> {
     let ReadResult::Branches(branches) = result else {
         return Err(result_mismatch(PUSH_COMMAND));
     };
-    Ok(branches)
+    Ok(branches.into_iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch)).collect())
+}
+
+fn bare_target(target: &Target) -> bool {
+    matches!(target, Target::Local(local) if local.path() == local.common_directory())
 }
 
 async fn publish(
     target: &Target,
-    remote: String,
-    source_branch: String,
-    destination_branch: String,
+    request: PushRefspecRequest,
+    local_branches: Option<Vec<BranchRef>>,
     set_upstream: bool,
-    expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let source_branch_name = match source_branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
+    let source_branch_name = match request.source_branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
         Some(name) => name,
-        None => &source_branch,
+        None => &request.source_branch,
     };
-    let branches = push_branch_refs(target).await?;
-    let local_branches =
-        || branches.iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch));
-    let source_is_local = local_branches().any(|branch| branch.name == source_branch_name);
-    let off_head_source = local_branches()
-        .any(|branch| branch.name == source_branch_name && !branch.is_head)
-        .then(|| local_branches().find(|branch| branch.is_head))
-        .flatten();
-    let operation = TransportOperation::PushRefspec {
-        request: shared_types::PushRefspecRequest {
-            remote_name: remote.clone(),
-            source_branch: source_branch.clone(),
-            destination_branch: destination_branch.clone(),
-            expected_remote_oid,
-        },
+    let (source_is_local, off_head_source) = match local_branches {
+        None => (true, None),
+        Some(branches) => {
+            let source_is_head =
+                branches.iter().find(|branch| branch.name == source_branch_name).map(|b| b.is_head);
+            let head = (source_is_head == Some(false) && !bare_target(target))
+                .then(|| branches.into_iter().find(|branch| branch.is_head))
+                .flatten();
+            (source_is_head.is_some(), head)
+        }
     };
+    let operation = TransportOperation::PushRefspec { request: request.clone() };
     let response = target.transport(operation, token).await?;
     let result = &response.result;
     let TransportResult::PushRefspec(outcome) = result else {
@@ -268,7 +269,7 @@ async fn publish(
         if set_upstream && source_is_local {
             set_branch_upstream_after_push(
                 target,
-                &remote,
+                &request.remote_name,
                 source_branch_name,
                 &outcome.branch_name,
                 token,
@@ -285,7 +286,7 @@ async fn publish(
             outcome,
             head,
             source_branch_name,
-            &destination_branch,
+            &request.destination_branch,
         ));
     }
     let output = Output::new(PUSH_COMMAND, result, text)?;

@@ -1,13 +1,15 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CheckoutNotificationType, Delta, ErrorCode, Index, Oid, Repository, StashApplyOptions,
-    StashFlags, Status, StatusOptions,
+    CheckoutNotificationType, Delta, ErrorCode, Index, IndexEntryExtendedFlag, Oid, Repository,
+    StashApplyOptions, StashFlags, Status, StatusOptions,
 };
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
@@ -48,7 +50,7 @@ const OVERWRITTEN_LOCAL_CHANGES: Status = Status::WT_MODIFIED
 
 pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEntry, Error> {
     let mut repository = open_repository(repo_path)?;
-    mark_same_second_index_entries_for_content_check(&repository)?;
+    prepare_index_for_stash(&repository)?;
     require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
     let signature = repository
         .signature()
@@ -68,7 +70,7 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     newest_entry(SAVE_OPERATION, repo_path)
 }
 
-fn mark_same_second_index_entries_for_content_check(repository: &Repository) -> Result<(), Error> {
+fn prepare_index_for_stash(repository: &Repository) -> Result<(), Error> {
     let mut index = repository.index().map_err(|err| git_err(SAVE_OPERATION, err))?;
     let index_path = index.path().ok_or_else(|| Error::Git {
         operation: SAVE_OPERATION,
@@ -87,7 +89,12 @@ fn mark_same_second_index_entries_for_content_check(repository: &Repository) -> 
     let mut changed = false;
     let entries: Vec<_> = index.iter().collect();
     for mut entry in entries {
-        if (entry.mode & INDEX_MODE_MASK) != GITLINK_MODE
+        if entry.flags_extended & IndexEntryExtendedFlag::INTENT_TO_ADD.bits() != 0 {
+            index
+                .remove_path(Path::new(OsStr::from_bytes(&entry.path)))
+                .map_err(|err| git_err(SAVE_OPERATION, err))?;
+            changed = true;
+        } else if (entry.mode & INDEX_MODE_MASK) != GITLINK_MODE
             && entry.file_size != 0
             && u64::try_from(entry.mtime.seconds()) == Ok(index_second)
         {

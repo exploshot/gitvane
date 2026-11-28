@@ -960,11 +960,7 @@ fn paused_execution(
     path: &Path,
     session: &RebaseSession,
 ) -> Result<RebaseExecution, Error> {
-    let head = repository
-        .head()
-        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?
-        .peel_to_commit()
-        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    let head = head_commit_at(repository, REBASE_EXECUTE_STEP)?;
     Ok(RebaseExecution {
         sequencer_head_oid: head.id().to_string(),
         applied_step_count: session.applied_step_count,
@@ -2253,11 +2249,7 @@ fn replay_plan(
             return Ok(ReplayResult::Paused);
         }
     }
-    let head = repository
-        .head()
-        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?
-        .peel_to_commit()
-        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    let head = head_commit_at(repository, REBASE_EXECUTE_STEP)?;
     Ok(ReplayResult::Completed(RebaseExecution {
         sequencer_head_oid: head.id().to_string(),
         applied_step_count: session.applied_step_count,
@@ -2331,15 +2323,8 @@ fn finish_commit(
 }
 
 fn amend_edit_commit(repository: &Repository) -> Result<Oid, Error> {
-    let index = repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
-    let tree_oid = crate::commit::tree_without_intent_to_add(repository, &index)?;
-    let tree =
-        repository.find_tree(tree_oid).map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
-    let head = repository
-        .head()
-        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?
-        .peel_to_commit()
-        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    let tree = crate::commit::staged_tree(repository)?;
+    let head = head_commit_at(repository, REBASE_AMEND_STEP)?;
     head.amend(Some(DETACHED_HEAD_REF), None, None, None, None, Some(&tree))
         .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))
 }
@@ -2401,11 +2386,7 @@ fn recover_rewritten_mappings(
     session: &RebaseSession,
 ) -> Result<Vec<(String, String)>, Error> {
     let mut chain = Vec::new();
-    let mut cursor = repository
-        .head()
-        .map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?
-        .peel_to_commit()
-        .map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
+    let mut cursor = head_commit_at(repository, REBASE_EXECUTE_STEP)?;
     let upstream = validated_oid(&session.plan.upstream_oid)?;
     while cursor.id() != upstream {
         chain.push(cursor.id().to_string());
@@ -3045,16 +3026,8 @@ fn commit_cherry_pick(
     source_commit: &Commit<'_>,
     message: &str,
 ) -> Result<Oid, Error> {
-    let index = repository.index().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
-    let tree_oid = crate::commit::tree_without_intent_to_add(repository, &index)?;
-    let tree = repository
-        .find_tree(tree_oid)
-        .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
-    let parent = repository
-        .head()
-        .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?
-        .peel_to_commit()
-        .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
+    let tree = crate::commit::staged_tree(repository)?;
+    let parent = head_commit_at(repository, REBASE_CHERRY_PICK_STEP)?;
     let committer = source
         .committer_from_env()
         .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
@@ -3068,15 +3041,8 @@ fn amend_cherry_pick(
     source_commit: &Commit<'_>,
     action: RebaseAction,
 ) -> Result<Oid, Error> {
-    let index = repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
-    let tree_oid = crate::commit::tree_without_intent_to_add(repository, &index)?;
-    let tree =
-        repository.find_tree(tree_oid).map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
-    let head = repository
-        .head()
-        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?
-        .peel_to_commit()
-        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    let tree = crate::commit::staged_tree(repository)?;
+    let head = head_commit_at(repository, REBASE_AMEND_STEP)?;
     let message = match action {
         RebaseAction::Squash => {
             let previous = commit_message(&head, REBASE_AMEND_STEP)?;
@@ -3144,6 +3110,16 @@ fn step_message<'a>(step: &'a RebaseStep, source_commit: &'a Commit<'_>) -> Resu
 
 fn commit_message<'a>(commit: &'a Commit<'_>, operation: &'static str) -> Result<&'a str, Error> {
     commit.message().map_err(|_| rebase_error(operation, COMMIT_MESSAGE_DETAIL))
+}
+
+fn head_commit_at<'repo>(
+    repository: &'repo Repository,
+    operation: &'static str,
+) -> Result<Commit<'repo>, Error> {
+    repository
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .map_err(|err| rebase_git_error(operation, err))
 }
 
 fn rebase_git_error(operation: &'static str, error: git2::Error) -> Error {

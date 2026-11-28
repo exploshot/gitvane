@@ -9,6 +9,9 @@ const NO_UPDATES: &str = "No updates.\n";
 const PUSH_TITLE: &str = "Pushed";
 const PUSH_HEADERS: [&str; 5] = ["REMOTE", "BRANCH", "LOCAL", "OLD_REMOTE_OID", "REMOTE_OID"];
 const NO_REMOTE_OID: &str = "(none)";
+const WORKTREE_NOTE_PUSHED: &str = "pushed local ref";
+const WORKTREE_NOTE_ON: &str = "; this worktree is on";
+const WORKTREE_HINT: &str = "hint: gv push";
 const DELETE_TITLE: &str = "Deleted remote branch";
 const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
 const TRACKING_REF_STALE_WARNING: &str =
@@ -96,7 +99,7 @@ pub fn push_worktree_note(
     destination: &str,
 ) -> String {
     let mut note = format!(
-        "pushed local ref {} at {}; this worktree is on {} at {}\n",
+        "{WORKTREE_NOTE_PUSHED} {} at {}{WORKTREE_NOTE_ON} {} at {}\n",
         sanitize(source),
         sanitize(&outcome.local_oid),
         sanitize(&head.name),
@@ -105,7 +108,7 @@ pub fn push_worktree_note(
     let up_to_date = outcome.advertised_remote_oid.as_deref() == Some(outcome.local_oid.as_str());
     if up_to_date && head.target_sha != outcome.local_oid {
         note.push_str(&format!(
-            "hint: gv push {} {}:{}\n",
+            "{WORKTREE_HINT} {} {}:{}\n",
             sanitize(&outcome.remote_name),
             sanitize(&head.name),
             sanitize(destination)

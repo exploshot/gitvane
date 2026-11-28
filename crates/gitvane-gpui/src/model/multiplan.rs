@@ -520,10 +520,8 @@ impl MultiplanGraphView {
         self.edges
             .iter()
             .enumerate()
-            .filter_map(|(index, edge)| {
-                (!edge.relates && self.scene.route(index).is_some()).then_some(edge)
-            })
-            .filter_map(|edge| match rightward {
+            .filter(|(index, edge)| !edge.relates && self.scene.route(*index).is_some())
+            .filter_map(|(_, edge)| match rightward {
                 true => (edge.from == cell).then_some(edge.to),
                 false => (edge.to == cell).then_some(edge.from),
             })

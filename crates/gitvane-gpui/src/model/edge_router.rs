@@ -332,11 +332,7 @@ pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<P
     }
     if retried {
         let second = route_plans(nodes, &plans, edges.len());
-        for (route, retry) in routes.iter_mut().zip(second) {
-            if route.is_none() {
-                *route = retry;
-            }
-        }
+        routes = routes.into_iter().zip(second).map(|(first, retry)| first.or(retry)).collect();
     }
     separate_lanes(&mut routes, nodes);
     routes

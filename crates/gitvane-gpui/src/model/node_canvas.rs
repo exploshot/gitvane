@@ -400,8 +400,8 @@ impl Minimap {
     }
 }
 
-pub fn fit_control_frame(canvas: Point2) -> Rect {
-    let reach = theme::CANVAS_CONTROL_MARGIN_PX + theme::TOOLBAR_GAP_PX + theme::ICON_TINY_PX;
+fn fit_control_frame(canvas: Point2) -> Rect {
+    let reach = theme::CANVAS_CONTROL_MARGIN_PX + theme::ICON_TINY_PX;
     let width = reach + theme::CONTROL_BUTTON_PADDING_X_PX * 2.0;
     Rect::new(canvas.0 - width, 0.0, width, reach + theme::CONTROL_BUTTON_PADDING_Y_PX * 2.0)
 }

@@ -12,6 +12,7 @@ use crate::{
         MERGE_PARENT_THRESHOLD, build_rebase_plan, execute_rebase_plan, source_has_pending_changes,
     },
     repository::{git_err, open_repository},
+    revision::reachable_from_head,
     validation::validated_oid,
 };
 

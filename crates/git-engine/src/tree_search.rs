@@ -1,11 +1,13 @@
 use std::path::Path;
 
-use git2::{ObjectType, Pathspec, PathspecFlags, Tree, TreeWalkMode, TreeWalkResult};
+use git2::{ObjectType, Pathspec, PathspecFlags, Tree};
 use regex::bytes::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 
-use crate::file_inspection::{entry, refused, revision_tree, tracked_files, utf8_path};
+use crate::file_inspection::{
+    entry, refused, revision_tree, tracked_files, utf8_path, walk_entries,
+};
 use crate::object_inspection::kind_name;
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_diff_path;
@@ -63,38 +65,18 @@ pub(crate) fn collect_entries(
     prefix: &str,
     recursive: bool,
 ) -> Result<Vec<TreeEntry>, Error> {
-    let mut found = Vec::new();
-    let mut collect = |root: &str, item: &git2::TreeEntry<'_>| {
-        found.push((format!("{prefix}{root}"), item.to_owned()));
-        found.len() <= MAX_TREE_ENTRIES
-    };
-    let walked = if recursive {
-        tree.walk(TreeWalkMode::PreOrder, |root, item| {
-            if item.kind() == Some(ObjectType::Tree) || collect(root, item) {
-                TreeWalkResult::Ok
-            } else {
-                TreeWalkResult::Abort
-            }
-        })
-    } else {
-        for item in tree.iter() {
-            if !collect("", &item) {
-                break;
-            }
-        }
-        Ok(())
-    };
-    if found.len() > MAX_TREE_ENTRIES {
-        return Err(refused(prefix, TREE_TOO_LARGE));
-    }
-    walked.map_err(|error| git_err(OPERATION, error))?;
-    found
-        .into_iter()
-        .map(|(root, item)| {
-            let path = format!("{root}{}", utf8_path(item.name_bytes())?);
-            tree_entry(&item, path)
-        })
-        .collect()
+    walk_entries(
+        tree,
+        recursive,
+        MAX_TREE_ENTRIES,
+        refused(prefix, TREE_TOO_LARGE),
+        |root, item| {
+            let path = format!("{prefix}{root}{}", utf8_path(item.name_bytes())?);
+            tree_entry(item, path)
+        },
+    )?
+    .into_iter()
+    .collect()
 }
 
 pub fn list_tree(
@@ -147,19 +129,11 @@ fn search_lines(
     }
 }
 
-fn working_content(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
-    match inspect_working_image_at(root, path) {
-        Ok(WorkingImageInspection::Ready(inspection)) => Ok(Some(inspection.bytes)),
-        Ok(WorkingImageInspection::TooLarge { .. } | WorkingImageInspection::Unavailable(_)) => {
-            Ok(None)
-        }
-        Err(
-            Error::WorkingFileStale { .. }
-            | Error::WorkingFileUnsupported { .. }
-            | Error::Validation { .. },
-        ) => Ok(None),
-        Err(error) => Err(error),
-    }
+fn working_content(root: &Path, path: &str) -> Option<Vec<u8>> {
+    inspect_working_image_at(root, path).ok().and_then(|inspection| match inspection {
+        WorkingImageInspection::Ready(inspection) => Some(inspection.bytes),
+        WorkingImageInspection::TooLarge { .. } | WorkingImageInspection::Unavailable(_) => None,
+    })
 }
 
 pub fn grep_tree(
@@ -210,7 +184,7 @@ pub fn grep_tree(
                 }
             }
             Some(root) => {
-                working = working_content(root, &path)?;
+                working = working_content(root, &path);
                 working.as_deref()
             }
         };

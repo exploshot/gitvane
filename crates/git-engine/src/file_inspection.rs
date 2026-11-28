@@ -154,39 +154,68 @@ pub(crate) fn revision_tree<'repo>(
         .map_err(|error| git_err(OPERATION, error))
 }
 
+pub(crate) fn walk_entries<T>(
+    tree: &Tree<'_>,
+    recursive: bool,
+    limit: usize,
+    overflow: Error,
+    mut map: impl FnMut(&str, &git2::TreeEntry<'_>) -> T,
+) -> Result<Vec<T>, Error> {
+    let mut found = Vec::new();
+    let mut collect = |root: &str, item: &git2::TreeEntry<'_>| {
+        found.push(map(root, item));
+        found.len() <= limit
+    };
+    let walked = if recursive {
+        tree.walk(TreeWalkMode::PreOrder, |root, item| {
+            if item.kind() == Some(ObjectType::Tree) || collect(root, item) {
+                TreeWalkResult::Ok
+            } else {
+                TreeWalkResult::Abort
+            }
+        })
+    } else {
+        for item in tree.iter() {
+            if !collect("", &item) {
+                break;
+            }
+        }
+        Ok(())
+    };
+    if found.len() > limit {
+        return Err(overflow);
+    }
+    walked.map_err(|error| git_err(OPERATION, error))?;
+    Ok(found)
+}
+
 pub(crate) fn tracked_files(
     repo: &Repository,
     revision: Option<&str>,
 ) -> Result<Vec<TrackedFile>, Error> {
-    let mut files = Vec::new();
+    let too_many = refused(REPOSITORY_ROOT, TOO_MANY_FILES);
     if let Some(revision) = revision {
-        let tree = revision_tree(repo, revision)?;
-        let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
-            if entry.kind() != Some(ObjectType::Tree) {
-                files.push(TrackedFile {
-                    path: [root.as_bytes(), entry.name_bytes()].concat(),
-                    id: entry.id(),
-                    mode: entry.filemode(),
-                });
-            }
-            if files.len() > MAX_TRACKED_FILES { TreeWalkResult::Abort } else { TreeWalkResult::Ok }
-        });
-        if files.len() > MAX_TRACKED_FILES {
-            return Err(refused(REPOSITORY_ROOT, TOO_MANY_FILES));
-        }
-        walked.map_err(|error| git_err(OPERATION, error))?;
-    } else {
-        let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-        if index.len() > MAX_TRACKED_FILES {
-            return Err(refused(REPOSITORY_ROOT, TOO_MANY_FILES));
-        }
-        files.extend(index.iter().map(|entry| TrackedFile {
-            path: entry.path,
-            id: entry.id,
-            mode: entry.mode as i32,
-        }));
-        files.dedup_by(|later, earlier| later.path == earlier.path);
+        return walk_entries(
+            &revision_tree(repo, revision)?,
+            true,
+            MAX_TRACKED_FILES,
+            too_many,
+            |root, entry| TrackedFile {
+                path: [root.as_bytes(), entry.name_bytes()].concat(),
+                id: entry.id(),
+                mode: entry.filemode(),
+            },
+        );
     }
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    if index.len() > MAX_TRACKED_FILES {
+        return Err(too_many);
+    }
+    let mut files: Vec<_> = index
+        .iter()
+        .map(|entry| TrackedFile { path: entry.path, id: entry.id, mode: entry.mode as i32 })
+        .collect();
+    files.dedup_by(|later, earlier| later.path == earlier.path);
     Ok(files)
 }
 

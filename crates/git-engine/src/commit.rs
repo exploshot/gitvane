@@ -174,17 +174,8 @@ pub fn amend_commit(
     write_commit(repo_path, request, true, environment)
 }
 
-pub(crate) fn tree_without_intent_to_add(
-    repo: &Repository,
-    index: &git2::Index,
-) -> Result<git2::Oid, Error> {
-    let mut committed = git2::Index::new().map_err(|err| git_err("index_new", err))?;
-    for entry in index.iter() {
-        if entry.flags_extended & git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits() == 0 {
-            committed.add(&entry).map_err(|err| git_err("index_add", err))?;
-        }
-    }
-    committed.write_tree_to(repo).map_err(|err| git_err("index_write_tree", err))
+pub(crate) fn is_intent_to_add(entry: &git2::IndexEntry) -> bool {
+    entry.flags_extended & git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits() != 0
 }
 
 pub(crate) fn staged_tree(
@@ -192,7 +183,12 @@ pub(crate) fn staged_tree(
     map_git_error: impl Fn(git2::Error) -> Error,
 ) -> Result<git2::Tree<'_>, Error> {
     let index = repo.index().map_err(&map_git_error)?;
-    let tree_oid = tree_without_intent_to_add(repo, &index)?;
+    let mut committed = git2::Index::new().map_err(&map_git_error)?;
+    index
+        .iter()
+        .filter(|entry| !is_intent_to_add(entry))
+        .try_for_each(|entry| committed.add(&entry).map_err(&map_git_error))?;
+    let tree_oid = committed.write_tree_to(repo).map_err(&map_git_error)?;
     repo.find_tree(tree_oid).map_err(map_git_error)
 }
 
@@ -215,11 +211,8 @@ fn write_commit(
     if amend && head.is_none() {
         return Err(commit_error(UNBORN_AMEND));
     }
-    let tree_oid = tree_without_intent_to_add(&repo, &index)?;
-    let unchanged = match &head {
-        Some(head) => head.tree_id() == tree_oid,
-        None => repo.find_tree(tree_oid).map_err(|err| git_err("find_tree", err))?.is_empty(),
-    };
+    let tree = staged_tree(&repo, |err| git_err("staged_tree", err))?;
+    let unchanged = head.as_ref().map_or(tree.is_empty(), |head| head.tree_id() == tree.id());
     if unchanged && !amend {
         return Err(Error::Validation { reason: EMPTY_INDEX.to_owned() });
     }

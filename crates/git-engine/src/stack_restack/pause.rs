@@ -522,7 +522,7 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
             conflicted_paths: conflicted_paths(&index)?,
         }));
     }
-    let tree = crate::commit::tree_without_intent_to_add(&isolated, &index)?;
+    let tree = crate::commit::staged_tree(&isolated, |err| git_err(OPERATION, err))?.id();
     if reason == StackPauseReason::Conflict
         && let Some(key) = resolution_key(repository, line, picked, base, secondary_tip)?
     {

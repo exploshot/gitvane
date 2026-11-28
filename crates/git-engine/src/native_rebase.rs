@@ -249,8 +249,8 @@ fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>,
     if diff.deltas().next().is_none() {
         return Ok(None);
     }
-    let staged_tree = crate::commit::tree_without_intent_to_add(repo, &index)?;
-    Ok(Some(StagedChanges { head, tree: staged_tree }))
+    let tree = crate::commit::staged_tree(repo, |error| rebase_error(error.to_string()))?.id();
+    Ok(Some(StagedChanges { head, tree }))
 }
 
 fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<(), Error> {

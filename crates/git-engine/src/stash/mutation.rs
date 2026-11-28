@@ -61,9 +61,17 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     if request.keep_index {
         flags |= StashFlags::KEEP_INDEX;
     }
-    repository
-        .stash_save2(&signature, request.message.as_deref(), Some(flags))
-        .map_err(|err| git_err(SAVE_OPERATION, err))?;
+    let mut index = repository.index().map_err(|err| git_err(SAVE_OPERATION, err))?;
+    let kept: Vec<_> =
+        index.iter().filter(|entry| !crate::commit::is_intent_to_add(entry)).collect();
+    index.clear().map_err(|err| git_err(SAVE_OPERATION, err))?;
+    kept.iter()
+        .try_for_each(|entry| index.add(entry).map_err(|err| git_err(SAVE_OPERATION, err)))?;
+    let saved = repository.stash_save2(&signature, request.message.as_deref(), Some(flags));
+    if saved.is_err() {
+        index.read(true).map_err(|err| git_err(SAVE_OPERATION, err))?;
+    }
+    saved.map_err(|err| git_err(SAVE_OPERATION, err))?;
 
     newest_entry(SAVE_OPERATION, repo_path)
 }

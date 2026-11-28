@@ -359,7 +359,7 @@ pub use subtrees::{
 };
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use tree_search::{
-    GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_GREP_PATTERN_BYTES, MAX_TREE_ENTRIES, TreeEntry,
+    GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry,
     grep_tree, list_tree,
 };
 pub use validation::{STACK_RESTACK_WORKTREE_DIR_NAME, is_canonical_oid};

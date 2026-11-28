@@ -5,17 +5,17 @@ use regex::bytes::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 
-use crate::file_inspection::{entry, refused, tracked_files, utf8_path};
+use crate::file_inspection::{entry, refused, revision_tree, tracked_files, utf8_path};
 use crate::object_inspection::kind_name;
 use crate::repository::{git_err, open_repository};
-use crate::revision::revparse_peeled;
 use crate::validation::validated_diff_path;
-use crate::working_file::{MAX_EDIT_BYTES, WorkingImageInspection, inspect_working_image};
+use crate::working_file::{
+    MAX_EDIT_BYTES, WorkingImageInspection, inspect_working_image_at, working_root,
+};
 
 const OPERATION: &str = "tree_search";
 pub const MAX_TREE_ENTRIES: usize = 100_000;
 pub const MAX_GREP_MATCHES: usize = 10_000;
-pub const MAX_GREP_PATTERN_BYTES: usize = 4096;
 const MAX_GREP_LINE_BYTES: usize = 4096;
 const MAX_GREP_SCAN_BYTES: usize = 256 * 1024 * 1024;
 const REGEX_SIZE_LIMIT: usize = 1024 * 1024;
@@ -46,14 +46,6 @@ pub struct GrepReport {
     pub skipped_files: u32,
     pub lines_truncated: bool,
     pub truncated: bool,
-}
-
-fn revision_tree<'repo>(
-    repo: &'repo git2::Repository,
-    revision: &str,
-) -> Result<Tree<'repo>, Error> {
-    repo.find_tree(revparse_peeled(repo, revision, ObjectType::Tree)?.id())
-        .map_err(|error| git_err(OPERATION, error))
 }
 
 fn tree_entry(entry: &git2::TreeEntry<'_>, path: String) -> Result<TreeEntry, Error> {
@@ -155,10 +147,18 @@ fn search_lines(
     }
 }
 
-fn working_content(repo: &git2::Repository, path: &str) -> Option<Vec<u8>> {
-    match inspect_working_image(repo, path) {
-        Ok(WorkingImageInspection::Ready(inspection)) => Some(inspection.bytes),
-        _ => None,
+fn working_content(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
+    match inspect_working_image_at(root, path) {
+        Ok(WorkingImageInspection::Ready(inspection)) => Ok(Some(inspection.bytes)),
+        Ok(WorkingImageInspection::TooLarge { .. } | WorkingImageInspection::Unavailable(_)) => {
+            Ok(None)
+        }
+        Err(
+            Error::WorkingFileStale { .. }
+            | Error::WorkingFileUnsupported { .. }
+            | Error::Validation { .. },
+        ) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -176,6 +176,7 @@ pub fn grep_tree(
     let repo = open_repository(repo_path)?;
     let spec = Pathspec::new(pathspecs).map_err(|error| git_err(OPERATION, error))?;
     let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
+    let root = if revision.is_some() { None } else { Some(working_root(&repo)?) };
     let mut report = GrepReport::default();
     let mut scanned = 0;
     for file in tracked_files(&repo, revision)? {
@@ -197,8 +198,8 @@ pub fn grep_tree(
         };
         let working;
         let blob;
-        let content: Option<&[u8]> = match revision {
-            Some(_) => {
+        let content: Option<&[u8]> = match &root {
+            None => {
                 let (size, _) =
                     odb.read_header(file.id).map_err(|error| git_err(OPERATION, error))?;
                 if size > MAX_EDIT_BYTES {
@@ -208,8 +209,8 @@ pub fn grep_tree(
                     Some(blob.content())
                 }
             }
-            None => {
-                working = working_content(&repo, &path);
+            Some(root) => {
+                working = working_content(root, &path)?;
                 working.as_deref()
             }
         };

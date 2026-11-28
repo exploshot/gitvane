@@ -146,15 +146,21 @@ pub(crate) struct TrackedFile {
     pub mode: i32,
 }
 
+pub(crate) fn revision_tree<'repo>(
+    repo: &'repo Repository,
+    revision: &str,
+) -> Result<git2::Tree<'repo>, Error> {
+    repo.find_tree(revparse_peeled(repo, revision, ObjectType::Tree)?.id())
+        .map_err(|error| git_err(OPERATION, error))
+}
+
 pub(crate) fn tracked_files(
     repo: &Repository,
     revision: Option<&str>,
 ) -> Result<Vec<TrackedFile>, Error> {
     let mut files = Vec::new();
     if let Some(revision) = revision {
-        let tree = revision_commit(repo, Some(revision))?
-            .tree()
-            .map_err(|error| git_err(OPERATION, error))?;
+        let tree = revision_tree(repo, revision)?;
         let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
             if entry.kind() != Some(ObjectType::Tree) {
                 files.push(TrackedFile {

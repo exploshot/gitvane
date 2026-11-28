@@ -39,12 +39,23 @@ pub fn inspect_working_file(repo_path: &str, path: &str) -> Result<WorkingFileIn
     inspect_source(&workdir(&repo)?, &relative, path)
 }
 
+pub(crate) fn working_root(repo: &Repository) -> Result<PathBuf, Error> {
+    workdir(repo)
+}
+
+pub(crate) fn inspect_working_image_at(
+    root: &Path,
+    path: &str,
+) -> Result<WorkingImageInspection, Error> {
+    let relative = editable_path(path)?;
+    inspect_source_bounded(root, &relative, path)
+}
+
 pub(crate) fn inspect_working_image(
     repo: &Repository,
     path: &str,
 ) -> Result<WorkingImageInspection, Error> {
-    let relative = editable_path(path)?;
-    inspect_source_bounded(&workdir(repo)?, &relative, path)
+    inspect_working_image_at(&workdir(repo)?, path)
 }
 
 pub(crate) fn snapshot_working_image(

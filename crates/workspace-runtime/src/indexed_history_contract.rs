@@ -16,6 +16,7 @@ use shared_types::repository_insights::{
 };
 
 const SNAPSHOT_BYTES: usize = 1024;
+const MAX_GREP_PATTERN_BYTES: usize = 4096;
 const RANGE_COUNT: u32 = 5000;
 const HEAT_RANGE_COUNT: u32 = 256;
 const DATE_BIN_COUNT: usize = 64;
@@ -292,7 +293,7 @@ impl ReadOperation {
             }
             Self::GrepTree { pattern, revision, pathspecs } => {
                 !pattern.is_empty()
-                    && pattern.len() <= git_engine::MAX_GREP_PATTERN_BYTES
+                    && pattern.len() <= MAX_GREP_PATTERN_BYTES
                     && pathspecs_valid(pathspecs)
                     && optional_revision(revision.as_deref())
             }

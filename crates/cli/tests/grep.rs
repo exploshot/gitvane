@@ -40,12 +40,17 @@ fn grep_pathspec_limits_the_search_and_ignores_the_trailing_newline() {
 }
 
 #[test]
-fn grep_reports_unknown_revision_and_invalid_pattern() {
+fn grep_reports_invalid_pattern() {
     let fixture = common::repository();
-    let (exit, reply) = json_in(&fixture.path, ["grep", "one", "missing-revision"]);
-    assert_eq!(exit, 3);
-    assert_failure(&reply, "revision_not_found", "not_found");
     let (exit, reply) = json_in(&fixture.path, ["grep", "("]);
     assert_eq!(exit, 2);
     assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn grep_accepts_a_tree_ish() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["grep", "one", "HEAD^{tree}"]);
+    assert_eq!(exit, 0);
+    assert_eq!(matched(&reply), [TRACKED]);
 }

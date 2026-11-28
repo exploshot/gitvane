@@ -31,12 +31,6 @@ pub async fn run(
     Ok(output)
 }
 
-pub(crate) fn quoted(value: &str) -> String {
-    let mut text = String::new();
-    push_quoted(&mut text, value);
-    text
-}
-
 pub(crate) fn push_quoted(text: &mut String, path: &str) {
     let start = text.len();
     for byte in path.bytes() {

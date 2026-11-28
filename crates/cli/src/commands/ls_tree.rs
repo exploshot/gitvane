@@ -1,4 +1,4 @@
-use super::ls_files::{push_quoted, quoted};
+use super::ls_files::push_quoted;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use workspace_runtime::reads::ReadOperation;
@@ -21,12 +21,7 @@ pub async fn run(
     let mut text = String::new();
     for entry in &entries {
         if !name_only {
-            text.push_str(&format!(
-                "{} {} {}{TAB}",
-                quoted(&entry.mode),
-                quoted(&entry.kind),
-                quoted(&entry.oid)
-            ));
+            text.push_str(&format!("{} {} {}{TAB}", entry.mode, entry.kind, entry.oid));
         }
         push_quoted(&mut text, &entry.path);
         text.push(NEWLINE);

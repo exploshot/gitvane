@@ -1,11 +1,29 @@
-use super::ls_files::{push_quoted, quoted};
+use super::ls_files::push_quoted;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
+use git_engine::GrepReport;
 use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "grep";
 const NEWLINE: char = '\n';
 const SEPARATOR: char = ':';
+const TRUNCATED_NOTE: &str = "results truncated at the match or scan limit";
+const LINES_TRUNCATED_NOTE: &str = "long lines truncated";
+const SKIPPED_NOTE: &str = "files skipped (binary, oversized, unreadable or non-UTF-8)";
+
+fn incomplete_warning(report: &GrepReport) -> Option<String> {
+    let mut notes = Vec::new();
+    if report.truncated {
+        notes.push(TRUNCATED_NOTE.to_owned());
+    }
+    if report.lines_truncated {
+        notes.push(LINES_TRUNCATED_NOTE.to_owned());
+    }
+    if report.skipped_files > 0 {
+        notes.push(format!("{} {SKIPPED_NOTE}", report.skipped_files));
+    }
+    (!notes.is_empty()).then(|| notes.join("; "))
+}
 
 pub async fn run(
     target: &Target,
@@ -20,11 +38,9 @@ pub async fn run(
     let mut text = String::new();
     for found in &report.matches {
         push_quoted(&mut text, &found.path);
-        text.push_str(&format!(
-            "{SEPARATOR}{}{SEPARATOR}{}{NEWLINE}",
-            found.line,
-            quoted(&found.text)
-        ));
+        text.push_str(&format!("{SEPARATOR}{}{SEPARATOR}{}{NEWLINE}", found.line, found.text));
     }
-    Output::new(COMMAND, &OperationResult { operation: COMMAND, data: report }, text)
+    let warning = incomplete_warning(&report);
+    Ok(Output::new(COMMAND, &OperationResult { operation: COMMAND, data: report }, text)?
+        .with_warning(warning))
 }

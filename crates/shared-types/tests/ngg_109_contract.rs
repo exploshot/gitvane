@@ -535,8 +535,9 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             source_branch: "topic".into(),
             destination_branch: "main".into(),
             expected_remote_oid: Some("a".repeat(40)),
+            no_verify: false,
         },
-        ["destinationBranch", "expectedRemoteOid", "remoteName", "sourceBranch"]
+        ["destinationBranch", "expectedRemoteOid", "noVerify", "remoteName", "sourceBranch"]
     );
     for status in [
         MergeStatus::Merged,
@@ -1329,6 +1330,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             source_branch: "topic".into(),
             destination_branch: "main".into(),
             expected_remote_oid: None,
+            no_verify: false,
         }
     );
     check_input!(

@@ -600,6 +600,7 @@ fn refspec_push_resolves_a_raw_commit_oid() {
         source_branch: local.to_string(),
         destination_branch: ALIAS_BRANCH.to_string(),
         expected_remote_oid: None,
+        no_verify: false,
     };
 
     let outcome = push_refspec_with_checkpoint(
@@ -626,6 +627,7 @@ fn refspec_push_refuses_a_non_fast_forward_destination() {
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: MAIN_BRANCH.to_string(),
         expected_remote_oid: None,
+        no_verify: false,
     };
 
     let error = push_refspec_with_checkpoint(
@@ -651,6 +653,7 @@ fn refspec_push_refuses_an_empty_source() {
         source_branch: String::new(),
         destination_branch: MAIN_BRANCH.to_string(),
         expected_remote_oid: None,
+        no_verify: false,
     };
 
     let error = push_refspec_with_checkpoint(
@@ -1215,6 +1218,7 @@ fn refspec_push_updates_tracking_ref_with_caller_config() {
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: MAIN_BRANCH.to_string(),
         expected_remote_oid: None,
+        no_verify: false,
     };
 
     push_refspec_with_checkpoint(
@@ -1241,6 +1245,7 @@ fn rejected_push_preserves_tracking_ref() {
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: MAIN_BRANCH.to_string(),
         expected_remote_oid: None,
+        no_verify: false,
     };
 
     let error = push_refspec_with_checkpoint(
@@ -1531,6 +1536,7 @@ fn push_refspec_still_rejects_a_source_naming_both_branch_and_tag() {
         source_branch: MAIN_BRANCH.to_string(),
         destination_branch: MAIN_BRANCH.to_string(),
         expected_remote_oid: None,
+        no_verify: false,
     };
 
     let error = push_refspec_with_checkpoint(
@@ -1551,6 +1557,7 @@ fn tag_push_refspec(tag_name: &str) -> PushRefspecRequest {
         source_branch: tag_name.to_string(),
         destination_branch: tag_name.to_string(),
         expected_remote_oid: None,
+        no_verify: false,
     }
 }
 

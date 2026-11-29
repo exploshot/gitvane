@@ -922,6 +922,7 @@ pub const COMMAND_PANEL_SELECTOR: &str = "command-panel";
 pub const COMMAND_REMOTE_ID: &str = "command-remote";
 pub const COMMAND_PRUNE_ID: &str = "command-prune";
 pub const COMMAND_TAGS_ID: &str = "command-tags";
+pub const COMMAND_NO_VERIFY_ID: &str = "command-no-verify";
 pub const COMMAND_POLICY_ID: &str = "command-policy";
 pub const COMMAND_SUBMIT_ID: &str = "command-submit";
 pub const COMMAND_CANCEL_ID: &str = "command-cancel";

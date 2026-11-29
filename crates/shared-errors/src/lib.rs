@@ -146,6 +146,10 @@ fn remote_oid_display(oid: &Option<String>) -> &str {
     }
 }
 
+fn hook_output_display(stderr: &str) -> String {
+    if stderr.is_empty() { String::new() } else { format!(": {stderr}") }
+}
+
 fn checkout_coordination_holder(run_id: &Option<String>) -> &str {
     match run_id {
         Some(run_id) => run_id,
@@ -690,8 +694,11 @@ pub enum Error {
     )]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
-    #[error("push to '{remote_name}' was refused by the pre-push hook")]
-    PushHookRejected { remote_name: String },
+    #[error(
+        "push to '{remote_name}' was refused by the {hook} hook{}; pass --no-verify to skip it",
+        hook_output_display(stderr)
+    )]
+    PushHookRejected { remote_name: String, hook: String, stderr: String },
 
     #[error(
         "deletion of '{branch_name}' from '{remote_name}' refused: expected {expected_remote_oid}, advertised {}",

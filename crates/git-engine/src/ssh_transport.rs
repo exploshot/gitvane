@@ -64,6 +64,7 @@ const ARGUMENT_END: &str = "--";
 const HEADS_FLAG: &str = "--heads";
 const TAGS_FLAG: &str = "--tags";
 const FORCE_FLAG: &str = "--force";
+const NO_VERIFY_FLAG: &str = "--no-verify";
 const FORCE_WITH_LEASE_FLAG: &str = "--force-with-lease=";
 const CONFIG_FLAG: &str = "-c";
 const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
@@ -841,7 +842,11 @@ fn run_push(
         gate.deny()?;
     }
     if gate.user_hook_failed() {
-        return Err(Error::PushHookRejected { remote_name: remote_name.to_owned() });
+        return Err(Error::PushHookRejected {
+            remote_name: remote_name.to_owned(),
+            hook: PRE_PUSH_HOOK.to_owned(),
+            stderr: String::new(),
+        });
     }
     result?;
     if expect_hook && !gate.completed.get() {
@@ -933,6 +938,9 @@ pub(super) fn push(
     let gate = HookGate::new(repo)?;
     let warning = gate.configure(repo, &mut command, environment)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
+    if push_target.no_verify {
+        command.arg(NO_VERIFY_FLAG);
+    }
     if push_target.force && push_target.expected_oid.is_none() {
         command.arg(FORCE_FLAG);
     }
@@ -945,7 +953,8 @@ pub(super) fn push(
         .arg(ARGUMENT_END)
         .arg(remote_name)
         .arg(format!("{source_ref}{REFSPEC_SEPARATOR}{destination_ref}"));
-    run_push(&gate, remote_name, &mut command, interactive, !up_to_date, checkpoint).map_err(
+    let expect_hook = !up_to_date && !push_target.no_verify;
+    run_push(&gate, remote_name, &mut command, interactive, expect_hook, checkpoint).map_err(
         |error| {
             classify_push_error(
                 error,

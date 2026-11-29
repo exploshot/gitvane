@@ -77,6 +77,7 @@ pub fn configured_push_target(
         source_branch: branch_ref.to_owned(),
         destination_branch,
         expected_remote_oid: None,
+        no_verify: false,
     })
 }
 

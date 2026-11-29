@@ -29,7 +29,14 @@ fn non_fast_forward_without_advertised_oid_is_explicit() {
 }
 
 #[test]
-fn hook_rejection_names_the_remote() {
-    let error = Error::PushHookRejected { remote_name: "origin".into() };
-    assert_eq!(error.to_string(), "push to 'origin' was refused by the pre-push hook");
+fn hook_rejection_names_the_remote_hook_and_output() {
+    let error = Error::PushHookRejected {
+        remote_name: "origin".into(),
+        hook: "pre-push".into(),
+        stderr: "lint failed".into(),
+    };
+    assert_eq!(
+        error.to_string(),
+        "push to 'origin' was refused by the pre-push hook: lint failed; pass --no-verify to skip it"
+    );
 }

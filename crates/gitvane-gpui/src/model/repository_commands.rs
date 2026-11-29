@@ -1,7 +1,7 @@
 use shared_errors::{Error, Result};
 use shared_types::{
     CommitMoveDirection, FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason,
-    PullRequest, PullStatus, PushOutcome, PushRequest, PushWarning, RemoteEntry,
+    PullRequest, PullStatus, PushOutcome, PushRefspecRequest, PushWarning, RemoteEntry,
     RepositoryCommandOptions, RepositoryUnavailableReason,
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -282,6 +282,7 @@ pub enum CommandAction {
     Options(CommandKind),
     TogglePrune,
     ToggleTags,
+    ToggleNoVerify,
     SetPolicy(PullPolicy),
     Submit,
     Close,
@@ -398,7 +399,7 @@ impl CommandPlan {
         match (self.kind, result) {
             (CommandKind::Fetch, TransportResult::Fetch(outcome)) => self.fetch_report(outcome),
             (CommandKind::Pull, TransportResult::Pull(outcome)) => self.pull_report(&outcome),
-            (CommandKind::Push, TransportResult::Push(outcome)) => self.push_report(outcome),
+            (CommandKind::Push, TransportResult::PushRefspec(outcome)) => self.push_report(outcome),
             _ => Err(invalid_outcome()),
         }
     }
@@ -514,6 +515,7 @@ pub struct CommandsModel {
     open: Option<CommandKind>,
     running: Option<CommandKind>,
     pull_job: Option<u64>,
+    push_no_verify: bool,
 }
 
 impl CommandsModel {
@@ -527,6 +529,10 @@ impl CommandsModel {
 
     pub fn draft(&self) -> &RepositoryCommandOptions {
         &self.draft
+    }
+
+    pub fn push_no_verify(&self) -> bool {
+        self.push_no_verify
     }
 
     pub fn open(&self) -> Option<CommandKind> {
@@ -552,9 +558,11 @@ impl CommandsModel {
 
     pub fn close(&mut self) {
         self.open = None;
+        self.push_no_verify = false;
     }
 
     pub fn toggle(&mut self, kind: CommandKind) -> Planned<()> {
+        self.push_no_verify = false;
         if self.open == Some(kind) {
             self.open = None;
             return Ok(());
@@ -581,6 +589,10 @@ impl CommandsModel {
         self.draft.fetch_prune = !self.draft.fetch_prune;
     }
 
+    pub fn toggle_no_verify(&mut self) {
+        self.push_no_verify = !self.push_no_verify;
+    }
+
     pub fn toggle_tags(&mut self) {
         self.draft.fetch_tags = !self.draft.fetch_tags;
     }
@@ -596,9 +608,11 @@ impl CommandsModel {
     ) -> Option<Planned<(RepositoryCommandOptions, CommandPlan)>> {
         let kind = self.open?;
         let draft = self.draft.clone();
-        Some(self.plan_with(kind, &draft, remotes, branch).map(|plan| {
+        let no_verify = self.push_no_verify;
+        Some(self.plan_with(kind, &draft, no_verify, remotes, branch).map(|plan| {
             self.options = Some(draft.clone());
             self.open = None;
+            self.push_no_verify = false;
             (draft, plan)
         }))
     }
@@ -624,20 +638,21 @@ impl CommandsModel {
         branch: Option<&str>,
     ) -> Planned<CommandPlan> {
         let options = self.options.clone().ok_or(CommandRefusal::OptionsUnavailable)?;
-        self.plan_with(kind, &options, remotes, branch)
+        self.plan_with(kind, &options, false, remotes, branch)
     }
 
     fn plan_with(
         &mut self,
         kind: CommandKind,
         options: &RepositoryCommandOptions,
+        no_verify: bool,
         remotes: &[RemoteEntry],
         branch: Option<&str>,
     ) -> Planned<CommandPlan> {
         if self.running.is_some() {
             return Err(CommandRefusal::Busy);
         }
-        let plan = build_plan(kind, options, remotes, branch)?;
+        let plan = build_plan(kind, options, no_verify, remotes, branch)?;
         self.running = Some(kind);
         Ok(plan)
     }
@@ -664,6 +679,7 @@ fn fetch_plan(remote_name: String, prune: bool, download_tags: bool) -> CommandP
 fn build_plan(
     kind: CommandKind,
     options: &RepositoryCommandOptions,
+    no_verify: bool,
     remotes: &[RemoteEntry],
     branch: Option<&str>,
 ) -> Planned<CommandPlan> {
@@ -694,11 +710,13 @@ fn build_plan(
             let remote_name = remote(&options.push_remote)?;
             Ok(CommandPlan {
                 kind,
-                operation: TransportOperation::Push {
-                    request: PushRequest {
+                operation: TransportOperation::PushRefspec {
+                    request: PushRefspecRequest {
                         remote_name: remote_name.clone(),
-                        branch_name: branch_name.clone(),
-                        force: false,
+                        source_branch: branch_name.clone(),
+                        destination_branch: branch_name.clone(),
+                        expected_remote_oid: None,
+                        no_verify,
                     },
                 },
                 remote: Some(remote_name),

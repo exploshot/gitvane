@@ -13,10 +13,10 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    COMMAND_CANCEL_ID, COMMAND_CANCEL_PULL_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID,
-    COMMAND_PRUNE_ID, COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID,
-    REMOTE_HOST_SELECTOR, command_choice_id, command_options_id, command_run_id, toolbar_action_id,
-    toolbar_menu_item_id,
+    COMMAND_CANCEL_ID, COMMAND_CANCEL_PULL_ID, COMMAND_NO_VERIFY_ID, COMMAND_PANEL_SELECTOR,
+    COMMAND_POLICY_ID, COMMAND_PRUNE_ID, COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID,
+    COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR, command_choice_id, command_options_id, command_run_id,
+    toolbar_action_id, toolbar_menu_item_id,
 };
 use crate::model::{
     CommandAction, CommandKind, MenuAction, PULL_POLICIES, RefRowKind, RefTone, ToolbarAction,
@@ -43,6 +43,7 @@ pub struct CommandPanelState<'a> {
     pub remotes: &'a [RemoteEntry],
     pub branch: Option<&'a str>,
     pub upstream: Option<&'a str>,
+    pub no_verify: bool,
 }
 
 pub struct ToolbarState<'a> {
@@ -331,7 +332,17 @@ fn command_panel(
                 )
             }),
         )],
-        CommandKind::Push => vec![remote_group(panel, chosen, state, handlers)],
+        CommandKind::Push => vec![
+            remote_group(panel, chosen, state, handlers),
+            div().flex().flex_col().child(toggle_row(
+                copy::COMMAND_NO_VERIFY_LABEL,
+                COMMAND_NO_VERIFY_ID,
+                panel.no_verify,
+                CommandAction::ToggleNoVerify,
+                state,
+                handlers,
+            )),
+        ],
     };
     let submit_remote = (kind == CommandKind::Push).then_some(chosen).flatten();
     div()

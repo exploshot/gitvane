@@ -1502,6 +1502,7 @@ pub struct PushRefspecRequest {
     pub source_branch: String,
     pub destination_branch: String,
     pub expected_remote_oid: Option<String>,
+    pub no_verify: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

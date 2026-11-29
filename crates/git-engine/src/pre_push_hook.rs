@@ -1,5 +1,5 @@
 use std::{
-    io::{ErrorKind, Write},
+    io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -17,6 +17,8 @@ use crate::repository::git_err;
 
 const ADVICE_KEY: &str = "advice.ignoredHook";
 const HOOK_NAME: &str = "pre-push";
+const HOOK_STDERR_LIMIT_BYTES: u64 = 2048;
+const CONTROL_REPLACEMENT: char = ' ';
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const OP_CONFIG: &str = "read_pre_push_hook_config";
 const OP_INSPECT: &str = "inspect_pre_push_hook";
@@ -90,7 +92,7 @@ pub(crate) fn run(
         .env_remove(GIT_COMMON_DIR)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     match repo.workdir() {
         Some(workdir) => {
             command.env(GIT_WORK_TREE, workdir);
@@ -128,10 +130,19 @@ pub(crate) fn run(
         .take()
         .ok_or_else(|| Error::Validation { reason: FAILED.to_owned() })?
         .write_all(input.as_bytes());
-    let status = child.wait().map_err(|_| Error::Validation { reason: FAILED.to_owned() })?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| Error::Validation { reason: FAILED.to_owned() })
+        .and_then(|stream| bounded_output(stream).map_err(|_| hook_failed()))?;
+    let status = child.wait().map_err(|_| hook_failed())?;
     written.or_else(unread_input)?;
     if !status.success() {
-        return Err(Error::PushHookRejected { remote_name: remote_name.to_owned() });
+        return Err(Error::PushHookRejected {
+            remote_name: remote_name.to_owned(),
+            hook: HOOK_NAME.to_owned(),
+            stderr,
+        });
     }
     Ok(None)
 }
@@ -164,6 +175,21 @@ fn hook_path(
         None => repo.commondir().join(DEFAULT_HOOK_DIRECTORY),
     };
     Ok(directory.join(HOOK_NAME))
+}
+
+fn hook_failed() -> Error {
+    Error::Validation { reason: FAILED.to_owned() }
+}
+
+fn bounded_output(mut stream: impl Read) -> io::Result<String> {
+    let mut captured = Vec::new();
+    (&mut stream).take(HOOK_STDERR_LIMIT_BYTES).read_to_end(&mut captured)?;
+    io::copy(&mut stream, &mut io::sink())?;
+    let text: String = String::from_utf8_lossy(&captured)
+        .chars()
+        .map(|character| if character.is_control() { CONTROL_REPLACEMENT } else { character })
+        .collect();
+    Ok(text.trim().to_owned())
 }
 
 fn unread_input(error: std::io::Error) -> Result<(), Error> {

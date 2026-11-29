@@ -637,6 +637,8 @@ pub enum Command {
         all_remotes: bool,
         #[arg(help = "Require this remote branch tip before pushing", long, value_name = OID_VALUE, value_parser = crate::parse_text)]
         expected_remote_oid: Option<String>,
+        #[arg(help = "Skip the repository pre-push hook", long, conflicts_with = "delete")]
+        no_verify: bool,
         #[command(flatten)]
         token: transport::TokenArgs,
     },
@@ -1208,8 +1210,8 @@ async fn dispatch(
             transport::fetch(target, remote_name, prune, no_tags, &token).await
         }
         Command::Pull { policy, token } => transport::pull(target, policy, &token).await,
-        Command::Push { all_remotes: true, expected_remote_oid, token, .. } => {
-            transport::push_all_remotes(target, expected_remote_oid, &token).await
+        Command::Push { all_remotes: true, expected_remote_oid, no_verify, token, .. } => {
+            transport::push_all_remotes(target, expected_remote_oid, no_verify, &token).await
         }
         Command::Push {
             remote_name,
@@ -1217,6 +1219,7 @@ async fn dispatch(
             set_upstream,
             delete,
             expected_remote_oid,
+            no_verify,
             token,
             ..
         } => {
@@ -1227,6 +1230,7 @@ async fn dispatch(
                 set_upstream,
                 delete,
                 expected_remote_oid,
+                no_verify,
                 &token,
             )
             .await

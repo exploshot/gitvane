@@ -104,12 +104,14 @@ fn push_dispatch_prefers_origin_and_never_forces() {
     let plan = model(RepositoryCommandOptions::default())
         .run(CommandKind::Push, &remotes(), Some(BRANCH))
         .unwrap();
-    let TransportOperation::Push { request } = plan.operation else {
+    let TransportOperation::PushRefspec { request } = plan.operation else {
         panic!("expected push");
     };
     assert_eq!(request.remote_name, "origin");
-    assert_eq!(request.branch_name, BRANCH);
-    assert!(!request.force);
+    assert_eq!(request.source_branch, BRANCH);
+    assert_eq!(request.destination_branch, BRANCH);
+    assert_eq!(request.expected_remote_oid, None);
+    assert!(!request.no_verify);
 }
 
 #[test]
@@ -185,7 +187,7 @@ fn push_warnings_map_to_the_legacy_copy() {
         PushWarning::IgnoredHook { path: "pre-push".to_owned() },
         PushWarning::TrackingRefStale,
     ]);
-    let report = plan.report(TransportResult::Push(outcome)).unwrap();
+    let report = plan.report(TransportResult::PushRefspec(outcome)).unwrap();
     assert_eq!(report.tone, MessageSeverity::Warning);
     assert_eq!(
         report.details,
@@ -194,7 +196,7 @@ fn push_warnings_map_to_the_legacy_copy() {
             copy::PUSH_TRACKING_REF_STALE.to_owned(),
         ]
     );
-    let clean = plan.report(TransportResult::Push(push_outcome(Vec::new()))).unwrap();
+    let clean = plan.report(TransportResult::PushRefspec(push_outcome(Vec::new()))).unwrap();
     assert_eq!(clean.tone, MessageSeverity::Info);
     assert!(clean.details.is_empty());
 }
@@ -205,10 +207,10 @@ fn outcomes_that_do_not_match_the_request_are_rejected() {
     let push = commands.run(CommandKind::Push, &remotes(), Some(BRANCH)).unwrap();
     let mut wrong_branch = push_outcome(Vec::new());
     wrong_branch.branch_name = "other".to_owned();
-    assert!(push.report(TransportResult::Push(wrong_branch)).is_err());
+    assert!(push.report(TransportResult::PushRefspec(wrong_branch)).is_err());
     let mut bad_oid = push_outcome(Vec::new());
     bad_oid.local_oid = "xyz".to_owned();
-    assert!(push.report(TransportResult::Push(bad_oid)).is_err());
+    assert!(push.report(TransportResult::PushRefspec(bad_oid)).is_err());
     let mismatched = TransportResult::Fetch(FetchOutcome {
         remote_name: "origin".to_owned(),
         updates: Vec::new(),
@@ -311,7 +313,11 @@ fn pull_outcome_for_another_branch_or_remote_is_rejected() {
 
 #[test]
 fn hook_rejected_push_has_its_own_failure_summary() {
-    let hook = Error::PushHookRejected { remote_name: "origin".to_owned() };
+    let hook = Error::PushHookRejected {
+        remote_name: "origin".to_owned(),
+        hook: "pre-push".to_owned(),
+        stderr: String::new(),
+    };
     assert_eq!(CommandKind::Push.failure(&hook), copy::PUSH_HOOK_REJECTED);
     let git = Error::Git { operation: "push", detail: "failed".to_owned() };
     assert_eq!(CommandKind::Push.failure(&git), copy::PUSH_FAILED);

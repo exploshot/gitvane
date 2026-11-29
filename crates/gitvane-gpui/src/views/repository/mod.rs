@@ -3304,6 +3304,7 @@ impl RepositoryView {
                         remotes: &data.remotes,
                         branch: data.current_branch(),
                         upstream: data.current_upstream(),
+                        no_verify: self.commands.push_no_verify(),
                     }),
                     _ => None,
                 }),

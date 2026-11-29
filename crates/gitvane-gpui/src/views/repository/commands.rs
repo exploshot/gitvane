@@ -91,6 +91,7 @@ impl RepositoryView {
             }
             CommandAction::TogglePrune => self.commands.toggle_prune(),
             CommandAction::ToggleTags => self.commands.toggle_tags(),
+            CommandAction::ToggleNoVerify => self.commands.toggle_no_verify(),
             CommandAction::SetPolicy(policy) => self.commands.set_policy(policy),
             CommandAction::Close => self.commands.close(),
             CommandAction::Retry => self.reload_remotes(cx),

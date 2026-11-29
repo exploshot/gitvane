@@ -26,6 +26,7 @@ pub const COMMAND_NO_REMOTE: &str = "No remote is configured; choose one in the 
 pub const COMMAND_REMOTE_LABEL: &str = "Remote";
 pub const COMMAND_PRUNE_LABEL: &str = "Prune deleted remote references";
 pub const COMMAND_TAGS_LABEL: &str = "Download tags";
+pub const COMMAND_NO_VERIFY_LABEL: &str = "Skip the pre-push hook";
 pub const COMMAND_POLICY_LABEL: &str = "Integration policy";
 pub const POLICY_FAST_FORWARD_ONLY: &str = "Fast-forward only";
 pub const POLICY_MERGE: &str = "Merge upstream changes";

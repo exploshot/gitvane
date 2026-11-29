@@ -197,6 +197,7 @@ pub async fn push(
     set_upstream: bool,
     delete: bool,
     expected_remote_oid: Option<String>,
+    no_verify: bool,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let (request, local_branches) = match (remote, branch) {
@@ -210,6 +211,7 @@ pub async fn push(
                 source_branch,
                 destination_branch,
                 expected_remote_oid,
+                no_verify,
             };
             (request, Some(push_branch_refs(target).await?))
         }
@@ -221,6 +223,7 @@ pub async fn push(
                 source_branch: configured.source_branch,
                 destination_branch: configured.destination_branch,
                 expected_remote_oid,
+                no_verify,
             };
             (request, None)
         }
@@ -231,6 +234,7 @@ pub async fn push(
 pub async fn push_all_remotes(
     target: &Target,
     expected_remote_oid: Option<String>,
+    no_verify: bool,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let remotes = target.read(ReadOperation::Remotes {}).await?;
@@ -259,6 +263,7 @@ pub async fn push_all_remotes(
             source_branch: configured.source_branch.clone(),
             destination_branch,
             expected_remote_oid: expected_remote_oid.clone(),
+            no_verify,
         };
         let attempt = async {
             if remote.name != configured.remote_name {

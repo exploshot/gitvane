@@ -143,6 +143,7 @@ struct PushTarget<'a> {
     force: bool,
     expected_oid: Option<Oid>,
     allow_non_branch_source: bool,
+    no_verify: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1134,6 +1135,7 @@ pub fn push_branch_with_checkpoint(
             force: request.force,
             expected_oid: None,
             allow_non_branch_source: false,
+            no_verify: false,
         },
         source,
         checkpoint,
@@ -1171,6 +1173,7 @@ pub fn push_refspec_with_checkpoint(
             force: false,
             expected_oid: expected,
             allow_non_branch_source: true,
+            no_verify: request.no_verify,
         },
         source,
         checkpoint,
@@ -1292,18 +1295,22 @@ fn push_named_branch_with_checkpoint(
         });
     }
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
-    let warning = pre_push_hook::run(
-        &repo,
-        environment,
-        &remote_name,
-        &session.url,
-        pre_push_hook::PushRefs {
-            local_ref: Some(&source_ref),
-            local_oid: Some(local_oid),
-            remote_ref: &destination_ref,
-            remote_oid: advertised_oid,
-        },
-    )?;
+    let warning = if target.no_verify {
+        None
+    } else {
+        pre_push_hook::run(
+            &repo,
+            environment,
+            &remote_name,
+            &session.url,
+            pre_push_hook::PushRefs {
+                local_ref: Some(&source_ref),
+                local_oid: Some(local_oid),
+                remote_ref: &destination_ref,
+                remote_oid: advertised_oid,
+            },
+        )?
+    };
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);

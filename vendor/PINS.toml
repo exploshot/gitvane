@@ -5,7 +5,7 @@ repository = "https://github.com/longbridge/gpui-component"
 rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "cff6377e30f0c857681662e7edc7286bf30f5606033390401b0706d7bd930833"
-local_patch = "search_match and search_match_active editor colours replace the selection-derived match fills (NGG-3240)"
+local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills (NGG-3240, NGG-3299)"
 
 [[crate]]
 name = "gpui-component"
@@ -14,7 +14,7 @@ repository = "https://github.com/longbridge/gpui-component"
 rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "45bbfdba0efa392190f2fd446ec311325302eb047d5ce45dc1bcf189cb18f5eb"
-local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-3206); search_match and search_match_active theme colours (NGG-3240)"
+local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-3206); search_match and search_match_active theme colours (NGG-3240, NGG-3299)"
 
 [[crate]]
 name = "gpui-component-macros"

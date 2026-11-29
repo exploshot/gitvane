@@ -229,9 +229,9 @@ pub struct ThemeColor {
     pub secondary_hover: Hsla,
     /// Input selection background color.
     pub selection: Hsla,
-    /// Code editor search match background color.
+    /// Code editor search match outline color.
     pub search_match: Hsla,
-    /// Code editor active search match background color.
+    /// Code editor active search match outline color.
     pub search_match_active: Hsla,
     /// Sidebar background color.
     pub sidebar: Hsla,

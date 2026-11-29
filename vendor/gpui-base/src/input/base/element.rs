@@ -51,6 +51,9 @@ fn diagnostic_highlight_style(
 const BOTTOM_MARGIN_ROWS: usize = 3;
 pub(super) const RIGHT_MARGIN: Pixels = px(10.);
 pub(super) const LINE_NUMBER_RIGHT_MARGIN: Pixels = px(6.);
+const RANGE_FRAME_STROKE: Pixels = px(1.);
+const SEARCH_MATCH_ACTIVE_FRAME_STROKE: Pixels = px(2.);
+const HOVER_HIGHLIGHT_SATURATION: f32 = 0.1;
 const FOLD_ICON_WIDTH: Pixels = px(14.);
 const FOLD_ICON_HITBOX_WIDTH: Pixels = px(18.);
 /// Space between the gutter decoration strip and the line numbers.
@@ -1112,6 +1115,7 @@ impl<M: InputModeKind> TextElement<M> {
         let state = self.state.read(cx);
         let mut fills = Vec::new();
         let mut frames = Vec::new();
+        let mut frame_specs = Vec::new();
         // Query separate buffer spans across folds instead of scanning annotations
         // in the hidden text between the first and last visible buffer offsets.
         let mut visible_spans: Vec<Range<usize>> = Vec::new();
@@ -1141,67 +1145,62 @@ impl<M: InputModeKind> TextElement<M> {
                 }
                 RangeDecorationStyle::Frame => {
                     let color = decoration.color().unwrap_or(state.editor_style.foreground);
-                    let Some(corners) = Self::layout_range_corners(decoration.range(), last_layout)
-                    else {
-                        continue;
-                    };
-                    let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
-                    let corners = pad_frame_corners(&corners, px(1.));
-                    let points = frame_outline_points(&corners)
-                        .into_iter()
-                        .map(|point| origin + point)
-                        .collect::<Vec<_>>();
-                    let (stroke_width, points) =
-                        snap_frame_outline(&points, px(1.), window.scale_factor());
-                    let points = clamp_frame_to_content_mask(points, stroke_width, content_mask);
-                    let Some(first) = points.first().copied() else {
-                        continue;
-                    };
-                    let mut builder = gpui::PathBuilder::stroke(stroke_width);
-                    builder.move_to(first);
-                    for point in points.iter().skip(1) {
-                        builder.line_to(*point);
-                    }
-                    builder.close();
-                    if let Ok(path) = builder.build() {
-                        frames.push((path, color));
-                    }
+                    frame_specs.push((decoration.range().clone(), RANGE_FRAME_STROKE, color));
                 }
             }
         }
-        (fills, frames)
-    }
-
-    fn layout_search_matches(
-        &self,
-        last_layout: &LastLayout,
-        bounds: &Bounds<Pixels>,
-        cx: &mut App,
-    ) -> Vec<(Path<Pixels>, bool)> {
-        let state = self.state.read(cx);
-        if !state.search_session.is_active() {
-            return vec![];
-        }
-        let ranges = state.search_session.matcher.matched_ranges();
-        let current_match_ix = state.search_session.matcher.current_match_index();
-
-        // Matches are sorted and do not overlap, so only the ones that reach
-        // into the visible range need a layout.
-        let visible_range = &last_layout.visible_range_offset;
-        let first = ranges.partition_point(|range| range.end <= visible_range.start);
-        let mut paths = Vec::new();
-        for (index, range) in ranges
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take_while(|(_, range)| range.start < visible_range.end)
-        {
-            if let Some(path) = Self::layout_match_range(range.clone(), last_layout, bounds) {
-                paths.push((path, current_match_ix == index));
+        if state.search_session.is_active() {
+            let ranges = state.search_session.matcher.matched_ranges();
+            let current_match_ix = state.search_session.matcher.current_match_index();
+            let visible_range = &last_layout.visible_range_offset;
+            let first = ranges.partition_point(|range| range.end <= visible_range.start);
+            for (index, range) in ranges
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take_while(|(_, range)| range.start < visible_range.end)
+            {
+                frame_specs.push(if current_match_ix == index {
+                    (
+                        range.clone(),
+                        SEARCH_MATCH_ACTIVE_FRAME_STROKE,
+                        state.editor_style.search_match_active,
+                    )
+                } else {
+                    (
+                        range.clone(),
+                        RANGE_FRAME_STROKE,
+                        state.editor_style.search_match,
+                    )
+                });
             }
         }
-
-        paths
+        for (range, stroke, color) in frame_specs {
+            let Some(corners) = Self::layout_range_corners(&range, last_layout) else {
+                continue;
+            };
+            let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
+            let corners = pad_frame_corners(&corners, px(1.));
+            let points = frame_outline_points(&corners)
+                .into_iter()
+                .map(|point| origin + point)
+                .collect::<Vec<_>>();
+            let (stroke_width, points) = snap_frame_outline(&points, stroke, window.scale_factor());
+            let points = clamp_frame_to_content_mask(points, stroke_width, content_mask);
+            let Some(first) = points.first().copied() else {
+                continue;
+            };
+            let mut builder = gpui::PathBuilder::stroke(stroke_width);
+            builder.move_to(first);
+            for point in points.iter().skip(1) {
+                builder.line_to(*point);
+            }
+            builder.close();
+            if let Ok(path) = builder.build() {
+                frames.push((path, color));
+            }
+        }
+        (fills, frames)
     }
 
     fn layout_hover_highlight(
@@ -2751,7 +2750,6 @@ pub(super) struct PrepaintState {
     current_row: Option<usize>,
     selection_paths: Vec<Path<Pixels>>,
     hover_highlight_path: Option<Path<Pixels>>,
-    search_match_paths: Vec<(Path<Pixels>, bool)>,
     document_color_paths: Vec<(Path<Pixels>, Hsla)>,
     range_decoration_fills: Vec<(Path<Pixels>, Hsla)>,
     range_decoration_frames: Vec<(Path<Pixels>, Hsla)>,
@@ -3402,7 +3400,6 @@ impl<M: InputModeKind> Element for TextElement<M> {
             state.prepaint_caret_geometry = caret_geometry;
         });
 
-        let search_match_paths = self.layout_search_matches(&last_layout, &mut bounds, cx);
         let selection_paths = self.layout_selections(&last_layout, &mut bounds, window, cx);
         let hover_highlight_path = self.layout_hover_highlight(&last_layout, &mut bounds, cx);
         let document_color_paths =
@@ -3527,7 +3524,6 @@ impl<M: InputModeKind> Element for TextElement<M> {
             cursor_scroll_offset,
             current_row,
             selection_paths,
-            search_match_paths,
             hover_highlight_path,
             hover_definition_hitbox,
             document_color_paths,
@@ -3675,18 +3671,9 @@ impl<M: InputModeKind> Element for TextElement<M> {
         // Paint selections
         if window.is_window_active() {
             let secondary_selection = Hsla {
-                s: 0.1,
+                s: HOVER_HIGHLIGHT_SATURATION,
                 ..editor_style.selection
             };
-            for (path, is_active) in prepaint.search_match_paths.iter() {
-                let color = if *is_active {
-                    editor_style.search_match_active
-                } else {
-                    editor_style.search_match
-                };
-                window.paint_path(path.clone(), color);
-            }
-
             for path in prepaint.selection_paths.drain(..) {
                 window.paint_path(path, editor_style.selection);
             }

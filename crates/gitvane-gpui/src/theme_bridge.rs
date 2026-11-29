@@ -4,8 +4,7 @@ use gpui_component::{Theme, ThemeMode};
 use crate::theme::Palette;
 
 const SELECTION_ALPHA: f32 = 0.45;
-const SEARCH_MATCH_ALPHA: f32 = 0.20;
-const SEARCH_MATCH_ACTIVE_ALPHA: f32 = 0.40;
+const SEARCH_MATCH_ALPHA: f32 = 0.75;
 
 fn hsla(color: u32) -> Hsla {
     rgb(color).into()
@@ -29,7 +28,7 @@ pub fn sync(palette: &Palette, cx: &mut App) {
         colors.caret = hsla(palette.text);
         colors.selection = hsla(palette.accent).opacity(SELECTION_ALPHA);
         colors.search_match = hsla(palette.accent).opacity(SEARCH_MATCH_ALPHA);
-        colors.search_match_active = hsla(palette.accent).opacity(SEARCH_MATCH_ACTIVE_ALPHA);
+        colors.search_match_active = hsla(palette.accent);
         colors.accent = hsla(palette.accent);
         colors.accent_foreground = hsla(palette.on_accent);
         colors.primary = hsla(palette.accent);

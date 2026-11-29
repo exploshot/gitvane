@@ -13,7 +13,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, clipped_line,
-    diff_text, syntax_language, wrapped_rows,
+    diff_text, syntax_language, visible_rows,
 };
 use crate::molecules::{icon_label, review_mark_toggle};
 use crate::theme;
@@ -105,7 +105,12 @@ fn note_row(note: &CardNote) -> AnyElement {
         .into_any_element()
 }
 
-fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
+fn clip_hint(text: &SharedString) -> SharedString {
+    let head: String = text.chars().take(theme::DIFF_CLIP_HINT_CHARS).collect();
+    SharedString::from(format!("{head}{}", copy::ELLIPSIS))
+}
+
+fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine], wrapped: &[usize]) -> Div {
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
     let surface = rgb(theme::palette().surface);
@@ -113,46 +118,46 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
     let anchor = |note: &CardNote| {
         shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note.line))
     };
-    let rows = shown_lines.iter().enumerate().flat_map(|(position, line)| {
-        let measured = props.rows.and_then(|rows| rows.get(position));
-        let rows = measured.map_or_else(|| wrapped_rows(&line.content), |rows| *rows);
-        let height = rows as f32 * theme::DIFF_ROW_HEIGHT_PX;
-        let text = SharedString::from(diff_text(&line.content).into_owned());
-        let clip = clipped_line(&line.content).then(|| {
-            div()
-                .absolute()
-                .right_0()
-                .bottom_0()
-                .px(px(theme::CANVAS_CARD_GAP_PX))
-                .bg(surface)
-                .text_color(rgb(theme::palette().text_muted))
-                .id(constellation_clip_id(props.index, position))
-                .hint(text.clone())
-                .child(copy::ELLIPSIS)
+    let rows =
+        shown_lines.iter().zip(wrapped).enumerate().flat_map(|(position, (line, wrapped))| {
+            let height = visible_rows(*wrapped) as f32 * theme::DIFF_ROW_HEIGHT_PX;
+            let text = SharedString::from(diff_text(&line.content).into_owned());
+            let clip = clipped_line(*wrapped).then(|| {
+                div()
+                    .absolute()
+                    .right_0()
+                    .bottom_0()
+                    .px(px(theme::CANVAS_CARD_GAP_PX))
+                    .bg(surface)
+                    .text_color(rgb(theme::palette().text_muted))
+                    .id(constellation_clip_id(props.index, position))
+                    .hint(clip_hint(&text))
+                    .child(copy::ELLIPSIS)
+            });
+            let row = div().relative().flex_none().h(px(height)).flex().child(wrapped_diff_line(
+                &[line.new_lineno.or(line.old_lineno)],
+                Some(line.origin),
+                text,
+                &emphasis,
+            ));
+            let row = row.children(clip);
+            let row = match &props.actions.comment {
+                Some(comment) => {
+                    let comment = Rc::clone(comment);
+                    hover_wash(pressable(
+                        row.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                        constellation_line_id(props.index, position),
+                        true,
+                        move |_, _, cx| comment(position, cx),
+                    ))
+                    .into_any_element()
+                }
+                None => row.into_any_element(),
+            };
+            let anchored =
+                props.review.notes.iter().filter(move |note| anchor(note) == Some(position));
+            std::iter::once(row).chain(anchored.map(note_row))
         });
-        let row = div().relative().flex_none().h(px(height)).flex().child(wrapped_diff_line(
-            &[line.new_lineno.or(line.old_lineno)],
-            Some(line.origin),
-            text,
-            &emphasis,
-        ));
-        let row = row.children(clip);
-        let row = match &props.actions.comment {
-            Some(comment) => {
-                let comment = Rc::clone(comment);
-                hover_wash(pressable(
-                    row.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                    constellation_line_id(props.index, position),
-                    true,
-                    move |_, _, cx| comment(position, cx),
-                ))
-                .into_any_element()
-            }
-            None => row.into_any_element(),
-        };
-        let anchored = props.review.notes.iter().filter(move |note| anchor(note) == Some(position));
-        std::iter::once(row).chain(anchored.map(note_row))
-    });
     let unanchored = props.review.notes.iter().filter(|note| anchor(note).is_none());
     let rows = rows.chain(unanchored.map(note_row));
     let control = (lines.len() > NEAR_DIFF_LINES).then(|| {
@@ -275,7 +280,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .child(heading)
         .child(location)
         .child(footer)
-        .children(props.lines.map(|lines| diff_block(props, lines)))
+        .children(props.lines.zip(props.rows).map(|(lines, rows)| diff_block(props, lines, rows)))
 }
 
 pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {

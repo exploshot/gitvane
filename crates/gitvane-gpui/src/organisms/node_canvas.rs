@@ -312,6 +312,10 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                 .detailed(unit, level, session.selected())
                 .then(|| (props.hunks)(node))
                 .flatten();
+            let rows = match lines {
+                Some(_) => Some(constellation?.row_counts(unit)?),
+                None => None,
+            };
             Some(
                 constellation_card(&ConstellationCard {
                     index: unit,
@@ -322,7 +326,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     rect,
                     fold,
                     lines: lines.as_deref(),
-                    rows: constellation?.row_counts(unit),
+                    rows,
                     hunk_open: constellation?.hunk_open(unit),
                     actions: CardActions { toggle_hunk, toggle_reviewed, comment },
                 })

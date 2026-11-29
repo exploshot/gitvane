@@ -44,8 +44,8 @@ const PIN_NOT_LISTED: &str = "repository is not in the recent list";
 const PIN_LIMIT_REACHED: &str = "pinned repositories would fill the recent list";
 const DUPLICATE_PATH: &str = "recent repository path occurs more than once";
 
-fn validate(entries: &[RecentRepositoryEntry]) -> Result<()> {
-    if entries.len() > RECENT_REPOSITORY_LIMIT {
+fn validate(entries: &[RecentRepositoryEntry], limit: usize) -> Result<()> {
+    if entries.len() > limit {
         return Err(Error::Validation { reason: TOO_MANY_ENTRIES.to_string() });
     }
     let mut paths = HashSet::new();
@@ -108,7 +108,7 @@ fn list(
             remote: None,
         })
         .collect::<Vec<_>>();
-    validate(&entries)?;
+    validate(&entries, RECENT_REPOSITORY_LIMIT)?;
     Ok(entries)
 }
 
@@ -141,16 +141,16 @@ pub fn replace_recent_repositories(
 ) -> Result<()> {
     engine.commit_optimistic(|snapshot| {
         let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
+        validate(entries, RECENT_REPOSITORY_LIMIT + 1)?;
         let mut kept = entries.to_vec();
-        while kept.len() > RECENT_REPOSITORY_LIMIT {
-            let evicted = kept
-                .iter()
-                .rposition(|entry| !pins.iter().any(|(_, pin)| pin.value == entry.path))
+        if kept.len() > RECENT_REPOSITORY_LIMIT {
+            let unpinned =
+                kept.iter().rposition(|entry| !pins.iter().any(|(_, pin)| pin.value == entry.path));
+            let evicted = unpinned
                 .filter(|position| *position > 0)
-                .ok_or_else(|| Error::Validation { reason: TOO_MANY_ENTRIES.to_string() })?;
+                .map_or(RECENT_REPOSITORY_LIMIT, |position| position);
             kept.remove(evicted);
         }
-        validate(&kept)?;
         let mut writes = WriteSet::new();
         writes.delete_prefix(&RECENT_REPOSITORIES, &profile_prefix(profile))?;
         stage_entries(&mut writes, profile, &kept)?;

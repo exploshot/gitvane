@@ -70,15 +70,15 @@ pub fn diff_text(content: &str) -> Cow<'_, str> {
     }
 }
 
+pub fn visible_rows(wrapped: usize) -> usize {
+    wrapped.min(theme::DIFF_MAX_WRAPPED_ROWS)
+}
+
+pub fn clipped_line(wrapped: usize) -> bool {
+    wrapped > theme::DIFF_MAX_WRAPPED_ROWS
+}
+
 pub fn wrapped_rows(content: &str) -> usize {
-    raw_rows(content).min(theme::DIFF_MAX_WRAPPED_ROWS)
-}
-
-pub fn clipped_line(content: &str) -> bool {
-    raw_rows(content) > theme::DIFF_MAX_WRAPPED_ROWS
-}
-
-fn raw_rows(content: &str) -> usize {
     let columns =
         ((CODE_COLUMN_PX / (theme::DIFF_FONT_PX * theme::DIFF_CHAR_ADVANCE_RATIO)) as usize).max(1);
     let mut rows = 1;
@@ -457,7 +457,9 @@ impl Constellation {
         let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
         let control = usize::from(total > NEAR_DIFF_LINES);
         let notes = measured.map_or(0, |rows| rows.notes);
-        let shown_rows = measured.map_or(shown, |rows| rows.rows.iter().take(shown).sum());
+        let shown_rows = measured.map_or(shown, |rows| {
+            rows.rows.iter().take(shown).map(|rows| visible_rows(*rows)).sum()
+        });
         (
             CARD_NEAR_WIDTH_PX,
             NEAR_HEADER_PX + (shown_rows + control + notes) as f32 * theme::DIFF_ROW_HEIGHT_PX,

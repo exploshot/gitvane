@@ -16,8 +16,10 @@ negative refspec excludes, as git does. `RemoteHead::name_bytes` exposes names
 without the UTF-8 panic in `RemoteHead::name`.
 
 The git-engine dependency enables vendored-libgit2 so pkg-config cannot silently
-replace these fixes with an unpatched system library. Remove these patches only
+replace these fixes with an unpatched system library. Remove these fixes only
 when upstream releases provide equivalent behavior and the transport tests pass.
+The delta is audited by diffing vendor/git2 and vendor/libgit2-sys against the
+archives below.
 
 Crates.io archive SHA-256 (Cargo.lock):
 - git2 0.21.0: `ddddbf932745a6be37109b6112d3ee09696106f848449069d3a57bba937ab82e`

@@ -791,6 +791,7 @@ pub const DIFF_MARKER_WIDTH_PX: f32 = 20.0;
 pub const DIFF_BAR_WIDTH_PX: f32 = 2.0;
 pub const DIFF_CHAR_ADVANCE_RATIO: f32 = 0.61;
 pub const DIFF_MAX_WRAPPED_ROWS: usize = 6;
+pub const DIFF_CLIP_HINT_CHARS: usize = 600;
 pub const DIFF_TAB_WIDTH: usize = 4;
 pub const DIFF_HEADER_PADDING_X_PX: f32 = 12.0;
 pub const DIFF_TOOLBAR_GAP_PX: f32 = 8.0;

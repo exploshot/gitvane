@@ -251,7 +251,7 @@ fn token() -> MergeRecoveryToken {
 #[test]
 fn merge_dispatch_targets_the_selected_branch_name() {
     let data = data();
-    let plan = context(&data, Some(FEATURE_ID), None).merge().expect("merge plan");
+    let plan = context(&data, Some(FEATURE_ID), None).merge(false).expect("merge plan");
     assert_eq!(plan.operations.len(), 1);
     assert!(matches!(
         &plan.operations[0],
@@ -263,18 +263,18 @@ fn merge_dispatch_targets_the_selected_branch_name() {
 #[test]
 fn merge_refuses_missing_current_and_unknown_selection() {
     let data = data();
-    assert_eq!(context(&data, None, None).merge().unwrap_err(), OperationRefusal::NoBranch);
+    assert_eq!(context(&data, None, None).merge(false).unwrap_err(), OperationRefusal::NoBranch);
     assert_eq!(
-        context(&data, Some("branch:ghost"), None).merge().unwrap_err(),
+        context(&data, Some("branch:ghost"), None).merge(false).unwrap_err(),
         OperationRefusal::NoBranch
     );
     assert_eq!(
-        context(&data, Some(MAIN_ID), None).merge().unwrap_err(),
+        context(&data, Some(MAIN_ID), None).merge(false).unwrap_err(),
         OperationRefusal::SameBranch
     );
     let detached = RepositoryData { branches: vec![branch("feature", false, FEATURE_OID)], ..data };
     assert_eq!(
-        context(&detached, Some(FEATURE_ID), None).merge().unwrap_err(),
+        context(&detached, Some(FEATURE_ID), None).merge(false).unwrap_err(),
         OperationRefusal::NoCurrentBranch
     );
 }

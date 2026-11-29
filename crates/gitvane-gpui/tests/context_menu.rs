@@ -19,7 +19,7 @@ use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
-const EXPECTED_BRANCH_ITEMS: usize = 29;
+const EXPECTED_BRANCH_ITEMS: usize = 30;
 const EXPECTED_REMOTE_ITEMS: usize = 22;
 const EXPECTED_COMMIT_ITEMS: usize = 22;
 const MERGE_PARENTS: usize = 2;

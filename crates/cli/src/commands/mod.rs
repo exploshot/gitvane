@@ -1223,17 +1223,9 @@ async fn dispatch(
             token,
             ..
         } => {
-            transport::push(
-                target,
-                remote_name,
-                branch,
-                set_upstream,
-                delete,
-                expected_remote_oid,
-                no_verify,
-                &token,
-            )
-            .await
+            let options =
+                transport::PushOptions { set_upstream, delete, expected_remote_oid, no_verify };
+            transport::push(target, remote_name, branch, options, &token).await
         }
         Command::Merge { command } => merge::run(target, command).await,
         Command::Lease { command } => lease::run(command, target, global).await,

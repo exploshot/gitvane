@@ -190,16 +190,21 @@ pub async fn pull(
     }
 }
 
+pub struct PushOptions {
+    pub set_upstream: bool,
+    pub delete: bool,
+    pub expected_remote_oid: Option<String>,
+    pub no_verify: bool,
+}
+
 pub async fn push(
     target: &Target,
     remote: Option<String>,
     branch: Option<String>,
-    set_upstream: bool,
-    delete: bool,
-    expected_remote_oid: Option<String>,
-    no_verify: bool,
+    options: PushOptions,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
+    let PushOptions { set_upstream, delete, expected_remote_oid, no_verify } = options;
     let (request, local_branches) = match (remote, branch) {
         (Some(remote), Some(branch)) if delete => {
             return delete_remote_branch(target, remote, branch, expected_remote_oid, token).await;

@@ -498,7 +498,7 @@ impl ManagedBackend {
                         SettingScope::Repository => {
                             let data = match &repository {
                                 Some(path) => {
-                                    Some(runtime.load(path, StartupClock::start()).await?)
+                                    Some(runtime.load(path.clone(), StartupClock::start()).await?)
                                 }
                                 None => None,
                             };

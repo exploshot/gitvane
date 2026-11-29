@@ -845,10 +845,19 @@ fn effect_inputs<'a>(
 fn live_effect_has_one_line_per_global_row_of_each_category() {
     let model = model(None);
     let mut populated = 0;
+    let mut dropped_blank = false;
     for category in EFFECT_CATEGORIES {
         let cards = live_effect(&effect_inputs(&model, Some(category), None, None)).expect("cards");
-        let expected = model.scope_rows(category).count();
+        let expected = model
+            .scope_rows(category)
+            .filter(|row| match &row.display {
+                SettingDisplay::UnsetText => false,
+                SettingDisplay::Text(text) => !text.is_empty(),
+                _ => true,
+            })
+            .count();
         assert!(expected > 0, "{category:?}");
+        dropped_blank |= model.scope_rows(category).count() > expected;
         assert_eq!(cards.len(), 1, "{category:?}");
         assert_eq!(cards[0].heading, copy::category_label(category));
         let session_lines = usize::from(matches!(category, SettingCategory::General));
@@ -856,6 +865,7 @@ fn live_effect_has_one_line_per_global_row_of_each_category() {
         populated += cards[0].lines.len();
     }
     assert!(populated >= EFFECT_CATEGORIES.len());
+    assert!(dropped_blank);
 }
 
 #[test]

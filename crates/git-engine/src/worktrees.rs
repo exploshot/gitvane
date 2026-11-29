@@ -47,7 +47,6 @@ const WORKTREE_STATE_THREAD_FAILED: &str = "worktree state read thread failed";
 const ADD_OPERATION: &str = "add";
 const ALREADY_LOCKED: &str = "worktree is already locked";
 const BLOCKER_SEPARATOR: &str = "; ";
-const BRANCH_NOT_FOUND: &str = "local branch does not exist";
 const BARE_REPOSITORY_WORKTREE: &str = "bare repositories have no worktree";
 const BRANCH_CHECKED_OUT: &str = "the branch is checked out in another worktree";
 const BRANCH_KIND: &str = "branch name";
@@ -5308,6 +5307,12 @@ fn inspect_worktree_removal(
 ) -> Result<(WorktreeState, Vec<ConsequenceBlocker>, Oid), Error> {
     validate_deletable_branch_name(&request.branch_name, operation)?;
     let target_path = resolve_worktree_path(repo, &request.worktree_path, operation)?;
+    if is_main_worktree_path(repo, &target_path)? {
+        return Err(Error::BranchMutationRefused {
+            branch_name: request.branch_name.clone(),
+            detail: MAIN_WORKTREE_NOT_REMOVABLE.to_string(),
+        });
+    }
     let worktree =
         require_linked_worktree(repo, &target_path, operation, MAIN_WORKTREE_NOT_REMOVABLE)?;
     let state = worktree_state(repo, &worktree)?;
@@ -5369,7 +5374,7 @@ fn require_local_branch<'repo>(
     match repo.find_branch(branch_name, BranchType::Local) {
         Ok(branch) => Ok(branch),
         Err(err) if err.code() == ErrorCode::NotFound => {
-            Err(invalid_worktree(operation, BRANCH_NOT_FOUND))
+            Err(Error::GitRefNotFound { operation, git_ref: branch_name.to_string() })
         }
         Err(err) => Err(git_err(operation, err)),
     }
@@ -5395,7 +5400,10 @@ fn require_linked_worktree(
 fn is_main_worktree_path(repo: &Repository, target_path: &Path) -> Result<bool, Error> {
     if repo.is_worktree() {
         let main = main_repository(repo)?;
-        return paths_match(&repository_workdir(&main)?, target_path);
+        return match main.workdir() {
+            Some(workdir) => paths_match(workdir, target_path),
+            None => Ok(false),
+        };
     }
     match repo.workdir() {
         Some(workdir) => paths_match(workdir, target_path),

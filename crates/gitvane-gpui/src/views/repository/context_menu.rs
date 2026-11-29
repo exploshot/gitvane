@@ -278,6 +278,55 @@ impl RepositoryView {
         );
     }
 
+    fn check_ancestry_of_head(&mut self, sha: String, cx: &mut Context<Self>) {
+        let checking = self.runtime.is_ancestor_of_head(self.path.clone(), sha.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_CHECKING_ANCESTRY, checking, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(is_ancestor) => {
+                        view.announce(copy::ancestry_result(&short_oid(&sha), is_ancestor), cx)
+                    }
+                    Err(error) => view.report_operation_error(copy::ANCESTRY_FAILED, &error, cx),
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn list_commits_ahead_of_head(&mut self, sha: String, cx: &mut Context<Self>) {
+        let listing = self.runtime.commits_ahead_of_head(self.path.clone(), sha.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LISTING_COMMITS_AHEAD, listing, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(commits) if commits.is_empty() => {
+                        view.announce(copy::commits_ahead_none(&short_oid(&sha)), cx)
+                    }
+                    Ok(commits) => {
+                        let lines: Vec<String> = commits
+                            .into_iter()
+                            .map(|commit| format!("{} {}", short_oid(&commit.oid), commit.subject))
+                            .collect();
+                        let summary = copy::commits_ahead_summary(&short_oid(&sha), lines.len());
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_lines(MessageSeverity::Info, summary, &lines, cx)
+                        });
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::COMMITS_AHEAD_FAILED, &error, cx)
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
         let creating = self.runtime.commit_patch(self.path.clone(), sha);
         self.spawn_tracked(
@@ -685,6 +734,8 @@ impl RepositoryView {
                 }
             }
             ContextEffect::ShowContainingBranches(sha) => self.show_containing_branches(sha, cx),
+            ContextEffect::CheckAncestryOfHead(sha) => self.check_ancestry_of_head(sha, cx),
+            ContextEffect::ListCommitsAheadOfHead(sha) => self.list_commits_ahead_of_head(sha, cx),
             ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
             ContextEffect::DeleteLocalBranches(requests) => {
                 self.delete_local_branches(requests, cx)

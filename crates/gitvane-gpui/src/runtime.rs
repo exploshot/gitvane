@@ -155,6 +155,7 @@ mod pull_request_checkout;
 mod review_drafts;
 mod review_hotspots;
 
+const HEAD_REVISION: &str = "HEAD";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
@@ -1618,6 +1619,41 @@ impl RepositoryRuntime {
                 .load(path, ReadOperation::BranchesContaining { revision })
                 .await?
                 .into_branches()
+        })
+    }
+
+    pub fn is_ancestor_of_head(&self, path: PathBuf, sha: String) -> RuntimeFuture<bool> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let head = session
+                .load(
+                    path.clone(),
+                    ReadOperation::ResolveRevision { revision: HEAD_REVISION.to_owned() },
+                )
+                .await?
+                .into_resolve_revision()?;
+            session
+                .load(path, ReadOperation::IsAncestor { ancestor_sha: sha, descendant_sha: head })
+                .await?
+                .into_is_ancestor()
+        })
+    }
+
+    pub fn commits_ahead_of_head(
+        &self,
+        path: PathBuf,
+        sha: String,
+    ) -> RuntimeFuture<Vec<shared_types::ChangelogEntry>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let report = session
+                .load(
+                    path,
+                    ReadOperation::Changelog { from_ref: HEAD_REVISION.to_owned(), to_ref: sha },
+                )
+                .await?
+                .into_changelog()?;
+            Ok(report.groups.into_iter().flat_map(|group| group.commits).collect())
         })
     }
 

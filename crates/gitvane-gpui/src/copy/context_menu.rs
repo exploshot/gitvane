@@ -17,6 +17,29 @@ pub fn remote_branch_deleted(remote: &str, branch: &str) -> String {
 }
 pub const MENU_REBASE_FROM_HERE: &str = "Rebase interactively from here\u{2026}";
 pub const MENU_BRANCHES_CONTAINING: &str = "Show branches containing this commit";
+pub const MENU_IS_ANCESTOR_OF_HEAD: &str = "Is ancestor of HEAD";
+pub const MENU_COMMITS_AHEAD_OF_HEAD: &str = "List commits not in HEAD";
+pub const JOB_CHECKING_ANCESTRY: &str = "Checking whether the commit is an ancestor of HEAD";
+pub const ANCESTRY_FAILED: &str = "Could not check whether the commit is an ancestor of HEAD";
+pub const JOB_LISTING_COMMITS_AHEAD: &str = "Listing the commits not in HEAD";
+pub const COMMITS_AHEAD_FAILED: &str = "Could not list the commits not in HEAD";
+
+pub fn ancestry_result(sha: &str, is_ancestor: bool) -> String {
+    if is_ancestor {
+        format!("{sha} is an ancestor of HEAD")
+    } else {
+        format!("{sha} is not an ancestor of HEAD")
+    }
+}
+
+pub fn commits_ahead_none(sha: &str) -> String {
+    format!("{sha} adds no commits beyond HEAD")
+}
+
+pub fn commits_ahead_summary(sha: &str, count: usize) -> String {
+    format!("{} in {sha} but not in HEAD", plural(count, "commit", "commits"))
+}
+
 pub const JOB_FINDING_CONTAINING_BRANCHES: &str = "Finding branches containing the commit";
 pub const CONTAINING_BRANCHES_FAILED: &str = "Could not list the branches containing the commit";
 

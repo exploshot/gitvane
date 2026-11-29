@@ -1509,10 +1509,6 @@ async fn github_cloud_and_enterprise_mapping_preserve_forks_heads_and_permission
         transport.assert_exhausted(2);
         let requests = transport.requests.lock().unwrap();
         assert!(requests.iter().all(|request| instance.origin().contains(request.url())));
-        assert!(matches!(
-            adapter.review_threads(),
-            CapabilityOutcome::Unavailable { capability: Capability::ReviewThreads, .. }
-        ));
     }
 }
 

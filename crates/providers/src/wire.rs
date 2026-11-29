@@ -246,14 +246,20 @@ pub struct OutgoingChangeRequest {
 }
 
 impl OutgoingChangeRequest {
-    pub fn new(source_branch: &str, target_branch: &str, title: &str, body: &str) -> Result<Self> {
+    pub fn new(
+        source_branch: &str,
+        target_branch: &str,
+        title: &str,
+        body: &str,
+        body_field: &str,
+    ) -> Result<Self> {
+        let pre_send = |error: Error| error.with_dispatch_phase(DispatchPhase::PreSend);
         Ok(Self {
-            source_branch: ref_name(source_branch, "source_branch")?,
-            target_branch: ref_name(target_branch, "target_branch")?,
-            title: outgoing_prose(title, "title")?,
-            body: outgoing_prose(body, "body")?,
+            source_branch: ref_name(source_branch, "source_branch").map_err(pre_send)?,
+            target_branch: ref_name(target_branch, "target_branch").map_err(pre_send)?,
+            title: outgoing_prose(title, "title").map_err(pre_send)?,
+            body: outgoing_prose(body, body_field).map_err(pre_send)?,
         })
-        .map_err(|error: Error| error.with_dispatch_phase(DispatchPhase::PreSend))
     }
 }
 

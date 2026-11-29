@@ -641,10 +641,6 @@ impl GithubAdapter {
         map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, parse_comment)
     }
 
-    pub fn review_threads(&self) -> CapabilityOutcome<Vec<ReviewThread>> {
-        CapabilityOutcome::unavailable(Capability::ReviewThreads)
-    }
-
     pub async fn check_runs(
         &self,
         repository: &RepositoryIdentity,
@@ -951,7 +947,8 @@ impl GithubAdapter {
         body: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let request = wire::OutgoingChangeRequest::new(source_branch, target_branch, title, body)?;
+        let request =
+            wire::OutgoingChangeRequest::new(source_branch, target_branch, title, body, "body")?;
         let mut path = pre_send(self.repository_path(repository).await)?;
         path.push("pulls".into());
         let outcome = self

@@ -93,14 +93,10 @@ pub fn require_remote_url_linked(
 ) -> Result<(), Error> {
     let identity = providers::parse_remote_repository_identity(remote_url)
         .map_err(|_| start_refused::<Error>(PullRequestStartRejection::RemoteNotLinked))?;
-    let remote = RemoteRepositoryIdentitySnapshot {
-        remote_name: String::new(),
-        host: identity.host().to_string(),
-        port: identity.port(),
-        is_ssh: identity.is_ssh(),
-        full_path: identity.full_path(),
-    };
-    if remote_matches_repository(&remote, host, provider_origin_port(origin)?, full_path) {
+    if identity.host().eq_ignore_ascii_case(host)
+        && ports_match(identity.port(), provider_origin_port(origin)?, identity.is_ssh())
+        && identity.full_path().eq_ignore_ascii_case(full_path)
+    {
         Ok(())
     } else {
         Err(start_refused(PullRequestStartRejection::RemoteNotLinked))

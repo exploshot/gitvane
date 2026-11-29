@@ -1133,8 +1133,13 @@ impl GitlabAdapter {
         description: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let request =
-            wire::OutgoingChangeRequest::new(source_branch, target_branch, title, description)?;
+        let request = wire::OutgoingChangeRequest::new(
+            source_branch,
+            target_branch,
+            title,
+            description,
+            "description",
+        )?;
         let title =
             if draft { format!("{GITLAB_DRAFT_PREFIX}{}", request.title) } else { request.title };
         let mut path = self

@@ -657,11 +657,6 @@ impl DashboardView {
         }
     }
 
-    fn set_pinned(&mut self, pinned: HashSet<String>, cx: &mut Context<Self>) {
-        self.pinned = pinned;
-        cx.notify();
-    }
-
     fn toggle_pin(&mut self, path: String, cx: &mut Context<Self>) {
         let changing = self.runtime.set_pinned(path.clone(), !self.pinned.contains(&path));
         Self::spawn_pins(changing, copy::PIN_FAILED, &self.messages, cx);
@@ -836,7 +831,10 @@ async fn settle_pins(
     match pending.await {
         Ok(pinned) => {
             if let Some(view) = view.upgrade() {
-                view.update(cx, |view, cx| view.set_pinned(pinned, cx));
+                view.update(cx, |view, cx| {
+                    view.pinned = pinned;
+                    cx.notify();
+                });
             }
         }
         Err(error) => Notice::failure(failure, &error).deliver(messages, cx),

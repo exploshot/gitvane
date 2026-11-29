@@ -95,7 +95,7 @@ fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Ve
     model
         .scope_rows(category)
         .filter(|row| match &row.display {
-            SettingDisplay::UnsetText => false,
+            SettingDisplay::UnsetToggle | SettingDisplay::UnsetText => false,
             SettingDisplay::Text(text) => !text.is_empty(),
             _ => true,
         })

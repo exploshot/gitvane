@@ -240,6 +240,11 @@ pub const EFFECT_STORE_SNAPSHOT: &str = "Counts reflect the latest read of the c
 pub const EFFECT_DISK: &str = "Disk usage unavailable";
 pub const EFFECT_DISK_REASON: &str = "The store reports record counts, not disk usage in bytes.";
 pub const EFFECT_APPLICATION: &str = "This installation";
+pub const EFFECT_ACCOUNTS: &str = "Connected accounts";
+pub const EFFECT_WORKTREE_PARENT: &str = "Parent directory";
+pub const EFFECT_WORKTREE_PARENT_DEFAULT: &str = "Beside the repository folder";
+pub const EFFECT_WORKTREE_PREFIX: &str = "Branch prefix";
+pub const EFFECT_WORKTREE_PREFIX_NONE: &str = "None, new branches keep the name you give them";
 pub const SETTINGS_SESSION_READ_FAILED: &str = "Could not read the saved session for Settings";
 pub const SETTINGS_SESSION_READ_GROUP: &str = "settings-session-read";
 const EFFECT_LINE_SEPARATOR: &str = ": ";
@@ -274,6 +279,28 @@ pub fn number_range(bounds: &NumberBounds) -> String {
         number_value(bounds.unit, bounds.max),
         number_value(bounds.unit, bounds.default)
     )
+}
+
+pub fn effect_accounts(count: usize) -> String {
+    super::plural(count, "account", "accounts")
+}
+
+pub fn effect_density(value: &str) -> Option<&'static str> {
+    match value {
+        "comfortable" => Some("Rows and panels use the standard spacing."),
+        "compact" => Some("Rows and panels are tighter, so more fit on screen."),
+        "spacious" => Some("Rows and panels have extra room around them."),
+        _ => None,
+    }
+}
+
+pub fn effect_theme(value: &str) -> Option<&'static str> {
+    match value {
+        "system" => Some("The interface follows the operating system appearance."),
+        "light" => Some("The interface always uses the light theme."),
+        "dark" => Some("The interface always uses the dark theme."),
+        _ => None,
+    }
 }
 
 pub fn effect_line(label: &str, value: &str) -> String {

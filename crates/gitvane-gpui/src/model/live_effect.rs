@@ -22,6 +22,17 @@ const STORAGE_ROW_TITLES: [&str; 4] = [
     copy::STORAGE_SESSION_ROWS,
 ];
 
+const APPEARANCE_EFFECTS: [(&str, fn(&str) -> Option<&'static str>); 2] =
+    [("appearance.density", copy::effect_density), ("appearance.theme", copy::effect_theme)];
+const WORKTREE_FALLBACKS: [(&str, &str, &str); 2] = [
+    (
+        "worktrees.defaultParentTemplate",
+        copy::EFFECT_WORKTREE_PARENT,
+        copy::EFFECT_WORKTREE_PARENT_DEFAULT,
+    ),
+    ("worktrees.branchPrefix", copy::EFFECT_WORKTREE_PREFIX, copy::EFFECT_WORKTREE_PREFIX_NONE),
+];
+
 const GENERIC_CATEGORIES: [SettingCategory; 7] = [
     SettingCategory::General,
     SettingCategory::Appearance,
@@ -111,6 +122,36 @@ fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Ve
         .collect()
 }
 
+fn appearance_lines(model: &SettingsModel) -> Result<Vec<String>> {
+    let mut lines = category_lines(model, SettingCategory::Appearance)?;
+    for (key, describe) in APPEARANCE_EFFECTS {
+        match model.display(key).ok_or(missing(key))? {
+            SettingDisplay::Choice { current, .. } => {
+                lines.push(describe(current).ok_or(mismatch(key))?.to_owned());
+            }
+            _ => return Err(mismatch(key)),
+        }
+    }
+    Ok(lines)
+}
+
+fn worktree_lines(model: &SettingsModel) -> Result<Vec<String>> {
+    let mut lines = category_lines(model, SettingCategory::Worktrees)?;
+    for row in model.scope_rows(SettingCategory::Worktrees) {
+        let unset = match &row.display {
+            SettingDisplay::Text(text) => text.is_empty(),
+            SettingDisplay::UnsetText => true,
+            _ => false,
+        };
+        if let Some((_, label, fallback)) =
+            WORKTREE_FALLBACKS.iter().find(|(key, ..)| *key == row.descriptor.key).filter(|_| unset)
+        {
+            lines.push(copy::effect_line(label, fallback));
+        }
+    }
+    Ok(lines)
+}
+
 fn session_effect(inputs: &EffectInputs<'_>) -> Result<Option<String>> {
     let restore = inputs.model.display(RESTORE_SESSION_KEY).ok_or(missing(RESTORE_SESSION_KEY))?;
     match (restore, inputs.saved_tabs) {
@@ -161,6 +202,8 @@ fn category_card(inputs: &EffectInputs<'_>, category: SettingCategory) -> Result
             lines.extend(session_effect(inputs)?);
             lines
         }
+        SettingCategory::Appearance => appearance_lines(inputs.model)?,
+        SettingCategory::Worktrees => worktree_lines(inputs.model)?,
         _ => category_lines(inputs.model, category)?,
     };
     Ok(EffectCard { heading: copy::category_label(category), lines })
@@ -234,12 +277,14 @@ fn page_cards(
                 ),
             ],
         }]),
-        (ManagedPage::EngineRemotes, _) if inputs.model.scope() == SettingScope::Repository => {
-            Ok(vec![EffectCard {
-                heading: copy::SIGNING_EFFECTIVE_GROUP,
-                lines: engine_lines(inputs, state)?,
-            }])
-        }
+        (ManagedPage::GitAccounts, ManagedState::Loaded(rows)) => Ok(vec![EffectCard {
+            heading: copy::EFFECT_ACCOUNTS,
+            lines: vec![copy::effect_accounts(rows.len())],
+        }]),
+        (ManagedPage::EngineRemotes, _) => Ok(vec![EffectCard {
+            heading: copy::SIGNING_EFFECTIVE_GROUP,
+            lines: engine_lines(inputs, state)?,
+        }]),
         (ManagedPage::About, ManagedState::Loaded(rows)) => storage_cards(rows),
         _ => Ok(Vec::new()),
     }

@@ -5,7 +5,7 @@ use gpui_component::input::InputState;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, MouseDownHandler,
     SurfaceVariant, TextEditHandler, TooltipExt, badge, button, count_badge, heading, icon_button,
-    input_field, meta_text, muted_text, skeleton_line, surface, text_input, toggle,
+    inline_row, input_field, meta_text, muted_text, skeleton_line, surface, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -28,7 +28,7 @@ use crate::model::{
     WindowField, stack_label,
 };
 use crate::molecules::{
-    DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card, inline_row,
+    DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
     multiplan_queue_row, panel_header, selectable_tab, step_circle,
 };
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
@@ -571,12 +571,11 @@ fn window_editor(
         )
         .child(inline_row().children((0_i32..).zip(copy::MULTIPLAN_WEEKDAYS).map(
             |(day, label)| {
-                let handler: ClickHandler = if busy { Box::new(|_, _, _| {}) } else { on_day(day) };
                 selectable_tab(
                     prefixed_id(MULTIPLAN_WINDOW_DAY_PREFIX, &day.to_string()),
                     label,
                     tab.window_day(day),
-                    handler,
+                    on_day(day),
                 )
             },
         )))

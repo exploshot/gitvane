@@ -3,7 +3,7 @@ use gpui::{AnyElement, App, ClickEvent, ClipboardItem, Div, SharedString, Window
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconButtonKind, IconName, TextEditHandler, badge, button,
-    icon_button, meta_text, mono_text, muted_text, section_title, text_input, toggle,
+    icon_button, inline_row, meta_text, mono_text, muted_text, section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -21,7 +21,7 @@ use crate::model::{
     MultiplanQuestionView, MultiplanSummaryView, MultiplanTab, MultiplanVerifyCheckView,
     QuestionAction,
 };
-use crate::molecules::{copy_button, inline_row, labelled_pill, radio_row};
+use crate::molecules::{copy_button, radio_row};
 use crate::organisms::{detail_frame, pull_request_detail_empty};
 use crate::theme;
 
@@ -90,7 +90,11 @@ fn question(
         .flex()
         .flex_col()
         .gap_1()
-        .child(labelled_pill(view.prompt.clone(), &view.pill))
+        .child(
+            inline_row()
+                .child(meta_text(view.prompt.clone()))
+                .child(badge(view.pill.label.clone(), view.pill.tone)),
+        )
         .children(view.hint.clone().map(muted_text))
         .children(view.answer.clone().map(meta_text))
         .children(view.note.clone().map(muted_text))

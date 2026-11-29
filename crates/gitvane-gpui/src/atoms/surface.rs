@@ -85,6 +85,10 @@ pub fn dialog_actions(secondary: impl IntoElement, primary: impl IntoElement) ->
     div().flex().items_center().justify_end().gap_2().child(secondary).child(primary)
 }
 
+pub fn inline_row() -> Div {
+    div().flex().items_center().gap_2()
+}
+
 pub fn toolbar_divider() -> Div {
     div()
         .flex_none()

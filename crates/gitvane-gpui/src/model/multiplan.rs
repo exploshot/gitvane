@@ -896,6 +896,9 @@ impl MultiplanTab {
     }
 
     pub fn toggle_window_day(&mut self, day: i32) {
+        if self.busy() {
+            return;
+        }
         if let Some(index) = self.window.days.iter().position(|known| *known == day) {
             self.window.days.remove(index);
         } else {

@@ -4,12 +4,11 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb, transparent_black};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, ClickHandler, TooltipExt, avatar, badge, button, meta_text, pressable,
-    selected_wash, status_dot,
+    BadgeTone, ButtonKind, ClickHandler, TooltipExt, avatar, badge, button, inline_row, meta_text,
+    pressable, selected_wash, status_dot,
 };
 use crate::element_ids::{MULTIPLAN_ROW_ID_SUFFIX, multiplan_row_selector};
 use crate::model::MultiplanRowView;
-use crate::molecules::inline_row;
 use crate::theme;
 
 pub fn step_circle(number: usize) -> Div {

@@ -9,8 +9,8 @@ use crate::copy;
 use crate::jobs::track;
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::{
-    AskAction, GraphKey, GraphMove, MultiplanLoad, MultiplanPopover, MultiplanSection,
-    QuestionAction, available_stacks, ensure_build_started,
+    AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
+    MultiplanSection, QuestionAction, available_stacks, ensure_build_started,
 };
 use crate::organisms::CanvasAction;
 use crate::pull_requests::{
@@ -20,6 +20,39 @@ use crate::pull_requests::{
 const PROGRAMME_SUMMARIES_GROUP: &str = "programme-summaries";
 
 impl PullRequestPanel {
+    pub(super) fn multiplan_action(&mut self, action: MultiplanAction, cx: &mut Context<Self>) {
+        match action {
+            MultiplanAction::Retry => return self.open_multiplan(cx),
+            MultiplanAction::Create => return self.create_multiplan(cx),
+            MultiplanAction::StackOpen => return self.open_multiplan_stack_pick(cx),
+            MultiplanAction::Refresh => return self.refresh_multiplan_builds(cx),
+            MultiplanAction::ApplyGoal => return self.change_multiplan_goal(cx),
+            MultiplanAction::ApplyWindow => return self.change_multiplan_window(cx),
+            MultiplanAction::Pick(id) => return self.pick_multiplan_pr(&id, cx),
+            MultiplanAction::Add(id) => return self.add_multiplan_pr(&id, cx),
+            MultiplanAction::StackRepository(path) => {
+                return self.choose_multiplan_stack_repository(&path, cx);
+            }
+            MultiplanAction::StackPick(id) => return self.create_multiplan_from_stack(&id, cx),
+            MultiplanAction::Section(section) => self.multiplan.section = section,
+            MultiplanAction::EditTitle(text) => self.multiplan.set_title(text),
+            MultiplanAction::StackCancel => self.multiplan.close_stack_pick(),
+            MultiplanAction::ToggleGoal => self.multiplan.toggle_goal_editor(),
+            MultiplanAction::EditGoal(text) => self.multiplan.set_goal(text),
+            MultiplanAction::Popover(kind) => self.multiplan.toggle_popover(kind),
+            MultiplanAction::DismissPopover => self.multiplan.close_popover(),
+            MultiplanAction::EditWindow(field, text) => {
+                self.multiplan.set_window_field(field, text)
+            }
+            MultiplanAction::WindowDay(day) => self.multiplan.toggle_window_day(day),
+            MultiplanAction::WindowEnabled => self.multiplan.toggle_window_enabled(),
+            MultiplanAction::RepositoryFilter(name) => {
+                self.multiplan.toggle_repository_filter(&name)
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
         self.multiplan.selected = true;
         self.saved.set_applied(None);

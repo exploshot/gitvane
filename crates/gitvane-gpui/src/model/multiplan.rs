@@ -119,6 +119,31 @@ pub enum MultiplanSection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MultiplanAction {
+    Section(MultiplanSection),
+    Pick(String),
+    Retry,
+    EditTitle(String),
+    Create,
+    StackOpen,
+    StackCancel,
+    StackRepository(String),
+    StackPick(String),
+    Refresh,
+    Add(String),
+    ToggleGoal,
+    EditGoal(String),
+    ApplyGoal,
+    Popover(MultiplanPopover),
+    DismissPopover,
+    EditWindow(WindowField, String),
+    WindowDay(i32),
+    WindowEnabled,
+    ApplyWindow,
+    RepositoryFilter(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanGraphNodeView {
     pub row: MultiplanRowView,
     pub on_path: bool,

@@ -18,8 +18,8 @@ use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, MouseDownHandler, SearchInput, SearchKey, TextEditHandler,
-    search_key, split_gutter, split_pane_handle, typing_in_field,
+    ActionHandler, ClickHandler, SearchInput, SearchKey, TextEditHandler, search_key, split_gutter,
+    split_pane_handle, typing_in_field,
 };
 use crate::copy;
 use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
@@ -28,22 +28,21 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
 };
 use crate::model::{
-    AskAction, AskField, CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanChoice,
-    MultiplanLoad, MultiplanPopover, MultiplanSection, MultiplanTab, PullRequestBarAction,
-    PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
-    PullRequestKey, PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction,
-    QueueItem, Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedAction,
-    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, WindowField, check_items,
-    cursor_target, escape_step, filter_chips, is_browsable, pull_request_notices,
-    sync_failure_detail,
+    AskAction, AskField, CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanAction,
+    MultiplanChoice, MultiplanLoad, MultiplanTab, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestKey,
+    PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction, QueueItem,
+    Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedAction,
+    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
+    escape_step, filter_chips, is_browsable, pull_request_notices, sync_failure_detail,
 };
 use crate::organisms::{
-    BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, OverviewHandlers,
-    PanelHandlers, PullRequestCentreHandlers, PullRequestDetail, PullRequestNavHandlers,
-    PullRequestNavView, RepositoryPullRequestsHandler, SavedHandler, filter_popover,
-    multiplan_detail, multiplan_view, pull_request_centre, pull_request_detail,
-    pull_request_detail_empty, pull_request_detail_loading, pull_request_detail_pane,
-    pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
+    BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
+    PullRequestCentreHandlers, PullRequestDetail, PullRequestNavHandlers, PullRequestNavView,
+    RepositoryPullRequestsHandler, SavedHandler, filter_popover, multiplan_detail, multiplan_view,
+    pull_request_centre, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_loading, pull_request_detail_pane, pull_request_loading_card,
+    pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 use crate::shortcuts::TAB_OWNER_CONTEXT;
@@ -780,77 +779,30 @@ impl Render for PullRequestPanel {
             };
         let on_row = |row: &PullRequestRowView| on_keyed(Self::select_row, &row.key);
         let on_tab = |apply: fn(&mut MultiplanTab)| tap_multiplan(cx.entity(), apply);
-        let on_section = |section: MultiplanSection| {
-            tap_multiplan(cx.entity(), move |tab| tab.section = section)
-        };
         let on_pick = |id: &str| on_keyed(Self::pick_multiplan_pr, id);
-        let on_add = |id: &str| on_keyed(Self::add_multiplan_pr, id);
         let on_edit = |apply: fn(&mut MultiplanTab, String)| -> TextEditHandler {
             edit_multiplan(cx.entity(), apply)
-        };
-        let on_window_edit = |field: WindowField| -> TextEditHandler {
-            edit_multiplan(cx.entity(), move |tab, text| tab.set_window_field(field, text))
         };
         let on_ask_edit = |field: AskField| -> TextEditHandler {
             edit_multiplan(cx.entity(), move |tab, text| tab.set_ask_field(field, text))
         };
         let on_ask = |action: AskAction| on_value(cx.entity(), action, Self::multiplan_ask_action);
-        let on_window_day =
-            |day: i32| tap_multiplan(cx.entity(), move |tab| tab.toggle_window_day(day));
-        let on_repository_filter = |name: &str| {
-            let owned = name.to_owned();
-            tap_multiplan(cx.entity(), move |tab| tab.toggle_repository_filter(&owned))
-        };
-        let on_goal_toggle = || on_tab(MultiplanTab::toggle_goal_editor);
-        let on_popover = |kind: MultiplanPopover| {
-            tap_multiplan(cx.entity(), move |tab| tab.toggle_popover(kind))
-        };
-        let on_popover_dismiss = || -> MouseDownHandler {
-            Box::new(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.multiplan.close_popover();
-                cx.notify()
-            }))
-        };
-        let on_stack_repository =
-            |path: &str| on_keyed(Self::choose_multiplan_stack_repository, path);
-        let on_stack_pick = |id: &str| on_keyed(Self::create_multiplan_from_stack, id);
         let on_question =
             |action: QuestionAction| on_value(cx.entity(), action, Self::multiplan_question_action);
         let graph_area = self.graph_bounds.get();
         self.multiplan.settle_graph((graph_area.width, graph_area.height));
         let on_canvas: CanvasHandler = forward(cx.entity(), Self::multiplan_canvas_action);
+        let on_multiplan: ActionHandler<MultiplanAction> =
+            forward(cx.entity(), Self::multiplan_action);
         let multiplan = self.multiplan.selected.then(|| {
             multiplan_view(
                 &self.multiplan,
                 MultiplanHandlers {
-                    on_section: &on_section,
-                    on_pick: &on_pick,
-                    on_retry: on_panel(Self::open_multiplan),
-                    on_title: on_edit(MultiplanTab::set_title),
-                    on_title_enter: forward(cx.entity(), |this, _, cx| this.create_multiplan(cx)),
-                    on_create: on_panel(Self::create_multiplan),
-                    on_stack_open: on_panel(Self::open_multiplan_stack_pick),
-                    on_stack_cancel: on_tab(MultiplanTab::close_stack_pick),
-                    on_stack_repository: &on_stack_repository,
-                    on_stack_pick: &on_stack_pick,
-                    overview: OverviewHandlers {
-                        search: &multiplan_search,
-                        on_refresh: on_panel(Self::refresh_multiplan_builds),
-                        on_add: &on_add,
-                        on_goal_toggle: &on_goal_toggle,
-                        on_goal_edit: on_edit(MultiplanTab::set_goal),
-                        on_goal_apply: on_panel(Self::change_multiplan_goal),
-                        on_popover: &on_popover,
-                        on_popover_dismiss: &on_popover_dismiss,
-                        on_window_edit: &on_window_edit,
-                        on_window_day: &on_window_day,
-                        on_window_enabled: on_tab(MultiplanTab::toggle_window_enabled),
-                        on_window_apply: on_panel(Self::change_multiplan_window),
-                        on_repository_filter: &on_repository_filter,
-                        canvas_bounds: &self.graph_bounds,
-                        canvas_focus: &self.graph_focus,
-                        on_canvas: &on_canvas,
-                    },
+                    on_action: &on_multiplan,
+                    search: &multiplan_search,
+                    canvas_bounds: &self.graph_bounds,
+                    canvas_focus: &self.graph_focus,
+                    on_canvas: &on_canvas,
                 },
             )
             .into_any_element()

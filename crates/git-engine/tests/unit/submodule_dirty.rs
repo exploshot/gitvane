@@ -68,7 +68,7 @@ fn growing_candidate_consumes_actual_remaining_budget_before_next_file() {
     std::fs::write(&first, b"expanded after metadata capture").unwrap();
     let mut scan = Scan::new();
     scan.content_budget = 4;
-    resolve_candidates(candidates, &mut scan, &|| Ok(())).unwrap();
+    resolve_candidates(candidates, false, &mut scan, &|| Ok(())).unwrap();
     assert_eq!(scan.content_budget, 0);
     assert_eq!(first_cursor.stream_position().unwrap(), 5);
     assert_eq!(second_cursor.stream_position().unwrap(), 0);

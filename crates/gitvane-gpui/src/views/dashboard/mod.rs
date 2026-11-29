@@ -542,6 +542,7 @@ impl DashboardView {
 
     pub fn reopen_remote(&mut self, path: String, cx: &mut Context<Self>) {
         if let Some(endpoint) = self.live_remote_endpoint(&path) {
+            cx.emit(DashboardEvent::ReopenFailed { path, detail: None });
             self.set_current(endpoint, cx);
             return;
         }

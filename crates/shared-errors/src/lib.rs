@@ -78,6 +78,10 @@ pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 
 use std::path::PathBuf;
 
+pub const RELEASE_LAUNCHER_OWNER: &str = "release launcher";
+pub const RELEASE_LEASE_OWNER: &str = "release lease";
+pub const RELEASE_LEASE_TIMED_OUT: &str = "lease acquisition timed out";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StagedDeletionCause {
     StagedTreeDepth,

@@ -533,6 +533,8 @@ define_error_codes! {
     Error::ReviewAnalysisStale { .. } => "review_analysis_stale", Conflict,
     Error::ReviewAnalysisInventoryLimitExceeded { .. } => "review_analysis_inventory_limit_exceeded", Refused,
     Error::JobNotFound { .. } => "job_not_found", NotFound,
+    Error::ProcessStateUnavailable { owner: crate::RELEASE_LAUNCHER_OWNER, .. } => "release_launcher_unavailable", Internal,
+    Error::ProcessStateUnavailable { owner: crate::RELEASE_LEASE_OWNER, .. } => "release_lease_timed_out", Busy,
     Error::ProcessStateUnavailable { .. } => "process_state_unavailable", Unavailable,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
     Error::JobQueueDeadlineExceeded { .. } => "job_queue_deadline_exceeded", Unavailable,

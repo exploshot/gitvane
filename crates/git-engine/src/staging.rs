@@ -33,6 +33,13 @@ const IGNORED_PATHS_HEADER: &str =
     "The following paths are ignored by one of your .gitignore files:";
 const DRY_RUN_ARGS: [&str; 3] = ["add", "--dry-run", "--"];
 const STAGE_OPERATION: &str = "stage_pathspec";
+const INTENT_TO_ADD_OPERATION: &str = "intent_to_add";
+const INDEX_ADD_PATH: &str = "index_add_path";
+const UNBORN_EMBEDDED_REPOSITORY: &str = "does not have a commit checked out";
+const PATHSPEC_MAGIC_MARKER: char = ':';
+const PATHSPEC_MAGIC_OPEN: char = '(';
+const PATHSPEC_MAGIC_CLOSE: char = ')';
+const PATHSPEC_MAGIC_SEPARATOR: char = ',';
 const STAGE_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const WHOLE_REPOSITORY_PATHSPEC: &[u8] = b".";
 const LITERAL_MAGIC: &str = ":(literal)";
@@ -224,7 +231,14 @@ pub fn intent_to_add_paths_with_retry(
             }
         }
         let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
-        match run_index_git(repo, &INTENT_TO_ADD_ARGS, true, paths, operands)? {
+        match run_index_git(
+            repo,
+            INTENT_TO_ADD_OPERATION,
+            &INTENT_TO_ADD_ARGS,
+            true,
+            paths,
+            operands,
+        )? {
             IndexAttempt::Locked => return Ok(IndexAttempt::Locked),
             IndexAttempt::Complete(_) => {}
         }
@@ -243,11 +257,12 @@ pub fn intent_to_add_paths_with_retry(
 
 fn run_index_git(
     repo: &Repository,
+    operation: &'static str,
     args: &[&str],
     literal: bool,
     names: &[String],
     operands: &[impl AsRef<OsStr>],
-) -> Result<IndexAttempt<Vec<u8>>, Error> {
+) -> Result<IndexAttempt<()>, Error> {
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
@@ -261,18 +276,13 @@ fn run_index_git(
         command.env(LITERAL_PATHSPECS_ENV, LITERAL_PATHSPECS_ENABLED);
     }
     command.env(LOCALE_OVERRIDE, C_LOCALE).env_remove(LANGUAGE_OVERRIDE).args(args).args(operands);
-    let output = capture_capped_output(
-        &mut command,
-        STAGE_OPERATION,
-        STAGE_OUTPUT_BYTES,
-        STAGE_OUTPUT_BYTES,
-    )?;
+    let output = capture_capped_output(&mut command, operation, None, STAGE_OUTPUT_BYTES)?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     if stderr.contains(INDEX_LOCK_PREFIX) && stderr.contains(INDEX_LOCK_SUFFIX) {
         return Ok(IndexAttempt::Locked);
     }
     if output.status.success() {
-        return Ok(IndexAttempt::Complete(output.stdout));
+        return Ok(IndexAttempt::Complete(()));
     }
     if stderr.contains(IGNORED_PATHS_HEADER) {
         let paths = stderr
@@ -284,6 +294,9 @@ fn run_index_git(
             .collect();
         return Err(Error::StagePathIgnored { paths });
     }
+    if stderr.contains(UNBORN_EMBEDDED_REPOSITORY) {
+        return Err(Error::Staging { operation: INDEX_ADD_PATH, detail: stderr.into_owned() });
+    }
     let unmatched = names.iter().zip(operands).find(|(_, operand)| {
         let named = format!(
             "{PATHSPEC_UNMATCHED_PREFIX}{}{PATHSPEC_UNMATCHED_SUFFIX}",
@@ -293,22 +306,22 @@ fn run_index_git(
     });
     Err(match unmatched {
         Some((name, _)) => Error::StagePathspecUnmatched { path: name.clone() },
-        None => Error::Git { operation: STAGE_OPERATION, detail: stderr.into_owned() },
+        None => Error::Git { operation, detail: stderr.into_owned() },
     })
 }
 
 pub fn split_pathspec_magic(spec: &str) -> (&str, &str) {
-    let Some(rest) = spec.strip_prefix(':') else {
+    let Some(rest) = spec.strip_prefix(PATHSPEC_MAGIC_MARKER) else {
         return ("", spec);
     };
-    let magic_length = if rest.starts_with('(') {
-        match rest.find(')') {
+    let magic_length = if rest.starts_with(PATHSPEC_MAGIC_OPEN) {
+        match rest.find(PATHSPEC_MAGIC_CLOSE) {
             Some(close) => close + 1,
             None => return ("", spec),
         }
     } else {
         let flags = rest.bytes().take_while(|byte| short_magic_word(*byte).is_some()).count();
-        flags + usize::from(rest[flags..].starts_with(':'))
+        flags + usize::from(rest[flags..].starts_with(PATHSPEC_MAGIC_MARKER))
     };
     spec.split_at(1 + magic_length)
 }
@@ -318,26 +331,36 @@ fn short_magic_word(flag: u8) -> Option<&'static str> {
 }
 
 pub fn rooted_pathspec_magic(magic: &str) -> Option<String> {
-    let words: Vec<&str> = match magic.strip_prefix(":(").and_then(|list| list.strip_suffix(')')) {
-        Some(list) => list.split(',').collect(),
+    let list = magic
+        .strip_prefix(PATHSPEC_MAGIC_MARKER)
+        .and_then(|rest| rest.strip_prefix(PATHSPEC_MAGIC_OPEN))
+        .and_then(|rest| rest.strip_suffix(PATHSPEC_MAGIC_CLOSE));
+    let words: Vec<&str> = match list {
+        Some(list) => list.split(PATHSPEC_MAGIC_SEPARATOR).collect(),
         None => magic.bytes().filter_map(short_magic_word).collect(),
     };
     if words.contains(&PATHSPEC_TOP_WORD) {
         return None;
     }
     let rooted: Vec<&str> = std::iter::once(PATHSPEC_TOP_WORD).chain(words).collect();
-    Some(format!(":({})", rooted.join(",")))
+    let separator = PATHSPEC_MAGIC_SEPARATOR.to_string();
+    Some(format!(
+        "{PATHSPEC_MAGIC_MARKER}{PATHSPEC_MAGIC_OPEN}{}{PATHSPEC_MAGIC_CLOSE}",
+        rooted.join(&separator)
+    ))
 }
 
 fn git_pathspec_operand(raw: &str) -> Result<Vec<u8>, Error> {
     let spec = validated_pathspec(raw)?;
-    if spec.is_empty() {
-        return Ok(WHOLE_REPOSITORY_PATHSPEC.to_vec());
+    let (magic, body) = split_pathspec_magic(raw);
+    let validated_body = &spec[magic.len()..];
+    if validated_body.is_empty() {
+        return Ok(if magic.is_empty() { WHOLE_REPOSITORY_PATHSPEC.to_vec() } else { spec });
     }
-    if raw.as_bytes() == spec.as_slice() {
+    if validated_body == body.as_bytes() {
         return Ok(spec);
     }
-    if !split_pathspec_magic(raw).0.is_empty() {
+    if !magic.is_empty() {
         return Err(Error::Validation { reason: IDENTITY_WITH_MAGIC.to_owned() });
     }
     Ok([LITERAL_MAGIC.as_bytes(), spec.as_slice()].concat())
@@ -378,7 +401,9 @@ pub fn stage_pathspec_with_retry(
             if force { &[&FORCE_ADD_ARGS] } else { &[&DRY_RUN_ARGS, &ADD_ARGS] };
         for args in stages {
             checkpoint()?;
-            if let IndexAttempt::Locked = run_index_git(&repo, args, false, pathspecs, &operands)? {
+            if let IndexAttempt::Locked =
+                run_index_git(&repo, STAGE_OPERATION, args, false, pathspecs, &operands)?
+            {
                 return Ok(IndexAttempt::Locked);
             }
         }

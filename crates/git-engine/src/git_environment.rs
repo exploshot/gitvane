@@ -205,7 +205,7 @@ pub(crate) fn caller_fetch_values(
     let output = capture_capped_output(
         &mut command,
         FETCH_CONFIG_OPERATION,
-        MAX_FETCH_CONFIG_OUTPUT_BYTES,
+        Some(MAX_FETCH_CONFIG_OUTPUT_BYTES),
         MAX_FETCH_CONFIG_ERROR_BYTES,
     )?;
     if output.status.code() == Some(MISSING_CONFIG_EXIT)
@@ -240,25 +240,27 @@ fn spawn_error(operation: &'static str, error: &std::io::Error) -> Error {
 pub(crate) fn capture_capped_output(
     command: &mut Command,
     operation: &'static str,
-    stdout_limit: usize,
+    stdout_limit: Option<usize>,
     stderr_limit: usize,
 ) -> Result<Output, Error> {
     let mut child = command
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(if stdout_limit.is_some() { Stdio::piped() } else { Stdio::null() })
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| spawn_error(operation, &error))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| Error::Git { operation, detail: PROCESS_STDOUT_UNAVAILABLE.to_owned() })?;
     let stderr = child
         .stderr
         .take()
         .ok_or_else(|| Error::Git { operation, detail: PROCESS_STDERR_UNAVAILABLE.to_owned() })?;
     let stderr_reader = thread::spawn(move || read_capped_output(stderr, stderr_limit));
-    let stdout_result = read_capped_output(stdout, stdout_limit);
+    let stdout_result = match (child.stdout.take(), stdout_limit) {
+        (Some(stdout), Some(limit)) => read_capped_output(stdout, limit),
+        (None, Some(_)) => {
+            return Err(Error::Git { operation, detail: PROCESS_STDOUT_UNAVAILABLE.to_owned() });
+        }
+        (_, None) => Ok((Vec::new(), false)),
+    };
     let status_result = child.wait();
     let stderr_result = stderr_reader
         .join()
@@ -269,8 +271,8 @@ pub(crate) fn capture_capped_output(
         stderr_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
     let status =
         status_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
-    if stdout_exceeded {
-        return Err(Error::OutputLimitExceeded { operation, limit: stdout_limit });
+    if let (true, Some(limit)) = (stdout_exceeded, stdout_limit) {
+        return Err(Error::OutputLimitExceeded { operation, limit });
     }
     if stderr_exceeded {
         return Err(Error::OutputLimitExceeded { operation, limit: stderr_limit });

@@ -786,6 +786,13 @@ impl ReadResult {
         into_local_review_diff => LocalReviewDiff: Box<shared_types::ReadLocalPullRequestDiffOutcome>,
     );
 
+    pub fn into_log_page(self) -> Result<shared_types::GraphPage, Error> {
+        match self {
+            Self::LogPage { page, .. } => Ok(page),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() }),
+        }
+    }
+
     pub fn coupling_report(
         self,
         paths: &[String],

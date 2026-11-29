@@ -86,16 +86,16 @@ use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
 use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
-    CommitIdentity, CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest,
-    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage, GraphSeedFilter,
-    HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JiraTransition, JobId, JobProgress,
-    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
-    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
-    ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
-    ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SubmoduleInspection,
-    SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
-    WorkspaceReview,
+    CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
+    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
+    GraphPageRequest, GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead,
+    JiraTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
+    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
+    MergeRecoveryToken, OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
+    RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
+    ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
+    SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -479,6 +479,16 @@ async fn read_listing<T: Send + 'static>(
     extract: fn(ReadResult) -> Result<T>,
 ) -> Listing<T> {
     Listing::from_read(read_retried(session, path, operation, extract).await)
+}
+
+async fn resolve_head(session: &Arc<DashboardSession>, path: &Path) -> Result<String> {
+    session
+        .load(
+            path.to_path_buf(),
+            ReadOperation::ResolveRevision { revision: HEAD_REVISION.to_owned() },
+        )
+        .await?
+        .into_resolve_revision()
 }
 
 async fn read_worktree_listing(
@@ -1625,13 +1635,7 @@ impl RepositoryRuntime {
     pub fn is_ancestor_of_head(&self, path: PathBuf, sha: String) -> RuntimeFuture<bool> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let head = session
-                .load(
-                    path.clone(),
-                    ReadOperation::ResolveRevision { revision: HEAD_REVISION.to_owned() },
-                )
-                .await?
-                .into_resolve_revision()?;
+            let head = resolve_head(&session, &path).await?;
             session
                 .load(path, ReadOperation::IsAncestor { ancestor_sha: sha, descendant_sha: head })
                 .await?
@@ -1643,17 +1647,28 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         sha: String,
-    ) -> RuntimeFuture<Vec<shared_types::ChangelogEntry>> {
+    ) -> RuntimeFuture<Vec<CommitNode>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let report = session
-                .load(
-                    path,
-                    ReadOperation::Changelog { from_ref: HEAD_REVISION.to_owned(), to_ref: sha },
-                )
+            let head = resolve_head(&session, &path).await?;
+            let tip = session
+                .load(path.clone(), ReadOperation::ResolveRevision { revision: sha })
                 .await?
-                .into_changelog()?;
-            Ok(report.groups.into_iter().flat_map(|group| group.commits).collect())
+                .into_resolve_revision()?;
+            let operation = ReadOperation::LogPage {
+                request: GraphPageRequest {
+                    seed_filter: Some(GraphSeedFilter { hidden_refs: vec![head], solo_ref: None }),
+                    pinned_sha: None,
+                    cursor: None,
+                    limit: git_engine::GraphPageLimits::default().max_page_nodes,
+                },
+                positive_refs: vec![tip],
+                filter: git_engine::LogFilter::default(),
+                graph: false,
+                oneline: false,
+                cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+            };
+            Ok(session.load(path, operation).await?.into_log_page()?.nodes)
         })
     }
 

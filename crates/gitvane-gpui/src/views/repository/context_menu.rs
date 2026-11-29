@@ -253,6 +253,22 @@ impl RepositoryView {
         self.open_diff(cx);
     }
 
+    fn announce_list(
+        &mut self,
+        none: String,
+        summary: String,
+        lines: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if lines.is_empty() {
+            self.announce(none, cx);
+            return;
+        }
+        self.messages.update(cx, |messages, cx| {
+            messages.push_lines(MessageSeverity::Info, summary, &lines, cx)
+        });
+    }
+
     fn show_containing_branches(&mut self, sha: String, cx: &mut Context<Self>) {
         let finding = self.runtime.branches_containing(self.path.clone(), sha.clone());
         self.spawn_tracked(
@@ -260,16 +276,12 @@ impl RepositoryView {
             finding,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(branches) if branches.is_empty() => {
-                    view.announce(copy::containing_branches_none(&short_oid(&sha)), cx)
-                }
                 Ok(branches) => {
                     let names: Vec<String> =
                         branches.into_iter().map(|branch| branch.name).collect();
-                    let summary = copy::containing_branches_summary(&short_oid(&sha), names.len());
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_lines(MessageSeverity::Info, summary, &names, cx)
-                    });
+                    let short = short_oid(&sha);
+                    let summary = copy::containing_branches_summary(&short, names.len());
+                    view.announce_list(copy::containing_branches_none(&short), summary, names, cx)
                 }
                 Err(error) => {
                     view.report_operation_error(copy::CONTAINING_BRANCHES_FAILED, &error, cx)
@@ -280,51 +292,35 @@ impl RepositoryView {
 
     fn check_ancestry_of_head(&mut self, sha: String, cx: &mut Context<Self>) {
         let checking = self.runtime.is_ancestor_of_head(self.path.clone(), sha.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_CHECKING_ANCESTRY, checking, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(is_ancestor) => {
-                        view.announce(copy::ancestry_result(&short_oid(&sha), is_ancestor), cx)
-                    }
-                    Err(error) => view.report_operation_error(copy::ANCESTRY_FAILED, &error, cx),
-                });
+        self.spawn_tracked(copy::JOB_CHECKING_ANCESTRY, checking, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(is_ancestor) => {
+                    view.announce(copy::ancestry_result(&short_oid(&sha), is_ancestor), cx)
+                }
+                Err(error) => view.report_operation_error(copy::ANCESTRY_FAILED, &error, cx),
             }
-        })
-        .detach();
+        });
     }
 
     fn list_commits_ahead_of_head(&mut self, sha: String, cx: &mut Context<Self>) {
         let listing = self.runtime.commits_ahead_of_head(self.path.clone(), sha.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LISTING_COMMITS_AHEAD, listing, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(commits) if commits.is_empty() => {
-                        view.announce(copy::commits_ahead_none(&short_oid(&sha)), cx)
-                    }
-                    Ok(commits) => {
-                        let lines: Vec<String> = commits
-                            .into_iter()
-                            .map(|commit| format!("{} {}", short_oid(&commit.oid), commit.subject))
-                            .collect();
-                        let summary = copy::commits_ahead_summary(&short_oid(&sha), lines.len());
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_lines(MessageSeverity::Info, summary, &lines, cx)
-                        });
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::COMMITS_AHEAD_FAILED, &error, cx)
-                    }
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LISTING_COMMITS_AHEAD,
+            listing,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(commits) => {
+                    let lines: Vec<String> = commits
+                        .into_iter()
+                        .map(|commit| format!("{} {}", short_oid(&commit.sha), commit.summary))
+                        .collect();
+                    let short = short_oid(&sha);
+                    let summary = copy::commits_ahead_summary(&short, lines.len());
+                    view.announce_list(copy::commits_ahead_none(&short), summary, lines, cx)
+                }
+                Err(error) => view.report_operation_error(copy::COMMITS_AHEAD_FAILED, &error, cx),
+            },
+        );
     }
 
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {

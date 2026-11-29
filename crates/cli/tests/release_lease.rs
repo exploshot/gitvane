@@ -45,7 +45,6 @@ fn install_native_launcher(root: &Path) -> PathBuf {
     destination.join(RELEASES_NAME)
 }
 
-const FORKED_RELEASE_TEST_CHILD: &str = "GITVANE_FORKED_RELEASE_TEST_CHILD";
 #[cfg(target_os = "linux")]
 const FORKED_INSTALL_TEST_CHILD: &str = "GITVANE_FORKED_INSTALL_TEST_CHILD";
 
@@ -160,38 +159,6 @@ fn nested_release_refuses_exclusive_lock_until_dropped() {
     assert!(try_exclusive(&release));
 }
 
-#[test]
-fn dropped_release_unlocks_fd_inherited_by_forked_child() {
-    if std::env::var_os(FORKED_RELEASE_TEST_CHILD).is_none() {
-        let output = retry_executable_file_busy(|| {
-            Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "release_lease::dropped_release_unlocks_fd_inherited_by_forked_child",
-                    "--nocapture",
-                ])
-                .env(FORKED_RELEASE_TEST_CHILD, "1")
-                .output()
-        })
-        .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
-        return;
-    }
-    let root = tempfile::tempdir().unwrap();
-    let releases = root.path().join(RELEASES_NAME);
-    let release = releases.join("build");
-    fs::create_dir_all(&release).unwrap();
-    create_managed_layout(&releases, "build");
-    let executable = release.join(EXECUTABLE_NAME);
-    fs::write(&executable, b"").unwrap();
-    let held = hold_release(&executable).unwrap().unwrap();
-    let (child, finish) = fork_with_inherited_fds();
-    drop(held);
-    let released = try_exclusive(&release);
-    release_forked_fd_holder(child, finish);
-    assert!(released);
-}
 #[test]
 fn missing_release_directory_is_a_typed_error() {
     let root = tempfile::tempdir().unwrap();

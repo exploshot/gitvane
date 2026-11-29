@@ -12,9 +12,22 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-const LEASE_DEADLINE_INVALID: &str = "GITVANE_LEASE_DEADLINE_EPOCH_MS is invalid";
+macro_rules! lease_fd_env {
+    () => {
+        "GITVANE_LAUNCHER_LEASE_FD"
+    };
+}
+
+macro_rules! lease_budget_env {
+    () => {
+        "GITVANE_LEASE_BUDGET_MS"
+    };
+}
+
+const LEASE_BUDGET_INVALID: &str = concat!(lease_budget_env!(), " is invalid");
+const LEASE_FD_INVALID: &str = concat!(lease_fd_env!(), " is invalid");
 const RELEASE_UNAVAILABLE: &str = "release directory cannot be held";
 const LAUNCHER_LEASE_UNAVAILABLE: &str = "launcher release lease cannot be closed";
 const LAUNCH_UNAVAILABLE: &str = "current gv release cannot be launched";
@@ -28,8 +41,8 @@ const LAUNCH_EXEC_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const LEASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
-pub const LAUNCHER_LEASE_FD_ENV: &str = "GITVANE_LAUNCHER_LEASE_FD";
-pub const LEASE_DEADLINE_ENV: &str = "GITVANE_LEASE_DEADLINE_EPOCH_MS";
+pub const LAUNCHER_LEASE_FD_ENV: &str = lease_fd_env!();
+const LEASE_BUDGET_ENV: &str = lease_budget_env!();
 
 pub struct ReleaseLease(File);
 
@@ -45,33 +58,21 @@ impl From<File> for ReleaseLease {
     }
 }
 
-impl Drop for ReleaseLease {
-    fn drop(&mut self) {
-        if let Err(error) = flock(&self.0, FlockOperation::Unlock) {
-            eprintln!("{}: {error}", launcher_unavailable(CLI_NAME, RELEASE_UNAVAILABLE));
-        }
-    }
-}
-
 fn launcher_unavailable(path: impl Into<PathBuf>, reason: &'static str) -> Error {
     Error::ReleaseLauncherUnavailable { path: path.into(), reason }
-}
-
-fn epoch_now(unavailable: &impl Fn() -> Error) -> Result<Duration> {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| unavailable())
 }
 
 fn lock_within_deadline(
     descriptor: &OwnedFd,
     operation: FlockOperation,
-    deadline: Duration,
+    deadline: Instant,
     unavailable: &impl Fn() -> Error,
 ) -> Result<()> {
-    let budget = deadline.saturating_sub(epoch_now(unavailable)?);
+    let budget = deadline.saturating_duration_since(Instant::now());
     loop {
         match flock(descriptor, operation) {
             Ok(()) => return Ok(()),
-            Err(Errno::WOULDBLOCK) if epoch_now(unavailable)? < deadline => {
+            Err(Errno::WOULDBLOCK) if Instant::now() < deadline => {
                 std::thread::sleep(POLL_INTERVAL);
             }
             Err(Errno::WOULDBLOCK) => return Err(Error::ReleaseLeaseTimedOut { budget }),
@@ -82,19 +83,22 @@ fn lock_within_deadline(
 
 fn lock_install(
     releases: &Path,
-    deadline: Duration,
+    deadline: Instant,
     unavailable: &impl Fn() -> Error,
 ) -> Result<OwnedFd> {
     let guard: OwnedFd =
         open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
     lock_within_deadline(&guard, FlockOperation::NonBlockingLockExclusive, deadline, unavailable)?;
+    if !is_releases_directory(releases) {
+        return Err(unavailable());
+    }
     Ok(guard)
 }
 
 fn hold_directory(
     release: &Path,
-    deadline: Duration,
+    deadline: Instant,
     unavailable: &impl Fn() -> Error,
 ) -> Result<OwnedFd> {
     let directory: OwnedFd =
@@ -104,14 +108,18 @@ fn hold_directory(
     Ok(directory)
 }
 
-fn inherited_lease(unavailable: &impl Fn() -> Error) -> Result<Option<(i32, Metadata)>> {
+fn inherited_lease(
+    executable: &Path,
+    unavailable: &impl Fn() -> Error,
+) -> Result<Option<(i32, Metadata)>> {
     let Some(inherited) = std::env::var_os(LAUNCHER_LEASE_FD_ENV) else {
         return Ok(None);
     };
+    let invalid = || launcher_unavailable(executable, LEASE_FD_INVALID);
     let inherited =
-        inherited.to_str().ok_or_else(unavailable)?.parse::<i32>().map_err(|_| unavailable())?;
+        inherited.to_str().ok_or_else(invalid)?.parse::<i32>().map_err(|_| invalid())?;
     if inherited < LAUNCHER_LEASE_MIN_FD {
-        return Err(unavailable());
+        return Err(invalid());
     }
     match std::fs::metadata(format!("/dev/fd/{inherited}")) {
         Ok(metadata) => Ok(Some((inherited, metadata))),
@@ -132,23 +140,26 @@ fn lease_deadline(
     executable: &Path,
     release: &Path,
     unavailable: &impl Fn() -> Error,
-) -> Result<Duration> {
-    let fresh = epoch_now(unavailable)? + LEASE_ACQUIRE_TIMEOUT;
-    let Some((_, lease)) = inherited_lease(unavailable)? else {
+) -> Result<Instant> {
+    let fresh = Instant::now() + LEASE_ACQUIRE_TIMEOUT;
+    let Some((_, lease)) = inherited_lease(executable, unavailable)? else {
         return Ok(fresh);
     };
-    let handed_over =
-        std::fs::metadata(release).is_ok_and(|directory| same_file(&lease, &directory));
-    let Some(text) = std::env::var_os(LEASE_DEADLINE_ENV).filter(|_| handed_over) else {
+    let handed_over = match std::fs::metadata(release) {
+        Ok(directory) => same_file(&lease, &directory),
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
+        Err(_) => return Err(unavailable()),
+    };
+    let Some(text) = std::env::var_os(LEASE_BUDGET_ENV).filter(|_| handed_over) else {
         return Ok(fresh);
     };
-    let invalid = || launcher_unavailable(executable, LEASE_DEADLINE_INVALID);
-    let deadline =
+    let invalid = || launcher_unavailable(executable, LEASE_BUDGET_INVALID);
+    let budget =
         Duration::from_millis(text.to_str().ok_or_else(invalid)?.parse().map_err(|_| invalid())?);
-    if deadline > fresh {
+    if budget > LEASE_ACQUIRE_TIMEOUT {
         return Err(invalid());
     }
-    Ok(deadline)
+    Ok(Instant::now() + budget)
 }
 
 fn has_install_lock(path: &Path) -> bool {
@@ -220,16 +231,13 @@ pub fn launch_current(executable: &Path) -> Result<()> {
         return Ok(());
     }
     let unavailable = || launcher_unavailable(executable, LAUNCH_UNAVAILABLE);
-    let deadline = epoch_now(&unavailable)? + LEASE_ACQUIRE_TIMEOUT;
+    let deadline = Instant::now() + LEASE_ACQUIRE_TIMEOUT;
     let releases = executable.parent().ok_or_else(unavailable)?;
     let _guard = lock_install(releases, deadline, &unavailable)?;
-    if !is_releases_directory(releases) {
-        return Err(unavailable());
-    }
     launch_locked_current(executable, releases, deadline)
 }
 
-fn launch_locked_current(executable: &Path, releases: &Path, deadline: Duration) -> Result<()> {
+fn launch_locked_current(executable: &Path, releases: &Path, deadline: Instant) -> Result<()> {
     let unavailable = || launcher_unavailable(executable, LAUNCH_UNAVAILABLE);
     let target = std::fs::read_link(releases.join(CURRENT_NAME)).map_err(|_| unavailable())?;
     if !target.components().any(|component| matches!(component, Component::Normal(_)))
@@ -257,7 +265,10 @@ fn launch_locked_current(executable: &Path, releases: &Path, deadline: Duration)
     command
         .args(std::env::args_os().skip(1))
         .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string())
-        .env(LEASE_DEADLINE_ENV, deadline.as_millis().to_string());
+        .env(
+            LEASE_BUDGET_ENV,
+            deadline.saturating_duration_since(Instant::now()).as_millis().to_string(),
+        );
     let exec_deadline = Instant::now() + LAUNCH_EXEC_TIMEOUT;
     let error = loop {
         let error = command.exec();
@@ -279,17 +290,12 @@ pub fn hold_release(executable: &Path) -> Result<Option<ReleaseLease>> {
         return Ok(None);
     };
     let deadline = lease_deadline(executable, release, &unavailable)?;
-    let install_guard = lock_install(releases, deadline, &unavailable)?;
-    if !is_releases_directory(releases) {
-        return Err(unavailable());
-    }
+    let _install_guard = lock_install(releases, deadline, &unavailable)?;
     if !release.is_dir() {
         launch_locked_current(executable, releases, deadline)?;
         return Err(unavailable());
     }
     let directory = hold_directory(release, deadline, &unavailable)?;
-    flock(&install_guard, FlockOperation::Unlock).map_err(|_| unavailable())?;
-    drop(install_guard);
     Ok(Some(ReleaseLease(File::from(directory))))
 }
 
@@ -298,7 +304,7 @@ pub fn close_launcher_lease(executable: &Path, release: &Option<ReleaseLease>) -
         return Ok(());
     };
     let unavailable = || launcher_unavailable(executable, LAUNCHER_LEASE_UNAVAILABLE);
-    let Some((inherited, inherited_metadata)) = inherited_lease(&unavailable)? else {
+    let Some((inherited, inherited_metadata)) = inherited_lease(executable, &unavailable)? else {
         return Ok(());
     };
     if release.as_raw_fd() == inherited {

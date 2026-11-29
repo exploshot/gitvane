@@ -550,10 +550,6 @@ impl Session {
         self.adapter.mapped_repository_within_token_scope(full_path).await
     }
 
-    pub async fn map_linked(&self, full_path: &str) -> Result<MappedProviderRepository> {
-        self.map_linked_with_remote_id(full_path, None).await
-    }
-
     pub async fn map_linked_with_remote_id(
         &self,
         full_path: &str,

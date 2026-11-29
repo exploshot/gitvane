@@ -6,8 +6,7 @@ use dependency_insights::policy::{extended_until, parse_version, update_kind, va
 pub use dependency_insights::severity::{SeverityBand, band as severity_band};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DependencyCooldown, DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState,
-    PolicyGroup, PolicyKind,
+    DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, PolicyGroup, PolicyKind,
 };
 use store::{SqlStore, get_dependency_policy_state, update_dependency_policy_state};
 use workspace_runtime::repository_settings::identity;
@@ -108,27 +107,6 @@ pub fn extend(
             policy.until_day = Some(until);
         }
         Ok(until)
-    })
-}
-
-pub fn set_cooldown(
-    store: &SqlStore,
-    common_directory: &Path,
-    cooldown: DependencyCooldown,
-) -> Result<()> {
-    update_dependency_policy_state(store, identity(common_directory)?, |state| {
-        state.cooldown = cooldown;
-        Ok(())
-    })
-}
-
-pub fn sweep_expired(store: &SqlStore, common_directory: &Path, today: i64) -> Result<usize> {
-    update_dependency_policy_state(store, identity(common_directory)?, |state| {
-        let before = state.policies.len();
-        state.policies.retain(|policy| {
-            policy.kind != PolicyKind::Waiver || policy.until_day.is_none_or(|until| until > today)
-        });
-        Ok(before - state.policies.len())
     })
 }
 

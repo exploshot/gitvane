@@ -61,10 +61,6 @@ pub fn state_changed(count: usize) -> String {
     format!("{count} changed")
 }
 
-pub fn state_conflicts(count: usize) -> String {
-    format!("{count} conflicts")
-}
-
 pub fn queue_review_text(count: usize) -> String {
     match count {
         1 => "1 pull request is waiting for your review".to_owned(),

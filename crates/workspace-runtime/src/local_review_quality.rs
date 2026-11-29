@@ -805,26 +805,6 @@ pub async fn merge(
     .await
 }
 
-pub async fn merge_on_target(
-    path: &Path,
-    common: &Path,
-    store: &store::SqlStore,
-    request: MergeLocalPullRequestRequest,
-    expected_target_oid: &str,
-    environment: git_engine::GitEnvironmentPolicy,
-) -> Result<MergeLocalPullRequestOutcome> {
-    merge_on_target_with_checkpoint(
-        path,
-        common,
-        store,
-        request,
-        expected_target_oid,
-        environment,
-        || Ok(()),
-    )
-    .await
-}
-
 pub async fn merge_on_target_with_checkpoint(
     path: &Path,
     common: &Path,

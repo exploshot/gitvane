@@ -330,10 +330,6 @@ impl BusService {
         self.overlap_changes.send_replace(Some(event));
     }
 
-    pub fn subscribe_overlaps(&self) -> watch::Receiver<Option<OverlapGenerationChanged>> {
-        self.overlap_changes.subscribe()
-    }
-
     pub async fn send(
         &self,
         authenticated_sender: BusPrincipalId,

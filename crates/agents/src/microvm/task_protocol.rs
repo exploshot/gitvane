@@ -455,30 +455,6 @@ pub fn encode_cli_request(
     )
 }
 
-pub fn encode_agent_request(
-    profile: &WorkerProcessProfile,
-    input: &[u8],
-    runtime: Duration,
-    output_updates: usize,
-    environment_overlay: bool,
-) -> Result<Vec<u8>> {
-    let limits = WorkerProcessLimits {
-        max_runtime: runtime,
-        termination_grace: DOORBELL_RUNTIME,
-        drain_deadline: DOORBELL_RUNTIME,
-        output_updates,
-    };
-    encode_fields(
-        profile,
-        input,
-        &limits,
-        DEFAULT_PROCESS_CAP,
-        if environment_overlay { WORKSPACE_AGENT_OVERLAY } else { WORKSPACE_AGENT_GIT },
-        None,
-        None,
-    )
-}
-
 pub fn checked_guest_task_input(input: &[u8]) -> Result<()> {
     if input.len() > MAX_INPUT_BYTES {
         return Err(Error::MicroVmRefused {

@@ -910,24 +910,6 @@ impl SqlStore {
         )
     }
 
-    pub fn set_preview_connection(
-        &self,
-        identity: PreviewIdentity,
-        generation: u64,
-        next: PreviewConnection,
-    ) -> Result<PreviewSession> {
-        self.mutate_session(&identity, |_, stored| {
-            if stored.generation != generation {
-                return Err(invalid_input());
-            }
-            let mut session = stored.to_session();
-            session.reconnect(next).map_err(|_| invalid_input())?;
-            stored.apply(session.clone());
-            Ok(Some(session))
-        })?
-        .ok_or_else(session_missing)
-    }
-
     pub fn record_preview_workspace(
         &self,
         identity: PreviewIdentity,

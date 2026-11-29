@@ -1042,14 +1042,6 @@ impl SessionArtifacts {
         self
     }
 
-    pub fn with_artifact_leases(
-        mut self,
-        leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
-    ) -> Self {
-        self._artifact_leases = leases;
-        self
-    }
-
     pub fn with_base_view_lease(mut self, lease: Arc<dyn std::any::Any + Send + Sync>) -> Self {
         self._base_view_lease = Some(lease);
         self

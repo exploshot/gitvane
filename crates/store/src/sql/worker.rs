@@ -29,8 +29,6 @@ use tokio::sync::{oneshot, watch};
 use crate::durable_blob;
 use crate::durable_engine::DurableEngine;
 use crate::engine::{REPOSITORY_CONFIGURATION, RecordKey};
-#[cfg(feature = "test-support")]
-use crate::engine::{WORKSPACE_SESSION, WriteSet};
 use crate::local_pull_request_projection;
 use crate::pr_inbox_filters::{
     self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
@@ -114,10 +112,6 @@ const DISPATCH_OPERATION: &str = "sql_store_dispatch";
 const SPAWN_OPERATION: &str = "sql_store_spawn";
 const WORKER_STOPPED: &str = "sql store worker is no longer running";
 const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
-#[cfg(feature = "test-support")]
-const OUTPUT_FRAME_PROBE_OPERATION: &str = "sql_store_output_frame_probe";
-#[cfg(feature = "test-support")]
-const OUTPUT_FRAME_PROBE_KEY: &str = "output_frame_probe";
 const RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION: &str =
     "sql_store_recover_interrupted_review_draft_submissions";
 const RECOVERY_WATCHER_THREAD_NAME: &str = "ngg-review-draft-recovery";
@@ -1587,27 +1581,6 @@ impl SqlStore {
                 )
             })
         })
-        .await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn write_output_frame_probe(&self, frame: Vec<u8>) -> Result<()> {
-        let durable = self.durable_handle();
-        self.run_batched_writer(
-            WriterLane::Maintenance,
-            OUTPUT_FRAME_PROBE_OPERATION,
-            frame.len(),
-            move || {
-                let mut writes = WriteSet::new();
-                durable_blob::put_plain(
-                    &mut writes,
-                    &WORKSPACE_SESSION,
-                    OUTPUT_FRAME_PROBE_KEY,
-                    &frame,
-                )?;
-                durable.commit(writes)
-            },
-        )
         .await
     }
 

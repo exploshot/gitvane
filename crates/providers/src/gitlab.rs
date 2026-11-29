@@ -36,8 +36,6 @@ pub use crate::gitlab_sync::{
 };
 
 pub const MINIMUM_GITLAB_VERSION: [u32; 2] = [18, 0];
-pub const GITLAB_VERSION_UPDATE_POLICY: &str = "GitLab 18.0 or newer REST v4 is accepted; live support for each release requires smoke acceptance";
-
 pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
     Capability::ReviewSummaries,
     Capability::CheckRuns,

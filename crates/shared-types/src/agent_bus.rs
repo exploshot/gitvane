@@ -1,4 +1,4 @@
-use crate::{AgentRunId, RunGroupId};
+use crate::AgentRunId;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -29,15 +29,6 @@ pub enum BusPrincipalKind {
     AgentSession,
     Human,
     ReviewThread,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum BusThreadKind {
-    Handoff,
-    Question,
-    Review,
-    Note,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -92,29 +83,6 @@ pub enum BusProvenance {
 pub struct BusAddress {
     pub principal_id: BusPrincipalId,
     pub run_id: Option<AgentRunId>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BusPrincipal {
-    pub id: BusPrincipalId,
-    pub kind: BusPrincipalKind,
-    pub run_id: Option<AgentRunId>,
-    pub run_group_id: Option<RunGroupId>,
-    pub repository_id: Option<String>,
-    pub created_at_ms: i64,
-    pub retired_at_ms: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BusThread {
-    pub id: BusThreadId,
-    pub kind: BusThreadKind,
-    pub repository_id: Option<String>,
-    pub review_ref: Option<String>,
-    pub created_at_ms: i64,
-    pub closed_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -235,22 +203,6 @@ pub struct BusReviewBridge {
     pub principal_id: BusPrincipalId,
     pub thread_id: BusThreadId,
     pub review_ref: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BusLimits {
-    pub max_body_bytes: u32,
-    pub max_recipients: u32,
-    pub max_page: u32,
-    pub max_artifact_chunk_bytes: u32,
-    pub max_pending_per_mailbox: u32,
-    pub max_hops_per_thread: u32,
-    pub max_sends_per_window: u32,
-    pub send_window_ms: u64,
-    pub lease_ms: u64,
-    pub max_attempts: u32,
-    pub poll_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

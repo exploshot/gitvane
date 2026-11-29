@@ -96,10 +96,6 @@ fn resolved(reading: HeaderReading) -> Result<Option<u64>> {
     }
 }
 
-pub fn numeric_header(headers: &HeaderMap, name: &str) -> Result<Option<u64>> {
-    resolved(read_numeric_header(headers, name))
-}
-
 pub fn first_numeric_header(headers: &HeaderMap, names: &[&str]) -> Result<Option<u64>> {
     resolved(read_first_numeric_header(headers, names))
 }

@@ -1513,42 +1513,6 @@ fn dispatch_mutation(
     }
 }
 
-pub fn merge_local_pull_request_mutation(
-    path: &str,
-    request: MergeLocalPullRequestRequest,
-    checks: LocalCheckVerdict,
-    unresolved_threads: u64,
-    environment: GitEnvironmentPolicy,
-) -> Result<MergeLocalPullRequestOutcome, Error> {
-    merge_local_pull_request_mutation_on_target(
-        path,
-        request,
-        None,
-        checks,
-        unresolved_threads,
-        environment,
-    )
-}
-
-pub fn merge_local_pull_request_mutation_on_target(
-    path: &str,
-    request: MergeLocalPullRequestRequest,
-    expected_target_oid: Option<&str>,
-    checks: LocalCheckVerdict,
-    unresolved_threads: u64,
-    environment: GitEnvironmentPolicy,
-) -> Result<MergeLocalPullRequestOutcome, Error> {
-    merge_local_pull_request_mutation_on_target_with_checkpoint(
-        path,
-        request,
-        expected_target_oid,
-        checks,
-        unresolved_threads,
-        LocalMergePolicy { environment, structural: crate::repository_settings::policy_at(path)? },
-        || Ok(()),
-    )
-}
-
 pub struct LocalMergePolicy {
     pub environment: GitEnvironmentPolicy,
     pub structural: git_engine::StructuralPolicy,

@@ -176,23 +176,6 @@ pub fn roll_back_open(
     Ok(GrantRollbackOutcome::Restored)
 }
 
-pub fn regrant_repository_grant(
-    store: &store::SqlStore,
-    scope: &RepositoryScope,
-    recorded_identity: &str,
-    identity: shared_types::RepositoryIdentity,
-    canonical: &Path,
-) -> Result<()> {
-    regrant_repository_grant_with_source(
-        store,
-        scope,
-        recorded_identity,
-        identity,
-        canonical,
-        GrantSource::UserDialog,
-    )
-}
-
 fn regrant_repository_grant_with_source(
     store: &store::SqlStore,
     scope: &RepositoryScope,

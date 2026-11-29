@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity};
+use crate::{LocalCommitOid, LocalPullRequestId};
 
 pub const MAX_LOCAL_CHECK_DEFINITIONS: usize = 32;
 pub const BUILTIN_LOCAL_CHECK_RESULTS: usize = 4;
@@ -128,11 +128,4 @@ pub enum LocalCheckRunRefusal {
         #[serde(rename = "observedHeadOid")]
         observed_head_oid: LocalCommitOid,
     },
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LocalCheckRunKey {
-    pub repository_identity: LocalRepositoryIdentity,
-    pub pull_request_id: LocalPullRequestId,
-    pub head_oid: LocalCommitOid,
 }

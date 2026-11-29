@@ -61,15 +61,6 @@ pub enum StackProvenanceRecord {
     Imported,
 }
 
-impl StackProvenanceRecord {
-    pub fn discovered_provider(&self) -> Option<StoredProviderKind> {
-        match self {
-            Self::Discovered { provider } => Some(*provider),
-            Self::Native | Self::Imported => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackProviderBindingDetails {
     pub provider: StoredProviderKind,

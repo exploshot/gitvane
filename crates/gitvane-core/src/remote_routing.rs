@@ -2,7 +2,6 @@ use shared_errors::{Error, Result};
 use shared_types::RepositoryEndpoint;
 use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_protocol::RpcResponse;
-use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -67,35 +66,4 @@ pub fn settle_mutation(
         RepositoryResult::Mutation(value) if value.matches(operation) => Ok(value),
         _ => Err(mismatch()),
     }
-}
-
-pub fn settle_flow(
-    result: RepositoryResult,
-    expected: &FlowOperation,
-    repo_path: &str,
-) -> Result<FlowResult> {
-    let RepositoryEndpoint::Remote { path, .. } = parse_repository_endpoint(repo_path)? else {
-        return Err(mismatch());
-    };
-    let RepositoryResult::Flow(mut flow) = result else {
-        return Err(mismatch());
-    };
-    if !flow.matches(expected, &path) {
-        return Err(mismatch());
-    }
-    match &mut flow {
-        FlowResult::Execution(execution) => {
-            execution.package.repository_path = repo_path.to_owned()
-        }
-        FlowResult::List { executions, .. } => {
-            for execution in executions {
-                execution.package.repository_path = repo_path.to_owned();
-            }
-        }
-        FlowResult::ForRun(Some(execution)) => {
-            execution.package.repository_path = repo_path.to_owned()
-        }
-        FlowResult::ForRun(None) => {}
-    }
-    Ok(flow)
 }

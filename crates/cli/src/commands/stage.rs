@@ -1,5 +1,5 @@
 use crate::parse_text;
-use crate::reply::{Failure, Output, expect_read, expect_variant};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
@@ -109,7 +109,7 @@ async fn stage_tracked(target: &Target) -> Result<Output, Failure> {
         .collect();
     for path in &paths {
         let staged = target.mutate(MutationOperation::StageFile { path: path.clone() }).await?;
-        expect_variant!(staged, MutationResult::StageFile(()), STAGE_COMMAND);
+        expect_mutation!(staged, StageFile(()), STAGE_COMMAND);
     }
     let text = views::staged(&paths);
     Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)
@@ -122,7 +122,7 @@ async fn stage_pathspecs(
 ) -> Result<StagePathspecOutcome, Failure> {
     let result =
         target.mutate(MutationOperation::StagePathspec { paths: pathspecs, force }).await?;
-    expect_variant!(result, MutationResult::StagePathspec(touched), STAGE_COMMAND);
+    expect_mutation!(result, StagePathspec(touched), STAGE_COMMAND);
     Ok(touched)
 }
 
@@ -196,7 +196,7 @@ pub async fn restore(paths: Vec<String>, yes: bool, target: &Target) -> Result<O
     }
     let paths = path_arguments(&paths, target)?;
     let result = target.mutate(MutationOperation::RestorePaths { paths }).await?;
-    expect_variant!(result, MutationResult::RestorePaths(paths), RESTORE_COMMAND);
+    expect_mutation!(result, RestorePaths(paths), RESTORE_COMMAND);
     let text = views::path_action(RESTORED, &paths);
     Output::new(RESTORE_COMMAND, &StageOutcome { paths }, text)
 }

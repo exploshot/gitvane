@@ -1,7 +1,7 @@
 use crate::GlobalArgs;
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
-use crate::reply::{Failure, expect_read, result_mismatch};
+use crate::reply::{Failure, expect_read, expect_variant, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::remote_routing::settle_read;
@@ -1408,15 +1408,16 @@ impl Local {
                 return Ok(result);
             }
         }
-        let (ReadOperation::CommitRange { snapshot, .. }
-        | ReadOperation::CommitPosition { snapshot, .. }
-        | ReadOperation::FileHotspots { snapshot, .. }
-        | ReadOperation::GraphDateMap { snapshot }
-        | ReadOperation::GraphDateSelection { snapshot, .. }
-        | ReadOperation::GraphHeatRange { snapshot, .. }) = &operation
-        else {
-            return Err(result_mismatch(READ_COMMAND));
-        };
+        expect_variant!(
+            &operation,
+            (ReadOperation::CommitRange { snapshot, .. }
+                | ReadOperation::CommitPosition { snapshot, .. }
+                | ReadOperation::FileHotspots { snapshot, .. }
+                | ReadOperation::GraphDateMap { snapshot }
+                | ReadOperation::GraphDateSelection { snapshot, .. }
+                | ReadOperation::GraphHeatRange { snapshot, .. }),
+            READ_COMMAND
+        );
         let started = self
             .read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false })
             .await?;

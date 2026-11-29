@@ -1,6 +1,6 @@
 use crate::GlobalArgs;
 use crate::live_client;
-use crate::reply::{Failure, Output, expect_variant, result_mismatch};
+use crate::reply::{Failure, Output, expect_variant};
 use clap::Subcommand;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::user_guest_layer::UserLayerBuildRequest;
@@ -250,9 +250,7 @@ async fn remove_user_daemon(
         LiveOperation::UserLayerRemove { name: name.to_owned() },
     )
     .await?;
-    let LiveResult::UserLayerRemoved = result else {
-        return Err(result_mismatch(command));
-    };
+    expect_variant!(result, LiveResult::UserLayerRemoved, command);
     Ok(Output::new(command, &name, format!("{name}\tremoved\n"))?.with_warning(warning))
 }
 

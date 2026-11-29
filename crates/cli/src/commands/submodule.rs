@@ -1,5 +1,5 @@
 use crate::commands::transport::TokenArgs;
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -142,9 +142,7 @@ async fn update(target: &Target, path: String, token: &TokenArgs) -> Result<Outp
             token,
         )
         .await?;
-    let TransportResult::UpdateSubmodule(()) = response.result else {
-        return Err(result_mismatch(UPDATE_COMMAND));
-    };
+    expect_variant!(response.result, TransportResult::UpdateSubmodule(()), UPDATE_COMMAND);
     let reply = SubmoduleMutationReply {
         operation: SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
         data: SubmoduleMutationData {

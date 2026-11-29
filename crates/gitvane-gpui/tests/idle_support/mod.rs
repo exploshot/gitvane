@@ -59,7 +59,7 @@ struct IdleActions;
 
 impl RepositoryActions for IdleActions {
     fn open(&self, path: PathBuf) -> OpenFuture {
-        Box::pin(async move { Ok(path) })
+        Box::pin(async move { Ok((path, None)) })
     }
 
     fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
@@ -68,8 +68,8 @@ impl RepositoryActions for IdleActions {
         })
     }
 
-    fn restore(&self, _entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
-        Box::pin(async move { Ok(()) })
+    fn restore(&self, _entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>> {
+        Box::pin(async move { Ok(None) })
     }
 
     fn pinned(&self) -> RuntimeFuture<HashSet<String>> {

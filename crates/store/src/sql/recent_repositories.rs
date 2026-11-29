@@ -35,6 +35,7 @@ pub const RECENT_REPOSITORY_PATH_MAX_BYTES: usize = MAX_SSH_ABSOLUTE_PATH_BYTES
     + REMOTE_RECENT_MAX_PORT_DIGITS
     + REMOTE_RECENT_LABEL_SEPARATOR.len()
     + REMOTE_RECENT_LABEL_MAX_BYTES;
+const FRONT_ENTRY_COUNT: usize = 1;
 const MAX_OPENED_AT_MILLIS: i64 = 8_640_000_000_000_000;
 const INVALID_ENTRY: &str = "recent repository entry is invalid";
 const TOO_MANY_ENTRIES: &str = "recent repository list exceeds its limit";
@@ -139,7 +140,7 @@ pub fn replace_recent_repositories(
     profile: RecentRepositoryProfile,
     entries: &[RecentRepositoryEntry],
 ) -> Result<()> {
-    write_recent_repositories(engine, profile, entries, RECENT_REPOSITORY_LIMIT)
+    write_recent_repositories(engine, profile, entries, RECENT_REPOSITORY_LIMIT).map(drop)
 }
 
 fn write_recent_repositories(
@@ -147,20 +148,23 @@ fn write_recent_repositories(
     profile: RecentRepositoryProfile,
     entries: &[RecentRepositoryEntry],
     limit: usize,
-) -> Result<()> {
+) -> Result<Option<String>> {
     engine.commit_optimistic(|snapshot| {
         let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
         validate(entries, limit)?;
         let mut kept = entries.to_vec();
+        let mut dropped_pin = None;
         if kept.len() > RECENT_REPOSITORY_LIMIT {
             let (evicted, _) = kept
                 .iter()
                 .enumerate()
-                .skip(1)
+                .skip(FRONT_ENTRY_COUNT)
                 .rev()
                 .min_by_key(|(_, entry)| pins.iter().any(|(_, pin)| pin.value == entry.path))
                 .ok_or_else(|| Error::Validation { reason: TOO_MANY_ENTRIES.to_string() })?;
-            kept.remove(evicted);
+            let evicted = kept.remove(evicted);
+            dropped_pin =
+                pins.iter().any(|(_, pin)| pin.value == evicted.path).then_some(evicted.path);
         }
         let mut writes = WriteSet::new();
         writes.delete_prefix(&RECENT_REPOSITORIES, &profile_prefix(profile))?;
@@ -170,7 +174,7 @@ fn write_recent_repositories(
                 writes.delete(&PINNED_REPOSITORIES, &key)?;
             }
         }
-        Ok((writes, ()))
+        Ok((writes, dropped_pin))
     })
 }
 
@@ -242,14 +246,14 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
         entries: Vec<RecentRepositoryEntry>,
     ) -> Result<()> {
-        self.write_recent_repositories(profile, entries, RECENT_REPOSITORY_LIMIT).await
+        self.write_recent_repositories(profile, entries, RECENT_REPOSITORY_LIMIT).await.map(drop)
     }
 
     pub async fn record_recent_repositories(
         &self,
         profile: RecentRepositoryProfile,
         entries: Vec<RecentRepositoryEntry>,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         self.write_recent_repositories(profile, entries, RECENT_REPOSITORY_LIMIT + 1).await
     }
 
@@ -258,7 +262,7 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
         entries: Vec<RecentRepositoryEntry>,
         limit: usize,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         #[cfg(feature = "test-support")]
         if self.recent_repository_writes_are_refused() {
             return Err(Error::Validation { reason: WRITES_REFUSED.to_string() });

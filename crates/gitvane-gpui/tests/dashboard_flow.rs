@@ -268,7 +268,7 @@ impl RepositoryActions for SharedActions {
             if actions.fail_open.load(Ordering::SeqCst) {
                 return Err(Error::RepositoryNotFound { path });
             }
-            Ok(path)
+            Ok((path, None))
         })
     }
 
@@ -288,13 +288,13 @@ impl RepositoryActions for SharedActions {
         })
     }
 
-    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
+    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>> {
         let actions = Arc::clone(&self.0);
         Box::pin(async move {
             actions.restored.lock().expect("restored lock").push(entry.clone());
             actions.recent.lock().expect("recent lock").push(entry);
             actions.service.refresh().await;
-            Ok(())
+            Ok(None)
         })
     }
 

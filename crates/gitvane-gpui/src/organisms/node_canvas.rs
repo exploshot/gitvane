@@ -20,7 +20,7 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
     DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect,
-    Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame, place_labels,
+    RowedLine, Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame, place_labels,
     rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{
@@ -53,7 +53,7 @@ pub enum CanvasAction {
 
 pub type CanvasHandler = ActionHandler<CanvasAction>;
 
-pub type HunkSource<'a> = &'a dyn Fn(&WalkUnit) -> Option<Vec<RowedLine>>;
+pub type HunkSource<'a> = &'a dyn Fn(usize) -> Option<&'a [RowedLine]>;
 
 pub type ReviewSource<'a> = &'a dyn Fn(&WalkUnit) -> CardReview;
 
@@ -309,7 +309,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
             });
             let lines = constellation?
                 .detailed(unit, level, session.selected())
-                .then(|| (props.hunks)(node))
+                .then(|| (props.hunks)(unit))
                 .flatten();
             Some(
                 constellation_card(&ConstellationCard {
@@ -320,7 +320,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     selected: session.selected() == Some(unit),
                     rect,
                     fold,
-                    lines: lines.as_deref(),
+                    lines,
                     hunk_open: constellation?.hunk_open(unit),
                     actions: CardActions { toggle_hunk, toggle_reviewed, comment },
                 })

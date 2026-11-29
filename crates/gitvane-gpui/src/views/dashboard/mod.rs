@@ -48,7 +48,7 @@ use crate::model::{
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::remote::RemoteRuntime;
-use crate::runtime::{DashboardRuntime, RuntimeFuture};
+use crate::runtime::{DashboardRuntime, OpenedRepository, RuntimeFuture};
 use crate::theme;
 use crate::views::PullRequestPanel;
 use recents::RepositorySort;
@@ -373,26 +373,7 @@ impl DashboardView {
     fn set_current(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.filter.current = Some(path.clone());
         self.rebuild(cx);
-        self.report_dropped_pins(cx);
         cx.emit(DashboardEvent::Opened(path));
-    }
-
-    fn report_dropped_pins(&mut self, cx: &mut Context<Self>) {
-        let before = self.pinned.clone();
-        let pending = self.runtime.pinned();
-        let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match pending.await {
-            Ok(after) => {
-                for dropped in before.difference(&after) {
-                    Notice::reopen(copy::PIN_DROPPED, Some(dropped.clone())).deliver(&messages, cx);
-                }
-                if let Some(view) = this.upgrade() {
-                    view.update(cx, |view, cx| view.set_pinned(after, cx));
-                }
-            }
-            Err(error) => Notice::failure(copy::PINS_LOAD_FAILED, &error).deliver(&messages, cx),
-        })
-        .detach();
     }
 
     fn set_current_remote(&mut self, endpoint: PathBuf, reconnect: String, cx: &mut Context<Self>) {
@@ -461,7 +442,10 @@ impl DashboardView {
                         .await;
                 if let Some(CloneCompletion::Succeeded { destination, .. }) = &completion {
                     match runtime.open_repository(PathBuf::from(destination.as_str())).await {
-                        Ok(_) => runtime.refresh(),
+                        Ok((_, dropped)) => {
+                            report_dropped_pin(dropped, &messages, cx);
+                            runtime.refresh()
+                        }
                         Err(error) => Notice::failure(copy::CLONE_RECORD_FAILED, &error)
                             .deliver(&messages, cx),
                     }
@@ -552,8 +536,11 @@ impl DashboardView {
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
                 notice.deliver(&messages, cx);
             }
-            if let (Some(opened), Some(view)) = (opened, this.upgrade()) {
-                view.update(cx, |view, cx| view.set_current(opened, cx));
+            if let Some((opened, dropped)) = opened {
+                report_dropped_pin(dropped, &messages, cx);
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.set_current(opened, cx));
+                }
             }
         })
         .detach();
@@ -621,8 +608,11 @@ impl DashboardView {
                     availability: None,
                     remote: None,
                 };
-                if let Err(error) = runtime.restore_recent(recorded).await {
-                    Notice::failure(copy::RECENT_RECORD_FAILED, &error).deliver(&messages, cx);
+                match runtime.restore_recent(recorded).await {
+                    Ok(dropped) => report_dropped_pin(dropped, &messages, cx),
+                    Err(error) => {
+                        Notice::failure(copy::RECENT_RECORD_FAILED, &error).deliver(&messages, cx)
+                    }
                 }
             }
         })
@@ -732,12 +722,20 @@ impl DashboardView {
         let restoring = self.runtime.restore_recent(entry);
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Err(error) = restoring.await {
-                Notice::failure(copy::RESTORE_FAILED, &error).deliver(&messages, cx);
-            } else if repin {
-                settle_pins(runtime.set_pinned(path, true), &this, copy::PIN_FAILED, &messages, cx)
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match restoring.await {
+            Err(error) => Notice::failure(copy::RESTORE_FAILED, &error).deliver(&messages, cx),
+            Ok(dropped) => {
+                report_dropped_pin(dropped, &messages, cx);
+                if repin {
+                    settle_pins(
+                        runtime.set_pinned(path, true),
+                        &this,
+                        copy::PIN_FAILED,
+                        &messages,
+                        cx,
+                    )
                     .await;
+                }
             }
         })
         .detach();
@@ -824,6 +822,16 @@ impl Notice {
 
     fn deliver(self, messages: &Entity<MessageCentre>, cx: &mut AsyncApp) {
         deliver_from_task(messages, self.summary, self.detail, cx);
+    }
+}
+
+fn report_dropped_pin(
+    dropped: Option<String>,
+    messages: &Entity<MessageCentre>,
+    cx: &mut AsyncApp,
+) {
+    if let Some(path) = dropped {
+        Notice::reopen(copy::PIN_DROPPED, Some(path)).deliver(messages, cx);
     }
 }
 
@@ -1010,7 +1018,8 @@ async fn open_and_report(
     let outcome = track(jobs, messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
     mark_opening(view, false, cx);
     match outcome {
-        Ok(opened) => {
+        Ok((opened, dropped)) => {
+            report_dropped_pin(dropped, messages, cx);
             if let Some(view) = view.upgrade() {
                 view.update(cx, |view, cx| view.set_current(opened, cx));
             }
@@ -1023,7 +1032,7 @@ fn finish_row_open(
     runtime: &DashboardRuntime,
     path: &str,
     source: RowFailureSource,
-    outcome: Result<PathBuf>,
+    outcome: Result<OpenedRepository>,
 ) -> Option<Notice> {
     match outcome {
         Ok(_) => {

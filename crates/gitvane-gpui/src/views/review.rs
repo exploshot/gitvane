@@ -23,7 +23,7 @@ use crate::model::{
     ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
     ownership_window_start,
 };
-use crate::model::{CardNote, CardRows, LineAnchor, rowed_lines};
+use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines};
 use crate::molecules::{CardReview, GapAction};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
@@ -1458,7 +1458,7 @@ impl Render for ReviewView {
             })
         };
         let (level, selected) = (self.constellation.level(), self.constellation.selected());
-        let card_rows: HashMap<usize, CardRows> = self
+        let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, Vec<RowedLine>>) = self
             .constellation
             .constellation()
             .map(|constellation| {
@@ -1468,17 +1468,16 @@ impl Render for ReviewView {
                     .enumerate()
                     .filter(|(unit, _)| constellation.detailed(*unit, level, selected))
                     .filter_map(|(unit, node)| {
-                        let rows = rowed_lines(self.model.hunk_lines(&node.path, node.lines)?)
-                            .iter()
-                            .map(|rowed| rowed.rows)
-                            .collect();
-                        Some((unit, CardRows { rows, notes: self.card_notes(node).len() }))
+                        let lines = rowed_lines(self.model.hunk_lines(&node.path, node.lines)?);
+                        let rows = lines.iter().map(|rowed| rowed.rows).collect();
+                        let notes = self.card_notes(node).len();
+                        Some(((unit, CardRows { rows, notes }), (unit, lines)))
                     })
                     .collect::<Vec<_>>()
             })
             .into_iter()
             .flatten()
-            .collect();
+            .unzip();
         self.constellation.set_card_rows(card_rows);
         let canvas = (self.mode == ReviewMode::Constellation).then(|| {
             node_canvas(
@@ -1486,9 +1485,7 @@ impl Render for ReviewView {
                     session: &self.constellation,
                     bounds: &self.canvas_bounds,
                     focus: &self.canvas_focus,
-                    hunks: &|unit: &WalkUnit| {
-                        self.model.hunk_lines(&unit.path, unit.lines).map(rowed_lines)
-                    },
+                    hunks: &|unit: usize| hunks.get(&unit).map(Vec::as_slice),
                     review: &|unit: &WalkUnit| self.card_review(unit),
                     commenting: self.drafts.can_comment(),
                 },

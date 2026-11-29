@@ -314,12 +314,13 @@ fn forward_page(
 }
 
 pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
-pub type OpenFuture = RuntimeFuture<PathBuf>;
+pub type OpenedRepository = (PathBuf, Option<String>);
+pub type OpenFuture = RuntimeFuture<OpenedRepository>;
 
 pub trait RepositoryActions: Send + Sync + 'static {
     fn open(&self, path: PathBuf) -> OpenFuture;
     fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry>;
-    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()>;
+    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>>;
     fn pinned(&self) -> RuntimeFuture<HashSet<String>>;
     fn set_pinned(&self, path: String, pinned: bool) -> RuntimeFuture<HashSet<String>>;
 }
@@ -329,7 +330,7 @@ pub struct SessionActions(pub Arc<DashboardSession>);
 impl RepositoryActions for SessionActions {
     fn open(&self, path: PathBuf) -> OpenFuture {
         let session = Arc::clone(&self.0);
-        Box::pin(async move { session.open_repository(path).await })
+        Box::pin(async move { session.open_recorded(path).await })
     }
 
     fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
@@ -337,7 +338,7 @@ impl RepositoryActions for SessionActions {
         Box::pin(async move { session.remove_recent(&path).await })
     }
 
-    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
+    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>> {
         let session = Arc::clone(&self.0);
         Box::pin(async move { session.restore_recent(entry).await })
     }
@@ -701,7 +702,7 @@ impl DashboardRuntime {
         self.run(self.actions.remove(path))
     }
 
-    pub fn restore_recent(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
+    pub fn restore_recent(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>> {
         self.run(self.actions.restore(entry))
     }
 

@@ -544,6 +544,10 @@ impl DashboardSession {
     }
 
     pub async fn open_repository(&self, path: PathBuf) -> Result<PathBuf> {
+        self.open_recorded(path).await.map(|(canonical, _)| canonical)
+    }
+
+    pub async fn open_recorded(&self, path: PathBuf) -> Result<(PathBuf, Option<String>)> {
         let _recents = self.recents.lock().await;
         let store = Arc::clone(&self.store);
         let scope = Arc::clone(&self.scope);
@@ -558,7 +562,7 @@ impl DashboardSession {
             remote: None,
         };
         match self.record_front(entry).await {
-            Ok(()) => Ok(opened.canonical),
+            Ok(dropped_pin) => Ok((opened.canonical, dropped_pin)),
             Err(error) => Err(self.roll_back_grant(opened.canonical, opened.rollback, error).await),
         }
     }
@@ -589,13 +593,13 @@ impl DashboardSession {
         self.pinned().await
     }
 
-    pub async fn restore_recent(&self, entry: RecentRepositoryEntry) -> Result<()> {
-        {
+    pub async fn restore_recent(&self, entry: RecentRepositoryEntry) -> Result<Option<String>> {
+        let dropped_pin = {
             let _recents = self.recents.lock().await;
-            self.record_front(entry).await?;
-        }
+            self.record_front(entry).await?
+        };
         self.service.refresh().await;
-        Ok(())
+        Ok(dropped_pin)
     }
 
     async fn roll_back_grant(
@@ -620,7 +624,7 @@ impl DashboardSession {
         }
     }
 
-    async fn record_front(&self, entry: RecentRepositoryEntry) -> Result<()> {
+    async fn record_front(&self, entry: RecentRepositoryEntry) -> Result<Option<String>> {
         let now = unix_millis::now()
             .map_err(|_| Error::Validation { reason: UNIX_CLOCK_UNAVAILABLE.to_owned() })?;
         let listed = recent_repositories::list(&self.store, self.profile).await?;

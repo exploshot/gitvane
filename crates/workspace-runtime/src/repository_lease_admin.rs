@@ -93,6 +93,28 @@ pub fn inspect_live_repository_lease(
     Ok(record.as_ref().map(view))
 }
 
+pub fn inspect_live_worktree_leases(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+) -> Result<Vec<RepositoryLeaseView>, Error> {
+    let repository = admission.canonical().to_str().ok_or_else(|| {
+        Error::RepositoryPathUnavailable { path: admission.canonical().to_path_buf() }
+    })?;
+    let mut views = Vec::new();
+    for worktree in git_engine::list_worktrees(repository)?.iter().filter(|w| !w.prunable) {
+        let canonical = std::fs::canonicalize(&worktree.path)
+            .map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        let backend = RepositoryLocalLeaseBackend::for_local_worktree(
+            Arc::clone(&scope),
+            Arc::clone(&admission),
+            &canonical,
+        )?;
+        let record = backend.live_record().map_err(|error| map_lease_error(&admission, error))?;
+        views.extend(record.as_ref().map(view));
+    }
+    Ok(views)
+}
+
 pub fn inspect_live_run_repository_lease(
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,

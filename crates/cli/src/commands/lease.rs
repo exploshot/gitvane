@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use workspace_runtime::repository_lease_admin::{
     RepositoryLeaseState, RepositoryLeaseView, break_repository_lease, hold_repository_lease,
-    inspect_repository_lease,
+    inspect_live_worktree_leases, inspect_repository_lease,
 };
 use workspace_runtime::repository_leases::{
     HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseHandoff,
@@ -123,8 +123,9 @@ pub async fn run(
 async fn list(target: &Target) -> Result<Output, Failure> {
     let local = target.local()?;
     let admission = local.admission()?;
-    let view = inspect_repository_lease(local.scope(), admission)?;
-    let leases: Vec<RepositoryLeaseView> = view.into_iter().collect();
+    let mut leases: Vec<RepositoryLeaseView> =
+        inspect_repository_lease(local.scope(), Arc::clone(&admission))?.into_iter().collect();
+    leases.extend(inspect_live_worktree_leases(local.scope(), admission)?);
     let result = LeaseResult::Leases(leases.clone());
     Output::new(LIST_COMMAND, &result, views::leases(&leases))
 }

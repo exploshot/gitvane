@@ -484,6 +484,15 @@ impl MutationOperation {
         }
     }
 
+    fn removes_worktree(&self) -> bool {
+        matches!(
+            self,
+            Self::RemoveWorktree { .. }
+                | Self::RemoveWorktreeRegistration { .. }
+                | Self::RemoveWorktreeWithBranch { .. }
+        )
+    }
+
     pub fn cleanup_branch_name(&self) -> Option<&str> {
         match self {
             Self::CleanupBranch { candidate, .. } => Some(candidate.branch_name.as_str()),
@@ -901,6 +910,11 @@ where
             external_checkpoint()?;
             let guard = gate.acquire_for_operation(Arc::clone(&admission), &operation)?;
             let (path, guard) = guarded_mutation_path(admission.canonical(), guard)?;
+            let removed = operation
+                .removes_worktree()
+                .then(|| crate::lease_gate::reservation_target(&admission, &operation))
+                .transpose()?
+                .flatten();
             let mut result = None;
             guard.execute_with_publication(&mut |publication| {
                 let checkpoint = || {
@@ -935,6 +949,9 @@ where
                         &begin_publication,
                     )
                 })?);
+                if let Some(worktree) = &removed {
+                    crate::lease_gate::discard_worktree_leases(&scope, &admission, worktree)?;
+                }
                 Ok(())
             })?;
             result.ok_or_else(|| Error::Validation {

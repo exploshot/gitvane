@@ -382,6 +382,19 @@ impl MutationAdmission for LeaseMutationAdmission {
         )
     }
 }
+pub(crate) fn discard_worktree_leases(
+    scope: &Arc<RepositoryScope>,
+    admission: &Arc<RepositoryAdmission>,
+    worktree: &Path,
+) -> Result<(), Error> {
+    RepositoryLocalLeaseBackend::for_local_worktree(
+        Arc::clone(scope),
+        Arc::clone(admission),
+        worktree,
+    )?
+    .discard_worktree_files()
+    .map_err(|error| map_lease_error(admission, error))
+}
 const RUN_LOCK_FILE_PREFIX: &str = "gitvane-lease-run-";
 const RUN_LOCK_FILE_SUFFIX: &str = ".lock";
 
@@ -400,7 +413,7 @@ fn run_worktree_paths(common: &Path) -> Result<Vec<String>, Error> {
     }
     Ok(runs)
 }
-fn reservation_target(
+pub(crate) fn reservation_target(
     admission: &RepositoryAdmission,
     operation: &MutationOperation,
 ) -> Result<Option<PathBuf>, Error> {

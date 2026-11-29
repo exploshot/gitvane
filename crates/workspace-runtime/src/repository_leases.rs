@@ -307,6 +307,18 @@ impl RepositoryLocalLeaseBackend {
         Ok(Self::new(scope, admission)?.scoped(canonical, format!("{WORKTREE_LOCK}-{key}")))
     }
 
+    pub(crate) fn discard_worktree_files(&self) -> LeaseResult<()> {
+        self.validate()?;
+        let _arbiter = arbiter(self)?;
+        for name in [&self.lock_name, &self.control_name] {
+            match unlinkat(&*self.directory, name.as_str(), AtFlags::empty()) {
+                Ok(()) | Err(Errno::NOENT) => {}
+                Err(error) => return Err(io(error)),
+            }
+        }
+        self.directory.sync_all().map_err(state_error)
+    }
+
     fn scoped(mut self, canonical: PathBuf, prefix: String) -> Self {
         self.canonical = canonical;
         self.lock_name = format!("{prefix}.lock");

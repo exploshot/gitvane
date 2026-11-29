@@ -84,6 +84,7 @@ fn try_exclusive(release: &Path) -> bool {
         Err(_) => false,
     }
 }
+#[cfg(target_os = "linux")]
 fn fork_with_inherited_fds() -> (libc::pid_t, OwnedFd) {
     let mut ready = [0; 2];
     let mut finish = [0; 2];
@@ -108,6 +109,7 @@ fn fork_with_inherited_fds() -> (libc::pid_t, OwnedFd) {
     assert_eq!(unsafe { libc::close(ready[0]) }, 0);
     (child, unsafe { OwnedFd::from_raw_fd(finish[1]) })
 }
+#[cfg(target_os = "linux")]
 fn release_forked_fd_holder(child: libc::pid_t, finish: OwnedFd) {
     assert_eq!(unsafe { libc::write(finish.as_raw_fd(), b"1".as_ptr().cast(), 1) }, 1);
     drop(finish);
@@ -116,16 +118,9 @@ fn release_forked_fd_holder(child: libc::pid_t, finish: OwnedFd) {
     assert!(libc::WIFEXITED(status));
     assert_eq!(libc::WEXITSTATUS(status), 0);
 }
+#[cfg(target_os = "linux")]
 fn create_cloexec_pipe(pipe: &mut [i32; 2]) {
-    #[cfg(target_os = "linux")]
     assert_eq!(unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
-    #[cfg(not(target_os = "linux"))]
-    {
-        assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0);
-        for fd in pipe {
-            assert_eq!(unsafe { libc::fcntl(*fd, libc::F_SETFD, libc::FD_CLOEXEC) }, 0);
-        }
-    }
 }
 
 #[test]

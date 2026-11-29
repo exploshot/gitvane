@@ -1034,12 +1034,10 @@ fn dot_slash_prefixed_pathspec_stages_the_file_like_stock_git() {
 fn pathspec_magic_matching_nothing_fails_like_stock_git() {
     let fixture = repository();
     fs::write(fixture.path.join("keep.log"), "keep\n").unwrap();
-    for magic in [":(glob)absent/*.log"] {
-        let (exit, reply) = json_in(&fixture.path, ["stage", "--", magic]);
-        assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
-        common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
-        assert!(reply["message"].as_str().unwrap().contains("did not match any files"), "{reply}");
-    }
+    let (exit, reply) = json_in(&fixture.path, ["stage", "--", ":(glob)absent/*.log"]);
+    assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("did not match any files"), "{reply}");
 }
 
 #[test]

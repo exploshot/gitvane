@@ -87,8 +87,33 @@ fn validated_relative_path(path: &str, reject_controls: bool) -> Result<PathBuf,
     Ok(candidate.to_path_buf())
 }
 
+pub const PATHSPEC_MAGIC_MARKER: char = ':';
+pub(crate) const PATHSPEC_MAGIC_OPEN: char = '(';
+pub(crate) const PATHSPEC_MAGIC_CLOSE: char = ')';
+const PATHSPEC_SHORT_MAGIC: [(u8, &str); 3] = [(b'/', "top"), (b'!', "exclude"), (b'^', "exclude")];
+
+pub fn split_pathspec_magic(spec: &str) -> (&str, &str) {
+    let Some(rest) = spec.strip_prefix(PATHSPEC_MAGIC_MARKER) else {
+        return ("", spec);
+    };
+    let magic_length = if rest.starts_with(PATHSPEC_MAGIC_OPEN) {
+        match rest.find(PATHSPEC_MAGIC_CLOSE) {
+            Some(close) => close + 1,
+            None => return ("", spec),
+        }
+    } else {
+        let flags = rest.bytes().take_while(|byte| short_magic_word(*byte).is_some()).count();
+        flags + usize::from(rest[flags..].starts_with(PATHSPEC_MAGIC_MARKER))
+    };
+    spec.split_at(1 + magic_length)
+}
+
+pub(crate) fn short_magic_word(flag: u8) -> Option<&'static str> {
+    PATHSPEC_SHORT_MAGIC.iter().find(|(short, _)| *short == flag).map(|(_, word)| *word)
+}
+
 pub(crate) fn validated_pathspec(pathspec: &str) -> Result<Vec<u8>, Error> {
-    let (magic, body) = crate::staging::split_pathspec_magic(pathspec);
+    let (magic, body) = split_pathspec_magic(pathspec);
     let mut validated = magic.as_bytes().to_vec();
     validated.extend(validated_pathspec_body(body)?);
     Ok(validated)

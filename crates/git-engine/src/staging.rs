@@ -20,7 +20,10 @@ use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     git_environment::{GitEnvironmentPolicy, capture_capped_output, select_repository_location},
     repository::{git_err, open_repository},
-    validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
+    validation::{
+        PATHSPEC_MAGIC_CLOSE, PATHSPEC_MAGIC_MARKER, PATHSPEC_MAGIC_OPEN, short_magic_word,
+        split_pathspec_magic, validated_index_entry_path, validated_pathspec, validated_repo_path,
+    },
 };
 
 const INDEX_STAGE_MASK: u16 = 0x3000;
@@ -36,16 +39,12 @@ const STAGE_OPERATION: &str = "stage_pathspec";
 const INTENT_TO_ADD_OPERATION: &str = "intent_to_add";
 const INDEX_ADD_PATH: &str = "index_add_path";
 const UNBORN_EMBEDDED_REPOSITORY: &str = "does not have a commit checked out";
-pub const PATHSPEC_MAGIC_MARKER: char = ':';
-const PATHSPEC_MAGIC_OPEN: char = '(';
-const PATHSPEC_MAGIC_CLOSE: char = ')';
 const PATHSPEC_MAGIC_SEPARATOR: char = ',';
 const STAGE_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const WHOLE_REPOSITORY_PATHSPEC: &[u8] = b".";
 const LITERAL_MAGIC: &str = ":(literal)";
 const IDENTITY_WITH_MAGIC: &str = "an identity-encoded path cannot carry pathspec magic";
 const PATHSPEC_TOP_WORD: &str = "top";
-const PATHSPEC_SHORT_MAGIC: [(u8, &str); 3] = [(b'/', "top"), (b'!', "exclude"), (b'^', "exclude")];
 const LITERAL_PATHSPECS_ENV: &str = "GIT_LITERAL_PATHSPECS";
 const LITERAL_PATHSPECS_ENABLED: &str = "1";
 const LOCALE_OVERRIDE: &str = "LC_ALL";
@@ -308,26 +307,6 @@ fn run_index_git(
         Some((name, _)) => Error::StagePathspecUnmatched { path: name.clone() },
         None => Error::Git { operation, detail: stderr.into_owned() },
     })
-}
-
-pub fn split_pathspec_magic(spec: &str) -> (&str, &str) {
-    let Some(rest) = spec.strip_prefix(PATHSPEC_MAGIC_MARKER) else {
-        return ("", spec);
-    };
-    let magic_length = if rest.starts_with(PATHSPEC_MAGIC_OPEN) {
-        match rest.find(PATHSPEC_MAGIC_CLOSE) {
-            Some(close) => close + 1,
-            None => return ("", spec),
-        }
-    } else {
-        let flags = rest.bytes().take_while(|byte| short_magic_word(*byte).is_some()).count();
-        flags + usize::from(rest[flags..].starts_with(PATHSPEC_MAGIC_MARKER))
-    };
-    spec.split_at(1 + magic_length)
-}
-
-fn short_magic_word(flag: u8) -> Option<&'static str> {
-    PATHSPEC_SHORT_MAGIC.iter().find(|(short, _)| *short == flag).map(|(_, word)| *word)
 }
 
 pub fn rooted_pathspec_magic(magic: &str) -> Option<String> {

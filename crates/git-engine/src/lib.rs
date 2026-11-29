@@ -363,7 +363,9 @@ pub use tags::{create_tag, delete_tag, list_tags};
 pub use tree_search::{
     GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry, grep_tree, list_tree,
 };
-pub use validation::{STACK_RESTACK_WORKTREE_DIR_NAME, is_canonical_oid};
+pub use validation::{
+    PATHSPEC_MAGIC_MARKER, STACK_RESTACK_WORKTREE_DIR_NAME, is_canonical_oid, split_pathspec_magic,
+};
 pub use watch_paths::{
     RepositoryWatchRelevance, repository_recovery_ref_watch_root, repository_recovery_watch_roots,
     repository_watch_paths, repository_watch_relevance,
@@ -407,10 +409,9 @@ pub use watch_snapshot::{
 mod index_lock_retry;
 pub use index_lock_retry::{IndexLockWait, SystemIndexLockWait};
 pub use staging::{
-    PATHSPEC_MAGIC_MARKER, StagePathspecOutcome, StagePathspecWarning,
-    intent_to_add_paths_with_retry, rooted_pathspec_magic, split_pathspec_magic,
-    stage_file_with_retry, stage_pathspec_with_retry, unstage_file_with_retry,
-    unstage_paths_with_retry,
+    StagePathspecOutcome, StagePathspecWarning, intent_to_add_paths_with_retry,
+    rooted_pathspec_magic, stage_file_with_retry, stage_pathspec_with_retry,
+    unstage_file_with_retry, unstage_paths_with_retry,
 };
 
 mod mode_evidence;

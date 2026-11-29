@@ -110,3 +110,6 @@ pub fn remote_not_connected(remote: &str) -> String {
 pub fn grants_unreadable(count: usize) -> String {
     format!("Unreadable repository access records: {count}")
 }
+
+pub const GRANTS_IDENTITY_CHANGED: &str =
+    "These repositories changed identity since they were authorized";

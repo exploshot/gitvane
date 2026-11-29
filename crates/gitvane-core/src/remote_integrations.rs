@@ -1,3 +1,4 @@
+use shared_errors::{Error, Result};
 use shared_types::RemoteEntry;
 use shared_types::provider::{ProviderAccount, ProviderKind};
 use url::Url;
@@ -12,6 +13,7 @@ const SCHEME_SEPARATOR: &str = "://";
 const USER_SEPARATOR: char = '@';
 const PATH_SEPARATOR: char = '/';
 const SCP_SEPARATOR: char = ':';
+const MALFORMED_WEB_ORIGIN: &str = "provider web origin is not a valid url";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteIntegrationStatus {
@@ -58,43 +60,46 @@ fn classify(host: &str) -> Option<ProviderKind> {
     }
 }
 
-fn matches_web_origin(remote: &str, web_origin: &str) -> bool {
-    let Ok(origin) = Url::parse(web_origin) else {
-        return false;
-    };
+fn matches_web_origin(remote: &str, web_origin: &str) -> Result<bool> {
+    let origin = Url::parse(web_origin).map_err(|_| Error::RepositoryUriInvalid {
+        input: web_origin.to_owned(),
+        reason: MALFORMED_WEB_ORIGIN,
+    })?;
     if !WEB_SCHEMES.contains(&origin.scheme()) {
-        return false;
+        return Ok(false);
     }
     let origin_host = origin.host_str().map(str::to_lowercase);
     if let Some((host, _)) = scp_parts(remote) {
-        return origin_host.as_deref() == Some(host.to_lowercase().as_str());
+        return Ok(origin_host.as_deref() == Some(host.to_lowercase().as_str()));
     }
     let Ok(url) = Url::parse(remote) else {
-        return false;
+        return Ok(false);
     };
     let same_host = url.host_str().map(str::to_lowercase) == origin_host;
     if !same_host || !NETWORK_SCHEMES.contains(&url.scheme()) {
-        return false;
+        return Ok(false);
     }
-    url.scheme() == SSH_SCHEME || url.port() == origin.port()
+    Ok(url.scheme() == SSH_SCHEME || url.port() == origin.port())
 }
 
 fn status_of(
     remote: &RemoteEntry,
     accounts: Option<&[ProviderAccount]>,
-) -> RemoteIntegrationStatus {
+) -> Result<RemoteIntegrationStatus> {
     let Some(host) = host_of(&remote.sanitized_url) else {
-        return RemoteIntegrationStatus::Unknown;
+        return Ok(RemoteIntegrationStatus::Unknown);
     };
     let classified = classify(&host);
-    let matching: Vec<&ProviderAccount> = accounts
-        .into_iter()
-        .flatten()
-        .filter(|account| classified.is_none_or(|kind| kind == account.kind))
-        .filter(|account| matches_web_origin(&remote.sanitized_url, &account.web_origin))
-        .collect();
+    let mut matching: Vec<&ProviderAccount> = Vec::new();
+    for account in accounts.into_iter().flatten() {
+        if classified.is_none_or(|kind| kind == account.kind)
+            && matches_web_origin(&remote.sanitized_url, &account.web_origin)?
+        {
+            matching.push(account);
+        }
+    }
     let kind = classified.or_else(|| matching.first().map(|account| account.kind));
-    match (kind, accounts) {
+    Ok(match (kind, accounts) {
         (None, _) => RemoteIntegrationStatus::Unknown,
         (Some(kind), None) => RemoteIntegrationStatus::Unchecked(kind),
         (Some(kind), Some(_)) if matching.is_empty() => RemoteIntegrationStatus::NotConnected(kind),
@@ -102,18 +107,20 @@ fn status_of(
             kind,
             logins: matching.iter().map(|account| account.login.clone()).collect(),
         },
-    }
+    })
 }
 
 pub fn remote_integrations(
     remotes: &[RemoteEntry],
     accounts: Option<&[ProviderAccount]>,
-) -> Vec<RemoteIntegration> {
+) -> Result<Vec<RemoteIntegration>> {
     remotes
         .iter()
-        .map(|remote| RemoteIntegration {
-            name: remote.name.clone(),
-            status: status_of(remote, accounts),
+        .map(|remote| {
+            Ok(RemoteIntegration {
+                name: remote.name.clone(),
+                status: status_of(remote, accounts)?,
+            })
         })
         .collect()
 }

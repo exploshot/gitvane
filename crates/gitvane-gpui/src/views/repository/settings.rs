@@ -4,9 +4,14 @@ use gpui::{App, AsyncApp, Context, Div, SharedString, WeakEntity};
 use shared_errors::Result;
 
 use super::{RepositoryState, RepositoryView};
+
+const GRANTS_MESSAGE_GROUP: &str = "repository-grants";
+const INTEGRATIONS_MESSAGE_GROUP: &str = "repository-integrations";
 use crate::copy;
 use crate::jobs::{is_endpoint_unsupported, track};
-use crate::messages::{MessageSeverity, toast_dropped_pin};
+use crate::messages::{
+    MessageKey, MessageKind, MessageSeverity, failure_detail, toast_dropped_pin,
+};
 use crate::model::{
     ManagementTab, PendingChange, RepositoryHead, RepositorySettingsAction,
     RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab, repository_name,
@@ -125,7 +130,10 @@ impl RepositoryView {
         self.spawn_tracked(job, reading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(value) => match apply(&mut view.settings, value) {
-                    Ok(()) => view.report_unreadable_grants(cx),
+                    Ok(()) => {
+                        view.report_unreadable_grants(cx);
+                        view.report_identity_changes(cx);
+                    }
                     Err(error) => view.report_operation_error(failure, &error, cx),
                 },
                 Err(error) => {
@@ -148,6 +156,26 @@ impl RepositoryView {
                     copy::grants_unreadable(count),
                     None,
                     None,
+                    cx,
+                )
+            });
+        }
+    }
+
+    fn report_identity_changes(&mut self, cx: &mut Context<Self>) {
+        if let Some(paths) = self.settings.take_identity_change_report() {
+            let key = MessageKey {
+                group: GRANTS_MESSAGE_GROUP.to_owned(),
+                kind: MessageKind::IdentityNotice,
+                code: Some(paths.join(copy::DETAIL_SEPARATOR)),
+            };
+            self.messages.update(cx, |messages, cx| {
+                messages.push_keyed_lines_in(
+                    key,
+                    MessageSeverity::Warning,
+                    None,
+                    copy::GRANTS_IDENTITY_CHANGED,
+                    &paths,
                     cx,
                 )
             });
@@ -179,7 +207,21 @@ impl RepositoryView {
             },
             remotes: &data.remotes,
         };
-        let body = self.settings.body(context);
+        let body = match self.settings.body(context) {
+            Ok(body) => body,
+            Err(error) => {
+                let key = MessageKey::bare(INTEGRATIONS_MESSAGE_GROUP, MessageKind::SettingsFailed);
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_keyed(
+                        key,
+                        copy::ACCOUNTS_LOAD_FAILED,
+                        Some(failure_detail(&error)),
+                        cx,
+                    )
+                });
+                None
+            }
+        };
         let sections = body
             .as_ref()
             .and_then(|body| self.integrations_sections(body.row_count(), cx))

@@ -376,10 +376,7 @@ fn remove_worktree_with_branch_refuses_the_current_worktree() {
         0,
     )
     .expect_err("removing the current worktree must be refused");
-    assert!(
-        matches!(err, Error::Worktree { operation: "remove_worktree_with_branch", .. }),
-        "unexpected error: {err}"
-    );
+    assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
     assert!(Path::new(&worktree_path).exists(), "the worktree must survive a refusal");
     assert!(
         fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
@@ -411,10 +408,7 @@ fn remove_worktree_with_branch_refuses_a_locked_worktree() {
         0,
     )
     .expect_err("removing a locked worktree must be refused");
-    assert!(
-        matches!(err, Error::Worktree { operation: "remove_worktree_with_branch", .. }),
-        "unexpected error: {err}"
-    );
+    assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
     assert!(Path::new(&worktree_path).exists(), "the worktree must survive a refusal");
     assert!(
         fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
@@ -503,10 +497,7 @@ fn remove_worktree_with_branch_refuses_an_unmerged_branch() {
         0,
     )
     .expect_err("removing an unmerged branch must be refused");
-    assert!(
-        matches!(err, Error::Worktree { operation: "remove_worktree_with_branch", .. }),
-        "unexpected error: {err}"
-    );
+    assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
     assert!(Path::new(&worktree_path).exists(), "the worktree must survive a refusal");
     assert!(
         fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
@@ -654,10 +645,7 @@ fn consequence_preview_reports_dirty_paths_and_the_dirty_blocker() {
         0,
     )
     .expect_err("removing a dirty worktree must be refused");
-    assert!(
-        matches!(err, Error::Worktree { operation: "remove_worktree_with_branch", .. }),
-        "unexpected error: {err}"
-    );
+    assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
     assert_eq!(
         std::fs::read_to_string(linked.join(DIRTY_FILE)).expect("untracked file must survive"),
         "untracked\n"

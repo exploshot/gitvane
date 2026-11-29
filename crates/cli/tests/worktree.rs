@@ -1143,7 +1143,7 @@ fn worktree_remove_force_with_branch_removes_a_dirty_worktree() {
     std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
 
     let (exit, refused) = json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch"]);
-    assert_eq!(exit, common::INTERNAL_EXIT, "{refused}");
+    assert_eq!(exit, 4, "{refused}");
     assert!(Path::new(&path).exists());
 
     let (exit, reply) =

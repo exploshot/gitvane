@@ -2633,10 +2633,10 @@ pub fn remove_worktree_with_branch(
     let (state, blockers, tip) =
         inspect_worktree_removal(&repo, request, REMOVE_WITH_BRANCH_OPERATION, force)?;
     if !blockers.is_empty() {
-        return Err(invalid_worktree(
-            REMOVE_WITH_BRANCH_OPERATION,
-            &format!("{REMOVAL_BLOCKED}: {}", describe_blockers(&blockers)),
-        ));
+        return Err(Error::BranchMutationRefused {
+            branch_name: request.branch_name.clone(),
+            detail: format!("{REMOVAL_BLOCKED}: {}", describe_blockers(&blockers)),
+        });
     }
 
     let removed = remove_worktree_internal(

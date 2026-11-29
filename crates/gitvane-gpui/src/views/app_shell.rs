@@ -576,12 +576,24 @@ impl AppShell {
 
     fn remove_unavailable(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let shell = cx.entity().downgrade();
+        let uri = self
+            .tabs
+            .index_of(&path)
+            .and_then(|index| self.tabs.get(index))
+            .map(OpenRepository::reopen_uri);
         self.dashboard.update(cx, |dashboard, cx| {
             dashboard.remove_recent_then(
                 path.display().to_string(),
                 move |cx| {
                     if let Some(shell) = shell.upgrade() {
-                        shell.update(cx, |shell, cx| shell.close_tab_for(&path, cx));
+                        shell.update(cx, |shell, cx| {
+                            if let Some(uri) = uri {
+                                shell.dashboard.update(cx, |dashboard, _| {
+                                    dashboard.forget_reopen_failure(&uri)
+                                });
+                            }
+                            shell.close_tab_for(&path, cx)
+                        });
                     }
                 },
                 cx,
@@ -1032,7 +1044,7 @@ impl AppShell {
             let scan = self.dashboard.read(cx).last_remote_recent();
             seed = scan.target;
             for (path, error) in scan.malformed {
-                self.report_remote_recent(path, copy::REMOTE_RECENT_READ_FAILED, error, cx);
+                self.report_remote_recent(path, error.to_string(), cx);
             }
         }
         let mut form = SourceForm::new(kind);
@@ -1423,16 +1435,18 @@ impl AppShell {
         }
     }
 
-    fn report_remote_recent(
-        &mut self,
-        group: String,
-        summary: &'static str,
-        error: Error,
-        cx: &mut Context<Self>,
-    ) {
-        let key = MessageKey { group, kind: MessageKind::RemoteRecentMalformed, code: None };
+    fn report_remote_recent(&mut self, group: String, detail: String, cx: &mut Context<Self>) {
+        let key = MessageKey::bare(group, MessageKind::RemoteRecentMalformed);
         self.messages.update(cx, |messages, cx| {
-            messages.push_keyed(key, summary, Some(error.to_string()), cx)
+            messages.push_keyed(key, copy::REMOTE_RECENT_READ_FAILED, Some(detail), cx)
+        });
+    }
+
+    fn report_reopen_failed(&mut self, uri: String, detail: String, cx: &mut Context<Self>) {
+        let key = MessageKey::bare(uri.clone(), MessageKind::RepositoryUnavailable);
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group(&uri, cx);
+            messages.push_keyed(key, copy::REOPEN_FAILED, Some(detail), cx)
         });
     }
 
@@ -1450,13 +1464,9 @@ impl AppShell {
                 self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
             }
             Ok(RemoteRecentTarget::Session) => {
-                let error = Error::RepositoryUriInvalid {
-                    input: uri.clone(),
-                    reason: copy::REOPEN_NO_RECONNECT,
-                };
-                self.report_remote_recent(uri, copy::REOPEN_FAILED, error, cx)
+                self.report_reopen_failed(uri, copy::REOPEN_NO_RECONNECT.to_owned(), cx)
             }
-            Err(error) => self.report_remote_recent(uri, copy::REOPEN_FAILED, error, cx),
+            Err(error) => self.report_reopen_failed(uri, error.to_string(), cx),
         }
     }
 

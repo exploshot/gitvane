@@ -229,7 +229,7 @@ impl DashboardView {
         self.reopen_failures.get(path).map(String::as_str)
     }
 
-    fn forget_reopen_failure(&mut self, path: &str) {
+    pub fn forget_reopen_failure(&mut self, path: &str) {
         self.reopen_failures.remove(path);
     }
 

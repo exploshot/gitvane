@@ -266,9 +266,7 @@ fn uncertain(operation: &'static str) -> Error {
     Error::Io {
         phase: Phase::Shutdown,
         operation,
-        source: std::io::Error::other(
-            "the runtime directory was not removed from the host",
-        ),
+        source: std::io::Error::other("the runtime directory was not removed from the host"),
     }
 }
 fn combine(primary: Error, cleanup: Error) -> Error {

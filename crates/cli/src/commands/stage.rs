@@ -137,7 +137,15 @@ fn pathspec_arguments(paths: &[String], target: &Target) -> Result<Vec<String>, 
         .iter()
         .map(|path| {
             let (magic, body) = git_engine::split_pathspec_magic(path);
-            Ok(format!("{magic}{}", target.path_argument(body)?))
+            let Some(rooted) = git_engine::rooted_pathspec_magic(magic) else {
+                return Ok(path.clone());
+            };
+            let resolved = target.path_argument(body)?;
+            if magic.is_empty() && !resolved.starts_with(':') {
+                Ok(resolved)
+            } else {
+                Ok(format!("{rooted}{resolved}"))
+            }
         })
         .collect()
 }

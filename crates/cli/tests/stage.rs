@@ -1146,7 +1146,7 @@ fn ignored_literal_path_is_refused_like_stock_git() {
 }
 
 #[test]
-fn glob_naming_only_an_ignored_file_succeeds_without_staging_it() {
+fn glob_naming_only_an_ignored_file_fails_like_stock_git() {
     let gv_fixture = repository();
     let git_fixture = repository();
     for fixture in [&gv_fixture, &git_fixture] {
@@ -1155,8 +1155,8 @@ fn glob_naming_only_an_ignored_file_succeeds_without_staging_it() {
     }
     let pattern = "secret.lo[g]";
     let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", pattern]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_stage_success(&reply, "stage", &[]);
+    assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
     let git_output = std::process::Command::new("git")
         .arg("-C")
         .arg(&git_fixture.path)

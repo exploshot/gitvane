@@ -733,7 +733,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 224] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 225] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -1027,11 +1027,9 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 224] = [
     ("../crates/workspace-runtime/src/agent_tooling.rs", "WorkspaceToolingSource::context"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "seal_paused_conflicts"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "validate_conflict_agent_proposal"),
-    ("../crates/workspace-runtime/src/repository_lease_admin.rs", "break_run_repository_lease"),
-    (
-        "../crates/workspace-runtime/src/repository_lease_admin.rs",
-        "inspect_live_run_repository_lease",
-    ),
+    ("../crates/workspace-runtime/src/repository_lease_admin.rs", "run_backend"),
+    ("../crates/workspace-runtime/src/repository_lease_admin.rs", "inspect_live_worktree_leases"),
+    ("../crates/workspace-runtime/src/lease_gate.rs", "removed_worktree_identity"),
     (
         "../crates/workspace-runtime/src/repository_leases.rs",
         "RepositoryLocalLeaseBackend::for_run_worktree",

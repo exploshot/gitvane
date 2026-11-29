@@ -1,13 +1,13 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
-use crate::atoms::{ButtonKind, ClickHandler, button, meta_text, muted_text, section_title};
+use crate::atoms::{ButtonKind, ClickHandler, button, meta_text, section_title};
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_RECOVERY_LOCATE_SELECTOR, REPOSITORY_RECOVERY_REMOVE_SELECTOR,
     REPOSITORY_RECOVERY_REOPEN_SELECTOR,
 };
-use crate::molecules::empty_state;
+use crate::molecules::centred_notice_state;
 
 pub struct RecoveryHandlers {
     pub reopen: ClickHandler,
@@ -35,10 +35,7 @@ pub fn repository_recovery(
     handlers: RecoveryHandlers,
 ) -> Div {
     let state = match notice {
-        Some(notice) => empty_state(notice.line, None, selector)
-            .items_center()
-            .text_center()
-            .children(notice.detail.map(muted_text)),
+        Some(notice) => centred_notice_state(notice.line, notice.detail, selector),
         None => div().debug_selector(move || selector.to_owned()),
     };
     div()

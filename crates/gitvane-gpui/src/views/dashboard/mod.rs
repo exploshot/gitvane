@@ -5,7 +5,7 @@ mod queue;
 mod recents;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -71,7 +71,6 @@ pub struct DashboardView {
     activation: Option<Subscription>,
     search: Option<SearchInput>,
     reopening: HashSet<String>,
-    reopen_failures: HashMap<String, String>,
     status_job: Option<u64>,
     user_refresh: bool,
     observed_generation: u64,
@@ -125,7 +124,6 @@ impl DashboardView {
             activation: None,
             search: None,
             reopening: HashSet::new(),
-            reopen_failures: HashMap::new(),
             status_job: None,
             user_refresh: true,
             observed_generation: 0,
@@ -223,14 +221,6 @@ impl DashboardView {
 
     pub fn is_reopening(&self, path: &str) -> bool {
         self.reopening.contains(path)
-    }
-
-    pub fn reopen_failure(&self, path: &str) -> Option<&str> {
-        self.reopen_failures.get(path).map(String::as_str)
-    }
-
-    pub fn forget_reopen_failure(&mut self, path: &str) {
-        self.reopen_failures.remove(path);
     }
 
     fn report(&self, summary: &str, detail: Option<String>, cx: &mut Context<Self>) {
@@ -552,7 +542,6 @@ impl DashboardView {
 
     pub fn reopen_remote(&mut self, path: String, cx: &mut Context<Self>) {
         if let Some(endpoint) = self.live_remote_endpoint(&path) {
-            self.forget_reopen_failure(&path);
             self.set_current(endpoint, cx);
             return;
         }
@@ -587,10 +576,7 @@ impl DashboardView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     view.reopening.remove(&path);
-                    match failure {
-                        Some(detail) => view.reopen_failures.insert(path.clone(), detail),
-                        None => view.reopen_failures.remove(&path),
-                    };
+                    cx.emit(DashboardEvent::ReopenFailed { path: path.clone(), detail: failure });
                     view.report_cleanup_failures(cx);
                     if let Some(endpoint) = reopened.clone() {
                         view.set_current_remote(PathBuf::from(endpoint), path.clone(), cx);
@@ -689,7 +675,6 @@ impl DashboardView {
                 Some(view) => {
                     view.update(cx, |view, cx| {
                         view.pinned.remove(&entry.path);
-                        view.forget_reopen_failure(&entry.path);
                         cx.notify();
                     });
                     removed(cx);
@@ -1079,6 +1064,7 @@ pub enum DashboardEvent {
     ShowProgramme(String),
     ShowReview(ReviewTarget),
     ShowAgents,
+    ReopenFailed { path: String, detail: Option<String> },
 }
 
 impl EventEmitter<DashboardEvent> for DashboardView {}

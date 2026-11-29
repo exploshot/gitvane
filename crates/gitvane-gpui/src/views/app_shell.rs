@@ -76,7 +76,7 @@ enum TabContent {
     Open(Entity<RepositoryView>),
     Deferred,
     Restoring,
-    Unavailable(Option<RepositoryUnavailableReason>),
+    Unavailable(Option<RepositoryUnavailableReason>, Option<SharedString>),
 }
 
 struct OpenRepository {
@@ -100,7 +100,7 @@ fn tab_status(
 ) -> TabStatus {
     let status = match open.content {
         TabContent::Restoring => TabStatus::Restoring,
-        TabContent::Unavailable(_) => TabStatus::Unavailable,
+        TabContent::Unavailable(..) => TabStatus::Unavailable,
         TabContent::Open(_) | TabContent::Deferred => TabStatus::for_path(&open.path, |endpoint| {
             let host = match remote {
                 Some(remote) => remote.host_name(endpoint),
@@ -140,7 +140,7 @@ impl OpenRepository {
     fn view(&self) -> Option<&Entity<RepositoryView>> {
         match &self.content {
             TabContent::Open(view) => Some(view),
-            TabContent::Deferred | TabContent::Restoring | TabContent::Unavailable(_) => None,
+            TabContent::Deferred | TabContent::Restoring | TabContent::Unavailable(..) => None,
         }
     }
 }
@@ -275,6 +275,10 @@ impl AppShell {
             }
             DashboardEvent::ShowReview(target) => this.open_review(target.clone(), cx),
             DashboardEvent::ShowAgents => this.select_page(ShellPage::Agents, cx),
+            DashboardEvent::ReopenFailed { path, detail } => {
+                this.set_reopen_failure(path, detail.clone());
+                cx.notify();
+            }
         })
         .detach();
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
@@ -576,24 +580,12 @@ impl AppShell {
 
     fn remove_unavailable(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let shell = cx.entity().downgrade();
-        let uri = self
-            .tabs
-            .index_of(&path)
-            .and_then(|index| self.tabs.get(index))
-            .map(OpenRepository::reopen_uri);
         self.dashboard.update(cx, |dashboard, cx| {
             dashboard.remove_recent_then(
                 path.display().to_string(),
                 move |cx| {
                     if let Some(shell) = shell.upgrade() {
-                        shell.update(cx, |shell, cx| {
-                            if let Some(uri) = uri {
-                                shell.dashboard.update(cx, |dashboard, _| {
-                                    dashboard.forget_reopen_failure(&uri)
-                                });
-                            }
-                            shell.close_tab_for(&path, cx)
-                        });
+                        shell.update(cx, |shell, cx| shell.close_tab_for(&path, cx));
                     }
                 },
                 cx,
@@ -846,9 +838,9 @@ impl AppShell {
                 Some(Ok(_)) => TabContent::Deferred,
                 Some(Err(error)) => {
                     failures.push(format!("{}: {error}", open.path.display()));
-                    TabContent::Unavailable(unavailable_reason(&error))
+                    TabContent::Unavailable(unavailable_reason(&error), None)
                 }
-                None => TabContent::Unavailable(None),
+                None => TabContent::Unavailable(None, None),
             };
         }
         if !failures.is_empty() {
@@ -1443,11 +1435,20 @@ impl AppShell {
     }
 
     fn report_reopen_failed(&mut self, uri: String, detail: String, cx: &mut Context<Self>) {
-        let key = MessageKey::bare(uri.clone(), MessageKind::RepositoryUnavailable);
+        let key = MessageKey::bare(uri, MessageKind::RepositoryUnavailable);
         self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group(&uri, cx);
+            messages.dismiss_key(&key, cx);
             messages.push_keyed(key, copy::REOPEN_FAILED, Some(detail), cx)
         });
+    }
+
+    fn set_reopen_failure(&mut self, uri: &str, detail: Option<String>) {
+        let failure = detail.map(SharedString::from);
+        for open in self.tabs.iter_mut().filter(|open| open.reopen_uri() == uri) {
+            if let TabContent::Unavailable(_, slot) = &mut open.content {
+                slot.clone_from(&failure);
+            }
+        }
     }
 
     fn reopen_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -1484,7 +1485,7 @@ impl AppShell {
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
         let stale = |open: &OpenRepository| {
-            matches!(open.content, TabContent::Unavailable(_))
+            matches!(open.content, TabContent::Unavailable(..))
                 && open
                     .path
                     .to_str()
@@ -1802,15 +1803,11 @@ impl Render for AppShell {
                             .into_any_element(),
                         None => {
                             let path = open.path.clone();
-                            let unavailable = match open.content {
-                                TabContent::Unavailable(reason) => reason,
-                                _ => None,
-                            };
-                            let failure = {
-                                let dashboard = self.dashboard.read(cx);
-                                dashboard
-                                    .reopen_failure(&open.reopen_uri())
-                                    .map(|detail| SharedString::from(detail.to_owned()))
+                            let (unavailable, failure) = match &open.content {
+                                TabContent::Unavailable(reason, failure) => {
+                                    (*reason, failure.clone())
+                                }
+                                _ => (None, None),
                             };
                             let shell = cx.entity();
                             let reopen = (shell.clone(), path.clone());

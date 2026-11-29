@@ -20,6 +20,14 @@ pub fn empty_state(
         .children(detail.map(muted_text))
 }
 
+pub fn centred_notice_state(
+    line: &'static str,
+    detail: Option<SharedString>,
+    selector: impl Into<String>,
+) -> Div {
+    empty_state(line, None, selector).items_center().text_center().children(detail.map(muted_text))
+}
+
 pub fn centred_empty_state(
     name: IconName,
     title: &'static str,

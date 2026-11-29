@@ -1,4 +1,4 @@
-use crate::lease_gate::{map_lease_error, repository_lease_request};
+use crate::lease_gate::{lease_error, repository_lease_request, repository_str};
 use crate::repository_leases::{
     RepositoryLeaseHandoff, RepositoryLeaseRepair, RepositoryLocalLeaseBackend,
     RepositoryLocalLeasePermit,
@@ -45,25 +45,40 @@ impl RepositoryLeaseHold {
     }
 
     pub fn checkpoint(&self) -> Result<(), Error> {
-        let publication = self
-            .permit
-            .enter_publication()
-            .map_err(|error| map_lease_error(&self.admission, error))?;
-        publication.checkpoint().map_err(|error| map_lease_error(&self.admission, error))
+        let publication = self.permit.enter_publication().map_err(lease_error(&self.admission))?;
+        publication.checkpoint().map_err(lease_error(&self.admission))
     }
 
     pub fn handoff(&self) -> Result<RepositoryLeaseHandoff, Error> {
-        self.permit.handoff().map_err(|error| map_lease_error(&self.admission, error))
+        self.permit.handoff().map_err(lease_error(&self.admission))
     }
 
     pub fn in_process_handoff(&self) -> Result<RepositoryLeaseHandoff, Error> {
-        self.permit.in_process_handoff().map_err(|error| map_lease_error(&self.admission, error))
+        self.permit.in_process_handoff().map_err(lease_error(&self.admission))
     }
 
     pub fn release(self) -> Result<(), Error> {
         let Self { admission, permit, .. } = self;
-        permit.release().map_err(|error| map_lease_error(&admission, error))
+        permit.release().map_err(lease_error(&admission))
     }
+}
+
+fn run_backend(
+    scope: Arc<RepositoryScope>,
+    admission: &Arc<RepositoryAdmission>,
+    run_id: AgentRunId,
+) -> Result<RepositoryLocalLeaseBackend, Error> {
+    let worktree_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex());
+    RepositoryLocalLeaseBackend::for_run_worktree(scope, Arc::clone(admission), &worktree_path)
+}
+
+fn live_view(
+    backend: &RepositoryLocalLeaseBackend,
+    admission: &Arc<RepositoryAdmission>,
+) -> Result<Option<RepositoryLeaseView>, Error> {
+    let record = backend.live_record().map_err(lease_error(admission))?;
+    Ok(record.as_ref().map(view))
 }
 
 pub fn inspect_repository_lease(
@@ -71,7 +86,7 @@ pub fn inspect_repository_lease(
     admission: Arc<RepositoryAdmission>,
 ) -> Result<Option<RepositoryLeaseView>, Error> {
     let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
-    let record = backend.current_record().map_err(|error| map_lease_error(&admission, error))?;
+    let record = backend.current_record().map_err(lease_error(&admission))?;
     Ok(record.as_ref().map(view))
 }
 
@@ -81,27 +96,24 @@ pub fn repair_repository_lease(
     dry_run: bool,
 ) -> Result<RepositoryLeaseRepair, Error> {
     let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
-    backend.repair(dry_run).map_err(|error| map_lease_error(&admission, error))
+    backend.repair(dry_run).map_err(lease_error(&admission))
 }
 
 pub fn inspect_live_repository_lease(
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
 ) -> Result<Option<RepositoryLeaseView>, Error> {
-    let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
-    let record = backend.live_record().map_err(|error| map_lease_error(&admission, error))?;
-    Ok(record.as_ref().map(view))
+    live_view(&RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?, &admission)
 }
 
 pub fn inspect_live_worktree_leases(
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
 ) -> Result<Vec<RepositoryLeaseView>, Error> {
-    let repository = admission.canonical().to_str().ok_or_else(|| {
-        Error::RepositoryPathUnavailable { path: admission.canonical().to_path_buf() }
-    })?;
     let mut views = Vec::new();
-    for worktree in git_engine::list_worktrees(repository)?.iter().filter(|w| !w.prunable) {
+    for worktree in
+        git_engine::list_worktrees(repository_str(&admission)?)?.iter().filter(|w| !w.prunable)
+    {
         let canonical = std::fs::canonicalize(&worktree.path)
             .map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
         let backend = RepositoryLocalLeaseBackend::for_local_worktree(
@@ -109,8 +121,7 @@ pub fn inspect_live_worktree_leases(
             Arc::clone(&admission),
             &canonical,
         )?;
-        let record = backend.live_record().map_err(|error| map_lease_error(&admission, error))?;
-        views.extend(record.as_ref().map(view));
+        views.extend(live_view(&backend, &admission)?);
     }
     Ok(views)
 }
@@ -120,15 +131,7 @@ pub fn inspect_live_run_repository_lease(
     admission: Arc<RepositoryAdmission>,
     run_id: AgentRunId,
 ) -> Result<Option<RepositoryLeaseView>, Error> {
-    let worktree_path =
-        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex());
-    let backend = RepositoryLocalLeaseBackend::for_run_worktree(
-        scope,
-        Arc::clone(&admission),
-        &worktree_path,
-    )?;
-    let record = backend.live_record().map_err(|error| map_lease_error(&admission, error))?;
-    Ok(record.as_ref().map(view))
+    live_view(&run_backend(scope, &admission, run_id)?, &admission)
 }
 
 pub fn hold_repository_lease(
@@ -139,8 +142,7 @@ pub fn hold_repository_lease(
 ) -> Result<RepositoryLeaseHold, Error> {
     let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
     let request = repository_lease_request(&admission, owner, task)?;
-    let permit =
-        backend.try_acquire(request).map_err(|error| map_lease_error(&admission, error))?;
+    let permit = backend.try_acquire(request).map_err(lease_error(&admission))?;
     let view = view(permit.grant().record());
     Ok(RepositoryLeaseHold { admission, permit, view })
 }
@@ -160,13 +162,7 @@ pub fn break_run_repository_lease(
     run_id: AgentRunId,
     lease_id: &str,
 ) -> Result<RepositoryLeaseView, Error> {
-    let worktree_path =
-        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex());
-    let backend = RepositoryLocalLeaseBackend::for_run_worktree(
-        scope,
-        Arc::clone(&admission),
-        &worktree_path,
-    )?;
+    let backend = run_backend(scope, &admission, run_id)?;
     break_lease_after(&backend, &admission, lease_id, || ()).map(|(view, ())| view)
 }
 
@@ -188,12 +184,12 @@ fn break_lease_after<T>(
 ) -> Result<(RepositoryLeaseView, T), Error> {
     let record = backend
         .current_record()
-        .map_err(|error| map_lease_error(admission, error))?
+        .map_err(lease_error(admission))?
         .filter(|record| record.holder().lease_id().to_hex() == lease_id)
         .ok_or_else(|| Error::AgentLeaseNotFound { lease_id: lease_id.to_owned() })?;
     let grant = RepositoryLeaseGrant::new(admission.common().to_path_buf(), record)
-        .map_err(|error| map_lease_error(admission, error))?;
-    backend.break_lease(&grant).map_err(|error| map_lease_error(admission, error))?;
+        .map_err(lease_error(admission))?;
+    backend.break_lease(&grant).map_err(lease_error(admission))?;
     let after = after_break();
     let mut broken = view(grant.record());
     broken.state = RepositoryLeaseState::Broken;
@@ -206,7 +202,7 @@ pub fn retire_broken_repository_lease(
     lease_id: &str,
 ) -> Result<(), Error> {
     let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
-    backend.retire_broken(lease_id).map_err(|error| map_lease_error(&admission, error))
+    backend.retire_broken(lease_id).map_err(lease_error(&admission))
 }
 
 fn view(record: &RepositoryLeaseControlRecord) -> RepositoryLeaseView {

@@ -123,8 +123,7 @@ pub async fn run(
 async fn list(target: &Target) -> Result<Output, Failure> {
     let local = target.local()?;
     let admission = local.admission()?;
-    let mut leases: Vec<RepositoryLeaseView> =
-        inspect_repository_lease(local.scope(), Arc::clone(&admission))?.into_iter().collect();
+    let mut leases = Vec::from_iter(inspect_repository_lease(local.scope(), admission.clone())?);
     leases.extend(inspect_live_worktree_leases(local.scope(), admission)?);
     let result = LeaseResult::Leases(leases.clone());
     Output::new(LIST_COMMAND, &result, views::leases(&leases))

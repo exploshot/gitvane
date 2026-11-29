@@ -124,6 +124,16 @@ struct LockState {
     lock: Id,
     stage: Stage,
 }
+impl LockState {
+    fn successor(&self, stage: Stage) -> LeaseResult<Self> {
+        let sequence = self.sequence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?;
+        Ok(Self::new(sequence, self.instance.clone(), self.lock, stage))
+    }
+
+    fn new(sequence: u64, instance: String, lock: Id, stage: Stage) -> Self {
+        Self { format: LOCK_FORMAT, version: LOCK_FORMAT, sequence, instance, lock, stage }
+    }
+}
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ControlHeader {
@@ -221,6 +231,14 @@ impl RepositoryLeaseAcquisitionBarrier {
 }
 
 impl RepositoryLocalLeaseBackend {
+    fn unlink(&self, name: &str) -> LeaseResult<()> {
+        unlinkat(&*self.directory, name, AtFlags::empty()).map_err(io)
+    }
+
+    fn install_lock(&self, temporary: &str) -> LeaseResult<()> {
+        renameat(&*self.directory, temporary, &*self.directory, self.lock_name.as_str()).map_err(io)
+    }
+
     pub fn new(
         scope: Arc<RepositoryScope>,
         admission: Arc<RepositoryAdmission>,
@@ -307,16 +325,23 @@ impl RepositoryLocalLeaseBackend {
         Ok(Self::new(scope, admission)?.scoped(canonical, format!("{WORKTREE_LOCK}-{key}")))
     }
 
-    pub(crate) fn discard_worktree_files(&self) -> LeaseResult<()> {
-        self.validate()?;
-        let _arbiter = arbiter(self)?;
-        for name in [&self.lock_name, &self.control_name] {
-            match unlinkat(&*self.directory, name.as_str(), AtFlags::empty()) {
-                Ok(()) | Err(Errno::NOENT) => {}
-                Err(error) => return Err(io(error)),
+    pub(crate) fn discard_worktree_files(
+        scope: &Arc<RepositoryScope>,
+        admission: &Arc<RepositoryAdmission>,
+        worktree: &Path,
+    ) -> shared_errors::Result<()> {
+        let backend = Self::for_local_worktree(Arc::clone(scope), Arc::clone(admission), worktree)?;
+        let discarded = (|| -> LeaseResult<()> {
+            backend.validate()?;
+            for name in [&backend.lock_name, &backend.control_name] {
+                match unlinkat(&*backend.directory, name.as_str(), AtFlags::empty()) {
+                    Ok(()) | Err(Errno::NOENT) => {}
+                    Err(error) => return Err(io(error)),
+                }
             }
-        }
-        self.directory.sync_all().map_err(state_error)
+            backend.directory.sync_all().map_err(state_error)
+        })();
+        discarded.map_err(crate::lease_gate::lease_error(admission))
     }
 
     fn scoped(mut self, canonical: PathBuf, prefix: String) -> Self {
@@ -420,12 +445,7 @@ impl RepositoryLocalLeaseBackend {
         if old.record.holder().lease_id().to_hex() == lease_id
             && old.record.status() == RepositoryLeaseStatus::Broken
         {
-            let record = RepositoryLeaseControlRecord::new(
-                old.record.holder().clone(),
-                old.record.worktree_path().to_path_buf(),
-                old.record.fence(),
-                RepositoryLeaseStatus::Released,
-            )?;
+            let record = with_status(&old.record, RepositoryLeaseStatus::Released)?;
             write_frame(&mut control, old, record, self)?;
         }
         flock(&control, FlockOperation::Unlock).map_err(io)
@@ -518,12 +538,7 @@ impl RepositoryLocalLeasePermit {
         {
             return Err(fenced(&self.grant));
         }
-        let next = RepositoryLeaseControlRecord::new(
-            old.record.holder().clone(),
-            old.record.worktree_path().to_path_buf(),
-            old.record.fence(),
-            RepositoryLeaseStatus::Released,
-        )?;
+        let next = with_status(&old.record, RepositoryLeaseStatus::Released)?;
         #[cfg(feature = "lease-test-support")]
         if notify {
             self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite);
@@ -839,12 +854,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
         if old.record != *grant.record() || old.record.status() != RepositoryLeaseStatus::Active {
             return Err(fenced(grant));
         }
-        let record = RepositoryLeaseControlRecord::new(
-            old.record.holder().clone(),
-            old.record.worktree_path().to_path_buf(),
-            old.record.fence(),
-            RepositoryLeaseStatus::Broken,
-        )?;
+        let record = with_status(&old.record, RepositoryLeaseStatus::Broken)?;
         write_frame(&mut control, old, record, self)?;
         rotate_broken_lock(self, &state, &mut control)?;
         #[cfg(feature = "lease-test-support")]
@@ -977,26 +987,16 @@ impl RepositoryLocalLeaseBackend {
 fn diagnose_under_arbiter(
     backend: &RepositoryLocalLeaseBackend,
 ) -> LeaseResult<RepositoryLeaseDiagnosis> {
-    let lock_file = match openat(
-        &*backend.directory,
+    let lock_file = open_existing(
+        backend,
         backend.lock_name.as_str(),
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        mode(),
-    ) {
-        Ok(file) => Some(file.into()),
-        Err(Errno::NOENT) => None,
-        Err(error) => return Err(io(error)),
-    };
-    let control_file = match openat(
-        &*backend.directory,
+    )?;
+    let control_file = open_existing(
+        backend,
         backend.control_name.as_str(),
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        mode(),
-    ) {
-        Ok(file) => Some(file.into()),
-        Err(Errno::NOENT) => None,
-        Err(error) => return Err(io(error)),
-    };
+    )?;
     let Some(lock_file) = lock_file else {
         return Ok(if control_file.is_some() {
             RepositoryLeaseDiagnosis::Malformed
@@ -1126,16 +1126,11 @@ fn repair_under_arbiter(
     {
         return Ok(RepositoryLeaseRepair { diagnosis, repaired: false, backup: None });
     }
-    let lock_file = match openat(
-        &*backend.directory,
+    let lock_file = open_existing(
+        backend,
         backend.lock_name.as_str(),
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        mode(),
-    ) {
-        Ok(file) => Some(File::from(file)),
-        Err(Errno::NOENT) => None,
-        Err(error) => return Err(io(error)),
-    };
+    )?;
     if let Some(lock_file) = &lock_file {
         regular(lock_file)?;
         match flock(lock_file, FlockOperation::NonBlockingLockExclusive) {
@@ -1155,16 +1150,11 @@ fn repair_under_arbiter(
     }
     let lock_stat = lock_file.as_ref().map(fstat).transpose().map_err(io)?;
     let lock_id = lock_file.as_ref().map(id).transpose()?;
-    let control_file = match openat(
-        &*backend.directory,
+    let control_file = open_existing(
+        backend,
         backend.control_name.as_str(),
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        mode(),
-    ) {
-        Ok(file) => Some(File::from(file)),
-        Err(Errno::NOENT) => None,
-        Err(error) => return Err(io(error)),
-    };
+    )?;
     if let Some(control) = &control_file {
         regular(control)?;
         let control_stat = fstat(control).map_err(io)?;
@@ -1209,46 +1199,27 @@ fn repair_under_arbiter(
     let mut replacement = replacement;
     regular(&replacement)?;
     flock(&replacement, FlockOperation::NonBlockingLockExclusive).map_err(io)?;
-    let state = LockState {
-        format: LOCK_FORMAT,
-        version: LOCK_FORMAT,
-        sequence: 1,
-        instance,
-        lock: id(&replacement)?,
-        stage: Stage::NoControl,
-    };
+    let state = LockState::new(1, instance, id(&replacement)?, Stage::NoControl);
     let prepared = (|| -> LeaseResult<()> {
-        let current_lock = match openat(
-            &*backend.directory,
+        let current_lock = open_existing(
+            backend,
             backend.lock_name.as_str(),
             OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-            mode(),
-        ) {
-            Ok(file) => Some(File::from(file)),
-            Err(Errno::NOENT) => None,
-            Err(error) => return Err(io(error)),
-        };
+        )?;
         if current_lock.as_ref().map(id).transpose()? != lock_id {
             return Err(LeaseError::StateUnavailable);
         }
         put(&mut replacement, 0, LOCK_SLOT, &state)?;
         put(&mut replacement, LOCK_SLOT, LOCK_SLOT, &state)?;
         replacement.sync_all().map_err(state_error)?;
-        renameat(
-            &*backend.directory,
-            temporary.as_str(),
-            &*backend.directory,
-            backend.lock_name.as_str(),
-        )
-        .map_err(io)
+        backend.install_lock(&temporary)
     })();
     if let Err(error) = prepared {
-        unlinkat(&*backend.directory, temporary.as_str(), AtFlags::empty()).map_err(io)?;
+        backend.unlink(temporary.as_str())?;
         return Err(error);
     }
     if remove_control {
-        unlinkat(&*backend.directory, backend.control_name.as_str(), AtFlags::empty())
-            .map_err(io)?;
+        backend.unlink(backend.control_name.as_str())?;
     }
     backend.directory.sync_all().map_err(state_error)?;
     flock(&replacement, FlockOperation::Unlock).map_err(io)?;
@@ -1262,15 +1233,10 @@ fn backup_file(
     backend: &RepositoryLocalLeaseBackend,
     source_name: &str,
 ) -> LeaseResult<Option<PathBuf>> {
-    let control: File = match openat(
-        &*backend.directory,
-        source_name,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        mode(),
-    ) {
-        Ok(file) => file.into(),
-        Err(Errno::NOENT) => return Ok(None),
-        Err(error) => return Err(io(error)),
+    let Some(control) =
+        open_existing(backend, source_name, OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW)?
+    else {
+        return Ok(None);
     };
     regular(&control)?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(state_error)?.as_nanos();
@@ -1293,7 +1259,7 @@ fn backup_file(
         destination.sync_all().map_err(state_error)
     })();
     if let Err(error) = copied {
-        unlinkat(&*backend.directory, name.as_str(), AtFlags::empty()).map_err(io)?;
+        backend.unlink(name.as_str())?;
         return Err(error);
     }
     backend.directory.sync_all().map_err(state_error)?;
@@ -1309,6 +1275,17 @@ fn occupied(record: &RepositoryLeaseControlRecord) -> LeaseError {
 }
 fn state_error<T>(_error: T) -> LeaseError {
     LeaseError::StateUnavailable
+}
+fn with_status(
+    record: &RepositoryLeaseControlRecord,
+    status: RepositoryLeaseStatus,
+) -> LeaseResult<RepositoryLeaseControlRecord> {
+    RepositoryLeaseControlRecord::new(
+        record.holder().clone(),
+        record.worktree_path().to_path_buf(),
+        record.fence(),
+        status,
+    )
 }
 fn arbiter(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<File> {
     let file: File = openat(
@@ -1378,14 +1355,12 @@ fn rotate_broken_lock(
         #[cfg(feature = "lease-test-support")]
         backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationControlId)?;
         let control_id = id(control)?;
-        let next = LockState {
-            format: LOCK_FORMAT,
-            version: LOCK_FORMAT,
-            sequence: 1,
-            instance: lock_state.instance.clone(),
-            lock: replacement_id,
-            stage: Stage::Established(control_id),
-        };
+        let next = LockState::new(
+            1,
+            lock_state.instance.clone(),
+            replacement_id,
+            Stage::Established(control_id),
+        );
         #[cfg(feature = "lease-test-support")]
         backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationSlotWrite)?;
         put(&mut replacement, 0, LOCK_SLOT, &next)?;
@@ -1394,19 +1369,13 @@ fn rotate_broken_lock(
         replacement.sync_all().map_err(state)?;
         #[cfg(feature = "lease-test-support")]
         backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationRename)?;
-        renameat(
-            &*backend.directory,
-            temporary.as_str(),
-            &*backend.directory,
-            backend.lock_name.as_str(),
-        )
-        .map_err(io)?;
+        backend.install_lock(&temporary)?;
         Ok(replacement_id)
     })();
     let replacement_id = match prepared {
         Ok(replacement_id) => replacement_id,
         Err(error) => {
-            unlinkat(&*backend.directory, temporary.as_str(), AtFlags::empty()).map_err(io)?;
+            backend.unlink(temporary.as_str())?;
             return Err(error);
         }
     };
@@ -1457,14 +1426,7 @@ fn lock_state(
             regular(&file)?;
             #[cfg(feature = "lease-test-support")]
             backend.phase(RepositoryLeaseTestPhase::LockCreated);
-            let state = LockState {
-                format: LOCK_FORMAT,
-                version: LOCK_FORMAT,
-                sequence: 1,
-                instance,
-                lock: id(&file)?,
-                stage: Stage::NoControl,
-            };
+            let state = LockState::new(1, instance, id(&file)?, Stage::NoControl);
             put(&mut file, 0, LOCK_SLOT, &state)?;
             #[cfg(feature = "lease-test-support")]
             backend.phase(RepositoryLeaseTestPhase::NoControlSlotWrittenBeforeFileSync);
@@ -1482,18 +1444,26 @@ fn lock_state(
 fn existing_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<(File, LockState)> {
     optional_lock(backend)?.ok_or(LeaseError::StateUnavailable)
 }
+fn open_existing(
+    backend: &RepositoryLocalLeaseBackend,
+    name: &str,
+    flags: OFlags,
+) -> LeaseResult<Option<File>> {
+    match openat(&*backend.directory, name, flags, mode()) {
+        Ok(file) => Ok(Some(file.into())),
+        Err(Errno::NOENT) => Ok(None),
+        Err(error) => Err(io(error)),
+    }
+}
 fn optional_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<Option<(File, LockState)>> {
-    let file = match openat(
-        &*backend.directory,
+    let Some(file) = open_existing(
+        backend,
         backend.lock_name.as_str(),
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        mode(),
-    ) {
-        Ok(file) => file,
-        Err(error) if error == Errno::NOENT => return Ok(None),
-        Err(error) => return Err(io(error)),
+    )?
+    else {
+        return Ok(None);
     };
-    let file: File = file.into();
     regular(&file)?;
     let state = lock(&file)?;
     if state.lock == id(&file)? {
@@ -1528,14 +1498,7 @@ fn control_state(
             regular(&file)?;
             #[cfg(feature = "lease-test-support")]
             backend.phase(RepositoryLeaseTestPhase::ControlCreated);
-            let next = LockState {
-                format: LOCK_FORMAT,
-                version: LOCK_FORMAT,
-                sequence: state.sequence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?,
-                instance: state.instance.clone(),
-                lock: state.lock,
-                stage: Stage::Bound(id(&file)?),
-            };
+            let next = state.successor(Stage::Bound(id(&file)?))?;
             next_lock(lock_file, &state, &next)?;
             #[cfg(feature = "lease-test-support")]
             backend.phase(RepositoryLeaseTestPhase::ControlBoundSlotWrittenBeforeFileSync);
@@ -1579,14 +1542,7 @@ fn establish(
         Stage::Bound(value) => *value,
         _ => return Err(malformed()),
     };
-    let next = LockState {
-        format: LOCK_FORMAT,
-        version: LOCK_FORMAT,
-        sequence: state.sequence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?,
-        instance: state.instance.clone(),
-        lock: state.lock,
-        stage: Stage::Established(expected),
-    };
+    let next = state.successor(Stage::Established(expected))?;
     next_lock(lock_file, state, &next)?;
     #[cfg(feature = "lease-test-support")]
     _backend.phase(RepositoryLeaseTestPhase::EstablishedSlotWrittenBeforeFileSync);

@@ -66,14 +66,14 @@ pub fn setting_row_frame(
     };
     let bar: Hsla =
         if meta.modified { rgb(theme::palette().accent).into() } else { gpui::transparent_black() };
-    let frame = settings_row_frame(
+    settings_row_frame(
         selector,
         [title.into_any_element(), muted_text(meta.help).into_any_element()],
         [column.into_any_element()],
-    );
-    let frame =
-        if meta.stacked { frame.flex_col().items_stretch().justify_start().gap_2() } else { frame };
-    frame.border_l_2().border_color(bar).pl_3()
+    )
+    .border_l_2()
+    .border_color(bar)
+    .pl_3()
 }
 
 pub fn label_actions_row(

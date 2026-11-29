@@ -29,6 +29,7 @@ const CONTENT_ATTRIBUTES: [&str; 7] = ["text", "eol", "crlf", "diff", "binary", 
 const CONTENT_CONFIG: [&str; 2] = ["core.autocrlf", "core.eol"];
 const RENAME_PARTNER_CANDIDATE_LIMIT: usize = 64;
 const WIP_DIFF_PASSES: u32 = 2;
+const EMPTY_DIFF_OPERATION: &str = "diff_empty";
 
 fn live_rename_candidates(
     repo: &Repository,
@@ -277,10 +278,15 @@ fn selectable_diff(
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
+        let dirty = if staged {
+            Vec::new()
+        } else {
+            crate::status::dirty_workdir_paths(repo, true, false)?
+        };
         let selected_path = if staged {
             None
         } else {
-            let probe = live_diff(repo, staged, false)?;
+            let probe = live_diff_restricted(repo, staged, false, true, &dirty)?;
             single_modified_path(&probe)
         };
         let selected_before = match selected_path.as_deref() {
@@ -289,7 +295,7 @@ fn selectable_diff(
         };
         let full_before =
             if selected_path.is_none() { Some(crate::staging::snapshot(repo)?) } else { None };
-        let diff = live_diff(repo, staged, false)?;
+        let diff = live_diff_restricted(repo, staged, false, true, &dirty)?;
         if selected_path.is_some() && single_modified_path(&diff) != selected_path {
             return Err(crate::staging::selection_error());
         }
@@ -380,24 +386,49 @@ pub(crate) fn live_diff_with_untracked<'repo>(
     reverse: bool,
     include_untracked: bool,
 ) -> Result<Diff<'repo>, Error> {
+    let dirty = if staged {
+        Vec::new()
+    } else {
+        crate::status::dirty_workdir_paths(repo, include_untracked, false)?
+    };
+    live_diff_restricted(repo, staged, reverse, include_untracked, &dirty)
+}
+
+fn live_diff_restricted<'repo>(
+    repo: &'repo Repository,
+    staged: bool,
+    reverse: bool,
+    include_untracked: bool,
+    dirty: &[Vec<u8>],
+) -> Result<Diff<'repo>, Error> {
     let mut options = DiffOptions::new();
     options.reverse(reverse).disable_pathspec_match(true).show_binary(true);
     let mut diff = if staged {
         let tree = head_tree(repo)?;
         repo.diff_tree_to_index(tree.as_ref(), None, Some(&mut options))
             .map_err(|err| git_err("diff_tree_to_index", err))?
+    } else if dirty.is_empty() {
+        empty_diff(repo)?
     } else {
-        if include_untracked {
-            options
-                .include_untracked(true)
-                .recurse_untracked_dirs(true)
-                .show_untracked_content(true);
-        }
+        restrict_to_paths(&mut options, dirty, include_untracked);
         repo.diff_index_to_workdir(None, Some(&mut options))
             .map_err(|err| git_err("diff_index_to_workdir", err))?
     };
     detect_similar(repo, &mut diff, !staged && include_untracked)?;
     Ok(diff)
+}
+
+fn empty_diff(repo: &Repository) -> Result<Diff<'_>, Error> {
+    repo.diff_tree_to_tree(None, None, None).map_err(|err| git_err(EMPTY_DIFF_OPERATION, err))
+}
+
+fn restrict_to_paths(options: &mut DiffOptions, paths: &[Vec<u8>], include_untracked: bool) {
+    if include_untracked {
+        options.include_untracked(true).recurse_untracked_dirs(true).show_untracked_content(true);
+    }
+    for path in paths {
+        options.pathspec(path.as_slice());
+    }
 }
 
 pub(crate) fn patch_identity(patch: &mut git2::Patch<'_>) -> Result<Oid, Error> {
@@ -483,11 +514,23 @@ pub(crate) fn workdir_diff_with_untracked<'repo>(
     include_untracked: bool,
 ) -> Result<Diff<'repo>, Error> {
     let tree = resolve_tree(repo, sha)?;
+    let mut dirty = crate::status::dirty_workdir_paths(repo, include_untracked, true)?;
+    let head = head_tree(repo)?;
+    let moved = repo
+        .diff_tree_to_tree(Some(&tree), head.as_ref(), None)
+        .map_err(|err| git_err("diff_tree_to_tree", err))?;
+    for delta in moved.deltas() {
+        for file in [delta.old_file(), delta.new_file()] {
+            let path = file.path_bytes().ok_or_else(missing_diff_file)?;
+            dirty.push(path.to_vec());
+        }
+    }
+    if dirty.is_empty() {
+        return empty_diff(repo);
+    }
     let mut options = DiffOptions::new();
     options.disable_pathspec_match(true);
-    if include_untracked {
-        options.include_untracked(true).recurse_untracked_dirs(true).show_untracked_content(true);
-    }
+    restrict_to_paths(&mut options, &dirty, include_untracked);
     let mut diff = repo
         .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
         .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))?;

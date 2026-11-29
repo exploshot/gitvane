@@ -421,6 +421,30 @@ fn head_info(repo: &Repository) -> Result<(Option<String>, Option<String>, bool)
     }
 }
 
+pub(crate) fn dirty_workdir_paths(
+    repo: &Repository,
+    include_untracked: bool,
+    include_staged: bool,
+) -> Result<Vec<Vec<u8>>, Error> {
+    let mode = if include_untracked { UntrackedFilesMode::All } else { UntrackedFilesMode::No };
+    let mut paths = Vec::new();
+    for entry in cli_status_entries(repo, &mode, false)? {
+        let staged = include_staged && !matches!(entry.index_status, WorkingTreeStatus::Unmodified);
+        if matches!(entry.worktree_status, WorkingTreeStatus::Unmodified) && !staged {
+            continue;
+        }
+        paths.push(crate::path_identity::decode(&entry.path)?);
+        if let Some(original) = entry.orig_path.filter(|_| staged) {
+            paths.push(crate::path_identity::decode(&original)?);
+        }
+    }
+    Ok(paths)
+}
+
+pub(crate) fn worktree_status_entries(repo: &Repository) -> Result<Vec<StatusEntry>, Error> {
+    cli_status_entries(repo, &UntrackedFilesMode::Normal, false)
+}
+
 fn cli_status_entries(
     repo: &Repository,
     untracked_mode: &UntrackedFilesMode,

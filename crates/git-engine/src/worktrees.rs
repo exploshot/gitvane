@@ -17,8 +17,8 @@ use rustix::{fs::Access, io::Errno};
 use shared_errors::{Error, StagedDeletionCause, WorktreePathState};
 use shared_types::{
     AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
-    OperationConsequence, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
-    WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
+    OperationConsequence, WorkingTreeStatus, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
 };
 
 pub use shared_types::{
@@ -1634,26 +1634,18 @@ fn worktree_removal_status(
     if !nested {
         nested = unignored_nested_repository(repo, checkout)?;
     }
-    let mut options = StatusOptions::new();
-    options
-        .include_untracked(true)
-        .recurse_untracked_dirs(false)
-        .include_ignored(false)
-        .recurse_ignored_dirs(false);
-    let statuses =
-        repo.statuses(Some(&mut options)).map_err(|err| git_err(REMOVE_OPERATION, err))?;
     let mut modified = 0;
     let mut untracked = 0;
-    for entry in statuses.iter() {
-        let status = entry.status();
-        if status.contains(GitStatus::WT_NEW) {
+    for entry in crate::status::worktree_status_entries(repo)? {
+        if matches!(entry.worktree_status, WorkingTreeStatus::Untracked) {
             untracked += 1;
-            let relative = worktree_removal_path(entry.path_bytes())?;
+            let path = crate::path_identity::decode(&entry.path)?;
+            let relative = worktree_removal_path(&path)?;
             if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
                 return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_TRAVERSAL));
             }
             nested |= nested_repository_at(&checkout.join(relative))?;
-        } else if status != GitStatus::CURRENT {
+        } else {
             modified += 1;
         }
     }
@@ -2819,10 +2811,15 @@ fn bounded_worktree_status_paths(worktree_path: &str) -> Result<(Vec<String>, bo
     let statuses =
         repo.statuses(Some(&mut options)).map_err(|err| git_err(PREVIEW_OPERATION, err))?;
 
+    let dirty: HashSet<Vec<u8>> =
+        crate::status::dirty_workdir_paths(&repo, false, false)?.into_iter().collect();
     let mut paths = Vec::new();
     let mut truncated = false;
     for entry in statuses.iter() {
-        if entry.status() == GitStatus::CURRENT {
+        let status = entry.status();
+        if status == GitStatus::CURRENT
+            || status == GitStatus::WT_MODIFIED && !dirty.contains(entry.path_bytes())
+        {
             continue;
         }
         if paths.len() >= MAX_CONSEQUENCE_ENTRIES {

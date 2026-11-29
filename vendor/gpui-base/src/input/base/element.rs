@@ -51,6 +51,7 @@ fn diagnostic_highlight_style(
 const BOTTOM_MARGIN_ROWS: usize = 3;
 pub(super) const RIGHT_MARGIN: Pixels = px(10.);
 pub(super) const LINE_NUMBER_RIGHT_MARGIN: Pixels = px(6.);
+const FRAME_PADDING: Pixels = px(1.);
 const RANGE_FRAME_STROKE: Pixels = px(1.);
 const SEARCH_MATCH_ACTIVE_FRAME_STROKE: Pixels = px(2.);
 const HOVER_HIGHLIGHT_SATURATION: f32 = 0.1;
@@ -1149,7 +1150,7 @@ impl<M: InputModeKind> TextElement<M> {
                 }
             }
         }
-        if state.search_session.is_active() {
+        if window.is_window_active() && state.search_session.is_active() {
             let ranges = state.search_session.matcher.matched_ranges();
             let current_match_ix = state.search_session.matcher.current_match_index();
             let visible_range = &last_layout.visible_range_offset;
@@ -1180,24 +1181,30 @@ impl<M: InputModeKind> TextElement<M> {
                 continue;
             };
             let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
-            let corners = pad_frame_corners(&corners, px(1.));
-            let points = frame_outline_points(&corners)
-                .into_iter()
-                .map(|point| origin + point)
-                .collect::<Vec<_>>();
-            let (stroke_width, points) = snap_frame_outline(&points, stroke, window.scale_factor());
-            let points = clamp_frame_to_content_mask(points, stroke_width, content_mask);
-            let Some(first) = points.first().copied() else {
-                continue;
-            };
-            let mut builder = gpui::PathBuilder::stroke(stroke_width);
-            builder.move_to(first);
-            for point in points.iter().skip(1) {
-                builder.line_to(*point);
-            }
-            builder.close();
-            if let Ok(path) = builder.build() {
-                frames.push((path, color));
+            let corners = pad_frame_corners(&corners, FRAME_PADDING);
+            for run in corners.chunk_by(|current, next| {
+                next.bottom_right.x >= current.top_left.x
+                    && next.top_left.x <= current.bottom_right.x
+            }) {
+                let points = frame_outline_points(run)
+                    .into_iter()
+                    .map(|point| origin + point)
+                    .collect::<Vec<_>>();
+                let (stroke_width, points) =
+                    snap_frame_outline(&points, stroke, window.scale_factor());
+                let points = clamp_frame_to_content_mask(points, stroke_width, content_mask);
+                let Some(first) = points.first().copied() else {
+                    continue;
+                };
+                let mut builder = gpui::PathBuilder::stroke(stroke_width);
+                builder.move_to(first);
+                for point in points.iter().skip(1) {
+                    builder.line_to(*point);
+                }
+                builder.close();
+                if let Ok(path) = builder.build() {
+                    frames.push((path, color));
+                }
             }
         }
         (fills, frames)

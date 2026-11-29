@@ -2521,6 +2521,60 @@ fn ssh_tag_push_uses_the_tag_refspec_not_a_branch_refspec() {
 }
 
 #[test]
+fn ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence",
+    ) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-no-verify-fence");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let new = advance_local(&fixture);
+    let invoked = temp.path().join("user-hook-invoked");
+    let hooks = temp.path().join("custom-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    fixture.local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    script(
+        &hooks.join("pre-push"),
+        &format!("#!/bin/sh\nprintf invoked > '{}'\nexit 1\n", invoked.display()),
+    );
+    let request = PushRefspecRequest {
+        remote_name: "origin".to_owned(),
+        source_branch: "main".to_owned(),
+        destination_branch: "main".to_owned(),
+        expected_remote_oid: Some(old.to_string()),
+        no_verify: true,
+    };
+    let refused = push_refspec_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|phase| {
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                return Err(Error::Validation { reason: "checkpoint refused".to_owned() });
+            }
+            Ok(())
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+    push_refspec_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(!invoked.exists());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+}
+
+#[test]
 fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
     if isolated_ssh_test(
         "ssh_transport::ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force",

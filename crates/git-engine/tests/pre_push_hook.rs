@@ -475,7 +475,7 @@ fn leased_non_fast_forward_push_needs_no_verify_to_pass_a_refusing_hook() {
     };
     assert_eq!(remote_name, ORIGIN);
     assert_eq!(hook, "pre-push");
-    assert_eq!(stderr, HOOK_DIAGNOSTIC.to_owned() + " [31m");
+    assert_eq!(stderr, HOOK_DIAGNOSTIC);
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), diverged);
     push_leased(&fixture, &leased_request(diverged, true)).unwrap();
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);

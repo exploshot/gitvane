@@ -64,7 +64,6 @@ const ARGUMENT_END: &str = "--";
 const HEADS_FLAG: &str = "--heads";
 const TAGS_FLAG: &str = "--tags";
 const FORCE_FLAG: &str = "--force";
-const NO_VERIFY_FLAG: &str = "--no-verify";
 const FORCE_WITH_LEASE_FLAG: &str = "--force-with-lease=";
 const CONFIG_FLAG: &str = "-c";
 const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
@@ -75,12 +74,14 @@ const HOOK_ALLOW_ENV: &str = "GITVANE_HOOK_ALLOW";
 const HOOK_DENY_ENV: &str = "GITVANE_HOOK_DENY";
 const HOOK_DONE_ENV: &str = "GITVANE_HOOK_DONE";
 const HOOK_FAILED_ENV: &str = "GITVANE_HOOK_FAILED";
+const HOOK_STDERR_ENV: &str = "GITVANE_HOOK_STDERR";
 const USER_HOOK_ENV: &str = "GITVANE_USER_PRE_PUSH";
 const HOOK_READY_FILE: &str = "ready";
 const HOOK_ALLOW_FILE: &str = "allow";
 const HOOK_DENY_FILE: &str = "deny";
 const HOOK_DONE_FILE: &str = "done";
 const HOOK_FAILED_FILE: &str = "failed";
+const HOOK_STDERR_FILE: &str = "stderr";
 const HOOK_EXECUTABLE_MODE: u32 = 0o700;
 const HOOK_EXECUTABLE_BITS: u32 = 0o111;
 const NO_PRUNE_FLAG: &str = "--no-prune";
@@ -657,7 +658,7 @@ impl HookGate {
         let hook = directory.path().join(PRE_PUSH_HOOK);
         let hook_poll_seconds = POLL_INTERVAL.as_secs_f64();
         let script = format!(
-            "#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" >{SSH_EMPTY_CONFIG} 2>&1 || {{ : > \"${HOOK_FAILED_ENV}\"; exit 1; }}; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n"
+            "#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" >{SSH_EMPTY_CONFIG} 2>\"${HOOK_STDERR_ENV}\" || {{ : > \"${HOOK_FAILED_ENV}\"; exit 1; }}; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n"
         );
         std::fs::write(&hook, script).map_err(|_| hook_gate_failed())?;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
@@ -671,8 +672,10 @@ impl HookGate {
         repo: &Repository,
         command: &mut Command,
         environment: crate::GitEnvironmentPolicy,
+        skip_user_hook: bool,
     ) -> Result<Option<PushWarning>, Error> {
         let (user_hook, warning) = user_pre_push_hook(repo, environment)?;
+        let user_hook = if skip_user_hook { None } else { user_hook };
         let mut hooks_path = OsString::from(HOOKS_PATH_CONFIG);
         hooks_path.push(CONFIG_ASSIGNMENT);
         hooks_path.push(self.directory.path().as_os_str());
@@ -682,6 +685,7 @@ impl HookGate {
         command.env(HOOK_DENY_ENV, self.directory.path().join(HOOK_DENY_FILE));
         command.env(HOOK_DONE_ENV, self.directory.path().join(HOOK_DONE_FILE));
         command.env(HOOK_FAILED_ENV, self.directory.path().join(HOOK_FAILED_FILE));
+        command.env(HOOK_STDERR_ENV, self.directory.path().join(HOOK_STDERR_FILE));
         if let Some(user_hook) = user_hook {
             command.env(USER_HOOK_ENV, user_hook);
         } else {
@@ -716,6 +720,12 @@ impl HookGate {
 
     fn user_hook_failed(&self) -> bool {
         self.directory.path().join(HOOK_FAILED_FILE).exists()
+    }
+
+    fn user_hook_stderr(&self) -> Result<String, Error> {
+        let file = File::open(self.directory.path().join(HOOK_STDERR_FILE))
+            .map_err(|_| hook_gate_failed())?;
+        crate::command_failure::bounded_hook_output(file).map_err(|_| hook_gate_failed())
     }
 }
 
@@ -845,7 +855,7 @@ fn run_push(
         return Err(Error::PushHookRejected {
             remote_name: remote_name.to_owned(),
             hook: PRE_PUSH_HOOK.to_owned(),
-            stderr: String::new(),
+            stderr: gate.user_hook_stderr()?,
         });
     }
     result?;
@@ -936,11 +946,8 @@ pub(super) fn push(
     }
     let mut command = git(repo_path, interactive, &policy, environment)?;
     let gate = HookGate::new(repo)?;
-    let warning = gate.configure(repo, &mut command, environment)?;
+    let warning = gate.configure(repo, &mut command, environment, push_target.no_verify)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
-    if push_target.no_verify {
-        command.arg(NO_VERIFY_FLAG);
-    }
     if push_target.force && push_target.expected_oid.is_none() {
         command.arg(FORCE_FLAG);
     }
@@ -953,7 +960,7 @@ pub(super) fn push(
         .arg(ARGUMENT_END)
         .arg(remote_name)
         .arg(format!("{source_ref}{REFSPEC_SEPARATOR}{destination_ref}"));
-    let expect_hook = !up_to_date && !push_target.no_verify;
+    let expect_hook = !up_to_date;
     run_push(&gate, remote_name, &mut command, interactive, expect_hook, checkpoint).map_err(
         |error| {
             classify_push_error(
@@ -1051,7 +1058,7 @@ pub(super) fn delete(
         .ok_or_else(|| Error::GitRefNotFound { operation: PUSH, git_ref: branch_ref.to_owned() })?;
     let mut command = git(repo_path, interactive, &policy, environment)?;
     let gate = HookGate::new(repo)?;
-    let warning = gate.configure(repo, &mut command, environment)?;
+    let warning = gate.configure(repo, &mut command, environment, false)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
     command.arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}{REFSPEC_SEPARATOR}{deleted_oid}"));
     command.arg(ARGUMENT_END).arg(remote_name).arg(format!("{REFSPEC_SEPARATOR}{branch_ref}"));

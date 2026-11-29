@@ -694,10 +694,7 @@ pub enum Error {
     )]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
-    #[error(
-        "push to '{remote_name}' was refused by the {hook} hook{}; pass --no-verify to skip it",
-        hook_output_display(stderr)
-    )]
+    #[error("the {hook} hook refused the push to '{remote_name}'{}", hook_output_display(stderr))]
     PushHookRejected { remote_name: String, hook: String, stderr: String },
 
     #[error(

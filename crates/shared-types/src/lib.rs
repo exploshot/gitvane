@@ -1502,6 +1502,7 @@ pub struct PushRefspecRequest {
     pub source_branch: String,
     pub destination_branch: String,
     pub expected_remote_oid: Option<String>,
+    #[serde(default)]
     pub no_verify: bool,
 }
 

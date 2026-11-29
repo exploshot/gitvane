@@ -1,5 +1,6 @@
 use std::{
-    io::{self, ErrorKind, Read, Write},
+    fs::File,
+    io::{self, ErrorKind, Seek, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -13,12 +14,10 @@ use shared_types::PushWarning;
 #[cfg(not(unix))]
 use std::fs;
 
-use crate::repository::git_err;
+use crate::{command_failure::bounded_hook_output, repository::git_err};
 
 const ADVICE_KEY: &str = "advice.ignoredHook";
 const HOOK_NAME: &str = "pre-push";
-const HOOK_STDERR_LIMIT_BYTES: u64 = 2048;
-const CONTROL_REPLACEMENT: char = ' ';
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const OP_CONFIG: &str = "read_pre_push_hook_config";
 const OP_INSPECT: &str = "inspect_pre_push_hook";
@@ -83,6 +82,7 @@ pub(crate) fn run(
         Some(path) => path,
         None => repo.path(),
     };
+    let stderr_file = tempfile::tempfile().map_err(|_| hook_failed())?;
     let mut command = Command::new(&hook);
     command
         .arg(remote_name)
@@ -92,7 +92,7 @@ pub(crate) fn run(
         .env_remove(GIT_COMMON_DIR)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::from(stderr_file.try_clone().map_err(|_| hook_failed())?));
     match repo.workdir() {
         Some(workdir) => {
             command.env(GIT_WORK_TREE, workdir);
@@ -101,7 +101,6 @@ pub(crate) fn run(
             command.env_remove(GIT_WORK_TREE);
         }
     }
-    let mut child = command.spawn().map_err(|_| Error::Validation { reason: FAILED.to_owned() })?;
     let input = if local_oid == remote_oid {
         String::new()
     } else {
@@ -109,9 +108,7 @@ pub(crate) fn run(
             Some(reference) => reference,
             None => DELETE_REF,
         };
-        let object_name = local_oid
-            .or(remote_oid)
-            .ok_or_else(|| Error::Validation { reason: FAILED.to_owned() })?;
+        let object_name = local_oid.or(remote_oid).ok_or_else(hook_failed)?;
         let absent_oid = ABSENT_OBJECT_DIGIT.repeat(object_name.to_string().len());
         let source_oid = match local_oid {
             Some(oid) => oid.to_string(),
@@ -125,18 +122,14 @@ pub(crate) fn run(
             "{source_ref}{FIELD_SEPARATOR}{source_oid}{FIELD_SEPARATOR}{remote_ref}{FIELD_SEPARATOR}{destination_oid}{LINE_END}"
         )
     };
-    let written = child
-        .stdin
-        .take()
-        .ok_or_else(|| Error::Validation { reason: FAILED.to_owned() })?
-        .write_all(input.as_bytes());
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| Error::Validation { reason: FAILED.to_owned() })
-        .and_then(|stream| bounded_output(stream).map_err(|_| hook_failed()))?;
+    let mut child = command.spawn().map_err(|_| hook_failed())?;
+    let written = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(input.as_bytes()),
+        None => Err(io::Error::from(ErrorKind::NotConnected)),
+    };
     let status = child.wait().map_err(|_| hook_failed())?;
     written.or_else(unread_input)?;
+    let stderr = captured_stderr(stderr_file)?;
     if !status.success() {
         return Err(Error::PushHookRejected {
             remote_name: remote_name.to_owned(),
@@ -181,20 +174,14 @@ fn hook_failed() -> Error {
     Error::Validation { reason: FAILED.to_owned() }
 }
 
-fn bounded_output(mut stream: impl Read) -> io::Result<String> {
-    let mut captured = Vec::new();
-    (&mut stream).take(HOOK_STDERR_LIMIT_BYTES).read_to_end(&mut captured)?;
-    io::copy(&mut stream, &mut io::sink())?;
-    let text: String = String::from_utf8_lossy(&captured)
-        .chars()
-        .map(|character| if character.is_control() { CONTROL_REPLACEMENT } else { character })
-        .collect();
-    Ok(text.trim().to_owned())
+fn captured_stderr(mut file: File) -> Result<String, Error> {
+    file.rewind().map_err(|_| hook_failed())?;
+    bounded_hook_output(file).map_err(|_| hook_failed())
 }
 
 fn unread_input(error: std::io::Error) -> Result<(), Error> {
     match error.kind() {
         ErrorKind::BrokenPipe => Ok(()),
-        _ => Err(Error::Validation { reason: FAILED.to_owned() }),
+        _ => Err(hook_failed()),
     }
 }

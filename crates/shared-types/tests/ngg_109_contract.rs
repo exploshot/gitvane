@@ -1437,3 +1437,12 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     assert!(inputs_checked.len() >= declared_inputs.len());
     assert_eq!(inputs_checked, declared_inputs);
 }
+
+#[test]
+fn push_refspec_request_without_no_verify_defaults_to_false() {
+    let request: PushRefspecRequest = serde_json::from_str(
+        r#"{"remoteName":"origin","sourceBranch":"topic","destinationBranch":"main","expectedRemoteOid":null}"#,
+    )
+    .unwrap();
+    assert!(!request.no_verify);
+}

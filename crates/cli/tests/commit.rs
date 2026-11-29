@@ -146,7 +146,7 @@ fn commit_whitespace_only_message_is_refused_by_git_engine_as_internal() {
     configure_identity(&fixture.repo);
     stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
     let (exit, reply) = json_in(&fixture.path, ["commit", "-m", " "]);
-    assert_eq!(exit, 1);
+    assert_eq!(exit, common::INTERNAL_EXIT);
     common::assert_failure(&reply, "commit", "internal");
 }
 

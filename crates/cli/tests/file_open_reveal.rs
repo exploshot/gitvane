@@ -374,7 +374,7 @@ fn file_open_and_reveal_dispatch_to_the_platform_opener_and_report_exit_failures
             .output()
             .unwrap();
         assert!(output.stderr.is_empty());
-        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.status.code(), Some(common::INTERNAL_EXIT));
         let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_failure(&reply, "ipc", "internal");
         assert!(reply["message"].as_str().unwrap().contains("system opener exited unsuccessfully"));
@@ -397,7 +397,7 @@ fn file_open_and_reveal_cli_return_platform_opener_failures_as_json() {
             .unwrap();
         assert!(output.stderr.is_empty());
         let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(output.status.code(), Some(1), "{reply}");
+        assert_eq!(output.status.code(), Some(common::INTERNAL_EXIT), "{reply}");
         assert_failure(&reply, "ipc", "internal");
         assert!(reply["message"].as_str().unwrap().contains(OPENER_FAILURE), "{reply}");
         checked += 1;
@@ -422,7 +422,7 @@ fn file_open_and_reveal_cli_resolve_internal_file_symlinks() {
             .unwrap();
         assert!(output.stderr.is_empty());
         let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(output.status.code(), Some(1), "{reply}");
+        assert_eq!(output.status.code(), Some(common::INTERNAL_EXIT), "{reply}");
         assert_failure(&reply, "ipc", "internal");
         checked += 1;
     }

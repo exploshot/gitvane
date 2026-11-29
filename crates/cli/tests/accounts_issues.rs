@@ -1124,7 +1124,7 @@ fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() 
         .env("GITVANE_DATA_DIR", temp.path())
         .output()
         .unwrap();
-    assert_eq!(unavailable.status.code(), Some(1));
+    assert_eq!(unavailable.status.code(), Some(common::INTERNAL_EXIT));
     let unavailable: serde_json::Value = serde_json::from_slice(&unavailable.stdout).unwrap();
     common::assert_failure(&unavailable, "ipc", "internal");
     let poll = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))

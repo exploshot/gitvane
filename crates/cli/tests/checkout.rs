@@ -124,7 +124,7 @@ fn dirty_worktree_blocks_detached_checkout_and_preserves_head() {
     let head_before = fixture.repo.head().unwrap().target();
     let target = fixture.head.to_string();
     let (exit, reply) = json_in(&fixture.path, ["checkout", &target]);
-    assert_eq!(exit, 1);
+    assert_eq!(exit, common::INTERNAL_EXIT);
     assert_failure(&reply, "git", "internal");
     assert!(reply["message"].as_str().unwrap().contains(TRACKED));
     assert_eq!(fixture.repo.head().unwrap().target(), head_before);
@@ -142,7 +142,7 @@ fn checkout_over_conflicting_dirty_changes_is_refused_and_preserves_state() {
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
 
     let (exit, reply) = json_in(&fixture.path, ["checkout", "topic"]);
-    assert_eq!(exit, 1);
+    assert_eq!(exit, common::INTERNAL_EXIT);
     assert_failure(&reply, "git", "internal");
     assert!(reply["message"].as_str().unwrap().contains(TRACKED));
 
@@ -197,7 +197,7 @@ fn assert_dirty_checkout_commit_refused(fixture: &Fixture) {
     let target = fixture.head.to_string();
 
     let (exit, reply) = json_in(&fixture.path, ["checkout", "--commit", &target]);
-    assert_eq!(exit, 1);
+    assert_eq!(exit, common::INTERNAL_EXIT);
     assert_failure(&reply, "git", "internal");
     assert_eq!(
         reply["message"],

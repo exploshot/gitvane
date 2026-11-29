@@ -236,7 +236,7 @@ fn stage_inaccessible_path_propagates_metadata_error() {
     fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["stage", "blocked/child"]);
     fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(exit, 1, "{reply}");
+    assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
     common::assert_failure(&reply, "staging", "internal");
     assert!(reply["message"].as_str().unwrap().contains("stage_ignore_metadata"));
 }

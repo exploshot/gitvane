@@ -1,5 +1,5 @@
 use clap::{Parser, error::ErrorKind};
-use gitvane_cli::reply::{EXIT_INVALID_INPUT, Failure, Reply};
+use gitvane_cli::reply::{EXIT_INTERNAL, EXIT_INVALID_INPUT, Failure, Reply};
 use gitvane_cli::{
     Cli, commands,
     output::{CLOSED_OUTPUT_EXIT_CODE, write_error, write_output},
@@ -10,9 +10,39 @@ use std::{io::IsTerminal, process::ExitCode};
 
 const JSON_FLAG: &str = "--json";
 const WARNING_PREFIX: &str = "warning: ";
+const ERROR_PREFIX: &str = "Error: ";
 
 #[tokio::main]
-async fn main() -> Result<ExitCode, Error> {
+async fn main() -> ExitCode {
+    match execute().await {
+        Ok(code) => code,
+        Err(Error::CliOutputClosed) => ExitCode::from(CLOSED_OUTPUT_EXIT_CODE),
+        Err(error) => report_internal(&error),
+    }
+}
+
+fn report_internal(error: &Error) -> ExitCode {
+    let json = std::env::args_os().any(|argument| argument == JSON_FLAG);
+    let report = if json {
+        json_line(&Reply::failure(&Failure::from(error.clone())))
+    } else {
+        Ok(format!("{ERROR_PREFIX}{error:?}\n"))
+    };
+    let written = report.and_then(|text| {
+        if json {
+            write_output(std::io::stdout().lock(), text)
+        } else {
+            write_error(std::io::stderr().lock(), text)
+        }
+    });
+    match written {
+        Ok(()) => ExitCode::from(EXIT_INTERNAL),
+        Err(Error::CliOutputClosed) => ExitCode::from(CLOSED_OUTPUT_EXIT_CODE),
+        Err(_) => ExitCode::from(EXIT_INTERNAL),
+    }
+}
+
+async fn execute() -> Result<ExitCode, Error> {
     let executable = gitvane_cli::release_lease::running_executable()?;
     gitvane_cli::release_lease::launch_current(&executable)?;
     let _release = gitvane_cli::release_lease::hold_release(&executable)?;

@@ -10,7 +10,7 @@ use std::error::Error as StdError;
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const EXIT_SUCCESS: u8 = 0;
-pub const EXIT_INTERNAL: u8 = 1;
+pub const EXIT_INTERNAL: u8 = 11;
 pub const EXIT_INVALID_INPUT: u8 = 2;
 pub const EXIT_NOT_FOUND: u8 = 3;
 pub const EXIT_REFUSED: u8 = 4;

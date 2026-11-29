@@ -381,7 +381,7 @@ fn diff_file_refuses_outside_path_and_reports_unavailable_change() {
     common::assert_failure(&outside, "validation", "invalid_input");
 
     let (missing_exit, missing) = json_in(&fixture.path, ["git", "diff", "file", TRACKED]);
-    assert_eq!(missing_exit, 1, "{missing}");
+    assert_eq!(missing_exit, common::INTERNAL_EXIT, "{missing}");
     common::assert_failure(&missing, "diff", "internal");
     assert!(missing["message"].as_str().unwrap().contains("no longer available"));
 }

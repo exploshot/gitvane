@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 
+pub const INTERNAL_EXIT: i32 = gitvane_cli::reply::EXIT_INTERNAL as i32;
 pub const AUTHOR: &str = "CLI fixture";
 pub const EMAIL: &str = "cli@example.invalid";
 pub const TRACKED: &str = "tracked.txt";

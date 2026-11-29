@@ -2325,7 +2325,7 @@ fn mcp_stdin_read_error_is_typed() {
         .output()
         .unwrap();
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(common::INTERNAL_EXIT));
     assert!(String::from_utf8_lossy(&output.stderr).contains("cli_mcp_io"));
 }
 

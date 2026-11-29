@@ -1164,7 +1164,7 @@ async fn daemon_preview_mapping_storage_failure_keeps_its_typed_error_in_gv() {
     })
     .await
     .expect("remote preview join");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(common::INTERNAL_EXIT));
     assert!(output.stderr.is_empty());
     let reply: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("remote preview failure");

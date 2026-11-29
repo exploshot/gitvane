@@ -337,7 +337,7 @@ fn worktree_add_detached_refuses_paths_inside_repository_metadata() {
     ] {
         let (exit, reply) =
             json_in(&fixture.path, ["worktree", "add-detached", path, &oid, "--name", "refused"]);
-        assert_eq!(exit, 1, "{reply}");
+        assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
         assert_failure(&reply, "worktree", "internal");
         assert!(reply["message"].as_str().unwrap().contains("repository metadata"), "{reply}");
         assert!(!gitdir_target.exists());
@@ -359,7 +359,7 @@ fn worktree_add_detached_refuses_an_occupied_path_and_duplicate_name() {
         &fixture.path,
         ["worktree", "add-detached", occupied.to_str().unwrap(), &oid, "--name", "detached-admin"],
     );
-    assert_eq!(exit, 1, "{reply}");
+    assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
     assert_failure(&reply, "worktree", "internal");
     assert!(reply["message"].as_str().unwrap().contains("not an empty directory"));
     assert_eq!(std::fs::read_to_string(occupied.join("existing")).unwrap(), "keep");
@@ -374,7 +374,7 @@ fn worktree_add_detached_refuses_an_occupied_path_and_duplicate_name() {
         &fixture.path,
         ["worktree", "add-detached", "second-detached", &oid, "--name", "detached-admin"],
     );
-    assert_eq!(exit, 1, "{reply}");
+    assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
     assert_failure(&reply, "worktree", "internal");
     assert!(reply["message"].as_str().unwrap().contains("worktree name already exists"));
     assert!(!fixture.path.join("second-detached").exists());
@@ -1143,7 +1143,7 @@ fn worktree_remove_force_with_branch_removes_a_dirty_worktree() {
     std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
 
     let (exit, refused) = json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch"]);
-    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(exit, common::INTERNAL_EXIT, "{refused}");
     assert!(Path::new(&path).exists());
 
     let (exit, reply) =

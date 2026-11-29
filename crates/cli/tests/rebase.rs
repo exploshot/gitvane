@@ -583,7 +583,7 @@ fn rebase_bounds_hook_failure_diagnostic() {
 
     let (exit, reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
 
-    assert_eq!(exit, 1, "{reply}");
+    assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
     common::assert_failure(&reply, "rebase", "internal");
     assert!(reply["message"].as_str().unwrap().len() < 4300);
 }

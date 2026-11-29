@@ -14,8 +14,11 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
     let mut codes: Vec<_> = exits.iter().map(|entry| entry["code"].as_u64().unwrap()).collect();
     codes.sort_unstable();
     codes.dedup();
-    let expected_codes: Vec<u64> =
-        (0..=10).chain([u64::from(gitvane_cli::reply::EXIT_GIT_PATHSPEC_UNMATCHED)]).collect();
+    let expected_codes: Vec<u64> = [0]
+        .into_iter()
+        .chain(2..=u64::from(gitvane_cli::reply::EXIT_INTERNAL))
+        .chain([u64::from(gitvane_cli::reply::EXIT_GIT_PATHSPEC_UNMATCHED)])
+        .collect();
     assert_eq!(codes, expected_codes);
     let partial_busy: Vec<_> =
         exits.iter().filter(|entry| entry["class"] == "partial_busy").collect();

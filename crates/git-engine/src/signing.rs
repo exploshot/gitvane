@@ -105,17 +105,6 @@ fn sourced_bool(config: &Config, key: &str) -> Result<SourcedSigningValue, Error
     Ok(value)
 }
 
-fn global_level(config: &Config) -> Result<Option<Config>, Error> {
-    if std::env::var_os(GLOBAL_CONFIG_VARIABLE).is_some() {
-        return created_global().map(Some);
-    }
-    match config.open_level(ConfigLevel::Global) {
-        Ok(global) => Ok(Some(global)),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(git_err(OPERATION, error)),
-    }
-}
-
 fn global_config_path() -> Result<std::path::PathBuf, Error> {
     if let Some(path) = std::env::var_os(GLOBAL_CONFIG_VARIABLE) {
         return Ok(path.into());
@@ -125,20 +114,25 @@ fn global_config_path() -> Result<std::path::PathBuf, Error> {
     Ok(std::path::Path::new(&home).join(GLOBAL_CONFIG_FILE))
 }
 
-fn created_global() -> Result<Config, Error> {
-    let mut created = Config::new().map_err(|error| git_err(OPERATION, error))?;
-    created
+fn global_level() -> Result<Config, Error> {
+    let mut config = Config::new().map_err(|error| git_err(OPERATION, error))?;
+    if std::env::var_os(GLOBAL_CONFIG_VARIABLE).is_none() {
+        match Config::find_xdg() {
+            Ok(path) => config
+                .add_file(&path, ConfigLevel::XDG, false)
+                .map_err(|error| git_err(OPERATION, error))?,
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(OPERATION, error)),
+        }
+    }
+    config
         .add_file(&global_config_path()?, ConfigLevel::Global, false)
         .map_err(|error| git_err(OPERATION, error))?;
-    Ok(created)
+    Ok(config)
 }
 
 pub fn get_signing_settings(repo_path: Option<&str>) -> Result<SigningSettings, Error> {
-    let config = Config::open_default().map_err(|error| git_err(OPERATION, error))?;
-    let global = match global_level(&config)? {
-        Some(global) => values(&global)?,
-        None => values(&Config::new().map_err(|error| git_err(OPERATION, error))?)?,
-    };
+    let global = values(&global_level()?)?;
     let effective = match repo_path {
         Some(path) => {
             let repo = open_repository(path)?;
@@ -166,11 +160,7 @@ fn valid_program(value: &str) -> bool {
 }
 
 pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
-    let config = Config::open_default().map_err(|error| git_err(OPERATION, error))?;
-    let mut global = match global_level(&config)? {
-        Some(global) => global,
-        None => created_global()?,
-    };
+    let mut global = global_level()?;
     match key {
         FORMAT_KEY if matches!(value, OPENPGP | SSH | X509) => global.set_str(key, value),
         COMMIT_KEY | TAG_KEY if matches!(value, TRUE | FALSE) => global.set_str(key, value),

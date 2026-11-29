@@ -1391,10 +1391,12 @@ impl ManagementModel {
             None | Some(Listing::Pending) => ManagementBody::Loading,
             Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBMODULES_UNAVAILABLE),
             Some(Listing::Listed(listing)) => {
+                let open = self.inspected().map(|(index, _, _)| index);
                 let entries = listing
                     .entries
                     .iter()
                     .enumerate()
+                    .filter(|(index, _)| Some(*index) != open)
                     .map(|(index, entry)| submodule_row(index, entry));
                 let issues = listing.issues.iter().map(|issue| ManagementRow {
                     label: copy::SUBMODULE_ISSUE.to_owned(),
@@ -1408,7 +1410,12 @@ impl ManagementModel {
                     actions: Vec::new(),
                     worktree: None,
                 });
-                rows_or(entries.chain(issues).chain(truncated), copy::SUBMODULE_EMPTY)
+                let rows: Vec<ManagementRow> = entries.chain(issues).chain(truncated).collect();
+                if rows.is_empty() && open.is_none() {
+                    ManagementBody::Notice(copy::SUBMODULE_EMPTY)
+                } else {
+                    ManagementBody::Rows(rows)
+                }
             }
         }
     }
@@ -1732,26 +1739,30 @@ fn presence_line(presence: &SubmodulePresence) -> &'static str {
     }
 }
 
-fn pin_line(pin: &SubmodulePin) -> String {
-    field_line(pin_field("", pin))
-}
-
-fn index_pin_line(pin: &SubmoduleIndexPin) -> Option<String> {
-    match pin {
-        SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink => None,
-        SubmoduleIndexPin::Staged { .. }
-        | SubmoduleIndexPin::Conflicted { .. }
-        | SubmoduleIndexPin::Unavailable => {
-            index_pin_fields(pin).into_iter().next().map(field_line)
+fn pin_lines(head: &SubmodulePin, index: &SubmoduleIndexPin) -> Vec<String> {
+    match (head, index) {
+        (SubmodulePin::Pinned { oid: head_oid }, SubmoduleIndexPin::Staged { oid })
+            if head_oid == oid =>
+        {
+            vec![field_line(copy::PIN_PINNED, pin_field("", head))]
         }
+        (_, SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink) => {
+            vec![field_line(copy::SUBMODULE_FIELD_HEAD_PIN, pin_field("", head))]
+        }
+        _ => [field_line(copy::SUBMODULE_FIELD_HEAD_PIN, pin_field("", head))]
+            .into_iter()
+            .chain(
+                index_pin_fields(index)
+                    .into_iter()
+                    .next()
+                    .map(|field| field_line(copy::SUBMODULE_FIELD_INDEX_PIN, field)),
+            )
+            .collect(),
     }
 }
 
-fn field_line(field: InspectorField) -> String {
-    match field.copy {
-        Some(_) => format!("{} {}", copy::PIN_PINNED, field.value),
-        None => field.value,
-    }
+fn field_line(label: &str, field: InspectorField) -> String {
+    format!("{label} {}", field.value)
 }
 
 fn dirty_line(dirty: &SubmoduleDirty) -> String {
@@ -1760,7 +1771,7 @@ fn dirty_line(dirty: &SubmoduleDirty) -> String {
         SubmoduleDirty::Dirty { modified, staged, untracked, .. } => {
             copy::dirty_counts(*modified, *staged, *untracked)
         }
-        SubmoduleDirty::Unknown { .. } => copy::SUBMODULE_DIRTY_UNKNOWN.to_owned(),
+        SubmoduleDirty::Unknown { reason } => copy::dirty_unknown(*reason),
     }
 }
 
@@ -1782,9 +1793,11 @@ fn submodule_row(index: usize, entry: &SubmoduleEntry) -> ManagementRow {
     ManagementRow {
         label: entry.path.clone(),
         detail: join(
-            [name, presence_line(&entry.presence).to_owned(), pin_line(&entry.head_pin)]
+            Some(name)
+                .filter(|name| *name != entry.path)
                 .into_iter()
-                .chain(index_pin_line(&entry.index_pin)),
+                .chain([presence_line(&entry.presence).to_owned()])
+                .chain(pin_lines(&entry.head_pin, &entry.index_pin)),
         ),
         actions: vec![(ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)],
         worktree: None,

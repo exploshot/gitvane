@@ -335,6 +335,27 @@ pub fn remove_branch_subject(name: &str) -> String {
     format!("{HEALTH_REMOVE} {name}")
 }
 
+pub fn dirty_unknown(reason: shared_types::SubmoduleDirtyUnknown) -> String {
+    use shared_types::SubmoduleDirtyUnknown as Reason;
+    let text = match reason {
+        Reason::IndexTooLarge => "index too large",
+        Reason::HeadTreeBudgetExhausted => "HEAD tree too large",
+        Reason::WorktreeBudgetExhausted => "worktree too large",
+        Reason::TimeBudgetExhausted => "scan timed out",
+        Reason::ContentFiltersUnsupported => "content filters unsupported",
+        Reason::ContentBudgetExhausted => "content budget exhausted",
+        Reason::FileTooLarge => "file too large",
+        Reason::IgnoreBudgetExhausted => "ignore budget exhausted",
+        Reason::UnsupportedIgnoreRules => "ignore rules unsupported",
+        Reason::NestedChildOutOfScope => "nested submodule out of scope",
+        Reason::FilemodeUnsupported => "file mode unsupported",
+        Reason::PathNotUtf8 => "path is not UTF-8",
+        Reason::PathRefused => "path refused",
+        Reason::ScanFailed => "scan failed",
+    };
+    format!("{SUBMODULE_DIRTY_UNKNOWN} \u{b7} {text}")
+}
+
 pub fn dirty_counts(modified: u32, staged: u32, untracked: u32) -> String {
     format!("{modified}M {staged}S {untracked}U")
 }

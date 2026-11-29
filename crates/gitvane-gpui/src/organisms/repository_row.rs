@@ -1,167 +1,134 @@
 use gpui::prelude::*;
-use std::rc::Rc;
 
-use gpui::{ClickEvent, Div, MouseButton, SharedString, Stateful, deferred, div, px, rgb};
+use gpui::{ClickEvent, Div, SharedString, Stateful, div, px, rgb};
 use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, ClickHandler, IconName, MouseDownHandler, TooltipExt, badge, button,
-    icon, muted_text, status_dot,
+    BadgeTone, ClickHandler, IconName, TooltipExt, badge, icon_badge, meta_text, muted_text,
+    outline_chip, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    repository_action_id, repository_action_selector, repository_card_id, repository_card_selector,
-    repository_current_selector, repository_menu_id, repository_menu_selector,
-    unavailable_state_selector,
+    repository_action_selector, repository_card_id, repository_card_selector,
+    repository_current_selector, unavailable_state_selector,
 };
-use crate::model::{RowBody, RowView, StatusTone};
-use crate::molecules::{fixed_column, main_columns, name_column, row_cells};
+use crate::model::{ReadySummary, RowBody, RowView, middle_ellipsis};
 use crate::theme;
 
-pub struct RepositoryRowHandlers {
-    pub primary: ClickHandler,
-    pub remove: MouseDownHandler,
-    pub toggle_menu: ClickHandler,
-    pub dismiss_menu: MouseDownHandler,
-}
+const REPOSITORY_ROW_GROUP: &str = "repository-row";
 
-fn status_color(tone: StatusTone) -> u32 {
-    match tone {
-        StatusTone::Clean => theme::palette().success,
-        StatusTone::Dirty | StatusTone::Stale => theme::palette().warning,
-        StatusTone::Conflict | StatusTone::Unavailable => theme::palette().danger,
-        StatusTone::Loading => theme::palette().text_muted,
+fn ready_state(summary: &ReadySummary) -> Div {
+    match (&summary.conflicts, summary.changed) {
+        (Some(conflicts), _) => {
+            icon_badge(IconName::TriangleAlert, conflicts.clone(), BadgeTone::Danger)
+        }
+        (None, 0) => icon_badge(IconName::CircleCheck, copy::STATE_CLEAN, BadgeTone::Success),
+        (None, changed) => {
+            icon_badge(IconName::CircleDot, copy::state_changed(changed), BadgeTone::Warning)
+        }
     }
 }
 
-fn unavailable_cell(message: &'static str, path: &str) -> Div {
+fn unavailable_state(label: &'static str, tone: BadgeTone, icon: IconName, path: &str) -> Div {
     let selector = unavailable_state_selector(path);
-    fixed_column(theme::DATA_SPAN_WIDTH_PX)
-        .truncate()
-        .text_sm()
-        .debug_selector(move || selector)
-        .text_color(rgb(theme::palette().text_secondary))
-        .child(message)
+    div().min_w_0().debug_selector(move || selector).child(icon_badge(icon, label, tone))
 }
 
-fn data_cells(body: &RowBody, path: &str) -> Div {
-    match body {
-        RowBody::Loading => row_cells(path, [copy::UNKNOWN; 3]),
-        RowBody::Ready(summary) | RowBody::Stale(summary) => {
-            row_cells(path, [summary.head.clone(), summary.changes(), summary.sync.clone()])
-        }
-        RowBody::Unavailable(message) => unavailable_cell(message, path),
-        RowBody::Remote { live: false } => unavailable_cell(copy::REMOTE_CLOSED, path),
-        RowBody::Remote { live: true } => row_cells(path, [copy::REMOTE_LIVE; 3]),
-    }
-}
-
-fn checked_line(row: &RowView) -> String {
+fn state_badge(row: &RowView) -> Div {
     match &row.body {
-        RowBody::Ready(summary) | RowBody::Stale(summary) => copy::checked_at(&summary.checked_at),
-        _ if row.open_tab => copy::OPEN_TAB.to_owned(),
-        RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { .. } => {
-            copy::UNKNOWN.to_owned()
+        RowBody::Loading => icon_badge(IconName::Loader, copy::STATE_CHECKING, BadgeTone::Neutral),
+        RowBody::Ready(summary) => ready_state(summary),
+        RowBody::Stale(_) => icon_badge(IconName::Clock, copy::STATE_STALE, BadgeTone::Warning),
+        RowBody::Unavailable(message) => {
+            unavailable_state(message, BadgeTone::Danger, IconName::CircleX, &row.path)
+        }
+        RowBody::Remote { live: false } => unavailable_state(
+            copy::STATE_SESSION_CLOSED,
+            BadgeTone::Danger,
+            IconName::Server,
+            &row.path,
+        ),
+        RowBody::Remote { live: true } => {
+            icon_badge(IconName::Server, copy::STATE_SESSION_LIVE, BadgeTone::Success)
         }
     }
 }
 
-fn primary_label(action: RecentAction) -> &'static str {
-    match action {
-        RecentAction::Open => copy::OPEN,
-        RecentAction::Resume => copy::RESUME,
-        RecentAction::Regrant | RecentAction::ReopenRemote => copy::REOPEN,
-        RecentAction::Remove => copy::REMOVE_RECENT,
+fn checked_line(row: &RowView) -> Option<String> {
+    match &row.body {
+        RowBody::Ready(summary) | RowBody::Stale(summary) => {
+            Some(copy::checked_at(&summary.checked_at))
+        }
+        RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { .. } => {
+            row.open_tab.then(|| copy::OPEN_TAB.to_owned())
+        }
     }
 }
 
-fn menu_item(path: &str, handler: MouseDownHandler) -> Div {
-    let selector = repository_action_selector(path, RecentAction::Remove);
-    div()
-        .debug_selector(move || selector)
-        .w(px(theme::MENU_WIDTH_PX))
-        .occlude()
-        .absolute()
-        .top_full()
-        .right_0()
-        .mt_1()
-        .p_1()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::palette().panel_border))
-        .bg(rgb(theme::palette().surface_raised))
-        .child(
-            div()
-                .id(repository_action_id(path, RecentAction::Remove))
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .text_sm()
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::palette().panel_background)))
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    handler(event, window, cx)
-                })
-                .child(copy::REMOVE_RECENT),
-        )
-}
-
-fn overflow_menu(
-    row: &RowView,
-    menu_open: bool,
-    remove: MouseDownHandler,
-    toggle_menu: ClickHandler,
-    dismiss_menu: MouseDownHandler,
-) -> Div {
-    let trigger_selector = repository_menu_selector(&row.path);
-    let trigger = div()
-        .id(repository_menu_id(&row.path))
-        .debug_selector(move || trigger_selector)
-        .px_2()
-        .rounded_md()
-        .cursor_pointer()
-        .on_click(move |event, window, cx| {
-            cx.stop_propagation();
-            toggle_menu(event, window, cx)
-        })
-        .child(icon(IconName::Ellipsis, theme::palette().text_secondary));
-    div()
-        .relative()
-        .flex_none()
-        .when(menu_open, |wrapper| wrapper.on_mouse_down_out(dismiss_menu))
-        .child(trigger)
-        .children(menu_open.then(|| deferred(menu_item(&row.path, remove)).with_priority(1)))
-}
-
-fn operation_label(body: &RowBody) -> Option<&'static str> {
-    match body {
-        RowBody::Ready(summary) | RowBody::Stale(summary) => summary.operation,
+fn branch_chip(row: &RowView) -> Option<Div> {
+    match &row.body {
+        RowBody::Ready(summary) | RowBody::Stale(summary) => {
+            Some(outline_chip(summary.head.clone(), BadgeTone::Neutral))
+        }
         RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { .. } => None,
     }
 }
 
+fn sync_chip(row: &RowView) -> Option<Div> {
+    match &row.body {
+        RowBody::Ready(summary) | RowBody::Stale(summary) => {
+            match (summary.behind, &summary.unsynced) {
+                (Some(count), _) => Some(outline_chip(copy::pull_chip(count), BadgeTone::Info)),
+                (None, Some(label)) => Some(outline_chip(label.clone(), BadgeTone::Neutral)),
+                (None, None) => None,
+            }
+        }
+        RowBody::Remote { live: false } => {
+            Some(outline_chip(copy::QUEUE_ACTION_RECONNECT, BadgeTone::Danger))
+        }
+        RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { live: true } => None,
+    }
+}
+
+fn operation_badge(row: &RowView) -> Option<Div> {
+    match &row.body {
+        RowBody::Ready(summary) | RowBody::Stale(summary) => {
+            summary.operation.map(|label| badge(label, BadgeTone::Warning))
+        }
+        RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { .. } => None,
+    }
+}
+
+fn remove_action(path: &str, remove: ClickHandler) -> Stateful<Div> {
+    text_action(
+        SharedString::from(repository_action_selector(path, RecentAction::Remove)),
+        copy::REMOVE_FROM_RECENTS,
+        true,
+        move |event: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            remove(event, window, cx)
+        },
+    )
+    .ml_auto()
+    .opacity(0.)
+    .group_hover(REPOSITORY_ROW_GROUP, |style| style.opacity(1.))
+}
+
 fn title_line(row: &RowView) -> Div {
-    let selector = repository_current_selector(&row.path);
+    let action = repository_action_selector(&row.path, row.actions.primary);
+    let current = repository_current_selector(&row.path);
     div()
         .flex()
         .items_center()
         .gap_2()
-        .child(div().flex_none().text_sm().child(SharedString::from(row.title.clone())))
-        .children(
-            row.host
-                .clone()
-                .map(|host| div().min_w_0().truncate().child(badge(host, BadgeTone::Neutral))),
-        )
-        .children((row.status == StatusTone::Unavailable).then(|| {
-            div().min_w_0().truncate().child(badge(copy::SUMMARY_ATTENTION, BadgeTone::Neutral))
-        }))
-        .children(
-            operation_label(&row.body)
-                .map(|label| div().min_w_0().truncate().child(badge(label, BadgeTone::Warning))),
-        )
+        .debug_selector(move || action)
+        .child(div().min_w_0().truncate().text_sm().child(SharedString::from(row.title.clone())))
+        .children(branch_chip(row))
+        .children(row.host.clone().map(|host| badge(host, BadgeTone::Neutral)))
+        .children(operation_badge(row))
         .children(row.actions.current.then(|| {
             div()
-                .debug_selector(move || selector)
+                .debug_selector(move || current)
                 .flex_none()
                 .child(badge(copy::CURRENT, BadgeTone::Accent))
         }))
@@ -170,64 +137,44 @@ fn title_line(row: &RowView) -> Div {
 pub fn repository_row(
     row: &RowView,
     reopening: bool,
-    menu_open: bool,
-    handlers: RepositoryRowHandlers,
+    primary: ClickHandler,
+    remove: ClickHandler,
 ) -> Stateful<Div> {
     let selector = repository_card_selector(&row.path);
-    let RepositoryRowHandlers { primary, remove, toggle_menu, dismiss_menu } = handlers;
-    let primary: Rc<ClickHandler> = Rc::new(primary);
-    let open_row = Rc::clone(&primary);
-    let primary = button(
-        ButtonKind::Secondary,
-        repository_action_id(&row.path, row.actions.primary),
-        primary_label(row.actions.primary),
-        !(reopening && row.actions.primary == RecentAction::ReopenRemote),
-        move |event, window, cx| {
-            cx.stop_propagation();
-            primary(event, window, cx)
-        },
-    );
-    let action_cell = fixed_column(theme::ACTION_WIDTH_PX)
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_end()
-        .gap_2()
-        .child(muted_text(SharedString::from(checked_line(row))))
-        .child(
-            div().flex().flex_none().items_center().gap_2().child(primary).child(overflow_menu(
-                row,
-                menu_open,
-                remove,
-                toggle_menu,
-                dismiss_menu,
-            )),
-        );
+    let blocked = reopening && row.actions.primary == RecentAction::ReopenRemote;
     div()
         .id(repository_card_id(&row.path))
         .debug_selector(move || selector)
+        .group(REPOSITORY_ROW_GROUP)
         .cursor_pointer()
-        .on_click(move |event: &ClickEvent, window, cx| open_row(event, window, cx))
+        .on_click(move |event: &ClickEvent, window, cx| {
+            if !blocked {
+                primary(event, window, cx)
+            }
+        })
         .when_some(row.last_opened.as_deref(), |card, date| card.hint(copy::last_opened(date)))
         .flex()
-        .items_center()
-        .gap(px(theme::CELL_GAP_PX))
+        .flex_col()
+        .gap_1()
         .px(px(theme::PANEL_PADDING_X_PX))
         .py(px(theme::palette().row_padding_y_px))
         .border_t_1()
         .border_color(rgb(theme::palette().panel_border))
-        .child(icon(IconName::Folder, theme::palette().text_secondary))
-        .child(status_dot(status_color(row.status)))
+        .hover(|style| style.bg(rgb(theme::palette().surface)))
+        .child(title_line(row))
+        .child(muted_text(SharedString::from(middle_ellipsis(
+            &row.display_path,
+            theme::REPOSITORY_PATH_MAX_CHARS,
+        ))))
         .child(
-            main_columns()
-                .child(
-                    name_column().flex().flex_col().child(title_line(row)).child(
-                        div()
-                            .truncate()
-                            .child(muted_text(SharedString::from(row.display_path.clone()))),
-                    ),
-                )
-                .child(data_cells(&row.body, &row.path)),
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(state_badge(row))
+                .children(sync_chip(row))
+                .children(checked_line(row).map(|line| meta_text(SharedString::from(line))))
+                .child(remove_action(&row.path, remove)),
         )
-        .child(action_cell)
 }

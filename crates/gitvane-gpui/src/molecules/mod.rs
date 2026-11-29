@@ -1,8 +1,8 @@
 mod action_row;
+mod activity_row;
 mod agent_run_row;
 mod ahead_behind;
 mod appearance_preview;
-mod attention_row;
 mod branch_chip;
 mod branch_hovercard;
 mod centre_bar;
@@ -64,7 +64,6 @@ mod popover;
 mod profile_writer_badge;
 mod pull_request_action_bar;
 mod pull_request_row;
-mod pull_request_summary;
 mod radio_row;
 mod rebase_step_row;
 mod ref_group_rows;
@@ -82,7 +81,6 @@ mod split_button;
 mod stack_grid;
 mod stat_bar;
 mod stat_tile;
-mod summary_tab;
 mod switcher;
 mod timeline_row;
 mod toast_card;
@@ -92,10 +90,10 @@ mod window_frame;
 mod workspace_tab;
 
 pub use action_row::{action_cells, action_row, action_row_with_label};
+pub use activity_row::activity_row;
 pub use agent_run_row::{RunRowControl, agent_run_row};
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
-pub use attention_row::attention_row;
 pub use branch_chip::{branch_chip, identified_branch_chip};
 pub use branch_hovercard::branch_hovercard;
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, labelled_action, tab_track};
@@ -179,7 +177,6 @@ pub use popover::{
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
 pub use pull_request_row::{author_chip, pull_request_row};
-pub use pull_request_summary::{PullRequestSummaryState, pull_request_summary};
 pub use radio_row::radio_row;
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,
@@ -192,10 +189,7 @@ pub use ref_group_rows::{
 pub use ref_menu_row::{ref_menu_row, ref_menu_title};
 pub use ref_row::{ref_row, ref_row_highlighted};
 pub use review_mark_toggle::review_mark_toggle;
-pub use row_columns::{
-    column_labels, faded, fixed_column, graph_cell, graph_row_states, main_columns, name_column,
-    row_cells,
-};
+pub use row_columns::{faded, fixed_column, graph_cell, graph_row_states, name_column};
 pub use section_header::{SectionAction, section_header};
 pub use selectable_tab::selectable_tab;
 pub use settings_group::{danger_group, settings_group, settings_groups, settings_rows};
@@ -209,7 +203,6 @@ pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::stat_summary;
 pub use stat_tile::stat_panel;
-pub use summary_tab::summary_tab;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, focus_segment, segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id,

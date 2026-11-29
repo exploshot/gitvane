@@ -1,7 +1,6 @@
 mod account_connect;
 mod agent_run_inspector;
 mod agent_run_list;
-mod attention_panel;
 mod background_jobs;
 mod ci_insights;
 mod code_search;
@@ -76,14 +75,12 @@ mod source_editor;
 mod stack;
 mod status_bar;
 mod submodule_inspector;
-mod summary_tabs;
 mod tab_strip;
 mod working_tree;
 
 pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
 pub use agent_run_inspector::{agent_run_confirmation, agent_run_inspector};
 pub use agent_run_list::{agent_mode_header, agent_run_list};
-pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use ci_insights::ci_insights_panel;
 pub use code_search::{CodeSearchHandlers, code_search_panel};
@@ -177,7 +174,7 @@ pub use repository_pull_requests::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
 pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
-pub use repository_row::{RepositoryRowHandlers, repository_row};
+pub use repository_row::repository_row;
 pub use repository_settings::{
     RepositorySettingsHandler, repository_settings_panel, tracker_group,
 };
@@ -204,7 +201,6 @@ pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor
 pub use stack::{StackFormView, StackHandler, StackSide, stack_panel};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use submodule_inspector::submodule_inspector;
-pub use summary_tabs::summary_tabs;
 pub use tab_strip::{RepositoryTab, TabPressHandler, TabScroll, TabStrip, tab_strip};
 pub use working_tree::{
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,

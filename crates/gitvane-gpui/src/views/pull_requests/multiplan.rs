@@ -38,7 +38,7 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    pub(super) fn open_programme(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn open_programme(&mut self, id: &str, cx: &mut Context<Self>) {
         self.multiplan.selected = true;
         self.saved.set_applied(None);
         self.select_multiplan(id, cx);

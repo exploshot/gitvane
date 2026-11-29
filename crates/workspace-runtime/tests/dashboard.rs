@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, RemoteConnectError, Result};
 use shared_types::recent_repositories::{
@@ -11,10 +11,9 @@ use shared_types::recent_repositories::{
 use shared_types::{BranchRef, RefKind, RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use tokio::sync::{Notify, Semaphore};
 use workspace_runtime::dashboard::{
-    AccessFailure, AttentionAction, AttentionKind, BranchState, DashboardFuture, DashboardPolicy,
-    DashboardRow, DashboardService, DashboardSnapshot, DashboardSource, RefreshRequest,
-    RepositoryReport, RetryPolicy, RowFailureSource, RowPhase, RowState, StaleCause, Tracking,
-    UnavailableReason, attention_groups, is_transient, summarize,
+    AccessFailure, BranchState, DashboardFuture, DashboardPolicy, DashboardRow, DashboardService,
+    DashboardSnapshot, DashboardSource, RefreshRequest, RetryPolicy, RowFailureSource, RowPhase,
+    RowState, StaleCause, Tracking, UnavailableReason, attention_item, is_transient, summarize,
 };
 use workspace_runtime::dashboard_reopen::{
     ConnectFuture, ConsentRequirement, RemoteReopen, RemoteReopener, ReopenOutcome,
@@ -365,9 +364,7 @@ async fn failed_refresh_after_success_is_stale_and_never_presented_as_clean() {
     assert!(matches!(&row.state, RowState::Stale { cause: StaleCause::Failed(_), .. }));
     assert_eq!(row.summary().unwrap().changed, 1);
     assert!(!second.valid());
-    let groups = second.attention();
-    assert_eq!(groups.len(), 1);
-    assert!(groups[0].items.iter().all(|item| item.stale));
+    assert!(attention_item(row).is_some_and(|item| item.stale));
 }
 
 #[tokio::test(start_paused = true)]
@@ -599,81 +596,6 @@ fn ahead_and_behind_come_only_from_the_local_head_branch_with_an_upstream() {
     let detached = summarize(&detached, Some(branches.as_slice()), Default::default());
     assert_eq!(detached.tracking, Tracking::Detached);
     assert_eq!(detached.behind, None);
-}
-
-fn ready_row(path: &str, report: RepositoryStatus) -> DashboardRow {
-    DashboardRow {
-        entry: entry(path),
-        state: RowState::Ready(RepositoryReport::new(
-            report,
-            BranchState::Loaded(head_branches()),
-            SystemTime::UNIX_EPOCH,
-        )),
-    }
-}
-
-#[test]
-fn attention_prioritises_conflicts_then_changes_then_detached_heads() {
-    let mut detached = clean();
-    detached.detached = true;
-    let mut both = dirty();
-    both.entries.push(file("z.rs", WorkingTreeStatus::Conflicted, WorkingTreeStatus::Conflicted));
-    let loading = DashboardRow {
-        entry: entry("/work/loading"),
-        state: RowState::Loading {
-            previous: Some(RepositoryReport::new(
-                dirty(),
-                BranchState::Loaded(head_branches()),
-                SystemTime::UNIX_EPOCH,
-            )),
-        },
-    };
-    let rows = vec![
-        ready_row("/work/detached", detached),
-        ready_row("/work/clean", clean()),
-        ready_row("/work/both", both),
-        loading,
-    ];
-    let groups = attention_groups(&rows);
-    let kinds: Vec<AttentionKind> = groups.iter().map(|group| group.kind).collect();
-    assert_eq!(
-        kinds,
-        vec![AttentionKind::Conflicts, AttentionKind::Changes, AttentionKind::Branches]
-    );
-    let items: usize = groups.iter().map(|group| group.items.len()).sum();
-    assert_eq!(items, 3);
-    assert_eq!(groups[0].items[0].path, "/work/both");
-    assert_eq!(groups[0].items[0].action, AttentionAction::ResolveConflicts { files: 1 });
-    let pending = &groups[1].items[0];
-    assert_eq!(pending.path, "/work/loading");
-    assert!(pending.stale && pending.checking);
-    assert_eq!(groups[2].items[0].action, AttentionAction::InspectDetachedHead);
-    assert!(groups.iter().flat_map(|group| &group.items).all(|item| item.path != "/work/clean"));
-}
-
-#[test]
-fn unavailable_rows_are_listed_for_attention_and_reopen() {
-    let unavailable = [UnavailableReason::NotChecked, UnavailableReason::NotChecked];
-    let mut rows: Vec<DashboardRow> = unavailable
-        .iter()
-        .enumerate()
-        .map(|(index, reason)| DashboardRow {
-            entry: entry(&format!("/work/gone{index}")),
-            state: RowState::Unavailable(reason.clone()),
-        })
-        .collect();
-    rows.push(ready_row("/work/clean", clean()));
-    let groups = attention_groups(&rows);
-    assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].kind, AttentionKind::Unavailable);
-    assert_eq!(groups[0].items.len(), unavailable.len());
-    assert!(
-        groups[0]
-            .items
-            .iter()
-            .all(|item| matches!(item.action, AttentionAction::ReopenUnavailable(_)))
-    );
-    assert!(groups[0].items.iter().all(|item| !item.stale && !item.checking));
 }
 
 #[test]

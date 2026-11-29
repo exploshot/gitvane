@@ -265,6 +265,13 @@ impl AppShell {
                 this.open_remote_repository(endpoint.clone(), reconnect.clone(), cx)
             }
             DashboardEvent::ShowPullRequests => this.select_page(ShellPage::PullRequests, cx),
+            DashboardEvent::ShowProgramme(id) => {
+                this.select_page(ShellPage::PullRequests, cx);
+                if let Some(panel) = this.dashboard.read(cx).pull_request_panel().cloned() {
+                    panel.update(cx, |panel, cx| panel.open_programme(id, cx));
+                }
+            }
+            DashboardEvent::ShowAgents => this.select_page(ShellPage::Agents, cx),
         })
         .detach();
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
@@ -339,6 +346,11 @@ impl AppShell {
         let agents = cx.new(|cx| {
             AgentsView::new(flow_backend, agent_run_backend, agents_messages, agents_jobs, cx)
         });
+        cx.observe(&agents, |this, agents, cx| {
+            let runs = agents.read(cx).run_rows();
+            this.dashboard.update(cx, |dashboard, cx| dashboard.set_agent_runs(runs, cx));
+        })
+        .detach();
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);

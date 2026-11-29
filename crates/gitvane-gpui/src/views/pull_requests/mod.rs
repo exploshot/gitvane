@@ -28,15 +28,14 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
 };
 use crate::model::{
-    AskAction, AskField, CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanPopover,
-    MultiplanSection, MultiplanTab, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestKey,
-    PullRequestNotice, PullRequestRowView, QuestionAction, Rect, RepositoryAction,
-    RepositoryPullRequestsAction, ReviewTarget, SavedAction, SavedPullRequests, SplitDrag,
-    SplitLayout, SplitSide, WindowField, cursor_target, escape_step, filter_chips, is_browsable,
-    pull_request_notices, sync_failure_detail,
+    AskAction, AskField, CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanChoice,
+    MultiplanLoad, MultiplanPopover, MultiplanSection, MultiplanTab, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
+    PullRequestKey, PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction,
+    Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedAction,
+    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, WindowField, cursor_target,
+    escape_step, filter_chips, is_browsable, pull_request_notices, sync_failure_detail,
 };
-use crate::molecules::PullRequestSummaryState;
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, OverviewHandlers,
     PanelHandlers, PullRequestCentreHandlers, PullRequestDetail, PullRequestNavHandlers,
@@ -469,6 +468,15 @@ impl PullRequestPanel {
             .collect();
         lines.sort();
         lines
+    }
+
+    pub fn programme_choices(&self) -> SourceState<Vec<MultiplanChoice>> {
+        match self.multiplan.load {
+            MultiplanLoad::Idle => SourceState::Idle,
+            MultiplanLoad::Loading => SourceState::Loading,
+            MultiplanLoad::Failed => SourceState::Failed,
+            MultiplanLoad::Loaded => SourceState::Ready(self.multiplan.choices()),
+        }
     }
 
     pub fn summary_state(&self) -> Option<PullRequestSummaryState> {

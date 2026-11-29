@@ -1,11 +1,11 @@
 mod accounts;
 mod agent_runs;
-mod attention;
 mod commit_card;
 mod consent;
 mod constellation;
 mod context_menu;
 mod coupling;
+mod dashboard;
 mod dependencies_tab;
 mod dependency_insights;
 mod detail;
@@ -50,12 +50,12 @@ mod working_tree;
 
 pub use accounts::*;
 pub use agent_runs::*;
-pub use attention::*;
 pub use commit_card::*;
 pub use consent::*;
 pub use constellation::*;
 pub use context_menu::*;
 pub use coupling::*;
+pub use dashboard::*;
 pub use dependencies_tab::*;
 pub use dependency_insights::*;
 pub use detail::*;
@@ -105,7 +105,6 @@ pub const LEGACY_STATE_NOTICE_FAILED: &str =
     "Could not check for discarded earlier profile records";
 pub const DESCRIPTOR_LIMIT_RAISE_FAILED: &str = "Could not raise the open file limit";
 pub const WINDOW_BOUNDS_RESTORE_FAILED: &str = "Could not restore the window position";
-pub const WORKSPACE_TITLE: &str = "Workspace";
 pub const TAB_DASHBOARD: &str = "Dashboard";
 pub const OPEN_REPOSITORY: &str = "Open repository";
 pub const NAV_BACK: &str = "Go back";

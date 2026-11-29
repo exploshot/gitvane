@@ -1,92 +1,37 @@
-use std::collections::HashSet;
-
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Div, MouseDownEvent, Stateful, div, px};
+use gpui::{ClickEvent, Context, Div, Stateful, div, px};
 use workspace_runtime::dashboard::RowFailureSource;
-use workspace_runtime::dashboard_actions::RecentAction;
-use workspace_runtime::dashboard_filter::{EmptyReason, RecentScope};
-use workspace_runtime::dashboard_view::ViewFilter;
+use workspace_runtime::dashboard_filter::EmptyReason;
 
-use crate::atoms::{BadgeTone, SurfaceVariant, badge, input_field, surface, text_action};
+use crate::atoms::{SurfaceVariant, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
-    DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_ID, SCOPE_CLEAR_ID,
-    SEARCH_FIELD_SELECTOR, SHOW_ALL_ACTION_ID,
+    DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR, REPOSITORIES_PANEL_SELECTOR,
+    SHOW_ALL_ACTION_ID, SORT_ACTIVITY_ID, SORT_NAME_ID,
 };
-use crate::molecules::{column_labels, empty_state, panel_header};
-use crate::organisms::{RepositoryRowHandlers, repository_row};
+use crate::model::RowView;
+use crate::molecules::{empty_state, panel_header};
+use crate::organisms::repository_row;
 use crate::theme;
 use crate::views::DashboardView;
 
 type EmptyLine = (&'static str, Option<&'static str>);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RepositorySort {
+    Activity,
+    Name,
+}
+
 fn empty_copy(reason: EmptyReason) -> Option<EmptyLine> {
     match reason {
         EmptyReason::Loading => None,
         EmptyReason::NoRepositories => Some((copy::RECENT_EMPTY, Some(copy::RECENT_EMPTY_DETAIL))),
-        EmptyReason::StatusFilterClear => Some((copy::EMPTY_STATUS_CLEAR, None)),
-        EmptyReason::ViewEmpty => Some((copy::RECENT_FILTER_EMPTY, None)),
         EmptyReason::NoMatches => Some((copy::EMPTY_NO_MATCHES, None)),
     }
 }
 
 impl DashboardView {
-    fn render_search(&self) -> Div {
-        div()
-            .debug_selector(|| SEARCH_FIELD_SELECTOR.to_owned())
-            .children(self.search().map(|search| input_field(search.state())))
-    }
-
-    fn render_scope_strip(&self, cx: &Context<Self>) -> Option<Div> {
-        let status_scope = self.filter().scope == RecentScope::StatusIssues;
-        let attention_view = self.filter().view == ViewFilter::Attention;
-        let (label, count) = if status_scope {
-            (copy::STATUS_FILTER, self.model.status_issue_count)
-        } else {
-            let paths: HashSet<&str> = self
-                .model
-                .groups
-                .iter()
-                .flat_map(|group| group.items.iter().map(|item| item.path.as_str()))
-                .collect();
-            (copy::SUMMARY_ATTENTION, paths.len())
-        };
-        (status_scope || attention_view).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(badge(copy::filter_pill(label, count), BadgeTone::Warning))
-                .child(text_action(
-                    SCOPE_CLEAR_ID,
-                    copy::SHOW_ALL_REPOSITORIES,
-                    true,
-                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if status_scope {
-                            this.toggle_scope(RecentScope::StatusIssues, cx);
-                        } else {
-                            this.select_filter(ViewFilter::Repositories, cx);
-                        }
-                    }),
-                ))
-        })
-    }
-
-    fn render_refresh(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        let refreshing = self.model.refreshing;
-        (self.model.total_rows > 0).then(|| {
-            text_action(
-                REFRESH_ACTION_ID,
-                copy::REFRESH,
-                !refreshing,
-                cx.listener(|this, _: &ClickEvent, _, _| {
-                    this.user_refresh = true;
-                    this.runtime.refresh();
-                }),
-            )
-        })
-    }
-
     fn render_show_all(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         (self.model.preview_truncated || self.model.preview_expanded).then(|| {
             let label = if self.model.preview_expanded {
@@ -103,55 +48,60 @@ impl DashboardView {
         })
     }
 
-    fn row_handlers(
-        &self,
-        action: RecentAction,
-        path: &str,
-        cx: &Context<Self>,
-    ) -> RepositoryRowHandlers {
-        let (primary_path, remove_path, toggle_path) =
-            (path.to_owned(), path.to_owned(), path.to_owned());
-        RepositoryRowHandlers {
-            primary: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.run_row_action(action, primary_path.clone(), RowFailureSource::Open, cx)
-            })),
-            remove: Box::new(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                this.remove_from_menu(remove_path.clone(), cx)
-            })),
-            toggle_menu: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.toggle_menu(toggle_path.clone(), cx)
-            })),
-            dismiss_menu: Box::new(
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_menu(cx)),
-            ),
+    fn render_sort(&self, cx: &Context<Self>) -> Div {
+        let toggle = |id, label, sort: RepositorySort, cx: &Context<Self>| {
+            text_action(
+                id,
+                label,
+                self.repository_sort != sort,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.repository_sort = sort;
+                    cx.notify();
+                }),
+            )
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(toggle(SORT_ACTIVITY_ID, copy::SORT_ACTIVITY, RepositorySort::Activity, cx))
+            .child(toggle(SORT_NAME_ID, copy::SORT_NAME, RepositorySort::Name, cx))
+    }
+
+    fn sorted_rows(&self) -> Vec<&RowView> {
+        let mut rows: Vec<&RowView> = self.model.rows.iter().collect();
+        if self.repository_sort == RepositorySort::Name {
+            rows.sort_by_cached_key(|row| row.title.to_lowercase());
         }
+        rows
     }
 
     pub(super) fn render_recents(&self, cx: &Context<Self>) -> Div {
-        let rows = self.model.rows.iter().map(|row| {
+        let rows = self.sorted_rows().into_iter().map(|row| {
+            let (action, path, removed) = (row.actions.primary, row.path.clone(), row.path.clone());
             repository_row(
                 row,
                 self.reopening.contains(&row.path),
-                self.menu_open.as_deref() == Some(row.path.as_str()),
-                self.row_handlers(row.actions.primary, &row.path, cx),
+                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.run_row_action(action, path.clone(), RowFailureSource::Open, cx)
+                })),
+                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.remove_recent(removed.clone(), cx)
+                })),
             )
         });
         let padded = |element: Div| element.px(px(theme::PANEL_PADDING_X_PX)).pb_3();
-        let search = (self.model.total_rows > 0).then(|| padded(div()).child(self.render_search()));
-        let strip = self.render_scope_strip(cx).map(padded);
         let empty = self.model.empty.and_then(empty_copy).map(|(line, detail)| {
             padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR))
         });
         surface(SurfaceVariant::Standard)
+            .debug_selector(|| REPOSITORIES_PANEL_SELECTOR.to_owned())
             .child(
-                panel_header(copy::RECENT_TITLE)
-                    .children(self.render_show_all(cx))
-                    .children(self.render_refresh(cx)),
+                panel_header(copy::REPOSITORIES_TITLE)
+                    .child(self.render_sort(cx))
+                    .children(self.render_show_all(cx)),
             )
-            .children(search)
-            .children(strip)
             .children(empty)
-            .children((!self.model.rows.is_empty()).then(column_labels))
             .child(
                 div()
                     .debug_selector(|| DASHBOARD_ROWS_SELECTOR.to_owned())

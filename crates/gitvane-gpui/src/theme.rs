@@ -599,18 +599,12 @@ pub fn focus_ring_shadow() -> BoxShadow {
     }
 }
 pub const CELL_GAP_PX: f32 = 12.0;
-pub const BRANCH_WIDTH_PX: f32 = 120.0;
-pub const STATUS_CELL_WIDTH_PX: f32 = 208.0;
-pub const ACTION_WIDTH_PX: f32 = 260.0;
 pub const NAME_MIN_WIDTH_PX: f32 = 160.0;
-pub const ROW_LEADING_WIDTH_PX: f32 = ICON_SIZE_PX + CELL_GAP_PX + STATUS_DOT_PX;
-pub const DATA_SPAN_WIDTH_PX: f32 = BRANCH_WIDTH_PX + 2.0 * (STATUS_CELL_WIDTH_PX + CELL_GAP_PX);
-pub const RECENTS_TABLE_WIDTH_PX: f32 = 2.0 * (PANEL_BORDER_PX + PANEL_PADDING_X_PX)
-    + ROW_LEADING_WIDTH_PX
-    + NAME_MIN_WIDTH_PX
-    + DATA_SPAN_WIDTH_PX
-    + ACTION_WIDTH_PX
-    + 3.0 * CELL_GAP_PX;
+pub const SEARCH_FIELD_MIN_WIDTH_PX: f32 = 240.0;
+pub const QUEUE_COLUMN_BASIS_PX: f32 = 560.0;
+pub const REPOSITORY_PATH_MAX_CHARS: usize = 40;
+pub const ACTIVITY_RUN_LIMIT: usize = 5;
+pub const QUEUE_ROW_ICON_PX: f32 = 28.0;
 pub const STATUS_BAR_HEIGHT_PX: f32 = 28.0;
 pub const STATUS_BAR_GAP_PX: f32 = 14.0;
 pub const STATUS_BAR_TEXT_PX: f32 = 11.5;

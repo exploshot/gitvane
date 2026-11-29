@@ -7,17 +7,16 @@ use shared_types::recent_repositories::{
     RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry,
 };
 use workspace_runtime::dashboard::{
-    BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState, UnavailableReason,
+    BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState,
 };
 use workspace_runtime::dashboard_filter::{
-    EmptyReason, RECENT_PREVIEW_LIMIT, RecentFilter, RecentScope, select_recents,
+    EmptyReason, RECENT_PREVIEW_LIMIT, RecentFilter, select_recents,
 };
 use workspace_runtime::recent_repositories::{
     REMOTE_SESSION_EXPIRED_NAME, RemoteSessions, classify, describe,
 };
 
 const ROW_COUNT: usize = RECENT_PREVIEW_LIMIT + 4;
-const UNAVAILABLE_STRIDE: usize = 3;
 const REMOTE_RAW_PATH: &str = "ssh://opaque-token";
 const REMOTE_HOST: &str = "builder.test";
 const REMOTE_PORT: u16 = 2222;
@@ -49,10 +48,6 @@ fn report() -> RepositoryReport {
     )
 }
 
-fn unavailable() -> RowState {
-    RowState::Unavailable(UnavailableReason::Missing)
-}
-
 fn snapshot_of(states: impl Fn(usize) -> RowState) -> DashboardSnapshot {
     let rows = (0..ROW_COUNT)
         .map(|index| DashboardRow { entry: entry(index), state: states(index) })
@@ -62,12 +57,6 @@ fn snapshot_of(states: impl Fn(usize) -> RowState) -> DashboardSnapshot {
 
 fn all_ready() -> DashboardSnapshot {
     snapshot_of(|_| RowState::Ready(report()))
-}
-
-fn every_third_unavailable() -> DashboardSnapshot {
-    snapshot_of(|index| {
-        if index % UNAVAILABLE_STRIDE == 0 { unavailable() } else { RowState::Ready(report()) }
-    })
 }
 
 #[test]
@@ -115,25 +104,6 @@ fn query_matches_the_remote_display_path_not_the_raw_path() {
     assert_eq!(select_recents(&snapshot, &by_display_path).rows.len(), 1);
     let by_raw_path = RecentFilter { query: REMOTE_RAW_PATH.to_owned(), ..RecentFilter::default() };
     assert_eq!(select_recents(&snapshot, &by_raw_path).empty, Some(EmptyReason::NoMatches));
-}
-
-#[test]
-fn status_issue_scope_keeps_only_unavailable_rows() {
-    let snapshot = every_third_unavailable();
-    let expected = snapshot.status_issues().len();
-    assert!(expected > 0 && expected < ROW_COUNT);
-    let selection = select_recents(&snapshot, &RecentFilter::scoped(RecentScope::StatusIssues));
-    assert_eq!(selection.rows.len(), expected);
-    assert!(selection.rows.iter().all(|row| matches!(row.state, RowState::Unavailable(_))));
-}
-
-#[test]
-fn clear_status_scope_reports_the_clear_reason() {
-    let snapshot = all_ready();
-    assert_eq!(snapshot.status_issues().len(), 0);
-    let selection = select_recents(&snapshot, &RecentFilter::scoped(RecentScope::StatusIssues));
-    assert!(selection.rows.is_empty());
-    assert_eq!(selection.empty, Some(EmptyReason::StatusFilterClear));
 }
 
 #[test]

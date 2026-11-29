@@ -4,13 +4,10 @@ use std::time::SystemTime;
 use shared_types::RepositoryStatus;
 use shared_types::recent_repositories::{RecentRemoteRepository, RecentRepositoryEntry};
 use workspace_runtime::dashboard::{
-    ATTENTION_ORDER, AccessFailure, AttentionAction, AttentionItem, AttentionKind, BranchState,
-    DashboardFailure, DashboardRow, RepositoryReport, RowPhase, RowState, StaleCause,
-    UnavailableReason,
+    AccessFailure, BranchState, DashboardFailure, DashboardRow, RepositoryReport, RowPhase,
+    RowState, StaleCause, UnavailableReason,
 };
-use workspace_runtime::dashboard_actions::{
-    AttentionActionKind, RecentAction, attention_action_kind, is_current, recent_actions,
-};
+use workspace_runtime::dashboard_actions::{RecentAction, is_current, recent_actions};
 
 const LOCAL: &str = "/work/local";
 const REMOTE: &str = "ssh://builder.test/srv/remote";
@@ -68,16 +65,6 @@ fn next_reason(reason: Option<&UnavailableReason>) -> Option<UnavailableReason> 
         }
         Some(UnavailableReason::StatusUnavailable(_)) => Some(UnavailableReason::NotChecked),
         Some(UnavailableReason::NotChecked) => None,
-    }
-}
-
-fn next_kind(kind: Option<&AttentionKind>) -> Option<AttentionKind> {
-    match kind {
-        None => Some(AttentionKind::Conflicts),
-        Some(AttentionKind::Conflicts) => Some(AttentionKind::Changes),
-        Some(AttentionKind::Changes) => Some(AttentionKind::Branches),
-        Some(AttentionKind::Branches) => Some(AttentionKind::Unavailable),
-        Some(AttentionKind::Unavailable) => None,
     }
 }
 
@@ -207,52 +194,4 @@ fn another_or_no_active_repository_leaves_every_row_not_current() {
             }
         }
     }
-}
-
-fn action_for(kind: AttentionKind) -> AttentionAction {
-    match kind {
-        AttentionKind::Conflicts => AttentionAction::ResolveConflicts { files: 1 },
-        AttentionKind::Changes => AttentionAction::ReviewChanges { files: 1 },
-        AttentionKind::Branches => AttentionAction::InspectDetachedHead,
-        AttentionKind::Unavailable => {
-            AttentionAction::ReopenUnavailable(UnavailableReason::Missing)
-        }
-    }
-}
-
-fn expected_kind(kind: AttentionKind) -> AttentionActionKind {
-    match kind {
-        AttentionKind::Conflicts => AttentionActionKind::Conflicts,
-        AttentionKind::Changes => AttentionActionKind::Changes,
-        AttentionKind::Branches => AttentionActionKind::Branches,
-        AttentionKind::Unavailable => AttentionActionKind::Reopen,
-    }
-}
-
-#[test]
-fn attention_items_dispatch_by_kind_and_stale_items_reopen() {
-    let kinds = chain(next_kind);
-    assert!(!kinds.is_empty());
-    let mut ordered = ATTENTION_ORDER.to_vec();
-    ordered.sort();
-    let mut every = kinds.clone();
-    every.sort();
-    assert_eq!(ordered, every);
-    let stale_states = [false, true];
-    let mut checked = 0;
-    for &kind in &kinds {
-        for stale in stale_states {
-            let item = AttentionItem {
-                path: LOCAL.to_owned(),
-                action: action_for(kind),
-                stale,
-                checking: false,
-            };
-            let expected =
-                if stale { AttentionActionKind::ReopenStale } else { expected_kind(kind) };
-            assert_eq!(attention_action_kind(&item), expected);
-            checked += 1;
-        }
-    }
-    assert_eq!(checked, kinds.len() * stale_states.len());
 }

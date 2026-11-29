@@ -439,21 +439,6 @@ impl DashboardRow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum AttentionKind {
-    Conflicts,
-    Changes,
-    Branches,
-    Unavailable,
-}
-
-pub const ATTENTION_ORDER: [AttentionKind; 4] = [
-    AttentionKind::Conflicts,
-    AttentionKind::Changes,
-    AttentionKind::Branches,
-    AttentionKind::Unavailable,
-];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttentionAction {
     ResolveConflicts { files: usize },
@@ -462,29 +447,12 @@ pub enum AttentionAction {
     ReopenUnavailable(UnavailableReason),
 }
 
-impl AttentionAction {
-    pub fn kind(&self) -> AttentionKind {
-        match self {
-            Self::ResolveConflicts { .. } => AttentionKind::Conflicts,
-            Self::ReviewChanges { .. } => AttentionKind::Changes,
-            Self::InspectDetachedHead => AttentionKind::Branches,
-            Self::ReopenUnavailable(_) => AttentionKind::Unavailable,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttentionItem {
     pub path: String,
     pub action: AttentionAction,
     pub stale: bool,
     pub checking: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttentionGroup {
-    pub kind: AttentionKind,
-    pub items: Vec<AttentionItem>,
 }
 
 pub fn attention_item(row: &DashboardRow) -> Option<AttentionItem> {
@@ -513,18 +481,6 @@ pub fn attention_item(row: &DashboardRow) -> Option<AttentionItem> {
         stale: matches!(phase, RowPhase::Stale | RowPhase::Loading),
         checking: matches!(phase, RowPhase::Loading),
     })
-}
-
-pub fn attention_groups(rows: &[DashboardRow]) -> Vec<AttentionGroup> {
-    let items: Vec<AttentionItem> = rows.iter().filter_map(attention_item).collect();
-    ATTENTION_ORDER
-        .iter()
-        .map(|kind| AttentionGroup {
-            kind: *kind,
-            items: items.iter().filter(|item| item.action.kind() == *kind).cloned().collect(),
-        })
-        .filter(|group| !group.items.is_empty())
-        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -561,10 +517,6 @@ impl DashboardSnapshot {
 
     pub fn status_issues(&self) -> Vec<&DashboardRow> {
         self.rows.iter().filter(|row| matches!(row.state, RowState::Unavailable(_))).collect()
-    }
-
-    pub fn attention(&self) -> Vec<AttentionGroup> {
-        attention_groups(&self.rows)
     }
 
     pub fn valid(&self) -> bool {

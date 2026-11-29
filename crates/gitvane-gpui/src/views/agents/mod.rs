@@ -27,8 +27,8 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
     FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
-    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, Selection, SplitSide, canvas_centre,
-    step_target,
+    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
+    SplitSide, canvas_centre, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
@@ -95,6 +95,22 @@ impl AgentsView {
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
             canvas_focus: cx.focus_handle(),
             flow_search: None,
+        }
+    }
+
+    pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
+        if self.runs.unavailable() {
+            SourceState::Failed
+        } else if !self.runs.loaded() {
+            SourceState::Idle
+        } else {
+            SourceState::Ready(
+                self.runs
+                    .groups(epoch_seconds(SystemTime::now()))
+                    .into_iter()
+                    .flat_map(|group| group.rows)
+                    .collect(),
+            )
         }
     }
 

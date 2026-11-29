@@ -1,42 +1,9 @@
-use crate::dashboard::{DashboardRow, DashboardSnapshot, RowPhase, attention_item};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum ViewFilter {
-    #[default]
-    Repositories,
-    Attention,
-    AwaitingReview,
-    Authored,
-}
-
-impl ViewFilter {
-    pub const ALL: [ViewFilter; 4] =
-        [Self::Repositories, Self::Attention, Self::AwaitingReview, Self::Authored];
-
-    pub fn narrows_repositories(self) -> bool {
-        matches!(self, Self::Attention)
-    }
-
-    pub fn rows(self, snapshot: &DashboardSnapshot) -> Vec<&DashboardRow> {
-        snapshot
-            .rows
-            .iter()
-            .filter(|row| !self.narrows_repositories() || attention_item(row).is_some())
-            .collect()
-    }
-}
+use crate::dashboard::{DashboardSnapshot, RowPhase, attention_item};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Count {
     Known(usize),
     Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AttentionCoverage {
-    Refreshing,
-    Complete { total: usize },
-    Partial { checked: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,24 +39,6 @@ impl DashboardSummary {
             Count::Unknown
         } else {
             Count::Known(self.attention)
-        }
-    }
-
-    pub fn attention_coverage(&self) -> AttentionCoverage {
-        if self.refreshing {
-            AttentionCoverage::Refreshing
-        } else if self.valid {
-            AttentionCoverage::Complete { total: self.total }
-        } else {
-            AttentionCoverage::Partial { checked: self.ready }
-        }
-    }
-
-    pub fn selectable(&self, filter: ViewFilter) -> bool {
-        match filter {
-            ViewFilter::Repositories => self.total > 0,
-            ViewFilter::Attention => self.attention > 0,
-            ViewFilter::AwaitingReview | ViewFilter::Authored => true,
         }
     }
 }

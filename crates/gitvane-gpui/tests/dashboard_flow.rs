@@ -15,28 +15,25 @@ use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    ATTENTION_CLEAR_SELECTOR, ATTENTION_FOOTER_SELECTOR, CONSENT_APPROVE_SELECTOR,
-    CONSENT_DECLINE_SELECTOR, DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR,
-    FOOTER_BRANCH_SELECTOR, FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR,
-    FOOTER_MESSAGES_SELECTOR, FOOTER_SHORTCUTS_SELECTOR, FOOTER_SYNC_SELECTOR,
-    FOOTER_UNAVAILABLE_SELECTOR, FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR,
-    MESSAGE_EMPTY_SELECTOR, MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID,
-    NAV_FORWARD_ID, RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR, REFRESH_ACTION_SELECTOR,
-    SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, SOURCE_OPEN_ID, STATUS_BAR_SELECTOR,
-    TAB_DASHBOARD_ID, TAB_MENU_ID, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID, WINDOW_CLOSE_ID,
-    WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID, attention_action_selector, column_label_selector,
-    consent_detail_selector, footer_badge_selector, message_copy_selector, message_count_selector,
-    message_dismiss_selector, message_entry_selector, message_time_selector,
-    repository_action_selector, repository_card_selector, repository_current_selector,
-    repository_menu_selector, row_cell_selector, summary_tab_selector, tab_close_id,
-    tab_local_selector, tab_menu_repository_id, tab_remote_host_selector, tab_repository_id,
-    tab_restoring_selector, tab_unavailable_selector, toast_action_selector,
-    unavailable_state_selector,
+    CONSENT_APPROVE_SELECTOR, CONSENT_DECLINE_SELECTOR, DASHBOARD_ASIDE_COLUMN_SELECTOR,
+    DASHBOARD_QUEUE_COLUMN_SELECTOR, FOOTER_BRANCH_SELECTOR, FOOTER_CHANGES_SELECTOR,
+    FOOTER_DETACHED_SELECTOR, FOOTER_MESSAGES_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
+    FOOTER_SYNC_SELECTOR, FOOTER_UNAVAILABLE_SELECTOR, FOOTER_WARNING_ICON_SELECTOR,
+    MESSAGE_CLEAR_SELECTOR, MESSAGE_EMPTY_SELECTOR, MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR,
+    NAV_BACK_ID, NAV_FORWARD_ID, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_SELECTOR,
+    REPOSITORIES_PANEL_SELECTOR, SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, TAB_DASHBOARD_ID,
+    TAB_MENU_ID, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID, WINDOW_CLOSE_ID,
+    WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID, consent_detail_selector, footer_badge_selector,
+    message_copy_selector, message_count_selector, message_dismiss_selector,
+    message_entry_selector, message_time_selector, repository_action_selector,
+    repository_card_selector, repository_current_selector, tab_close_id, tab_local_selector,
+    tab_menu_repository_id, tab_remote_host_selector, tab_repository_id, tab_restoring_selector,
+    tab_unavailable_selector, toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
-use gitvane_gpui::model::{AttentionState, RemoteHealth, RowBody, TabStatus, WindowControlAction};
+use gitvane_gpui::model::{RemoteHealth, RowBody, TabStatus, WindowControlAction};
 use gitvane_gpui::molecules::{
     TabRepository, WindowControlHandler, WorkspaceTab, window_controls, workspace_tab,
 };
@@ -76,11 +73,10 @@ use workspace_runtime::dashboard::{
     DashboardFuture, DashboardPolicy, DashboardService, DashboardSource, RetryPolicy,
     RowFailureSource,
 };
-use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
-use workspace_runtime::dashboard_filter::{EmptyReason, RecentScope};
+use workspace_runtime::dashboard_actions::RecentAction;
+use workspace_runtime::dashboard_filter::EmptyReason;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
-use workspace_runtime::dashboard_view::ViewFilter;
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 use workspace_runtime::operational_settings::update_app_settings;
 
@@ -98,8 +94,6 @@ const NON_REMOTE_CONSENT_PATH: &str = "/work/not-remote";
 const UNBOUND_KEYSTROKE: &str = "ctrl-j";
 const PRESENT: &str = "/work/present";
 const SECOND_PRESENT: &str = "/work/second-present";
-const FIRST_TOAST: u64 = 0;
-const SECOND_TOAST: u64 = 1;
 const EXTRA_MISSING: &str = "/work/extra-missing";
 const VANISHED: &str = "/work/vanished";
 const REMOTE: &str = "ssh://builder.test/srv/remote";
@@ -108,15 +102,14 @@ const POLL_ATTEMPTS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const LONG_BRANCH: &str = "feature/a-very-long-branch-name-that-cannot-fit-the-branch-column";
 const SHA_LENGTH: usize = 40;
+const FIRST_TOAST: u64 = 0;
+const SECOND_TOAST: u64 = 1;
 const GRANT_TIME: i64 = 1;
 const TABLE_WINDOW_WIDTHS: [f32; 4] = [900., 1100., 1280., 1920.];
 const WINDOW_HEIGHT: f32 = 800.;
-const ONE_LINE_FROM_WIDTH: f32 = 1280.;
-const TEXT_SM_REMS: f32 = 0.875;
 const UPSTREAM: &str = "origin/main";
 const SYNC_AHEAD: u32 = 154;
 const SYNC_BEHIND: u32 = 344;
-const CARD_BOUND_TOLERANCE: f32 = 0.5;
 
 type RecentList = Arc<Mutex<Vec<RecentRepositoryEntry>>>;
 
@@ -477,10 +470,6 @@ impl Mounted<'_> {
         self.dashboard.read_with(&*self.cx, |view, _| view.model().empty)
     }
 
-    fn attention(&mut self) -> AttentionState {
-        self.dashboard.read_with(&*self.cx, |view, _| view.model().attention)
-    }
-
     fn query(&mut self) -> String {
         self.dashboard.read_with(&*self.cx, |view, _| view.filter().query.clone())
     }
@@ -718,15 +707,8 @@ fn every_rendered_row_action_has_a_button() {
                 .collect()
         });
     assert_eq!(actions.len(), row_count * 2);
-    for (path, action) in actions.iter().filter(|(_, action)| *action != RecentAction::Remove) {
+    for (path, action) in &actions {
         assert!(mounted.bounds(repository_action_selector(path, *action)).is_some());
-    }
-    for (path, _) in actions.iter().filter(|(_, action)| *action == RecentAction::Remove) {
-        assert!(mounted.bounds(repository_action_selector(path, RecentAction::Remove)).is_none());
-        mounted.click(repository_menu_selector(path));
-        assert!(mounted.bounds(repository_action_selector(path, RecentAction::Remove)).is_some());
-        mounted.click(repository_menu_selector(path));
-        assert!(mounted.bounds(repository_action_selector(path, RecentAction::Remove)).is_none());
     }
     let primaries = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
         [PRESENT, VANISHED, REMOTE]
@@ -736,6 +718,87 @@ fn every_rendered_row_action_has_a_button() {
         primaries,
         [Some(RecentAction::Open), Some(RecentAction::Regrant), Some(RecentAction::ReopenRemote)]
     );
+}
+
+#[test]
+fn remove_then_undo_restores_the_removed_entry() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
+    mounted.wait_until("undo action on the toast", |mounted| {
+        mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
+    });
+    assert_eq!(mounted.toast_summaries(), vec![copy::REMOVED_FROM_RECENTS.to_owned()]);
+    assert!(mounted.message_summaries().is_empty());
+    mounted.wait_until("row leaves the list", |mounted| mounted.row_paths().is_empty());
+    mounted.click(toast_action_selector(FIRST_TOAST));
+    mounted.wait_until("entry restored", |_| fixture.actions.restored().len() == 1);
+    mounted.wait_until("row returns to the list", |mounted| {
+        mounted.row_paths() == vec![PRESENT.to_owned()]
+    });
+    let restored = fixture.actions.restored();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].path, PRESENT);
+    assert!(mounted.message_summaries().is_empty());
+    assert!(mounted.toast_summaries().is_empty());
+}
+
+#[test]
+fn undo_on_the_first_toast_restores_the_first_removed_entry_only() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(SECOND_PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
+    mounted.wait_until("first undo toast", |mounted| {
+        mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
+    });
+    mounted.click(repository_action_selector(SECOND_PRESENT, RecentAction::Remove));
+    mounted.wait_until("second undo toast", |mounted| {
+        mounted.bounds(toast_action_selector(SECOND_TOAST)).is_some()
+    });
+    mounted.click(toast_action_selector(FIRST_TOAST));
+    mounted.wait_until("first entry restored", |_| fixture.actions.restored().len() == 1);
+    let restored = fixture.actions.restored();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].path, PRESENT);
+    mounted.redraw();
+    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
+    assert!(mounted.bounds(toast_action_selector(SECOND_TOAST)).is_some());
+}
+
+#[test]
+fn removed_toast_expires_and_survives_a_later_failure_until_then() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
+    mounted.wait_until("undo action on the toast", |mounted| {
+        mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
+    });
+    mounted
+        .messages
+        .update(&mut *mounted.cx, |messages, cx| messages.push(copy::OPEN_FAILED, None, cx));
+    mounted.redraw();
+    assert_eq!(
+        mounted.toast_summaries(),
+        vec![copy::REMOVED_FROM_RECENTS.to_owned(), copy::OPEN_FAILED.to_owned()]
+    );
+    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some());
+    mounted.executor.advance_clock(TOAST_SUCCESS_DURATION);
+    mounted.redraw();
+    assert_eq!(mounted.toast_summaries(), vec![copy::OPEN_FAILED.to_owned()]);
+    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
+    mounted.executor.advance_clock(TOAST_ERROR_DURATION);
+    mounted.redraw();
+    assert!(mounted.toast_summaries().is_empty());
 }
 
 #[test]
@@ -776,116 +839,7 @@ fn refresh_click_reads_the_recent_list_again() {
 }
 
 #[test]
-fn remove_then_undo_restores_the_removed_entry() {
-    let fixture = fixture(vec![local_entry(PRESENT)]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
-    mounted.click(repository_menu_selector(PRESENT));
-    mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
-    mounted.wait_until("undo action on the toast", |mounted| {
-        mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
-    });
-    assert_eq!(mounted.toast_summaries(), vec![copy::REMOVED_FROM_RECENTS.to_owned()]);
-    assert!(mounted.message_summaries().is_empty());
-    mounted.wait_until("row leaves the list", |mounted| mounted.row_paths().is_empty());
-    mounted.click(toast_action_selector(FIRST_TOAST));
-    mounted.wait_until("entry restored", |_| fixture.actions.restored().len() == 1);
-    mounted.wait_until("row returns to the list", |mounted| {
-        mounted.row_paths() == vec![PRESENT.to_owned()]
-    });
-    let restored = fixture.actions.restored();
-    assert_eq!(restored.len(), 1);
-    assert_eq!(restored[0].path, PRESENT);
-    assert!(mounted.message_summaries().is_empty());
-    assert!(mounted.toast_summaries().is_empty());
-}
-
-#[test]
-fn undo_on_the_first_toast_restores_the_first_removed_entry_only() {
-    let fixture = fixture(vec![local_entry(PRESENT), local_entry(SECOND_PRESENT)]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    mounted.click(repository_menu_selector(PRESENT));
-    mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
-    mounted.wait_until("first undo toast", |mounted| {
-        mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
-    });
-    mounted.click(repository_menu_selector(SECOND_PRESENT));
-    mounted.click(repository_action_selector(SECOND_PRESENT, RecentAction::Remove));
-    mounted.wait_until("second undo toast", |mounted| {
-        mounted.bounds(toast_action_selector(SECOND_TOAST)).is_some()
-    });
-    mounted.click(toast_action_selector(FIRST_TOAST));
-    mounted.wait_until("first entry restored", |_| fixture.actions.restored().len() == 1);
-    let restored = fixture.actions.restored();
-    assert_eq!(restored.len(), 1);
-    assert_eq!(restored[0].path, PRESENT);
-    mounted.redraw();
-    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
-    assert!(mounted.bounds(toast_action_selector(SECOND_TOAST)).is_some());
-}
-
-#[test]
-fn removed_toast_expires_and_survives_a_later_failure_until_then() {
-    let fixture = fixture(vec![local_entry(PRESENT)]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    mounted.click(repository_menu_selector(PRESENT));
-    mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
-    mounted.wait_until("undo action on the toast", |mounted| {
-        mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
-    });
-    mounted
-        .messages
-        .update(&mut *mounted.cx, |messages, cx| messages.push(copy::OPEN_FAILED, None, cx));
-    mounted.redraw();
-    assert_eq!(
-        mounted.toast_summaries(),
-        vec![copy::REMOVED_FROM_RECENTS.to_owned(), copy::OPEN_FAILED.to_owned()]
-    );
-    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some());
-    mounted.executor.advance_clock(TOAST_SUCCESS_DURATION);
-    mounted.redraw();
-    assert_eq!(mounted.toast_summaries(), vec![copy::OPEN_FAILED.to_owned()]);
-    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
-    mounted.executor.advance_clock(TOAST_ERROR_DURATION);
-    mounted.redraw();
-    assert!(mounted.toast_summaries().is_empty());
-}
-
-#[test]
-fn attention_click_dispatches_by_kind_and_reports_an_attention_failure() {
-    let fixture = fixture_with(vec![local_entry(PRESENT)], HeadShape::Detached);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("attention item", |mounted| {
-        mounted.dashboard.read_with(&*mounted.cx, |view, _| !view.model().groups.is_empty())
-    });
-    let kinds: Vec<AttentionActionKind> = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
-        view.model()
-            .groups
-            .iter()
-            .flat_map(|group| group.items.iter().map(|item| item.kind))
-            .collect()
-    });
-    assert_eq!(kinds, vec![AttentionActionKind::Branches]);
-    mounted.click(attention_action_selector(PRESENT));
-    mounted.wait_until("attention failure", |mounted| mounted.row_failure(PRESENT).is_some());
-    assert_eq!(fixture.actions.opened(), vec![PathBuf::from(PRESENT)]);
-    assert_eq!(mounted.row_failure(PRESENT), Some(RowFailureSource::Attention));
-    assert_eq!(mounted.message_summaries(), vec![copy::ATTENTION_OPEN_FAILED.to_owned()]);
-}
-
-#[test]
-fn search_scope_and_tabs_narrow_the_recent_list() {
+fn search_narrows_the_recent_list() {
     let fixture =
         fixture(vec![local_entry(PRESENT), local_entry(VANISHED), local_entry(EXTRA_MISSING)]);
     let mut cx = TestAppContext::single();
@@ -901,19 +855,7 @@ fn search_scope_and_tabs_narrow_the_recent_list() {
     mounted.set_query("EXTRA");
     assert_eq!(mounted.row_paths(), vec![EXTRA_MISSING]);
     mounted.set_query("");
-    mounted.click(ATTENTION_FOOTER_SELECTOR.to_owned());
-    mounted.wait_until("status issue scope", |mounted| {
-        mounted.row_paths() == vec![VANISHED, EXTRA_MISSING]
-    });
-    mounted.click(SCOPE_CLEAR_SELECTOR.to_owned());
-    mounted.wait_until("scope cleared", |mounted| mounted.row_paths().len() == 3);
-    mounted.click(summary_tab_selector(ViewFilter::Attention));
-    mounted.wait_until("attention view settled", |mounted| {
-        mounted.row_paths() == vec![VANISHED, EXTRA_MISSING]
-    });
-    assert!(mounted.bounds(attention_action_selector(VANISHED)).is_some());
-    assert!(mounted.bounds(attention_action_selector(EXTRA_MISSING)).is_some());
-    assert!(mounted.bounds(SCOPE_CLEAR_SELECTOR.to_owned()).is_some());
+    assert_eq!(mounted.row_paths().len(), 3);
 }
 
 #[test]
@@ -941,70 +883,6 @@ fn opened_repository_is_current_sorts_first_and_offers_resume() {
     mounted.click(repository_action_selector(PRESENT, RecentAction::Resume));
     mounted.wait_until("resume opens", |_| fixture.actions.opened().len() == 2);
     assert_eq!(fixture.actions.opened(), vec![PathBuf::from(PRESENT), PathBuf::from(PRESENT)]);
-}
-
-#[test]
-fn attention_footer_sets_the_scope_instead_of_toggling() {
-    let fixture =
-        fixture(vec![local_entry(PRESENT), local_entry(VANISHED), local_entry(EXTRA_MISSING)]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    mounted.click(ATTENTION_FOOTER_SELECTOR.to_owned());
-    mounted.wait_until("status issue scope", |mounted| {
-        mounted.row_paths() == vec![VANISHED, EXTRA_MISSING]
-    });
-    mounted.click(ATTENTION_FOOTER_SELECTOR.to_owned());
-    mounted.redraw();
-    let narrowed = mounted.row_paths();
-    assert_eq!(narrowed, vec![VANISHED, EXTRA_MISSING]);
-    assert!(!narrowed.is_empty());
-    assert!(mounted.bounds(SCOPE_CLEAR_SELECTOR.to_owned()).is_some());
-}
-
-#[test]
-fn open_menu_is_dropped_when_its_row_is_filtered_out() {
-    let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED)]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    mounted.click(repository_menu_selector(PRESENT));
-    mounted.redraw();
-    assert!(mounted.bounds(repository_action_selector(PRESENT, RecentAction::Remove)).is_some());
-    mounted.set_query("vanished");
-    assert_eq!(mounted.row_paths(), vec![VANISHED]);
-    mounted.set_query("");
-    assert_eq!(mounted.row_paths(), vec![PRESENT, VANISHED]);
-    assert!(mounted.bounds(repository_action_selector(PRESENT, RecentAction::Remove)).is_none());
-}
-
-#[test]
-fn attention_footer_is_hidden_while_the_snapshot_is_checking() {
-    let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED)]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    mounted.wait_until("refresh settled", |mounted| {
-        mounted.dashboard.read_with(&*mounted.cx, |view, _| !view.model().refreshing)
-    });
-    assert!(mounted.bounds(ATTENTION_FOOTER_SELECTOR.to_owned()).is_some());
-    fixture.hold_recent.store(true, Ordering::SeqCst);
-    mounted.click(REFRESH_ACTION_SELECTOR.to_owned());
-    mounted.wait_until("refreshing", |mounted| {
-        mounted.dashboard.read_with(&*mounted.cx, |view, _| view.model().refreshing)
-    });
-    let unavailable_groups = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
-        view.model().groups.iter().map(|group| group.items.len()).sum::<usize>()
-    });
-    assert!(unavailable_groups > 0);
-    assert!(mounted.bounds(ATTENTION_FOOTER_SELECTOR.to_owned()).is_none());
-    fixture.hold_recent.store(false, Ordering::SeqCst);
-    mounted.wait_until("footer back", |mounted| {
-        mounted.bounds(ATTENTION_FOOTER_SELECTOR.to_owned()).is_some()
-    });
 }
 
 #[test]
@@ -1157,12 +1035,12 @@ fn message_popover_floats_closes_on_escape_and_outside_click_and_returns_focus()
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
     mounted.push(MessageSeverity::Error);
-    let content = mounted.bounds(DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned());
+    let content = mounted.bounds(DASHBOARD_QUEUE_COLUMN_SELECTOR.to_owned());
     assert!(content.is_some());
     mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
     mounted.redraw();
     assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_some());
-    assert_eq!(mounted.bounds(DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned()), content);
+    assert_eq!(mounted.bounds(DASHBOARD_QUEUE_COLUMN_SELECTOR.to_owned()), content);
     mounted.cx.simulate_keystrokes("escape");
     mounted.redraw();
     assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_none());
@@ -1355,8 +1233,6 @@ fn message_popover_stays_inside_a_narrow_window() {
     assert_eq!(verified, widths.len());
 }
 
-const DATA_LABELS: [&str; 3] = [copy::COLUMN_BRANCH, copy::COLUMN_CHANGES, copy::COLUMN_SYNC];
-
 fn located(mounted: &mut Mounted<'_>, width: f32, selector: String) -> gpui::Bounds<gpui::Pixels> {
     let Some(found) = mounted.bounds(selector.clone()) else {
         panic!("{width}: no element for {selector}")
@@ -1364,60 +1240,19 @@ fn located(mounted: &mut Mounted<'_>, width: f32, selector: String) -> gpui::Bou
     found
 }
 
-fn text_sm_width(mounted: &mut Mounted<'_>, text: &str) -> gpui::Pixels {
-    mounted.cx.update(|window, _| {
-        let font_size = gpui::rems(TEXT_SM_REMS).to_pixels(window.rem_size());
-        let runs = [window.text_style().to_run(text.len())];
-        window.text_system().layout_line(text, font_size, &runs, None).width
-    })
-}
-
-fn assert_one_line(mounted: &mut Mounted<'_>, width: f32, label_line: gpui::Pixels) {
-    let header = located(mounted, width, RECENTS_HEADER_SELECTOR.to_owned());
-    assert!(header.size.height < label_line * 2., "{width}: header wraps");
-    let cells = DATA_LABELS.map(|label| located(mounted, width, row_cell_selector(PRESENT, label)));
-    assert!(cells.iter().all(|cell| cell.top() == cells[0].top()), "{width}: cells wrap");
-    let padding =
-        2. * theme::palette().row_padding_y_px + theme::PANEL_BORDER_PX + CARD_BOUND_TOLERANCE;
-    let row_bound = cells[0].size.height * 2. + gpui::px(padding);
-    for path in [PRESENT, VANISHED] {
-        let row = located(mounted, width, repository_card_selector(path));
-        assert!(row.size.height <= row_bound, "{width}: {path} row wraps");
-    }
-    let sync = format!("{} · {}", copy::ahead(SYNC_AHEAD), copy::behind(SYNC_BEHIND));
-    for (cell, text) in cells[1..].iter().zip([copy::CLEAN, sync.as_str()]) {
-        assert!(cell.size.width >= text_sm_width(mounted, text), "{width}: {text} truncated");
-    }
-}
-
 fn assert_table_fits(mounted: &mut Mounted<'_>, width: f32) {
-    let card = located(mounted, width, DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned());
+    let card = located(mounted, width, DASHBOARD_QUEUE_COLUMN_SELECTOR.to_owned());
     let aside = located(mounted, width, DASHBOARD_ASIDE_COLUMN_SELECTOR.to_owned());
     let apart = aside.left() >= card.right() || aside.top() >= card.bottom();
-    assert!(apart, "{width}: aside overlaps recents");
-    let labels = [copy::COLUMN_REPOSITORY, copy::COLUMN_ACTION].into_iter().chain(DATA_LABELS);
-    let actions = [
-        repository_action_selector(PRESENT, RecentAction::Open),
-        repository_menu_selector(PRESENT),
-        repository_menu_selector(VANISHED),
-    ];
-    for selector in labels.map(column_label_selector).chain(actions) {
-        let found = located(mounted, width, selector.clone());
-        let inside_card = found.left() >= card.left()
-            && found.right() <= card.right() + gpui::px(CARD_BOUND_TOLERANCE);
-        assert!(inside_card, "{width}: {selector} outside card");
-        assert!(found.right() <= gpui::px(width), "{width}: {selector} past window");
-    }
-    let branch = located(mounted, width, column_label_selector(copy::COLUMN_BRANCH));
-    let unavailable = located(mounted, width, unavailable_state_selector(VANISHED));
-    assert_eq!(unavailable.left(), branch.left(), "{width}: unavailable off the Branch column");
-    if width >= ONE_LINE_FROM_WIDTH {
-        assert_one_line(mounted, width, branch.size.height);
+    assert!(apart, "{width}: aside overlaps the queue");
+    for path in [PRESENT, VANISHED] {
+        let row = located(mounted, width, repository_card_selector(path));
+        assert!(row.right() <= gpui::px(width), "{width}: {path} past window");
     }
 }
 
 #[test]
-fn recents_table_is_one_line_from_1280_and_inside_the_window_from_900() {
+fn dashboard_columns_stay_inside_the_window_from_900() {
     let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED)]);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
@@ -1428,25 +1263,6 @@ fn recents_table_is_one_line_from_1280_and_inside_the_window_from_900() {
         mounted.redraw();
         assert_table_fits(&mut mounted, width);
     }
-}
-
-#[test]
-fn all_clean_local_rows_show_the_clear_state_and_checking_hides_it() {
-    let fixture = fixture(vec![local_entry(PRESENT)]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    mounted.wait_until("clear state", |mounted| mounted.attention() == AttentionState::Clear);
-    assert_eq!(mounted.row_paths(), vec![PRESENT.to_owned()]);
-    assert!(mounted.bounds(ATTENTION_CLEAR_SELECTOR.to_owned()).is_some());
-    fixture.hold_recent.store(true, Ordering::SeqCst);
-    mounted.click(REFRESH_ACTION_SELECTOR.to_owned());
-    mounted.wait_until("checking state", |mounted| mounted.attention() == AttentionState::Checking);
-    assert!(mounted.bounds(ATTENTION_CLEAR_SELECTOR.to_owned()).is_none());
-    fixture.hold_recent.store(false, Ordering::SeqCst);
-    mounted.wait_until("clear again", |mounted| mounted.attention() == AttentionState::Clear);
-    assert!(mounted.bounds(ATTENTION_CLEAR_SELECTOR.to_owned()).is_some());
 }
 
 #[test]
@@ -1492,47 +1308,6 @@ fn empty_recent_list_reports_loading_until_the_first_read_returns() {
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
     assert_eq!(mounted.empty_reason(), None);
     assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_none());
-}
-
-#[test]
-fn status_issues_scope_over_clean_rows_is_empty_with_a_clearing_scope_control() {
-    let fixture = fixture(vec![local_entry(PRESENT)]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    mounted.wait_until("refresh settled", |mounted| mounted.recent_reads_settled());
-    assert_eq!(mounted.row_paths(), vec![PRESENT.to_owned()]);
-    mounted
-        .dashboard
-        .update(&mut *mounted.cx, |view, cx| view.show_scope(RecentScope::StatusIssues, cx));
-    mounted.redraw();
-    assert_eq!(mounted.empty_reason(), Some(EmptyReason::StatusFilterClear));
-    assert!(mounted.row_paths().is_empty());
-    assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_some());
-    assert!(mounted.bounds(SCOPE_CLEAR_SELECTOR.to_owned()).is_some());
-    mounted.click(SCOPE_CLEAR_SELECTOR.to_owned());
-    assert_eq!(mounted.empty_reason(), None);
-    assert_eq!(mounted.row_paths(), vec![PRESENT.to_owned()]);
-}
-
-#[test]
-fn pull_request_tabs_are_disabled_and_clicking_them_keeps_the_selected_filter() {
-    let fixture = fixture(vec![local_entry(PRESENT)]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    mounted.wait_until("refresh settled", |mounted| mounted.recent_reads_settled());
-    let enabled: Vec<ViewFilter> = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
-        view.model().tabs.iter().filter(|tab| tab.enabled).map(|tab| tab.filter).collect()
-    });
-    assert_eq!(enabled, vec![ViewFilter::Repositories]);
-    for filter in [ViewFilter::AwaitingReview, ViewFilter::Authored] {
-        mounted.click(summary_tab_selector(filter));
-        let selected = mounted.dashboard.read_with(&*mounted.cx, |view, _| view.filter().view);
-        assert_eq!(selected, ViewFilter::Repositories);
-    }
 }
 
 #[test]
@@ -1872,7 +1647,7 @@ fn clicking_the_close_control_closes_the_repository_tab() {
     assert!(mounted.bounds(tab_close_id(0).to_string()).is_none());
     assert!(mounted.bounds(tab_local_selector(0)).is_none());
     assert!(mounted.bounds(TAB_DASHBOARD_ID.to_owned()).is_some());
-    assert!(mounted.bounds(RECENTS_HEADER_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(REPOSITORIES_PANEL_SELECTOR.to_owned()).is_some());
 }
 
 #[test]
@@ -1889,7 +1664,7 @@ fn the_repository_tab_menu_lists_only_repository_tabs() {
     };
     mounted.click(TAB_DASHBOARD_ID.to_owned());
     mounted.redraw();
-    assert!(mounted.bounds(RECENTS_HEADER_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(REPOSITORIES_PANEL_SELECTOR.to_owned()).is_some());
     assert_eq!(listed(&mut mounted), 0);
     mounted.click(TAB_MENU_ID.to_owned());
     mounted.redraw();
@@ -1897,7 +1672,7 @@ fn the_repository_tab_menu_lists_only_repository_tabs() {
     mounted.click(tab_menu_repository_id(0).to_string());
     mounted.redraw();
     assert_eq!(listed(&mut mounted), 0);
-    assert!(mounted.bounds(RECENTS_HEADER_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(REPOSITORIES_PANEL_SELECTOR.to_owned()).is_none());
 }
 
 #[test]
@@ -1927,7 +1702,7 @@ fn navigation_buttons_step_through_the_visited_pages() {
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
     let on_dashboard = |mounted: &mut Mounted| {
         mounted.redraw();
-        mounted.bounds(RECENTS_HEADER_SELECTOR.to_owned()).is_some()
+        mounted.bounds(REPOSITORIES_PANEL_SELECTOR.to_owned()).is_some()
     };
     mounted.click(NAV_BACK_ID.to_owned());
     mounted.click(NAV_FORWARD_ID.to_owned());
@@ -1953,7 +1728,6 @@ const LONG_HOST: &str = "build-host.example.internal";
 const EMPTY_HOST_PATH: &str = "remote:///grant";
 const UNSUPPORTED_SCHEME_PATH: &str = "ftp://host/grant";
 const TAB_LABEL: &str = "project";
-const REMOVED_DASHBOARD_OPEN_SELECTOR: &str = "open-repository";
 const WINDOW_CONTROL_IDS: [&str; 3] = [WINDOW_MINIMIZE_ID, WINDOW_MAXIMIZE_ID, WINDOW_CLOSE_ID];
 
 struct TabHost {
@@ -2143,18 +1917,6 @@ fn the_tab_strip_hides_the_in_app_window_controls_under_server_decorations() {
     assert!(mounted.bounds(TAB_DASHBOARD_ID.to_owned()).is_some());
     let present = WINDOW_CONTROL_IDS.map(|id| mounted.bounds(id.to_owned()).is_some());
     assert_eq!(present, [false; WINDOW_CONTROL_IDS.len()]);
-}
-
-#[test]
-fn the_dashboard_offers_exactly_one_open_control() {
-    let mut cx = TestAppContext::single();
-    let fixture = fixture(Vec::new());
-    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), None);
-    mounted.redraw();
-    let controls = [SOURCE_OPEN_ID, REMOVED_DASHBOARD_OPEN_SELECTOR];
-    let present: Vec<bool> =
-        controls.iter().map(|id| mounted.bounds((*id).to_owned()).is_some()).collect();
-    assert_eq!(present, [true, false]);
 }
 
 const NULL_DEVICE: &str = "/dev/null";

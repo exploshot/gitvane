@@ -9,11 +9,19 @@ use shared_types::AgentRunId;
 use shared_types::RebaseAction;
 use shared_types::settings_schema::SettingScope;
 use workspace_runtime::dashboard_actions::RecentAction;
-use workspace_runtime::dashboard_view::ViewFilter;
 
 pub const DASHBOARD_ROOT_ID: &str = "dashboard";
 pub const DASHBOARD_ROWS_SELECTOR: &str = "dashboard-rows";
 pub const DEPENDENCY_POLICY_DAYS_STEPPER_ID: &str = "dependency-policy-days";
+pub const QUEUE_SELECTOR: &str = "dashboard-queue";
+pub const QUEUE_FOOTER_ID: &str = "queue-footer";
+pub const QUEUE_FOOTER_SELECTOR: &str = "queue-footer";
+pub const QUEUE_EMPTY_SELECTOR: &str = "queue-empty";
+pub const REPOSITORIES_PANEL_SELECTOR: &str = "repositories-panel";
+pub const ACTIVITY_PANEL_SELECTOR: &str = "activity-panel";
+pub const OPEN_REPOSITORY_ID: &str = "open-repository";
+pub const SORT_ACTIVITY_ID: &str = "sort-activity";
+pub const SORT_NAME_ID: &str = "sort-name";
 pub const REFRESH_ACTION_ID: &str = "refresh-repositories";
 pub const REFRESH_ACTION_SELECTOR: &str = REFRESH_ACTION_ID;
 pub const TOAST_ACTION_ID: &str = "toast-action";
@@ -22,15 +30,8 @@ const MESSAGE_ACTION_SELECTOR_PREFIX: &str = "message-action-";
 const TOAST_ACTION_SELECTOR_PREFIX: &str = "toast-action-";
 pub const SHOW_ALL_ACTION_ID: &str = "show-all-repositories";
 pub const SEARCH_FIELD_SELECTOR: &str = "recent-search";
-pub const SCOPE_CLEAR_ID: &str = "scope-clear";
-pub const SCOPE_CLEAR_SELECTOR: &str = "scope-clear";
-pub const ATTENTION_FOOTER_ID: &str = "attention-footer";
-pub const ATTENTION_FOOTER_SELECTOR: &str = "attention-footer";
 pub const SWITCHER_ROWS_ID: &str = "switcher-rows";
 pub const RECENTS_EMPTY_SELECTOR: &str = "recents-empty";
-pub const RECENTS_HEADER_SELECTOR: &str = "recents-header";
-pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";
-pub const ATTENTION_CLEAR_SELECTOR: &str = "attention-clear";
 pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
 pub const TOAST_HOST_ID: &str = "toast-host";
 pub const TOAST_MORE_ID: &str = "toast-more";
@@ -45,6 +46,8 @@ pub const KEY_ENTER: &str = "enter";
 pub const KEY_SPACE: &str = "space";
 pub const KEY_TAB: &str = "tab";
 pub const KEY_SLASH: &str = "/";
+pub const KEY_J: &str = "j";
+pub const KEY_K: &str = "k";
 pub const KEY_UP: &str = "up";
 pub const KEY_DOWN: &str = "down";
 pub const KEY_HOME: &str = "home";
@@ -64,8 +67,7 @@ pub const MESSAGE_CLEAR_ID: &str = "message-clear";
 pub const MESSAGE_CLEAR_SELECTOR: &str = "message-clear";
 pub const MESSAGE_DISMISS_ID: &str = "message-dismiss";
 pub const MESSAGE_COPY_ID: &str = "message-copy";
-pub const SUMMARY_TABS_SELECTOR: &str = "summary-tabs";
-pub const DASHBOARD_RECENTS_COLUMN_SELECTOR: &str = "dashboard-recents-column";
+pub const DASHBOARD_QUEUE_COLUMN_SELECTOR: &str = "dashboard-queue-column";
 pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
 pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
 pub const RAIL_PULL_REQUESTS_ID: &str = "rail-pull-requests";
@@ -114,20 +116,18 @@ pub const SOURCE_NO_SESSION_SELECTOR: &str = "source-no-session";
 const SOURCE_TARGET_PREFIX: &str = "source-target-";
 const SOURCE_ROW_PREFIX: &str = "source-row-";
 
-const COLUMN_LABEL_PREFIX: &str = "column-label-";
-const ROW_CELL_PREFIX: &str = "row-cell-";
 const REPOSITORY_CARD_PREFIX: &str = "repository-card-";
+const QUEUE_FILTER_PREFIX: &str = "queue-filter-";
+const QUEUE_ROW_PREFIX: &str = "queue-row-";
+const QUEUE_ACTION_PREFIX: &str = "queue-action-";
+const ACTIVITY_ACTION_PREFIX: &str = "activity-action-";
 const UNAVAILABLE_STATE_PREFIX: &str = "unavailable-state-";
 const REPOSITORY_OPEN_PREFIX: &str = "repository-open-";
 const REPOSITORY_RESUME_PREFIX: &str = "repository-resume-";
 const REPOSITORY_CURRENT_PREFIX: &str = "repository-current-";
 const REPOSITORY_REGRANT_PREFIX: &str = "repository-regrant-";
 const REPOSITORY_REOPEN_PREFIX: &str = "repository-reopen-";
-const REPOSITORY_MENU_PREFIX: &str = "repository-menu-";
 const REPOSITORY_REMOVE_PREFIX: &str = "repository-remove-";
-const ATTENTION_ROW_PREFIX: &str = "attention-row-";
-const ATTENTION_ACTION_PREFIX: &str = "attention-action-";
-const SUMMARY_TAB_PREFIX: &str = "summary-tab-";
 const FOOTER_BADGE_PREFIX: &str = "footer-badge-";
 const MESSAGE_ENTRY_PREFIX: &str = "message-entry-";
 const MESSAGE_DISMISS_PREFIX: &str = "message-dismiss-";
@@ -138,12 +138,20 @@ const TOAST_DISMISS_PREFIX: &str = "toast-dismiss-";
 const TOAST_CARD_PREFIX: &str = "toast-card-";
 const TOAST_DETAILS_PREFIX: &str = "toast-details-";
 
-pub fn column_label_selector(label: &str) -> String {
-    format!("{COLUMN_LABEL_PREFIX}{label}")
+pub fn queue_filter_selector(index: usize) -> String {
+    format!("{QUEUE_FILTER_PREFIX}{index}")
 }
 
-pub fn row_cell_selector(path: &str, label: &str) -> String {
-    format!("{ROW_CELL_PREFIX}{label}-{path}")
+pub fn queue_row_selector(index: usize) -> String {
+    format!("{QUEUE_ROW_PREFIX}{index}")
+}
+
+pub fn queue_action_selector(index: usize) -> String {
+    format!("{QUEUE_ACTION_PREFIX}{index}")
+}
+
+pub fn activity_action_selector(slug: &str, index: usize) -> String {
+    format!("{ACTIVITY_ACTION_PREFIX}{slug}-{index}")
 }
 
 pub fn repository_card_selector(path: &str) -> String {
@@ -171,30 +179,6 @@ pub fn repository_action_selector(path: &str, action: RecentAction) -> String {
         RecentAction::Remove => REPOSITORY_REMOVE_PREFIX,
     };
     format!("{prefix}{path}")
-}
-
-pub fn repository_action_id(path: &str, action: RecentAction) -> SharedString {
-    SharedString::from(repository_action_selector(path, action))
-}
-
-pub fn repository_menu_selector(path: &str) -> String {
-    format!("{REPOSITORY_MENU_PREFIX}{path}")
-}
-
-pub fn repository_menu_id(path: &str) -> SharedString {
-    SharedString::from(repository_menu_selector(path))
-}
-
-pub fn attention_row_selector(path: &str) -> String {
-    format!("{ATTENTION_ROW_PREFIX}{path}")
-}
-
-pub fn attention_action_selector(path: &str) -> String {
-    format!("{ATTENTION_ACTION_PREFIX}{path}")
-}
-
-pub fn attention_action_id(path: &str) -> SharedString {
-    SharedString::from(attention_action_selector(path))
 }
 
 pub fn footer_badge_selector(severity: MessageSeverity) -> String {
@@ -289,20 +273,6 @@ pub fn tab_restoring_selector(index: usize) -> String {
     format!("{TAB_RESTORING_PREFIX}{index}")
 }
 
-pub fn summary_tab_selector(filter: ViewFilter) -> String {
-    let name = match filter {
-        ViewFilter::Repositories => "repositories",
-        ViewFilter::Attention => "attention",
-        ViewFilter::AwaitingReview => "awaiting-review",
-        ViewFilter::Authored => "authored",
-    };
-    format!("{SUMMARY_TAB_PREFIX}{name}")
-}
-
-pub fn summary_tab_id(filter: ViewFilter) -> SharedString {
-    SharedString::from(summary_tab_selector(filter))
-}
-
 pub const PR_EMPTY_SELECTOR: &str = "pull-request-empty";
 pub const PR_BROWSER_ID: &str = "pull-request-browser";
 pub const PR_SEARCH_ID: &str = "pull-request-search";
@@ -311,8 +281,6 @@ pub const PR_MULTIPLAN_SCROLL_ID: &str = "pull-request-multiplan-scroll";
 pub const PR_DETAIL_SPLIT_HANDLE_ID: &str = "pull-request-detail-split-handle";
 pub const PR_NAV_SPLIT_HANDLE_ID: &str = "pull-request-nav-split-handle";
 pub const PR_NAV_SELECTOR: &str = "pull-request-nav";
-pub const PR_SUMMARY_SELECTOR: &str = "pull-request-summary";
-pub const PR_SUMMARY_OPEN_ID: &str = "pull-request-summary-open";
 pub const PR_SYNC_ACTION_ID: &str = "pull-request-sync";
 pub const PR_FILTERS_ID: &str = "pull-request-filters";
 pub const PR_FILTER_POPOVER_SELECTOR: &str = "pull-request-filter-popover";

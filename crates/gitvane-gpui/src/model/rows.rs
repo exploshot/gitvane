@@ -19,19 +19,11 @@ pub struct ReadySummary {
     pub head: String,
     pub dirty: Option<String>,
     pub conflicts: Option<String>,
-    pub sync: String,
+    pub unsynced: Option<String>,
+    pub behind: Option<u32>,
+    pub changed: usize,
     pub operation: Option<&'static str>,
     pub checked_at: String,
-}
-
-impl ReadySummary {
-    pub fn changes(&self) -> String {
-        match (&self.conflicts, &self.dirty) {
-            (Some(conflicts), Some(dirty)) => format!("{conflicts}{}{dirty}", copy::SEPARATOR),
-            (Some(only), None) | (None, Some(only)) => only.clone(),
-            (None, None) => copy::CLEAN.to_owned(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,16 +88,11 @@ fn head_label(summary: &RepositorySummary) -> String {
     }
 }
 
-fn sync_label(summary: &RepositorySummary) -> String {
-    match (summary.tracking, summary.ahead, summary.behind) {
-        (Tracking::NoUpstream, _, _) => copy::NO_UPSTREAM.to_owned(),
-        (Tracking::Upstream, Some(0), Some(0)) => copy::UP_TO_DATE.to_owned(),
-        (Tracking::Upstream, Some(ahead), Some(behind)) => {
-            format!("{} · {}", copy::ahead(ahead), copy::behind(behind))
-        }
-        (Tracking::Upstream | Tracking::Unknown | Tracking::Detached, _, _) => {
-            copy::UNKNOWN.to_owned()
-        }
+fn unsynced_label(summary: &RepositorySummary) -> Option<String> {
+    match (summary.tracking, summary.ahead) {
+        (Tracking::NoUpstream, _) => Some(copy::NO_UPSTREAM.to_owned()),
+        (Tracking::Upstream, Some(ahead)) if ahead > 0 => Some(copy::ahead(ahead)),
+        (Tracking::Upstream | Tracking::Unknown | Tracking::Detached, _) => None,
     }
 }
 
@@ -130,7 +117,9 @@ where
         head: head_label(summary),
         dirty: (summary.changed > 0).then(|| copy::changed_files(summary.changed)),
         conflicts: (summary.conflicts > 0).then(|| copy::conflict_files(summary.conflicts)),
-        sync: sync_label(summary),
+        unsynced: unsynced_label(summary),
+        behind: summary.behind.filter(|count| *count > 0),
+        changed: summary.changed,
         operation: operation_of(report).map(OperationKind::job_label),
         checked_at: times::checked_label(report.checked_at, zone),
     }

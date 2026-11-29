@@ -1,8 +1,8 @@
-mod attention;
+mod activity;
 mod consent;
 mod header;
+mod queue;
 mod recents;
-mod summary;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -14,8 +14,8 @@ use chrono::Local;
 use gitvane_core::remote_reopen::SessionClone;
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Entity, EventEmitter, Render, SharedString, Subscription, WeakEntity,
-    Window, div, px,
+    App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    MouseButton, MouseDownEvent, Render, SharedString, Subscription, WeakEntity, Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -25,15 +25,14 @@ use shared_types::remote_clone::{
 use shared_types::remote_protocol::RemoteCloneJobId;
 use tokio::runtime::Handle;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource, UnavailableReason};
-use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction, recent_actions};
-use workspace_runtime::dashboard_filter::{RecentFilter, RecentScope};
+use workspace_runtime::dashboard_actions::{RecentAction, recent_actions};
+use workspace_runtime::dashboard_filter::RecentFilter;
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
-use workspace_runtime::dashboard_view::ViewFilter;
 
 use crate::atoms::SearchInput;
 use crate::copy;
 use crate::element_ids::{
-    DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
+    DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
 };
 use crate::instrumentation::FirstFrameProbe;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, track};
@@ -43,12 +42,15 @@ use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
 };
 
-use crate::model::{DashboardModel, RowView, cloned_remote_uri};
+use crate::model::{
+    DashboardModel, QueueGroup, QueueTarget, RowView, RunRow, SourceState, cloned_remote_uri,
+};
 use crate::picker::{directory_options, picked_paths};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RuntimeFuture};
 use crate::theme;
 use crate::views::PullRequestPanel;
+use recents::RepositorySort;
 
 pub use consent::{ConsentDialog, ConsentOutcome};
 
@@ -73,7 +75,12 @@ pub struct DashboardView {
     user_refresh: bool,
     observed_generation: u64,
     opening: usize,
-    menu_open: Option<String>,
+    queue_group: QueueGroup,
+    queue_selected: usize,
+    repository_sort: RepositorySort,
+    agent_runs: SourceState<Vec<RunRow>>,
+    queue_focus: FocusHandle,
+    queue_focus_taken: bool,
     reported_failure: Option<String>,
     reported_watch_failure: Option<String>,
     reported_failures: HashSet<String>,
@@ -119,7 +126,12 @@ impl DashboardView {
             user_refresh: true,
             observed_generation: 0,
             opening: 0,
-            menu_open: None,
+            queue_group: QueueGroup::All,
+            queue_selected: 0,
+            repository_sort: RepositorySort::Activity,
+            agent_runs: SourceState::Idle,
+            queue_focus: cx.focus_handle(),
+            queue_focus_taken: false,
             reported_failure: None,
             reported_watch_failure: None,
             reported_failures: HashSet::new(),
@@ -136,6 +148,7 @@ impl DashboardView {
     ) -> Self {
         let jobs = self.jobs.clone();
         panel.update(cx, |panel, _| panel.with_jobs(jobs));
+        cx.observe(&panel, |_, _, cx| cx.notify()).detach();
         self.pull_requests = Some(panel);
         self
     }
@@ -217,11 +230,6 @@ impl DashboardView {
         self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
     }
 
-    pub fn select_filter(&mut self, view: ViewFilter, cx: &mut Context<Self>) {
-        self.filter.view = view;
-        self.rebuild(cx);
-    }
-
     pub fn set_refresh_suspended(&self, suspended: bool) {
         self.runtime.set_suspended(suspended);
     }
@@ -257,7 +265,6 @@ impl DashboardView {
         self.report_row_failures(cx);
         self.model = model;
         self.track_status_job(cx);
-        self.drop_stale_menu();
         cx.notify();
     }
 
@@ -321,16 +328,7 @@ impl DashboardView {
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.model = DashboardModel::from_snapshot(&self.snapshot, &self.filter, &Local);
-        self.drop_stale_menu();
         cx.notify();
-    }
-
-    fn drop_stale_menu(&mut self) {
-        if let Some(open) = &self.menu_open
-            && self.model.row(open).is_none()
-        {
-            self.menu_open = None;
-        }
     }
 
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
@@ -351,16 +349,6 @@ impl DashboardView {
         }
     }
 
-    pub fn toggle_scope(&mut self, scope: RecentScope, cx: &mut Context<Self>) {
-        let target = if self.filter.scope == scope { RecentScope::All } else { scope };
-        self.show_scope(target, cx);
-    }
-
-    pub fn show_scope(&mut self, scope: RecentScope, cx: &mut Context<Self>) {
-        self.filter.scope = scope;
-        self.rebuild(cx);
-    }
-
     fn set_current(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.filter.current = Some(path.clone());
         self.rebuild(cx);
@@ -373,19 +361,14 @@ impl DashboardView {
         cx.emit(DashboardEvent::OpenedRemote { endpoint, reconnect });
     }
 
-    fn toggle_menu(&mut self, path: String, cx: &mut Context<Self>) {
-        self.menu_open =
-            if self.menu_open.as_deref() == Some(path.as_str()) { None } else { Some(path) };
-        cx.notify();
-    }
-
-    fn close_menu(&mut self, cx: &mut Context<Self>) {
-        self.menu_open = None;
-        cx.notify();
-    }
-
     pub fn filter(&self) -> &RecentFilter {
         &self.filter
+    }
+
+    pub(super) fn search_focused(&self, window: &Window, cx: &App) -> bool {
+        self.search
+            .as_ref()
+            .is_some_and(|search| search.state().focus_handle(cx).is_focused(window))
     }
 
     pub(super) fn search(&self) -> Option<&SearchInput> {
@@ -696,31 +679,24 @@ impl DashboardView {
             },
             RecentAction::Resume | RecentAction::Regrant => self.open_row(path, source, cx),
             RecentAction::ReopenRemote => self.reopen_remote(path, cx),
-            RecentAction::Remove => self.remove_from_menu(path, cx),
+            RecentAction::Remove => self.remove_recent(path, cx),
         }
     }
 
-    pub(super) fn remove_from_menu(&mut self, path: String, cx: &mut Context<Self>) {
-        self.menu_open = None;
-        self.remove_recent(path, cx)
+    fn run_queue_target(&mut self, target: QueueTarget, cx: &mut Context<Self>) {
+        match target {
+            QueueTarget::Repository(path) => self.open_row(path, RowFailureSource::Attention, cx),
+            QueueTarget::Reconnect(path) => self.reopen_remote(path, cx),
+            QueueTarget::Inbox => cx.emit(DashboardEvent::ShowPullRequests),
+            QueueTarget::Programme(id) => cx.emit(DashboardEvent::ShowProgramme(id)),
+            QueueTarget::Agents => cx.emit(DashboardEvent::ShowAgents),
+        }
     }
 
-    fn run_attention_action(
-        &mut self,
-        kind: AttentionActionKind,
-        path: String,
-        cx: &mut Context<Self>,
-    ) {
-        match kind {
-            AttentionActionKind::Conflicts
-            | AttentionActionKind::Changes
-            | AttentionActionKind::Branches
-            | AttentionActionKind::ReopenStale => {
-                self.open_row(path, RowFailureSource::Attention, cx)
-            }
-            AttentionActionKind::Reopen => {
-                self.run_primary_action(path, None, RowFailureSource::Attention, cx)
-            }
+    pub fn set_agent_runs(&mut self, runs: SourceState<Vec<RunRow>>, cx: &mut Context<Self>) {
+        if self.agent_runs != runs {
+            self.agent_runs = runs;
+            cx.notify();
         }
     }
 
@@ -993,6 +969,8 @@ pub enum DashboardEvent {
     Opened(PathBuf),
     OpenedRemote { endpoint: PathBuf, reconnect: String },
     ShowPullRequests,
+    ShowProgramme(String),
+    ShowAgents,
 }
 
 impl EventEmitter<DashboardEvent> for DashboardView {}
@@ -1014,8 +992,25 @@ impl Render for DashboardView {
         if self.model.rows_loaded {
             self.probe.rows_rendered();
         }
+        if !self.queue_focus_taken {
+            self.queue_focus_taken = true;
+            window.focus(&self.queue_focus, cx);
+        }
+        let queue_focused = self.queue_focus.is_focused(window);
         div()
             .id(DASHBOARD_ROOT_ID)
+            .track_focus(&self.queue_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.queue_key(event, window, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    if !this.search_focused(window, cx) {
+                        window.focus(&this.queue_focus, cx)
+                    }
+                }),
+            )
             .flex()
             .flex_col()
             .gap(px(theme::DASHBOARD_GAP_PX))
@@ -1031,11 +1026,11 @@ impl Render for DashboardView {
                     .gap(px(theme::GRID_GAP_PX))
                     .child(
                         div()
-                            .debug_selector(|| DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned())
+                            .debug_selector(|| DASHBOARD_QUEUE_COLUMN_SELECTOR.to_owned())
                             .flex_grow_1()
-                            .flex_basis(px(theme::RECENTS_TABLE_WIDTH_PX))
+                            .flex_basis(px(theme::QUEUE_COLUMN_BASIS_PX))
                             .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
-                            .child(self.render_recents(cx)),
+                            .child(self.render_queue(queue_focused, cx)),
                     )
                     .child(
                         div()
@@ -1046,8 +1041,8 @@ impl Render for DashboardView {
                             .flex_basis(px(theme::COLUMN_MIN_WIDTH_PX))
                             .gap(px(theme::GRID_GAP_PX))
                             .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
-                            .child(self.render_attention(cx))
-                            .children(self.render_pull_request_summary(cx)),
+                            .child(self.render_recents(cx))
+                            .child(self.render_activity(cx)),
                     ),
             )
     }

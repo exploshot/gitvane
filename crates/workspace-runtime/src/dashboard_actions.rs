@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::dashboard::{AttentionItem, AttentionKind, DashboardRow};
+use crate::dashboard::DashboardRow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RecentAction {
@@ -42,25 +42,4 @@ pub fn recent_actions(row: &DashboardRow, active: Option<&Path>) -> RecentAction
         RecentAction::Open
     };
     RecentActions { primary, secondary: [RecentAction::Remove], current }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AttentionActionKind {
-    Conflicts,
-    Changes,
-    Branches,
-    ReopenStale,
-    Reopen,
-}
-
-pub fn attention_action_kind(item: &AttentionItem) -> AttentionActionKind {
-    if item.stale {
-        return AttentionActionKind::ReopenStale;
-    }
-    match item.action.kind() {
-        AttentionKind::Conflicts => AttentionActionKind::Conflicts,
-        AttentionKind::Changes => AttentionActionKind::Changes,
-        AttentionKind::Branches => AttentionActionKind::Branches,
-        AttentionKind::Unavailable => AttentionActionKind::Reopen,
-    }
 }

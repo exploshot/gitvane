@@ -454,7 +454,7 @@ pub struct PendingConfirmation {
     pub subject: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RunRow {
     pub id: AgentRunId,
     pub title: String,
@@ -462,6 +462,7 @@ pub struct RunRow {
     pub state_label: &'static str,
     pub tone: BadgeTone,
     pub group: RunGroup,
+    pub completed: bool,
     pub selected: bool,
     pub controls: Vec<RunControl>,
     pub age: String,
@@ -875,6 +876,7 @@ impl AgentRunsModel {
             state_label: run_state_label(run.state),
             tone: run_state_tone(run.state),
             group: RunGroup::of(run.state),
+            completed: run.state == RunState::Completed,
             selected: self.selected == Some(run.run_id),
             controls: run_controls(run.state),
             age: run_started_label(run.updated_at_ms, now_seconds),

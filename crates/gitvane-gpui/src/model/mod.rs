@@ -1,6 +1,5 @@
 mod account_form;
 mod agent_runs;
-mod attention;
 mod check_log;
 mod ci_insights;
 mod code_search;
@@ -74,6 +73,7 @@ mod pull_request_actions;
 mod pull_request_keys;
 mod pull_request_preview;
 mod pull_requests;
+mod queue;
 mod rebase;
 mod ref_folders;
 mod release;
@@ -100,7 +100,6 @@ mod stack;
 mod stack_lanes;
 mod stack_operation;
 mod stash_preview;
-mod summary;
 mod tab_drag;
 mod tab_model;
 pub mod times;
@@ -112,10 +111,7 @@ use std::fmt::Display;
 
 use chrono::TimeZone;
 use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot, RowPhase};
-use workspace_runtime::dashboard_filter::{
-    EmptyReason, RecentFilter, RecentScope, count_in_scope, select_recents,
-};
-use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
+use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
 
 pub use account_form::{
     AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
@@ -126,7 +122,6 @@ pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, LineBuffer, ReplayOutcome,
     RunControl, RunFact, RunGroup, RunGroupView, RunRow, Selection,
 };
-pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use check_log::{CheckLog, CheckLogPhase};
 pub use ci_insights::{
     CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendPoint, ci_attempts, ci_percent,
@@ -348,6 +343,10 @@ pub use pull_requests::{
     PullRequestRowView, filter_label, is_browsable, notice_text, pull_request_notices, state_pill,
     sync_failure_detail, updated_ago,
 };
+pub use queue::{
+    PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,
+    agent_items, plan_items, review_item,
+};
 pub use rebase::{
     BoundsField, PageMove, REBASE_ACTIONS, RebaseDraft, RebaseDrag, RebasePreviewRow, RebaseRow,
     StepMove, action_label, short_oid,
@@ -432,7 +431,6 @@ pub use stack::{
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
 pub use stash_preview::{StashPart, StashPreview};
-pub use summary::SummaryTabView;
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabModel};
 pub use tooltip::{TooltipCard, TooltipRow};
@@ -453,10 +451,8 @@ fn failure_text(failure: &DashboardFailure) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {
-    pub tabs: Vec<SummaryTabView>,
     pub rows: Vec<RowView>,
-    pub groups: Vec<AttentionGroupView>,
-    pub attention: AttentionState,
+    pub queue: Vec<QueueItem>,
     pub refreshing: bool,
     pub checking: bool,
     pub recent_failure: Option<String>,
@@ -466,19 +462,14 @@ pub struct DashboardModel {
     pub total_rows: usize,
     pub preview_truncated: bool,
     pub preview_expanded: bool,
-    pub status_issue_count: usize,
+    pub queue_settled: bool,
 }
 
 impl DashboardModel {
     pub fn empty() -> Self {
         Self {
-            tabs: summary::summary_tabs(
-                &DashboardSummary::from_snapshot(&DashboardSnapshot::default()),
-                ViewFilter::default(),
-            ),
             rows: Vec::new(),
-            groups: Vec::new(),
-            attention: AttentionState::Empty,
+            queue: Vec::new(),
             refreshing: false,
             checking: false,
             recent_failure: None,
@@ -488,7 +479,7 @@ impl DashboardModel {
             total_rows: 0,
             preview_truncated: false,
             preview_expanded: false,
-            status_issue_count: 0,
+            queue_settled: false,
         }
     }
 
@@ -513,35 +504,23 @@ impl DashboardModel {
             .iter()
             .map(|row| rows::row_view(row, snapshot, filter.current.as_deref(), &filter.open, zone))
             .collect();
-        let groups: Vec<AttentionGroupView> = attention::group_views(&filter.view.rows(snapshot));
-        let attention = if !groups.is_empty() {
-            AttentionState::Groups
-        } else if snapshot.checking() {
-            AttentionState::Checking
-        } else if snapshot.rows.is_empty() {
-            AttentionState::Empty
-        } else {
-            AttentionState::Clear
-        };
         let mut local_rows = snapshot.rows.iter().filter(|row| !row.is_remote()).peekable();
-        let rows_loaded = snapshot.generation > 0
-            && local_rows.peek().is_some()
-            && local_rows.all(|row| row.state.phase() != RowPhase::Loading);
+        let has_local_rows = local_rows.peek().is_some();
+        let queue_settled =
+            snapshot.generation > 0 && local_rows.all(|row| row.state.phase() != RowPhase::Loading);
         Self {
-            tabs: summary::summary_tabs(&DashboardSummary::from_snapshot(snapshot), filter.view),
             rows,
-            groups,
-            attention,
+            queue: queue::repository_items(&Self::every_row(snapshot, zone)),
             refreshing: snapshot.refreshing,
             checking: snapshot.checking(),
             recent_failure: snapshot.recent_failure.as_ref().map(failure_text),
             watch_failure: snapshot.watch_failure.as_ref().map(failure_text),
-            rows_loaded,
+            rows_loaded: queue_settled && has_local_rows,
             empty: selection.empty,
             total_rows: selection.total,
             preview_truncated: selection.preview_truncated,
             preview_expanded: selection.preview_expanded,
-            status_issue_count: count_in_scope(snapshot, RecentScope::StatusIssues),
+            queue_settled,
         }
     }
 

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Context, Div};
 use shared_errors::Error;
-use shared_types::RepositoryTrackerBinding;
+use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
@@ -37,11 +37,12 @@ impl FollowUps for SetupFollowUps {
 pub(super) struct IntegrationsState {
     form: AccountForm,
     backend: Option<ManagedBackend>,
+    remaining: Option<TrackerConnection>,
 }
 
 impl IntegrationsState {
     pub(super) fn new() -> Self {
-        Self { form: AccountForm::default(), backend: None }
+        Self { form: AccountForm::default(), backend: None, remaining: None }
     }
 }
 
@@ -135,13 +136,15 @@ impl RepositoryView {
                 first_index,
                 &self.settings_handler(cx),
             );
-            v_flex().child(tracker_connect(form, trackers, &on_action)).child(account_connect(
-                form,
-                form.visible(false),
-                None,
-                [],
-                &on_action,
-            ))
+            v_flex()
+                .child(tracker_connect(
+                    form,
+                    trackers,
+                    true,
+                    self.integrations.remaining.is_some(),
+                    &on_action,
+                ))
+                .child(account_connect(form, form.visible(false), None, [], &on_action))
         })
     }
 
@@ -163,8 +166,8 @@ impl RepositoryView {
             | AccountAction::CancelSignIn
             | AccountAction::OpenVerification
             | AccountAction::CopyCode
-            | AccountAction::RemoveRemaining
             | AccountAction::CycleScope => {}
+            AccountAction::RemoveRemaining => self.remove_remaining(cx),
         }
         cx.notify();
     }
@@ -183,6 +186,7 @@ impl RepositoryView {
             }
         };
         self.integrations.form.clear_token();
+        self.integrations.remaining = None;
         let (connecting, failure) = backend.connect_account(request);
         self.spawn_integration_change(
             copy::JOB_CONNECTING_ACCOUNT,
@@ -302,6 +306,22 @@ impl RepositoryView {
         );
     }
 
+    fn remove_remaining(&mut self, cx: &mut Context<Self>) {
+        let (Some(tracker), Some(backend)) =
+            (self.integrations.remaining.take(), self.integrations.backend.clone())
+        else {
+            return self.report_integrations_unavailable(copy::TRACKER_REMOVE_FAILED, cx);
+        };
+        let removing = backend.disconnect_tracker(tracker);
+        self.spawn_integration_change(
+            copy::JOB_REMOVING_TRACKER,
+            copy::TRACKER_REMOVE_FAILED,
+            removing,
+            |_| {},
+            cx,
+        );
+    }
+
     fn spawn_integration_change<T: FollowUps + Send + 'static>(
         &mut self,
         job: &'static str,
@@ -315,7 +335,11 @@ impl RepositoryView {
                 Ok(done) => {
                     on_success(&mut view.integrations.form);
                     cx.emit(RepositoryEvent::AccountsChanged);
-                    for (summary, error) in done.follow_ups().reports {
+                    let follow_ups = done.follow_ups();
+                    if follow_ups.partial.is_some() {
+                        view.integrations.remaining = follow_ups.partial;
+                    }
+                    for (summary, error) in follow_ups.reports {
                         view.report_operation_error(summary, &error, cx);
                     }
                 }

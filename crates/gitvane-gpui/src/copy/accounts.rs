@@ -83,8 +83,6 @@ pub const ACCOUNT_PREFIXES: &str = "Project key override";
 pub const ACCOUNT_PREFIXES_PLACEHOLDER: &str = "ABC, DEF";
 pub const ACCOUNT_PREFIXES_HINT: &str = "Keys are detected from branch names and commit \
     subjects. Enter uppercase keys separated by commas to override detection.";
-pub const ACCOUNT_PREFIXES_UNAVAILABLE: &str =
-    "Project key overrides are set per repository in its settings";
 pub const ACCOUNT_BIND_PREFIXES: &str = "Save override";
 pub const ACCOUNT_CLEAR_PREFIXES: &str = "Clear override";
 pub const ACCOUNT_FORM_INCOMPLETE: &str = "The connection form is incomplete";

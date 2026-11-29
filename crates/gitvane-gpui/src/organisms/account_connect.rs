@@ -10,10 +10,10 @@ use crate::copy;
 use crate::element_ids::{
     ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_CANCEL_EDIT_ID, ACCOUNT_CLEAR_PREFIXES_ID,
     ACCOUNT_CONNECT_SELECTOR, ACCOUNT_CONNECT_TRACKER_ID, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID,
-    ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID, ACCOUNT_SIGN_IN_CODE_SELECTOR,
-    ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR, ACCOUNT_SIGN_IN_OPEN_ID,
-    ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID, ACCOUNT_TOKEN_KIND_ID,
-    ACCOUNT_TRACKERS_EMPTY_SELECTOR, account_field_id,
+    ACCOUNT_REMOVE_REMAINING_ID, ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
+    ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR,
+    ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID,
+    ACCOUNT_TOKEN_KIND_ID, ACCOUNT_TRACKERS_EMPTY_SELECTOR, account_field_id,
 };
 use crate::model::{
     AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
@@ -41,7 +41,6 @@ fn field_row(
         .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
         .masked(field.masked())
         .autofocus(field == AccountField::Token && form.editing().is_some())
-        .readonly(field == AccountField::BaseUrl && form.editing().is_some())
         .on_enter_action(on_action, enter_action(field)),
     )
 }
@@ -165,7 +164,11 @@ fn sign_in_panel(
         )))
 }
 
-fn connection_form(form: &AccountForm, on_action: &ActionHandler<AccountAction>) -> AnyElement {
+fn connection_form(
+    form: &AccountForm,
+    prefix_actions: bool,
+    on_action: &ActionHandler<AccountAction>,
+) -> AnyElement {
     let tracker = form.integration().is_tracker();
     let provider = !tracker;
     let editing = form.editing().is_some();
@@ -214,7 +217,7 @@ fn connection_form(form: &AccountForm, on_action: &ActionHandler<AccountAction>)
             on_action,
         )
     });
-    let prefixes = form.prefix_binding().then(|| prefix_panel(form, on_action));
+    let prefixes = (prefix_actions && form.prefix_binding()).then(|| prefix_panel(form, on_action));
     let cancel = (editing || tracker).then(|| {
         text_action(
             ACCOUNT_CANCEL_EDIT_ID,
@@ -269,7 +272,7 @@ pub fn account_connect(
         (visible || status.is_some())
             .then(|| form_row(sign_in_panel(form, status, choices, on_action)))
     });
-    let body = visible.then(|| form_row(connection_form(form, on_action)));
+    let body = visible.then(|| form_row(connection_form(form, false, on_action)));
     let add = button(
         ButtonKind::Primary,
         ACCOUNT_TOGGLE_ID,
@@ -292,6 +295,8 @@ pub fn tracker_empty_line() -> Div {
 pub fn tracker_connect(
     form: &AccountForm,
     rows: impl IntoIterator<Item = AnyElement>,
+    prefix_actions: bool,
+    remaining: bool,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
     let add = button(
@@ -302,11 +307,20 @@ pub fn tracker_connect(
         action_click(on_action, AccountAction::ConnectTracker),
     );
     let body = (form.integration().is_tracker() && form.visible(false))
-        .then(|| form_row(connection_form(form, on_action)));
+        .then(|| form_row(connection_form(form, prefix_actions, on_action)));
+    let remaining = remaining.then(|| {
+        text_action(
+            ACCOUNT_REMOVE_REMAINING_ID,
+            copy::ACCOUNT_REMOVE_REMAINING,
+            true,
+            action_click(on_action, AccountAction::RemoveRemaining),
+        )
+        .into_any_element()
+    });
     settings_group(
         copy::ACCOUNT_TRACKERS_TITLE,
         Some(copy::ACCOUNT_TRACKERS_DESCRIPTION.into()),
         Some(add.into_any_element()),
-        rows.into_iter().chain(body),
+        rows.into_iter().chain(remaining).chain(body),
     )
 }

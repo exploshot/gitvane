@@ -14,7 +14,9 @@ use shared_types::settings_schema::{
     AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SettingScope,
 };
 use shared_types::user_guest_layer::UserLayerStatus;
-use shared_types::{AgentSettingsStatus, StoreIdentity, TrackerConnection, TrackerSource};
+use shared_types::{
+    AgentSettingsStatus, RepositoryTrackerBinding, StoreIdentity, TrackerConnection, TrackerSource,
+};
 use workspace_runtime::guest_layers::GuestLayerStatus;
 
 use crate::atoms::BadgeTone;
@@ -350,32 +352,48 @@ pub fn has_trackers(rows: &[ManagedRow]) -> bool {
     rows.iter().any(|row| row.tracker)
 }
 
+pub fn tracker_detail(
+    tracker: &TrackerConnection,
+    binding: Option<&RepositoryTrackerBinding>,
+) -> String {
+    let kind = match tracker.source {
+        TrackerSource::YouTrack => copy::ACCOUNT_YOUTRACK,
+        TrackerSource::Jira => copy::ACCOUNT_JIRA,
+    };
+    let keys = binding.map(|binding| {
+        format!(
+            "{}: {}",
+            copy::REPO_SETTINGS_PREFIXES,
+            binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR)
+        )
+    });
+    [kind, tracker.base_url.as_str()]
+        .into_iter()
+        .chain(keys.as_deref())
+        .collect::<Vec<_>>()
+        .join(copy::DETAIL_SEPARATOR)
+}
+
 pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
     trackers
         .iter()
-        .map(|tracker| {
-            let kind = match tracker.source {
-                TrackerSource::YouTrack => copy::ACCOUNT_YOUTRACK,
-                TrackerSource::Jira => copy::ACCOUNT_JIRA,
-            };
-            ManagedRow {
-                tracker: true,
-                ..row(
-                    format!("{TRACKER_ROW_PREFIX}{}", tracker.connection_id),
-                    &tracker.label,
-                    copy::account_detail(&tracker.base_url, kind, None),
-                    vec![
-                        action(
-                            copy::ACTION_REPLACE_TOKEN,
-                            ManagedCommand::BeginEditTracker(tracker.clone()),
-                        ),
-                        action(
-                            copy::ACTION_DISCONNECT,
-                            ManagedCommand::BeginRemoveTracker(tracker.clone()),
-                        ),
-                    ],
-                )
-            }
+        .map(|tracker| ManagedRow {
+            tracker: true,
+            ..row(
+                format!("{TRACKER_ROW_PREFIX}{}", tracker.connection_id),
+                &tracker.label,
+                tracker_detail(tracker, None),
+                vec![
+                    action(
+                        copy::REPO_SETTINGS_EDIT,
+                        ManagedCommand::BeginEditTracker(tracker.clone()),
+                    ),
+                    action(
+                        copy::ACTION_DISCONNECT,
+                        ManagedCommand::BeginRemoveTracker(tracker.clone()),
+                    ),
+                ],
+            )
         })
         .collect()
 }

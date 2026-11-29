@@ -2,15 +2,18 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, SharedString, div, px};
 
 use super::DashboardView;
-use crate::atoms::{SurfaceVariant, badge, meta_text, surface};
+use crate::atoms::{
+    SurfaceVariant, badge, meta_text, progress_bar, progress_bar_indeterminate, surface,
+};
 use crate::copy;
 use crate::element_ids::ACTIVITY_PANEL_SELECTOR;
-use crate::model::{MultiplanChoice, QueueTarget, RunRow, SourceState};
+use crate::model::{MultiplanChoice, QueueTarget, RunGroup, RunRow, SourceState};
 use crate::molecules::{activity_row, panel_header};
 use crate::theme;
 
 const PROGRAMME_SLUG: &str = "programme";
 const RUN_SLUG: &str = "run";
+const PERCENT_FULL: usize = 100;
 
 impl DashboardView {
     fn activity_note(line: &'static str) -> Div {
@@ -20,12 +23,18 @@ impl DashboardView {
     fn programme_rows(&self, choices: &[MultiplanChoice], cx: &Context<Self>) -> Vec<Div> {
         choices
             .iter()
+            .take(theme::ACTIVITY_PROGRAMME_LIMIT)
             .enumerate()
             .map(|(index, choice)| {
-                let detail = meta_text(SharedString::from(copy::plan_detail(
-                    choice.items,
-                    choice.needs_you,
-                )));
+                let detail = match choice.steps {
+                    Some((done, total)) if total > 0 => div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(meta_text(SharedString::from(copy::plan_steps(done, total))))
+                        .child(progress_bar((done * PERCENT_FULL / total) as u8)),
+                    _ => meta_text(copy::ACTIVITY_ACTIVE),
+                };
                 let target = QueueTarget::Programme(choice.id.clone());
                 activity_row(
                     PROGRAMME_SLUG,
@@ -46,11 +55,15 @@ impl DashboardView {
             .take(theme::ACTIVITY_RUN_LIMIT)
             .enumerate()
             .map(|(index, run)| {
+                let label = if run.completed { copy::ACTIVITY_RUN_DONE } else { run.state_label };
                 let detail = div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(badge(run.state_label, run.tone))
+                    .child(badge(label, run.tone))
+                    .when(run.group == RunGroup::Active, |row| {
+                        row.child(progress_bar_indeterminate())
+                    })
                     .child(meta_text(SharedString::from(run.age.clone())));
                 activity_row(
                     RUN_SLUG,

@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use shared_errors::{Error, Result};
@@ -224,6 +225,36 @@ pub struct MultiplanChoice {
     pub active: bool,
     pub items: Option<usize>,
     pub needs_you: Option<usize>,
+    pub steps: Option<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ProgrammeSummary {
+    items: usize,
+    needs_you: usize,
+    steps_done: usize,
+    steps_total: usize,
+}
+
+fn needs_you_bucket(bucket: MultiplanBucket) -> bool {
+    matches!(bucket, MultiplanBucket::NeedsAnswer | MultiplanBucket::NeedsApproval)
+}
+
+impl ProgrammeSummary {
+    fn of(analysis: &MultiplanAnalysis) -> Self {
+        let steps = analysis.snapshot.prs.iter().flat_map(|pr| &pr.steps);
+        Self {
+            items: analysis.board.iter().map(|group| group.pr_ids.len()).sum(),
+            needs_you: analysis
+                .board
+                .iter()
+                .filter(|group| needs_you_bucket(group.bucket))
+                .map(|group| group.pr_ids.len())
+                .sum(),
+            steps_done: steps.clone().filter(|step| step.done).count(),
+            steps_total: steps.count(),
+        }
+    }
 }
 
 pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
@@ -616,10 +647,7 @@ impl MultiplanAnalysisView {
                     title: board_title(snapshot, group.bucket),
                     action,
                     tone,
-                    needs_you: matches!(
-                        group.bucket,
-                        MultiplanBucket::NeedsAnswer | MultiplanBucket::NeedsApproval
-                    ),
+                    needs_you: needs_you_bucket(group.bucket),
                     rows,
                 })
             })
@@ -650,6 +678,8 @@ impl MultiplanAnalysisView {
 pub struct MultiplanTab {
     pub selected: bool,
     pub load: MultiplanLoad,
+    pub summary_load: MultiplanLoad,
+    summaries: BTreeMap<String, ProgrammeSummary>,
     pub section: MultiplanSection,
     multiplans: Vec<Multiplan>,
     current: Option<String>,
@@ -681,6 +711,8 @@ impl Default for MultiplanTab {
         Self {
             selected: false,
             load: MultiplanLoad::Idle,
+            summary_load: MultiplanLoad::Idle,
+            summaries: BTreeMap::new(),
             section: MultiplanSection::Overview,
             multiplans: Vec::new(),
             current: None,
@@ -1118,23 +1150,28 @@ impl MultiplanTab {
         self.multiplans
             .iter()
             .map(|multiplan| {
-                let active = self.current.as_deref() == Some(multiplan.id.as_str());
-                let board = self.analysis.as_ref().filter(|_| active).map(|view| &view.board);
+                let summary = self.summaries.get(&multiplan.id);
                 MultiplanChoice {
                     id: multiplan.id.clone(),
                     title: multiplan.title.clone(),
-                    active,
-                    items: board.map(|groups| groups.iter().map(|group| group.rows.len()).sum()),
-                    needs_you: board.map(|groups| {
-                        groups
-                            .iter()
-                            .filter(|group| group.needs_you)
-                            .map(|group| group.rows.len())
-                            .sum()
-                    }),
+                    active: self.current.as_deref() == Some(multiplan.id.as_str()),
+                    items: summary.map(|summary| summary.items),
+                    needs_you: summary.map(|summary| summary.needs_you),
+                    steps: summary.map(|summary| (summary.steps_done, summary.steps_total)),
                 }
             })
             .collect()
+    }
+
+    pub fn set_summaries(&mut self, multiplans: Vec<Multiplan>, analyses: &[MultiplanAnalysis]) {
+        for analysis in analyses {
+            self.summaries
+                .insert(analysis.snapshot.multiplan.id.clone(), ProgrammeSummary::of(analysis));
+        }
+        if self.load == MultiplanLoad::Idle {
+            self.multiplans = multiplans;
+        }
+        self.summary_load = MultiplanLoad::Loaded;
     }
 
     pub fn set_list(&mut self, multiplans: Vec<Multiplan>) {
@@ -1182,6 +1219,7 @@ impl MultiplanTab {
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
         }
+        self.summaries.insert(view.id.clone(), ProgrammeSummary::of(analysis));
         self.analysis = Some(view);
         self.revalidate_graph_focus();
         let current = &analysis.snapshot;
@@ -1199,6 +1237,7 @@ impl MultiplanTab {
         self.repository_filter.take_if(|name| !known.iter().any(|(label, _)| &label.name == name));
         self.confirmed = false;
         self.load = MultiplanLoad::Loaded;
+        self.summary_load = MultiplanLoad::Loaded;
         self.prune_nearby();
         self.reset_panel();
         self.rebuild_approval()

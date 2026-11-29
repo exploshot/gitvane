@@ -132,9 +132,7 @@ impl AgentsView {
             self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());
-            if self.shown {
-                self.reload_runs(cx);
-            }
+            self.reload_runs(cx);
         }
         cx.notify();
     }
@@ -333,7 +331,7 @@ impl AgentsView {
         let Some(key) = self.repository_key() else {
             return;
         };
-        if !self.shown
+        if (!self.shown && self.runs.active_count() == 0)
             || self.runs.mode() != AgentsMode::Runs
             || self.poll_in_flight
             || !self.reload.due(Instant::now())

@@ -604,6 +604,7 @@ pub const SEARCH_FIELD_MIN_WIDTH_PX: f32 = 240.0;
 pub const QUEUE_COLUMN_BASIS_PX: f32 = 560.0;
 pub const REPOSITORY_PATH_MAX_CHARS: usize = 40;
 pub const ACTIVITY_RUN_LIMIT: usize = 5;
+pub const ACTIVITY_PROGRAMME_LIMIT: usize = 5;
 pub const QUEUE_ROW_ICON_PX: f32 = 28.0;
 pub const STATUS_BAR_HEIGHT_PX: f32 = 28.0;
 pub const STATUS_BAR_GAP_PX: f32 = 14.0;

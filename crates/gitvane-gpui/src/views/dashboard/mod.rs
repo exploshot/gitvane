@@ -147,7 +147,10 @@ impl DashboardView {
         cx: &mut Context<Self>,
     ) -> Self {
         let jobs = self.jobs.clone();
-        panel.update(cx, |panel, _| panel.with_jobs(jobs));
+        panel.update(cx, |panel, cx| {
+            panel.with_jobs(jobs);
+            panel.load_programme_summaries(cx);
+        });
         cx.observe(&panel, |_, _, cx| cx.notify()).detach();
         self.pull_requests = Some(panel);
         self

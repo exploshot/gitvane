@@ -8,6 +8,7 @@ pub const MULTIPLAN_CRITICAL_PATH: &str = "Critical path";
 pub const MULTIPLAN_SHOW_DEPENDENCIES: &str = "Show in Dependencies";
 pub const MULTIPLAN_ADD_PRS_ACTION: &str = "Add pull requests";
 pub const JOB_LOADING_MULTIPLANS: &str = "Loading multiplans";
+pub const JOB_LOADING_PROGRAMMES: &str = "Loading programme summaries";
 pub const JOB_LOADING_MULTIPLAN: &str = "Loading multiplan";
 pub const MULTIPLAN_LIST_FAILED: &str = "Could not load multiplans";
 pub const MULTIPLAN_LOAD_FAILED: &str = "Could not load the multiplan";

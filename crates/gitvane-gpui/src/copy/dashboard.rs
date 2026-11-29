@@ -7,6 +7,7 @@ pub const QUEUE_FILTER_SYNC: &str = "Sync";
 pub const QUEUE_LABEL_PLAN: &str = "Plan needs you";
 pub const QUEUE_LABEL_REMOTE: &str = "Remote closed";
 pub const QUEUE_LABEL_REVIEW: &str = "Review requested";
+pub const QUEUE_LABEL_CHECKS: &str = "Checks failing";
 pub const QUEUE_LABEL_CONFLICTS: &str = "Merge conflicts";
 pub const QUEUE_LABEL_AGENT: &str = "Agent finished";
 pub const QUEUE_LABEL_BEHIND: &str = "Behind remote";
@@ -15,6 +16,7 @@ pub const QUEUE_EMPTY_GROUP: &str = "Nothing in this group.";
 pub const QUEUE_LOADING: &str = "Checking repositories\u{2026}";
 pub const QUEUE_SOURCE_PULL_REQUESTS: &str = "Pull requests";
 pub const QUEUE_ACTION_INBOX: &str = "Open inbox";
+pub const QUEUE_ACTION_FAILURE: &str = "View failure";
 pub const QUEUE_ACTION_RECONNECT: &str = "Reconnect";
 pub const QUEUE_ACTION_PLAN: &str = "Open plan";
 pub const QUEUE_ACTION_RUNS: &str = "Open runs";
@@ -38,9 +40,10 @@ pub const ACTIVITY_PROGRAMMES_FAILED: &str = "Programmes could not be loaded.";
 pub const ACTIVITY_RUNS_FAILED: &str = "Agent runs are unavailable.";
 pub const ACTIVITY_PROGRAMMES_UNLOADED: &str = "Open the Programme tab to load programmes.";
 pub const ACTIVITY_PROGRAMMES_EMPTY: &str = "No programmes yet.";
-pub const ACTIVITY_RUNS_UNLOADED: &str = "Open Agents to load runs.";
+pub const ACTIVITY_RUNS_UNLOADED: &str = "Loading agent runs\u{2026}";
 pub const ACTIVITY_RUNS_EMPTY: &str = "No agent runs.";
 pub const ACTIVITY_ACTIVE: &str = "Active";
+pub const ACTIVITY_RUN_DONE: &str = "Done";
 
 pub fn queue_stale_age(checked_at: &str) -> String {
     format!("Stale, checked {checked_at}")
@@ -69,6 +72,17 @@ pub fn queue_behind_text(head: &str, count: u32) -> String {
     format!("{head} is {count} behind its upstream")
 }
 
+pub fn queue_checks_text(title: &str, failed: i64) -> String {
+    match failed {
+        1 => format!("{title}: 1 check failing"),
+        _ => format!("{title}: {failed} checks failing"),
+    }
+}
+
+pub fn queue_check_source(repository: &str, number: u64) -> String {
+    format!("{repository} #{number}")
+}
+
 pub fn queue_plan_text(title: &str, needs_you: usize) -> String {
     format!("{title}: {needs_you} need you")
 }
@@ -88,9 +102,6 @@ pub fn queue_footer(review: usize, authored: usize) -> String {
     format!("{review} pull requests need your review \u{b7} {authored} are yours")
 }
 
-pub fn plan_detail(items: Option<usize>, needs_you: Option<usize>) -> String {
-    match (items, needs_you) {
-        (Some(items), Some(needs)) => format!("{items} items \u{b7} {needs} need you"),
-        _ => ACTIVITY_ACTIVE.to_owned(),
-    }
+pub fn plan_steps(done: usize, total: usize) -> String {
+    format!("{done} of {total} steps")
 }

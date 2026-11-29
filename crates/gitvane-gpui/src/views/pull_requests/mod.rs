@@ -471,12 +471,16 @@ impl PullRequestPanel {
     }
 
     pub fn programme_choices(&self) -> SourceState<Vec<MultiplanChoice>> {
-        match self.multiplan.load {
+        match self.multiplan.summary_load {
             MultiplanLoad::Idle => SourceState::Idle,
             MultiplanLoad::Loading => SourceState::Loading,
             MultiplanLoad::Failed => SourceState::Failed,
             MultiplanLoad::Loaded => SourceState::Ready(self.multiplan.choices()),
         }
+    }
+
+    pub fn loaded(&self) -> Option<&DashboardPullRequests> {
+        self.pull_requests.as_ref()
     }
 
     pub fn summary_state(&self) -> Option<PullRequestSummaryState> {

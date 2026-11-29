@@ -13,7 +13,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     MultiplanChoice, PullRequestSummaryState, QueueGroup, QueueItem, SourceState, agent_items,
-    plan_items, review_item,
+    check_items, plan_items, review_item,
 };
 use crate::molecules::{empty_state, panel_header};
 use crate::theme;
@@ -37,6 +37,10 @@ impl DashboardView {
             }
             Some(PullRequestSummaryState::Loading) | None => None,
         };
+        let checks = match self.pull_requests.as_ref().and_then(|panel| panel.read(cx).loaded()) {
+            Some(loaded) => check_items(loaded),
+            None => Vec::new(),
+        };
         let plans = match self.programme_state(cx) {
             SourceState::Ready(choices) => plan_items(&choices),
             SourceState::Idle | SourceState::Loading | SourceState::Failed => Vec::new(),
@@ -45,8 +49,16 @@ impl DashboardView {
             SourceState::Ready(runs) => agent_items(runs),
             SourceState::Idle | SourceState::Loading | SourceState::Failed => Vec::new(),
         };
-        let mut items: Vec<QueueItem> =
-            self.model.queue.iter().cloned().chain(review).chain(plans).chain(agents).collect();
+        let mut items: Vec<QueueItem> = self
+            .model
+            .queue
+            .iter()
+            .cloned()
+            .chain(review)
+            .chain(checks)
+            .chain(plans)
+            .chain(agents)
+            .collect();
         items.sort_by_key(|item| item.kind);
         items
     }

@@ -38,6 +38,34 @@ impl PullRequestPanel {
         cx.notify();
     }
 
+    pub fn load_programme_summaries(&mut self, cx: &mut Context<Self>) {
+        if self.multiplan.summary_load != MultiplanLoad::Idle {
+            return;
+        }
+        self.multiplan.summary_load = MultiplanLoad::Loading;
+        let loading = self.runtime.multiplan_summaries();
+        let jobs = self.jobs.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_PROGRAMMES, loading, cx).await;
+            if let Some(panel) = this.upgrade() {
+                panel.update(cx, |panel, cx| {
+                    match outcome {
+                        Ok((multiplans, analyses)) => {
+                            panel.multiplan.set_summaries(multiplans, &analyses)
+                        }
+                        Err(error) => {
+                            panel.multiplan.summary_load = MultiplanLoad::Failed;
+                            panel.report_multiplan(copy::MULTIPLAN_LIST_FAILED, &error, cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn open_programme(&mut self, id: &str, cx: &mut Context<Self>) {
         self.multiplan.selected = true;
         self.saved.set_applied(None);

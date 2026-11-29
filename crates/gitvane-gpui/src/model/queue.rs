@@ -1,6 +1,7 @@
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
-use gitvane_core::dashboard_pull_requests::DashboardPullRequestCounts;
+use gitvane_core::dashboard_pull_requests::{DashboardPullRequestCounts, DashboardPullRequests};
+use shared_types::pull_request_inbox::PrInboxBucket;
 
 use crate::model::{MultiplanChoice, RowBody, RowView, RunRow};
 
@@ -23,6 +24,7 @@ pub enum QueueKind {
     PlanNeedsYou,
     RemoteClosed,
     ReviewRequested,
+    ChecksFailing,
     MergeConflicts,
     AgentFinished,
     BehindRemote,
@@ -61,6 +63,7 @@ impl QueueKind {
             Self::PlanNeedsYou => copy::QUEUE_LABEL_PLAN,
             Self::RemoteClosed => copy::QUEUE_LABEL_REMOTE,
             Self::ReviewRequested => copy::QUEUE_LABEL_REVIEW,
+            Self::ChecksFailing => copy::QUEUE_LABEL_CHECKS,
             Self::MergeConflicts => copy::QUEUE_LABEL_CONFLICTS,
             Self::AgentFinished => copy::QUEUE_LABEL_AGENT,
             Self::BehindRemote => copy::QUEUE_LABEL_BEHIND,
@@ -71,7 +74,7 @@ impl QueueKind {
         match self {
             Self::PlanNeedsYou => IconName::Layers,
             Self::RemoteClosed => IconName::Server,
-            Self::ReviewRequested => IconName::GitPullRequest,
+            Self::ReviewRequested | Self::ChecksFailing => IconName::GitPullRequest,
             Self::MergeConflicts => IconName::GitMerge,
             Self::AgentFinished => IconName::Bot,
             Self::BehindRemote => IconName::Download,
@@ -81,7 +84,7 @@ impl QueueKind {
     pub const fn tone(self) -> BadgeTone {
         match self {
             Self::PlanNeedsYou | Self::MergeConflicts => BadgeTone::Warning,
-            Self::RemoteClosed => BadgeTone::Danger,
+            Self::RemoteClosed | Self::ChecksFailing => BadgeTone::Danger,
             Self::ReviewRequested | Self::BehindRemote => BadgeTone::Info,
             Self::AgentFinished => BadgeTone::Success,
         }
@@ -89,7 +92,7 @@ impl QueueKind {
 
     pub const fn group(self) -> QueueGroup {
         match self {
-            Self::ReviewRequested => QueueGroup::Reviews,
+            Self::ReviewRequested | Self::ChecksFailing => QueueGroup::Reviews,
             Self::PlanNeedsYou | Self::AgentFinished => QueueGroup::Plans,
             Self::RemoteClosed | Self::MergeConflicts | Self::BehindRemote => QueueGroup::Sync,
         }
@@ -173,6 +176,27 @@ pub fn review_item(count: usize) -> Option<QueueItem> {
         action: copy::QUEUE_ACTION_INBOX.to_owned(),
         target: QueueTarget::Inbox,
     })
+}
+
+pub fn check_items(loaded: &DashboardPullRequests) -> Vec<QueueItem> {
+    loaded
+        .groups
+        .iter()
+        .filter(|group| group.bucket == PrInboxBucket::Authored)
+        .flat_map(|group| &group.rows)
+        .filter_map(|row| {
+            let pull_request = &row.inbox_row.pull_request;
+            let failed = pull_request.display.ci_failure_count.filter(|count| *count > 0)?;
+            Some(QueueItem {
+                kind: QueueKind::ChecksFailing,
+                text: copy::queue_checks_text(&pull_request.title, failed),
+                source: copy::queue_check_source(&row.inbox_row.repository_full_path, row.number),
+                age: None,
+                action: copy::QUEUE_ACTION_FAILURE.to_owned(),
+                target: QueueTarget::Inbox,
+            })
+        })
+        .collect()
 }
 
 pub fn plan_items(choices: &[MultiplanChoice]) -> Vec<QueueItem> {

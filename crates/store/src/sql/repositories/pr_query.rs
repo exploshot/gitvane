@@ -11,9 +11,7 @@ use crate::sql::filter::stored_pull_request_state;
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::presets::CURRENT_ACCOUNT_IDENTITY;
 use crate::sql::provider_account_teams;
-use crate::sql::records::{
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestReviewer, fold_login,
-};
+use crate::sql::records::{ProviderRepositoryRecord, PullRequestRecord, fold_login};
 use crate::sql::repositories::{
     provider_account, provider_repository, pull_request, pull_request_reviewer, repository,
     repository_provider_link,
@@ -50,6 +48,7 @@ pub(crate) struct QueryEvaluator<'a> {
     snapshot: &'a Snapshot,
     local_branches: BTreeMap<RecordId, BTreeSet<String>>,
     siblings: RefCell<BTreeMap<RecordId, Rc<Vec<PullRequestFilterView>>>>,
+    account_logins: BTreeMap<RecordId, Option<String>>,
 }
 
 impl<'a> QueryEvaluator<'a> {
@@ -58,6 +57,10 @@ impl<'a> QueryEvaluator<'a> {
             snapshot,
             local_branches: local_stack_branches(snapshot)?,
             siblings: RefCell::new(BTreeMap::new()),
+            account_logins: provider_account::list(snapshot)?
+                .into_iter()
+                .map(|account| (account.id, account.login))
+                .collect(),
         })
     }
 
@@ -129,15 +132,8 @@ impl<'a> QueryEvaluator<'a> {
                 let Some(assignees) = pull_request.assignees_json.as_ref() else {
                     return Ok(false);
                 };
-                let target = if login == CURRENT_ACCOUNT_IDENTITY {
-                    self.account_login(repository)?
-                } else {
-                    Some(login.clone())
-                };
-                let matched = match target {
-                    Some(target) => {
-                        assignees.to_ascii_lowercase().contains(&json_needle(&fold_login(&target))?)
-                    }
+                let matched = match self.target_login(repository, login) {
+                    Some(target) => assignees.to_ascii_lowercase().contains(&json_needle(&target)?),
                     None => false,
                 };
                 Ok(polarity(matched, positive))
@@ -181,9 +177,16 @@ impl<'a> QueryEvaluator<'a> {
         Ok(all)
     }
 
-    fn account_login(&self, repository: &ProviderRepositoryRecord) -> Result<Option<String>> {
-        Ok(provider_account::find(self.snapshot, &repository.provider_account_id)?
-            .and_then(|account| account.login))
+    fn account_login(&self, repository: &ProviderRepositoryRecord) -> Option<String> {
+        self.account_logins.get(&repository.provider_account_id).cloned().flatten()
+    }
+
+    fn target_login(&self, repository: &ProviderRepositoryRecord, login: &str) -> Option<String> {
+        if login == CURRENT_ACCOUNT_IDENTITY {
+            self.account_login(repository)
+        } else {
+            Some(fold_login(login))
+        }
     }
 
     fn review_requested(
@@ -193,29 +196,21 @@ impl<'a> QueryEvaluator<'a> {
         login: &str,
     ) -> Result<bool> {
         let current = login == CURRENT_ACCOUNT_IDENTITY;
-        let account_login = self.account_login(repository)?;
-        let folded = fold_login(login);
-        let outstanding: Vec<PullRequestReviewer> =
-            pull_request_reviewer::list_for_pull_request(self.snapshot, &pull_request.id)?
-                .into_iter()
-                .filter(|reviewer| {
-                    matches!(
-                        reviewer.state,
-                        PullRequestReviewerState::Requested | PullRequestReviewerState::Pending
-                    )
-                })
-                .collect();
-        let user_target = if current { account_login.as_deref() } else { Some(folded.as_str()) };
-        let user_requested = user_target.is_some_and(|target| {
-            outstanding.iter().any(|reviewer| {
-                reviewer.kind == PullRequestReviewerKind::User && reviewer.login == target
-            })
+        let target = self.target_login(repository, login);
+        let mut outstanding =
+            pull_request_reviewer::recorded_for_pull_request(self.snapshot, &pull_request.id)?;
+        outstanding.retain(|reviewer| {
+            matches!(
+                reviewer.state,
+                PullRequestReviewerState::Requested | PullRequestReviewerState::Pending
+            )
         });
-        if user_requested {
-            return Ok(true);
-        }
-        if !current && account_login.as_deref() != Some(folded.as_str()) {
-            return Ok(false);
+        let user_requested = outstanding.iter().any(|reviewer| {
+            reviewer.kind == PullRequestReviewerKind::User
+                && target.as_deref() == Some(reviewer.login.as_str())
+        });
+        if user_requested || (!current && self.account_login(repository) != target) {
+            return Ok(user_requested);
         }
         let lowered_path = repository.full_path.to_ascii_lowercase();
         let organizations: Vec<&str> = lowered_path
@@ -248,9 +243,7 @@ impl<'a> QueryEvaluator<'a> {
         base: &str,
     ) -> Result<bool> {
         let current = login == CURRENT_ACCOUNT_IDENTITY;
-        let target =
-            if current { self.account_login(repository)? } else { Some(fold_login(login)) };
-        if let Some(target) = target {
+        if let Some(target) = self.target_login(repository, login) {
             let siblings = self.siblings_of(&repository.id)?;
             let on_open_parent = siblings.iter().any(|parent| {
                 parent.id != pull_request.id

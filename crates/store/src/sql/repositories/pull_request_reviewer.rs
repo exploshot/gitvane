@@ -46,15 +46,20 @@ pub(crate) fn stage_replace_for_pull_request(
     Ok(ReviewerReplacement { removed, inserted: reviewers.len() })
 }
 
+pub(crate) fn recorded_for_pull_request(
+    snapshot: &Snapshot,
+    pull_request_id: &RecordId,
+) -> Result<Vec<PullRequestReviewer>> {
+    Ok(snapshot
+        .get(&PULL_REQUEST_REVIEWERS, &reviewers_key(pull_request_id))?
+        .map_or_else(Vec::new, |recorded| recorded.value))
+}
+
 pub(crate) fn list_for_pull_request(
     snapshot: &Snapshot,
     pull_request_id: &RecordId,
 ) -> Result<Vec<PullRequestReviewer>> {
-    let mut reviewers =
-        match snapshot.get(&PULL_REQUEST_REVIEWERS, &reviewers_key(pull_request_id))? {
-            Some(recorded) => recorded.value,
-            None => Vec::new(),
-        };
+    let mut reviewers = recorded_for_pull_request(snapshot, pull_request_id)?;
     reviewers.sort_by_cached_key(|reviewer| (reviewer.kind.to_string(), reviewer.login.clone()));
     Ok(reviewers)
 }

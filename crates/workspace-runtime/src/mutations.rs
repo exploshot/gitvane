@@ -173,6 +173,7 @@ pub enum MutationOperation {
         worktree_path: String,
         branch_name: String,
         start_point: String,
+        force_branch: bool,
         placement: WorktreePlacement,
     },
     AddWorktreeAtRevision {
@@ -1213,6 +1214,7 @@ fn dispatch_mutation(
             worktree_path,
             branch_name,
             start_point,
+            force_branch,
             placement,
         } => git_engine::add_worktree_from_start_with_placement(
             path,
@@ -1220,6 +1222,7 @@ fn dispatch_mutation(
             &worktree_path,
             &branch_name,
             &start_point,
+            force_branch,
             placement,
             environment,
         )

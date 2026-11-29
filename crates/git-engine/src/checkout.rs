@@ -160,7 +160,7 @@ pub fn create_branch(repo_path: &str, request: &BranchCreateRequest) -> Result<(
     validate_branch_name(&request.branch_name)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
-    create_branch_at_revision(repo_path, &repo, &request.branch_name, &request.start_point)
+    create_branch_at_revision(repo_path, &repo, &request.branch_name, &request.start_point, false)
 }
 
 // see NGG-590
@@ -169,11 +169,12 @@ pub(crate) fn create_branch_at_revision(
     repo: &Repository,
     branch_name: &str,
     start_point: &str,
+    force: bool,
 ) -> Result<(), Error> {
     let start_oid = crate::revision::resolve_revision(repo_path, start_point)?;
     let oid = validated_oid(&start_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(CREATE, err))?;
-    repo.branch(branch_name, &commit, false).map_err(|err| {
+    repo.branch(branch_name, &commit, force).map_err(|err| {
         if err.code() == ErrorCode::Exists {
             Error::BranchMutationRefused {
                 branch_name: branch_name.to_owned(),

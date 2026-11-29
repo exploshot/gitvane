@@ -588,6 +588,7 @@ pub fn add_worktree_from_start(
         worktree_path,
         branch_name,
         start_point,
+        false,
         WorktreePlacement::ContainedInRepository,
         environment,
     )
@@ -599,6 +600,7 @@ pub fn add_worktree_from_start_with_placement(
     worktree_path: &str,
     branch_name: &str,
     start_point: &str,
+    force_branch: bool,
     placement: WorktreePlacement,
     environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
@@ -607,8 +609,16 @@ pub fn add_worktree_from_start_with_placement(
     validate_branch_name(branch_name)?;
     resolve_add_worktree_path(&repo, worktree_path, AddPlacement::Public(placement))?;
     ensure_worktree_name_available(&repo, name)?;
+    let branch_preexisted = match repo.find_branch(branch_name, BranchType::Local) {
+        Ok(_) => true,
+        Err(error) if error.code() == ErrorCode::NotFound => false,
+        Err(error) => return Err(git_err(ADD_OPERATION, error)),
+    };
+    if force_branch {
+        require_worktree_branch_available(&repo, branch_name)?;
+    }
     // NGG-590: creates the branch directly, unlike checkout::create_branch, so
-    create_branch_at_revision(repo_path, &repo, branch_name, start_point)?;
+    create_branch_at_revision(repo_path, &repo, branch_name, start_point, force_branch)?;
     match add_worktree_with_placement(
         repo_path,
         name,
@@ -618,6 +628,7 @@ pub fn add_worktree_from_start_with_placement(
         environment,
     ) {
         Ok(state) => Ok(state),
+        Err(err) if branch_preexisted => Err(err),
         Err(err) => Err(with_rollback(
             err,
             delete_created_branch_if_worktree_absent(&repo, name, branch_name),

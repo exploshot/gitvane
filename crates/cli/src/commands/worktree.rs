@@ -54,6 +54,8 @@ pub enum WorktreeCommand {
         branch: Option<String>,
         #[arg(help = "Create and check out a new branch", short = 'b', value_parser = crate::parse_text, conflicts_with = "branch")]
         new_branch: Option<String>,
+        #[arg(help = "Create or reset a branch to the start point and check it out", short = 'B', value_parser = crate::parse_text, conflicts_with_all = ["branch", "new_branch"])]
+        reset_branch: Option<String>,
         #[arg(help = "Check out revision without -b, or start a new branch with -b", value_parser = crate::parse_text)]
         start: Option<String>,
         #[arg(help = "Administrative name of the new worktree", long, value_parser = crate::parse_text)]
@@ -106,7 +108,12 @@ pub async fn run(
     match command {
         WorktreeCommand::List { status: false } => list(target).await,
         WorktreeCommand::List { status: true } => list_status(target).await,
-        WorktreeCommand::Add { path, branch, new_branch, start, name } => {
+        WorktreeCommand::Add { path, branch, new_branch, reset_branch, start, name } => {
+            let new_branch = match (new_branch, reset_branch) {
+                (Some(branch_name), _) => Some(NewBranch { branch_name, force: false }),
+                (None, Some(branch_name)) => Some(NewBranch { branch_name, force: true }),
+                (None, None) => None,
+            };
             add(target, path, branch, new_branch, start, name, placement).await
         }
         WorktreeCommand::AddDetached { path, commit_oid, name } => {
@@ -144,11 +151,16 @@ async fn list_status(target: &Target) -> Result<Output, Failure> {
     Output::new(LIST_STATUS_COMMAND, &overview, views::worktree_overview(&overview))
 }
 
+struct NewBranch {
+    branch_name: String,
+    force: bool,
+}
+
 async fn add(
     target: &Target,
     path: String,
     branch: Option<String>,
-    new_branch: Option<String>,
+    new_branch: Option<NewBranch>,
     start: Option<String>,
     name: Option<String>,
     placement: git_engine::WorktreePlacement,
@@ -165,7 +177,9 @@ async fn add(
         Some(start) => start,
         None => DEFAULT_START.to_owned(),
     };
-    let branch_name = match branch.or_else(|| new_branch.clone()) {
+    let force_branch = new_branch.as_ref().is_some_and(|new_branch| new_branch.force);
+    let new_branch_name = new_branch.as_ref().map(|new_branch| new_branch.branch_name.clone());
+    let branch_name = match branch.or(new_branch_name) {
         Some(branch) => branch,
         None => name.clone(),
     };
@@ -190,6 +204,7 @@ async fn add(
                             &path,
                             &branch_name,
                             &start,
+                            force_branch,
                             placement,
                             git_engine::GitEnvironmentPolicy::HonourCaller,
                         )
@@ -225,6 +240,7 @@ async fn add(
                     worktree_path: path,
                     branch_name,
                     start_point: start,
+                    force_branch,
                     placement,
                 }
             } else if at_revision {

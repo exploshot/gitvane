@@ -858,23 +858,21 @@ impl MultiplanTab {
             .filter(|goal| !goal.is_empty())
     }
 
-    fn reset_goal(&mut self) {
+    fn set_goal_editing(&mut self, editing: bool) {
+        self.goal_editing = editing;
         self.goal = self.saved_goal().map_or_else(String::new, str::to_owned);
     }
 
     pub fn toggle_goal_editor(&mut self) {
-        self.goal_editing = !self.goal_editing;
-        self.reset_goal();
+        self.set_goal_editing(!self.goal_editing);
     }
 
     pub fn toggle_popover(&mut self, kind: MultiplanPopover) {
-        let opening = self.popover != Some(kind);
-        self.close_popover();
-        self.popover = opening.then_some(kind);
+        self.set_popover((self.popover != Some(kind)).then_some(kind));
     }
 
-    pub fn close_popover(&mut self) {
-        self.popover = None;
+    pub fn set_popover(&mut self, popover: Option<MultiplanPopover>) {
+        self.popover = popover;
         self.window = WindowDraft::of(self.window());
     }
 
@@ -1260,8 +1258,7 @@ impl MultiplanTab {
         let current = &analysis.snapshot;
         let previous = self.snapshot.replace(current.clone());
         if previous.as_ref().is_none_or(|before| before.multiplan.goal != current.multiplan.goal) {
-            self.goal_editing = false;
-            self.reset_goal();
+            self.set_goal_editing(false);
         }
         if previous.as_ref().is_none_or(|before| before.build_window != current.build_window) {
             self.window = WindowDraft::of(current.build_window.as_ref());

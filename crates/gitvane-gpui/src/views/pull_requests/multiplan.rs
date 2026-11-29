@@ -40,7 +40,7 @@ impl PullRequestPanel {
             MultiplanAction::ToggleGoal => self.multiplan.toggle_goal_editor(),
             MultiplanAction::EditGoal(text) => self.multiplan.set_goal(text),
             MultiplanAction::Popover(kind) => self.multiplan.toggle_popover(kind),
-            MultiplanAction::DismissPopover => self.multiplan.close_popover(),
+            MultiplanAction::DismissPopover => self.multiplan.set_popover(None),
             MultiplanAction::EditWindow(field, text) => {
                 self.multiplan.set_window_field(field, text)
             }

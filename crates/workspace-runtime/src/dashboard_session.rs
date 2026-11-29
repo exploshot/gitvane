@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -577,6 +578,37 @@ impl DashboardSession {
         self.service.clear_row_failure(path);
         self.service.refresh().await;
         Ok(removed)
+    }
+
+    pub async fn pinned(&self) -> Result<HashSet<String>> {
+        let listed = recent_repositories::list(&self.store, self.profile).await?;
+        let stored = self.store.list_pinned_repositories(self.profile).await?;
+        Ok(stored
+            .into_iter()
+            .filter(|path| listed.iter().any(|entry| &entry.path == path))
+            .collect())
+    }
+
+    pub async fn set_pinned(&self, path: &str, pinned: bool) -> Result<HashSet<String>> {
+        let _recents = self.recents.lock().await;
+        let listed = recent_repositories::list(&self.store, self.profile).await?;
+        if !listed.iter().any(|entry| entry.path == path) {
+            return Err(Error::Validation { reason: RECENT_NOT_LISTED.to_owned() });
+        }
+        let mut keep: HashSet<String> = self
+            .store
+            .list_pinned_repositories(self.profile)
+            .await?
+            .into_iter()
+            .filter(|kept| kept != path && listed.iter().any(|entry| &entry.path == kept))
+            .collect();
+        if pinned {
+            keep.insert(path.to_owned());
+        }
+        self.store
+            .replace_pinned_repositories(self.profile, keep.iter().cloned().collect())
+            .await?;
+        Ok(keep)
     }
 
     pub async fn restore_recent(&self, entry: RecentRepositoryEntry) -> Result<()> {

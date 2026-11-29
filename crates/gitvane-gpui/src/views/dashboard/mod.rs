@@ -43,7 +43,8 @@ use workspace_runtime::recent_repositories::{
 };
 
 use crate::model::{
-    DashboardModel, QueueGroup, QueueTarget, RowView, RunRow, SourceState, cloned_remote_uri,
+    DashboardModel, QueueGroup, QueueTarget, ReviewTarget, RowView, RunRow, SourceState,
+    cloned_remote_uri,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::remote::RemoteRuntime;
@@ -78,6 +79,7 @@ pub struct DashboardView {
     queue_group: QueueGroup,
     queue_selected: usize,
     repository_sort: RepositorySort,
+    pinned: HashSet<String>,
     agent_runs: SourceState<Vec<RunRow>>,
     queue_focus: FocusHandle,
     queue_focus_taken: bool,
@@ -111,6 +113,19 @@ impl DashboardView {
         })
         .detach();
         let jobs = cx.new(|_| BackgroundJobs::new());
+        let loading = runtime.pinned();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match loading.await {
+            Ok(pinned) => {
+                this.update(cx, |view, cx| view.set_pinned(pinned, cx)).ok();
+            }
+            Err(error) => {
+                this.update(cx, |view, cx| {
+                    view.report(copy::PINS_LOAD_FAILED, Some(error.to_string()), cx)
+                })
+                .ok();
+            }
+        })
+        .detach();
         Self {
             runtime,
             messages,
@@ -130,6 +145,7 @@ impl DashboardView {
             queue_group: QueueGroup::All,
             queue_selected: 0,
             repository_sort: RepositorySort::Activity,
+            pinned: HashSet::new(),
             agent_runs: SourceState::Idle,
             queue_focus: cx.focus_handle(),
             queue_focus_taken: false,
@@ -630,6 +646,28 @@ impl DashboardView {
         }
     }
 
+    fn set_pinned(&mut self, pinned: HashSet<String>, cx: &mut Context<Self>) {
+        self.pinned = pinned;
+        cx.notify();
+    }
+
+    fn toggle_pin(&mut self, path: String, cx: &mut Context<Self>) {
+        let pin = !self.pinned.contains(&path);
+        let changing = self.runtime.set_pinned(path, pin);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match changing.await {
+            Ok(pinned) => {
+                this.update(cx, |view, cx| view.set_pinned(pinned, cx)).ok();
+            }
+            Err(error) => {
+                this.update(cx, |view, cx| {
+                    view.report(copy::PIN_FAILED, Some(error.to_string()), cx)
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     pub fn remove_recent(&mut self, path: String, cx: &mut Context<Self>) {
         self.remove_recent_then(path, |_| {}, cx)
     }
@@ -692,6 +730,7 @@ impl DashboardView {
             QueueTarget::Repository(path) => self.open_row(path, RowFailureSource::Attention, cx),
             QueueTarget::Reconnect(path) => self.reopen_remote(path, cx),
             QueueTarget::Inbox => cx.emit(DashboardEvent::ShowPullRequests),
+            QueueTarget::PullRequest(target) => cx.emit(DashboardEvent::ShowReview(target)),
             QueueTarget::Programme(id) => cx.emit(DashboardEvent::ShowProgramme(id)),
             QueueTarget::Agents => cx.emit(DashboardEvent::ShowAgents),
         }
@@ -974,6 +1013,7 @@ pub enum DashboardEvent {
     OpenedRemote { endpoint: PathBuf, reconnect: String },
     ShowPullRequests,
     ShowProgramme(String),
+    ShowReview(ReviewTarget),
     ShowAgents,
 }
 

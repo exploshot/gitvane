@@ -261,6 +261,9 @@ pub const STACK_DROPPED_CHANGE_SEQUENCE: Keyspace<i64> = Keyspace::new(
 pub const RECENT_REPOSITORIES: Keyspace<StoredRecentRepository> =
     Keyspace::new("durable.recent_repositories", &[0x60, 0x01], 1, DurabilityClass::Synced);
 
+pub const PINNED_REPOSITORIES: Keyspace<String> =
+    Keyspace::new("durable.pinned_repositories", &[0x60, 0x02], 1, DurabilityClass::Synced);
+
 pub const DEPENDENCY_POLICIES: Keyspace<DependencyPolicyState> =
     Keyspace::new("durable.dependency_policies", &[0x62, 0x01], 2, DurabilityClass::Synced);
 
@@ -731,6 +734,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         STACK_DROPPED_CHANGES.descriptor(),
         STACK_DROPPED_CHANGE_SEQUENCE.descriptor(),
         RECENT_REPOSITORIES.descriptor(),
+        PINNED_REPOSITORIES.descriptor(),
         LOCAL_CHECK_DEFINITIONS.descriptor(),
         LOCAL_CHECK_RUNS.descriptor(),
         CONDITIONAL_REQUEST_VALIDATORS.descriptor(),
@@ -917,6 +921,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     STACK_DROPPED_CHANGES.prefix(),
     STACK_DROPPED_CHANGE_SEQUENCE.prefix(),
     RECENT_REPOSITORIES.prefix(),
+    PINNED_REPOSITORIES.prefix(),
     LOCAL_CHECK_DEFINITIONS.prefix(),
     LOCAL_CHECK_RUNS.prefix(),
     CONDITIONAL_REQUEST_VALIDATORS.prefix(),

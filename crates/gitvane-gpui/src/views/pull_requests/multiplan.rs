@@ -13,6 +13,7 @@ use crate::model::{
 };
 use crate::organisms::CanvasAction;
 use crate::pull_requests::PullRequestRuntime;
+use crate::theme;
 
 impl PullRequestPanel {
     pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
@@ -44,22 +45,33 @@ impl PullRequestPanel {
         }
         self.multiplan.summary_load = MultiplanLoad::Loading;
         let loading = self.runtime.multiplan_summaries();
-        let jobs = self.jobs.clone();
-        let messages = self.messages.clone();
+        self.spawn_tracked(copy::JOB_LOADING_PROGRAMMES, loading, cx, |panel, outcome, cx| {
+            match outcome {
+                Ok((multiplans, analyses)) => {
+                    panel.multiplan.summary_retries = 0;
+                    panel.multiplan.set_summaries(multiplans, &analyses)
+                }
+                Err(error) => {
+                    panel.multiplan.summary_load = MultiplanLoad::Failed;
+                    panel.report_multiplan(copy::MULTIPLAN_LIST_FAILED, &error, cx);
+                    panel.retry_programme_summaries(cx);
+                }
+            }
+        });
+    }
+
+    fn retry_programme_summaries(&mut self, cx: &mut Context<Self>) {
+        if self.multiplan.summary_retries >= theme::PROGRAMME_SUMMARY_RETRY_LIMIT {
+            return;
+        }
+        self.multiplan.summary_retries += 1;
+        let delay = theme::PROGRAMME_SUMMARY_RETRY_INTERVAL * self.multiplan.summary_retries as u32;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_PROGRAMMES, loading, cx).await;
+            cx.background_executor().timer(delay).await;
             if let Some(panel) = this.upgrade() {
                 panel.update(cx, |panel, cx| {
-                    match outcome {
-                        Ok((multiplans, analyses)) => {
-                            panel.multiplan.set_summaries(multiplans, &analyses)
-                        }
-                        Err(error) => {
-                            panel.multiplan.summary_load = MultiplanLoad::Failed;
-                            panel.report_multiplan(copy::MULTIPLAN_LIST_FAILED, &error, cx);
-                        }
-                    }
-                    cx.notify();
+                    panel.multiplan.summary_load = MultiplanLoad::Idle;
+                    panel.load_programme_summaries(cx);
                 });
             }
         })
@@ -525,6 +537,27 @@ impl PullRequestPanel {
             .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
     }
 
+    fn spawn_tracked<T: 'static>(
+        &self,
+        label: &'static str,
+        work: impl Future<Output = Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        settle: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        let jobs = self.jobs.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, label, work, cx).await;
+            if let Some(panel) = this.upgrade() {
+                panel.update(cx, |panel, cx| {
+                    settle(panel, outcome, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn spawn_multiplan<T: 'static>(
         &self,
         label: &'static str,
@@ -534,27 +567,19 @@ impl PullRequestPanel {
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
-        let jobs = self.jobs.clone();
-        let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, label, work, cx).await;
-            if let Some(panel) = this.upgrade() {
-                panel.update(cx, |panel, cx| {
-                    if panel.multiplan_generation == generation {
-                        match outcome {
-                            Ok(value) => apply(panel, value, cx),
-                            Err(error) => {
-                                if panel.multiplan.load == MultiplanLoad::Loading {
-                                    panel.multiplan.load = MultiplanLoad::Failed;
-                                }
-                                panel.report_multiplan(failure, &error, cx);
-                            }
-                        }
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(label, work, cx, move |panel, outcome, cx| {
+            if panel.multiplan_generation != generation {
+                return;
             }
-        })
-        .detach();
+            match outcome {
+                Ok(value) => apply(panel, value, cx),
+                Err(error) => {
+                    if panel.multiplan.load == MultiplanLoad::Loading {
+                        panel.multiplan.load = MultiplanLoad::Failed;
+                    }
+                    panel.report_multiplan(failure, &error, cx);
+                }
+            }
+        });
     }
 }

@@ -24,6 +24,10 @@ pub const QUEUE_ACTION_REPOSITORY: &str = "Open repository";
 pub const QUEUE_FOOTER_LOADING: &str = "Pull request counts are loading";
 pub const QUEUE_FOOTER_UNAVAILABLE: &str = "Pull request counts are unavailable";
 pub const REMOVE_FROM_RECENTS: &str = "Remove";
+pub const PIN_REPOSITORY: &str = "Pin repository";
+pub const UNPIN_REPOSITORY: &str = "Unpin repository";
+pub const PIN_FAILED: &str = "Could not change the repository pin.";
+pub const PINS_LOAD_FAILED: &str = "Could not load pinned repositories.";
 pub const REPOSITORIES_TITLE: &str = "Repositories";
 pub const SORT_ACTIVITY: &str = "Activity";
 pub const SORT_NAME: &str = "Name";
@@ -43,7 +47,6 @@ pub const ACTIVITY_PROGRAMMES_EMPTY: &str = "No programmes yet.";
 pub const ACTIVITY_RUNS_UNLOADED: &str = "Loading agent runs\u{2026}";
 pub const ACTIVITY_RUNS_EMPTY: &str = "No agent runs.";
 pub const ACTIVITY_ACTIVE: &str = "Active";
-pub const ACTIVITY_RUN_DONE: &str = "Done";
 
 pub fn queue_stale_age(checked_at: &str) -> String {
     format!("Stale, checked {checked_at}")
@@ -77,10 +80,6 @@ pub fn queue_checks_text(title: &str, failed: i64) -> String {
         1 => format!("{title}: 1 check failing"),
         _ => format!("{title}: {failed} checks failing"),
     }
-}
-
-pub fn queue_check_source(repository: &str, number: u64) -> String {
-    format!("{repository} #{number}")
 }
 
 pub fn queue_plan_text(title: &str, needs_you: usize) -> String {

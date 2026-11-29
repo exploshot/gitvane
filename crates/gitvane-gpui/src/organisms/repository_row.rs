@@ -4,13 +4,13 @@ use gpui::{ClickEvent, Div, SharedString, Stateful, div, px, rgb};
 use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{
-    BadgeTone, ClickHandler, FocusWire, IconName, TooltipExt, badge, icon_badge, meta_text,
-    muted_text, outline_chip, text_action,
+    BadgeTone, ClickHandler, FocusWire, IconButtonKind, IconName, TooltipExt, badge, icon_badge,
+    icon_button, meta_text, muted_text, outline_chip, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     repository_action_selector, repository_card_id, repository_card_selector,
-    repository_current_selector, unavailable_state_selector,
+    repository_current_selector, repository_pin_id, unavailable_state_selector,
 };
 use crate::model::{ReadySummary, RowBody, RowView, middle_ellipsis};
 use crate::theme;
@@ -110,7 +110,6 @@ fn remove_action(path: &str, remove: ClickHandler, (ring, cx): FocusWire<'_>) ->
             remove(event, window, cx)
         },
     )
-    .ml_auto()
     .opacity(theme::REVEAL_HIDDEN_OPACITY)
     .group_hover(REPOSITORY_ROW_GROUP, |style| style.opacity(theme::REVEAL_VISIBLE_OPACITY))
     .focus(|style| style.opacity(theme::REVEAL_VISIBLE_OPACITY));
@@ -138,10 +137,26 @@ fn title_line(row: &RowView, blocked: bool) -> Div {
         }))
 }
 
+fn pin_toggle(path: &str, pinned: bool, toggle: ClickHandler) -> Stateful<Div> {
+    let label = if pinned { copy::UNPIN_REPOSITORY } else { copy::PIN_REPOSITORY };
+    icon_button(
+        repository_pin_id(path),
+        IconName::Pin,
+        label,
+        IconButtonKind::Toggle { pressed: pinned },
+        move |event: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            toggle(event, window, cx)
+        },
+    )
+}
+
 pub fn repository_row(
     row: &RowView,
     reopening: bool,
+    pinned: bool,
     primary: ClickHandler,
+    toggle_pin: ClickHandler,
     remove: ClickHandler,
     focus: FocusWire<'_>,
 ) -> Stateful<Div> {
@@ -180,6 +195,7 @@ pub fn repository_row(
                 .child(state_badge(row))
                 .children(sync_chip(row))
                 .children(checked_line(row).map(|line| meta_text(SharedString::from(line))))
+                .child(pin_toggle(&row.path, pinned, toggle_pin).ml_auto())
                 .child(remove_action(&row.path, remove, focus)),
         )
 }

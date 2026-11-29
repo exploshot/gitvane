@@ -7,7 +7,9 @@ use shared_types::remote_connect::{HOST_BYTES, USER_BYTES};
 use shared_types::remote_path::MAX_SSH_ABSOLUTE_PATH_BYTES;
 use shared_types::remote_protocol::MAX_DETAIL_CHARACTERS;
 
-use crate::engine::{Engine, RECENT_REPOSITORIES, RecordKey, Snapshot, WriteSet};
+use crate::engine::{
+    Engine, PINNED_REPOSITORIES, RECENT_REPOSITORIES, RecordKey, Snapshot, WriteSet,
+};
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 pub const RECENT_REPOSITORY_LIMIT: usize = 9;
@@ -144,7 +146,73 @@ pub fn replace_recent_repositories(
     })
 }
 
+fn validate_pinned(paths: &[String]) -> Result<()> {
+    if paths.len() > RECENT_REPOSITORY_LIMIT {
+        return Err(Error::Validation { reason: TOO_MANY_ENTRIES.to_string() });
+    }
+    let mut seen = HashSet::new();
+    for path in paths {
+        if path.trim().is_empty()
+            || path.len() > RECENT_REPOSITORY_PATH_MAX_BYTES
+            || !seen.insert(path.as_str())
+        {
+            return Err(Error::Validation { reason: INVALID_ENTRY.to_string() });
+        }
+    }
+    Ok(())
+}
+
+pub fn list_pinned_repositories(
+    engine: &Engine,
+    profile: RecentRepositoryProfile,
+) -> Result<Vec<String>> {
+    let paths: Vec<String> = engine
+        .snapshot()?
+        .scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?
+        .into_iter()
+        .map(|(_, record)| record.value)
+        .collect();
+    validate_pinned(&paths)?;
+    Ok(paths)
+}
+
+pub fn replace_pinned_repositories(
+    engine: &Engine,
+    profile: RecentRepositoryProfile,
+    paths: &[String],
+) -> Result<()> {
+    validate_pinned(paths)?;
+    engine.commit_optimistic(|_| {
+        let mut writes = WriteSet::new();
+        writes.delete_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
+        for path in paths {
+            writes.put(&PINNED_REPOSITORIES, &entry_key(profile, path), path)?;
+        }
+        Ok((writes, ()))
+    })
+}
+
 impl SqlStore {
+    pub async fn list_pinned_repositories(
+        &self,
+        profile: RecentRepositoryProfile,
+    ) -> Result<Vec<String>> {
+        let durable = self.durable_handle();
+        self.read(move || list_pinned_repositories(durable.handle()?.as_ref(), profile)).await
+    }
+
+    pub async fn replace_pinned_repositories(
+        &self,
+        profile: RecentRepositoryProfile,
+        paths: Vec<String>,
+    ) -> Result<()> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&paths, &profile))?, move || {
+            replace_pinned_repositories(durable.handle()?.as_ref(), profile, &paths)
+        })
+        .await
+    }
+
     pub async fn list_recent_repositories(
         &self,
         profile: RecentRepositoryProfile,

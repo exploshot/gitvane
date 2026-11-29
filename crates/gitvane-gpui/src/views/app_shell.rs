@@ -271,6 +271,7 @@ impl AppShell {
                     panel.update(cx, |panel, cx| panel.open_programme(id, cx));
                 }
             }
+            DashboardEvent::ShowReview(target) => this.open_review(target.clone(), cx),
             DashboardEvent::ShowAgents => this.select_page(ShellPage::Agents, cx),
         })
         .detach();

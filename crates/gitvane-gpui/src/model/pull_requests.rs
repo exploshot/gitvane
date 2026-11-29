@@ -276,7 +276,7 @@ fn pills(row: &DashboardPullRequestRow) -> Vec<PillView> {
     [draft, decision, ci, size].into_iter().flatten().collect()
 }
 
-fn row_view(
+pub(super) fn row_view(
     row: &DashboardPullRequestRow,
     shows_account_login: bool,
     now_seconds: i64,

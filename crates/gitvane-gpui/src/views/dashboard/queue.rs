@@ -13,7 +13,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     MultiplanChoice, PullRequestSummaryState, QueueGroup, QueueItem, SourceState, agent_items,
-    check_items, plan_items, review_item,
+    plan_items, review_item,
 };
 use crate::molecules::{empty_state, panel_header};
 use crate::theme;
@@ -37,8 +37,8 @@ impl DashboardView {
             }
             Some(PullRequestSummaryState::Loading) | None => None,
         };
-        let checks = match self.pull_requests.as_ref().and_then(|panel| panel.read(cx).loaded()) {
-            Some(loaded) => check_items(loaded),
+        let checks = match self.pull_requests.as_ref() {
+            Some(panel) => panel.read(cx).check_items(),
             None => Vec::new(),
         };
         let plans = match self.programme_state(cx) {

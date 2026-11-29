@@ -32,9 +32,10 @@ use crate::model::{
     MultiplanLoad, MultiplanPopover, MultiplanSection, MultiplanTab, PullRequestBarAction,
     PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
     PullRequestKey, PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction,
-    Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedAction,
-    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, WindowField, cursor_target,
-    escape_step, filter_chips, is_browsable, pull_request_notices, sync_failure_detail,
+    QueueItem, Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedAction,
+    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, WindowField, check_items,
+    cursor_target, escape_step, filter_chips, is_browsable, pull_request_notices,
+    sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, OverviewHandlers,
@@ -479,8 +480,11 @@ impl PullRequestPanel {
         }
     }
 
-    pub fn loaded(&self) -> Option<&DashboardPullRequests> {
-        self.pull_requests.as_ref()
+    pub fn check_items(&self) -> Vec<QueueItem> {
+        match &self.pull_requests {
+            Some(loaded) => check_items(loaded, self.now_seconds),
+            None => Vec::new(),
+        }
     }
 
     pub fn summary_state(&self) -> Option<PullRequestSummaryState> {

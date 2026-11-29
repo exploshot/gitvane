@@ -3,7 +3,9 @@ use crate::copy;
 use gitvane_core::dashboard_pull_requests::{DashboardPullRequestCounts, DashboardPullRequests};
 use shared_types::pull_request_inbox::PrInboxBucket;
 
-use crate::model::{MultiplanChoice, RowBody, RowView, RunRow};
+use crate::model::{MultiplanChoice, ReviewTarget, RowBody, RowView, RunRow};
+
+use super::pull_requests::row_view;
 
 #[derive(Clone, Copy)]
 pub enum PullRequestSummaryState {
@@ -43,6 +45,7 @@ pub enum QueueTarget {
     Repository(String),
     Reconnect(String),
     Inbox,
+    PullRequest(ReviewTarget),
     Programme(String),
     Agents,
 }
@@ -178,7 +181,7 @@ pub fn review_item(count: usize) -> Option<QueueItem> {
     })
 }
 
-pub fn check_items(loaded: &DashboardPullRequests) -> Vec<QueueItem> {
+pub fn check_items(loaded: &DashboardPullRequests, now_seconds: i64) -> Vec<QueueItem> {
     loaded
         .groups
         .iter()
@@ -187,13 +190,14 @@ pub fn check_items(loaded: &DashboardPullRequests) -> Vec<QueueItem> {
         .filter_map(|row| {
             let pull_request = &row.inbox_row.pull_request;
             let failed = pull_request.display.ci_failure_count.filter(|count| *count > 0)?;
+            let view = row_view(row, false, now_seconds);
             Some(QueueItem {
                 kind: QueueKind::ChecksFailing,
                 text: copy::queue_checks_text(&pull_request.title, failed),
-                source: copy::queue_check_source(&row.inbox_row.repository_full_path, row.number),
-                age: None,
+                source: view.reference.clone(),
+                age: view.updated.clone(),
                 action: copy::QUEUE_ACTION_FAILURE.to_owned(),
-                target: QueueTarget::Inbox,
+                target: QueueTarget::PullRequest(ReviewTarget::from_row(&view)),
             })
         })
         .collect()

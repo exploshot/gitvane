@@ -138,7 +138,7 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move {
             let multiplans = workspace_runtime::multiplan::list(environment.store())?;
             let mut analyses = Vec::new();
-            for multiplan in multiplans.iter().take(crate::theme::ACTIVITY_PROGRAMME_LIMIT) {
+            for multiplan in multiplans.iter() {
                 analyses.push(current_analysis(environment.store(), &multiplan.id, None).await?);
             }
             Ok((multiplans, analyses))

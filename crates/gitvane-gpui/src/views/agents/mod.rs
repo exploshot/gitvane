@@ -99,10 +99,8 @@ impl AgentsView {
     }
 
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
-        if self.runs.unavailable() {
-            SourceState::Failed
-        } else if !self.runs.loaded() {
-            SourceState::Idle
+        if !self.runs.loaded() {
+            if self.runs.unavailable() { SourceState::Failed } else { SourceState::Idle }
         } else {
             SourceState::Ready(
                 self.runs
@@ -331,15 +329,16 @@ impl AgentsView {
         let Some(key) = self.repository_key() else {
             return;
         };
-        if (!self.shown && self.runs.active_count() == 0)
-            || self.runs.mode() != AgentsMode::Runs
-            || self.poll_in_flight
-            || !self.reload.due(Instant::now())
-        {
+        if self.poll_in_flight || !self.reload.due(Instant::now()) {
             return;
         }
         if !self.runs.loaded() {
             self.reload_runs(cx);
+            return;
+        }
+        if (!self.shown && self.runs.active_count() == 0)
+            || (self.shown && self.runs.mode() != AgentsMode::Runs)
+        {
             return;
         }
         self.poll_in_flight = true;

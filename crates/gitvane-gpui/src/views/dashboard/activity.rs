@@ -13,7 +13,6 @@ use crate::theme;
 
 const PROGRAMME_SLUG: &str = "programme";
 const RUN_SLUG: &str = "run";
-const PERCENT_FULL: usize = 100;
 
 impl DashboardView {
     fn activity_note(line: &'static str) -> Div {
@@ -32,7 +31,9 @@ impl DashboardView {
                         .flex_col()
                         .gap_1()
                         .child(meta_text(SharedString::from(copy::plan_steps(done, total))))
-                        .child(progress_bar((done * PERCENT_FULL / total) as u8)),
+                        .child(progress_bar(
+                            (done as f32 * theme::PROGRESS_FULL_PERCENT / total as f32) as u8,
+                        )),
                     _ => meta_text(copy::ACTIVITY_ACTIVE),
                 };
                 let target = QueueTarget::Programme(choice.id.clone());
@@ -55,12 +56,11 @@ impl DashboardView {
             .take(theme::ACTIVITY_RUN_LIMIT)
             .enumerate()
             .map(|(index, run)| {
-                let label = if run.completed { copy::ACTIVITY_RUN_DONE } else { run.state_label };
                 let detail = div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(badge(label, run.tone))
+                    .child(badge(run.state_label, run.tone))
                     .when(run.group == RunGroup::Active, |row| {
                         row.child(progress_bar_indeterminate())
                     })

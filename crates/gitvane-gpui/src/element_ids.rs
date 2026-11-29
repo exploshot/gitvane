@@ -128,6 +128,7 @@ const REPOSITORY_CURRENT_PREFIX: &str = "repository-current-";
 const REPOSITORY_REGRANT_PREFIX: &str = "repository-regrant-";
 const REPOSITORY_REOPEN_PREFIX: &str = "repository-reopen-";
 const REPOSITORY_REMOVE_PREFIX: &str = "repository-remove-";
+const REPOSITORY_PIN_PREFIX: &str = "repository-pin-";
 const FOOTER_BADGE_PREFIX: &str = "footer-badge-";
 const MESSAGE_ENTRY_PREFIX: &str = "message-entry-";
 const MESSAGE_DISMISS_PREFIX: &str = "message-dismiss-";
@@ -156,6 +157,10 @@ pub fn activity_action_selector(slug: &str, index: usize) -> String {
 
 pub fn repository_card_selector(path: &str) -> String {
     format!("{REPOSITORY_CARD_PREFIX}{path}")
+}
+
+pub fn repository_pin_id(path: &str) -> SharedString {
+    SharedString::from(format!("{REPOSITORY_PIN_PREFIX}{path}"))
 }
 
 pub fn repository_card_id(path: &str) -> SharedString {

@@ -1,4 +1,5 @@
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+use rustix::io::Errno;
 use shared_errors::{Error, Result};
 use shared_types::cli_artifact::CLI_ARTIFACT_FILENAME as CLI_NAME;
 use std::ffi::OsStr;
@@ -23,6 +24,8 @@ const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const CURRENT_NAME: &str = "current";
 const LAUNCH_EXEC_TIMEOUT: Duration = Duration::from_secs(5);
 const LAUNCH_EXEC_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const LEASE_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+const LEASE_LOCK_OPERATION: &str = "hold release lease";
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
 pub const LAUNCHER_LEASE_FD_ENV: &str = "GITVANE_LAUNCHER_LEASE_FD";
 
@@ -50,6 +53,29 @@ impl Drop for ReleaseLease {
                     reason: RELEASE_UNAVAILABLE,
                 }
             );
+        }
+    }
+}
+
+fn lock_within_deadline(
+    descriptor: &OwnedFd,
+    operation: FlockOperation,
+    unavailable: impl Fn() -> Error,
+) -> Result<()> {
+    let deadline = Instant::now() + LEASE_LOCK_TIMEOUT;
+    loop {
+        match flock(descriptor, operation) {
+            Ok(()) => return Ok(()),
+            Err(Errno::WOULDBLOCK) if Instant::now() < deadline => {
+                std::thread::sleep(LAUNCH_EXEC_POLL_INTERVAL);
+            }
+            Err(Errno::WOULDBLOCK) => {
+                return Err(Error::OperationTimedOut {
+                    operation: LEASE_LOCK_OPERATION,
+                    budget: LEASE_LOCK_TIMEOUT,
+                });
+            }
+            Err(_) => return Err(unavailable()),
         }
     }
 }
@@ -135,7 +161,7 @@ pub fn launch_current(executable: &Path) -> Result<()> {
     let guard: OwnedFd =
         open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
-    flock(&guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    lock_within_deadline(&guard, FlockOperation::NonBlockingLockExclusive, unavailable)?;
     if !is_releases_directory(releases) {
         return Err(unavailable());
     }
@@ -164,7 +190,7 @@ fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
     let directory: OwnedFd =
         open(&release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
-    flock(&directory, FlockOperation::LockShared).map_err(|_| unavailable())?;
+    lock_within_deadline(&directory, FlockOperation::NonBlockingLockShared, unavailable)?;
     let inherited =
         unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_DUPFD, LAUNCHER_LEASE_MIN_FD) };
     if inherited < 0 {
@@ -206,7 +232,7 @@ pub fn hold_release(executable: &Path) -> Result<Option<ReleaseLease>> {
     let install_guard: OwnedFd =
         open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
-    flock(&install_guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    lock_within_deadline(&install_guard, FlockOperation::NonBlockingLockExclusive, unavailable)?;
     if !is_releases_directory(releases) {
         return Err(unavailable());
     }
@@ -217,7 +243,7 @@ pub fn hold_release(executable: &Path) -> Result<Option<ReleaseLease>> {
     let directory: OwnedFd =
         open(release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
-    flock(&directory, FlockOperation::LockShared).map_err(|_| unavailable())?;
+    lock_within_deadline(&directory, FlockOperation::NonBlockingLockShared, unavailable)?;
     flock(&install_guard, FlockOperation::Unlock).map_err(|_| unavailable())?;
     drop(install_guard);
     Ok(Some(ReleaseLease(File::from(directory))))

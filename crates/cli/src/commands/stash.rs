@@ -1,4 +1,4 @@
-use crate::reply::{Failure, OperationResult, Output, result_mismatch};
+use crate::reply::{Failure, OperationResult, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -109,9 +109,7 @@ pub async fn run(command: StashCommand, target: &Target) -> Result<Output, Failu
 
 async fn list(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::Stashes {}).await?;
-    let ReadResult::Stashes(listing) = &result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(&result, Stashes(listing), LIST_COMMAND);
     Output::new(LIST_COMMAND, &result, views::stashes(listing))
 }
 
@@ -164,9 +162,7 @@ async fn stash_paths(
         let result = target
             .read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true })
             .await?;
-        let ReadResult::DiffFiles(files) = result else {
-            return Err(result_mismatch(command));
-        };
+        expect_read!(result, DiffFiles(files), command);
         for file in files {
             if file.old_path.is_none() && file.new_path.is_none() {
                 return Err(result_mismatch(command));
@@ -186,9 +182,7 @@ async fn show(
     include_untracked: bool,
 ) -> Result<Output, Failure> {
     let config_result = target.read(ReadOperation::StashShowConfig {}).await?;
-    let ReadResult::StashShowConfig(config) = config_result else {
-        return Err(result_mismatch(SHOW_COMMAND));
-    };
+    expect_read!(config_result, StashShowConfig(config), SHOW_COMMAND);
     let entry = resolve_entry(target, reference, SHOW_OPERATION).await?;
     let (show_stat, show_patch) =
         if stat || patch { (stat, patch) } else { (config.stat, config.patch) };
@@ -210,9 +204,7 @@ async fn show(
                     tracked_only: true,
                 })
                 .await?;
-            let ReadResult::DiffStats(entries) = result else {
-                return Err(result_mismatch(SHOW_COMMAND));
-            };
+            expect_read!(result, DiffStats(entries), SHOW_COMMAND);
             stats.extend(entries);
         }
         stats.sort_by(|left, right| compare_paths(stat_path(left), stat_path(right)));
@@ -229,17 +221,13 @@ async fn show(
                 untracked_sha: untracked_oid,
             })
             .await?;
-        let ReadResult::StashShowPatch(patch_text) = result else {
-            return Err(result_mismatch(SHOW_COMMAND));
-        };
+        expect_read!(result, StashShowPatch(patch_text), SHOW_COMMAND);
         text.push_str(&patch_text);
         for diff_target in &targets {
             let result = target
                 .read_diff_with_progress(ReadOperation::Diff { target: diff_target.clone() })
                 .await?;
-            let ReadResult::Diff(entries) = result else {
-                return Err(result_mismatch(SHOW_COMMAND));
-            };
+            expect_read!(result, Diff(entries), SHOW_COMMAND);
             files.extend(entries);
         }
         files.sort_by(|left, right| {
@@ -330,9 +318,7 @@ async fn status_snapshot_chunk(
     command: &'static str,
 ) -> Result<StatusSnapshot, Failure> {
     let result = target.read(ReadOperation::StatusSnapshot { paths: paths.to_vec() }).await?;
-    let ReadResult::StatusSnapshot(snapshot) = result else {
-        return Err(result_mismatch(command));
-    };
+    expect_read!(result, StatusSnapshot(snapshot), command);
     Ok(snapshot)
 }
 
@@ -378,9 +364,7 @@ async fn resolve_entry(
         None => LATEST_STASH_INDEX,
     };
     let result = target.read(ReadOperation::Stashes {}).await?;
-    let ReadResult::Stashes(listing) = &result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(&result, Stashes(listing), LIST_COMMAND);
     let index_reference = match reference.strip_prefix("stash@{") {
         Some(suffix) => suffix
             .strip_suffix('}')

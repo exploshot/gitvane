@@ -1,6 +1,6 @@
 use crate::commands::diff::stat_entries;
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read};
 use crate::target::Target;
 use crate::views;
 use serde::Serialize;
@@ -9,7 +9,7 @@ use shared_types::{
     CommitNode, DiffFile, DiffFileStats, DiffTarget, GraphPageRequest, GraphSeedFilter,
 };
 use std::path::{Component, Path};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "show";
 const COMMIT_PREFIX: &str = "commit ";
@@ -50,9 +50,7 @@ pub async fn run(
         limit: 1,
     };
     let page = target.read(ReadOperation::GraphPage { request }).await?;
-    let ReadResult::GraphPage(page) = page else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(page, GraphPage(page), COMMAND);
     let commit = page
         .nodes
         .into_iter()
@@ -87,9 +85,7 @@ pub async fn run(
     }
     let result =
         target.read_diff_with_progress(ReadOperation::Diff { target: diff_target }).await?;
-    let ReadResult::Diff(mut files) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, Diff(mut files), COMMAND);
     let text = format!("{}\n\n{}", header(&commit), views::diff_patch(&files));
     files
         .iter_mut()
@@ -133,9 +129,7 @@ async fn file_at_revision(target: &Target, revision: &str, path: &str) -> Result
     let result = target
         .read(ReadOperation::FileAtRevision { path: path.clone(), revision: sha.clone() })
         .await?;
-    let ReadResult::FileAtRevision(bytes) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, FileAtRevision(bytes), COMMAND);
     let content = String::from_utf8(bytes)
         .map_err(|_| Error::FileInspectionRefused { path: path.clone(), reason: BINARY_FILE })?;
     Output::new(

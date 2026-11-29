@@ -1,5 +1,5 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use git_engine::MAX_STATS_PATHS;
@@ -254,9 +254,7 @@ async fn tree_path_is_known(target: &Target, sha: &str, path: &str) -> Result<bo
             tracked_only: true,
         })
         .await?;
-    let ReadResult::DiffFiles(files) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, DiffFiles(files), COMMAND);
     Ok(files.iter().any(|file| path_entry_matches(file, path)))
 }
 
@@ -286,9 +284,7 @@ async fn path_is_known(
 
 async fn worktree_path_is_known(target: &Target, path: &str) -> Result<bool, Failure> {
     let status = target.read(ReadOperation::Status {}).await?;
-    let ReadResult::Status(status) = status else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(status, Status(status), COMMAND);
     if status.entries.iter().any(|entry| {
         !matches!(
             entry.worktree_status,
@@ -301,9 +297,7 @@ async fn worktree_path_is_known(target: &Target, path: &str) -> Result<bool, Fai
         let result = target
             .read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true })
             .await?;
-        let ReadResult::DiffFiles(files) = result else {
-            return Err(result_mismatch(COMMAND));
-        };
+        expect_read!(result, DiffFiles(files), COMMAND);
         if files.iter().any(|file| path_entry_matches(file, path)) {
             return Ok(true);
         }
@@ -355,9 +349,7 @@ async fn full(
 ) -> Result<Output, Failure> {
     let result =
         target.read_diff_with_progress(ReadOperation::Diff { target: diff_target.clone() }).await?;
-    let ReadResult::Diff(mut files) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, Diff(mut files), COMMAND);
     if !show_empty_message {
         let tracked = tracked_paths(target, diff_target).await?;
         retain_tracked(&mut files, &tracked);
@@ -433,9 +425,7 @@ async fn selected_files(
             ignore_whitespace: false,
         })
         .await?;
-    let ReadResult::DiffPath(files) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, DiffPath(files), COMMAND);
     let mut selected: Vec<_> =
         files.into_iter().filter(|file| diff_file_matches(file, path)).collect();
     if selected.is_empty() {
@@ -458,9 +448,7 @@ async fn tracked_paths(
 ) -> Result<HashSet<String>, Failure> {
     let result =
         target.read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true }).await?;
-    let ReadResult::DiffFiles(summaries) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, DiffFiles(summaries), COMMAND);
     Ok(summaries.into_iter().flat_map(|file| [file.old_path, file.new_path]).flatten().collect())
 }
 
@@ -481,9 +469,7 @@ async fn files(
     let result = target
         .read(ReadOperation::DiffFiles { target: diff_target, tracked_only: !include_untracked })
         .await?;
-    let ReadResult::DiffFiles(files) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, DiffFiles(files), COMMAND);
     let selected: Vec<_> = files.into_iter().filter(|file| matches_path(file, &paths)).collect();
     let text = if selected.is_empty() && !paths.is_empty() {
         String::new()
@@ -515,9 +501,7 @@ async fn stats(
             tracked_only: !include_untracked,
         })
         .await?;
-    let ReadResult::DiffFiles(files) = listed else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(listed, DiffFiles(files), COMMAND);
     let selected: Vec<_> = files
         .iter()
         .filter(|file| matches_path(file, &paths))
@@ -589,8 +573,6 @@ pub(crate) async fn stat_entries(
             tracked_only: !include_untracked,
         })
         .await?;
-    let ReadResult::DiffStats(stats) = result else {
-        return Err(result_mismatch(command));
-    };
+    expect_read!(result, DiffStats(stats), command);
     Ok(stats)
 }

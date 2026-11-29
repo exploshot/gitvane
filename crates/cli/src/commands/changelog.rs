@@ -1,7 +1,7 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read};
 use crate::target::Target;
 use shared_errors::Error;
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "changelog";
 const INVALID_RANGE: &str = "range must be FROM..TO";
@@ -29,8 +29,6 @@ pub async fn run(target: &Target, range: &str) -> Result<Output, Failure> {
     let result = target
         .read(ReadOperation::Changelog { from_ref: from_ref.to_owned(), to_ref: to_ref.to_owned() })
         .await?;
-    let ReadResult::Changelog(report) = &result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(&result, Changelog(report), COMMAND);
     Output::new(COMMAND, &result, report.markdown.clone())
 }

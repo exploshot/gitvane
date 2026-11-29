@@ -1,12 +1,12 @@
 use crate::commands::remote_worker::WorkerCommand;
 use crate::commands::transport::TokenArgs;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_errors::Error;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const LIST_ABOUT: &str = "List configured remotes";
@@ -122,9 +122,7 @@ fn mutation_output(
 
 async fn show(target: &Target, name: String) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::RemoteShow { name }).await?;
-    let ReadResult::RemoteShow(outcome) = &result else {
-        return Err(result_mismatch(SHOW_COMMAND));
-    };
+    expect_read!(&result, RemoteShow(outcome), SHOW_COMMAND);
     if outcome.exit_code != crate::reply::EXIT_SUCCESS {
         return Err(Failure::GitProcess {
             error: Box::new(Error::Git {
@@ -142,9 +140,7 @@ async fn show(target: &Target, name: String) -> Result<Output, Failure> {
 
 async fn list(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::Remotes {}).await?;
-    let ReadResult::Remotes(remotes) = &result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(&result, Remotes(remotes), LIST_COMMAND);
     Output::new(LIST_COMMAND, &result, views::remotes(remotes))
 }
 

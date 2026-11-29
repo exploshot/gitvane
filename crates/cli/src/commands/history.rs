@@ -1,4 +1,4 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::{Args, Subcommand};
@@ -7,7 +7,7 @@ use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScop
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const PURGE_COMMAND: &str = "history.purge";
 const UNDO_COMMAND: &str = "history.purge_undo";
@@ -140,9 +140,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
         }
         HistoryCommand::Purges => {
             let result = target.read(ReadOperation::HistoryPurges {}).await?;
-            let ReadResult::HistoryPurges(manifests) = &result else {
-                return Err(result_mismatch(LIST_COMMAND));
-            };
+            expect_read!(&result, HistoryPurges(manifests), LIST_COMMAND);
             Output::new(LIST_COMMAND, &result, views::history_purges(manifests))
         }
     }

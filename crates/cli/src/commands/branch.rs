@@ -1,5 +1,5 @@
 use crate::commands::integrate::{self, IntegrateCommand};
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -557,9 +557,7 @@ async fn hygiene_report(
     stale_after_days: u32,
 ) -> Result<shared_types::BranchHygieneReport, Failure> {
     let result = target.read(ReadOperation::BranchHygiene { base_ref, stale_after_days }).await?;
-    let ReadResult::BranchHygiene(report) = result else {
-        return Err(result_mismatch(HYGIENE_COMMAND));
-    };
+    expect_read!(result, BranchHygiene(report), HYGIENE_COMMAND);
     Ok(report)
 }
 
@@ -671,9 +669,7 @@ async fn cleanup_branches(
             dry_run,
         })
         .await?;
-    let ReadResult::PrepareBranchCleanup(preparation) = prepared else {
-        return Err(result_mismatch(HYGIENE_COMMAND));
-    };
+    expect_read!(prepared, PrepareBranchCleanup(preparation), HYGIENE_COMMAND);
     let run = workspace_runtime::branch_hygiene::execute_prepared_cleanup(
         &preparation,
         dry_run,
@@ -852,9 +848,7 @@ async fn list(target: &Target, contains: Option<String>) -> Result<Output, Failu
         None => ReadOperation::Branches {},
     };
     let result = target.read(operation).await?;
-    let ReadResult::Branches(branches) = &result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(&result, Branches(branches), LIST_COMMAND);
     Output::new(LIST_COMMAND, &result, views::branches(branches))
 }
 

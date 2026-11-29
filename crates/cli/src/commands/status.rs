@@ -1,6 +1,6 @@
 use crate::data_dir;
 use crate::quote::push_quoted;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read};
 use crate::target::{PathDisplay, Target};
 use crate::views;
 use serde::Serialize;
@@ -29,9 +29,7 @@ struct StatusReport<'a> {
 
 pub async fn run(target: &Target, short: bool) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::Status {}).await?;
-    let ReadResult::Status(status) = &result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(&result, Status(status), COMMAND);
     let profile_writer = derive_profile_writer_state(target.daemon_runtime()).await;
     let engine_metrics = engine_metrics()?;
     let paths = target.path_display()?;

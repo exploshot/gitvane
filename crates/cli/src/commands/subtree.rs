@@ -1,11 +1,11 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubtreeAddRequest, SubtreePullRequest, SubtreePushRequest};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const LIST_COMMAND: &str = "subtree.list";
 const ADD_COMMAND: &str = "subtree.add";
@@ -56,9 +56,7 @@ pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<
     match command {
         SubtreeCommand::List => {
             let result = target.read(ReadOperation::Subtrees {}).await?;
-            let ReadResult::Subtrees(listing) = &result else {
-                return Err(result_mismatch(LIST_COMMAND));
-            };
+            expect_read!(&result, Subtrees(listing), LIST_COMMAND);
             Output::new(LIST_COMMAND, &result, views::subtrees(listing))
         }
         SubtreeCommand::Add { prefix, remote_url, git_ref, squash } => {

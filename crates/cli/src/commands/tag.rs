@@ -1,11 +1,11 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_types::{TagAnnotation, TagCreateRequest};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const LIST_ABOUT: &str = "List tags";
 const DELETE_ABOUT: &str = "Delete a tag";
@@ -41,9 +41,7 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
     match command {
         TagCommand::List => {
             let result = target.read(ReadOperation::Tags {}).await?;
-            let ReadResult::Tags(tags) = &result else {
-                return Err(result_mismatch(LIST_COMMAND));
-            };
+            expect_read!(&result, Tags(tags), LIST_COMMAND);
             Output::new(LIST_COMMAND, &result, views::tags(tags))
         }
         TagCommand::Delete { name } => {

@@ -385,6 +385,16 @@ pub fn result_mismatch(command: &'static str) -> Failure {
     })
 }
 
+macro_rules! expect_read {
+    ($result:expr, $variant:ident($binding:pat), $command:expr) => {
+        let workspace_runtime::reads::ReadResult::$variant($binding) = $result else {
+            return Err($crate::reply::result_mismatch($command));
+        };
+    };
+}
+
+pub(crate) use expect_read;
+
 #[derive(Serialize)]
 pub struct OperationResult<T> {
     pub operation: &'static str,

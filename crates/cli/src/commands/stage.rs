@@ -1,5 +1,5 @@
 use crate::parse_text;
-use crate::reply::{Failure, Output};
+use crate::reply::{Failure, Output, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
@@ -9,7 +9,7 @@ use shared_types::{DiffFile, DiffTarget, HunkSelection, WorkingTreeStatus};
 use std::future::Future;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_refreshed_selection, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const STAGE_COMMAND: &str = "stage";
 const UNSTAGE_COMMAND: &str = "unstage";
@@ -92,9 +92,7 @@ pub async fn stage(
 }
 
 async fn stage_tracked(target: &Target) -> Result<Output, Failure> {
-    let ReadResult::Status(status) = target.read(ReadOperation::Status {}).await? else {
-        return Err(crate::reply::result_mismatch(STAGE_COMMAND));
-    };
+    expect_read!(target.read(ReadOperation::Status {}).await?, Status(status), STAGE_COMMAND);
     let paths: Vec<String> = status
         .entries
         .into_iter()
@@ -261,9 +259,7 @@ async fn read_hunk_file(path: &str, target: &Target, staged: bool) -> Result<Dif
     let result =
         target.read(ReadOperation::DiffFile { target: diff_target, path: path.to_owned() }).await?;
     let command = if staged { UNSTAGE_COMMAND } else { STAGE_COMMAND };
-    let ReadResult::DiffFile(file) = result else {
-        return Err(crate::reply::result_mismatch(command));
-    };
+    expect_read!(result, DiffFile(file), command);
     Ok(file)
 }
 

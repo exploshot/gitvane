@@ -1,5 +1,5 @@
 use crate::parse_text;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -17,7 +17,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const CONFIRM_REQUIRED: &str = "this operation requires --yes after reviewing its plan or diff";
 const INVALID_JSON: &str = "invalid structured request";
@@ -455,9 +455,7 @@ async fn file(
         FileCommand::Read { path } => {
             let path = target.path_argument(&path)?;
             let result = target.read(ReadOperation::WorkingFile { path }).await?;
-            let ReadResult::WorkingFile(file) = result else {
-                return Err(result_mismatch(FILE_READ));
-            };
+            expect_read!(result, WorkingFile(file), FILE_READ);
             let text = match &file {
                 WorkingFileRead::Editable { path, content, .. } => {
                     format!("{}\n{}", views::sanitize(path), crate::output::terminal_safe(content))
@@ -560,9 +558,7 @@ async fn patch(
         }
         PatchCommand::FromCommit { commit_oid } => {
             let result = target.read(ReadOperation::CommitPatch { commit_oid }).await?;
-            let ReadResult::CommitPatch(patch) = result else {
-                return Err(result_mismatch(PATCH_FROM_COMMIT));
-            };
+            expect_read!(result, CommitPatch(patch), PATCH_FROM_COMMIT);
             Output::new(PATCH_FROM_COMMIT, &patch, crate::output::terminal_safe(&patch))
         }
     }
@@ -579,35 +575,27 @@ async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> 
             let diff_target =
                 if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
             let result = target.read(ReadOperation::DiffFile { target: diff_target, path }).await?;
-            let ReadResult::DiffFile(file) = result else {
-                return Err(result_mismatch(DIFF_FILE));
-            };
+            expect_read!(result, DiffFile(file), DIFF_FILE);
             let text = views::diff_patch(std::slice::from_ref(&file));
             Output::new(DIFF_FILE, &file, text)
         }
         DiffCommand::Context { request } => {
             let request: DiffContextRequest = json_request(&request)?;
             let result = target.read(ReadOperation::DiffContext { request }).await?;
-            let ReadResult::DiffContext(lines) = result else {
-                return Err(result_mismatch(DIFF_CONTEXT));
-            };
+            expect_read!(result, DiffContext(lines), DIFF_CONTEXT);
             let text = structured_text(&lines)?;
             Output::new(DIFF_CONTEXT, &lines, text)
         }
         DiffCommand::Wip { target_ref } => {
             let result = target.read(ReadOperation::WorktreeWipDiff { target_ref }).await?;
-            let ReadResult::Diff(files) = result else {
-                return Err(result_mismatch(DIFF_WIP));
-            };
+            expect_read!(result, Diff(files), DIFF_WIP);
             let text = views::diff_patch(&files);
             Output::new(DIFF_WIP, &files, text)
         }
         DiffCommand::MergeBase { base_sha, head_sha } => {
             let result =
                 target.read(ReadOperation::ResolveMergeBase { base_sha, head_sha }).await?;
-            let ReadResult::ResolveMergeBase(oid) = result else {
-                return Err(result_mismatch(DIFF_MERGE_BASE));
-            };
+            expect_read!(result, ResolveMergeBase(oid), DIFF_MERGE_BASE);
             Output::new(DIFF_MERGE_BASE, &oid, format!("{}\n", views::sanitize(&oid)))
         }
     }
@@ -621,9 +609,7 @@ async fn hunk(command: HunkCommand, target: &Target) -> Result<Output, Failure> 
     let result = target
         .read(ReadOperation::DiffFile { target: DiffTarget::WorkdirToIndex, path: path.clone() })
         .await?;
-    let ReadResult::DiffFile(file) = result else {
-        return Err(result_mismatch(HUNK_DISCARD));
-    };
+    expect_read!(result, DiffFile(file), HUNK_DISCARD);
     let selection = resolve_selection(&id, &file)?;
     let result = target.mutate(MutationOperation::DiscardHunk { selection }).await?;
     let MutationResult::DiscardHunk(()) = result else {
@@ -647,9 +633,7 @@ async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Ou
         HistoryEditCommand::Preview { operation } => {
             let operation: DestructiveOperation = json_request(&operation)?;
             let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
-            let ReadResult::DestructivePreview(preview) = result else {
-                return Err(result_mismatch(HISTORY_PREVIEW));
-            };
+            expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
             let text = structured_text(&preview)?;
             Output::new(HISTORY_PREVIEW, &preview, text)
         }
@@ -668,9 +652,7 @@ async fn rebase(
             let digest = format!("{:x}", Sha256::digest(plan.as_bytes()));
             let plan: RebasePlan = json_request(&plan)?;
             let result = target.read(ReadOperation::ParseRebase { plan }).await?;
-            let ReadResult::ParseRebase(plan) = result else {
-                return Err(result_mismatch(REBASE_PARSE));
-            };
+            expect_read!(result, ParseRebase(plan), REBASE_PARSE);
             let text = views::rebase_plan(&plan);
             Ok(Output::new(REBASE_PARSE, &plan, text)?.with_content_digest(digest))
         }

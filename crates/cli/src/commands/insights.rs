@@ -21,7 +21,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use super::history::RefSelection;
 use crate::GlobalArgs;
 use crate::data_dir;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views::sanitize;
 use workspace_runtime::message_insights::SAMPLE_LIMIT;
@@ -95,9 +95,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
         Ok(indexed) => indexed,
         Err(error) => return activity_read_failure(error),
     };
-    let ReadResult::CommitIndexStatus(mut status) = indexed else {
-        return Err(result_mismatch(ACTIVITY_COMMAND));
-    };
+    expect_read!(indexed, CommitIndexStatus(mut status), ACTIVITY_COMMAND);
     while !status.is_complete {
         let progress = match target
             .read(ReadOperation::CommitIndexProgress { snapshot: status.snapshot.clone() })
@@ -108,9 +106,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
                 return activity_read_failure(error);
             }
         };
-        let ReadResult::CommitIndexProgress(next) = progress else {
-            return Err(result_mismatch(ACTIVITY_COMMAND));
-        };
+        expect_read!(progress, CommitIndexProgress(next), ACTIVITY_COMMAND);
         status = next;
         if !status.is_complete {
             tokio::time::sleep(ACTIVITY_PROGRESS_POLL).await;
@@ -121,9 +117,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
         let query = query.clone();
         async move {
             let read = target.read(ReadOperation::RepositoryActivity { snapshot, query }).await?;
-            let ReadResult::RepositoryActivity(activity) = read else {
-                return Err(result_mismatch(ACTIVITY_COMMAND));
-            };
+            expect_read!(read, RepositoryActivity(activity), ACTIVITY_COMMAND);
             Ok(activity)
         }
     })
@@ -367,9 +361,7 @@ async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Fai
         Some(_) => return Ok(unavailable_ci(CiInsightsUnavailableReason::NoCheckHistory)),
         None => {
             let status = target.read(ReadOperation::Status {}).await?;
-            let ReadResult::Status(status) = status else {
-                return Err(result_mismatch(CI_COMMAND));
-            };
+            expect_read!(status, Status(status), CI_COMMAND);
             let Some(head) = status.head_sha else {
                 return Ok(unavailable_ci(CiInsightsUnavailableReason::NoCheckHistory));
             };
@@ -571,9 +563,7 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
                     }
                     Err(error) => return Err(error),
                 };
-            let ReadResult::HistorySize(outcome) = result else {
-                return Err(result_mismatch(SIZE_COMMAND));
-            };
+            expect_read!(result, HistorySize(outcome), SIZE_COMMAND);
             output(&outcome)
         }
     }
@@ -665,9 +655,7 @@ pub async fn read(target: &Target, message: Option<String>) -> Result<MessageIns
                 }
                 Err(error) => return Err(error),
             };
-        let ReadResult::MessageInsights(report) = result else {
-            return Err(result_mismatch(COMMAND));
-        };
+        expect_read!(result, MessageInsights(report), COMMAND);
         if report.history_complete
             || report.sampled_commits >= SAMPLE_LIMIT as usize
             || Instant::now() >= deadline
@@ -879,9 +867,7 @@ fn window_start(since: Option<i64>) -> Result<i64, Error> {
 
 async fn ownership_provider_kind(target: &Target) -> Result<Option<ProviderKind>, Failure> {
     let result = target.read(ReadOperation::ResolveRepositoryProviderLink {}).await?;
-    let ReadResult::ResolveRepositoryProviderLink(remotes) = result else {
-        return Err(result_mismatch(OWNERS_COMMAND));
-    };
+    expect_read!(result, ResolveRepositoryProviderLink(remotes), OWNERS_COMMAND);
     let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
     gitvane_core::repository_provider_links::resolve_ownership_provider_kind(&sql, &remotes)
         .await
@@ -898,9 +884,7 @@ pub async fn run_history(command: InsightsCommand, target: &Target) -> Result<Ou
                     Ok(result) => result,
                     Err(error) => return unavailable_for_hotspots(error),
                 };
-            let ReadResult::FileHotspots(hotspots) = result else {
-                return Err(result_mismatch(HOTSPOTS_COMMAND));
-            };
+            expect_read!(result, FileHotspots(hotspots), HOTSPOTS_COMMAND);
             present(hotspots)
         }
         InsightsCommand::Owners { since } => {
@@ -916,9 +900,7 @@ pub async fn run_history(command: InsightsCommand, target: &Target) -> Result<Ou
                 Ok(result) => result,
                 Err(error) => return unavailable_for_owners(error),
             };
-            let ReadResult::OwnershipGaps(gaps) = result else {
-                return Err(result_mismatch(OWNERS_COMMAND));
-            };
+            expect_read!(result, OwnershipGaps(gaps), OWNERS_COMMAND);
             present_owners(gaps)
         }
         InsightsCommand::Coupling { path } => coupling(path, target).await,

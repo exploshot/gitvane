@@ -1,6 +1,6 @@
 use crate::commands::insights;
 use crate::parse_text;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
@@ -8,7 +8,7 @@ use git_engine::current_author_signature;
 use shared_errors::Error;
 use shared_types::{CommitRequest, MessageAvailability, MessageWarning};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "commit";
 const MESSAGE_HELP: &str = "Commit message";
@@ -59,9 +59,7 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
         (None, None)
     };
     let identity_result = target.read(ReadOperation::CommitIdentity {}).await?;
-    let ReadResult::CommitIdentity(identity) = &identity_result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(&identity_result, CommitIdentity(identity), COMMAND);
     let identity = match identity {
         Some(identity) => identity.clone(),
         None => return Err(Error::Validation { reason: NO_IDENTITY.to_owned() }.into()),

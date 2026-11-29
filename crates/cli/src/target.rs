@@ -1,7 +1,7 @@
 use crate::GlobalArgs;
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
-use crate::reply::{Failure, result_mismatch};
+use crate::reply::{Failure, expect_read, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::remote_routing::settle_read;
@@ -409,9 +409,7 @@ impl Target {
                                     paths: vec![path.to_owned()],
                                 })
                                 .await?;
-                            let ReadResult::StatusSnapshot(snapshot) = result else {
-                                return Err(result_mismatch(PATH_ARGUMENT_OPERATION));
-                            };
+                            expect_read!(result, StatusSnapshot(snapshot), PATH_ARGUMENT_OPERATION);
                             let identity = snapshot
                                 .identities
                                 .into_iter()
@@ -1384,9 +1382,7 @@ impl Local {
             return Ok(result);
         }
         if matches!(&operation, ReadOperation::CommitIndexStatus { .. }) {
-            let ReadResult::CommitIndexStatus(started) = self.read(operation).await? else {
-                return Err(result_mismatch(READ_COMMAND));
-            };
+            expect_read!(self.read(operation).await?, CommitIndexStatus(started), READ_COMMAND);
             let completed = self.wait_history(&started.snapshot).await?;
             return Ok(ReadResult::CommitIndexStatus(completed));
         }
@@ -1424,9 +1420,7 @@ impl Local {
         let started = self
             .read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false })
             .await?;
-        let ReadResult::CommitIndexStatus(started) = started else {
-            return Err(result_mismatch(READ_COMMAND));
-        };
+        expect_read!(started, CommitIndexStatus(started), READ_COMMAND);
         if started.snapshot != *snapshot {
             return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
         }
@@ -1442,9 +1436,7 @@ impl Local {
             let result = self
                 .read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
                 .await?;
-            let ReadResult::CommitIndexProgress(progress) = result else {
-                return Err(result_mismatch(READ_COMMAND));
-            };
+            expect_read!(result, CommitIndexProgress(progress), READ_COMMAND);
             if progress.is_complete {
                 return Ok(progress);
             }

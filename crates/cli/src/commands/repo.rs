@@ -1,7 +1,7 @@
 use crate::GlobalArgs;
 use crate::data_dir;
 use crate::live_client;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -22,7 +22,7 @@ use std::time::Duration;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::operational_repository;
 use workspace_runtime::operational_settings;
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::recent_repositories::RemoteSessions;
 use workspace_runtime::repository_registry::LabelPolicy;
 use workspace_runtime::repository_scope::{RepositoryScope, repository_identity_from_directory};
@@ -1177,13 +1177,9 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 Target::Remote(_) => (None, Some(target.repository_path()?.to_owned())),
             };
             let result = target.read(ReadOperation::CommitIdentity {}).await?;
-            let ReadResult::CommitIdentity(commit) = result else {
-                return Err(result_mismatch(IDENTITY_COMMAND));
-            };
+            expect_read!(result, CommitIdentity(commit), IDENTITY_COMMAND);
             let result = target.read(ReadOperation::ChangeToken {}).await?;
-            let ReadResult::ChangeToken(change_token) = result else {
-                return Err(result_mismatch(IDENTITY_COMMAND));
-            };
+            expect_read!(result, ChangeToken(change_token), IDENTITY_COMMAND);
             let identity = IdentityResult { repository, repository_path, commit, change_token };
             let text = match (&identity.repository, &identity.repository_path) {
                 (Some(repository), _) => format!("{repository}\n"),
@@ -1196,9 +1192,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             if paths.is_empty() {
                 let worktree_path = target.repository_path()?.to_owned();
                 let result = target.read(ReadOperation::WorktreeState { worktree_path }).await?;
-                let ReadResult::WorktreeState(state) = result else {
-                    return Err(result_mismatch(STATE_COMMAND));
-                };
+                expect_read!(result, WorktreeState(state), STATE_COMMAND);
                 let status = if state.worktree.unavailable_reason.is_some() {
                     UNAVAILABLE
                 } else {
@@ -1215,9 +1209,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 .map(|path| target.worktree_read_path_argument(path))
                 .collect::<Result<Vec<_>, _>>()?;
             let result = target.read(ReadOperation::WorktreeStates { paths }).await?;
-            let ReadResult::WorktreeStates(states) = result else {
-                return Err(result_mismatch(STATE_COMMAND));
-            };
+            expect_read!(result, WorktreeStates(states), STATE_COMMAND);
             let text = states
                 .iter()
                 .map(|read| {
@@ -1292,9 +1284,7 @@ async fn watch(target: &Target, timeout_seconds: u64) -> Result<Output, Failure>
         None
     } else {
         let result = target.read(ReadOperation::ChangeToken {}).await?;
-        let ReadResult::ChangeToken(token) = result else {
-            return Err(result_mismatch(WATCH_COMMAND));
-        };
+        expect_read!(result, ChangeToken(token), WATCH_COMMAND);
         Some(token)
     };
     let result = WatchResult { subscription, event, change_token };

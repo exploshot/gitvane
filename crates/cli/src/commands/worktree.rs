@@ -1,4 +1,4 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -7,7 +7,7 @@ use shared_types::{WorktreeLockRequest, WorktreeRemoveWithBranchRequest};
 use std::path::Path;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::worktree_overview::summarize_worktrees;
 
 const LIST_ABOUT: &str = "List worktrees";
@@ -131,9 +131,7 @@ pub async fn run(
 
 async fn list(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::Worktrees {}).await?;
-    let ReadResult::Worktrees(worktrees) = &result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(&result, Worktrees(worktrees), LIST_COMMAND);
     Output::new(LIST_COMMAND, &result, views::worktrees(worktrees))
 }
 
@@ -398,9 +396,7 @@ fn derive_name(path: &str) -> Result<String, Failure> {
 async fn branch_name_at(target: &Target, path: &str) -> Result<String, Failure> {
     let result =
         target.read(ReadOperation::WorktreeState { worktree_path: path.to_owned() }).await?;
-    let ReadResult::WorktreeState(state) = &result else {
-        return Err(result_mismatch(REMOVE_COMMAND));
-    };
+    expect_read!(&result, WorktreeState(state), REMOVE_COMMAND);
     state
         .worktree
         .branch_name

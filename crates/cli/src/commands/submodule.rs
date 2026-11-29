@@ -1,12 +1,12 @@
 use crate::commands::transport::TokenArgs;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const LIST_COMMAND: &str = "submodule.list";
@@ -89,17 +89,13 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
     match command {
         SubmoduleCommand::List => {
             let result = target.read(ReadOperation::Submodules {}).await?;
-            let ReadResult::Submodules(listing) = &result else {
-                return Err(result_mismatch(LIST_COMMAND));
-            };
+            expect_read!(&result, Submodules(listing), LIST_COMMAND);
             Output::new(LIST_COMMAND, &result, views::submodules(listing))
         }
         SubmoduleCommand::Inspect { path } => {
             let submodule_path = target.subproject_path_argument(&path)?;
             let result = target.read(ReadOperation::SubmoduleInspection { submodule_path }).await?;
-            let ReadResult::SubmoduleInspection(inspection) = &result else {
-                return Err(result_mismatch(INSPECT_COMMAND));
-            };
+            expect_read!(&result, SubmoduleInspection(inspection), INSPECT_COMMAND);
             Output::new(INSPECT_COMMAND, &result, views::submodule_inspect(inspection))
         }
         SubmoduleCommand::Init { path } => {

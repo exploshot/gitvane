@@ -1,5 +1,5 @@
 use crate::parse_text;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::{Subcommand, ValueEnum};
@@ -11,7 +11,7 @@ use shared_types::{
 };
 use std::future::Future;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const PREVIEW_COMMAND: &str = "branch.integrate.preview";
 const RUN_COMMAND: &str = "branch.integrate.run";
@@ -253,9 +253,7 @@ async fn preview(
 ) -> Result<Output, Failure> {
     let result =
         target.read(ReadOperation::PreviewBranchIntegration { source_ref, target_ref }).await?;
-    let ReadResult::PreviewBranchIntegration(preview) = result else {
-        return Err(result_mismatch(PREVIEW_COMMAND));
-    };
+    expect_read!(result, PreviewBranchIntegration(preview), PREVIEW_COMMAND);
     Output::new(PREVIEW_COMMAND, &preview, preview_text(&preview))
 }
 
@@ -302,9 +300,7 @@ async fn integrate(target: &Target, request: BranchIntegrationRequest) -> Result
 
 async fn sessions(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::BranchIntegrationSessions {}).await?;
-    let ReadResult::BranchIntegrationSessions(sessions) = result else {
-        return Err(result_mismatch(SESSIONS_COMMAND));
-    };
+    expect_read!(result, BranchIntegrationSessions(sessions), SESSIONS_COMMAND);
     session_listing_with(
         sessions,
         |session| async move { remaining_conflicts(target, &session).await },
@@ -372,9 +368,7 @@ async fn current_session(target: &Target, json: &str) -> Result<BranchIntegratio
         .into());
     }
     let result = target.read(ReadOperation::BranchIntegrationSessions {}).await?;
-    let ReadResult::BranchIntegrationSessions(sessions) = result else {
-        return Err(result_mismatch(SESSIONS_COMMAND));
-    };
+    expect_read!(result, BranchIntegrationSessions(sessions), SESSIONS_COMMAND);
     sessions
         .into_iter()
         .find(|current| current == &session)
@@ -396,9 +390,7 @@ async fn moved(
             limit,
         })
         .await?;
-    let ReadResult::BranchIntegrationMovedCommits(ids) = result else {
-        return Err(result_mismatch(MOVED_COMMAND));
-    };
+    expect_read!(result, BranchIntegrationMovedCommits(ids), MOVED_COMMAND);
     let text = if ids.is_empty() {
         "No moved commits\n".to_owned()
     } else {
@@ -425,9 +417,7 @@ async fn remaining_conflicts(
             pause: session.pause.clone(),
         })
         .await?;
-    let ReadResult::BranchIntegrationConflicts(conflicts) = result else {
-        return Err(result_mismatch(CONFLICTS_COMMAND));
-    };
+    expect_read!(result, BranchIntegrationConflicts(conflicts), CONFLICTS_COMMAND);
     Ok(conflicts)
 }
 
@@ -489,9 +479,7 @@ async fn undo_preview(
             previous_oid: previous_oid.clone(),
         })
         .await?;
-    let ReadResult::PreviewBranchIntegrationUndo(()) = result else {
-        return Err(result_mismatch(UNDO_PREVIEW_COMMAND));
-    };
+    expect_read!(result, PreviewBranchIntegrationUndo(()), UNDO_PREVIEW_COMMAND);
     let text = format!(
         "Undo integration on {}: {} -> {}\n",
         views::sanitize(&branch_ref),

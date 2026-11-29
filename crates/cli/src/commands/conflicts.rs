@@ -1,5 +1,5 @@
 use crate::parse_text;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -11,7 +11,7 @@ use shared_types::{
 };
 use std::borrow::Cow;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const LIST_ABOUT: &str = "List unresolved merge conflicts";
 const RESOLVE_ABOUT: &str = "Resolve a conflicted path with ours or theirs";
@@ -189,14 +189,10 @@ pub async fn run(command: ConflictsCommand, target: &Target) -> Result<Output, F
 
 async fn list(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::MergeConflicts {}).await?;
-    let ReadResult::MergeConflicts(conflicts) = &result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(&result, MergeConflicts(conflicts), LIST_COMMAND);
     check_conflict_content_size(conflicts)?;
     let paths_result = target.read(ReadOperation::StructuralMergePaths {}).await?;
-    let ReadResult::StructuralMergePaths(paths) = paths_result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(paths_result, StructuralMergePaths(paths), LIST_COMMAND);
     let display = target.path_display()?;
     let text = views::conflicts_list(conflicts, &paths, &display)?;
     let rendered = CliConflictResult {

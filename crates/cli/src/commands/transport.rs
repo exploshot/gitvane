@@ -1,4 +1,4 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
@@ -12,7 +12,7 @@ use shared_types::{
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const FETCH_COMMAND: &str = "fetch";
@@ -135,9 +135,7 @@ pub async fn fetch(
     };
     let configured =
         target.read(ReadOperation::ConfiguredFetchRefspecs { remote_name: remote.clone() }).await?;
-    let ReadResult::ConfiguredFetchRefspecs(refspecs) = configured else {
-        return Err(result_mismatch(FETCH_COMMAND));
-    };
+    expect_read!(configured, ConfiguredFetchRefspecs(refspecs), FETCH_COMMAND);
     if refspecs.is_empty() {
         return Err(Error::Validation { reason: FETCH_REFSPEC_REQUIRED.to_owned() }.into());
     }
@@ -159,9 +157,7 @@ pub async fn pull(
         Some(policy) => (policy.into(), false),
         None => {
             let configured = target.read(ReadOperation::ConfiguredPullPolicy {}).await?;
-            let ReadResult::ConfiguredPullPolicy(configured_policy) = configured else {
-                return Err(result_mismatch(PULL_COMMAND));
-            };
+            expect_read!(configured, ConfiguredPullPolicy(configured_policy), PULL_COMMAND);
             match configured_policy {
                 Some(policy) => (policy, false),
                 None => (PullPolicy::FastForwardOnly, true),
@@ -219,9 +215,7 @@ pub async fn push(
         }
         _ => {
             let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
-            let ReadResult::ConfiguredPushTarget(configured) = configured else {
-                return Err(result_mismatch(PUSH_COMMAND));
-            };
+            expect_read!(configured, ConfiguredPushTarget(configured), PUSH_COMMAND);
             let request = PushRefspecRequest {
                 remote_name: configured.remote_name,
                 source_branch: configured.source_branch,
@@ -240,16 +234,12 @@ pub async fn push_all_remotes(
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let remotes = target.read(ReadOperation::Remotes {}).await?;
-    let ReadResult::Remotes(remotes) = remotes else {
-        return Err(result_mismatch(PUSH_ALL_REMOTES_COMMAND));
-    };
+    expect_read!(remotes, Remotes(remotes), PUSH_ALL_REMOTES_COMMAND);
     if remotes.is_empty() {
         return Err(Error::Validation { reason: NO_PUSH_REMOTES.to_owned() }.into());
     }
     let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
-    let ReadResult::ConfiguredPushTarget(configured) = configured else {
-        return Err(result_mismatch(PUSH_ALL_REMOTES_COMMAND));
-    };
+    expect_read!(configured, ConfiguredPushTarget(configured), PUSH_ALL_REMOTES_COMMAND);
     let token_identity =
         if token.selected() { target.push_identity(&configured.remote_name)? } else { None };
     let no_token = TokenArgs::default();
@@ -275,9 +265,7 @@ pub async fn push_all_remotes(
                 let checked = target
                     .read(ReadOperation::PushMappedRemote { remote_name: remote.name.clone() })
                     .await?;
-                let ReadResult::PushMappedRemote(()) = checked else {
-                    return Err(result_mismatch(PUSH_ALL_REMOTES_COMMAND));
-                };
+                expect_read!(checked, PushMappedRemote(()), PUSH_ALL_REMOTES_COMMAND);
             }
             let remote_token = match &token_identity {
                 Some(identity)
@@ -338,9 +326,7 @@ fn split_push_refspec(branch: String) -> Result<(String, String), Failure> {
 
 async fn push_branch_refs(target: &Target) -> Result<Vec<BranchRef>, Failure> {
     let result = target.read(ReadOperation::BranchRefs {}).await?;
-    let ReadResult::Branches(branches) = result else {
-        return Err(result_mismatch(PUSH_COMMAND));
-    };
+    expect_read!(result, Branches(branches), PUSH_COMMAND);
     Ok(branches.into_iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch)).collect())
 }
 

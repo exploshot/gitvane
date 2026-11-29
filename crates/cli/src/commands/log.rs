@@ -1,5 +1,5 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views::{self, short_sha};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -20,7 +20,7 @@ const BLAME_COMMAND: &str = "blame";
 pub async fn follow(target: &Target, path: &str) -> Result<Output, Failure> {
     let path = target.path_argument(path)?;
     let result = target.read(ReadOperation::FileHistory { path, revision: None }).await?;
-    let ReadResult::FileHistory(entries) = result else { return Err(result_mismatch(COMMAND)) };
+    expect_read!(result, FileHistory(entries), COMMAND);
     let text = entries
         .iter()
         .map(|entry| {
@@ -40,7 +40,7 @@ pub async fn blame(target: &Target, path: &str, revision: Option<&str>) -> Resul
     let result = target
         .read(ReadOperation::FileBlame { path, revision: revision.map(str::to_owned) })
         .await?;
-    let ReadResult::FileBlame(blame) = result else { return Err(result_mismatch(BLAME_COMMAND)) };
+    expect_read!(result, FileBlame(blame), BLAME_COMMAND);
     let text = blame
         .lines
         .iter()
@@ -134,9 +134,7 @@ pub async fn search(
     oneline: bool,
 ) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::HistorySearch { request }).await?;
-    let ReadResult::HistorySearch(outcome) = &result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(&result, HistorySearch(outcome), COMMAND);
     let mut text = outcome
         .hits
         .iter()
@@ -298,9 +296,7 @@ async fn path_history(
             positive.push(resolve_revision(target, COMMAND, "HEAD").await?);
         } else {
             let result = target.read(ReadOperation::BranchRefs {}).await?;
-            let ReadResult::Branches(branches) = result else {
-                return Err(result_mismatch(COMMAND));
-            };
+            expect_read!(result, Branches(branches), COMMAND);
             positive.extend(branches.into_iter().map(|branch| branch.target_sha));
         }
     }
@@ -752,9 +748,7 @@ async fn seed_filter(
 
 async fn decorations(target: &Target) -> Result<HashMap<String, Vec<String>>, Failure> {
     let result = target.read(ReadOperation::BranchRefs {}).await?;
-    let ReadResult::Branches(branches) = &result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(&result, Branches(branches), COMMAND);
     let mut ordered: Vec<&BranchRef> = branches.iter().collect();
     ordered.sort_by(|left, right| {
         (kind_rank(left.kind), &left.name).cmp(&(kind_rank(right.kind), &right.name))

@@ -1,6 +1,6 @@
 use crate::commands::revision::resolve_revision;
 use crate::parse_text;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -84,9 +84,7 @@ async fn plan(target: &Target, upstream: &str) -> Result<Output, Failure> {
     let upstream_oid = resolve_revision(target, PLAN_COMMAND, upstream).await?;
     let head_oid = resolve_revision(target, PLAN_COMMAND, HEAD_ALIAS).await?;
     let result = target.read(ReadOperation::BuildRebase { upstream_oid, head_oid }).await?;
-    let ReadResult::BuildRebase(built) = &result else {
-        return Err(result_mismatch(PLAN_COMMAND));
-    };
+    expect_read!(&result, BuildRebase(built), PLAN_COMMAND);
     let text = views::rebase_plan(built);
     Output::new(PLAN_COMMAND, &result, text)
 }
@@ -95,9 +93,7 @@ async fn availability(target: &Target, upstream: &str) -> Result<Output, Failure
     let upstream_oid = resolve_revision(target, AVAILABILITY_COMMAND, upstream).await?;
     let head_oid = resolve_revision(target, AVAILABILITY_COMMAND, HEAD_ALIAS).await?;
     let result = target.read(ReadOperation::RebaseAvailability { upstream_oid, head_oid }).await?;
-    let ReadResult::RebaseAvailability(availability) = &result else {
-        return Err(result_mismatch(AVAILABILITY_COMMAND));
-    };
+    expect_read!(&result, RebaseAvailability(availability), AVAILABILITY_COMMAND);
     let text = views::rebase_availability(availability);
     Output::new(AVAILABILITY_COMMAND, &result, text)
 }
@@ -125,15 +121,13 @@ async fn run_rebase(
 
 async fn paused(target: &Target, command: &'static str) -> Result<Option<RebasePause>, Failure> {
     let progress = target.read(ReadOperation::InProgressOperations {}).await?;
-    let ReadResult::InProgressOperations(InProgressOperations { rebasing: native_active, .. }) =
+    expect_read!(&result, InProgressOperations(InProgressOperations { rebasing: native_active, .. }) =
         progress
     else {
         return Err(result_mismatch(command));
     };
     let result = target.read(ReadOperation::RebaseRecoveries {}).await?;
-    let ReadResult::RebaseRecoveries(listing) = &result else {
-        return Err(result_mismatch(command));
-    };
+    let ReadResult::RebaseRecoveries(listing), command);
     if native_active {
         if listing.entries.iter().any(|entry| {
             matches!(entry, RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort)
@@ -206,9 +200,7 @@ async fn skip_rebase(target: &Target) -> Result<Output, Failure> {
 
 async fn recoveries(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::RebaseRecoveries {}).await?;
-    let ReadResult::RebaseRecoveries(listing) = &result else {
-        return Err(result_mismatch(RECOVERIES_COMMAND));
-    };
+    expect_read!(&result, RebaseRecoveries(listing), RECOVERIES_COMMAND);
     let text = views::rebase_recoveries(listing);
     Output::new(RECOVERIES_COMMAND, &result, text)
 }

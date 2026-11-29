@@ -1,4 +1,4 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::{Subcommand, ValueEnum};
@@ -12,7 +12,7 @@ use shared_types::{
     CommitNode, GraphCursor, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
     GraphLayoutEdge, GraphLayoutRow, GraphPageRequest, GraphSeedFilter, GraphTruncation,
 };
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "graph";
 const INITIAL_COMMAND: &str = "graph.initial";
@@ -258,14 +258,10 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
                 })
                 .transpose()?;
             let result = target.read(ReadOperation::CommitGraph { seed_filter }).await?;
-            let ReadResult::CommitGraph(nodes) = result else {
-                return Err(result_mismatch(INITIAL_COMMAND));
-            };
+            expect_read!(result, CommitGraph(nodes), INITIAL_COMMAND);
             let graph = workspace_runtime::graph_layout::commit_graph(nodes, pinned.as_deref());
             let refs = target.read(ReadOperation::BranchRefs {}).await?;
-            let ReadResult::Branches(branches) = &refs else {
-                return Err(result_mismatch(INITIAL_COMMAND));
-            };
+            expect_read!(&refs, Branches(branches), INITIAL_COMMAND);
             let refs_by_sha = views::graph_ref_index(branches);
             let text = views::graph(&graph.nodes, &graph.layout, &refs_by_sha, &[])?;
             Output::new(INITIAL_COMMAND, &graph, text)
@@ -275,9 +271,7 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
             let result = target
                 .indexed_read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed }, None)
                 .await?;
-            let ReadResult::CommitIndexStatus(status) = result else {
-                return Err(result_mismatch(INDEX_STATUS_COMMAND));
-            };
+            expect_read!(result, CommitIndexStatus(status), INDEX_STATUS_COMMAND);
             Output::new(
                 INDEX_STATUS_COMMAND,
                 &status,
@@ -291,9 +285,7 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
                     seed_filter(solo_ref, hidden_ref),
                 )
                 .await?;
-            let ReadResult::CommitIndexProgress(status) = result else {
-                return Err(result_mismatch(INDEX_PROGRESS_COMMAND));
-            };
+            expect_read!(result, CommitIndexProgress(status), INDEX_PROGRESS_COMMAND);
             Output::new(
                 INDEX_PROGRESS_COMMAND,
                 &status,
@@ -310,9 +302,7 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
                     seed_filter(solo_ref, hidden_ref),
                 )
                 .await?;
-            let ReadResult::CommitRange(range) = result else {
-                return Err(result_mismatch(RANGE_COMMAND));
-            };
+            expect_read!(result, CommitRange(range), RANGE_COMMAND);
             Output::new(
                 RANGE_COMMAND,
                 &range,
@@ -326,9 +316,7 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
                     seed_filter(solo_ref, hidden_ref),
                 )
                 .await?;
-            let ReadResult::CommitPosition(position) = result else {
-                return Err(result_mismatch(POSITION_COMMAND));
-            };
+            expect_read!(result, CommitPosition(position), POSITION_COMMAND);
             let text = match position {
                 Some(index) => format!("{index}\n"),
                 None => COMMIT_ABSENT.to_owned(),
@@ -346,9 +334,7 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
                 Ok(result) => result,
                 Err(error) => return unavailable_insight(GraphInsightKind::DateMap, error),
             };
-            let ReadResult::GraphDateMap(map) = result else {
-                return Err(result_mismatch(DATE_MAP_COMMAND));
-            };
+            expect_read!(result, GraphDateMap(map), DATE_MAP_COMMAND);
             date_map_output(GraphDateMapOutcome::Ready(map))
         }
         GraphCommand::DateSelection {
@@ -368,9 +354,7 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
                 Ok(result) => result,
                 Err(error) => return unavailable_insight(GraphInsightKind::DateSelection, error),
             };
-            let ReadResult::GraphDateSelection(selection) = result else {
-                return Err(result_mismatch(DATE_SELECTION_COMMAND));
-            };
+            expect_read!(result, GraphDateSelection(selection), DATE_SELECTION_COMMAND);
             date_selection_output(GraphDateSelectionOutcome::Ready(selection))
         }
         GraphCommand::HeatRange { snapshot, start, count, metric, solo_ref, hidden_ref } => {
@@ -384,9 +368,7 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
                 Ok(result) => result,
                 Err(error) => return unavailable_insight(GraphInsightKind::HeatRange, error),
             };
-            let ReadResult::GraphHeatRange(range) = result else {
-                return Err(result_mismatch(HEAT_RANGE_COMMAND));
-            };
+            expect_read!(result, GraphHeatRange(range), HEAT_RANGE_COMMAND);
             heat_output(GraphHeatRangeOutcome::Ready(range))
         }
     }
@@ -431,14 +413,10 @@ pub async fn run(
         },
     };
     let result = target.read(ReadOperation::GraphPage { request }).await?;
-    let ReadResult::GraphPage(page) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, GraphPage(page), COMMAND);
     let next_cursor = page.next_cursor.as_ref().map(super::log::cursor_hint);
     let refs = target.read(ReadOperation::BranchRefs {}).await?;
-    let ReadResult::Branches(branches) = &refs else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(&refs, Branches(branches), COMMAND);
     let refs_by_sha = views::graph_ref_index(branches);
     let mut text = views::graph(&page.nodes, &page.layout, &refs_by_sha, &page.opening_rails)?;
     let nodes = page

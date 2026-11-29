@@ -62,6 +62,7 @@ pub fn layer_build(
             None,
             None,
             form.fields()
+                .into_iter()
                 .map(|field| {
                     div().py_3().child(field_row(form, field, on_action)).into_any_element()
                 })

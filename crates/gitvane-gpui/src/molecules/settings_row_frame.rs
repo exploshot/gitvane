@@ -29,7 +29,7 @@ pub fn settings_row_frame(
         .py_3()
         .child(
             v_flex()
-                .flex_grow()
+                .flex_grow(theme::SETTINGS_ROW_DETAIL_GROW)
                 .flex_basis(px(theme::SETTINGS_ROW_DETAIL_BASIS_PX))
                 .gap_1()
                 .min_w_0()

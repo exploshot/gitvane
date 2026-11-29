@@ -5,8 +5,9 @@ use gpui::{App, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
-    DropPlan, ManagementAction, ManagementModel, ManagementRefusal, SidebarKey, SidebarStep,
-    SidebarStop, SidebarTarget, StashDropStep, sidebar_sections, sidebar_stops, stash_index,
+    DropPlan, ManagementAction, ManagementModel, ManagementRefusal, RepositorySettingsTab,
+    SidebarKey, SidebarStep, SidebarStop, SidebarTarget, StashDropStep, SubtreeMode,
+    sidebar_sections, sidebar_stops, stash_index,
 };
 use crate::molecules::BranchDropWiring;
 use crate::organisms::{
@@ -150,15 +151,17 @@ impl RepositoryView {
     }
 
     fn pull_subtree_row(&mut self, row: &str, cx: &mut Context<Self>) {
-        let index = match &self.state {
+        self.select_settings_tab(RepositorySettingsTab::Submodules, cx);
+        let drafted = match &self.state {
             RepositoryState::Ready(data) => data
                 .subtree_id_prefix(row)
                 .ok_or(ManagementRefusal::SubtreeIndex)
-                .and_then(|prefix| self.management.subtree_index(prefix)),
+                .and_then(|prefix| self.management.subtree_index(prefix))
+                .and_then(|index| self.management.draft_subtree(SubtreeMode::Pull, index)),
             _ => Err(ManagementRefusal::SubtreeIndex),
         };
-        match index {
-            Ok(index) => self.management_action(ManagementAction::PullSubtree(index), cx),
+        match drafted {
+            Ok(_) => cx.notify(),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
     }

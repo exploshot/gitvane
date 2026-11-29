@@ -30,6 +30,10 @@ impl GitDirectoryCanonicalizationError {
     }
 }
 
+pub(crate) fn is_absent(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+}
+
 pub(crate) fn is_canonical_oid_hex(value: &str) -> bool {
     value.len() == CANONICAL_OID_HEX_LEN
         && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -344,12 +348,7 @@ fn path_is_within_directory(
     for ancestor in target.ancestors() {
         let metadata = match std::fs::metadata(ancestor) {
             Ok(metadata) => metadata,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
+            Err(error) if is_absent(&error) => {
                 continue;
             }
             Err(error) => {
@@ -384,12 +383,7 @@ fn probe_case_sensitivity(directory: &Path) -> Result<CaseSensitivity, Error> {
     let alternate = directory.with_file_name(std::ffi::OsString::from_vec(alternate_name));
     let alternate_metadata = match std::fs::metadata(&alternate) {
         Ok(metadata) => metadata,
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
+        Err(error) if is_absent(&error) => {
             return Ok(CaseSensitivity::Sensitive);
         }
         Err(error) => {

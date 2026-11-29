@@ -14,20 +14,12 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tokio::sync::Notify;
 use tokio::sync::{oneshot, watch};
 
-use crate::flow_execution::{self, FlowNodeRunner, FlowProgress};
+use crate::flow_execution::{self, FlowNodeRunner, FlowProgress, now_ms};
 use crate::flow_remote::FlowOperation;
-use crate::flows;
+use crate::flows::{self, rejected};
 
 const REMOTE_FLOW_DISCONNECTED: &str = "remote flow admission receiver disconnected";
 const REMOTE_FLOW_FAILED: &str = "remote flow execution failed";
-
-fn rejected(reason: FlowRejection) -> Error {
-    Error::Flow { reason }
-}
-
-fn now_ms() -> Result<i64> {
-    crate::unix_millis::now().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
-}
 
 fn successful_multiplan_build(execution: &FlowExecution) -> bool {
     let latest_stage_event = |kind| {

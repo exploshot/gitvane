@@ -7,7 +7,7 @@ use shared_types::flow::{
 use std::future::Future;
 use std::pin::Pin;
 
-use crate::flows;
+use crate::flows::{self, rejected};
 
 pub(crate) const OUTCOME_COMPLETED: &str = "completed";
 pub(crate) const OUTCOME_ACCEPTED: &str = "accepted";
@@ -26,11 +26,7 @@ pub const MAX_PACKAGE_TEXT_BYTES: usize = 65_536;
 const MULTIPLAN_ID_BYTES: usize = 256;
 pub(crate) const SHA256_HEX_BYTES: usize = 64;
 
-fn rejected(reason: FlowRejection) -> Error {
-    Error::Flow { reason }
-}
-
-fn now_ms() -> Result<i64> {
+pub(crate) fn now_ms() -> Result<i64> {
     crate::unix_millis::now().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
 }
 

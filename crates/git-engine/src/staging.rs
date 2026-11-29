@@ -469,10 +469,7 @@ fn ignored_literal_path(repo: &Repository, index: &Index, spec: &[u8]) -> Result
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
     let metadata = match std::fs::symlink_metadata(workdir.join(relative)) {
         Ok(metadata) => metadata,
-        Err(err)
-            if err.kind() == std::io::ErrorKind::NotFound
-                || err.kind() == std::io::ErrorKind::NotADirectory =>
-        {
+        Err(err) if crate::validation::is_absent(&err) => {
             return Ok(false);
         }
         Err(err) => return Err(staging_io_err("stage_ignore_metadata", err)),

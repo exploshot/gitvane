@@ -676,6 +676,10 @@ impl DashboardView {
                 Some(view) => {
                     view.update(cx, |view, cx| {
                         view.pinned.remove(&entry.path);
+                        view.model.queue.retain(|item| {
+                            !matches!(&item.target, QueueTarget::Repository(path)
+                                | QueueTarget::Reconnect(path) if *path == entry.path)
+                        });
                         cx.notify();
                     });
                     removed(cx);

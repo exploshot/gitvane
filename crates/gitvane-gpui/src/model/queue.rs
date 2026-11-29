@@ -203,7 +203,10 @@ pub fn check_items(loaded: &DashboardPullRequests, now_seconds: i64) -> Vec<Queu
         .collect()
 }
 
-pub fn plan_items(choices: &[MultiplanChoice]) -> Vec<QueueItem> {
+pub fn plan_items(state: &SourceState<Vec<MultiplanChoice>>) -> Vec<QueueItem> {
+    let SourceState::Ready(choices) = state else {
+        return Vec::new();
+    };
     choices
         .iter()
         .filter_map(|choice| {
@@ -220,7 +223,10 @@ pub fn plan_items(choices: &[MultiplanChoice]) -> Vec<QueueItem> {
         .collect()
 }
 
-pub fn agent_items(runs: &[RunRow]) -> Vec<QueueItem> {
+pub fn agent_items(state: &SourceState<Vec<RunRow>>) -> Vec<QueueItem> {
+    let SourceState::Ready(runs) = state else {
+        return Vec::new();
+    };
     runs.iter()
         .filter(|run| run.completed)
         .map(|run| QueueItem {

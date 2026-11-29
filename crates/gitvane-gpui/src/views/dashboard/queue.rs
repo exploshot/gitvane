@@ -37,18 +37,10 @@ impl DashboardView {
             }
             Some(PullRequestSummaryState::Loading) | None => None,
         };
-        let checks = match self.pull_requests.as_ref() {
-            Some(panel) => panel.read(cx).check_items(),
-            None => Vec::new(),
-        };
-        let plans = match self.programme_state(cx) {
-            SourceState::Ready(choices) => plan_items(&choices),
-            SourceState::Idle | SourceState::Loading | SourceState::Failed => Vec::new(),
-        };
-        let agents = match &self.agent_runs {
-            SourceState::Ready(runs) => agent_items(runs),
-            SourceState::Idle | SourceState::Loading | SourceState::Failed => Vec::new(),
-        };
+        let checks =
+            self.pull_requests.as_ref().map_or_else(Vec::new, |panel| panel.read(cx).check_items());
+        let plans = plan_items(&self.programme_state(cx));
+        let agents = agent_items(&self.agent_runs);
         let mut items: Vec<QueueItem> = self
             .model
             .queue

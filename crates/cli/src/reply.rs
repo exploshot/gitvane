@@ -393,7 +393,23 @@ macro_rules! expect_read {
     };
 }
 
-pub(crate) use expect_read;
+macro_rules! expect_mutation {
+    ($result:expr, $variant:ident($binding:pat), $command:expr) => {
+        let workspace_runtime::mutations::MutationResult::$variant($binding) = $result else {
+            return Err($crate::reply::result_mismatch($command));
+        };
+    };
+}
+
+macro_rules! expect_variant {
+    ($result:expr, $pattern:pat, $command:expr) => {
+        let $pattern = $result else {
+            return Err($crate::reply::result_mismatch($command));
+        };
+    };
+}
+
+pub(crate) use {expect_mutation, expect_read, expect_variant};
 
 #[derive(Serialize)]
 pub struct OperationResult<T> {

@@ -1,7 +1,7 @@
 use crate::GlobalArgs;
 use crate::data_dir;
 use crate::live_client;
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -936,9 +936,7 @@ async fn open_remote(path: PathBuf, global: &GlobalArgs) -> Result<Output, Failu
         repository_path,
     };
     let (result, warning) = live_client::request(global, operation).await?;
-    let LiveResult::RepositoryRegistered(registered) = result else {
-        return Err(result_mismatch(OPEN_COMMAND));
-    };
+    expect_variant!(result, LiveResult::RepositoryRegistered(registered), OPEN_COMMAND);
     let text = format!(
         "{}\n{}\n",
         views::sanitize(registered.label.as_str()),

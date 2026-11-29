@@ -1,10 +1,10 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_types::{RefDeleteRequest, RefSetRequest};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 
 const SET_ABOUT: &str = "Create or update a reference";
 const DELETE_ABOUT: &str = "Delete a reference";
@@ -47,18 +47,14 @@ pub async fn run(command: RefCommand, target: &Target) -> Result<Output, Failure
             let request =
                 RefSetRequest { ref_name: name, new_oid, expected_old_oid: old, allow_protected };
             let result = target.mutate(MutationOperation::SetRef { request }).await?;
-            let MutationResult::SetRef(outcome) = &result else {
-                return Err(result_mismatch(SET_COMMAND));
-            };
+            expect_mutation!(&result, SetRef(outcome), SET_COMMAND);
             Output::new(SET_COMMAND, &result, views::ref_set(outcome))
         }
         RefCommand::Delete { name, old, allow_protected } => {
             let request =
                 RefDeleteRequest { ref_name: name, expected_old_oid: old, allow_protected };
             let result = target.mutate(MutationOperation::DeleteRef { request }).await?;
-            let MutationResult::DeleteRef(outcome) = &result else {
-                return Err(result_mismatch(DELETE_COMMAND));
-            };
+            expect_mutation!(&result, DeleteRef(outcome), DELETE_COMMAND);
             Output::new(DELETE_COMMAND, &result, views::ref_deleted(outcome))
         }
     }

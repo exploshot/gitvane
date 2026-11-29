@@ -1,5 +1,5 @@
 use crate::commands::remote_host::{ConnectionArgs, live_connection};
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_variant, result_mismatch};
 use crate::{GlobalArgs, live_client};
 use clap::Subcommand;
 use serde::Serialize;
@@ -67,9 +67,7 @@ pub async fn run(command: WorkerCommand, global: &GlobalArgs) -> Result<Output, 
                 LiveOperation::WorkerProfiles { connection: live_connection(connection)? },
             )
             .await?;
-            let LiveResult::WorkerProfiles(profiles) = result else {
-                return Err(result_mismatch(LIST_PROFILES_COMMAND));
-            };
+            expect_variant!(result, LiveResult::WorkerProfiles(profiles), LIST_PROFILES_COMMAND);
             let text = profiles
                 .iter()
                 .map(|profile| format!("{}\t{}\n", profile.profile_id, profile.label))
@@ -82,9 +80,7 @@ pub async fn run(command: WorkerCommand, global: &GlobalArgs) -> Result<Output, 
                 LiveOperation::WorkerBlocked { connection: live_connection(connection)? },
             )
             .await?;
-            let LiveResult::WorkerBlocked(blocked) = result else {
-                return Err(result_mismatch(BLOCKED_COMMAND));
-            };
+            expect_variant!(result, LiveResult::WorkerBlocked(blocked), BLOCKED_COMMAND);
             let text = format!("{blocked}\n");
             Ok(Output::new(BLOCKED_COMMAND, &blocked, text)?.with_warning(warning))
         }
@@ -99,9 +95,7 @@ pub async fn run(command: WorkerCommand, global: &GlobalArgs) -> Result<Output, 
                 },
             )
             .await?;
-            let LiveResult::WorkerStarted(launch) = result else {
-                return Err(result_mismatch(LAUNCH_COMMAND));
-            };
+            expect_variant!(result, LiveResult::WorkerStarted(launch), LAUNCH_COMMAND);
             let text = format!(
                 "Worker {}\nLease {}\nSubscription {}\n",
                 launch.task_id, launch.lease_id, launch.subscription
@@ -157,9 +151,7 @@ async fn follow(
         let (result, warning) =
             live_client::request(global, LiveOperation::WorkerOutput { subscription }).await?;
         collected.note(warning);
-        let LiveResult::WorkerOutput(page) = result else {
-            return Err(result_mismatch(LOGS_COMMAND));
-        };
+        expect_variant!(result, LiveResult::WorkerOutput(page), LOGS_COMMAND);
         if !page.frames.is_empty() {
             for frame in &page.frames {
                 collected.text.push_str(&format!(

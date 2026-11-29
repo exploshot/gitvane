@@ -1,4 +1,4 @@
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::{Args, Subcommand};
@@ -6,7 +6,7 @@ use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope, SecretPattern};
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const PURGE_COMMAND: &str = "history.purge";
@@ -103,9 +103,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
                 preview.dry_run = true;
                 let result =
                     target.mutate(MutationOperation::PurgeHistory { request: preview }).await?;
-                let MutationResult::PurgeHistory(report) = result else {
-                    return Err(result_mismatch(PURGE_COMMAND));
-                };
+                expect_mutation!(result, PurgeHistory(report), PURGE_COMMAND);
                 confirm(&views::history_report(&report, true))?;
                 request.expected_plan_fingerprint =
                     Some(report.plan_fingerprint.ok_or_else(|| Error::HistoryPurgeRefused {
@@ -113,16 +111,12 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
                     })?);
             }
             let result = target.mutate(MutationOperation::PurgeHistory { request }).await?;
-            let MutationResult::PurgeHistory(report) = &result else {
-                return Err(result_mismatch(PURGE_COMMAND));
-            };
+            expect_mutation!(&result, PurgeHistory(report), PURGE_COMMAND);
             Output::new(PURGE_COMMAND, &result, views::history_report(report, dry_run))
         }
         HistoryCommand::PurgeUndo { purge_id } => {
             let result = target.mutate(MutationOperation::UndoHistoryPurge { purge_id }).await?;
-            let MutationResult::UndoHistoryPurge(report) = &result else {
-                return Err(result_mismatch(UNDO_COMMAND));
-            };
+            expect_mutation!(&result, UndoHistoryPurge(report), UNDO_COMMAND);
             Output::new(UNDO_COMMAND, &result, views::history_undone(report))
         }
         HistoryCommand::PurgeFinalize { purge_id, yes } => {
@@ -133,9 +127,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
             let result = target
                 .mutate(MutationOperation::FinalizeHistoryPurge { purge_id: purge_id.clone() })
                 .await?;
-            let MutationResult::FinalizeHistoryPurge(()) = &result else {
-                return Err(result_mismatch(FINALIZE_COMMAND));
-            };
+            expect_mutation!(&result, FinalizeHistoryPurge(()), FINALIZE_COMMAND);
             Output::new(FINALIZE_COMMAND, &result, views::history_finalized(&purge_id))
         }
         HistoryCommand::Purges => {

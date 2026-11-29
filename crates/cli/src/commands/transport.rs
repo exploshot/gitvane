@@ -1,4 +1,4 @@
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read, expect_variant};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
@@ -11,7 +11,7 @@ use shared_types::{
     PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind,
 };
 use std::path::PathBuf;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -142,9 +142,7 @@ pub async fn fetch(
     let request = FetchRequest { remote_name: remote, refspecs, prune, download_tags: !no_tags };
     let response = target.transport(TransportOperation::Fetch { request }, token).await?;
     let result = &response.result;
-    let TransportResult::Fetch(outcome) = result else {
-        return Err(result_mismatch(FETCH_COMMAND));
-    };
+    expect_variant!(result, TransportResult::Fetch(outcome), FETCH_COMMAND);
     Ok(Output::new(FETCH_COMMAND, result, views::fetch(outcome))?.with_warning(response.warning))
 }
 
@@ -167,9 +165,7 @@ pub async fn pull(
     let request = PullRequest { policy };
     let response = target.transport(TransportOperation::Pull { request }, token).await?;
     let result = &response.result;
-    let TransportResult::Pull(outcome) = result else {
-        return Err(result_mismatch(PULL_COMMAND));
-    };
+    expect_variant!(result, TransportResult::Pull(outcome), PULL_COMMAND);
     if policy_missing
         && outcome.status == PullStatus::Refused
         && outcome.refusal_reason == Some(PullRefusalReason::Diverged)
@@ -369,9 +365,7 @@ async fn publish(
     let operation = TransportOperation::PushRefspec { request: request.clone() };
     let response = target.transport(operation, token).await?;
     let result = &response.result;
-    let TransportResult::PushRefspec(outcome) = result else {
-        return Err(result_mismatch(PUSH_COMMAND));
-    };
+    expect_variant!(result, TransportResult::PushRefspec(outcome), PUSH_COMMAND);
     let upstream_warning = async {
         if set_upstream && source_is_local {
             set_branch_upstream_after_push(
@@ -446,9 +440,7 @@ async fn set_branch_upstream_after_push(
             },
         })
         .await?;
-    let MutationResult::SetBranchUpstream(()) = result else {
-        return Err(result_mismatch(SET_UPSTREAM_COMMAND));
-    };
+    expect_mutation!(result, SetBranchUpstream(()), SET_UPSTREAM_COMMAND);
     Ok(UpstreamSetupOutcome::Configured(response.warning))
 }
 
@@ -464,9 +456,7 @@ async fn delete_remote_branch(
     let response =
         target.transport(TransportOperation::DeleteRemoteBranch { request }, token).await?;
     let result = &response.result;
-    let TransportResult::DeleteRemoteBranch(outcome) = result else {
-        return Err(result_mismatch(PUSH_DELETE_COMMAND));
-    };
+    expect_variant!(result, TransportResult::DeleteRemoteBranch(outcome), PUSH_DELETE_COMMAND);
     Ok(Output::new(PUSH_DELETE_COMMAND, result, views::push_delete(outcome))?
         .with_warning(response.warning))
 }

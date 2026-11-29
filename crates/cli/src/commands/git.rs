@@ -1,5 +1,5 @@
 use crate::parse_text;
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -16,7 +16,7 @@ use shared_types::{
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const CONFIRM_REQUIRED: &str = "this operation requires --yes after reviewing its plan or diff";
@@ -470,9 +470,7 @@ async fn file(
             let mut request: WorkingFileSaveRequest = json_request(&request)?;
             request.path = target.repository_path_argument(&request.path)?;
             let result = target.mutate(MutationOperation::SaveWorkingFile { request }).await?;
-            let MutationResult::SaveWorkingFile(saved) = result else {
-                return Err(result_mismatch(FILE_SAVE));
-            };
+            expect_mutation!(result, SaveWorkingFile(saved), FILE_SAVE);
             let text = format!("Saved {}\n", views::sanitize(&saved.path));
             Output::new(FILE_SAVE, &saved, text)
         }
@@ -480,9 +478,7 @@ async fn file(
             let path = target.path_argument(&path)?;
             let result =
                 target.mutate(MutationOperation::IgnoreFile { file: path.clone() }).await?;
-            let MutationResult::IgnoreFile(()) = result else {
-                return Err(result_mismatch(FILE_IGNORE));
-            };
+            expect_mutation!(result, IgnoreFile(()), FILE_IGNORE);
             Output::new(FILE_IGNORE, &(), format!("Ignored {}\n", views::sanitize(&path)))
         }
         FileCommand::Open { path } => {
@@ -550,9 +546,7 @@ async fn patch(
                     request: PatchApplyRequest { patch_text: patch },
                 })
                 .await?;
-            let MutationResult::ApplyPatch(outcome) = result else {
-                return Err(result_mismatch(PATCH_APPLY));
-            };
+            expect_mutation!(result, ApplyPatch(outcome), PATCH_APPLY);
             let text = structured_text(&outcome)?;
             Output::new(PATCH_APPLY, &outcome, text)
         }
@@ -612,9 +606,7 @@ async fn hunk(command: HunkCommand, target: &Target) -> Result<Output, Failure> 
     expect_read!(result, DiffFile(file), HUNK_DISCARD);
     let selection = resolve_selection(&id, &file)?;
     let result = target.mutate(MutationOperation::DiscardHunk { selection }).await?;
-    let MutationResult::DiscardHunk(()) = result else {
-        return Err(result_mismatch(HUNK_DISCARD));
-    };
+    expect_mutation!(result, DiscardHunk(()), HUNK_DISCARD);
     Output::new(HUNK_DISCARD, &(), format!("Discarded hunk in {}\n", views::sanitize(&path)))
 }
 
@@ -624,9 +616,7 @@ async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Ou
             confirmed(yes)?;
             let edit: HistoryEdit = json_request(&edit)?;
             let result = target.mutate(MutationOperation::HistoryEdit { edit }).await?;
-            let MutationResult::HistoryEdit(execution) = result else {
-                return Err(result_mismatch(HISTORY_APPLY));
-            };
+            expect_mutation!(result, HistoryEdit(execution), HISTORY_APPLY);
             let text = views::rebase_execution(&execution);
             Output::new(HISTORY_APPLY, &execution, text)
         }
@@ -662,9 +652,7 @@ async fn rebase(
                 read_input(plan, input_file, REBASE_PLAN_INPUT_BYTES, target, mcp_input_scope)?;
             let plan: RebasePlan = json_request(&plan)?;
             let result = target.mutate(MutationOperation::ExecuteRebase { plan }).await?;
-            let MutationResult::ExecuteRebase(execution) = result else {
-                return Err(result_mismatch(REBASE_EXECUTE));
-            };
+            expect_mutation!(result, ExecuteRebase(execution), REBASE_EXECUTE);
             let text = views::rebase_execution(&execution);
             Output::new(REBASE_EXECUTE, &execution, text)
         }
@@ -672,9 +660,7 @@ async fn rebase(
             confirmed(yes)?;
             let pause: RebasePause = json_request(&pause)?;
             let result = target.mutate(MutationOperation::ContinueRebase { pause }).await?;
-            let MutationResult::ContinueRebase(execution) = result else {
-                return Err(result_mismatch(REBASE_CONTINUE));
-            };
+            expect_mutation!(result, ContinueRebase(execution), REBASE_CONTINUE);
             let text = views::rebase_execution(&execution);
             Output::new(REBASE_CONTINUE, &execution, text)
         }
@@ -696,9 +682,7 @@ async fn conflicts(
     }
     let paths: Vec<_> = resolutions.iter().map(|resolution| resolution.path.clone()).collect();
     let result = target.mutate(MutationOperation::ResolveConflicts { resolutions }).await?;
-    let MutationResult::ResolveConflicts(()) = result else {
-        return Err(result_mismatch(CONFLICTS_RESOLVE));
-    };
+    expect_mutation!(result, ResolveConflicts(()), CONFLICTS_RESOLVE);
     Output::new(
         CONFLICTS_RESOLVE,
         &(),

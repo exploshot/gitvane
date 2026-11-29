@@ -14,11 +14,11 @@ use shared_types::{
     DependencyRelation, DependencyRevision, Ecosystem, ProjectFileWrite, SyncAdvisoryCorpusRequest,
 };
 use workspace_runtime::dependency_reads::fetch_dependency_origin;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 use crate::data_dir;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation};
 use crate::target::Target;
 use crate::views;
 
@@ -396,9 +396,7 @@ pub async fn run(
                 })
                 .collect();
             let result = target.mutate(MutationOperation::WriteProjectConfig { files }).await?;
-            let MutationResult::WriteProjectConfig(written) = result else {
-                return Err(result_mismatch(CONFIG_COMMAND));
-            };
+            expect_mutation!(result, WriteProjectConfig(written), CONFIG_COMMAND);
             recheck()?;
             output(CONFIG_COMMAND, "write", &written)
         }

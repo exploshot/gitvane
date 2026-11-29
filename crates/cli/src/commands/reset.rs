@@ -1,13 +1,13 @@
 use crate::commands::revision::resolve_revision;
 use crate::commands::stage;
 use crate::parse_text;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation};
 use crate::target::Target;
 use crate::views;
 use clap::{Args, ValueEnum};
 use shared_errors::Error;
 use shared_types::{ResetMode, ResetRequest, RevertRequest};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 
 const RESET_COMMAND: &str = "reset";
 const REVERT_COMMAND: &str = "revert";
@@ -87,9 +87,7 @@ pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> 
         expected_oid: args.expected_oid,
     };
     let result = target.mutate(MutationOperation::ResetBranch { request }).await?;
-    let MutationResult::ResetBranch(outcome) = &result else {
-        return Err(result_mismatch(RESET_COMMAND));
-    };
+    expect_mutation!(&result, ResetBranch(outcome), RESET_COMMAND);
     let text = views::reset(&branch_name, outcome);
     Output::new(RESET_COMMAND, &result, text)
 }
@@ -114,16 +112,12 @@ pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure
     if args.continue_revert || args.abort_revert {
         if args.continue_revert {
             let result = target.mutate(MutationOperation::ContinueRevert {}).await?;
-            let MutationResult::ContinueRevert(outcome) = &result else {
-                return Err(result_mismatch(REVERT_COMMAND));
-            };
+            expect_mutation!(&result, ContinueRevert(outcome), REVERT_COMMAND);
             let text = format!("{REVERT_CONTINUE_TEXT} {}\n", outcome.commit_oid);
             return Output::new(REVERT_COMMAND, &result, text);
         }
         let result = target.mutate(MutationOperation::AbortRevert {}).await?;
-        let MutationResult::AbortRevert(outcome) = &result else {
-            return Err(result_mismatch(REVERT_COMMAND));
-        };
+        expect_mutation!(&result, AbortRevert(outcome), REVERT_COMMAND);
         let text = format!("{REVERT_ABORT_TEXT} {}\n", outcome.commit_oid);
         return Output::new(REVERT_COMMAND, &result, text);
     }
@@ -133,24 +127,18 @@ pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure
     let request = RevertRequest { commit_oid, mainline_parent_index: args.mainline };
     if args.no_commit {
         let result = target.mutate(MutationOperation::RevertNoCommit { request }).await?;
-        let MutationResult::RevertNoCommit(outcome) = &result else {
-            return Err(result_mismatch(REVERT_COMMAND));
-        };
+        expect_mutation!(&result, RevertNoCommit(outcome), REVERT_COMMAND);
         let text = format!("{REVERT_NO_COMMIT_TEXT} {}\n", outcome.commit_oid);
         return Output::new(REVERT_COMMAND, &result, text);
     }
     if args.abort_on_conflict {
         let result = target.mutate(MutationOperation::RevertCommit { request }).await?;
-        let MutationResult::RevertCommit(outcome) = &result else {
-            return Err(result_mismatch(REVERT_COMMAND));
-        };
+        expect_mutation!(&result, RevertCommit(outcome), REVERT_COMMAND);
         let text = views::revert(outcome);
         return Output::new(REVERT_COMMAND, &result, text);
     }
     let result = target.mutate(MutationOperation::RevertCommitRecoverable { request }).await?;
-    let MutationResult::RevertCommitRecoverable(outcome) = &result else {
-        return Err(result_mismatch(REVERT_COMMAND));
-    };
+    expect_mutation!(&result, RevertCommitRecoverable(outcome), REVERT_COMMAND);
     let text = views::revert(outcome);
     Output::new(REVERT_COMMAND, &result, text)
 }

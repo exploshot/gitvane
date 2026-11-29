@@ -1,6 +1,6 @@
 use crate::GlobalArgs;
 use crate::live_client;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_variant, result_mismatch};
 use clap::Subcommand;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::user_guest_layer::UserLayerBuildRequest;
@@ -154,9 +154,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
         LayerCommand::Status => {
             let (result, warning) =
                 live_client::request_host_controller(global, LiveOperation::LayerStatus).await?;
-            let LiveResult::LayerStatus(statuses) = result else {
-                return Err(result_mismatch(STATUS_COMMAND));
-            };
+            expect_variant!(result, LiveResult::LayerStatus(statuses), STATUS_COMMAND);
             let text = status_text(&statuses);
             Ok(Output::new(STATUS_COMMAND, &statuses, text)?.with_warning(warning))
         }
@@ -169,9 +167,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
             let (result, warning) =
                 live_client::request_host_controller(global, LiveOperation::LayerFetch { name })
                     .await?;
-            let LiveResult::LayerFetched(statuses) = result else {
-                return Err(result_mismatch(FETCH_COMMAND));
-            };
+            expect_variant!(result, LiveResult::LayerFetched(statuses), FETCH_COMMAND);
             let text = statuses
                 .iter()
                 .map(|status| format!("{}\tinstalled\n", status.name))
@@ -181,9 +177,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
         LayerCommand::Prune => {
             let (result, warning) =
                 live_client::request_host_controller(global, LiveOperation::LayerPrune).await?;
-            let LiveResult::LayerPruned(removed) = result else {
-                return Err(result_mismatch(PRUNE_COMMAND));
-            };
+            expect_variant!(result, LiveResult::LayerPruned(removed), PRUNE_COMMAND);
             Ok(Output::new(PRUNE_COMMAND, &removed, format!("{removed}\n"))?.with_warning(warning))
         }
         LayerCommand::Build { name, packages, flake_ref } => {
@@ -194,9 +188,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
                 },
             )
             .await?;
-            let LiveResult::UserLayerBuilt(status) = result else {
-                return Err(result_mismatch(BUILD_COMMAND));
-            };
+            expect_variant!(result, LiveResult::UserLayerBuilt(status), BUILD_COMMAND);
             Ok(Output::new(BUILD_COMMAND, &status, user_layer_line(&status, "active"))?
                 .with_warning(warning))
         }
@@ -204,9 +196,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
             let (result, warning) =
                 live_client::request_host_controller(global, LiveOperation::UserLayerStatus)
                     .await?;
-            let LiveResult::UserLayerStatus(statuses) = result else {
-                return Err(result_mismatch(USER_STATUS_COMMAND));
-            };
+            expect_variant!(result, LiveResult::UserLayerStatus(statuses), USER_STATUS_COMMAND);
             let text = user_status_text(&statuses);
             Ok(Output::new(USER_STATUS_COMMAND, &statuses, text)?.with_warning(warning))
         }
@@ -216,9 +206,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
                 LiveOperation::UserLayerActivate { name },
             )
             .await?;
-            let LiveResult::UserLayerActivated(status) = result else {
-                return Err(result_mismatch(ACTIVATE_COMMAND));
-            };
+            expect_variant!(result, LiveResult::UserLayerActivated(status), ACTIVATE_COMMAND);
             Ok(Output::new(ACTIVATE_COMMAND, &status, user_layer_line(&status, "active"))?
                 .with_warning(warning))
         }
@@ -237,9 +225,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
             let (result, warning) =
                 live_client::request_host_controller(global, LiveOperation::LayerRemove { name })
                     .await?;
-            let LiveResult::LayerRemoved(removed) = result else {
-                return Err(result_mismatch(REMOVE_COMMAND));
-            };
+            expect_variant!(result, LiveResult::LayerRemoved(removed), REMOVE_COMMAND);
             Ok(Output::new(REMOVE_COMMAND, &removed, format!("{removed}\n"))?.with_warning(warning))
         }
     }

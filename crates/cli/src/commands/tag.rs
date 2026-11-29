@@ -1,10 +1,10 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_types::{TagAnnotation, TagCreateRequest};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const LIST_ABOUT: &str = "List tags";
@@ -46,9 +46,7 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
         }
         TagCommand::Delete { name } => {
             let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await?;
-            let MutationResult::DeleteTag(()) = &result else {
-                return Err(result_mismatch(DELETE_COMMAND));
-            };
+            expect_mutation!(&result, DeleteTag(()), DELETE_COMMAND);
             Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))
         }
         TagCommand::Create { name, target: revision, message, sign } => {
@@ -72,8 +70,6 @@ async fn create(
     let annotation = message.map(|message| TagAnnotation { message });
     let request = TagCreateRequest { tag_name: name, target_oid, annotation, sign };
     let result = target.mutate(MutationOperation::CreateTag { request }).await?;
-    let MutationResult::CreateTag(outcome) = &result else {
-        return Err(result_mismatch(CREATE_COMMAND));
-    };
+    expect_mutation!(&result, CreateTag(outcome), CREATE_COMMAND);
     Output::new(CREATE_COMMAND, &result, views::tag_created(outcome))
 }

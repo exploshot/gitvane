@@ -1,5 +1,5 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
 use crate::target::Target;
 use crate::views::{self, short_sha};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -518,9 +518,7 @@ async fn walk(
             cursor_budget_bytes,
         )?;
         let result = target.read(operation).await?;
-        let ReadResult::LogPage { mut page, text: stock_text } = result else {
-            return Err(result_mismatch(COMMAND));
-        };
+        expect_variant!(result, ReadResult::LogPage { mut page, text: stock_text }, COMMAND);
         if complete_history
             && (page.has_more != page.next_cursor.is_some()
                 || page.has_more && page.nodes.is_empty())

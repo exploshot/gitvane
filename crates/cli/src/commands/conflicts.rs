@@ -1,5 +1,5 @@
 use crate::parse_text;
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -10,7 +10,7 @@ use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
 };
 use std::borrow::Cow;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const LIST_ABOUT: &str = "List unresolved merge conflicts";
@@ -212,9 +212,7 @@ async fn resolve(target: &Target, args: ResolveArgs) -> Result<Output, Failure> 
     let path = target.conflict_path_argument(&args.path)?;
     let resolutions = vec![ConflictResolution { path: path.clone(), choice }];
     let result = target.mutate(MutationOperation::ResolveConflicts { resolutions }).await?;
-    let MutationResult::ResolveConflicts(()) = &result else {
-        return Err(result_mismatch(RESOLVE_COMMAND));
-    };
+    expect_mutation!(&result, ResolveConflicts(()), RESOLVE_COMMAND);
     let text = views::conflicts_resolve(&path);
     Output::new(RESOLVE_COMMAND, &result, text)
 }

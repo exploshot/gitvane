@@ -1,6 +1,8 @@
 use crate::commands::remote_worker::WorkerCommand;
 use crate::commands::transport::TokenArgs;
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{
+    Failure, Output, expect_mutation, expect_read, expect_variant, result_mismatch,
+};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -79,24 +81,18 @@ pub async fn run(command: RemoteCommand, target: &Target) -> Result<Output, Fail
         RemoteCommand::Tip { remote, branch, token } => tip(target, remote, branch, &token).await,
         RemoteCommand::Add { name, url } => {
             let result = target.mutate(MutationOperation::AddRemote { name, url }).await?;
-            let MutationResult::AddRemote(outcome) = &result else {
-                return Err(result_mismatch(ADD_COMMAND));
-            };
+            expect_mutation!(&result, AddRemote(outcome), ADD_COMMAND);
             mutation_output(ADD_COMMAND, ADD_OPERATION, &result, outcome)
         }
         RemoteCommand::Remove { name } => {
             let result = target.mutate(MutationOperation::RemoveRemote { name }).await?;
-            let MutationResult::RemoveRemote(outcome) = &result else {
-                return Err(result_mismatch(REMOVE_COMMAND));
-            };
+            expect_mutation!(&result, RemoveRemote(outcome), REMOVE_COMMAND);
             mutation_output(REMOVE_COMMAND, REMOVE_OPERATION, &result, outcome)
         }
         RemoteCommand::Rename { old_name, new_name } => {
             let result =
                 target.mutate(MutationOperation::RenameRemote { old_name, new_name }).await?;
-            let MutationResult::RenameRemote(outcome) = &result else {
-                return Err(result_mismatch(RENAME_COMMAND));
-            };
+            expect_mutation!(&result, RenameRemote(outcome), RENAME_COMMAND);
             mutation_output(RENAME_COMMAND, RENAME_OPERATION, &result, outcome)
         }
         RemoteCommand::Worker { .. } => Err(result_mismatch(WORKER_COMMAND)),
@@ -153,8 +149,6 @@ async fn tip(
     let operation = TransportOperation::RemoteTip { remote_name: remote, branch_name: branch };
     let response = target.transport(operation, token).await?;
     let result = &response.result;
-    let TransportResult::RemoteTip(oid) = result else {
-        return Err(result_mismatch(TIP_COMMAND));
-    };
+    expect_variant!(result, TransportResult::RemoteTip(oid), TIP_COMMAND);
     Ok(Output::new(TIP_COMMAND, result, format!("{oid}\n"))?.with_warning(response.warning))
 }

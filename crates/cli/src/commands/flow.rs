@@ -21,7 +21,7 @@ use workspace_runtime::flows;
 
 use crate::GlobalArgs;
 use crate::commands::review_local;
-use crate::reply::{Failure, Output};
+use crate::reply::{Failure, Output, expect_variant};
 use crate::target::Target;
 
 const FLOW_LIST: &str = "flow.list";
@@ -665,9 +665,7 @@ async fn wait_for_remote_flow(
     while execution.state == FlowExecutionState::Running {
         tokio::time::sleep(REMOTE_FLOW_POLL_INTERVAL).await;
         let response = target.flow(FlowOperation::Get { id: execution.id.clone() }).await?;
-        let FlowResult::Execution(current) = response else {
-            return Err(crate::reply::result_mismatch(FLOW_RUN_STATUS));
-        };
+        expect_variant!(response, FlowResult::Execution(current), FLOW_RUN_STATUS);
         execution = current;
     }
     Ok(execution)
@@ -682,9 +680,11 @@ async fn remote_list_executions(
     loop {
         let response =
             target.flow(FlowOperation::List { flow_id: flow_id.clone(), offset }).await?;
-        let FlowResult::List { executions: page, next_offset } = response else {
-            return Err(crate::reply::result_mismatch(FLOW_RUN_LIST));
-        };
+        expect_variant!(
+            response,
+            FlowResult::List { executions: page, next_offset },
+            FLOW_RUN_LIST
+        );
         executions.extend(page);
         let Some(next) = next_offset else {
             return Ok(executions);

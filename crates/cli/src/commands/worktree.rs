@@ -1,4 +1,4 @@
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -277,9 +277,7 @@ async fn add_detached(
             placement,
         })
         .await?;
-    let MutationResult::AddDetachedWorktree(state) = &result else {
-        return Err(result_mismatch(ADD_DETACHED_COMMAND));
-    };
+    expect_mutation!(&result, AddDetachedWorktree(state), ADD_DETACHED_COMMAND);
     Output::new(ADD_DETACHED_COMMAND, &result, views::worktree_state(state))
 }
 
@@ -295,9 +293,7 @@ async fn remove(
             .mutate(MutationOperation::RemoveWorktree { worktree_path, force })
             .await
             .map_err(|err| echo_worktree_argument(err, &path))?;
-        let MutationResult::RemoveWorktree(state) = &result else {
-            return Err(result_mismatch(REMOVE_COMMAND));
-        };
+        expect_mutation!(&result, RemoveWorktree(state), REMOVE_COMMAND);
         let mut human = format!("Removed worktree {}\n", views::sanitize(&state.worktree.path));
         human.push_str(&views::merge_cleanup_recovery(&state.cleanup_recovery));
         return Output::new(REMOVE_COMMAND, &result, human);
@@ -310,9 +306,7 @@ async fn remove(
         .mutate(MutationOperation::RemoveWorktreeWithBranch { request, force })
         .await
         .map_err(|err| echo_worktree_argument(err, &path))?;
-    let MutationResult::RemoveWorktreeWithBranch(state) = &result else {
-        return Err(result_mismatch(REMOVE_COMMAND));
-    };
+    expect_mutation!(&result, RemoveWorktreeWithBranch(state), REMOVE_COMMAND);
     let mut human = format!(
         "Removed worktree {} and branch {}\n",
         views::sanitize(&state.worktree.path),
@@ -328,9 +322,7 @@ async fn remove_registration(target: &Target, path: String) -> Result<Output, Fa
         .mutate(MutationOperation::RemoveWorktreeRegistration { worktree_path })
         .await
         .map_err(|err| echo_worktree_argument(err, &path))?;
-    let MutationResult::RemoveWorktree(state) = &result else {
-        return Err(result_mismatch(REMOVE_REGISTRATION_COMMAND));
-    };
+    expect_mutation!(&result, RemoveWorktree(state), REMOVE_REGISTRATION_COMMAND);
     let human =
         format!("Removed worktree registration {}\n", views::sanitize(&state.worktree.path));
     Output::new(REMOVE_REGISTRATION_COMMAND, &result, human)
@@ -347,9 +339,7 @@ fn echo_worktree_argument(failure: Failure, argument: &str) -> Failure {
 
 async fn prune(target: &Target) -> Result<Output, Failure> {
     let result = target.mutate(MutationOperation::PruneWorktrees {}).await?;
-    let MutationResult::PruneWorktrees(pruned) = &result else {
-        return Err(result_mismatch(PRUNE_COMMAND));
-    };
+    expect_mutation!(&result, PruneWorktrees(pruned), PRUNE_COMMAND);
     let mut human = views::worktrees(&pruned.pruned_registrations);
     for outcome in &pruned.staged_path_outcomes {
         let label = match outcome.status {
@@ -369,9 +359,7 @@ async fn lock(target: &Target, path: String, reason: Option<String>) -> Result<O
     let worktree_path = target.worktree_path_argument(&path)?;
     let request = WorktreeLockRequest { worktree_path, locked: true, reason };
     let result = target.mutate(MutationOperation::WorktreeLock { request }).await?;
-    let MutationResult::WorktreeLock(state) = &result else {
-        return Err(result_mismatch(LOCK_COMMAND));
-    };
+    expect_mutation!(&result, WorktreeLock(state), LOCK_COMMAND);
     Output::new(LOCK_COMMAND, &result, views::worktree_state(state))
 }
 
@@ -379,9 +367,7 @@ async fn unlock(target: &Target, path: String) -> Result<Output, Failure> {
     let worktree_path = target.worktree_path_argument(&path)?;
     let request = WorktreeLockRequest { worktree_path, locked: false, reason: None };
     let result = target.mutate(MutationOperation::WorktreeLock { request }).await?;
-    let MutationResult::WorktreeLock(state) = &result else {
-        return Err(result_mismatch(UNLOCK_COMMAND));
-    };
+    expect_mutation!(&result, WorktreeLock(state), UNLOCK_COMMAND);
     Output::new(UNLOCK_COMMAND, &result, views::worktree_state(state))
 }
 

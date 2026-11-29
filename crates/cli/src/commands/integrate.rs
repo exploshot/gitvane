@@ -1,5 +1,5 @@
 use crate::parse_text;
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::{Subcommand, ValueEnum};
@@ -10,7 +10,7 @@ use shared_types::{
     BranchIntegrationRequest, BranchIntegrationSession, ConflictResolution, MergeConflict,
 };
 use std::future::Future;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const PREVIEW_COMMAND: &str = "branch.integrate.preview";
@@ -292,9 +292,7 @@ fn preview_text(preview: &BranchIntegrationPreview) -> String {
 
 async fn integrate(target: &Target, request: BranchIntegrationRequest) -> Result<Output, Failure> {
     let result = target.mutate(MutationOperation::IntegrateBranches { request }).await?;
-    let MutationResult::IntegrateBranches(outcome) = result else {
-        return Err(result_mismatch(RUN_COMMAND));
-    };
+    expect_mutation!(result, IntegrateBranches(outcome), RUN_COMMAND);
     outcome_output(RUN_COMMAND, outcome)
 }
 
@@ -451,9 +449,7 @@ async fn resolve(
             resolutions,
         })
         .await?;
-    let MutationResult::ResolveBranchIntegrationConflicts(()) = result else {
-        return Err(result_mismatch(RESOLVE_COMMAND));
-    };
+    expect_mutation!(result, ResolveBranchIntegrationConflicts(()), RESOLVE_COMMAND);
     let text = format!(
         "Resolved paths: {}\n",
         if resolved_paths.is_empty() {
@@ -503,9 +499,7 @@ async fn continue_merge(
             request: session.request,
         })
         .await?;
-    let MutationResult::ContinueBranchIntegrationMerge(outcome) = result else {
-        return Err(result_mismatch(CONTINUE_MERGE_COMMAND));
-    };
+    expect_mutation!(result, ContinueBranchIntegrationMerge(outcome), CONTINUE_MERGE_COMMAND);
     outcome_output(CONTINUE_MERGE_COMMAND, outcome)
 }
 
@@ -519,9 +513,7 @@ async fn abort_merge(
             request: session.request.clone(),
         })
         .await?;
-    let MutationResult::AbortBranchIntegrationMerge(()) = result else {
-        return Err(result_mismatch(ABORT_MERGE_COMMAND));
-    };
+    expect_mutation!(result, AbortBranchIntegrationMerge(()), ABORT_MERGE_COMMAND);
     Output::new(
         ABORT_MERGE_COMMAND,
         &SessionReceipt { session, state: "aborted" },
@@ -550,9 +542,7 @@ async fn continue_rebase(
             pause,
         })
         .await?;
-    let MutationResult::ContinueBranchIntegrationRebase(outcome) = result else {
-        return Err(result_mismatch(CONTINUE_REBASE_COMMAND));
-    };
+    expect_mutation!(result, ContinueBranchIntegrationRebase(outcome), CONTINUE_REBASE_COMMAND);
     outcome_output(CONTINUE_REBASE_COMMAND, outcome)
 }
 
@@ -568,9 +558,7 @@ async fn abort_rebase(
             pause,
         })
         .await?;
-    let MutationResult::AbortBranchIntegrationRebase(()) = result else {
-        return Err(result_mismatch(ABORT_REBASE_COMMAND));
-    };
+    expect_mutation!(result, AbortBranchIntegrationRebase(()), ABORT_REBASE_COMMAND);
     Output::new(
         ABORT_REBASE_COMMAND,
         &SessionReceipt { session, state: "aborted" },
@@ -591,9 +579,7 @@ async fn undo(
             previous_oid,
         })
         .await?;
-    let MutationResult::UndoBranchIntegration(outcome) = result else {
-        return Err(result_mismatch(UNDO_COMMAND));
-    };
+    expect_mutation!(result, UndoBranchIntegration(outcome), UNDO_COMMAND);
     outcome_output(UNDO_COMMAND, outcome)
 }
 

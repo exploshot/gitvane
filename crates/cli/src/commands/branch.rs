@@ -1,5 +1,5 @@
 use crate::commands::integrate::{self, IntegrateCommand};
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -595,9 +595,7 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
             let result = target
                 .mutate(MutationOperation::RemoveBranchAndWorktree { base_ref, request })
                 .await?;
-            let MutationResult::RemoveBranchAndWorktree(outcome) = result else {
-                return Err(result_mismatch(HYGIENE_REMOVE_COMMAND));
-            };
+            expect_mutation!(result, RemoveBranchAndWorktree(outcome), HYGIENE_REMOVE_COMMAND);
             let mut text = format!("Removed branch {}\n", views::sanitize(&outcome.branch_name));
             if let Some(path) = &outcome.removed_worktree_path {
                 text.push_str(&format!("Removed worktree {}\n", views::sanitize(path)));
@@ -614,9 +612,7 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
             }
             let result =
                 target.mutate(MutationOperation::UndoBranchRemoval { branch_name }).await?;
-            let MutationResult::UndoBranchRemoval(outcome) = result else {
-                return Err(result_mismatch(HYGIENE_UNDO_COMMAND));
-            };
+            expect_mutation!(result, UndoBranchRemoval(outcome), HYGIENE_UNDO_COMMAND);
             let text = format!(
                 "Restored branch {} at {}\n",
                 views::sanitize(&outcome.branch_name),
@@ -868,9 +864,7 @@ async fn create(
 ) -> Result<Output, Failure> {
     let request = BranchCreateRequest { branch_name: name.clone(), start_point };
     let result = target.mutate(MutationOperation::CreateBranch { request }).await?;
-    let MutationResult::CreateBranch(()) = &result else {
-        return Err(result_mismatch(CREATE_COMMAND));
-    };
+    expect_mutation!(&result, CreateBranch(()), CREATE_COMMAND);
     let output = Output::new(CREATE_COMMAND, &result, views::branch_created(&name, checkout))?;
     if checkout {
         let checkout_request = shared_types::CheckoutRequest { target: name.clone() };
@@ -896,27 +890,21 @@ async fn create(
 async fn delete(target: &Target, name: String, force: bool) -> Result<Output, Failure> {
     let request = BranchDeleteRequest { branch_name: name.clone(), force, expected_tip_oid: None };
     let result = target.mutate(MutationOperation::DeleteBranch { request }).await?;
-    let MutationResult::DeleteBranch(()) = &result else {
-        return Err(result_mismatch(DELETE_COMMAND));
-    };
+    expect_mutation!(&result, DeleteBranch(()), DELETE_COMMAND);
     Output::new(DELETE_COMMAND, &result, views::branch_deleted(&name))
 }
 
 async fn rename(target: &Target, old_name: String, new_name: String) -> Result<Output, Failure> {
     let request = BranchRenameRequest { current_name: old_name, new_name: new_name.clone() };
     let result = target.mutate(MutationOperation::RenameBranch { request }).await?;
-    let MutationResult::RenameBranch(()) = &result else {
-        return Err(result_mismatch(RENAME_COMMAND));
-    };
+    expect_mutation!(&result, RenameBranch(()), RENAME_COMMAND);
     Output::new(RENAME_COMMAND, &result, views::branch_renamed(&new_name))
 }
 
 async fn set_upstream(target: &Target, name: String, upstream: String) -> Result<Output, Failure> {
     let request = BranchUpstreamRequest { branch_name: name.clone(), upstream_ref: upstream };
     let result = target.mutate(MutationOperation::SetBranchUpstream { request }).await?;
-    let MutationResult::SetBranchUpstream(()) = &result else {
-        return Err(result_mismatch(UPSTREAM_COMMAND));
-    };
+    expect_mutation!(&result, SetBranchUpstream(()), UPSTREAM_COMMAND);
     Output::new(UPSTREAM_COMMAND, &result, views::branch_upstream_set(&name))
 }
 
@@ -928,8 +916,6 @@ async fn fast_forward(
     let request =
         BranchFastForwardRequest { branch_name: name, target: revision, expected_tip_oid: None };
     let result = target.mutate(MutationOperation::FastForwardBranch { request }).await?;
-    let MutationResult::FastForwardBranch(outcome) = &result else {
-        return Err(result_mismatch(FAST_FORWARD_COMMAND));
-    };
+    expect_mutation!(&result, FastForwardBranch(outcome), FAST_FORWARD_COMMAND);
     Output::new(FAST_FORWARD_COMMAND, &result, views::branch_fast_forwarded(outcome))
 }

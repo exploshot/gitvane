@@ -2,7 +2,7 @@ use crate::GlobalArgs;
 use crate::commands::remote_host::{self, ConnectionArgs};
 use crate::data_dir;
 use crate::live_client;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_variant};
 use clap::Subcommand;
 use shared_errors::Error;
 use shared_types::remote_clone::{
@@ -86,9 +86,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
                 LiveOperation::StartLocal { request, data_dir: data_dir::app_data_dir()? },
             )
             .await?;
-            let LiveResult::CloneStarted(start) = result else {
-                return Err(result_mismatch(LOCAL_COMMAND));
-            };
+            expect_variant!(result, LiveResult::CloneStarted(start), LOCAL_COMMAND);
             Ok(Output::new(
                 LOCAL_COMMAND,
                 &start,
@@ -107,9 +105,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
                 },
             )
             .await?;
-            let LiveResult::CloneStarted(start) = result else {
-                return Err(result_mismatch(REMOTE_COMMAND));
-            };
+            expect_variant!(result, LiveResult::CloneStarted(start), REMOTE_COMMAND);
             Ok(Output::new(
                 REMOTE_COMMAND,
                 &start,
@@ -126,9 +122,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
                 },
             )
             .await?;
-            let LiveResult::CloneProgress(page) = result else {
-                return Err(result_mismatch(PROGRESS_COMMAND));
-            };
+            expect_variant!(result, LiveResult::CloneProgress(page), PROGRESS_COMMAND);
             let mut text = format!("Job {}\n", page.start.job_id.as_str());
             for update in &page.updates {
                 text.push_str(&format!("{update:?}\n"));
@@ -141,9 +135,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
                 LiveOperation::CancelClone { job_id: RemoteCloneJobId::try_from(job_id)? },
             )
             .await?;
-            let LiveResult::CloneCancelled(outcome) = result else {
-                return Err(result_mismatch(CANCEL_COMMAND));
-            };
+            expect_variant!(result, LiveResult::CloneCancelled(outcome), CANCEL_COMMAND);
             Ok(Output::new(CANCEL_COMMAND, &outcome, format!("{}\n", outcome.accepted))?
                 .with_warning(warning))
         }

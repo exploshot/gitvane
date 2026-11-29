@@ -1,4 +1,6 @@
-use crate::reply::{Failure, OperationResult, Output, expect_read, result_mismatch};
+use crate::reply::{
+    Failure, OperationResult, Output, expect_mutation, expect_read, result_mismatch,
+};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -12,7 +14,7 @@ use shared_types::{
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use workspace_runtime::commit_diff::stash_diff_targets;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const LIST_ABOUT: &str = "List stashes";
@@ -120,9 +122,7 @@ async fn save(
 ) -> Result<Output, Failure> {
     let request = StashSaveRequest { message, include_untracked, keep_index: false };
     let result = target.mutate(MutationOperation::SaveStash { request }).await?;
-    let MutationResult::SaveStash(entry) = &result else {
-        return Err(result_mismatch(SAVE_COMMAND));
-    };
+    expect_mutation!(&result, SaveStash(entry), SAVE_COMMAND);
     Output::new(SAVE_COMMAND, &result, views::stash_saved(entry))
 }
 
@@ -132,9 +132,7 @@ async fn apply(target: &Target, reference: Option<&str>) -> Result<Output, Failu
     let before = status_snapshot(target, &paths, APPLY_COMMAND).await?;
     let request = StashApplyRequest { index: entry.index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::ApplyStash { request }).await?;
-    let MutationResult::ApplyStash(_) = &result else {
-        return Err(result_mismatch(APPLY_COMMAND));
-    };
+    expect_mutation!(&result, ApplyStash(_), APPLY_COMMAND);
     applied_output(target, APPLY_COMMAND, APPLY_RESULT_OPERATION, &before, &paths).await
 }
 
@@ -144,9 +142,7 @@ async fn pop(target: &Target, reference: Option<&str>) -> Result<Output, Failure
     let before = status_snapshot(target, &paths, POP_COMMAND).await?;
     let request = StashPopRequest { index: entry.index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::PopStash { request }).await?;
-    let MutationResult::PopStash(_) = &result else {
-        return Err(result_mismatch(POP_COMMAND));
-    };
+    expect_mutation!(&result, PopStash(_), POP_COMMAND);
     applied_output(target, POP_COMMAND, POP_RESULT_OPERATION, &before, &paths).await
 }
 
@@ -348,9 +344,7 @@ async fn drop_stash(target: &Target, reference: Option<&str>) -> Result<Output, 
     let entry = resolve_entry(target, reference, DROP_OPERATION).await?;
     let request = StashDropRequest { index: entry.index, oid: entry.oid };
     let result = target.mutate(MutationOperation::DropStash { request }).await?;
-    let MutationResult::DropStash(listing) = &result else {
-        return Err(result_mismatch(DROP_COMMAND));
-    };
+    expect_mutation!(&result, DropStash(listing), DROP_COMMAND);
     Output::new(DROP_COMMAND, &result, views::stashes(listing))
 }
 

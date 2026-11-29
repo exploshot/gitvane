@@ -1,10 +1,10 @@
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubtreeAddRequest, SubtreePullRequest, SubtreePushRequest};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const LIST_COMMAND: &str = "subtree.list";
@@ -66,9 +66,7 @@ pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<
             let request =
                 SubtreeAddRequest { prefix, remote_url, git_ref, squash, configured_remote: None };
             let result = target.mutate(MutationOperation::AddSubtree { request }).await?;
-            let MutationResult::AddSubtree(entry) = &result else {
-                return Err(result_mismatch(ADD_COMMAND));
-            };
+            expect_mutation!(&result, AddSubtree(entry), ADD_COMMAND);
             Output::new(
                 ADD_COMMAND,
                 &result,
@@ -82,9 +80,7 @@ pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<
             let request =
                 SubtreePullRequest { prefix, remote_url, git_ref, squash, configured_remote: None };
             let result = target.mutate(MutationOperation::PullSubtree { request }).await?;
-            let MutationResult::PullSubtree(entry) = &result else {
-                return Err(result_mismatch(PULL_COMMAND));
-            };
+            expect_mutation!(&result, PullSubtree(entry), PULL_COMMAND);
             Output::new(
                 PULL_COMMAND,
                 &result,
@@ -99,9 +95,7 @@ pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<
             let request =
                 SubtreePushRequest { prefix, remote_url, git_ref, configured_remote: None };
             let result = target.mutate(MutationOperation::PushSubtree { request }).await?;
-            let MutationResult::PushSubtree(outcome) = &result else {
-                return Err(result_mismatch(PUSH_COMMAND));
-            };
+            expect_mutation!(&result, PushSubtree(outcome), PUSH_COMMAND);
             Output::new(
                 PUSH_COMMAND,
                 &result,

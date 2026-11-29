@@ -1,13 +1,13 @@
 use crate::commands::revision::resolve_revision;
 use crate::parse_text;
-use crate::reply::{Failure, Output, expect_read, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use git_engine::InProgressOperations;
 use shared_errors::Error;
 use shared_types::{RebasePause, RebaseRecoveryEntry};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const PLAN_ABOUT: &str = "Build a rebase plan onto an upstream";
@@ -112,9 +112,7 @@ async fn run_rebase(
     let result = target
         .mutate(MutationOperation::RunNativeRebase { upstream_oid, newbase_oid, expected_head_oid })
         .await?;
-    let MutationResult::RunNativeRebase(execution) = &result else {
-        return Err(result_mismatch(RUN_COMMAND));
-    };
+    expect_mutation!(&result, RunNativeRebase(execution), RUN_COMMAND);
     let text = views::rebase_execution(execution);
     Output::new(RUN_COMMAND, &result, text)
 }
@@ -155,16 +153,12 @@ async fn paused(target: &Target, command: &'static str) -> Result<Option<RebaseP
 async fn continue_rebase(target: &Target) -> Result<Output, Failure> {
     let Some(pause) = paused(target, CONTINUE_COMMAND).await? else {
         let result = target.mutate(MutationOperation::ContinueNativeRebase {}).await?;
-        let MutationResult::ContinueNativeRebase(outcome) = &result else {
-            return Err(result_mismatch(CONTINUE_COMMAND));
-        };
+        expect_mutation!(&result, ContinueNativeRebase(outcome), CONTINUE_COMMAND);
         let text = format!("{NATIVE_CONTINUE_TEXT} {}\n", outcome.commit_oid);
         return Output::new(CONTINUE_COMMAND, &result, text);
     };
     let result = target.mutate(MutationOperation::ContinueRebase { pause }).await?;
-    let MutationResult::ContinueRebase(execution) = &result else {
-        return Err(result_mismatch(CONTINUE_COMMAND));
-    };
+    expect_mutation!(&result, ContinueRebase(execution), CONTINUE_COMMAND);
     let text = views::rebase_execution(execution);
     Output::new(CONTINUE_COMMAND, &result, text)
 }
@@ -172,16 +166,12 @@ async fn continue_rebase(target: &Target) -> Result<Output, Failure> {
 async fn abort_rebase(target: &Target) -> Result<Output, Failure> {
     let Some(pause) = paused(target, ABORT_COMMAND).await? else {
         let result = target.mutate(MutationOperation::AbortNativeRebase {}).await?;
-        let MutationResult::AbortNativeRebase(outcome) = &result else {
-            return Err(result_mismatch(ABORT_COMMAND));
-        };
+        expect_mutation!(&result, AbortNativeRebase(outcome), ABORT_COMMAND);
         let text = format!("{NATIVE_ABORT_TEXT} {}\n", outcome.commit_oid);
         return Output::new(ABORT_COMMAND, &result, text);
     };
     let result = target.mutate(MutationOperation::AbortRebase { pause }).await?;
-    let MutationResult::AbortRebase(recovery) = &result else {
-        return Err(result_mismatch(ABORT_COMMAND));
-    };
+    expect_mutation!(&result, AbortRebase(recovery), ABORT_COMMAND);
     let text = views::rebase_abort(recovery);
     Output::new(ABORT_COMMAND, &result, text)
 }
@@ -191,9 +181,7 @@ async fn skip_rebase(target: &Target) -> Result<Output, Failure> {
         return Err(Error::Validation { reason: LEGACY_SKIP_UNSUPPORTED.to_owned() }.into());
     }
     let result = target.mutate(MutationOperation::SkipNativeRebase {}).await?;
-    let MutationResult::SkipNativeRebase(outcome) = &result else {
-        return Err(result_mismatch(SKIP_COMMAND));
-    };
+    expect_mutation!(&result, SkipNativeRebase(outcome), SKIP_COMMAND);
     let text = format!("{NATIVE_SKIP_TEXT} {}\n", outcome.commit_oid);
     Output::new(SKIP_COMMAND, &result, text)
 }

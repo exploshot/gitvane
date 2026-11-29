@@ -380,7 +380,7 @@ pub use working_file::{
 #[cfg(unix)]
 pub use worktrees::prune_worktrees_with_root_remove;
 pub use worktrees::{
-    MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathReason, StagedPathStatus,
+    BranchStart, MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathReason, StagedPathStatus,
     WorktreeBranch, WorktreePlacement, WorktreePruneResult, add_detached_worktree, add_worktree,
     add_worktree_at_revision, add_worktree_at_revision_with_placement, add_worktree_from_start,
     add_worktree_from_start_with_placement, add_worktree_with_placement, current_worktree_branch,

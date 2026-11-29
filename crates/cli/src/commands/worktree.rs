@@ -203,8 +203,7 @@ async fn add(
                             &name,
                             &path,
                             &branch_name,
-                            &start,
-                            force_branch,
+                            git_engine::BranchStart { start_point: &start, force: force_branch },
                             placement,
                             git_engine::GitEnvironmentPolicy::HonourCaller,
                         )

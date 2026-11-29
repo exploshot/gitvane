@@ -468,12 +468,18 @@ pub fn add_worktree_with_placement(
     )
 }
 
+#[derive(Clone, Copy)]
+pub struct BranchStart<'a> {
+    pub start_point: &'a str,
+    pub force: bool,
+}
+
 struct AddPolicy<'a> {
     placement: AddPlacement,
     run_hook: bool,
     environment: GitEnvironmentPolicy,
     verify_run: Option<&'a dyn Fn() -> Result<(), Error>>,
-    reset_to: Option<(&'a str, bool)>,
+    reset_to: Option<BranchStart<'a>>,
 }
 
 fn add_worktree_with_placement_internal(
@@ -517,7 +523,7 @@ fn add_worktree_with_placement_internal(
         existed,
         created_branch: false,
     };
-    if let Some((start_point, force)) = reset_to {
+    if let Some(BranchStart { start_point, force }) = reset_to {
         match create_branch_at_start(&repo, repo_path, branch_name, start_point, force) {
             Ok(created) => rollback.created_branch = created,
             Err(err) => return Err(with_rollback(err, rollback_add(&repo, &rollback, true))),
@@ -595,8 +601,7 @@ pub fn add_worktree_from_start(
         name,
         worktree_path,
         branch_name,
-        start_point,
-        false,
+        BranchStart { start_point, force: false },
         WorktreePlacement::ContainedInRepository,
         environment,
     )
@@ -607,8 +612,7 @@ pub fn add_worktree_from_start_with_placement(
     name: &str,
     worktree_path: &str,
     branch_name: &str,
-    start_point: &str,
-    force_branch: bool,
+    start: BranchStart,
     placement: WorktreePlacement,
     environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
@@ -622,7 +626,7 @@ pub fn add_worktree_from_start_with_placement(
             run_hook: true,
             environment,
             verify_run: None,
-            reset_to: Some((start_point, force_branch)),
+            reset_to: Some(start),
         },
     )
 }

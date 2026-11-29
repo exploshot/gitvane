@@ -1221,8 +1221,7 @@ fn dispatch_mutation(
             &name,
             &worktree_path,
             &branch_name,
-            &start_point,
-            force_branch,
+            git_engine::BranchStart { start_point: &start_point, force: force_branch },
             placement,
             environment,
         )

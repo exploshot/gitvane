@@ -25,7 +25,8 @@ pub fn containing_branches_none(sha: &str) -> String {
 }
 
 pub fn containing_branches_summary(sha: &str, count: usize) -> String {
-    format!("{count} branches contain {sha}")
+    let verb = if count == 1 { "contains" } else { "contain" };
+    format!("{} {verb} {sha}", plural(count, "branch", "branches"))
 }
 
 pub const MENU_COMPARE_WORKDIR: &str = "Compare commit against working directory";

@@ -263,12 +263,16 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| match outcome {
                     Ok(branches) if branches.is_empty() => {
-                        view.announce(copy::CONTAINING_BRANCHES_NONE, cx)
+                        view.announce(copy::containing_branches_none(&short_oid(&sha)), cx)
                     }
                     Ok(branches) => {
                         let names: Vec<String> =
                             branches.into_iter().map(|branch| branch.name).collect();
-                        view.announce(copy::containing_branches_line(&short_oid(&sha), &names), cx)
+                        let summary =
+                            copy::containing_branches_summary(&short_oid(&sha), names.len());
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_lines(MessageSeverity::Info, summary, &names, cx)
+                        });
                     }
                     Err(error) => {
                         view.report_operation_error(copy::CONTAINING_BRANCHES_FAILED, &error, cx)

@@ -19,11 +19,13 @@ pub const MENU_REBASE_FROM_HERE: &str = "Rebase interactively from here\u{2026}"
 pub const MENU_BRANCHES_CONTAINING: &str = "Show branches containing this commit";
 pub const JOB_FINDING_CONTAINING_BRANCHES: &str = "Finding branches containing the commit";
 pub const CONTAINING_BRANCHES_FAILED: &str = "Could not list the branches containing the commit";
-pub const CONTAINING_BRANCHES_NONE: &str = "No branch contains this commit";
-pub const CONTAINING_BRANCHES_SEPARATOR: &str = ", ";
 
-pub fn containing_branches_line(sha: &str, names: &[String]) -> String {
-    format!("{sha}: {}", names.join(CONTAINING_BRANCHES_SEPARATOR))
+pub fn containing_branches_none(sha: &str) -> String {
+    format!("No branch contains {sha}")
+}
+
+pub fn containing_branches_summary(sha: &str, count: usize) -> String {
+    format!("{count} branches contain {sha}")
 }
 
 pub const MENU_COMPARE_WORKDIR: &str = "Compare commit against working directory";

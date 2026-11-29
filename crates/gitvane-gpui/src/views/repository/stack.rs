@@ -1,14 +1,14 @@
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{App, AsyncApp, ClipboardItem, Context, Div, WeakEntity};
+use gpui::{App, ClipboardItem, Context, Div};
 
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
 use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
-use crate::jobs::{JobAction, JobOutcome, track};
+use crate::jobs::{JobAction, JobOutcome};
 use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -317,47 +317,35 @@ impl RepositoryView {
 
     fn load_stack_imports(&mut self, generation: u64, cx: &mut Context<Self>) {
         let reading = self.runtime.read_stack_imports(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_DETECTING_STACK_IMPORTS, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if !view.stack.admits(generation) {
-                        return;
-                    }
-                    match outcome {
-                        Ok(readout) => {
-                            let details = readout
-                                .unsupported
-                                .iter()
-                                .map(|unsupported| {
-                                    copy::stack_import_unsupported(
-                                        unsupported.tool,
-                                        &unsupported.found,
-                                    )
-                                })
-                                .collect();
-                            for detail in view.stack.unannounced_unsupported(details) {
-                                view.warn(copy::STACK_IMPORT_UNSUPPORTED, Some(detail), cx);
-                            }
-                            view.stack.set_imports(readout.offers);
+        self.spawn_tracked(
+            copy::JOB_DETECTING_STACK_IMPORTS,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.stack.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(readout) => {
+                        let details = readout
+                            .unsupported
+                            .iter()
+                            .map(|unsupported| {
+                                copy::stack_import_unsupported(unsupported.tool, &unsupported.found)
+                            })
+                            .collect();
+                        for detail in view.stack.unannounced_unsupported(details) {
+                            view.warn(copy::STACK_IMPORT_UNSUPPORTED, Some(detail), cx);
                         }
-                        Err(error) => {
-                            view.report_operation_error(
-                                copy::STACK_IMPORT_DETECT_FAILED,
-                                &error,
-                                cx,
-                            );
-                        }
+                        view.stack.set_imports(readout.offers);
                     }
-                    view.sync_stack_jobs(cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                    Err(error) => {
+                        view.report_operation_error(copy::STACK_IMPORT_DETECT_FAILED, &error, cx);
+                    }
+                }
+                view.sync_stack_jobs(cx);
+            },
+        );
     }
 
     pub(super) fn load_stacks(&mut self, wanted: Option<String>, cx: &mut Context<Self>) {
@@ -417,37 +405,31 @@ impl RepositoryView {
         let (operation_id, branch_name) = target;
         let reading =
             self.runtime.read_conflict_agent(self.path.clone(), operation_id, branch_name);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_CHECKING_CONFLICT_AGENT, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if !view.stack.admits(generation) {
-                        return;
-                    }
-                    match outcome {
-                        Ok(readout) => {
-                            let pending =
-                                view.stack.set_conflict_agent(readout.lane, readout.draft);
-                            if let Some(run_id) = pending {
-                                view.follow_conflict_agent(run_id, cx);
-                            }
-                        }
-                        Err(error) => {
-                            view.report_operation_error(
-                                copy::STACK_CONFLICT_AGENT_CHECK_FAILED,
-                                &error,
-                                cx,
-                            );
+        self.spawn_tracked(
+            copy::JOB_CHECKING_CONFLICT_AGENT,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.stack.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(readout) => {
+                        let pending = view.stack.set_conflict_agent(readout.lane, readout.draft);
+                        if let Some(run_id) = pending {
+                            view.follow_conflict_agent(run_id, cx);
                         }
                     }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                    Err(error) => {
+                        view.report_operation_error(
+                            copy::STACK_CONFLICT_AGENT_CHECK_FAILED,
+                            &error,
+                            cx,
+                        );
+                    }
+                }
+            },
+        );
     }
 
     fn follow_conflict_agent(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
@@ -461,28 +443,17 @@ impl RepositoryView {
             branch_name,
             run_id,
         );
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_FOLLOWING_CONFLICT_AGENT, following, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(proposal) => view.stack.set_agent_proposal(run_id, proposal),
-                        Err(error) => {
-                            view.report_operation_error(
-                                copy::STACK_CONFLICT_AGENT_RUN_FAILED,
-                                &error,
-                                cx,
-                            );
-                        }
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_FOLLOWING_CONFLICT_AGENT,
+            following,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(proposal) => view.stack.set_agent_proposal(run_id, proposal),
+                Err(error) => {
+                    view.report_operation_error(copy::STACK_CONFLICT_AGENT_RUN_FAILED, &error, cx);
+                }
+            },
+        );
     }
 
     fn spawn_stack_plan(&mut self, plan: StackPlan, cx: &mut Context<Self>) {
@@ -495,101 +466,90 @@ impl RepositoryView {
             matches!(plan, StackPlan::Submit(_) | StackPlan::RecoverSubmission(_));
         let (sink, warnings) = credential_warning_sink();
         let working = self.runtime.run_stack_plan(self.path.clone(), plan, sink);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, working, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.warn_credentials(drain_warnings(warnings), cx);
-                    match outcome {
-                        Ok(StackOutcome::Previewed(preview)) => {
-                            if view.stack.admits(generation) {
-                                view.stack.set_preview(*preview);
-                            }
-                        }
-                        Ok(StackOutcome::SubmissionPreviewed(preview)) => {
-                            if view.stack.admits(generation) {
-                                view.stack.set_submission(*preview);
-                            }
-                        }
-                        Ok(StackOutcome::UpstreamChecked(check)) => {
-                            if check.incomplete {
-                                view.warn(copy::STACK_UPSTREAM_INCOMPLETE, None, cx);
-                            }
-                            if view.stack.admits(generation) {
-                                view.stack.set_upstream(*check);
-                                view.sync_stack_jobs(cx);
-                            }
-                        }
-                        Ok(StackOutcome::Submitted(receipt)) => {
-                            match submission_notice(&receipt) {
-                                Some((line, detail)) => view.warn(line, Some(detail), cx),
-                                None => view.announce(copy::STACK_DONE, cx),
-                            }
-                            view.stack.clear_preview();
-                            view.reload(cx);
-                        }
-                        Ok(StackOutcome::Recovered) => {
-                            view.announce(copy::STACK_RECOVERED, cx);
-                            view.stack.clear_preview();
-                            view.reload(cx);
-                        }
-                        Ok(StackOutcome::Imported(imported)) => {
-                            match import_issues(&imported) {
-                                Some(detail) => {
-                                    view.warn(copy::STACK_IMPORT_UNVERIFIED, Some(detail), cx)
-                                }
-                                None => view.announce(copy::STACK_DONE, cx),
-                            }
-                            view.stack.forget_imports();
-                            view.stack.note_handoff(imported.record.snapshot.tool);
-                            view.stack.clear_preview();
-                            view.reload(cx);
-                        }
-                        Ok(StackOutcome::PullRequestUrl(url)) => {
-                            if is_browsable(&url) {
-                                cx.open_url(&url);
-                            } else {
-                                view.warn(copy::STACK_OPEN_PR_FAILED, None, cx);
-                            }
-                        }
-                        Ok(StackOutcome::ConflictAgentStarted(run_id)) => {
-                            view.announce(copy::STACK_CONFLICT_AGENT_STARTED, cx);
-                            match view.stack.track_agent_run(run_id) {
-                                Ok(()) => view.follow_conflict_agent(run_id, cx),
-                                Err(refusal) => view.refuse_management(refusal.line(), cx),
-                            }
-                        }
-                        Ok(StackOutcome::ConflictAgentSettled) => {
-                            view.stack.forget_agent_run();
-                            view.announce(copy::STACK_DONE, cx);
-                            view.reload(cx);
-                        }
-                        Ok(StackOutcome::Done) => {
-                            match done_line {
-                                Some(line) => view.announce(line, cx),
-                                None => view.announce(copy::STACK_DONE, cx),
-                            }
-                            view.stack.clear_preview();
-                            if closes_form {
-                                view.stack.close_form();
-                            }
-                            view.reload(cx);
-                        }
-                        Err(error) => {
-                            view.report_operation_error(failure, &error, cx);
-                            if reloads_on_failure {
-                                view.stack.clear_preview();
-                                view.reload(cx);
-                            }
-                        }
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            view.warn_credentials(drain_warnings(warnings), cx);
+            match outcome {
+                Ok(StackOutcome::Previewed(preview)) => {
+                    if view.stack.admits(generation) {
+                        view.stack.set_preview(*preview);
                     }
-                    cx.notify();
-                });
+                }
+                Ok(StackOutcome::SubmissionPreviewed(preview)) => {
+                    if view.stack.admits(generation) {
+                        view.stack.set_submission(*preview);
+                    }
+                }
+                Ok(StackOutcome::UpstreamChecked(check)) => {
+                    if check.incomplete {
+                        view.warn(copy::STACK_UPSTREAM_INCOMPLETE, None, cx);
+                    }
+                    if view.stack.admits(generation) {
+                        view.stack.set_upstream(*check);
+                        view.sync_stack_jobs(cx);
+                    }
+                }
+                Ok(StackOutcome::Submitted(receipt)) => {
+                    match submission_notice(&receipt) {
+                        Some((line, detail)) => view.warn(line, Some(detail), cx),
+                        None => view.announce(copy::STACK_DONE, cx),
+                    }
+                    view.stack.clear_preview();
+                    view.reload(cx);
+                }
+                Ok(StackOutcome::Recovered) => {
+                    view.announce(copy::STACK_RECOVERED, cx);
+                    view.stack.clear_preview();
+                    view.reload(cx);
+                }
+                Ok(StackOutcome::Imported(imported)) => {
+                    match import_issues(&imported) {
+                        Some(detail) => view.warn(copy::STACK_IMPORT_UNVERIFIED, Some(detail), cx),
+                        None => view.announce(copy::STACK_DONE, cx),
+                    }
+                    view.stack.forget_imports();
+                    view.stack.note_handoff(imported.record.snapshot.tool);
+                    view.stack.clear_preview();
+                    view.reload(cx);
+                }
+                Ok(StackOutcome::PullRequestUrl(url)) => {
+                    if is_browsable(&url) {
+                        cx.open_url(&url);
+                    } else {
+                        view.warn(copy::STACK_OPEN_PR_FAILED, None, cx);
+                    }
+                }
+                Ok(StackOutcome::ConflictAgentStarted(run_id)) => {
+                    view.announce(copy::STACK_CONFLICT_AGENT_STARTED, cx);
+                    match view.stack.track_agent_run(run_id) {
+                        Ok(()) => view.follow_conflict_agent(run_id, cx),
+                        Err(refusal) => view.refuse_management(refusal.line(), cx),
+                    }
+                }
+                Ok(StackOutcome::ConflictAgentSettled) => {
+                    view.stack.forget_agent_run();
+                    view.announce(copy::STACK_DONE, cx);
+                    view.reload(cx);
+                }
+                Ok(StackOutcome::Done) => {
+                    match done_line {
+                        Some(line) => view.announce(line, cx),
+                        None => view.announce(copy::STACK_DONE, cx),
+                    }
+                    view.stack.clear_preview();
+                    if closes_form {
+                        view.stack.close_form();
+                    }
+                    view.reload(cx);
+                }
+                Err(error) => {
+                    view.report_operation_error(failure, &error, cx);
+                    if reloads_on_failure {
+                        view.stack.clear_preview();
+                        view.reload(cx);
+                    }
+                }
             }
-        })
-        .detach();
+        });
     }
 
     fn local_branch_names(&self) -> Vec<String> {

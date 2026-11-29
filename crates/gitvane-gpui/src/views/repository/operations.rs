@@ -34,45 +34,29 @@ impl RepositoryView {
     pub(super) fn load_recoverable(&mut self, cx: &mut Context<Self>) {
         self.load_recoveries(cx);
         let loading = self.runtime.integration_sessions(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_SESSIONS, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(sessions) => {
-                        view.operations.sessions = sessions;
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx)
-                    }
-                });
+        self.spawn_tracked(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(sessions) => {
+                    view.operations.sessions = sessions;
+                    cx.notify();
+                }
+                Err(error) => view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx),
             }
-        })
-        .detach();
+        });
     }
 
     fn load_recoveries(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.rebase_recoveries(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_RECOVERIES, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(recoveries) => {
-                        view.operations.recoveries = recoveries;
-                        view.operations.abort_confirmation = None;
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::RECOVERIES_LOAD_FAILED, &error, cx)
-                    }
-                });
+        self.spawn_tracked(copy::JOB_LOADING_RECOVERIES, loading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(recoveries) => {
+                    view.operations.recoveries = recoveries;
+                    view.operations.abort_confirmation = None;
+                    cx.notify();
+                }
+                Err(error) => view.report_operation_error(copy::RECOVERIES_LOAD_FAILED, &error, cx),
             }
-        })
-        .detach();
+        });
     }
 
     pub(super) fn operation_action(&mut self, action: OperationAction, cx: &mut Context<Self>) {
@@ -682,31 +666,25 @@ impl RepositoryView {
 
     fn spawn_integrate(&mut self, request: BranchIntegrationRequest, cx: &mut Context<Self>) {
         let working = self.runtime.integrate(self.path.clone(), request.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_INTEGRATING, working, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(outcome) => match session_from_outcome(&outcome, &request) {
-                        Some(session) => {
-                            view.announce(copy::INTEGRATION_CONFLICTED, cx);
-                            view.load_recoverable(cx);
-                            view.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
-                        }
-                        None => {
-                            view.operations.close_all();
-                            view.operations.undo = undo_offer(&outcome);
-                            view.announce(copy::INTEGRATION_APPLIED, cx);
-                            view.load_recoverable(cx);
-                            view.reload(cx);
-                        }
-                    },
-                    Err(error) => view.report_operation_error(copy::INTEGRATION_FAILED, &error, cx),
-                });
+        self.spawn_tracked(copy::JOB_INTEGRATING, working, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(outcome) => match session_from_outcome(&outcome, &request) {
+                    Some(session) => {
+                        view.announce(copy::INTEGRATION_CONFLICTED, cx);
+                        view.load_recoverable(cx);
+                        view.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
+                    }
+                    None => {
+                        view.operations.close_all();
+                        view.operations.undo = undo_offer(&outcome);
+                        view.announce(copy::INTEGRATION_APPLIED, cx);
+                        view.load_recoverable(cx);
+                        view.reload(cx);
+                    }
+                },
+                Err(error) => view.report_operation_error(copy::INTEGRATION_FAILED, &error, cx),
             }
-        })
-        .detach();
+        });
     }
 
     pub(super) fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
@@ -718,27 +696,15 @@ impl RepositoryView {
                 self.runtime.session_conflicts(self.path.clone(), session)
             }
         };
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CONFLICTS, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(conflicts) => {
-                            view.operations.dialog = None;
-                            view.operations.conflicts =
-                                Some(ConflictsModel::new(scope, &conflicts));
-                        }
-                        Err(error) => {
-                            view.report_operation_error(copy::CONFLICTS_LOAD_FAILED, &error, cx)
-                        }
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(copy::JOB_LOADING_CONFLICTS, loading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(conflicts) => {
+                    view.operations.dialog = None;
+                    view.operations.conflicts = Some(ConflictsModel::new(scope, &conflicts));
+                }
+                Err(error) => view.report_operation_error(copy::CONFLICTS_LOAD_FAILED, &error, cx),
             }
-        })
-        .detach();
+        });
     }
 
     pub(super) fn spawn_rebase_build(
@@ -749,35 +715,22 @@ impl RepositoryView {
     ) {
         let loading = self.runtime.rebase_plan(self.path.clone(), upstream, head);
         let epoch = self.operations.build_epoch;
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_BUILDING_REBASE, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.operations.build_epoch != epoch {
-                        return;
-                    }
-                    match outcome {
-                        Ok(plan) => match RebaseDraft::new(plan) {
-                            Ok(draft) if view.operations.rebase.is_some() => {
-                                view.operations.replacement = Some(draft)
-                            }
-                            Ok(draft) => view.operations.rebase = Some(draft),
-                            Err(refusal) => view.refuse_operation(refusal, cx),
-                        },
-                        Err(Error::RebaseRangeEmpty) => {
-                            view.announce(copy::REBASE_NOTHING_TO_REBASE, cx)
-                        }
-                        Err(error) => {
-                            view.report_operation_error(copy::REBASE_BUILD_FAILED, &error, cx)
-                        }
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(copy::JOB_BUILDING_REBASE, loading, cx, move |view, outcome, cx| {
+            if view.operations.build_epoch != epoch {
+                return;
             }
-        })
-        .detach();
+            match outcome {
+                Ok(plan) => match RebaseDraft::new(plan) {
+                    Ok(draft) if view.operations.rebase.is_some() => {
+                        view.operations.replacement = Some(draft)
+                    }
+                    Ok(draft) => view.operations.rebase = Some(draft),
+                    Err(refusal) => view.refuse_operation(refusal, cx),
+                },
+                Err(Error::RebaseRangeEmpty) => view.announce(copy::REBASE_NOTHING_TO_REBASE, cx),
+                Err(error) => view.report_operation_error(copy::REBASE_BUILD_FAILED, &error, cx),
+            }
+        });
     }
 
     fn spawn_more_commits(&mut self, cx: &mut Context<Self>) {
@@ -793,25 +746,20 @@ impl RepositoryView {
             page.offset,
             INTEGRATION_COMMIT_PAGE_SIZE,
         );
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_MOVED_COMMITS, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    let loaded = outcome.as_ref().ok().cloned();
-                    if let Some(dialog) = view.operations.dialog.as_mut() {
-                        dialog.finish_page_load(&page, loaded);
-                    }
-                    if let Err(error) = outcome {
-                        view.report_operation_error(copy::INTEGRATION_COMMITS_FAILED, &error, cx);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_MOVED_COMMITS,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                let loaded = outcome.as_ref().ok().cloned();
+                if let Some(dialog) = view.operations.dialog.as_mut() {
+                    dialog.finish_page_load(&page, loaded);
+                }
+                if let Err(error) = outcome {
+                    view.report_operation_error(copy::INTEGRATION_COMMITS_FAILED, &error, cx);
+                }
+            },
+        );
     }
 
     pub(super) fn finish_operation_job_on_release(&self, cx: &mut Context<Self>) {

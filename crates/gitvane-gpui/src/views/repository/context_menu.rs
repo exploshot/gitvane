@@ -255,53 +255,43 @@ impl RepositoryView {
 
     fn show_containing_branches(&mut self, sha: String, cx: &mut Context<Self>) {
         let finding = self.runtime.branches_containing(self.path.clone(), sha.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_FINDING_CONTAINING_BRANCHES, finding, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(branches) if branches.is_empty() => {
-                        view.announce(copy::containing_branches_none(&short_oid(&sha)), cx)
-                    }
-                    Ok(branches) => {
-                        let names: Vec<String> =
-                            branches.into_iter().map(|branch| branch.name).collect();
-                        let summary =
-                            copy::containing_branches_summary(&short_oid(&sha), names.len());
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_lines(MessageSeverity::Info, summary, &names, cx)
-                        });
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::CONTAINING_BRANCHES_FAILED, &error, cx)
-                    }
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_FINDING_CONTAINING_BRANCHES,
+            finding,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(branches) if branches.is_empty() => {
+                    view.announce(copy::containing_branches_none(&short_oid(&sha)), cx)
+                }
+                Ok(branches) => {
+                    let names: Vec<String> =
+                        branches.into_iter().map(|branch| branch.name).collect();
+                    let summary = copy::containing_branches_summary(&short_oid(&sha), names.len());
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_lines(MessageSeverity::Info, summary, &names, cx)
+                    });
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::CONTAINING_BRANCHES_FAILED, &error, cx)
+                }
+            },
+        );
     }
 
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
         let creating = self.runtime.commit_patch(self.path.clone(), sha);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_CREATING_PATCH, creating, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(patch) => {
-                        cx.write_to_clipboard(ClipboardItem::new_string(patch));
-                        view.announce(copy::PATCH_COPIED, cx);
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::PATCH_CREATE_FAILED, &error, cx)
-                    }
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_CREATING_PATCH,
+            creating,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(patch) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(patch));
+                    view.announce(copy::PATCH_COPIED, cx);
+                }
+                Err(error) => view.report_operation_error(copy::PATCH_CREATE_FAILED, &error, cx),
+            },
+        );
     }
 
     fn apply_patch_file(&mut self, cx: &mut Context<Self>) {
@@ -467,27 +457,15 @@ impl RepositoryView {
     }
 
     pub(super) fn open_review_in_browser(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
-        let runtime = self.runtime.clone();
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(
-                &jobs,
-                &messages,
-                copy::JOB_OPENING_PULL_REQUEST,
-                runtime.review_browser_url(target.connection_id, target.remote_id, target.number),
-                cx,
-            )
-            .await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(url) if is_browsable(&url) => cx.open_url(&url),
-                    Ok(_) => view.warn(copy::REVIEW_OPEN_FAILED, None, cx),
-                    Err(error) => view.report_operation_error(copy::REVIEW_OPEN_FAILED, &error, cx),
-                });
+        let opening =
+            self.runtime.review_browser_url(target.connection_id, target.remote_id, target.number);
+        self.spawn_tracked(copy::JOB_OPENING_PULL_REQUEST, opening, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(url) if is_browsable(&url) => cx.open_url(&url),
+                Ok(_) => view.warn(copy::REVIEW_OPEN_FAILED, None, cx),
+                Err(error) => view.report_operation_error(copy::REVIEW_OPEN_FAILED, &error, cx),
             }
-        })
-        .detach();
+        });
     }
 
     fn start_pull_request(
@@ -496,30 +474,17 @@ impl RepositoryView {
         expected_oid: String,
         cx: &mut Context<Self>,
     ) {
-        let runtime = self.runtime.clone();
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        let path = self.path.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(
-                &jobs,
-                &messages,
-                copy::JOB_STARTING_PULL_REQUEST,
-                runtime.start_pull_request_url(path, remote_ref_name, expected_oid),
-                cx,
-            )
-            .await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(url) if is_browsable(&url) => cx.open_url(&url),
-                    Ok(_) => view.warn(copy::PULL_REQUEST_START_FAILED, None, cx),
-                    Err(error) => {
-                        view.report_operation_error(copy::PULL_REQUEST_START_FAILED, &error, cx)
-                    }
-                });
+        let starting =
+            self.runtime.start_pull_request_url(self.path.clone(), remote_ref_name, expected_oid);
+        self.spawn_tracked(copy::JOB_STARTING_PULL_REQUEST, starting, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(url) if is_browsable(&url) => cx.open_url(&url),
+                Ok(_) => view.warn(copy::PULL_REQUEST_START_FAILED, None, cx),
+                Err(error) => {
+                    view.report_operation_error(copy::PULL_REQUEST_START_FAILED, &error, cx)
+                }
             }
-        })
-        .detach();
+        });
     }
 
     fn open_working_file(
@@ -529,18 +494,13 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let opening = self.runtime.open_workdir_file(self.shown_path(), path, action);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Err(error) =
-                track(&jobs, &messages, copy::JOB_OPENING_WORKING_FILE, opening, cx).await
-            {
-                messages.update(cx, |messages, cx| {
+        self.spawn_tracked(copy::JOB_OPENING_WORKING_FILE, opening, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.messages.update(cx, |messages, cx| {
                     messages.push_error(copy::WORKDIR_FILE_FAILED, &error, cx)
                 });
             }
-        })
-        .detach();
+        });
     }
 
     pub(super) fn open_file_menu(

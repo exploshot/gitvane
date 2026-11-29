@@ -154,6 +154,7 @@ const STACK_JOB_QUERY_KEY: &str = "gv-stack";
 const INVALID_STACK_JSON: &str = "invalid stack JSON payload";
 const STACK_ID_MISMATCH: &str = "stack payload id does not match requested id";
 const INVALID_PROVIDER_LINKS_JSON: &str = "invalid provider links JSON payload";
+const AMBIGUOUS_STACK_PARENT: &str = "the branch has more than one stack parent; pass --base";
 const BLOCKING_TASK_FAILED: &str = "background stack task did not complete";
 const SUBMIT_TOKEN_INVALID: &str = "stack submission confirmation token is invalid";
 const SUBMIT_TOKEN_MISMATCH: &str = "stack submission confirmation token names another stack";
@@ -678,7 +679,7 @@ fn repo_path_string(local: &Local) -> Result<String, Failure> {
     Ok(stack_commands::path_to_utf8_owned(local.path())?)
 }
 
-async fn blocking<T, F>(operation: F) -> Result<T, Failure>
+pub(crate) async fn blocking<T, F>(operation: F) -> Result<T, Failure>
 where
     T: Send + 'static,
     F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
@@ -711,13 +712,17 @@ pub(crate) async fn stack_parent_branch(
         repo_path_string(local)?,
     )
     .await?;
-    Ok(listing.stacks.iter().find_map(|stack| {
-        stack
-            .edges
-            .iter()
-            .find(|edge| edge.primary && edge.child_branch == branch)
-            .map(|edge| edge.parent_branch.clone())
-    }))
+    let mut parents = listing
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.edges)
+        .filter(|edge| edge.primary && edge.child_branch == branch)
+        .map(|edge| edge.parent_branch.clone());
+    let parent = parents.next();
+    if parents.next().is_some() {
+        return Err(Error::Validation { reason: AMBIGUOUS_STACK_PARENT.to_owned() }.into());
+    }
+    Ok(parent)
 }
 
 async fn list(local: &Local) -> Result<Output, Failure> {

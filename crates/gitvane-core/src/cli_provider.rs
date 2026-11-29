@@ -66,8 +66,7 @@ pub struct LinkedAccount {
     pub linked_remote_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct PullRequestCreation {
     pub head_branch: String,
     pub base_branch: String,
@@ -77,7 +76,7 @@ pub struct PullRequestCreation {
     pub draft: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedPullRequest {
     pub confirmed: bool,
@@ -91,15 +90,7 @@ pub struct CreatedPullRequest {
 
 impl CreatedPullRequest {
     fn unconfirmed(detail: String, draft: bool) -> Self {
-        Self {
-            confirmed: false,
-            detail: Some(detail),
-            number: None,
-            web_url: None,
-            draft,
-            sync: None,
-            sync_error: None,
-        }
+        Self { detail: Some(detail), draft, ..Self::default() }
     }
 }
 

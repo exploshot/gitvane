@@ -4,7 +4,8 @@ use std::sync::Arc;
 use clap::Args;
 use gitvane_core::cli_provider::PullRequestCreation;
 use gitvane_core::repository_provider_links::{
-    RemoteBranchReviewSnapshotOutcome, snapshot_remote_branch_review_at,
+    RemoteBranchReviewSnapshotOutcome, ports_match, provider_origin_port,
+    snapshot_remote_branch_review_at, start_refused,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -19,7 +20,7 @@ use crate::commands::review_provider::{
     ProviderWritePreview, confirmation_token, confirmed_provider_write, linked_repository_link,
     require_confirmation,
 };
-use crate::commands::stack::stack_parent_branch;
+use crate::commands::stack::{blocking, stack_parent_branch};
 use crate::commands::transport::TokenArgs;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
@@ -128,36 +129,38 @@ pub async fn run(
         },
     };
     if head_branch == base_branch {
-        return Err(
-            Error::PullRequestStart { reason: PullRequestStartRejection::DefaultBranch }.into()
-        );
+        return Err(start_refused(PullRequestStartRejection::DefaultBranch));
     }
-    let admission = local.admission()?;
     let remote_ref = format!("{REMOTE_REF_PREFIX}/{}/{head_branch}", args.remote_name);
-    match snapshot_remote_branch_review_at(admission.common(), remote_ref)? {
+    let remotes = target.read(ReadOperation::Remotes {}).await?.into_list_remotes()?;
+    if !remotes.iter().any(|remote| remote.name == args.remote_name) {
+        return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
+    }
+    let common = local.admission()?.common().to_path_buf();
+    let snapshot = blocking(move || snapshot_remote_branch_review_at(&common, remote_ref)).await?;
+    let snapshot = match snapshot {
+        RemoteBranchReviewSnapshotOutcome::Snapshot(snapshot) => snapshot,
         RemoteBranchReviewSnapshotOutcome::Unavailable(
             RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
-        ) => {
-            return Err(Error::PullRequestStart {
-                reason: PullRequestStartRejection::StaleRemoteBranch,
-            }
-            .into());
-        }
+        ) => return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch)),
         RemoteBranchReviewSnapshotOutcome::Unavailable(_) => {
-            return Err(Error::PullRequestStart {
-                reason: PullRequestStartRejection::RemoteNotLinked,
-            }
-            .into());
+            return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
         }
-        RemoteBranchReviewSnapshotOutcome::Snapshot(snapshot)
-            if snapshot.observed_oid != head_oid =>
-        {
-            return Err(Error::PullRequestStart {
-                reason: PullRequestStartRejection::StaleRemoteBranch,
-            }
-            .into());
-        }
-        RemoteBranchReviewSnapshotOutcome::Snapshot(_) => {}
+    };
+    if snapshot.observed_oid != head_oid {
+        return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch));
+    }
+    let remote = providers::parse_remote_repository_identity(&snapshot.remote_url)
+        .map_err(|_| start_refused::<Failure>(PullRequestStartRejection::RemoteNotLinked))?;
+    if store::ProviderHost::parse(remote.host())? != linked.account.host
+        || !ports_match(
+            remote.port(),
+            provider_origin_port(&linked.account.origin)?,
+            remote.is_ssh(),
+        )
+        || !remote.full_path().eq_ignore_ascii_case(&linked.full_path)
+    {
+        return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
     }
     let binding = PullRequestCreateBinding {
         head_branch: head_branch.clone(),

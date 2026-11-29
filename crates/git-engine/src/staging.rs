@@ -118,12 +118,23 @@ pub fn stage_file_with_retry(
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let target = validated_index_entry_path(&repo, path)?;
         let relative = crate::validation::validated_path(path)?;
-        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-        index.read(true).map_err(|err| staging_err("index_read", err))?;
 
         match std::fs::symlink_metadata(target) {
-            Ok(_) => index.add_path(&relative).map_err(|err| staging_err("add_path", err))?,
+            Ok(metadata) => {
+                checkpoint()?;
+                let args: &[&str] = if metadata.is_dir() { &ADD_ARGS } else { &FORCE_ADD_ARGS };
+                run_index_git(
+                    &repo,
+                    INDEX_ADD_PATH,
+                    args,
+                    true,
+                    &[path.to_owned()],
+                    &[relative.as_os_str()],
+                )
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+                index.read(true).map_err(|err| staging_err("index_read", err))?;
                 let indexed =
                     INDEX_STAGES.iter().any(|stage| index.get_path(&relative, *stage).is_some());
                 let tracked = match head_commit(&repo)? {
@@ -153,12 +164,11 @@ pub fn stage_file_with_retry(
                 } else {
                     index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?;
                 }
+                checkpoint()?;
+                write_index(&mut index, ())
             }
-            Err(err) => return Err(snapshot_io(err)),
+            Err(err) => Err(snapshot_io(err)),
         }
-
-        checkpoint()?;
-        write_index(&mut index, ())
     })
 }
 

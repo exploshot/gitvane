@@ -2164,9 +2164,9 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.repository_grants().await })
     }
 
-    pub fn authorize_repository(&self, path: PathBuf) -> RuntimeFuture<PathBuf> {
+    pub fn authorize_repository(&self, path: PathBuf) -> OpenFuture {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move { session.open_repository(path).await })
+        run_on(&self.handle, async move { session.open_recorded(path).await })
     }
 
     pub fn refresh_recents(&self) {

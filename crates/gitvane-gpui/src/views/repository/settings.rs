@@ -14,6 +14,7 @@ use crate::model::{
 use crate::organisms::{RepositorySettingsHandler, management_page, repository_settings_panel};
 use crate::picker::{directory_options, picked_paths};
 use crate::runtime::RuntimeFuture;
+use crate::views::dashboard::toast_dropped_pin;
 
 pub(super) fn stored<T>(
     store: fn(&mut RepositorySettingsModel, T),
@@ -232,6 +233,9 @@ impl RepositoryView {
                     let outcome =
                         track(&jobs, &messages, copy::JOB_AUTHORIZING_GRANT, granting, cx).await;
                     runtime.refresh_recents();
+                    if let Ok((_, dropped)) = &outcome {
+                        toast_dropped_pin(dropped.clone(), &messages, cx);
+                    }
                     Some(outcome)
                 }
                 None => None,

@@ -278,15 +278,10 @@ fn selectable_diff(
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
-        let dirty = if staged {
-            Vec::new()
-        } else {
-            crate::status::dirty_workdir_paths(repo, true, false)?
-        };
         let selected_path = if staged {
             None
         } else {
-            let probe = live_diff_restricted(repo, staged, false, true, &dirty)?;
+            let probe = live_diff(repo, staged, false)?;
             single_modified_path(&probe)
         };
         let selected_before = match selected_path.as_deref() {
@@ -295,7 +290,7 @@ fn selectable_diff(
         };
         let full_before =
             if selected_path.is_none() { Some(crate::staging::snapshot(repo)?) } else { None };
-        let diff = live_diff_restricted(repo, staged, false, true, &dirty)?;
+        let diff = live_diff(repo, staged, false)?;
         if selected_path.is_some() && single_modified_path(&diff) != selected_path {
             return Err(crate::staging::selection_error());
         }
@@ -386,21 +381,6 @@ pub(crate) fn live_diff_with_untracked<'repo>(
     reverse: bool,
     include_untracked: bool,
 ) -> Result<Diff<'repo>, Error> {
-    let dirty = if staged {
-        Vec::new()
-    } else {
-        crate::status::dirty_workdir_paths(repo, include_untracked, false)?
-    };
-    live_diff_restricted(repo, staged, reverse, include_untracked, &dirty)
-}
-
-fn live_diff_restricted<'repo>(
-    repo: &'repo Repository,
-    staged: bool,
-    reverse: bool,
-    include_untracked: bool,
-    dirty: &[Vec<u8>],
-) -> Result<Diff<'repo>, Error> {
     let mut options = DiffOptions::new();
     options.reverse(reverse).disable_pathspec_match(true).show_binary(true);
     options.include_typechange(true);
@@ -408,12 +388,15 @@ fn live_diff_restricted<'repo>(
         let tree = head_tree(repo)?;
         repo.diff_tree_to_index(tree.as_ref(), None, Some(&mut options))
             .map_err(|err| git_err("diff_tree_to_index", err))?
-    } else if dirty.is_empty() {
-        empty_diff(repo)?
     } else {
-        restrict_to_paths(&mut options, dirty, include_untracked);
-        repo.diff_index_to_workdir(None, Some(&mut options))
-            .map_err(|err| git_err("diff_index_to_workdir", err))?
+        let dirty = crate::status::dirty_workdir_paths(repo, include_untracked, false)?;
+        if dirty.is_empty() {
+            empty_diff(repo)?
+        } else {
+            restrict_to_paths(&mut options, &dirty, include_untracked);
+            repo.diff_index_to_workdir(None, Some(&mut options))
+                .map_err(|err| git_err("diff_index_to_workdir", err))?
+        }
     };
     detect_similar(repo, &mut diff, !staged && include_untracked)?;
     Ok(diff)

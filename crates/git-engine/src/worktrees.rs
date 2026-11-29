@@ -44,6 +44,7 @@ use crate::{
 
 const WORKTREE_STATE_PARALLELISM: usize = 8;
 const WORKTREE_STATE_THREAD_FAILED: &str = "worktree state read thread failed";
+const WORKTREE_PATH_ANCESTOR_MISSING: &str = "worktree path ancestor does not exist";
 const ADD_OPERATION: &str = "add";
 const ALREADY_LOCKED: &str = "worktree is already locked";
 const BLOCKER_SEPARATOR: &str = "; ";
@@ -4974,34 +4975,32 @@ fn resolve_worktree_path(
     let input_path = checked_input_path(input, operation)?;
 
     if input_path.is_absolute() {
-        if worktree_records(repo)?
+        let records = worktree_records(repo)?;
+        if records
             .iter()
             .any(|worktree| worktree.unavailable_reason.is_some() && worktree.path == input)
         {
             return Ok(input_path.to_path_buf());
         }
+        let is_kept_record = |path: &str| {
+            records
+                .iter()
+                .any(|worktree| (worktree.prunable || worktree.locked) && worktree.path == path)
+        };
         // NGG-293: a deleted registered worktree resolves by its record path.
         let Some(canonical_input) = canonicalize_or_missing(input_path, operation)? else {
-            let records = worktree_records(repo)?;
-            if records
-                .iter()
-                .any(|worktree| (worktree.prunable || worktree.locked) && worktree.path == input)
-            {
+            if is_kept_record(input) {
                 return Ok(input_path.to_path_buf());
             }
             let resolved = resolve_user_chosen_path(repo, input, operation)?;
             let resolved_text = path_as_string(&resolved, operation)?;
-            let is_registered = records.iter().any(|worktree| {
-                (worktree.prunable || worktree.locked) && worktree.path == resolved_text
-            });
-            if !is_registered {
+            if !is_kept_record(&resolved_text) {
                 return Err(invalid_worktree(operation, NO_MATCHING_WORKTREE));
             }
             return Ok(resolved);
         };
         let canonical_input_string = path_as_string(&canonical_input, operation)?;
-        let is_registered =
-            worktree_records(repo)?.iter().any(|worktree| worktree.path == canonical_input_string);
+        let is_registered = records.iter().any(|worktree| worktree.path == canonical_input_string);
         if !is_registered {
             return Err(invalid_worktree(operation, NO_MATCHING_WORKTREE));
         }
@@ -5133,7 +5132,7 @@ fn reject_conflicting_worktree_path(
         let registered = match record.unavailable_reason {
             Some(
                 WorktreeUnavailableReason::Missing | WorktreeUnavailableReason::InvalidRepository,
-            ) => canonicalize_missing_target(recorded, ADD_OPERATION).ok(),
+            ) => canonicalize_missing_target_or_absent(recorded, ADD_OPERATION)?,
             Some(WorktreeUnavailableReason::PermissionDenied) | None => {
                 Some(recorded.to_path_buf())
             }
@@ -5161,6 +5160,14 @@ fn canonicalize_missing_target(
     candidate: &Path,
     operation: &'static str,
 ) -> Result<PathBuf, Error> {
+    canonicalize_missing_target_or_absent(candidate, operation)?
+        .ok_or_else(|| worktree_err(operation, WORKTREE_PATH_ANCESTOR_MISSING))
+}
+
+fn canonicalize_missing_target_or_absent(
+    candidate: &Path,
+    operation: &'static str,
+) -> Result<Option<PathBuf>, Error> {
     let mut missing = Vec::new();
     let mut ancestor = candidate;
     loop {
@@ -5178,11 +5185,13 @@ fn canonicalize_missing_target(
             Err(error) => return Err(worktree_err(operation, &error.to_string())),
         }
     }
-    let mut resolved = canonicalize_path(ancestor, operation)?;
+    let Some(mut resolved) = canonicalize_or_missing(ancestor, operation)? else {
+        return Ok(None);
+    };
     for name in missing.iter().rev() {
         resolved.push(name);
     }
-    Ok(resolved)
+    Ok(Some(resolved))
 }
 
 fn main_repository(repo: &Repository) -> Result<Repository, Error> {

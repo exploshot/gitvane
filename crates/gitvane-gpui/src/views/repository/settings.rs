@@ -95,7 +95,6 @@ impl RepositoryView {
                 );
             }
             RepositorySettingsTab::Integrations => {
-                self.integrations.remaining = None;
                 self.load_integrations(cx);
             }
             RepositorySettingsTab::Access => self.load_grants(cx),

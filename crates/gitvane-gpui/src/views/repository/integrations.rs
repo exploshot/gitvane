@@ -137,7 +137,13 @@ impl RepositoryView {
                 &self.settings_handler(cx),
             );
             v_flex()
-                .child(tracker_connect(form, trackers, true, self.remaining_listed(), &on_action))
+                .child(tracker_connect(
+                    form,
+                    trackers,
+                    true,
+                    self.leftover_credentials_pending(),
+                    &on_action,
+                ))
                 .child(account_connect(form, form.visible(false), None, [], &on_action))
         })
     }
@@ -289,16 +295,27 @@ impl RepositoryView {
         self.disconnect_tracker(tracker, cx);
     }
 
-    fn remaining_listed(&self) -> bool {
+    fn leftover_credentials_pending(&self) -> bool {
         self.integrations
             .remaining
             .as_ref()
-            .is_some_and(|tracker| self.settings.tracker(&tracker.connection_id).is_some())
+            .is_some_and(|tracker| self.settings.tracker(&tracker.connection_id).is_none())
     }
 
     fn remove_remaining(&mut self, cx: &mut Context<Self>) {
-        let tracker = self.integrations.remaining.take();
-        self.disconnect_tracker(tracker, cx);
+        let (Some(tracker), Some(backend)) =
+            (self.integrations.remaining.take(), self.integrations.backend.clone())
+        else {
+            return self.report_integrations_unavailable(copy::TRACKER_REMOVE_FAILED, cx);
+        };
+        let removing = backend.remove_leftover_credentials(tracker);
+        self.spawn_integration_change(
+            copy::JOB_REMOVING_TRACKER,
+            copy::TRACKER_REMOVE_FAILED,
+            removing,
+            |_| {},
+            cx,
+        );
     }
 
     fn disconnect_tracker(&mut self, tracker: Option<TrackerConnection>, cx: &mut Context<Self>) {

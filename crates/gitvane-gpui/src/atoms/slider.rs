@@ -1,27 +1,53 @@
 use gpui::prelude::*;
+use std::rc::Rc;
+
 use gpui::{App, ElementId, Entity, SharedString, Window, div, px, relative, rgb};
-use gpui_base::slider::SliderState;
+use gpui_base::slider::{SliderEvent, SliderState};
 use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
 
 use crate::theme;
 
+#[derive(Clone, Copy)]
+pub struct SliderRange {
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+}
+
+pub type SliderChange = Rc<dyn Fn(f32, &mut App)>;
+
 pub fn slider_state(
     key: impl Into<ElementId>,
+    range: SliderRange,
     start: f32,
-    max: f32,
+    on_change: Option<SliderChange>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SliderState> {
-    window.use_keyed_state(key, cx, |_, _| {
-        SliderState::new().min(0.0).max(max).step(1.0).default_value(start)
+    window.use_keyed_state(key, cx, |_, cx| {
+        if let Some(on_change) = on_change {
+            cx.subscribe_self(move |_, event: &SliderEvent, cx| {
+                if let SliderEvent::Change(value) = event {
+                    on_change(value.end(), cx);
+                }
+            })
+            .detach();
+        }
+        SliderState::new().min(range.min).max(range.max).step(range.step).default_value(start)
     })
 }
 
-pub fn slider_percent(state: &Entity<SliderState>, cx: &App) -> f32 {
+pub fn slider_value(state: &Entity<SliderState>, cx: &App) -> f32 {
     state.read(cx).value().end()
 }
 
-pub fn percent_slider(
+pub fn sync_slider(state: &Entity<SliderState>, value: f32, window: &mut Window, cx: &mut App) {
+    if slider_value(state, cx) != value {
+        state.update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+}
+
+pub fn value_slider(
     state: &Entity<SliderState>,
     label: impl Into<SharedString>,
     cx: &App,

@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use crate::copy;
 use crate::model::ManagedPage;
-use crate::theme::AppearanceDraft;
+use crate::theme::{self, AppearanceDraft};
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
@@ -268,10 +268,16 @@ impl SettingsModel {
         key: &'static str,
         text: &str,
     ) -> Result<Option<AppearanceDraft>> {
-        let Some(SettingDisplay::Number { bounds, .. }) = self.display(key) else {
-            return Ok(None);
-        };
         let reject = |reason| Error::SettingsEdit { key, reason };
+        let bounds = match self.display(key) {
+            Some(SettingDisplay::Number { bounds, .. }) => bounds,
+            Some(SettingDisplay::Choice { .. }) if key == ACCENT_KEY => {
+                return theme::accent_named(text)
+                    .map(|accent| Some(AppearanceDraft::Accent(accent)))
+                    .ok_or_else(|| reject(SettingsEditRejection::ValueKindMismatch));
+            }
+            _ => return Ok(None),
+        };
         let value = bounds.parse(text).map_err(reject)?;
         let out_of_range = |_| reject(SettingsEditRejection::StoredNumberInvalid);
         match key {

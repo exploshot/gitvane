@@ -276,12 +276,24 @@ fn accent_name(accent: AppearanceAccent) -> &'static str {
     }
 }
 
+pub fn accent_named(option: &str) -> Option<AppearanceAccent> {
+    ACCENTS.into_iter().find(|accent| accent_name(*accent) == option)
+}
+
 pub fn accent_swatch(option: &str) -> Option<u32> {
     let dark = palette().is_dark;
-    ACCENTS
-        .into_iter()
-        .find(|accent| accent_name(*accent) == option)
-        .map(|accent| accent_tone(accent, dark).color)
+    accent_named(option).map(|accent| accent_tone(accent, dark).color)
+}
+
+fn with_accent(base: Palette, accent: AppearanceAccent) -> Palette {
+    let tone = accent_tone(accent, base.is_dark);
+    Palette {
+        accent: tone.color,
+        accent_bg: tone.background,
+        ref_accent: tint(tone.color, REF_ACCENT_PERCENT),
+        ref_accent_edge: tint(tone.color, REF_ACCENT_EDGE_PERCENT),
+        ..base
+    }
 }
 
 fn row_padding(density: SurfaceDensity) -> f32 {
@@ -307,17 +319,12 @@ pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
         AppearanceTheme::System if system_dark => DARK,
         AppearanceTheme::System => LIGHT,
     };
-    let tone = accent_tone(appearance.accent, base.is_dark);
     Palette {
-        accent: tone.color,
-        accent_bg: tone.background,
-        ref_accent: tint(tone.color, REF_ACCENT_PERCENT),
-        ref_accent_edge: tint(tone.color, REF_ACCENT_EDGE_PERCENT),
         row_padding_y_px: row_padding(appearance.density),
         status_bar_padding_x_px: status_bar_padding(appearance.density),
         font_size_px: f32::from(appearance.font_size_px),
         rem_size_px: BASE_REM_PX * f32::from(appearance.scale_percent) / PERCENT as f32,
-        ..base
+        ..with_accent(base, appearance.accent)
     }
 }
 
@@ -342,6 +349,7 @@ pub fn apply(appearance: &AppearanceSettings, cx: &mut App) {
 pub enum AppearanceDraft {
     FontSize(u8),
     ScalePercent(u16),
+    Accent(AppearanceAccent),
 }
 
 pub fn preview(draft: AppearanceDraft, cx: &mut App) {
@@ -352,6 +360,7 @@ pub fn preview(draft: AppearanceDraft, cx: &mut App) {
             AppearanceDraft::ScalePercent(percent) => {
                 Palette { rem_size_px: BASE_REM_PX * f32::from(percent) / PERCENT as f32, ..shown }
             }
+            AppearanceDraft::Accent(accent) => with_accent(shown, accent),
         };
         current.set(next);
         next
@@ -795,6 +804,8 @@ pub const DIFF_CONTEXT_LINES_PER_REQUEST: u32 = 20;
 pub const DIFF_CONTEXT_GAP_PX: f32 = 12.0;
 pub const DIFF_IMAGE_BLOCK_ROWS: usize = 8;
 pub const DIFF_IMAGE_PADDING_PX: f32 = 8.0;
+pub const IMAGE_SWIPE_MIN_PERCENT: f32 = 0.0;
+pub const IMAGE_SWIPE_STEP_PERCENT: f32 = 1.0;
 pub const IMAGE_SWIPE_START_PERCENT: f32 = 50.0;
 pub const IMAGE_SWIPE_MAX_PERCENT: f32 = 100.0;
 pub const SLIDER_TRACK_HEIGHT_PX: f32 = 4.0;
@@ -936,6 +947,7 @@ pub const SETTINGS_PAGE_MAX_WIDTH_PX: f32 = PAGE_MAX_FORM_PX;
 pub const SETTINGS_GROUP_PADDING_X_PX: f32 = 16.0;
 pub const SETTINGS_GROUP_GAP_PX: f32 = 16.0;
 pub const SETTINGS_NUMBER_FIELD_MIN_WIDTH_PX: f32 = 120.0;
+pub const SETTINGS_SLIDER_WIDTH_PX: f32 = 160.0;
 pub const SETTINGS_NUMBER_CHAR_PX: f32 = 8.5;
 pub const SETTINGS_NUMBER_FIELD_PADDING_PX: f32 = 32.0;
 pub const SETTINGS_TEXT_MIN_HEIGHT_PX: f32 = CONTROL_H_PX;

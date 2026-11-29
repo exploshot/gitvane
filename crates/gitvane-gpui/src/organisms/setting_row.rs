@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Div, Window, div, px};
+use gpui::{AnyElement, App, ClickEvent, Div, MouseButton, Window, div, px};
 use shared_types::AgentSettingsStatus;
 use shared_types::settings_schema::{SettingDescriptor, SettingOption, SettingScope};
 use workspace_runtime::settings_document::{
@@ -10,18 +10,24 @@ use workspace_runtime::settings_document::{
 use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, TooltipExt, action_click, color_swatch, icon_button,
-    meta_text, muted_text, pressable, stepper, tab_pill, text_action, text_input, toggle,
+    ActionHandler, IconButtonKind, IconName, SliderRange, TooltipExt, action_click, color_swatch,
+    icon_button, muted_text, pressable, slider_state, stepper, sync_slider, tab_pill, text_action,
+    text_input, toggle, value_slider,
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
-use crate::model::{ACCENT_KEY, cli_gate, setting_enabled};
+use crate::model::{ACCENT_KEY, FONT_SIZE_KEY, SCALE_PERCENT_KEY, cli_gate, setting_enabled};
 use crate::molecules::{
     SettingRowMeta, ShortcutHandler, derivation_editor, ecosystem_editor, setting_row_frame,
     settings_group, shortcut_editor,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
+
+pub struct SettingRowHost<'a> {
+    pub window: &'a mut Window,
+    pub cx: &'a mut App,
+}
 
 pub type BeginEditHandler = Rc<dyn Fn(&'static str, &mut App)>;
 pub type TypedEditHandler = Rc<dyn Fn(&'static str, String, &mut App)>;
@@ -51,6 +57,19 @@ fn set_click(
     action_click(handler, SettingEdit { key, change: SettingChange::Set(value) })
 }
 
+fn pending_edit(element: Div) -> Div {
+    element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+fn typed_click(
+    handler: &TypedEditHandler,
+    key: &'static str,
+    text: String,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let handler = Rc::clone(handler);
+    move |_, _, cx| handler(key, text.clone(), cx)
+}
+
 fn accent_color(key: &'static str, option: &SettingOption) -> Option<u32> {
     (key == ACCENT_KEY).then(|| theme::accent_swatch(option.value)).flatten()
 }
@@ -59,19 +78,28 @@ fn choice_control(
     key: &'static str,
     options: &'static [SettingOption],
     current: &str,
+    editing: Option<&str>,
     status: Option<&AgentSettingsStatus>,
     enabled: bool,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    div().flex().whitespace_nowrap().gap_2().children(options.iter().map(|option| {
+    let shown = match editing {
+        Some(buffer) => buffer,
+        None => current,
+    };
+    let choices = div().flex().whitespace_nowrap().gap_2().children(options.iter().map(|option| {
         let gate = cli_gate(key, option.value, status);
-        let selected = option.value == current;
+        let selected = option.value == shown;
         let id = setting_control_id(key, option.value);
-        let click = set_click(&handlers.edit, key, SettingValue::Choice(option.value.to_owned()));
         match accent_color(key, option) {
-            Some(color) => pressable(color_swatch(color, selected), id, enabled, click)
-                .hint(option.label)
-                .into_any_element(),
+            Some(color) => pressable(
+                color_swatch(color, selected),
+                id,
+                enabled,
+                typed_click(&handlers.typed, key, option.value.to_owned()),
+            )
+            .hint(option.label)
+            .into_any_element(),
             None => pressable(
                 tab_pill(
                     div().text_sm().child(copy::agent_cli_option(option.label, gate.status)),
@@ -79,11 +107,15 @@ fn choice_control(
                 ),
                 id,
                 gate.enabled && enabled,
-                click,
+                set_click(&handlers.edit, key, SettingValue::Choice(option.value.to_owned())),
             )
             .into_any_element(),
         }
-    }))
+    }));
+    match key == ACCENT_KEY {
+        true => pending_edit(choices),
+        false => choices,
+    }
 }
 
 fn editable_field(
@@ -124,7 +156,12 @@ fn number_control(
     editing: Option<&str>,
     enabled: bool,
     handlers: &SettingRowHandlers,
+    host: SettingRowHost,
 ) -> Div {
+    let shown = match editing {
+        Some(buffer) => bounds.parse(buffer).ok(),
+        None => Some(value),
+    };
     let widest = [bounds.min, bounds.max, value]
         .into_iter()
         .map(|candidate| copy::number_value(bounds.unit, candidate).chars().count())
@@ -132,25 +169,64 @@ fn number_control(
     let field_width = (widest as f32 * theme::SETTINGS_NUMBER_CHAR_PX
         + theme::SETTINGS_NUMBER_FIELD_PADDING_PX)
         .clamp(theme::SETTINGS_NUMBER_FIELD_MIN_WIDTH_PX, theme::SETTINGS_CONTROL_WIDTH_PX);
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(stepper(
-            key,
-            div().w(px(field_width)).whitespace_nowrap().overflow_hidden().child(editable_field(
+    let step_click = |up| {
+        let text = shown.map(|from| bounds.unit.format(bounds.stepped(from, up)));
+        let typed = Rc::clone(&handlers.typed);
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            if let Some(text) = &text {
+                typed(key, text.clone(), cx);
+            }
+        }
+    };
+    let slider =
+        shown.filter(|_| matches!(key, FONT_SIZE_KEY | SCALE_PERCENT_KEY)).map(|current| {
+            let typed = Rc::clone(&handlers.typed);
+            let unit = bounds.unit;
+            let state = slider_state(
+                setting_control_id(key, copy::SETTINGS_SLIDER),
+                SliderRange {
+                    min: bounds.min as f32,
+                    max: bounds.max as f32,
+                    step: bounds.step as f32,
+                },
+                current as f32,
+                Some(Rc::new(move |chosen, cx| typed(key, unit.format(chosen as u64), cx))),
+                host.window,
+                host.cx,
+            );
+            sync_slider(&state, current as f32, host.window, host.cx);
+            div().w(px(theme::SETTINGS_SLIDER_WIDTH_PX)).child(value_slider(
+                &state,
+                copy::SETTINGS_SLIDER,
+                host.cx,
+            ))
+        });
+    pending_edit(
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(stepper(
                 key,
-                &copy::number_value(bounds.unit, value),
-                editing,
-                enabled,
-                handlers,
-            )),
-            (enabled && value > bounds.min, enabled && value < bounds.max),
-            None,
-            set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),
-            set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, true))),
-        ))
-        .child(meta_text(copy::number_range(&bounds)))
+                div().w(px(field_width)).whitespace_nowrap().overflow_hidden().child(
+                    editable_field(
+                        key,
+                        &copy::number_value(bounds.unit, value),
+                        editing,
+                        enabled,
+                        handlers,
+                    ),
+                ),
+                (
+                    enabled && shown.is_some_and(|from| from > bounds.min),
+                    enabled && shown.is_some_and(|from| from < bounds.max),
+                ),
+                None,
+                step_click(false),
+                step_click(true),
+            ))
+            .children(slider),
+    )
 }
 
 fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {
@@ -182,6 +258,7 @@ fn control(
     display: &SettingDisplay,
     state: SettingRowState,
     handlers: &SettingRowHandlers,
+    host: SettingRowHost,
 ) -> Div {
     let editing = state.editing;
     let enabled = setting_enabled(key, state.agent_status);
@@ -197,10 +274,10 @@ fn control(
             div().child(muted_text(only.label))
         }
         SettingDisplay::Choice { options, current } => {
-            choice_control(key, options, current, state.agent_status, enabled, handlers)
+            choice_control(key, options, current, editing, state.agent_status, enabled, handlers)
         }
         SettingDisplay::Number { value, bounds } => {
-            number_control(key, *value, *bounds, editing, enabled, handlers)
+            number_control(key, *value, *bounds, editing, enabled, handlers, host)
         }
         SettingDisplay::Text(current) => editable_field(key, current, editing, true, handlers),
         SettingDisplay::UnsetText => {
@@ -243,6 +320,7 @@ pub fn setting_row(
     scope: SettingScope,
     state: SettingRowState,
     handlers: &SettingRowHandlers,
+    host: SettingRowHost,
 ) -> Div {
     let key = row.descriptor.key;
     let reset = row.modified.then(|| {
@@ -267,7 +345,7 @@ pub fn setting_row(
             modified: row.modified,
             stacked: is_wide(&row.display),
         },
-        control(key, &row.display, state, handlers).into_any_element(),
+        control(key, &row.display, state, handlers, host).into_any_element(),
         reset,
     )
 }
@@ -275,7 +353,7 @@ pub fn setting_row(
 pub fn setting_sections(
     rows: &[&SettingRow],
     searching: bool,
-    render: impl Fn(&SettingRow) -> AnyElement,
+    mut render: impl FnMut(&SettingRow) -> AnyElement,
 ) -> Vec<AnyElement> {
     let caption = |row: &SettingRow| {
         let descriptor = row.descriptor;
@@ -306,7 +384,12 @@ pub fn setting_sections(
         .collect()
 }
 
-pub fn signing_row(row: &SigningRow, state: SettingRowState, handlers: &SettingRowHandlers) -> Div {
+pub fn signing_row(
+    row: &SigningRow,
+    state: SettingRowState,
+    handlers: &SettingRowHandlers,
+    host: SettingRowHost,
+) -> Div {
     let key = row.key.config_key();
     setting_row_frame(
         setting_row_selector(key),
@@ -317,7 +400,7 @@ pub fn signing_row(row: &SigningRow, state: SettingRowState, handlers: &SettingR
             modified: false,
             stacked: is_wide(&row.display),
         },
-        control(key, &row.display, state, handlers).into_any_element(),
+        control(key, &row.display, state, handlers, host).into_any_element(),
         None,
     )
 }

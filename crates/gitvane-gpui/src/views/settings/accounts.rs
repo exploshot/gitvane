@@ -155,7 +155,7 @@ impl SettingsView {
             AccountAction::CancelEdit => self.accounts.form.close(),
             AccountAction::RemoveRemaining => {
                 if let Some(tracker) = self.accounts.remaining.take() {
-                    self.run_managed(ManagedCommand::RemoveTracker(tracker), cx);
+                    self.run_managed(ManagedCommand::RemoveLeftoverCredentials(tracker), cx);
                 }
             }
             AccountAction::ConnectTracker => self.accounts.form.connect_tracker(),

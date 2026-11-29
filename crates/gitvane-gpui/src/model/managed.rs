@@ -60,6 +60,7 @@ impl ManagedPage {
 pub enum ManagedCommand {
     Disconnect(String),
     RemoveTracker(TrackerConnection),
+    RemoveLeftoverCredentials(TrackerConnection),
     BeginRemoveTracker(TrackerConnection),
     BeginEditTracker(TrackerConnection),
     SetModelEnabled {
@@ -175,7 +176,10 @@ impl ManagedCommand {
     }
 
     pub fn changes_provider_accounts(&self) -> bool {
-        matches!(self, Self::Disconnect(_) | Self::RemoveTracker(_))
+        matches!(
+            self,
+            Self::Disconnect(_) | Self::RemoveTracker(_) | Self::RemoveLeftoverCredentials(_)
+        )
     }
 
     pub fn builds_layer(&self) -> bool {

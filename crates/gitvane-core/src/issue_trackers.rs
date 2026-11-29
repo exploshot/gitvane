@@ -30,6 +30,7 @@ const JIRA_CONNECTION_REQUIRED: &str = "connection is not Jira Cloud";
 const JIRA_LIST_FILTER: &str = "AND statusCategory != Done ORDER BY updated DESC";
 const CONNECTION_ORIGIN_CHANGED: &str = "remove the connection before changing its base URL";
 const CONNECTION_ORIGIN_MISMATCH: &str = "issue tracker connection origin does not match";
+const CONNECTION_ALREADY_SAVED: &str = "issue tracker connection was saved after setup failed";
 const TRACKER_PROVIDER: &str = "YouTrack";
 const ISSUE_IMAGES_SIGN_IN: &str = "sign in to view issue images";
 const ISSUE_LIST_CACHE_CAPACITY: usize = 128;
@@ -1201,6 +1202,21 @@ pub async fn disconnect_impl(
     service: &TrackerService,
     connection: TrackerConnection,
 ) -> Result<(), Error> {
+    disconnect_connection(service, connection, false).await
+}
+
+pub async fn remove_leftover_credentials_impl(
+    service: &TrackerService,
+    connection: TrackerConnection,
+) -> Result<(), Error> {
+    disconnect_connection(service, connection, true).await
+}
+
+async fn disconnect_connection(
+    service: &TrackerService,
+    connection: TrackerConnection,
+    credentials_only: bool,
+) -> Result<(), Error> {
     let _edit = service.edits.lock().await;
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
     let lock = service.store.provider_refresh_lock();
@@ -1216,6 +1232,9 @@ pub async fn disconnect_impl(
         .is_some_and(|old| old.base_url != canonical.base_url || old.source != canonical.source)
     {
         return Err(invalid(CONNECTION_ORIGIN_MISMATCH));
+    }
+    if credentials_only && previous.is_some() {
+        return Err(invalid(CONNECTION_ALREADY_SAVED));
     }
     service.invalidate_connection(&canonical.connection_id).await?;
     let validated = ValidatedTrackerConnection::new(&canonical)?;

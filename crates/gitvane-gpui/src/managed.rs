@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, connect_impl, connect_jira_impl, disconnect_impl,
     list_connections_impl, put_binding_admitted, put_binding_impl, remove_binding_admitted,
-    remove_binding_impl,
+    remove_binding_impl, remove_leftover_credentials_impl,
 };
 use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
@@ -133,14 +133,17 @@ pub struct SetupFollowUps {
 fn settled(persistence: TrackerPersistence) -> SetupFollowUps {
     match persistence {
         TrackerPersistence::Connected(_) => SetupFollowUps::default(),
-        TrackerPersistence::Partial { connection, metadata_error, cleanup_error, .. } => {
-            SetupFollowUps {
-                reports: std::iter::once((copy::TRACKER_PARTIAL_METADATA, *metadata_error))
-                    .chain(cleanup_error.map(|error| (copy::TRACKER_PARTIAL_CLEANUP, *error)))
-                    .collect(),
-                partial: Some(connection),
-            }
-        }
+        TrackerPersistence::Partial {
+            connection,
+            previously_configured,
+            metadata_error,
+            cleanup_error,
+        } => SetupFollowUps {
+            reports: std::iter::once((copy::TRACKER_PARTIAL_METADATA, *metadata_error))
+                .chain(cleanup_error.map(|error| (copy::TRACKER_PARTIAL_CLEANUP, *error)))
+                .collect(),
+            partial: (!previously_configured).then_some(connection),
+        },
     }
 }
 
@@ -437,6 +440,14 @@ impl ManagedBackend {
         run_on(&self.handle, async move { disconnect_impl(&service, connection).await })
     }
 
+    pub fn remove_leftover_credentials(&self, connection: TrackerConnection) -> RuntimeFuture<()> {
+        let service = Arc::clone(&self.trackers);
+        run_on(
+            &self.handle,
+            async move { remove_leftover_credentials_impl(&service, connection).await },
+        )
+    }
+
     pub fn disconnect_accounts(&self, connection_ids: Vec<String>) -> RuntimeFuture<()> {
         let provider = Arc::clone(&self.provider);
         run_on(&self.handle, async move {
@@ -544,6 +555,9 @@ impl ManagedBackend {
                 ManagedCommand::Disconnect(id) => provider.disconnect(&id).await.map(|()| None),
                 ManagedCommand::RemoveTracker(connection) => {
                     disconnect_impl(&trackers, connection).await.map(|_| None)
+                }
+                ManagedCommand::RemoveLeftoverCredentials(connection) => {
+                    remove_leftover_credentials_impl(&trackers, connection).await.map(|_| None)
                 }
                 ManagedCommand::SetModelEnabled { account: id, enabled, revision } => {
                     let mutation =

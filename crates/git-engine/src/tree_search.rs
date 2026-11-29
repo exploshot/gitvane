@@ -179,28 +179,24 @@ pub fn grep_tree(
             report.skipped_files += 1;
             continue;
         };
-        let working;
-        let blob;
-        let content: Option<&[u8]> = match &root {
+        let content = match &root {
             None => {
                 let (size, _) =
                     odb.read_header(file.id).map_err(|error| git_err(OPERATION, error))?;
                 if size > MAX_EDIT_BYTES {
                     None
                 } else {
-                    blob = repo.find_blob(file.id).map_err(|error| git_err(OPERATION, error))?;
-                    Some(blob.content())
+                    let blob =
+                        repo.find_blob(file.id).map_err(|error| git_err(OPERATION, error))?;
+                    Some(blob.content().to_vec())
                 }
             }
-            Some(root) => {
-                working = working_content(root, &path)?;
-                working.as_deref()
-            }
+            Some(root) => working_content(root, &path)?,
         };
         match content {
             Some(bytes) => {
                 scanned += bytes.len();
-                search_lines(&path, bytes, &compiled, &mut report);
+                search_lines(&path, &bytes, &compiled, &mut report);
             }
             None => report.skipped_files += 1,
         }

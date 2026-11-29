@@ -477,14 +477,15 @@ impl AppShell {
         let Some(settings) = &self.settings else {
             return;
         };
+        let open = self.open_path().map(Path::to_path_buf);
         let repository = match &resolved {
-            Ok(RepositoryTarget::Resolved(_)) => self.open_path().map(Path::to_path_buf),
+            Ok(RepositoryTarget::Resolved(_)) => open.clone(),
             _ => None,
         };
         settings.update(cx, |settings, cx| {
             match resolved {
                 Ok(target) => settings.set_target(target, cx),
-                Err(error) => settings.target_unresolved(error.to_string(), cx),
+                Err(error) => settings.target_unresolved(open.as_deref(), &error, cx),
             }
             settings.set_repository(repository, cx)
         });

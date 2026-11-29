@@ -23,7 +23,7 @@ use crate::model::{
     ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
     ownership_window_start,
 };
-use crate::model::{CardNote, CardRows, LineAnchor, wrapped_rows};
+use crate::model::{CardNote, CardRows, LineAnchor, rowed_lines};
 use crate::molecules::{CardReview, GapAction};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
@@ -1468,11 +1468,9 @@ impl Render for ReviewView {
                     .enumerate()
                     .filter(|(unit, _)| constellation.detailed(*unit, level, selected))
                     .filter_map(|(unit, node)| {
-                        let rows = self
-                            .model
-                            .hunk_lines(&node.path, node.lines)?
+                        let rows = rowed_lines(self.model.hunk_lines(&node.path, node.lines)?)
                             .iter()
-                            .map(|line| wrapped_rows(&line.content))
+                            .map(|rowed| rowed.rows)
                             .collect();
                         Some((unit, CardRows { rows, notes: self.card_notes(node).len() }))
                     })
@@ -1488,7 +1486,9 @@ impl Render for ReviewView {
                     session: &self.constellation,
                     bounds: &self.canvas_bounds,
                     focus: &self.canvas_focus,
-                    hunks: &|unit: &WalkUnit| self.model.hunk_lines(&unit.path, unit.lines),
+                    hunks: &|unit: &WalkUnit| {
+                        self.model.hunk_lines(&unit.path, unit.lines).map(rowed_lines)
+                    },
                     review: &|unit: &WalkUnit| self.card_review(unit),
                     commenting: self.drafts.can_comment(),
                 },

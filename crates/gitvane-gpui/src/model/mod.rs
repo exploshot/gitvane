@@ -149,8 +149,8 @@ pub use conflicts::{
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
     AnalysisState, CardNote, CardRows, Constellation, ConstellationSession, DetailLevel,
-    FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress, ReviewMode, clipped_line, diff_text,
-    visible_rows, wrapped_rows,
+    FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress, ReviewMode, RowedLine, clipped_line,
+    diff_text, rowed_lines, visible_rows,
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,

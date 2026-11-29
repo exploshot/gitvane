@@ -139,16 +139,27 @@ pub fn replace_recent_repositories(
     profile: RecentRepositoryProfile,
     entries: &[RecentRepositoryEntry],
 ) -> Result<()> {
+    write_recent_repositories(engine, profile, entries, RECENT_REPOSITORY_LIMIT)
+}
+
+fn write_recent_repositories(
+    engine: &Engine,
+    profile: RecentRepositoryProfile,
+    entries: &[RecentRepositoryEntry],
+    limit: usize,
+) -> Result<()> {
     engine.commit_optimistic(|snapshot| {
         let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
-        validate(entries, RECENT_REPOSITORY_LIMIT + 1)?;
+        validate(entries, limit)?;
         let mut kept = entries.to_vec();
         if kept.len() > RECENT_REPOSITORY_LIMIT {
-            let unpinned =
-                kept.iter().rposition(|entry| !pins.iter().any(|(_, pin)| pin.value == entry.path));
-            let evicted = unpinned
-                .filter(|position| *position > 0)
-                .map_or(RECENT_REPOSITORY_LIMIT, |position| position);
+            let (evicted, _) = kept
+                .iter()
+                .enumerate()
+                .skip(1)
+                .rev()
+                .min_by_key(|(_, entry)| pins.iter().any(|(_, pin)| pin.value == entry.path))
+                .ok_or_else(|| Error::Validation { reason: TOO_MANY_ENTRIES.to_string() })?;
             kept.remove(evicted);
         }
         let mut writes = WriteSet::new();
@@ -231,13 +242,30 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
         entries: Vec<RecentRepositoryEntry>,
     ) -> Result<()> {
+        self.write_recent_repositories(profile, entries, RECENT_REPOSITORY_LIMIT).await
+    }
+
+    pub async fn record_recent_repositories(
+        &self,
+        profile: RecentRepositoryProfile,
+        entries: Vec<RecentRepositoryEntry>,
+    ) -> Result<()> {
+        self.write_recent_repositories(profile, entries, RECENT_REPOSITORY_LIMIT + 1).await
+    }
+
+    async fn write_recent_repositories(
+        &self,
+        profile: RecentRepositoryProfile,
+        entries: Vec<RecentRepositoryEntry>,
+        limit: usize,
+    ) -> Result<()> {
         #[cfg(feature = "test-support")]
         if self.recent_repository_writes_are_refused() {
             return Err(Error::Validation { reason: WRITES_REFUSED.to_string() });
         }
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&entries, &profile))?, move || {
-            replace_recent_repositories(durable.handle()?.as_ref(), profile, &entries)
+            write_recent_repositories(durable.handle()?.as_ref(), profile, &entries, limit)
         })
         .await
     }

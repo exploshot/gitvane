@@ -373,7 +373,26 @@ impl DashboardView {
     fn set_current(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.filter.current = Some(path.clone());
         self.rebuild(cx);
+        self.report_dropped_pins(cx);
         cx.emit(DashboardEvent::Opened(path));
+    }
+
+    fn report_dropped_pins(&mut self, cx: &mut Context<Self>) {
+        let before = self.pinned.clone();
+        let pending = self.runtime.pinned();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match pending.await {
+            Ok(after) => {
+                for dropped in before.difference(&after) {
+                    Notice::reopen(copy::PIN_DROPPED, Some(dropped.clone())).deliver(&messages, cx);
+                }
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.set_pinned(after, cx));
+                }
+            }
+            Err(error) => Notice::failure(copy::PINS_LOAD_FAILED, &error).deliver(&messages, cx),
+        })
+        .detach();
     }
 
     fn set_current_remote(&mut self, endpoint: PathBuf, reconnect: String, cx: &mut Context<Self>) {

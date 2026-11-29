@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gpui::SharedString;
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
-use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
+use shared_types::{DiffLine, ReviewAnalysisPage, ReviewRelationKind};
 use unicode_width::UnicodeWidthStr;
 
 use crate::copy;
@@ -78,7 +78,23 @@ pub fn clipped_line(wrapped: usize) -> bool {
     wrapped > theme::DIFF_MAX_WRAPPED_ROWS
 }
 
-pub fn wrapped_rows(content: &str) -> usize {
+#[derive(Debug, Clone)]
+pub struct RowedLine {
+    pub line: DiffLine,
+    pub rows: usize,
+}
+
+pub fn rowed_lines(lines: Vec<DiffLine>) -> Vec<RowedLine> {
+    lines
+        .into_iter()
+        .map(|line| {
+            let rows = wrapped_rows(&line.content);
+            RowedLine { line, rows }
+        })
+        .collect()
+}
+
+fn wrapped_rows(content: &str) -> usize {
     let columns =
         ((CODE_COLUMN_PX / (theme::DIFF_FONT_PX * theme::DIFF_CHAR_ADVANCE_RATIO)) as usize).max(1);
     let mut rows = 1;
@@ -409,10 +425,6 @@ impl Constellation {
         let drawable =
             self.walk.units.get(unit).is_some_and(|node| self.drawable.contains(&node.path));
         drawable && (level == DetailLevel::Near || selected == Some(unit) || self.hunk_open(unit))
-    }
-
-    pub fn row_counts(&self, unit: usize) -> Option<&[usize]> {
-        self.card_rows.get(&unit).map(|rows| rows.rows.as_slice())
     }
 
     pub fn hunk_open(&self, unit: usize) -> bool {

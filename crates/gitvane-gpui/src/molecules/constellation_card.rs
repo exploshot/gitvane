@@ -3,7 +3,6 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, MouseButton, SharedString, div, px, rgb};
 use review_analysis::WalkUnit;
-use shared_types::DiffLine;
 
 use crate::atoms::{IconName, TooltipExt, hover_wash, icon, pressable, wrapped_diff_line};
 use crate::copy;
@@ -12,8 +11,8 @@ use crate::element_ids::{
     constellation_reviewed_id, constellation_title_id,
 };
 use crate::model::{
-    CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, clipped_line,
-    diff_text, syntax_language, visible_rows,
+    CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, RowedLine,
+    clipped_line, diff_text, syntax_language, visible_rows,
 };
 use crate::molecules::{icon_label, review_mark_toggle};
 use crate::theme;
@@ -46,8 +45,7 @@ pub struct ConstellationCard<'a> {
     pub selected: bool,
     pub rect: Rect,
     pub fold: Option<CardFold>,
-    pub lines: Option<&'a [DiffLine]>,
-    pub rows: Option<&'a [usize]>,
+    pub lines: Option<&'a [RowedLine]>,
     pub hunk_open: bool,
     pub actions: CardActions,
 }
@@ -110,54 +108,53 @@ fn clip_hint(text: &SharedString) -> SharedString {
     SharedString::from(format!("{head}{}", copy::ELLIPSIS))
 }
 
-fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine], wrapped: &[usize]) -> Div {
+fn diff_block(props: &ConstellationCard<'_>, lines: &[RowedLine]) -> Div {
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
     let surface = rgb(theme::palette().surface);
     let shown_lines = &lines[..shown];
     let anchor = |note: &CardNote| {
-        shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note.line))
+        shown_lines.iter().position(|rowed| rowed.line.new_lineno.map(i64::from) == Some(note.line))
     };
-    let rows =
-        shown_lines.iter().zip(wrapped).enumerate().flat_map(|(position, (line, wrapped))| {
-            let height = visible_rows(*wrapped) as f32 * theme::DIFF_ROW_HEIGHT_PX;
-            let text = SharedString::from(diff_text(&line.content).into_owned());
-            let clip = clipped_line(*wrapped).then(|| {
-                div()
-                    .absolute()
-                    .right_0()
-                    .bottom_0()
-                    .px(px(theme::CANVAS_CARD_GAP_PX))
-                    .bg(surface)
-                    .text_color(rgb(theme::palette().text_muted))
-                    .id(constellation_clip_id(props.index, position))
-                    .hint(clip_hint(&text))
-                    .child(copy::ELLIPSIS)
-            });
-            let row = div().relative().flex_none().h(px(height)).flex().child(wrapped_diff_line(
-                &[line.new_lineno.or(line.old_lineno)],
-                Some(line.origin),
-                text,
-                &emphasis,
-            ));
-            let row = row.children(clip);
-            let row = match &props.actions.comment {
-                Some(comment) => {
-                    let comment = Rc::clone(comment);
-                    hover_wash(pressable(
-                        row.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                        constellation_line_id(props.index, position),
-                        true,
-                        move |_, _, cx| comment(position, cx),
-                    ))
-                    .into_any_element()
-                }
-                None => row.into_any_element(),
-            };
-            let anchored =
-                props.review.notes.iter().filter(move |note| anchor(note) == Some(position));
-            std::iter::once(row).chain(anchored.map(note_row))
+    let rows = shown_lines.iter().enumerate().flat_map(|(position, rowed)| {
+        let line = &rowed.line;
+        let height = visible_rows(rowed.rows) as f32 * theme::DIFF_ROW_HEIGHT_PX;
+        let text = SharedString::from(diff_text(&line.content).into_owned());
+        let clip = clipped_line(rowed.rows).then(|| {
+            div()
+                .absolute()
+                .right_0()
+                .bottom_0()
+                .px(px(theme::CANVAS_CARD_GAP_PX))
+                .bg(surface)
+                .text_color(rgb(theme::palette().text_muted))
+                .id(constellation_clip_id(props.index, position))
+                .hint(clip_hint(&text))
+                .child(copy::ELLIPSIS)
         });
+        let row = div().relative().flex_none().h(px(height)).flex().child(wrapped_diff_line(
+            &[line.new_lineno.or(line.old_lineno)],
+            Some(line.origin),
+            text,
+            &emphasis,
+        ));
+        let row = row.children(clip);
+        let row = match &props.actions.comment {
+            Some(comment) => {
+                let comment = Rc::clone(comment);
+                hover_wash(pressable(
+                    row.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                    constellation_line_id(props.index, position),
+                    true,
+                    move |_, _, cx| comment(position, cx),
+                ))
+                .into_any_element()
+            }
+            None => row.into_any_element(),
+        };
+        let anchored = props.review.notes.iter().filter(move |note| anchor(note) == Some(position));
+        std::iter::once(row).chain(anchored.map(note_row))
+    });
     let unanchored = props.review.notes.iter().filter(|note| anchor(note).is_none());
     let rows = rows.chain(unanchored.map(note_row));
     let control = (lines.len() > NEAR_DIFF_LINES).then(|| {
@@ -280,7 +277,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .child(heading)
         .child(location)
         .child(footer)
-        .children(props.lines.zip(props.rows).map(|(lines, rows)| diff_block(props, lines, rows)))
+        .children(props.lines.map(|lines| diff_block(props, lines)))
 }
 
 pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {

@@ -641,6 +641,6 @@ impl DashboardSession {
                 .ok_or_else(|| Error::Validation { reason: RECENT_ORDER_EXHAUSTED.to_owned() })
         })?;
         entries.insert(0, RecentRepositoryEntry { opened_at, ..entry });
-        recent_repositories::replace(&self.store, self.profile, entries).await
+        self.store.record_recent_repositories(self.profile, entries).await
     }
 }

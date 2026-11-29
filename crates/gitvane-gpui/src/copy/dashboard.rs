@@ -27,6 +27,7 @@ pub const REMOVE_FROM_RECENTS: &str = "Remove";
 pub const PIN_REPOSITORY: &str = "Pin repository";
 pub const UNPIN_REPOSITORY: &str = "Unpin repository";
 pub const PIN_FAILED: &str = "Could not change the repository pin.";
+pub const PIN_DROPPED: &str = "Pin dropped: the recent list is full.";
 pub const PINS_LOAD_FAILED: &str = "Could not load pinned repositories.";
 pub const REPOSITORIES_TITLE: &str = "Repositories";
 pub const SORT_ACTIVITY: &str = "Activity";

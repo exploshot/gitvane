@@ -29,7 +29,6 @@ use crate::molecules::{
 };
 use crate::theme;
 use review_analysis::WalkUnit;
-use shared_types::DiffLine;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasAction {
@@ -54,7 +53,7 @@ pub enum CanvasAction {
 
 pub type CanvasHandler = ActionHandler<CanvasAction>;
 
-pub type HunkSource<'a> = &'a dyn Fn(&WalkUnit) -> Option<Vec<DiffLine>>;
+pub type HunkSource<'a> = &'a dyn Fn(&WalkUnit) -> Option<Vec<RowedLine>>;
 
 pub type ReviewSource<'a> = &'a dyn Fn(&WalkUnit) -> CardReview;
 
@@ -312,10 +311,6 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                 .detailed(unit, level, session.selected())
                 .then(|| (props.hunks)(node))
                 .flatten();
-            let rows = match lines {
-                Some(_) => Some(constellation?.row_counts(unit)?),
-                None => None,
-            };
             Some(
                 constellation_card(&ConstellationCard {
                     index: unit,
@@ -326,7 +321,6 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     rect,
                     fold,
                     lines: lines.as_deref(),
-                    rows,
                     hunk_open: constellation?.hunk_open(unit),
                     actions: CardActions { toggle_hunk, toggle_reviewed, comment },
                 })

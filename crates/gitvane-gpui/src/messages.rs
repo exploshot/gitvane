@@ -76,6 +76,7 @@ pub enum MessageKind {
     CompareRevisionTooLong,
     AgentRunFailed,
     RepositoryUnavailable,
+    ProgrammeSummariesFailed,
 }
 
 impl MessageKind {
@@ -107,7 +108,8 @@ impl MessageKind {
             | Self::FlowEditRejected
             | Self::CompareRevisionTooLong
             | Self::AgentRunFailed
-            | Self::RepositoryUnavailable => copy::MESSAGE_SOURCE_OPERATION,
+            | Self::RepositoryUnavailable
+            | Self::ProgrammeSummariesFailed => copy::MESSAGE_SOURCE_OPERATION,
             Self::ProfileWriterRefreshFailed
             | Self::ProfileWriterTransition
             | Self::CopyUnavailable

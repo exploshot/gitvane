@@ -137,10 +137,16 @@ fn title_line(row: &RowView, blocked: bool) -> Div {
         }))
 }
 
-fn pin_toggle(path: &str, pinned: bool, toggle: ClickHandler) -> Stateful<Div> {
+fn pin_toggle(
+    path: &str,
+    pinned: bool,
+    toggle: ClickHandler,
+    (ring, cx): FocusWire<'_>,
+) -> Stateful<Div> {
     let label = if pinned { copy::UNPIN_REPOSITORY } else { copy::PIN_REPOSITORY };
-    icon_button(
-        repository_pin_id(path),
+    let id = repository_pin_id(path);
+    let button = icon_button(
+        id.clone(),
         IconName::Pin,
         label,
         IconButtonKind::Toggle { pressed: pinned },
@@ -148,7 +154,8 @@ fn pin_toggle(path: &str, pinned: bool, toggle: ClickHandler) -> Stateful<Div> {
             cx.stop_propagation();
             toggle(event, window, cx)
         },
-    )
+    );
+    ring.wrap(button, &id, cx)
 }
 
 pub fn repository_row(
@@ -195,7 +202,7 @@ pub fn repository_row(
                 .child(state_badge(row))
                 .children(sync_chip(row))
                 .children(checked_line(row).map(|line| meta_text(SharedString::from(line))))
-                .child(pin_toggle(&row.path, pinned, toggle_pin).ml_auto())
+                .child(pin_toggle(&row.path, pinned, toggle_pin, focus).ml_auto())
                 .child(remove_action(&row.path, remove, focus)),
         )
 }

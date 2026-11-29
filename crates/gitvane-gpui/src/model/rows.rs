@@ -142,10 +142,10 @@ where
 {
     match &row.state {
         RowState::Loading { previous: None } => RowBody::Loading,
-        RowState::Loading { previous: Some(report) } | RowState::Stale { report, .. } => {
-            RowBody::Stale(ready_summary(report, zone))
+        RowState::Loading { previous: Some(report) } | RowState::Ready(report) => {
+            RowBody::Ready(ready_summary(report, zone))
         }
-        RowState::Ready(report) => RowBody::Ready(ready_summary(report, zone)),
+        RowState::Stale { report, .. } => RowBody::Stale(ready_summary(report, zone)),
         RowState::Unavailable(reason) => RowBody::Unavailable(unavailable_copy(reason)),
         RowState::Remote { live } => RowBody::Remote { live: *live },
     }

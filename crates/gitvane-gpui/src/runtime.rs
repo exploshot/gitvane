@@ -179,7 +179,6 @@ const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is abse
 const REPOSITORY_NOT_LINKED: &str = "the repository is not linked to a provider";
 
 const CLONE_UNAVAILABLE: &str = "local clones are not configured";
-const PINS_UNAVAILABLE: &str = "repository pinning is not configured";
 const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
 const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configured";
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
@@ -321,6 +320,8 @@ pub trait RepositoryActions: Send + Sync + 'static {
     fn open(&self, path: PathBuf) -> OpenFuture;
     fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry>;
     fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()>;
+    fn pinned(&self) -> RuntimeFuture<HashSet<String>>;
+    fn set_pinned(&self, path: String, pinned: bool) -> RuntimeFuture<HashSet<String>>;
 }
 
 pub struct SessionActions(pub Arc<DashboardSession>);
@@ -339,6 +340,16 @@ impl RepositoryActions for SessionActions {
     fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
         let session = Arc::clone(&self.0);
         Box::pin(async move { session.restore_recent(entry).await })
+    }
+
+    fn pinned(&self) -> RuntimeFuture<HashSet<String>> {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.pinned().await })
+    }
+
+    fn set_pinned(&self, path: String, pinned: bool) -> RuntimeFuture<HashSet<String>> {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.set_pinned(&path, pinned).await })
     }
 }
 
@@ -566,7 +577,6 @@ pub struct DashboardRuntime {
     reopen: Arc<RemoteReopen>,
     actions: Arc<dyn RepositoryActions>,
     clones: Option<Arc<LocalClones>>,
-    pins: Option<Arc<DashboardSession>>,
     suspended: Arc<AtomicBool>,
     watches: DashboardWatches,
 }
@@ -579,21 +589,7 @@ impl DashboardRuntime {
         actions: Arc<dyn RepositoryActions>,
     ) -> Self {
         let watches = DashboardWatches::new(handle.clone(), service.clone());
-        Self {
-            handle,
-            service,
-            reopen,
-            actions,
-            clones: None,
-            pins: None,
-            suspended: Arc::default(),
-            watches,
-        }
-    }
-
-    pub fn with_pins(mut self, session: Arc<DashboardSession>) -> Self {
-        self.pins = Some(session);
-        self
+        Self { handle, service, reopen, actions, clones: None, suspended: Arc::default(), watches }
     }
 
     pub fn with_clones(mut self, clones: LocalClones) -> Self {
@@ -602,22 +598,11 @@ impl DashboardRuntime {
     }
 
     pub fn pinned(&self) -> RuntimeFuture<HashSet<String>> {
-        let pins = self.pins.clone();
-        self.run(async move {
-            match pins {
-                Some(session) => session.pinned().await,
-                None => Ok(HashSet::new()),
-            }
-        })
+        self.run(self.actions.pinned())
     }
 
     pub fn set_pinned(&self, path: String, pinned: bool) -> RuntimeFuture<HashSet<String>> {
-        let pins = self.pins.clone();
-        self.run(async move {
-            pins.ok_or_else(|| Error::Validation { reason: PINS_UNAVAILABLE.to_owned() })?
-                .set_pinned(&path, pinned)
-                .await
-        })
+        self.run(self.actions.set_pinned(path, pinned))
     }
 
     pub fn start_clone(
@@ -655,7 +640,6 @@ impl DashboardRuntime {
             Arc::new(SessionActions(Arc::clone(&session))),
         )
         .with_clones(clones)
-        .with_pins(session)
     }
 
     fn run<T: Send + 'static>(

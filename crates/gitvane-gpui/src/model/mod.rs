@@ -504,11 +504,8 @@ impl DashboardModel {
             .iter()
             .map(|row| rows::row_view(row, snapshot, filter.current.as_deref(), &filter.open, zone))
             .collect();
-        let mut local_rows = snapshot.rows.iter().filter(|row| !row.is_remote()).peekable();
-        let has_local_rows = local_rows.peek().is_some();
-        let queue_settled = snapshot.generation > 0
-            && local_rows
-                .all(|row| row.state.report().is_some() || row.state.phase() != RowPhase::Loading);
+        let has_local_rows = snapshot.rows.iter().any(|row| !row.is_remote());
+        let queue_settled = snapshot.generation > 0 && !snapshot.checking();
         Self {
             rows,
             queue: queue::repository_items(&Self::every_row(snapshot, zone)),

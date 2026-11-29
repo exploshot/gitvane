@@ -7,13 +7,17 @@ use shared_types::multiplan::MultiplanAnalysis;
 use super::{PullRequestPanel, RepositoryActionRequested};
 use crate::copy;
 use crate::jobs::track;
+use crate::messages::{MessageKey, MessageKind};
 use crate::model::{
     AskAction, GraphKey, GraphMove, MultiplanLoad, MultiplanPopover, MultiplanSection,
     QuestionAction, available_stacks, ensure_build_started,
 };
 use crate::organisms::CanvasAction;
-use crate::pull_requests::PullRequestRuntime;
-use crate::theme;
+use crate::pull_requests::{
+    PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
+};
+
+const PROGRAMME_SUMMARIES_GROUP: &str = "programme-summaries";
 
 impl PullRequestPanel {
     pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
@@ -47,13 +51,20 @@ impl PullRequestPanel {
         let loading = self.runtime.multiplan_summaries();
         self.spawn_tracked(copy::JOB_LOADING_PROGRAMMES, loading, cx, |panel, outcome, cx| {
             match outcome {
-                Ok((multiplans, analyses)) => {
+                Ok((multiplans, outcomes)) => {
                     panel.multiplan.summary_retries = 0;
+                    let mut analyses = Vec::new();
+                    for outcome in outcomes {
+                        match outcome {
+                            Ok(analysis) => analyses.push(analysis),
+                            Err(error) => panel.report_summary_failure(&error, cx),
+                        }
+                    }
                     panel.multiplan.set_summaries(multiplans, &analyses)
                 }
                 Err(error) => {
                     panel.multiplan.summary_load = MultiplanLoad::Failed;
-                    panel.report_multiplan(copy::MULTIPLAN_LIST_FAILED, &error, cx);
+                    panel.report_summary_failure(&error, cx);
                     panel.retry_programme_summaries(cx);
                 }
             }
@@ -61,11 +72,11 @@ impl PullRequestPanel {
     }
 
     fn retry_programme_summaries(&mut self, cx: &mut Context<Self>) {
-        if self.multiplan.summary_retries >= theme::PROGRAMME_SUMMARY_RETRY_LIMIT {
+        if self.multiplan.summary_retries >= PROGRAMME_SUMMARY_RETRY_LIMIT {
             return;
         }
         self.multiplan.summary_retries += 1;
-        let delay = theme::PROGRAMME_SUMMARY_RETRY_INTERVAL * self.multiplan.summary_retries as u32;
+        let delay = PROGRAMME_SUMMARY_RETRY_INTERVAL * self.multiplan.summary_retries as u32;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(delay).await;
             if let Some(panel) = this.upgrade() {
@@ -535,6 +546,14 @@ impl PullRequestPanel {
     fn report_multiplan(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
         self.messages
             .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
+    }
+
+    fn report_summary_failure(&self, error: &Error, cx: &mut Context<Self>) {
+        let key =
+            MessageKey::bare(PROGRAMME_SUMMARIES_GROUP, MessageKind::ProgrammeSummariesFailed);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(key, copy::MULTIPLAN_LIST_FAILED, Some(error.to_string()), cx)
+        });
     }
 
     fn spawn_tracked<T: 'static>(

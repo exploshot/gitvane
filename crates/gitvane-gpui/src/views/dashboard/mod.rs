@@ -114,16 +114,9 @@ impl DashboardView {
         .detach();
         let jobs = cx.new(|_| BackgroundJobs::new());
         let loading = runtime.pinned();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match loading.await {
-            Ok(pinned) => {
-                this.update(cx, |view, cx| view.set_pinned(pinned, cx)).ok();
-            }
-            Err(error) => {
-                this.update(cx, |view, cx| {
-                    view.report(copy::PINS_LOAD_FAILED, Some(error.to_string()), cx)
-                })
-                .ok();
-            }
+        let pin_messages = messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            settle_pins(loading, &this, copy::PINS_LOAD_FAILED, &pin_messages, cx).await
         })
         .detach();
         Self {
@@ -267,7 +260,7 @@ impl DashboardView {
     }
 
     fn apply(&mut self, snapshot: DashboardSnapshot, cx: &mut Context<Self>) {
-        let model = DashboardModel::from_snapshot(&snapshot, &self.filter, &Local);
+        let model = Self::next_model(&mut self.model, &snapshot, &self.filter);
         self.snapshot = snapshot;
         self.runtime.follow_snapshot();
         if model.recent_failure != self.reported_failure {
@@ -347,8 +340,21 @@ impl DashboardView {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        self.model = DashboardModel::from_snapshot(&self.snapshot, &self.filter, &Local);
+        self.model = Self::next_model(&mut self.model, &self.snapshot, &self.filter);
         cx.notify();
+    }
+
+    fn next_model(
+        previous: &mut DashboardModel,
+        snapshot: &DashboardSnapshot,
+        filter: &RecentFilter,
+    ) -> DashboardModel {
+        let mut model = DashboardModel::from_snapshot(snapshot, filter, &Local);
+        if !model.queue_settled && previous.queue_settled {
+            model.queue = std::mem::take(&mut previous.queue);
+            model.queue_settled = true;
+        }
+        model
     }
 
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
@@ -652,18 +658,10 @@ impl DashboardView {
     }
 
     fn toggle_pin(&mut self, path: String, cx: &mut Context<Self>) {
-        let pin = !self.pinned.contains(&path);
-        let changing = self.runtime.set_pinned(path, pin);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match changing.await {
-            Ok(pinned) => {
-                this.update(cx, |view, cx| view.set_pinned(pinned, cx)).ok();
-            }
-            Err(error) => {
-                this.update(cx, |view, cx| {
-                    view.report(copy::PIN_FAILED, Some(error.to_string()), cx)
-                })
-                .ok();
-            }
+        let changing = self.runtime.set_pinned(path.clone(), !self.pinned.contains(&path));
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            settle_pins(changing, &this, copy::PIN_FAILED, &messages, cx).await
         })
         .detach();
     }
@@ -678,13 +676,14 @@ impl DashboardView {
         removed: impl FnOnce(&mut AsyncApp) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let repin = self.pinned.contains(&path);
         let removing = self.runtime.remove_recent(path);
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
             Ok(entry) => match this.upgrade() {
                 Some(_) => {
                     removed(cx);
-                    let action = undo_action(this.clone(), messages.clone(), entry);
+                    let action = undo_action(this.clone(), messages.clone(), entry, repin);
                     messages.update(cx, |messages, cx| {
                         messages.confirm_with_action(copy::REMOVED_FROM_RECENTS, action, cx)
                     });
@@ -696,12 +695,22 @@ impl DashboardView {
         .detach();
     }
 
-    pub fn restore_removed(&mut self, entry: RecentRepositoryEntry, cx: &mut Context<Self>) {
+    pub fn restore_removed(
+        &mut self,
+        entry: RecentRepositoryEntry,
+        repin: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let path = entry.path.clone();
         let restoring = self.runtime.restore_recent(entry);
+        let runtime = self.runtime.clone();
         let messages = self.messages.clone();
-        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if let Err(error) = restoring.await {
                 Notice::failure(copy::RESTORE_FAILED, &error).deliver(&messages, cx);
+            } else if repin {
+                settle_pins(runtime.set_pinned(path, true), &this, copy::PIN_FAILED, &messages, cx)
+                    .await;
             }
         })
         .detach();
@@ -791,14 +800,32 @@ impl Notice {
     }
 }
 
+async fn settle_pins(
+    pending: RuntimeFuture<HashSet<String>>,
+    view: &WeakEntity<DashboardView>,
+    failure: &'static str,
+    messages: &Entity<MessageCentre>,
+    cx: &mut AsyncApp,
+) {
+    match pending.await {
+        Ok(pinned) => {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| view.set_pinned(pinned, cx));
+            }
+        }
+        Err(error) => Notice::failure(failure, &error).deliver(messages, cx),
+    }
+}
+
 fn undo_action(
     view: WeakEntity<DashboardView>,
     messages: Entity<MessageCentre>,
     removed: RecentRepositoryEntry,
+    repin: bool,
 ) -> ToastAction {
     ToastAction::new(copy::UNDO_REMOVE, move |_, cx| {
         let entry = removed.clone();
-        if view.update(cx, |view, cx| view.restore_removed(entry, cx)).is_err() {
+        if view.update(cx, |view, cx| view.restore_removed(entry, repin, cx)).is_err() {
             let messages = messages.clone();
             cx.defer(move |cx| {
                 messages.update(cx, |messages, cx| messages.push(copy::RESTORE_FAILED, None, cx))

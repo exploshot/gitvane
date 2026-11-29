@@ -551,7 +551,10 @@ fn initial_state(entry: &RecentRepositoryEntry, previous: Option<&RowState>) -> 
     if entry.remote.is_some() {
         return remote_state(entry);
     }
-    RowState::Loading { previous: previous.and_then(RowState::report).cloned() }
+    match previous {
+        Some(state @ RowState::Unavailable(_)) => state.clone(),
+        _ => RowState::Loading { previous: previous.and_then(RowState::report).cloned() },
+    }
 }
 
 async fn vanished(

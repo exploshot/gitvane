@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -69,6 +70,14 @@ impl RepositoryActions for IdleActions {
 
     fn restore(&self, _entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
         Box::pin(async move { Ok(()) })
+    }
+
+    fn pinned(&self) -> RuntimeFuture<HashSet<String>> {
+        Box::pin(async move { Ok(HashSet::new()) })
+    }
+
+    fn set_pinned(&self, _path: String, _pinned: bool) -> RuntimeFuture<HashSet<String>> {
+        Box::pin(async move { Ok(HashSet::new()) })
     }
 }
 

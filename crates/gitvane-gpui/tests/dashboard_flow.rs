@@ -297,6 +297,14 @@ impl RepositoryActions for SharedActions {
             Ok(())
         })
     }
+
+    fn pinned(&self) -> RuntimeFuture<HashSet<String>> {
+        Box::pin(async move { Ok(HashSet::new()) })
+    }
+
+    fn set_pinned(&self, _path: String, _pinned: bool) -> RuntimeFuture<HashSet<String>> {
+        Box::pin(async move { Ok(HashSet::new()) })
+    }
 }
 
 struct Fixture {

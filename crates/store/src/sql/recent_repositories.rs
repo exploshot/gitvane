@@ -42,16 +42,17 @@ const TOO_MANY_ENTRIES: &str = "recent repository list exceeds its limit";
 const WRITES_REFUSED: &str = "recent repository writes refused";
 const DUPLICATE_PATH: &str = "recent repository path occurs more than once";
 
+fn valid_path(path: &str) -> bool {
+    !path.trim().is_empty() && path.len() <= RECENT_REPOSITORY_PATH_MAX_BYTES
+}
+
 fn validate(entries: &[RecentRepositoryEntry]) -> Result<()> {
     if entries.len() > RECENT_REPOSITORY_LIMIT {
         return Err(Error::Validation { reason: TOO_MANY_ENTRIES.to_string() });
     }
     let mut paths = HashSet::new();
     for entry in entries {
-        if entry.path.trim().is_empty()
-            || entry.path.len() > RECENT_REPOSITORY_PATH_MAX_BYTES
-            || entry.opened_at < 0
-            || entry.opened_at > MAX_OPENED_AT_MILLIS
+        if !valid_path(&entry.path) || entry.opened_at < 0 || entry.opened_at > MAX_OPENED_AT_MILLIS
         {
             return Err(Error::Validation { reason: INVALID_ENTRY.to_string() });
         }
@@ -152,10 +153,7 @@ fn validate_pinned(paths: &[String]) -> Result<()> {
     }
     let mut seen = HashSet::new();
     for path in paths {
-        if path.trim().is_empty()
-            || path.len() > RECENT_REPOSITORY_PATH_MAX_BYTES
-            || !seen.insert(path.as_str())
-        {
+        if !valid_path(path) || !seen.insert(path.as_str()) {
             return Err(Error::Validation { reason: INVALID_ENTRY.to_string() });
         }
     }

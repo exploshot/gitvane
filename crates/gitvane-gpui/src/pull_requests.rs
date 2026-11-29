@@ -51,6 +51,12 @@ const POLL_RETRY_MAX_SECONDS: u64 = 60;
 const POLL_RETRY_FACTOR: u32 = 2;
 const REFRESH_CHANNEL_CLOSED: &str = "pull request refresh channel closed";
 
+pub const PROGRAMME_ANALYSIS_LIMIT: usize = 20;
+pub const PROGRAMME_SUMMARY_RETRY_LIMIT: usize = 3;
+pub const PROGRAMME_SUMMARY_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+
+pub type ProgrammeSummaries = (Vec<Multiplan>, Vec<Result<MultiplanAnalysis>>);
+
 pub fn now_seconds() -> Result<i64> {
     SystemClock.unix_seconds()
 }
@@ -133,13 +139,13 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move { workspace_runtime::multiplan::list(environment.store()) })
     }
 
-    pub fn multiplan_summaries(&self) -> RuntimeFuture<(Vec<Multiplan>, Vec<MultiplanAnalysis>)> {
+    pub fn multiplan_summaries(&self) -> RuntimeFuture<ProgrammeSummaries> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
             let multiplans = workspace_runtime::multiplan::list(environment.store())?;
             let mut analyses = Vec::new();
-            for multiplan in multiplans.iter() {
-                analyses.push(current_analysis(environment.store(), &multiplan.id, None).await?);
+            for multiplan in multiplans.iter().take(PROGRAMME_ANALYSIS_LIMIT) {
+                analyses.push(current_analysis(environment.store(), &multiplan.id, None).await);
             }
             Ok((multiplans, analyses))
         })

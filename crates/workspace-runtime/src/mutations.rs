@@ -895,17 +895,13 @@ where
             external_checkpoint()?;
             let guard = gate.acquire_for_operation(Arc::clone(&admission), &operation)?;
             let (path, guard) = guarded_mutation_path(admission.canonical(), guard)?;
-            let discarded = crate::lease_gate::removed_worktree_identity(&admission, &operation)
-                .and_then(|removed| {
-                    removed.map_or(Ok(()), |worktree| {
-                        RepositoryLocalLeaseBackend::discard_worktree_files(
-                            &scope, &admission, &worktree,
-                        )
-                    })
-                });
-            if let Err(primary) = discarded {
-                return Err(crate::lease_gate::settlement(primary, guard.release()));
-            }
+            let removed = match crate::lease_gate::removed_worktree_identity(&admission, &operation)
+            {
+                Ok(removed) => removed,
+                Err(primary) => {
+                    return Err(crate::lease_gate::settlement(primary, guard.release()));
+                }
+            };
             let mut result = None;
             guard.execute_with_publication(&mut |publication| {
                 let checkpoint = || {
@@ -942,9 +938,16 @@ where
                 })?);
                 Ok(())
             })?;
-            result.ok_or_else(|| Error::Validation {
+            let result = result.ok_or_else(|| Error::Validation {
                 reason: "mutation publication returned no result".to_owned(),
-            })
+            })?;
+            let discarded = removed
+                .into_iter()
+                .chain(crate::lease_gate::result_removed_worktrees(&admission, &result)?);
+            for worktree in discarded {
+                RepositoryLocalLeaseBackend::discard_worktree_files(&scope, &admission, &worktree)?;
+            }
+            Ok(result)
         })
         .await
 }

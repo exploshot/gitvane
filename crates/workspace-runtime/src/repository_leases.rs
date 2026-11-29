@@ -333,6 +333,18 @@ impl RepositoryLocalLeaseBackend {
         let backend = Self::for_local_worktree(Arc::clone(scope), Arc::clone(admission), worktree)?;
         let discarded = (|| -> LeaseResult<()> {
             backend.validate()?;
+            let _arbiter = arbiter(&backend)?;
+            if let Some(lock) = open_existing(
+                &backend,
+                backend.lock_name.as_str(),
+                OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            )? {
+                match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+                    Ok(()) => {}
+                    Err(Errno::WOULDBLOCK) => return Err(LeaseError::Occupied),
+                    Err(error) => return Err(io(error)),
+                }
+            }
             for name in [&backend.lock_name, &backend.control_name] {
                 match unlinkat(&*backend.directory, name.as_str(), AtFlags::empty()) {
                     Ok(()) | Err(Errno::NOENT) => {}
@@ -359,10 +371,12 @@ impl RepositoryLocalLeaseBackend {
     }
     pub fn diagnose(&self) -> LeaseResult<RepositoryLeaseDiagnosis> {
         self.validate()?;
+        let _arbiter = arbiter(self)?;
         diagnose_under_arbiter(self)
     }
     pub fn repair(&self, dry_run: bool) -> LeaseResult<RepositoryLeaseRepair> {
         self.validate()?;
+        let _arbiter = arbiter(self)?;
         if dry_run {
             return Ok(RepositoryLeaseRepair {
                 diagnosis: diagnose_under_arbiter(self)?,
@@ -370,7 +384,6 @@ impl RepositoryLocalLeaseBackend {
                 backup: None,
             });
         }
-        let _arbiter = arbiter(self)?;
         repair_under_arbiter(self, false)
     }
     pub fn current_record(&self) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
@@ -1108,7 +1121,27 @@ fn diagnose_under_arbiter(
     }
 }
 
+fn finish_half_removal(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<()> {
+    if !backend.run_worktree {
+        return Ok(());
+    }
+    let lock = open_existing(
+        backend,
+        backend.lock_name.as_str(),
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+    )?;
+    if lock.is_some() {
+        return Ok(());
+    }
+    match unlinkat(&*backend.directory, backend.control_name.as_str(), AtFlags::empty()) {
+        Ok(()) => backend.directory.sync_all().map_err(state_error),
+        Err(Errno::NOENT) => Ok(()),
+        Err(error) => Err(io(error)),
+    }
+}
+
 fn ensure_healthy(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<()> {
+    finish_half_removal(backend)?;
     match diagnose_under_arbiter(backend)? {
         RepositoryLeaseDiagnosis::Healthy => Ok(()),
         RepositoryLeaseDiagnosis::Foreign => Err(LeaseError::RepositoryLeaseForeignControlRecord),
@@ -1120,6 +1153,7 @@ fn repair_under_arbiter(
     backend: &RepositoryLocalLeaseBackend,
     foreign_only: bool,
 ) -> LeaseResult<RepositoryLeaseRepair> {
+    finish_half_removal(backend)?;
     let diagnosis = diagnose_under_arbiter(backend)?;
     if diagnosis == RepositoryLeaseDiagnosis::Healthy
         || foreign_only && diagnosis != RepositoryLeaseDiagnosis::Foreign

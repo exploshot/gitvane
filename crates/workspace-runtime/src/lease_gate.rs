@@ -1,5 +1,6 @@
 use crate::mutations::{
     HeldPublication, MutationAdmission, MutationGuard, MutationLeaseScope, MutationOperation,
+    MutationResult,
 };
 use crate::random_hex::random_hex;
 use crate::repository_leases::{
@@ -430,6 +431,22 @@ pub(crate) fn removed_worktree_identity(
                 .transpose()
         }
         _ => Ok(None),
+    }
+}
+pub(crate) fn result_removed_worktrees(
+    admission: &RepositoryAdmission,
+    result: &MutationResult,
+) -> Result<Vec<PathBuf>, Error> {
+    match result {
+        MutationResult::CleanupBranch(cleanup) => {
+            cleanup.worktree_removed.iter().map(|path| worktree_identity(admission, path)).collect()
+        }
+        MutationResult::PruneWorktrees(pruned) => pruned
+            .pruned_registrations
+            .iter()
+            .map(|worktree| worktree_identity(admission, &worktree.path))
+            .collect(),
+        _ => Ok(Vec::new()),
     }
 }
 fn reservation_target(

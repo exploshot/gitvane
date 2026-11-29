@@ -65,9 +65,7 @@ use shared_types::{
 };
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
-use workspace_runtime::recent_repositories::{
-    ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
-};
+use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
 
 const DASHBOARD_TABS: usize = 1;
 const WORKSPACE_TAB_SURFACE: &str = "graph";
@@ -135,6 +133,10 @@ fn shown_repository(
 }
 
 impl OpenRepository {
+    fn reopen_uri(&self) -> String {
+        self.reconnect.as_ref().map_or_else(|| self.path.display().to_string(), Clone::clone)
+    }
+
     fn view(&self) -> Option<&Entity<RepositoryView>> {
         match &self.content {
             TabContent::Open(view) => Some(view),
@@ -574,16 +576,7 @@ impl AppShell {
 
     fn remove_unavailable(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let shell = cx.entity().downgrade();
-        let reconnect = self
-            .tabs
-            .index_of(&path)
-            .and_then(|index| self.tabs.get(index))
-            .and_then(|open| open.reconnect.clone());
         self.dashboard.update(cx, |dashboard, cx| {
-            dashboard.forget_reopen_failure(&path.display().to_string());
-            if let Some(uri) = reconnect {
-                dashboard.forget_reopen_failure(&uri);
-            }
             dashboard.remove_recent_then(
                 path.display().to_string(),
                 move |cx| {
@@ -1039,30 +1032,9 @@ impl AppShell {
             let scan = self.dashboard.read(cx).last_remote_recent();
             seed = scan.target;
             for (path, error) in scan.malformed {
-                let key = MessageKey {
-                    group: path,
-                    kind: MessageKind::RemoteRecentMalformed,
-                    code: None,
-                };
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_keyed(
-                        key,
-                        copy::REMOTE_RECENT_READ_FAILED,
-                        Some(error.to_string()),
-                        cx,
-                    )
-                });
+                self.report_remote_recent(path, copy::REMOTE_RECENT_READ_FAILED, error, cx);
             }
         }
-        self.open_source_dialog_seeded(kind, seed, cx)
-    }
-
-    fn open_source_dialog_seeded(
-        &mut self,
-        kind: SourceKind,
-        seed: Option<ReconnectableRemoteRecent>,
-        cx: &mut Context<Self>,
-    ) {
         let mut form = SourceForm::new(kind);
         if let Some(recent) = &seed {
             form.preselect(recent);
@@ -1451,26 +1423,41 @@ impl AppShell {
         }
     }
 
+    fn report_remote_recent(
+        &mut self,
+        group: String,
+        summary: &'static str,
+        error: Error,
+        cx: &mut Context<Self>,
+    ) {
+        let key = MessageKey { group, kind: MessageKind::RemoteRecentMalformed, code: None };
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(key, summary, Some(error.to_string()), cx)
+        });
+    }
+
     fn reopen_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if !is_remote_path(&path) {
             return self.open_repository(path, cx);
         }
-        if let Some(Ok(RemoteRecentTarget::Reconnectable(_))) =
-            path.to_str().map(remote_recent_target)
-        {
-            let uri = path.display().to_string();
-            return self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx));
-        }
-        let own = self.tabs.tabs().iter().find(|open| open.path == path);
-        let seed = match own.and_then(|open| open.reconnect.as_deref()).map(remote_recent_target) {
-            Some(Ok(RemoteRecentTarget::Reconnectable(target))) => Some(target),
-            Some(Ok(RemoteRecentTarget::Session)) | None => None,
-            Some(Err(error)) => {
-                self.report(copy::REMOTE_RECENT_READ_FAILED, error, cx);
-                None
+        let uri = self
+            .tabs
+            .index_of(&path)
+            .and_then(|index| self.tabs.get(index))
+            .map_or_else(|| path.display().to_string(), OpenRepository::reopen_uri);
+        match remote_recent_target(&uri) {
+            Ok(RemoteRecentTarget::Reconnectable(_)) => {
+                self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
             }
-        };
-        self.open_source_dialog_seeded(SourceKind::Remote, seed, cx)
+            Ok(RemoteRecentTarget::Session) => {
+                let error = Error::RepositoryUriInvalid {
+                    input: uri.clone(),
+                    reason: copy::REOPEN_NO_RECONNECT,
+                };
+                self.report_remote_recent(uri, copy::REOPEN_FAILED, error, cx)
+            }
+            Err(error) => self.report_remote_recent(uri, copy::REOPEN_FAILED, error, cx),
+        }
     }
 
     fn open_remote_repository(
@@ -1812,12 +1799,7 @@ impl Render for AppShell {
                             let failure = {
                                 let dashboard = self.dashboard.read(cx);
                                 dashboard
-                                    .reopen_failure(&path.display().to_string())
-                                    .or_else(|| {
-                                        open.reconnect
-                                            .as_deref()
-                                            .and_then(|uri| dashboard.reopen_failure(uri))
-                                    })
+                                    .reopen_failure(&open.reopen_uri())
                                     .map(|detail| SharedString::from(detail.to_owned()))
                             };
                             let shell = cx.entity();

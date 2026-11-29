@@ -267,7 +267,7 @@ fn uncertain(operation: &'static str) -> Error {
         phase: Phase::Shutdown,
         operation,
         source: std::io::Error::other(
-            "a runtime directory may remain on the host; its removal was not confirmed",
+            "the runtime directory was not removed from the host",
         ),
     }
 }

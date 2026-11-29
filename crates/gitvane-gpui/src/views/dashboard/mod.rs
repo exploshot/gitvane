@@ -229,7 +229,7 @@ impl DashboardView {
         self.reopen_failures.get(path).map(String::as_str)
     }
 
-    pub fn forget_reopen_failure(&mut self, path: &str) {
+    fn forget_reopen_failure(&mut self, path: &str) {
         self.reopen_failures.remove(path);
     }
 
@@ -566,18 +566,15 @@ impl DashboardView {
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_REOPENING_REMOTE, reopening, cx).await;
-            let consent_requested = matches!(&outcome, Ok(ReopenOutcome::ConsentRequired(_)));
-            let failure = match &outcome {
+            let (consent_requested, failure, reopened) = match &outcome {
+                Ok(ReopenOutcome::ConsentRequired(_)) => (true, None, None),
+                Ok(ReopenOutcome::Reopened { endpoint }) => (false, None, Some(endpoint.clone())),
                 Ok(
                     ReopenOutcome::ArtifactMismatch(failure)
                     | ReopenOutcome::Abandoned(failure)
                     | ReopenOutcome::Failed(failure),
-                ) => Some(failure.detail.clone()),
-                _ => None,
-            };
-            let reopened = match &outcome {
-                Ok(ReopenOutcome::Reopened { endpoint }) => Some(endpoint.clone()),
-                _ => None,
+                ) => (false, Some(failure.detail.clone()), None),
+                _ => (false, None, None),
             };
             let consent_opened = consent_requested
                 && match this.upgrade() {
@@ -692,6 +689,7 @@ impl DashboardView {
                 Some(view) => {
                     view.update(cx, |view, cx| {
                         view.pinned.remove(&entry.path);
+                        view.forget_reopen_failure(&entry.path);
                         cx.notify();
                     });
                     removed(cx);

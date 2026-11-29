@@ -245,17 +245,15 @@ pub(crate) fn classify_connect_error(
                 None => Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) },
             }
         }
-        Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code } => {
+        exited @ Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code } => {
             match refusal_reason(stderr) {
-                Some(stderr_tail) => {
+                Some(reason) => {
                     Error::Preparation(shared_errors::DaemonBootstrapError::ProcessRefused {
                         code,
-                        stderr_tail,
+                        reason,
                     })
                 }
-                None => {
-                    Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code }
-                }
+                None => exited,
             }
         }
         Error::Io { phase, operation: SSH_STDIN_OPERATION, source } => {
@@ -273,18 +271,21 @@ pub(crate) fn classify_connect_error(
 }
 
 fn refusal_reason(stderr: &[u8]) -> Option<String> {
-    String::from_utf8_lossy(stderr).lines().find_map(|line| {
-        line.strip_prefix(shared_errors::DAEMON_BOOTSTRAP_REFUSAL_MARKER).map(|reason| {
-            reason
-                .chars()
-                .filter(|character| character.is_ascii_graphic() || *character == ' ')
-                .take(REFUSAL_REASON_CHARS)
-                .collect::<String>()
-                .trim_start_matches(':')
-                .trim()
-                .to_owned()
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix(shared_errors::DAEMON_BOOTSTRAP_REFUSAL_MARKER).map(|reason| {
+                reason
+                    .chars()
+                    .filter(|character| character.is_ascii_graphic() || *character == ' ')
+                    .take(REFUSAL_REASON_CHARS)
+                    .collect::<String>()
+                    .trim_start_matches(':')
+                    .trim()
+                    .to_owned()
+            })
         })
-    })
+        .filter(|reason| !reason.is_empty())
 }
 
 pub(crate) fn session_connect_error(

@@ -130,13 +130,16 @@ fn main() {
     {
         launch_refusal(APPARMOR_REFUSAL_MARKER, APPARMOR_REFUSAL_EXIT, error);
     }
+    let preparing = std::env::args_os().nth(1).is_some_and(|argument| argument == PREPARE_ARGUMENT);
+    let failure_marker =
+        if preparing { shared_errors::DAEMON_BOOTSTRAP_REFUSAL_MARKER } else { FAILED };
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
-        eprintln!("{FAILED}: {error}");
+        eprintln!("{failure_marker}: {error}");
         std::process::exit(1);
     }
-    if std::env::args_os().nth(1).is_some_and(|argument| argument == PREPARE_ARGUMENT) {
+    if preparing {
         if let Err(error) = run_preparation() {
-            eprintln!("{}: {error}", shared_errors::DAEMON_BOOTSTRAP_REFUSAL_MARKER);
+            eprintln!("{failure_marker}: {error}");
             std::process::exit(1);
         }
         return;

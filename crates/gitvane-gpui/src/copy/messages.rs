@@ -22,6 +22,7 @@ pub const REOPEN_FAILED: &str = "Could not reopen this remote repository";
 pub const REOPEN_CONSENT: &str = "Remote deployment needs consent before reopening";
 pub const REOPEN_ARTIFACT_MISMATCH: &str = "The remote daemon artifact does not match this client";
 pub const REOPEN_ABANDONED: &str = "Reopen was interrupted";
+pub const REOPEN_NO_RECONNECT: &str = "no reconnect address was recorded for this tab";
 pub const REOPEN_ALREADY: &str = "This repository is already reopening";
 pub const REMOVE_FAILED: &str = "Could not remove the repository from recents";
 pub const RECENT_RECORD_FAILED: &str = "Could not add the remote repository to recents";

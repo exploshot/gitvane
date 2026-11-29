@@ -242,7 +242,7 @@ impl SettingsView {
 
     pub fn set_repository(&mut self, repository: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.repository == repository {
-            return;
+            return self.load_signing(cx);
         }
         self.repository = repository;
         self.outcome.clear();
@@ -521,7 +521,7 @@ impl SettingsView {
 
     pub fn set_target(&mut self, target: RepositoryTarget, cx: &mut Context<Self>) {
         if self.model.target() == &target {
-            return;
+            return self.clear_editing(cx);
         }
         if target != RepositoryTarget::Unresolved {
             self.messages

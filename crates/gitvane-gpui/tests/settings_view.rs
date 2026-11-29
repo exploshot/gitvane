@@ -28,6 +28,7 @@ use gitvane_gpui::theme::{self, AppearanceDraft};
 use gitvane_gpui::views::{SettingsApplied, SettingsClosed, SettingsView};
 use gpui::prelude::*;
 use gpui::{Context, TestAppContext, VisualTestContext, Window};
+use shared_errors::Error;
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_schema::{
@@ -400,7 +401,10 @@ fn unresolved_target_reaches_the_message_centre_and_clears_on_recovery(cx: &mut 
         let messages = messages.clone();
         move |_, cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
     });
-    view.update(window_cx, |view, cx| view.target_unresolved("not a repository".to_owned(), cx));
+    view.update(window_cx, |view, cx| {
+        let error = Error::Validation { reason: "not a repository".to_owned() };
+        view.target_unresolved(None, &error, cx)
+    });
     support::redraw(window_cx);
     let reported = summaries(&messages, window_cx);
     assert_eq!(count(&reported, copy::SETTINGS_REPOSITORY_UNAVAILABLE), 1);

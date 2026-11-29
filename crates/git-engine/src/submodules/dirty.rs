@@ -29,6 +29,7 @@ const EOL_KEY: &str = "core.eol";
 const FILEMODE_KEY: &str = "core.filemode";
 const AUTOCRLF_DISABLED: &str = "false";
 const CONTENT_FILTER_CONFIG_OPERATION: &str = "submodule_content_filter_config";
+const CARRIAGE_RETURN: u8 = b'\r';
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const INDEX_STAGE_SHIFT: u16 = 12;
 
@@ -41,6 +42,7 @@ enum FilemodePolicy {
 struct WorktreePolicy {
     index_seconds: Option<i64>,
     filtered: bool,
+    line_endings: bool,
     filemode: FilemodePolicy,
 }
 
@@ -134,7 +136,8 @@ pub(super) fn scan_child_dirty(
     let mut scan = Scan::new();
     let policy = WorktreePolicy {
         index_seconds: modified_seconds,
-        filtered: content_filters_possible(child, &index)?,
+        filtered: content_filters_possible(&index),
+        line_endings: line_ending_config(child)?,
         filemode: filemode_policy(child),
     };
 
@@ -143,7 +146,7 @@ pub(super) fn scan_child_dirty(
     let mut candidates = Vec::new();
     let mut resolver = Resolver::new(workdir);
     compare_worktree(&mut resolver, &index, &policy, &mut scan, &mut candidates, checkpoint)?;
-    resolve_candidates(candidates, &mut scan, checkpoint)?;
+    resolve_candidates(candidates, policy.line_endings, &mut scan, checkpoint)?;
     walk_untracked(child, workdir, &index, &mut scan, checkpoint)?;
 
     Ok(scan.finish())
@@ -369,15 +372,12 @@ fn compare_file(
             FilemodePolicy::Unknown => scan.note(SubmoduleDirtyUnknown::FilemodeUnsupported),
         }
     }
-    if metadata.len() != u64::from(entry.file_size) {
-        if policy.filtered {
-            scan.note(SubmoduleDirtyUnknown::ContentFiltersUnsupported);
-            return;
-        }
+    let size_differs = metadata.len() != u64::from(entry.file_size);
+    if size_differs && entry.file_size != 0 {
         scan.modified += 1;
         return;
     }
-    if !racy(entry, policy.index_seconds) && stat_cache_matches(entry, &metadata) {
+    if !size_differs && !racy(entry, policy.index_seconds) && stat_cache_matches(entry, &metadata) {
         return;
     }
     if policy.filtered {
@@ -393,6 +393,7 @@ fn compare_file(
 
 fn resolve_candidates(
     candidates: Vec<Candidate>,
+    line_endings: bool,
     scan: &mut Scan,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
@@ -415,6 +416,10 @@ fn resolve_candidates(
         match read_bounded(&candidate.file, read_limit, checkpoint)? {
             BoundedRead::Complete(bytes) => {
                 scan.content_budget = scan.content_budget.saturating_sub(bytes.len() as u64);
+                if line_endings && bytes.contains(&CARRIAGE_RETURN) {
+                    scan.note(SubmoduleDirtyUnknown::ContentFiltersUnsupported);
+                    continue;
+                }
                 match Oid::hash_object(ObjectType::Blob, &bytes) {
                     Ok(oid) if oid != candidate.oid => scan.modified += 1,
                     Ok(_) => {}
@@ -682,15 +687,11 @@ fn index_has_prefix(index: &Index, directory: &str) -> bool {
     }
 }
 
-fn content_filters_possible(child: &Repository, index: &Index) -> Result<bool, Error> {
-    for position in 0..index.len() {
-        let Some(entry) = index.get(position) else {
-            return Ok(true);
-        };
-        if is_gitattributes(&entry.path) {
-            return Ok(true);
-        }
-    }
+fn content_filters_possible(index: &Index) -> bool {
+    index.iter().any(|entry| is_gitattributes(&entry.path))
+}
+
+fn line_ending_config(child: &Repository) -> Result<bool, Error> {
     let config = child.config().map_err(|error| git_err(CONTENT_FILTER_CONFIG_OPERATION, error))?;
     let autocrlf = match config.get_string(AUTOCRLF_KEY) {
         Err(error) if error.code() == git2::ErrorCode::NotFound => None,

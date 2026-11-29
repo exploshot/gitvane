@@ -14,7 +14,8 @@ fn step(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let id = setting_control_id(key, label);
-    let control = icon_button(id.clone(), glyph, label, IconButtonKind::Compact { enabled }, on_click);
+    let control =
+        icon_button(id.clone(), glyph, label, IconButtonKind::Compact { enabled }, on_click);
     match focus {
         Some((ring, cx)) if enabled => ring.wrap(control, &id, cx),
         _ => control,

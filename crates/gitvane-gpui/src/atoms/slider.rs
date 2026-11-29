@@ -33,7 +33,7 @@ pub fn slider_state(
             })
             .detach();
         }
-        SliderState::new().min(range.min).max(range.max).step(range.step).default_value(start)
+        SliderState::new().max(range.max).min(range.min).step(range.step).default_value(start)
     })
 }
 

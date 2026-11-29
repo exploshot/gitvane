@@ -78,14 +78,10 @@ fn short_columns(entry: &StatusEntry) -> [&'static str; 2] {
         WorkingTreeStatus::Untracked | WorkingTreeStatus::Ignored => entry.worktree_status,
         _ => entry.index_status,
     };
-    [short_letter(index), short_letter(entry.worktree_status)]
-}
-
-fn short_letter(status: WorkingTreeStatus) -> &'static str {
-    match status {
+    [index, entry.worktree_status].map(|status| match status {
         WorkingTreeStatus::Unmodified => UNMODIFIED_COLUMN,
         _ => views::letter(status),
-    }
+    })
 }
 
 fn engine_metrics() -> Result<Option<MetricsSnapshot>, Failure> {

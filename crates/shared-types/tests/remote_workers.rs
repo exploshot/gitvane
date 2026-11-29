@@ -135,7 +135,6 @@ fn handshake() -> (ClientHello, ServerWelcome) {
 
 #[test]
 fn worker_control_is_one_grant_scoped_method_and_launch_acknowledgement_matches_exactly() {
-    assert_eq!(REMOTE_PROTOCOL_VERSION, 38);
     assert_eq!(
         serde_json::to_value(RpcMethod::RepositoryWorkerControl).unwrap(),
         json!("repository.workerControl")

@@ -155,7 +155,13 @@ impl InputEditorStyle {
             background: or(self.background, colors.surface),
             border: or(self.border, colors.border),
             selection,
-            search_match: or(self.search_match, Hsla { s: 0.1, ..selection }),
+            search_match: or(
+                self.search_match,
+                Hsla {
+                    s: 0.1,
+                    ..selection
+                },
+            ),
             search_match_active: or(self.search_match_active, selection),
             caret: or(self.caret, foreground),
             ..self.clone()

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Context, Div};
 use shared_errors::Error;
-use shared_types::RepositoryTrackerBinding;
+use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
@@ -37,11 +37,12 @@ impl FollowUps for SetupFollowUps {
 pub(super) struct IntegrationsState {
     form: AccountForm,
     backend: Option<ManagedBackend>,
+    remaining: Option<TrackerConnection>,
 }
 
 impl IntegrationsState {
     pub(super) fn new() -> Self {
-        Self { form: AccountForm::default(), backend: None }
+        Self { form: AccountForm::default(), backend: None, remaining: None }
     }
 }
 
@@ -71,6 +72,7 @@ impl RepositoryView {
     }
 
     pub(super) fn load_integrations(&mut self, cx: &mut Context<Self>) {
+        self.integrations.remaining = None;
         let reading = self.runtime.provider_accounts();
         self.spawn_settings_read(
             copy::JOB_LOADING_ACCOUNTS,
@@ -135,13 +137,15 @@ impl RepositoryView {
                 first_index,
                 &self.settings_handler(cx),
             );
-            v_flex().child(tracker_connect(form, trackers, &on_action)).child(account_connect(
-                form,
-                form.visible(false),
-                None,
-                [],
-                &on_action,
-            ))
+            v_flex()
+                .child(tracker_connect(
+                    form,
+                    trackers,
+                    true,
+                    self.integrations.remaining.is_some(),
+                    &on_action,
+                ))
+                .child(account_connect(form, form.visible(false), None, [], &on_action))
         })
     }
 
@@ -163,8 +167,8 @@ impl RepositoryView {
             | AccountAction::CancelSignIn
             | AccountAction::OpenVerification
             | AccountAction::CopyCode
-            | AccountAction::RemoveRemaining
             | AccountAction::CycleScope => {}
+            AccountAction::RemoveRemaining => self.remove_remaining(cx),
         }
         cx.notify();
     }
@@ -183,6 +187,7 @@ impl RepositoryView {
             }
         };
         self.integrations.form.clear_token();
+        self.integrations.remaining = None;
         let (connecting, failure) = backend.connect_account(request);
         self.spawn_integration_change(
             copy::JOB_CONNECTING_ACCOUNT,
@@ -290,9 +295,17 @@ impl RepositoryView {
     }
 
     pub(super) fn remove_tracker(&mut self, connection_id: &str, cx: &mut Context<Self>) {
-        let (Some(tracker), Some(backend)) =
-            (self.settings.tracker(connection_id).cloned(), self.integrations.backend.clone())
-        else {
+        let tracker = self.settings.tracker(connection_id).cloned();
+        self.disconnect_tracker(tracker, cx);
+    }
+
+    fn remove_remaining(&mut self, cx: &mut Context<Self>) {
+        let tracker = self.integrations.remaining.take();
+        self.disconnect_tracker(tracker, cx);
+    }
+
+    fn disconnect_tracker(&mut self, tracker: Option<TrackerConnection>, cx: &mut Context<Self>) {
+        let (Some(tracker), Some(backend)) = (tracker, self.integrations.backend.clone()) else {
             return self.report_integrations_unavailable(copy::TRACKER_REMOVE_FAILED, cx);
         };
         let removing = backend.disconnect_tracker(tracker);
@@ -314,17 +327,19 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.spawn_tracked(job, change, cx, move |view, outcome, cx| {
+            view.load_integrations(cx);
             match outcome {
                 Ok(done) => {
                     on_success(&mut view.integrations.form);
                     cx.emit(RepositoryEvent::AccountsChanged);
-                    for (summary, error) in done.follow_ups().reports {
+                    let follow_ups = done.follow_ups();
+                    view.integrations.remaining = follow_ups.partial;
+                    for (summary, error) in follow_ups.reports {
                         view.report_operation_error(summary, &error, cx);
                     }
                 }
                 Err(error) => view.report_operation_error(failure, &error, cx),
             }
-            view.load_integrations(cx);
             cx.notify();
         });
     }

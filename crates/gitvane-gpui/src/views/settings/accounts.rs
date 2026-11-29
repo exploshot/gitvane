@@ -7,9 +7,8 @@ use shared_types::TrackerConnection;
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
 
 use super::{ProviderAccountsChanged, SettingsView, report_to};
-use crate::atoms::{ActionHandler, action_click, text_action};
+use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::element_ids::ACCOUNT_REMOVE_REMAINING_ID;
 use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
@@ -81,15 +80,6 @@ impl SettingsView {
             Some(ManagedState::Loaded(rows)) if !has_trackers(rows)
         )
         .then(|| tracker_empty_line().into_any_element());
-        let remaining = self.accounts.remaining.is_some().then(|| {
-            text_action(
-                ACCOUNT_REMOVE_REMAINING_ID,
-                copy::ACCOUNT_REMOVE_REMAINING,
-                true,
-                action_click(&on_action, AccountAction::RemoveRemaining),
-            )
-            .into_any_element()
-        });
         let (tracker_rows, account_rows): (Vec<ManagedRow>, Vec<ManagedRow>) = match self
             .managed_state()
         {
@@ -103,7 +93,9 @@ impl SettingsView {
         let connected = rows(&account_rows, cx);
         let trackers = tracker_connect(
             &self.accounts.form,
-            tracker_list.into_iter().chain(empty_line).chain(remaining),
+            tracker_list.into_iter().chain(empty_line),
+            false,
+            self.accounts.remaining.is_some(),
             &on_action,
         );
         account_connect(
@@ -167,17 +159,7 @@ impl SettingsView {
                 }
             }
             AccountAction::ConnectTracker => self.accounts.form.connect_tracker(),
-            AccountAction::BindPrefixes | AccountAction::ClearPrefixes => {
-                let error =
-                    Error::Validation { reason: copy::ACCOUNT_PREFIXES_UNAVAILABLE.to_owned() };
-                self.report_account(
-                    copy::ACCOUNT_FORM_GROUP,
-                    None,
-                    copy::ACCOUNT_FORM_INCOMPLETE,
-                    error.to_string(),
-                    cx,
-                );
-            }
+            AccountAction::BindPrefixes | AccountAction::ClearPrefixes => {}
             AccountAction::Edit(field, text) => self.accounts.form.set_text(field, text),
             AccountAction::Submit => self.submit_account(cx),
         }

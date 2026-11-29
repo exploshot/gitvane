@@ -12,7 +12,6 @@ pub const MANAGED_MUTATION_GROUP: &str = "settings-managed-mutation";
 pub const JOB_LOADING_MANAGED: &str = "Loading managed settings";
 pub const JOB_CHANGING_MANAGED: &str = "Saving managed setting";
 pub const ACTION_DISCONNECT: &str = "Disconnect";
-pub const ACTION_REPLACE_TOKEN: &str = "Replace token";
 pub const ACTION_ENABLE: &str = "Enable";
 pub const ACTION_DISABLE: &str = "Disable";
 pub const ACTION_REMOVE: &str = "Remove";

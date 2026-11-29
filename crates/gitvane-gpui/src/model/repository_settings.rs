@@ -7,13 +7,14 @@ use gitvane_core::remote_integrations::{
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
-use shared_types::{RemoteEntry, RepositoryTrackerBinding, TrackerConnection, TrackerSource};
+use shared_types::{RemoteEntry, RepositoryTrackerBinding, TrackerConnection};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 use crate::copy;
 use crate::element_ids;
 
 use super::ManagementConfirmation;
+use super::managed::tracker_detail;
 use super::times::grant_time_label;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,31 +219,6 @@ fn provider_label(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::GitHub => copy::REPO_SETTINGS_PROVIDER_GITHUB,
         ProviderKind::GitLab => copy::REPO_SETTINGS_PROVIDER_GITLAB,
-    }
-}
-
-fn tracker_detail(
-    tracker: &TrackerConnection,
-    binding: Option<&RepositoryTrackerBinding>,
-) -> String {
-    let keys = binding.map(|binding| {
-        format!(
-            "{}: {}",
-            copy::REPO_SETTINGS_PREFIXES,
-            binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR)
-        )
-    });
-    [tracker_label(tracker.source), tracker.base_url.as_str()]
-        .into_iter()
-        .chain(keys.as_deref())
-        .collect::<Vec<_>>()
-        .join(copy::DETAIL_SEPARATOR)
-}
-
-fn tracker_label(source: TrackerSource) -> &'static str {
-    match source {
-        TrackerSource::YouTrack => copy::ACCOUNT_YOUTRACK,
-        TrackerSource::Jira => copy::ACCOUNT_JIRA,
     }
 }
 

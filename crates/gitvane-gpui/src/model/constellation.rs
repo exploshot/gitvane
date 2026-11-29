@@ -31,6 +31,11 @@ pub const STACK_PAGE_SIZE: usize = 40;
 pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
+const CODE_COLUMN_PX: f32 = CARD_NEAR_WIDTH_PX
+    - (theme::CANVAS_CARD_PADDING_PX + theme::CANVAS_CARD_BORDER_PX) * 2.0
+    - theme::DIFF_GUTTER_WIDTH_PX
+    - theme::DIFF_MARKER_WIDTH_PX
+    - theme::DIFF_BAR_WIDTH_PX;
 pub const NEAR_HEADER_PX: f32 = theme::CANVAS_CARD_PADDING_PX * 2.0
     + theme::CANVAS_TITLE_LINE_PX * theme::CANVAS_TITLE_MAX_LINES as f32
     + theme::CANVAS_META_LINE_PX * CARD_META_ROWS
@@ -53,6 +58,26 @@ const DASH_TEST: Dash = (3.0, 3.0);
 const DASH_GENERATED: Dash = (12.0, 4.0);
 const DASH_CONFIG: Dash = (2.0, 4.0);
 const DASH_SIBLING: Dash = (2.0, 2.0);
+
+pub fn wrapped_rows(content: &str) -> usize {
+    let columns =
+        ((CODE_COLUMN_PX / (theme::DIFF_FONT_PX * theme::DIFF_CHAR_ADVANCE_RATIO)) as usize).max(1);
+    let mut rows = 1;
+    let mut used = 0;
+    for word in content.trim_end_matches(['\r', '\n']).split_inclusive(' ') {
+        let length = word.chars().count();
+        if used + length <= columns {
+            used += length;
+        } else if length <= columns {
+            rows += 1;
+            used = length;
+        } else {
+            rows += usize::from(used > 0) + (length - 1) / columns;
+            used = (length - 1) % columns + 1;
+        }
+    }
+    rows
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DetailLevel {
@@ -120,9 +145,9 @@ pub struct CardNote {
     pub body: SharedString,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardRows {
-    pub lines: usize,
+    pub rows: Vec<usize>,
     pub notes: usize,
 }
 
@@ -405,13 +430,14 @@ impl Constellation {
             };
         }
         let measured = self.card_rows.get(&unit);
-        let total = measured.map_or_else(|| Self::hunk_rows(node), |rows| rows.lines.max(1));
+        let total = measured.map_or_else(|| Self::hunk_rows(node), |rows| rows.rows.len().max(1));
         let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
         let control = usize::from(total > NEAR_DIFF_LINES);
         let notes = measured.map_or(0, |rows| rows.notes);
+        let shown_rows = measured.map_or(shown, |rows| rows.rows.iter().take(shown).sum());
         (
             CARD_NEAR_WIDTH_PX,
-            NEAR_HEADER_PX + (shown + control + notes) as f32 * theme::DIFF_ROW_HEIGHT_PX,
+            NEAR_HEADER_PX + (shown_rows + control + notes) as f32 * theme::DIFF_ROW_HEIGHT_PX,
         )
     }
 

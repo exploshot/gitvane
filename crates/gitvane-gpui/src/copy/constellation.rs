@@ -28,7 +28,8 @@ pub fn constellation_fold_closed(total: usize) -> String {
 }
 
 pub fn constellation_stack_caption(hunks: usize) -> String {
-    format!("{hunks} hunks in this stack")
+    let noun = if hunks == 1 { "hunk" } else { "hunks" };
+    format!("{hunks} {noun} in this stack")
 }
 
 pub const CONSTELLATION_HUNK_COLLAPSE: &str = "\u{25b4} Show fewer lines";

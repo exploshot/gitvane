@@ -24,7 +24,7 @@ use crate::model::{
     rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{
-    CardActions, CardFold, CardReview, ConstellationCard, DiffScrolls, LineComment,
+    CardActions, CardFold, CardReview, ConstellationCard, LineComment,
     constellation_card, empty_state,
 };
 use crate::theme;
@@ -62,7 +62,6 @@ pub struct NodeCanvas<'a> {
     pub session: &'a ConstellationSession,
     pub bounds: &'a CanvasBounds,
     pub focus: &'a FocusHandle,
-    pub diff_scrolls: &'a DiffScrolls,
     pub hunks: HunkSource<'a>,
     pub review: ReviewSource<'a>,
     pub commenting: bool,
@@ -324,7 +323,6 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     fold,
                     lines: lines.as_deref(),
                     hunk_open: constellation?.hunk_open(unit),
-                    scroll: props.diff_scrolls.borrow_mut().entry(unit).or_default().clone(),
                     actions: CardActions { toggle_hunk, toggle_reviewed, comment },
                 })
                 .into_any_element(),

@@ -122,11 +122,12 @@ pub fn gutter_background(origin: Option<DiffLineOrigin>) -> u32 {
     }
 }
 
-fn gutter(number: Option<u32>, origin: Option<DiffLineOrigin>) -> Div {
+fn gutter(number: Option<u32>, origin: Option<DiffLineOrigin>, wrap: bool) -> Div {
     div()
         .debug_selector(|| DIFF_GUTTER_SELECTOR.to_owned())
         .h_full()
-        .items_center()
+        .when(wrap, |gutter| gutter.items_start())
+        .when(!wrap, |gutter| gutter.items_center())
         .bg(rgb(gutter_background(origin)))
         .w(px(theme::DIFF_GUTTER_WIDTH_PX))
         .flex_none()
@@ -190,7 +191,16 @@ pub fn diff_line(
     text: SharedString,
     emphasis: &Emphasis,
 ) -> Div {
-    decorated_diff_line(numbers, origin, selected, text, emphasis, None)
+    diff_line_row(numbers, origin, selected, text, emphasis, None, false)
+}
+
+pub fn wrapped_diff_line(
+    numbers: &[Option<u32>],
+    origin: Option<DiffLineOrigin>,
+    text: SharedString,
+    emphasis: &Emphasis,
+) -> Div {
+    diff_line_row(numbers, origin, false, text, emphasis, None, true)
 }
 
 pub fn decorated_diff_line(
@@ -200,6 +210,18 @@ pub fn decorated_diff_line(
     text: SharedString,
     emphasis: &Emphasis,
     decoration: Option<LineDecoration>,
+) -> Div {
+    diff_line_row(numbers, origin, selected, text, emphasis, decoration, false)
+}
+
+fn diff_line_row(
+    numbers: &[Option<u32>],
+    origin: Option<DiffLineOrigin>,
+    selected: bool,
+    text: SharedString,
+    emphasis: &Emphasis,
+    decoration: Option<LineDecoration>,
+    wrap: bool,
 ) -> Div {
     let marks = highlights(&text, origin, emphasis);
     let body = match decoration.filter(|decoration| !decoration.tokens.is_empty()) {
@@ -242,16 +264,16 @@ pub fn decorated_diff_line(
         .flex_1()
         .min_w_0()
         .h_full()
-        .items_center()
+        .when(wrap, |row| row.items_start().line_height(px(theme::DIFF_ROW_HEIGHT_PX)))
+        .when(!wrap, |row| row.items_center().whitespace_nowrap())
         .overflow_hidden()
-        .whitespace_nowrap()
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::DIFF_FONT_PX))
         .bg(rgb(line_background(origin)))
         .border_l(px(theme::DIFF_BAR_WIDTH_PX))
         .border_color(line_bar(origin, selected))
         .text_color(rgb(line_foreground(origin)))
-        .children(numbers.iter().copied().map(|number| gutter(number, origin)))
+        .children(numbers.iter().copied().map(|number| gutter(number, origin, wrap)))
         .child(
             div()
                 .debug_selector(|| DIFF_MARKER_SELECTOR.to_owned())

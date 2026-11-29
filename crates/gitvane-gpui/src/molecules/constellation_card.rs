@@ -1,27 +1,21 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, Div, Hsla, MouseButton, ScrollHandle, SharedString, div, linear_color_stop,
-    linear_gradient, px, rgb,
-};
+use gpui::{AnyElement, App, Div, MouseButton, SharedString, div, px, rgb};
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::{IconName, diff_line, hover_wash, icon, pressable};
+use crate::atoms::{IconName, TooltipExt, hover_wash, icon, pressable, wrapped_diff_line};
 use crate::copy;
 use crate::element_ids::{
-    constellation_card_id, constellation_diff_id, constellation_line_id, constellation_reviewed_id,
+    constellation_card_id, constellation_line_id, constellation_reviewed_id, constellation_title_id,
 };
 use crate::model::{
-    CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, syntax_language,
+    CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect,
+    syntax_language, wrapped_rows,
 };
 use crate::molecules::{icon_label, review_mark_toggle};
 use crate::theme;
-
-pub type DiffScrolls = Rc<RefCell<HashMap<usize, ScrollHandle>>>;
 
 pub struct CardFold {
     pub view: FoldView,
@@ -53,7 +47,6 @@ pub struct ConstellationCard<'a> {
     pub fold: Option<CardFold>,
     pub lines: Option<&'a [DiffLine]>,
     pub hunk_open: bool,
-    pub scroll: ScrollHandle,
     pub actions: CardActions,
 }
 
@@ -74,17 +67,6 @@ fn progress_bar(progress: Option<NodeProgress>) -> Div {
                 .filter(|fraction| *fraction > 0.0)
                 .map(|fraction| div().h_full().w(gpui::relative(fraction)).bg(rgb(palette.accent))),
         )
-}
-
-fn inner_width(props: &ConstellationCard<'_>) -> f32 {
-    props.rect.width - (theme::CANVAS_CARD_PADDING_PX + theme::CANVAS_CARD_BORDER_PX) * 2.0
-}
-
-fn line_width(line: &DiffLine) -> f32 {
-    line.content.chars().count() as f32 * theme::DIFF_FONT_PX * theme::DIFF_CHAR_ADVANCE_RATIO
-        + theme::DIFF_GUTTER_WIDTH_PX
-        + theme::DIFF_MARKER_WIDTH_PX
-        + theme::DIFF_BAR_WIDTH_PX
 }
 
 fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
@@ -124,29 +106,16 @@ fn note_row(note: &CardNote) -> AnyElement {
 fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
-    let visible = inner_width(props);
-    let width = lines.iter().take(shown).map(line_width).fold(visible, f32::max);
     let surface = rgb(theme::palette().surface);
-    let offset = props.scroll.offset().x;
-    let at_end = offset <= px(visible - width);
-    let fade = (width > visible && !at_end).then(|| {
-        div().absolute().top_0().right_0().h_full().w(px(theme::CANVAS_DIFF_FADE_PX)).bg(
-            linear_gradient(
-                theme::CANVAS_DIFF_FADE_ANGLE_DEG,
-                linear_color_stop(Hsla::from(surface).opacity(0.0), 0.0),
-                linear_color_stop(surface, 1.0),
-            ),
-        )
-    });
     let shown_lines = &lines[..shown];
     let anchor = |note: &CardNote| {
         shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note.line))
     };
     let rows = shown_lines.iter().enumerate().flat_map(|(position, line)| {
-        let row = div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(diff_line(
+        let height = wrapped_rows(&line.content) as f32 * theme::DIFF_ROW_HEIGHT_PX;
+        let row = div().flex_none().h(px(height)).flex().child(wrapped_diff_line(
             &[line.new_lineno.or(line.old_lineno)],
             Some(line.origin),
-            false,
             SharedString::from(line.content.trim_end_matches(['\r', '\n']).to_owned()),
             &emphasis,
         ));
@@ -182,26 +151,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
         .flex()
         .flex_col()
         .flex_none()
-        .child(
-            div()
-                .relative()
-                .flex_none()
-                .child(
-                    div()
-                        .id(constellation_diff_id(props.index))
-                        .w(px(visible))
-                        .h(
-                            px((shown + props.review.notes.len()) as f32
-                                * theme::DIFF_ROW_HEIGHT_PX),
-                        )
-                        .overflow_x_scroll()
-                        .track_scroll(&props.scroll)
-                        .restrict_scroll_to_axis()
-                        .bg(surface)
-                        .child(div().flex().flex_col().w(px(width)).children(rows)),
-                )
-                .children(fade),
-        )
+        .child(div().flex().flex_col().flex_none().w_full().bg(surface).children(rows))
         .children(control)
 }
 
@@ -251,10 +201,12 @@ fn body(props: &ConstellationCard<'_>) -> Div {
     let palette = theme::palette();
     let node = props.node;
     let far = props.level == DetailLevel::Far && props.lines.is_none();
+    let full_title = copy::numbered_step_title(node.step, &node.title);
     let title = div()
         .flex_none()
         .min_w_0()
         .line_clamp(theme::CANVAS_TITLE_MAX_LINES)
+        .text_ellipsis()
         .when(far, meta_text)
         .when(!far, |title| {
             title
@@ -262,7 +214,9 @@ fn body(props: &ConstellationCard<'_>) -> Div {
                 .line_height(px(theme::CANVAS_TITLE_LINE_PX))
         })
         .text_color(rgb(palette.text))
-        .child(SharedString::from(copy::numbered_step_title(node.step, &node.title)));
+        .id(constellation_title_id(props.index))
+        .hint(full_title.clone())
+        .child(SharedString::from(full_title));
     let heading = div()
         .flex()
         .flex_none()
@@ -296,6 +250,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .gap(px(theme::CANVAS_CARD_GAP_PX))
         .flex_1()
         .min_h_0()
+        .min_w_0()
         .child(heading)
         .child(location)
         .child(footer)

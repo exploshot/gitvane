@@ -1740,29 +1740,27 @@ fn presence_line(presence: &SubmodulePresence) -> &'static str {
 }
 
 fn pin_lines(head: &SubmodulePin, index: &SubmoduleIndexPin) -> Vec<String> {
+    let head_value = pin_field(copy::SUBMODULE_FIELD_HEAD_PIN, head).value;
     match (head, index) {
         (SubmodulePin::Pinned { oid: head_oid }, SubmoduleIndexPin::Staged { oid })
             if head_oid == oid =>
         {
-            vec![field_line(copy::PIN_PINNED, pin_field("", head))]
+            vec![field_line(copy::PIN_PINNED, &head_value)]
         }
         (_, SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink) => {
-            vec![field_line(copy::SUBMODULE_FIELD_HEAD_PIN, pin_field("", head))]
+            vec![field_line(copy::SUBMODULE_FIELD_HEAD_PIN, &head_value)]
         }
-        _ => [field_line(copy::SUBMODULE_FIELD_HEAD_PIN, pin_field("", head))]
-            .into_iter()
-            .chain(
-                index_pin_fields(index)
-                    .into_iter()
-                    .next()
-                    .map(|field| field_line(copy::SUBMODULE_FIELD_INDEX_PIN, field)),
-            )
-            .collect(),
+        _ => {
+            let index_value = index_pin_fields(index).into_iter().next().map(|field| field.value);
+            std::iter::once(field_line(copy::SUBMODULE_FIELD_HEAD_PIN, &head_value))
+                .chain(index_value.map(|value| field_line(copy::SUBMODULE_FIELD_INDEX_PIN, &value)))
+                .collect()
+        }
     }
 }
 
-fn field_line(label: &str, field: InspectorField) -> String {
-    format!("{label} {}", field.value)
+fn field_line(label: &str, value: &str) -> String {
+    format!("{label} {value}")
 }
 
 fn dirty_line(dirty: &SubmoduleDirty) -> String {

@@ -110,6 +110,11 @@ pub const SUBMODULE_ISSUE: &str = "Submodule issue";
 pub const SUBMODULE_TRUNCATED: &str = "The submodule list was truncated";
 pub const SUBMODULE_UNBORN_HEAD: &str = "Unborn HEAD";
 pub const SUBMODULE_CLEAN: &str = "Clean";
+const SUBMODULE_DIRTY: &str = "Dirty";
+const DIRTY_MODIFIED: &str = "modified";
+const DIRTY_STAGED: &str = "staged";
+const DIRTY_UNTRACKED: &str = "untracked";
+const DIRTY_SEPARATOR: &str = ", ";
 pub const SUBMODULE_DIRTY_UNKNOWN: &str = "Dirty state unknown";
 pub const SUBMODULE_AVAILABLE: &str = "Available";
 pub const SUBMODULE_FIELD_URL: &str = "URL";
@@ -357,7 +362,16 @@ pub fn dirty_unknown(reason: shared_types::SubmoduleDirtyUnknown) -> String {
 }
 
 pub fn dirty_counts(modified: u32, staged: u32, untracked: u32) -> String {
-    format!("{modified}M {staged}S {untracked}U")
+    let parts: Vec<String> =
+        [(modified, DIRTY_MODIFIED), (staged, DIRTY_STAGED), (untracked, DIRTY_UNTRACKED)]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, word)| format!("{count} {word}"))
+            .collect();
+    if parts.is_empty() {
+        return SUBMODULE_DIRTY.to_owned();
+    }
+    parts.join(DIRTY_SEPARATOR)
 }
 
 pub const JOB_PREVIEWING_REMOVAL: &str = "Calculating what the removal affects";

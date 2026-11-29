@@ -57,7 +57,6 @@ struct Scan {
     staged: u32,
     untracked: u32,
     truncated: bool,
-    line_endings: bool,
     inconclusive: Option<SubmoduleDirtyUnknown>,
     deadline: Instant,
     visited: usize,
@@ -75,7 +74,6 @@ impl Scan {
             staged: 0,
             untracked: 0,
             truncated: false,
-            line_endings: false,
             inconclusive: None,
             deadline: Instant::now() + DIRTY_TIME_BUDGET,
             visited: 0,
@@ -136,11 +134,10 @@ pub(super) fn scan_child_dirty(
     }
 
     let mut scan = Scan::new();
-    scan.line_endings = line_ending_config(child)?;
     let policy = WorktreePolicy {
         index_seconds: modified_seconds,
         filtered: content_filters_possible(&index),
-        line_endings: scan.line_endings,
+        line_endings: line_ending_config(child)?,
         filemode: filemode_policy(child),
     };
 
@@ -149,7 +146,7 @@ pub(super) fn scan_child_dirty(
     let mut candidates = Vec::new();
     let mut resolver = Resolver::new(workdir);
     compare_worktree(&mut resolver, &index, &policy, &mut scan, &mut candidates, checkpoint)?;
-    resolve_candidates(candidates, &mut scan, checkpoint)?;
+    resolve_candidates(candidates, policy.line_endings, &mut scan, checkpoint)?;
     walk_untracked(child, workdir, &index, &mut scan, checkpoint)?;
 
     Ok(scan.finish())
@@ -376,7 +373,7 @@ fn compare_file(
         }
     }
     let size_differs = metadata.len() != u64::from(entry.file_size);
-    if size_differs && !policy.filtered && !policy.line_endings {
+    if size_differs && entry.file_size != 0 {
         scan.modified += 1;
         return;
     }
@@ -396,6 +393,7 @@ fn compare_file(
 
 fn resolve_candidates(
     candidates: Vec<Candidate>,
+    line_endings: bool,
     scan: &mut Scan,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
@@ -418,7 +416,7 @@ fn resolve_candidates(
         match read_bounded(&candidate.file, read_limit, checkpoint)? {
             BoundedRead::Complete(bytes) => {
                 scan.content_budget = scan.content_budget.saturating_sub(bytes.len() as u64);
-                if scan.line_endings && bytes.contains(&CARRIAGE_RETURN) {
+                if line_endings && bytes.contains(&CARRIAGE_RETURN) {
                     scan.note(SubmoduleDirtyUnknown::ContentFiltersUnsupported);
                     continue;
                 }
@@ -690,10 +688,7 @@ fn index_has_prefix(index: &Index, directory: &str) -> bool {
 }
 
 fn content_filters_possible(index: &Index) -> bool {
-    (0..index.len()).any(|position| match index.get(position) {
-        Some(entry) => is_gitattributes(&entry.path),
-        None => true,
-    })
+    index.iter().any(|entry| is_gitattributes(&entry.path))
 }
 
 fn line_ending_config(child: &Repository) -> Result<bool, Error> {

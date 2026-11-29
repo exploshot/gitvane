@@ -75,6 +75,7 @@ pub enum RebaseTyped {
 pub enum OperationAction {
     Integrate,
     Merge,
+    MergeFastForwardOnly,
     CherryPick,
     Rebase,
     Continue,
@@ -165,13 +166,13 @@ impl<'a> OperationContext<'a> {
         Ok((source, target))
     }
 
-    pub fn merge(&self) -> Result<OperationPlan, OperationRefusal> {
+    pub fn merge(&self, ff_only: bool) -> Result<OperationPlan, OperationRefusal> {
         let (source, _) = self.source_and_target()?;
         Ok(OperationPlan {
             operations: vec![MutationOperation::StartMerge {
                 revision: source.name.clone(),
                 no_ff: false,
-                ff_only: false,
+                ff_only,
                 message: None,
                 cleanup: false,
             }],

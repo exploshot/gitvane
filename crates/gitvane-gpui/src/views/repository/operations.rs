@@ -79,6 +79,7 @@ impl RepositoryView {
         match action {
             OperationAction::Integrate
             | OperationAction::Merge
+            | OperationAction::MergeFastForwardOnly
             | OperationAction::CherryPick
             | OperationAction::Rebase
             | OperationAction::Continue
@@ -412,8 +413,8 @@ impl RepositoryView {
                 }
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
-            OperationAction::Merge => {
-                let plan = context.merge();
+            OperationAction::Merge | OperationAction::MergeFastForwardOnly => {
+                let plan = context.merge(action == OperationAction::MergeFastForwardOnly);
                 self.run_plan(Some(plan), cx);
             }
             OperationAction::CherryPick => {

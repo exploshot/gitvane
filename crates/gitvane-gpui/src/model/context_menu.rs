@@ -255,6 +255,7 @@ pub enum ContextCommand {
     Checkout,
     CheckoutCommit,
     Merge,
+    MergeFastForwardOnly,
     Rebase,
     Rename,
     Delete,
@@ -314,6 +315,7 @@ pub enum ContextCommand {
     CompareWorktree,
     StageFile,
     UnstageFile,
+    RestoreFile,
     IgnoreFile,
     OpenSettings,
     OpenRelease,
@@ -339,6 +341,7 @@ impl ContextCommand {
             Self::Checkout => copy::MENU_CHECKOUT,
             Self::CheckoutCommit => copy::MENU_CHECKOUT_COMMIT,
             Self::Merge => copy::MENU_MERGE_INTO_CURRENT,
+            Self::MergeFastForwardOnly => copy::MENU_MERGE_FAST_FORWARD_ONLY,
             Self::Rebase => copy::MENU_REBASE_CURRENT_ONTO,
             Self::Rename => copy::MENU_RENAME_BRANCH,
             Self::Delete => copy::MENU_DELETE_BRANCH,
@@ -398,6 +401,7 @@ impl ContextCommand {
             Self::CompareWorktree => copy::MENU_COMPARE_WORKTREE,
             Self::StageFile => copy::MENU_STAGE_FILE,
             Self::UnstageFile => copy::MENU_UNSTAGE_FILE,
+            Self::RestoreFile => copy::MENU_RESTORE_FILE,
             Self::IgnoreFile => copy::MENU_IGNORE_FILE,
             Self::OpenSettings => copy::REPOSITORY_SETTINGS,
             Self::OpenRelease => copy::PALETTE_ACTION_RELEASE,
@@ -416,6 +420,7 @@ impl ContextCommand {
             Self::Checkout => ids::CONTEXT_SLUG_CHECKOUT,
             Self::CheckoutCommit => ids::CONTEXT_SLUG_CHECKOUT_COMMIT,
             Self::Merge => ids::CONTEXT_SLUG_MERGE,
+            Self::MergeFastForwardOnly => ids::CONTEXT_SLUG_MERGE_FAST_FORWARD_ONLY,
             Self::Rebase => ids::CONTEXT_SLUG_REBASE,
             Self::Rename => ids::CONTEXT_SLUG_RENAME,
             Self::Delete => ids::CONTEXT_SLUG_DELETE,
@@ -475,6 +480,7 @@ impl ContextCommand {
             Self::CompareWorktree => ids::CONTEXT_SLUG_COMPARE_WORKTREE,
             Self::StageFile => ids::CONTEXT_SLUG_STAGE_FILE,
             Self::UnstageFile => ids::CONTEXT_SLUG_UNSTAGE_FILE,
+            Self::RestoreFile => ids::CONTEXT_SLUG_RESTORE_FILE,
             Self::IgnoreFile => ids::CONTEXT_SLUG_IGNORE_FILE,
             Self::OpenSettings => ids::CONTEXT_SLUG_OPEN_SETTINGS,
             Self::OpenRelease => ids::CONTEXT_SLUG_OPEN_RELEASE,
@@ -531,6 +537,7 @@ impl ContextCommand {
                 | Self::DropCommit
                 | Self::Revert
                 | Self::DropStash
+                | Self::RestoreFile
         )
     }
 
@@ -545,6 +552,7 @@ impl ContextCommand {
             Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
             Self::Revert => Some(copy::CONFIRM_WARNING_REVERT),
             Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH),
+            Self::RestoreFile => Some(copy::CONFIRM_WARNING_RESTORE_FILE),
             _ => None,
         }
     }
@@ -582,7 +590,10 @@ impl ContextCommand {
             Self::ResetSoft | Self::ResetMixed | Self::ResetHard => {
                 Some((copy::JOB_CONTEXT_RESET, copy::RESET_FAILED))
             }
-            Self::Merge => Some((copy::JOB_MERGING, copy::MERGE_FAILED)),
+            Self::Merge | Self::MergeFastForwardOnly => {
+                Some((copy::JOB_MERGING, copy::MERGE_FAILED))
+            }
+            Self::RestoreFile => Some((copy::JOB_DISCARDING, copy::DISCARD_FAILED)),
             Self::PastePatch => Some((copy::JOB_APPLYING_PATCH, copy::PATCH_APPLY_FAILED)),
             Self::LockWorktree => Some((copy::JOB_LOCKING_WORKTREE, copy::WORKTREE_LOCK_FAILED)),
             Self::UnlockWorktree => {
@@ -709,6 +720,7 @@ const BRANCH_GROUPS: &[Group] = &[
         C::Checkout,
         C::CreateWorktree,
         C::Merge,
+        C::MergeFastForwardOnly,
         C::Rebase,
         C::CopyName,
         C::OpenWorktreeTab,
@@ -765,7 +777,7 @@ const COMMIT_GROUPS: &[Group] = &[
     TAG_GROUP,
 ];
 const WORKING_FILE_GROUPS: &[Group] = &[
-    &[C::OpenDiff, C::CopyPath, C::StageFile, C::UnstageFile],
+    &[C::OpenDiff, C::CopyPath, C::StageFile, C::UnstageFile, C::RestoreFile],
     &[C::IgnoreFile, C::OpenDefault, C::RevealFile],
     &[C::PurgeHistory],
 ];
@@ -807,6 +819,9 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
         (ContextTarget::WorkingFile { group, .. }, C::UnstageFile) => {
             *group != WorkingGroup::Staged
         }
+        (ContextTarget::WorkingFile { group, .. }, C::RestoreFile) => {
+            *group != WorkingGroup::Unstaged
+        }
         (ContextTarget::WorkingFile { group, .. }, C::IgnoreFile) => !group.edits_source(),
         (_, C::PinToLeft) => viewed(target, |view| view.pinned),
         (_, C::UnpinFromLeft) => !viewed(target, |view| view.pinned),
@@ -846,7 +861,7 @@ fn blocked(
         (_, C::ResetCurrent | C::ResetSoft | C::ResetMixed | C::ResetHard) => headed(head),
         (
             ContextTarget::Branch(branch, context),
-            C::Checkout | C::Delete | C::Merge | C::Rebase,
+            C::Checkout | C::Delete | C::Merge | C::MergeFastForwardOnly | C::Rebase,
         ) => {
             let replayable = context.rebase.check(|availability| match availability {
                 RebaseAvailability::Available => None,
@@ -855,7 +870,7 @@ fn blocked(
                 }
             });
             let integration = match command {
-                C::Merge => headed(head),
+                C::Merge | C::MergeFastForwardOnly => headed(head),
                 C::Rebase => headed(head).or(replayable),
                 _ => None,
             };
@@ -1102,14 +1117,14 @@ fn effect_on_mainline(
         (ContextTarget::File { path, .. } | ContextTarget::ReviewFile(path), C::PurgeHistory) => {
             Ok(ContextEffect::PurgeFromHistory(path.clone()))
         }
-        (ContextTarget::Branch(branch, _), C::Merge) => {
+        (ContextTarget::Branch(branch, _), C::Merge | C::MergeFastForwardOnly) => {
             head.ok_or(OperationRefusal::NoCurrentBranch)?;
             plan(
                 command,
                 MutationOperation::StartMerge {
                     revision: branch.name.clone(),
                     no_ff: false,
-                    ff_only: false,
+                    ff_only: command == C::MergeFastForwardOnly,
                     message: None,
                     cleanup: false,
                 },
@@ -1181,6 +1196,9 @@ fn effect_on_mainline(
         }
         (ContextTarget::WorkingFile { path, group }, C::StageFile | C::UnstageFile) => {
             Ok(ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group })
+        }
+        (ContextTarget::WorkingFile { path, .. }, C::RestoreFile) => {
+            plan(command, MutationOperation::RestorePaths { paths: vec![path.clone()] })
         }
         (ContextTarget::WorkingFile { path, group }, C::IgnoreFile) => {
             Ok(ContextEffect::IgnoreWorkingFile { path: path.clone(), group: *group })

@@ -223,6 +223,11 @@ impl ToolbarMenu {
                     MenuChoice::Operation(OperationAction::Merge),
                 ),
                 MenuItem::new(
+                    element_ids::OPERATION_MERGE_FAST_FORWARD_ONLY_SLUG,
+                    copy::OPS_MERGE_FAST_FORWARD_ONLY,
+                    MenuChoice::Operation(OperationAction::MergeFastForwardOnly),
+                ),
+                MenuItem::new(
                     element_ids::OPERATION_CHERRY_PICK_SLUG,
                     copy::OPS_CHERRY_PICK,
                     MenuChoice::Operation(OperationAction::CherryPick),

@@ -1,5 +1,6 @@
 pub const OPS_INTEGRATE: &str = "Integrate";
 pub const OPS_MERGE: &str = "Merge";
+pub const OPS_MERGE_FAST_FORWARD_ONLY: &str = "Fast-forward only";
 pub const OPS_CHERRY_PICK: &str = "Cherry-pick";
 pub const OPS_CONTINUE: &str = "Continue";
 pub const OPS_SKIP: &str = "Skip";

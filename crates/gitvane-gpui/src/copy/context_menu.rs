@@ -27,6 +27,7 @@ pub const MENU_CREATE_PATCH: &str = "Create patch from commit (copy)";
 pub const MENU_CHECKOUT: &str = "Checkout";
 pub const MENU_CHECKOUT_COMMIT: &str = "Checkout this commit (detached HEAD)";
 pub const MENU_MERGE_INTO_CURRENT: &str = "Merge into current";
+pub const MENU_MERGE_FAST_FORWARD_ONLY: &str = "Merge into current (fast-forward only)";
 pub const MENU_REBASE_CURRENT_ONTO: &str = "Rebase current onto";
 pub const MENU_RENAME_BRANCH: &str = "Rename branch";
 pub const MENU_DELETE_TAG: &str = "Delete tag";
@@ -68,6 +69,7 @@ pub const MENU_REMOVE_WORKTREE: &str = "Remove worktree";
 pub const MENU_REMOVE_WORKTREE_WITH_BRANCH: &str = "Remove worktree and delete branch";
 pub const MENU_STAGE_FILE: &str = "Stage";
 pub const MENU_UNSTAGE_FILE: &str = "Unstage";
+pub const MENU_RESTORE_FILE: &str = "Restore";
 pub const MENU_IGNORE_FILE: &str = "Ignore";
 pub const MENU_REASON_WORKTREE_REMOVAL: &str =
     "This worktree cannot be removed while it is current or locked.";
@@ -165,6 +167,8 @@ pub const CONFIRM_WARNING_RESET_HARD: &str =
     "The current branch moves to this commit and uncommitted changes are discarded.";
 pub const CONFIRM_WARNING_DROP_COMMIT: &str = "History is rewritten without this commit.";
 pub const CONFIRM_WARNING_REVERT: &str = "A new commit is created that undoes this commit.";
+pub const CONFIRM_WARNING_RESTORE_FILE: &str =
+    "Working-tree changes to this file are discarded and cannot be recovered.";
 pub const CONFIRM_WARNING_DROP_STASH: &str = "The stash entry is deleted permanently.";
 
 pub fn parent_choice(number: usize, short_sha: &str, summary: Option<&str>) -> String {

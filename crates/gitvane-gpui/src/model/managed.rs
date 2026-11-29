@@ -10,7 +10,9 @@ use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
-use shared_types::settings_schema::{AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION};
+use shared_types::settings_schema::{
+    AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SettingScope,
+};
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{AgentSettingsStatus, StoreIdentity, TrackerConnection, TrackerSource};
 use workspace_runtime::guest_layers::GuestLayerStatus;
@@ -43,6 +45,13 @@ impl ManagedPage {
         Self::EngineRemotes,
         Self::About,
     ];
+
+    pub const fn in_scope(self, scope: SettingScope) -> bool {
+        match scope {
+            SettingScope::Global => true,
+            SettingScope::Repository => matches!(self, Self::EngineRemotes),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

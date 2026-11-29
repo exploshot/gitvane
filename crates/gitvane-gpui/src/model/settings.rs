@@ -112,6 +112,13 @@ pub enum SettingsState {
     Unavailable,
 }
 
+pub const fn category_group(category: SettingCategory) -> SettingGroup {
+    match category {
+        SettingCategory::Dependencies => SettingGroup::System,
+        _ => category.group(),
+    }
+}
+
 pub const fn page_group(page: ManagedPage) -> SettingGroup {
     match page {
         ManagedPage::EngineRemotes => SettingGroup::Git,
@@ -298,13 +305,13 @@ impl SettingsModel {
         }
     }
 
-    pub fn global_rows(&self, category: SettingCategory) -> impl Iterator<Item = &SettingRow> {
+    pub fn scope_rows(&self, category: SettingCategory) -> impl Iterator<Item = &SettingRow> {
         match &self.state {
             SettingsState::Loaded(document) => Some(document),
             SettingsState::Unavailable => None,
         }
         .into_iter()
-        .flat_map(|document| document.rows(SettingScope::Global))
+        .flat_map(|document| document.rows(self.scope))
         .filter(move |row| row.descriptor.category == category)
     }
 
@@ -370,10 +377,11 @@ impl SettingsModel {
         let pages = ManagedPage::ALL
             .into_iter()
             .filter(|page| {
-                [copy::page_label(*page), copy::page_description(*page)]
-                    .join(SEARCH_FIELD_SEPARATOR)
-                    .to_lowercase()
-                    .contains(&needle)
+                page.in_scope(self.scope)
+                    && [copy::page_label(*page), copy::page_description(*page)]
+                        .join(SEARCH_FIELD_SEPARATOR)
+                        .to_lowercase()
+                        .contains(&needle)
             })
             .collect();
         SettingsPage { categories, pages, selected, hits, rows, signing }

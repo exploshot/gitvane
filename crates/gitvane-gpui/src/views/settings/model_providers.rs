@@ -4,6 +4,7 @@ use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginS
 use gpui::{AsyncApp, ClipboardItem, Context, Div, WeakEntity};
 use shared_errors::Error;
 use shared_types::account_registry::AccountToolKind;
+use shared_types::settings_schema::SettingScope;
 
 use super::{SettingsView, report_to};
 use crate::atoms::ActionHandler;
@@ -307,7 +308,7 @@ impl SettingsView {
                         let current = view.models.generation == generation
                             && view.managed_page() == Some(ManagedPage::ModelProviders);
                         let backend = view.backend.as_ref().filter(|_| current)?;
-                        Some(backend.load(ManagedPage::ModelProviders, None))
+                        Some(backend.load(ManagedPage::ModelProviders, None, SettingScope::Global))
                     })
                 else {
                     return;

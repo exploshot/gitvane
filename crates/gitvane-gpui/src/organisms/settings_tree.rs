@@ -10,7 +10,7 @@ use crate::element_ids::{
     SETTINGS_EMPTY_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_TREE_SELECTOR, managed_page_id,
     settings_category_id, settings_category_selector,
 };
-use crate::model::{ManagedPage, page_group};
+use crate::model::{ManagedPage, category_group, page_group};
 use crate::molecules::{empty_state, group_heading};
 use crate::theme;
 use gpui_base::v_flex;
@@ -93,7 +93,7 @@ pub fn settings_tree(
 ) -> Div {
     let group = |group: SettingGroup| {
         let categories =
-            entries.iter().copied().filter(move |category| category.group() == group).map(
+            entries.iter().copied().filter(move |category| category_group(*category) == group).map(
                 |category| {
                     let label = copy::category_label(category);
                     let active = managed.is_none() && Some(category) == selected;

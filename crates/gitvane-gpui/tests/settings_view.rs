@@ -847,7 +847,7 @@ fn live_effect_has_one_line_per_global_row_of_each_category() {
     let mut populated = 0;
     for category in EFFECT_CATEGORIES {
         let cards = live_effect(&effect_inputs(&model, Some(category), None, None)).expect("cards");
-        let expected = model.global_rows(category).count();
+        let expected = model.scope_rows(category).count();
         assert!(expected > 0, "{category:?}");
         assert_eq!(cards.len(), 1, "{category:?}");
         assert_eq!(cards[0].heading, copy::category_label(category));

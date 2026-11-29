@@ -1,5 +1,5 @@
-use shared_types::SourcedSigningValue;
 use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingGroup, SettingScope};
+use shared_types::{Ecosystem, SourcedSigningValue};
 use workspace_runtime::settings_document::NumberBounds;
 use workspace_runtime::signing_rows::SigningKey;
 
@@ -35,8 +35,7 @@ pub const SETTINGS_RULE_ADD: &str = "Add rule";
 pub const SETTINGS_RULE_KIND: &str = "Kind";
 pub const SETTINGS_RULE_SOURCE: &str = "Source pattern";
 pub const SETTINGS_RULE_DERIVED: &str = "Derived pattern";
-pub const SETTINGS_RULE_EXAMPLE: &str =
-    "Example: testSubject src/*.rs => tests/*.rs pairs each source file with its test.";
+pub const SETTINGS_RULE_EXAMPLE: &str = "A rule pairs files that belong together, for example a source file and its test, so the review shows them one after the other. Use * to match any name.";
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
 pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review which files belong together so they are read in sequence.";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
@@ -45,7 +44,7 @@ pub fn number_rejection(reason: &str, text: &str, range: &str) -> String {
     format!("{reason}: {text} ({range})")
 }
 
-pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
+pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Default";
 pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
 pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";
 pub const SETTINGS_UNAVAILABLE: &str = "Settings are unavailable";
@@ -65,7 +64,6 @@ pub const SETTINGS_BINDINGS_SUBJECT: &str = "keyboard bindings";
 pub const SETTINGS_LOAD_GROUP: &str = "settings-load";
 pub const SETTINGS_TARGET_GROUP: &str = "settings-target";
 pub const SETTINGS_GROUP: &str = "settings";
-pub const SETTINGS_GROUP_CONFIGURED: &str = "Configured";
 pub const SETTINGS_BREADCRUMB_SEPARATOR: &str = " › ";
 pub const SETTINGS_GROUP_SIGNING: &str = "Commit signing";
 pub const SETTINGS_GROUP_AGENT_STATUS: &str = "Agent status";
@@ -116,7 +114,23 @@ pub fn group_label(group: SettingGroup) -> &'static str {
     }
 }
 
-pub fn category_description(category: SettingCategory) -> &'static str {
+pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
+    match ecosystem {
+        Ecosystem::Npm => "npm",
+        Ecosystem::CratesIo => "crates.io",
+    }
+}
+
+pub fn category_description(category: SettingCategory, scope: SettingScope) -> &'static str {
+    match (category, scope) {
+        (SettingCategory::Git, SettingScope::Repository) => {
+            "Choose how merges and fetches behave in this repository."
+        }
+        _ => global_category_description(category),
+    }
+}
+
+fn global_category_description(category: SettingCategory) -> &'static str {
     match category {
         SettingCategory::General => "Choose how GitVane opens and restores your workspace.",
         SettingCategory::Appearance => "Adjust the colours, type and spacing of the interface.",
@@ -131,6 +145,17 @@ pub fn category_description(category: SettingCategory) -> &'static str {
         SettingCategory::Agents => "Choose agent CLIs, concurrency and inspect MCP availability.",
         SettingCategory::Sandboxing => "Configure the boundaries for agent execution.",
         SettingCategory::Worktrees => "Manage defaults for isolated repository worktrees.",
+    }
+}
+
+pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> &'static str {
+    match (page, scope) {
+        (ManagedPage::EngineRemotes, SettingScope::Global) => "Approved remote hosts",
+        (ManagedPage::EngineRemotes, SettingScope::Repository) => "Repository remotes",
+        (ManagedPage::ModelProviders, _) => "Providers and accounts",
+        (ManagedPage::GuestImage, _) => "Image status",
+        (ManagedPage::About, _) => "This installation",
+        (ManagedPage::GitAccounts, _) | (ManagedPage::UserLayers, _) => SETTINGS_TITLE,
     }
 }
 
@@ -198,7 +223,7 @@ pub const EFFECT_ENABLED: &str = "Enabled";
 pub const EFFECT_DISABLED: &str = "Disabled";
 pub const EFFECT_SIGNING: &str = "Commit signing";
 pub const EFFECT_SHORTCUTS: &str = "Available shortcuts";
-pub const EFFECT_KEYBOARD: &str = "Shortcuts can be changed in Settings.";
+pub const EFFECT_KEYBOARD: &str = "Shortcuts are listed on the Keyboard page.";
 pub const EFFECT_BACKEND: &str = "Isolation in use";
 pub const EFFECT_NETWORK: &str = "Network";
 pub const EFFECT_NETWORK_OFF: &str = "Off";

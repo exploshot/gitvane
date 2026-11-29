@@ -13,7 +13,8 @@ use std::sync::mpsc::{TryRecvError, channel};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, SharedString, Subscription, WeakEntity,
+    Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
@@ -43,7 +44,7 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
     ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, agent_status_rows, live_effect, page_group,
+    SettingsState, agent_status_rows, category_group, live_effect, page_group,
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
@@ -329,7 +330,7 @@ impl SettingsView {
             return;
         };
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        let loading = backend.load(page, self.repository.as_deref());
+        let loading = backend.load(page, self.repository.as_deref(), self.model.scope());
         let trackers = (page == ManagedPage::GitAccounts).then(|| backend.load_trackers());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_LOADING_MANAGED, loading, cx).await;
@@ -1026,10 +1027,17 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn set_scope(&mut self, scope: SettingScope, cx: &mut Context<Self>) {
+    pub fn set_scope(&mut self, scope: SettingScope, cx: &mut Context<Self>) {
         self.commit_editing(cx);
         self.danger_confirming = false;
         self.change_model(|model| model.set_scope(scope), cx);
+        match self.managed_page() {
+            Some(page) if page.in_scope(scope) => {
+                self.managed = Some((page, ManagedState::Loading));
+                self.load_managed(page, cx);
+            }
+            _ => self.managed = None,
+        }
         cx.notify();
     }
 
@@ -1197,7 +1205,12 @@ impl SettingsView {
         let body = match page {
             ManagedPage::UserLayers => self.layers_section(entries, cx),
             ManagedPage::GitAccounts => div().children(entries),
-            _ => settings_group(copy::SETTINGS_GROUP_CONFIGURED, None, None, entries),
+            _ => settings_group(
+                copy::page_section_title(page, self.model.scope()),
+                None,
+                None,
+                entries,
+            ),
         };
         div()
             .debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
@@ -1276,9 +1289,9 @@ impl SettingsView {
                 copy::page_description(managed),
             )),
             (None, Some(category)) => Some((
-                category.group(),
+                category_group(category),
                 copy::category_label(category),
-                copy::category_description(category),
+                copy::category_description(category, self.model.scope()),
             )),
             (None, None) => None,
         };
@@ -1417,9 +1430,14 @@ impl Render for SettingsView {
             )
             .into_any_element()]
         });
+        let subtitle = (self.model.scope() == SettingScope::Repository)
+            .then(|| self.repository.as_deref())
+            .flatten()
+            .and_then(Path::file_name)
+            .map(|name| SharedString::from(name.to_string_lossy().into_owned()));
         settings_shell(
             copy::SETTINGS_TITLE,
-            None,
+            subtitle,
             controls,
             close,
             tree,

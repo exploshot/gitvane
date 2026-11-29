@@ -17,6 +17,7 @@ use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
 };
+use shared_types::settings_schema::SettingScope;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::{
     AgentSettingsStatus, RepositoryCommandOptions, RepositoryTrackerBinding, TrackerConnection,
@@ -33,9 +34,9 @@ use crate::flow_backend::FlowBackend;
 use crate::instrumentation::StartupClock;
 use crate::model::{
     AccountRequest, CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand,
-    ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows, engine_rows,
+    ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows, consent_rows,
     fetch_outcome_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
-    push_outcome_rows, tracker_rows,
+    push_outcome_rows, repository_engine_rows, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -457,6 +458,7 @@ impl ManagedBackend {
         &self,
         page: ManagedPage,
         repository: Option<&Path>,
+        scope: SettingScope,
     ) -> RuntimeFuture<Vec<ManagedRow>> {
         let store = Arc::clone(&self.store);
         let data_dir = self.data_dir.clone();
@@ -485,18 +487,27 @@ impl ManagedBackend {
                 }
                 ManagedPage::EngineRemotes => {
                     let runtime = engine_runtime(engine)?;
-                    let grants = match runtime.remote() {
-                        Some(remote) => Some(remote.consent_grants().await?),
-                        None => None,
-                    };
-                    let loaded = match repository {
-                        Some(path) => {
-                            Some((path.clone(), runtime.load(path, StartupClock::start()).await?))
+                    match scope {
+                        SettingScope::Global => {
+                            let grants = match runtime.remote() {
+                                Some(remote) => Some(remote.consent_grants().await?),
+                                None => None,
+                            };
+                            Ok(consent_rows(grants.as_ref()))
                         }
-                        None => None,
-                    };
-                    let repository = loaded.as_ref().map(|(path, data)| (path.as_path(), data));
-                    Ok(engine_rows(grants.as_ref(), repository))
+                        SettingScope::Repository => {
+                            let loaded = match repository {
+                                Some(path) => Some((
+                                    path.clone(),
+                                    runtime.load(path, StartupClock::start()).await?,
+                                )),
+                                None => None,
+                            };
+                            let repository =
+                                loaded.as_ref().map(|(path, data)| (path.as_path(), data));
+                            Ok(repository_engine_rows(repository))
+                        }
+                    }
                 }
                 ManagedPage::About => {
                     let cache = cache.ok_or_else(|| Error::Validation {

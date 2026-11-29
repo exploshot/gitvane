@@ -21,7 +21,8 @@ use gitvane_gpui::model::{
     AccountAction, AccountField, AccountForm, AccountRequest, LayerField, LayerForm, Listing,
     ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, ModelBusy,
     RepositoryData, RepositoryTarget, SignInAvailability, about_rows, agent_status_rows, cli_gate,
-    engine_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
+    consent_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
+    repository_engine_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -39,7 +40,7 @@ use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
 use shared_types::settings_schema::{
     AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SETTING_DESCRIPTORS, SettingCategory,
-    SettingOption,
+    SettingOption, SettingScope,
 };
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
@@ -620,6 +621,7 @@ fn show_engine(
 ) -> Vec<ManagedRow> {
     fixture.view.update(cx, |view, cx| {
         view.set_repository(Some(repository.to_path_buf()), cx);
+        view.set_scope(SettingScope::Repository, cx);
         view.select_managed(ManagedPage::EngineRemotes, cx)
     });
     assert!(settle(cx, |cx| loaded_rows(fixture, cx).is_some()));
@@ -664,7 +666,7 @@ fn grant() -> RemoteDeploymentConsentGrant {
 #[test]
 fn engine_rows_list_one_revoke_per_grant_and_a_placeholder_without_repository() {
     let granted = RemoteDeploymentConsentList::new(vec![grant()], 0);
-    let rows = engine_rows(Some(&granted), None);
+    let rows = consent_rows(Some(&granted));
     let revokes: Vec<&ManagedCommand> =
         rows.iter().flat_map(|row| &row.actions).map(|action| &action.command).collect();
     let begin = ManagedCommand::BeginRevokeConsent {
@@ -673,7 +675,7 @@ fn engine_rows_list_one_revoke_per_grant_and_a_placeholder_without_repository() 
     };
     assert_eq!(revokes, [&begin]);
     assert_eq!(rows.len(), granted.grants.len() + 1);
-    let empty = engine_rows(Some(&RemoteDeploymentConsentList::new(Vec::new(), 0)), None);
+    let empty = consent_rows(Some(&RemoteDeploymentConsentList::new(Vec::new(), 0)));
     assert_eq!(empty.len(), 2);
     assert!(empty.iter().all(|row| row.actions.is_empty()));
 }
@@ -706,9 +708,8 @@ fn engine_rows_disable_push_on_a_detached_head() {
         cherry_picking: false,
         reverting: false,
     };
-    let none = RemoteDeploymentConsentList::new(Vec::new(), 0);
-    let rows = engine_rows(Some(&none), Some((Path::new("/work/repo"), &detached)));
-    assert_eq!(rows.len(), 1 + REPOSITORY_INFO_ROWS + detached.remotes.len());
+    let rows = repository_engine_rows(Some((Path::new("/work/repo"), &detached)));
+    assert_eq!(rows.len(), REPOSITORY_INFO_ROWS + detached.remotes.len());
     assert_push_unavailable(remote_row(&rows));
 }
 

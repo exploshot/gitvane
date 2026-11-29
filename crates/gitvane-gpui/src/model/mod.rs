@@ -201,7 +201,7 @@ pub use diff_syntax::{
     syntax_ranges, text_runs, word_emphasis,
 };
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
-pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
+pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};
@@ -402,8 +402,8 @@ pub use saved_pull_requests::{
 pub use selection_check::{CheckEffect, SELECTION_RECHECK_LIMIT, SelectionChecks};
 pub use settings::{
     ACCENT_KEY, FONT_SIZE_KEY, RepositoryTarget, SCALE_PERCENT_KEY, SettingsDestination,
-    SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage, page_group,
-    setting_enabled,
+    SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage, category_group,
+    page_group, setting_enabled,
 };
 pub use shell_chrome::{
     ChromeAction, HostLookupReports, RemoteHealth, RemoteHealthBoard, ShellHistory, TabStatus,

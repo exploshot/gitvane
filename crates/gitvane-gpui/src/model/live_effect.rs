@@ -3,7 +3,7 @@ use std::path::Path;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::settings_schema::{NumberUnit, SettingCategory, option_label};
+use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingScope, option_label};
 use workspace_runtime::settings_document::{NumberBounds, SettingDisplay};
 use workspace_runtime::signing_rows::SigningKey;
 
@@ -92,7 +92,8 @@ fn display_text(key: &'static str, display: &SettingDisplay) -> Result<String> {
 
 fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Vec<String>> {
     model
-        .global_rows(category)
+        .scope_rows(category)
+        .filter(|row| !matches!(row.display, SettingDisplay::UnsetText))
         .map(|row| {
             display_text(row.descriptor.key, &row.display).map(|text| match row.display {
                 SettingDisplay::Number {
@@ -162,10 +163,16 @@ fn category_card(inputs: &EffectInputs<'_>, category: SettingCategory) -> Result
 
 fn category_cards(inputs: &EffectInputs<'_>, category: SettingCategory) -> Result<Vec<EffectCard>> {
     match category {
-        SettingCategory::Git if !inputs.model.signing().is_empty() => Ok(vec![EffectCard {
-            heading: copy::EFFECT_SIGNING,
-            lines: signing_lines(inputs.model)?,
-        }]),
+        SettingCategory::Git
+            if inputs.model.scope() == SettingScope::Global
+                && !inputs.model.signing().is_empty() =>
+        {
+            Ok(vec![EffectCard {
+                heading: copy::EFFECT_SIGNING,
+                lines: signing_lines(inputs.model)?,
+            }])
+        }
+        SettingCategory::Git => Ok(vec![category_card(inputs, category)?]),
         SettingCategory::Keyboard => Ok(vec![EffectCard {
             heading: copy::EFFECT_SHORTCUTS,
             lines: vec![inputs.shortcuts.to_string(), copy::EFFECT_KEYBOARD.to_owned()],
@@ -223,10 +230,12 @@ fn page_cards(
                 ),
             ],
         }]),
-        (ManagedPage::EngineRemotes, _) => Ok(vec![EffectCard {
-            heading: copy::SIGNING_EFFECTIVE_GROUP,
-            lines: engine_lines(inputs, state)?,
-        }]),
+        (ManagedPage::EngineRemotes, _) if inputs.model.scope() == SettingScope::Repository => {
+            Ok(vec![EffectCard {
+                heading: copy::SIGNING_EFFECTIVE_GROUP,
+                lines: engine_lines(inputs, state)?,
+            }])
+        }
         (ManagedPage::About, ManagedState::Loaded(rows)) => storage_cards(rows),
         _ => Ok(Vec::new()),
     }

@@ -116,8 +116,22 @@ pub fn account_expires(seconds: u32) -> String {
     format!("{ACCOUNT_SIGN_IN_EXPIRES} {seconds}s")
 }
 
+const ORIGIN_SCHEME: &str = "https://";
+const ORIGIN_DEFAULT_PORT: &str = ":443";
+
+fn origin_host(origin: &str) -> &str {
+    let host = match origin.strip_prefix(ORIGIN_SCHEME) {
+        Some(host) => host,
+        None => origin,
+    };
+    match host.strip_suffix(ORIGIN_DEFAULT_PORT) {
+        Some(host) => host,
+        None => host,
+    }
+}
+
 pub fn account_detail(origin: &str, token: &str, verdict: Option<String>) -> String {
-    std::iter::once(origin.to_owned())
+    std::iter::once(origin_host(origin).to_owned())
         .chain(std::iter::once(token.to_owned()))
         .chain(verdict)
         .collect::<Vec<_>>()

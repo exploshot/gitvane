@@ -94,11 +94,8 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
     rows
 }
 
-pub fn engine_rows(
-    grants: Option<&RemoteDeploymentConsentList>,
-    repository: Option<(&Path, &RepositoryData)>,
-) -> Vec<ManagedRow> {
-    let mut rows = match grants {
+pub fn consent_rows(grants: Option<&RemoteDeploymentConsentList>) -> Vec<ManagedRow> {
+    match grants {
         Some(grants) if grants.grants.is_empty() => vec![row(
             format!("{CONSENT_ROW_PREFIX}empty"),
             copy::ENGINE_CONSENT_EMPTY,
@@ -112,17 +109,19 @@ pub fn engine_rows(
             copy::ENGINE_REMOTE_UNAVAILABLE_HINT,
             Vec::new(),
         )],
-    };
+    }
+}
+
+pub fn repository_engine_rows(repository: Option<(&Path, &RepositoryData)>) -> Vec<ManagedRow> {
     match repository {
-        Some((path, data)) => rows.extend(repository_rows(path, data)),
-        None => rows.push(row(
+        Some((path, data)) => repository_rows(path, data),
+        None => vec![row(
             format!("{REMOTE_ROW_PREFIX}none"),
             copy::ENGINE_NO_REPOSITORY,
             copy::ENGINE_NO_REPOSITORY_HINT,
             Vec::new(),
-        )),
+        )],
     }
-    rows
 }
 
 pub fn fetch_outcome_rows(outcome: &FetchOutcome) -> Vec<ManagedRow> {

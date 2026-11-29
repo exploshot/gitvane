@@ -31,11 +31,12 @@ fn symlinked_root_resolves_to_the_canonical_parent() {
 }
 
 #[test]
-fn absent_parent_keeps_the_recorded_path() {
+fn absent_parent_resolves_through_the_canonical_ancestor() {
     let temp = tempfile::tempdir().unwrap();
     let recorded = temp.path().join(ABSENT_PARENT).join(ABSENT_WORKTREE);
     assert!(!recorded.parent().unwrap().exists());
-    assert_eq!(missing_worktree_identity(&recorded).unwrap(), recorded);
+    let expected = temp.path().canonicalize().unwrap().join(ABSENT_PARENT).join(ABSENT_WORKTREE);
+    assert_eq!(missing_worktree_identity(&recorded).unwrap(), expected);
 }
 
 #[test]

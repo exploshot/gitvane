@@ -232,6 +232,13 @@ impl RepositoryLeaseAcquisitionBarrier {
 }
 
 impl RepositoryLocalLeaseBackend {
+    fn unlink_if_present(&self, name: &str) -> LeaseResult<()> {
+        match unlinkat(&*self.directory, name, AtFlags::empty()) {
+            Ok(()) | Err(Errno::NOENT) => self.directory.sync_all().map_err(state_error),
+            Err(error) => Err(io(error)),
+        }
+    }
+
     fn unlink(&self, name: &str) -> LeaseResult<()> {
         unlinkat(&*self.directory, name, AtFlags::empty()).map_err(io)
     }
@@ -250,27 +257,18 @@ impl RepositoryLocalLeaseBackend {
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
-        .map_err(|_| shared_errors::Error::Validation {
-            reason: "repository lease directory unavailable".to_owned(),
-        })?
+        .map_err(directory_unavailable)?
         .into();
-        let directory_id = id(&directory).map_err(|_| shared_errors::Error::Validation {
-            reason: "repository lease directory unavailable".to_owned(),
-        })?;
+        let directory_id = id(&directory).map_err(directory_unavailable)?;
         scope.validate_repository_admission(&admission)?;
         let current: File = open(
             admission.common(),
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
-        .map_err(|_| shared_errors::Error::Validation {
-            reason: "repository lease directory unavailable".to_owned(),
-        })?
+        .map_err(directory_unavailable)?
         .into();
-        if id(&current).map_err(|_| shared_errors::Error::Validation {
-            reason: "repository lease directory unavailable".to_owned(),
-        })? != directory_id
-        {
+        if id(&current).map_err(directory_unavailable)? != directory_id {
             return Err(shared_errors::Error::Validation {
                 reason: "repository lease directory identity changed".to_owned(),
             });
@@ -343,11 +341,7 @@ impl RepositoryLocalLeaseBackend {
                 probe_free(&lock)?;
             }
             for name in [&backend.lock_name, &backend.control_name] {
-                match unlinkat(&*backend.directory, name.as_str(), AtFlags::empty()) {
-                    Ok(()) | Err(Errno::NOENT) => {}
-                    Err(error) => return Err(io(error)),
-                }
-                backend.directory.sync_all().map_err(state_error)?;
+                backend.unlink_if_present(name)?;
             }
             Ok(())
         })();
@@ -436,14 +430,7 @@ impl RepositoryLocalLeaseBackend {
         let control = existing_control(self)?;
         established(&lock, &state, &control)?;
         let record = frame(&control, &state.instance, state.lock)?.record;
-        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => {
-                flock(&lock, FlockOperation::Unlock).map_err(io)?;
-                Ok(None)
-            }
-            Err(error) if error == Errno::WOULDBLOCK => Ok(Some(record)),
-            Err(error) => Err(io(error)),
-        }
+        Ok(held_elsewhere(&lock)?.then_some(record))
     }
     pub(crate) fn retire_broken(&self, lease_id: &str) -> LeaseResult<()> {
         self.validate()?;
@@ -661,13 +648,8 @@ impl PublicationPermit for RepositoryLocalPublicationPermit<'_> {
         if !self.permit.lock_id.same_inode(id(&current_lock)?) {
             return Err(fenced(&self.permit.grant));
         }
-        match flock(&current_lock, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => {
-                flock(&current_lock, FlockOperation::Unlock).map_err(io)?;
-                return Err(fenced(&self.permit.grant));
-            }
-            Err(error) if error == Errno::WOULDBLOCK => {}
-            Err(error) => return Err(io(error)),
+        if !held_elsewhere(&current_lock)? {
+            return Err(fenced(&self.permit.grant));
         }
         let frame = frame(&self.permit.control, &self.permit.instance, self.permit.lock_id)?;
         if frame.record == *self.permit.grant.record()
@@ -965,13 +947,8 @@ impl RepositoryLocalLeaseBackend {
         if id(&lock)? != id(&independent)? {
             return Err(LeaseError::AuthorityRefused);
         }
-        match flock(&independent, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => {
-                flock(&independent, FlockOperation::Unlock).map_err(io)?;
-                return Err(LeaseError::Fenced);
-            }
-            Err(error) if error == Errno::WOULDBLOCK => {}
-            Err(error) => return Err(io(error)),
+        if !held_elsewhere(&independent)? {
+            return Err(LeaseError::Fenced);
         }
         flock(&lock, FlockOperation::NonBlockingLockExclusive)
             .map_err(|_| LeaseError::AuthorityRefused)?;
@@ -1128,8 +1105,22 @@ fn probe_free(file: &File) -> LeaseResult<()> {
 }
 
 fn remove_orphan_control(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<()> {
-    backend.unlink(backend.control_name.as_str())?;
-    backend.directory.sync_all().map_err(state_error)
+    backend.unlink_if_present(backend.control_name.as_str())
+}
+
+fn held_elsewhere(file: &File) -> LeaseResult<bool> {
+    match flock(file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {
+            flock(file, FlockOperation::Unlock).map_err(io)?;
+            Ok(false)
+        }
+        Err(Errno::WOULDBLOCK) => Ok(true),
+        Err(error) => Err(io(error)),
+    }
+}
+
+fn directory_unavailable<E>(_: E) -> shared_errors::Error {
+    shared_errors::Error::Validation { reason: "repository lease directory unavailable".to_owned() }
 }
 
 fn ensure_healthy(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<()> {

@@ -214,8 +214,7 @@ pub const WORKTREE_REMOVE_FAILED: &str = "Could not remove the worktree";
 pub const WORKTREE_LOCK_FAILED: &str = "Could not lock the worktree";
 pub const WORKTREE_UNLOCK_FAILED: &str = "Could not unlock the worktree";
 pub const WORKTREES_PRUNE_FAILED: &str = "Could not prune the worktrees";
-pub const WORKTREES_PRUNE_UNRECOVERED: &str =
-    "Pruning left staged changes that could not be recovered";
+pub const MANAGEMENT_NEEDS_ATTENTION: &str = "Cleanup left items that need attention";
 pub const WORKTREE_REMOVE_WITH_BRANCH_FAILED: &str = "Could not remove the worktree and branch";
 pub const LEASE_BREAK_FAILED: &str = "Could not stop the agent";
 pub const REFUSAL_WORKTREE_MISSING: &str = "That worktree is no longer listed";

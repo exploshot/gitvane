@@ -373,6 +373,7 @@ impl MutationAdmission for LeaseMutationAdmission {
         )
     }
 }
+const NO_CLEANUP_RECOVERY_SLOT: &str = "mutation result cannot carry retained lease files";
 const RUN_LOCK_FILE_PREFIX: &str = "gitvane-lease-run-";
 const RUN_LOCK_FILE_SUFFIX: &str = ".lock";
 
@@ -417,25 +418,14 @@ pub(crate) fn worktree_identity(
 pub(crate) fn removed_worktrees(
     admission: &RepositoryAdmission,
     operation: &MutationOperation,
-    result: Option<&MutationResult>,
 ) -> Result<Vec<PathBuf>, Error> {
-    match (operation, result) {
-        (_, Some(MutationResult::CleanupBranch(cleanup))) => {
-            cleanup.worktree_removed.iter().map(|path| worktree_identity(admission, path)).collect()
+    match operation {
+        MutationOperation::RemoveWorktree { .. }
+        | MutationOperation::RemoveWorktreeRegistration { .. }
+        | MutationOperation::RemoveWorktreeWithBranch { .. } => {
+            Ok(reservation_target(admission, operation)?.into_iter().collect())
         }
-        (_, Some(MutationResult::PruneWorktrees(pruned))) => pruned
-            .pruned_registrations
-            .iter()
-            .map(|worktree| worktree_identity(admission, &worktree.path))
-            .collect(),
-        (_, Some(_)) => Ok(Vec::new()),
-        (
-            MutationOperation::RemoveWorktree { .. }
-            | MutationOperation::RemoveWorktreeRegistration { .. }
-            | MutationOperation::RemoveWorktreeWithBranch { .. },
-            None,
-        ) => Ok(reservation_target(admission, operation)?.into_iter().collect()),
-        (MutationOperation::RemoveBranchAndWorktree { request, .. }, None) => {
+        MutationOperation::RemoveBranchAndWorktree { request, .. } => {
             git_engine::list_worktrees(repository_str(admission)?)?
                 .iter()
                 .filter(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
@@ -445,39 +435,54 @@ pub(crate) fn removed_worktrees(
         _ => Ok(Vec::new()),
     }
 }
+fn result_removed_paths(result: &MutationResult) -> Vec<&str> {
+    match result {
+        MutationResult::CleanupBranch(cleanup) => {
+            cleanup.worktree_removed.iter().map(String::as_str).collect()
+        }
+        MutationResult::PruneWorktrees(pruned) => {
+            pruned.pruned_registrations.iter().map(|worktree| worktree.path.as_str()).collect()
+        }
+        _ => Vec::new(),
+    }
+}
 pub(crate) fn discard_removed_worktrees(
     scope: &Arc<RepositoryScope>,
     admission: &Arc<RepositoryAdmission>,
-    operation: &MutationOperation,
     removed: Vec<PathBuf>,
     result: &mut MutationResult,
-) {
-    let outcomes: Vec<(PathBuf, Result<(), Error>)> =
-        match removed_worktrees(admission, operation, Some(&*result)) {
-            Ok(settled) => removed
-                .into_iter()
-                .chain(settled)
-                .map(|worktree| {
-                    let outcome = RepositoryLocalLeaseBackend::discard_worktree_files(
-                        scope, admission, &worktree,
-                    );
-                    (worktree, outcome)
+) -> Result<(), Error> {
+    let settled = result_removed_paths(result)
+        .into_iter()
+        .map(|raw| (raw.to_owned(), worktree_identity(admission, raw)));
+    let earlier = removed
+        .into_iter()
+        .map(|worktree| (worktree.to_string_lossy().into_owned(), Ok::<_, Error>(worktree)));
+    let retained: Vec<MergeCleanupRecoveryOutcome> = earlier
+        .chain(settled)
+        .filter_map(|(name, identity)| {
+            identity
+                .and_then(|worktree| {
+                    RepositoryLocalLeaseBackend::discard_worktree_files(scope, admission, &worktree)
                 })
-                .collect(),
-            Err(error) => vec![(admission.canonical().to_path_buf(), Err(error))],
-        };
-    let retained = outcomes.into_iter().filter_map(|(worktree, outcome)| {
-        outcome.err().map(|error| MergeCleanupRecoveryOutcome {
-            path: worktree.to_string_lossy().into_owned(),
-            status: StagedPathStatus::RequiresAttention,
-            error_code: Some(error.code().to_owned()),
-            detail: Some(error.to_string()),
-            recovery_command: Vec::new(),
+                .err()
+                .map(|error| MergeCleanupRecoveryOutcome {
+                    path: name,
+                    status: StagedPathStatus::RequiresAttention,
+                    error_code: Some(error.code().to_owned()),
+                    detail: Some(error.to_string()),
+                    recovery_command: Vec::new(),
+                })
         })
-    });
-    if let Some(recovery) = result.cleanup_recovery_mut() {
-        recovery.extend(retained);
+        .collect();
+    if retained.is_empty() {
+        return Ok(());
     }
+    result
+        .cleanup_recovery_mut()
+        .ok_or_else(|| Error::Validation { reason: NO_CLEANUP_RECOVERY_SLOT.to_owned() })?
+        .extend(retained);
+    Ok(())
 }
 fn reservation_target(
     admission: &RepositoryAdmission,

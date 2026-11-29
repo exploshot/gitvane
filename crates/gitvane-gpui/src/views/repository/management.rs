@@ -422,13 +422,13 @@ impl RepositoryView {
             }
             if !failed {
                 let attention =
-                    results.iter().flatten().flat_map(prune_attention).collect::<Vec<_>>();
+                    results.iter().flatten().flat_map(result_attention).collect::<Vec<_>>();
                 if attention.is_empty() {
                     view.announce(copy::MANAGEMENT_DONE, cx);
                 } else {
                     view.push_management_lines(
                         MessageSeverity::Error,
-                        copy::WORKTREES_PRUNE_UNRECOVERED,
+                        copy::MANAGEMENT_NEEDS_ATTENTION,
                         &attention,
                         cx,
                     );
@@ -541,17 +541,16 @@ impl RepositoryView {
     }
 }
 
-fn prune_attention(result: &MutationResult) -> Vec<String> {
-    let MutationResult::PruneWorktrees(pruned) = result else {
-        return Vec::new();
-    };
-    let staged = pruned
-        .staged_path_outcomes
-        .iter()
-        .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
-        .map(|outcome| outcome.path.clone());
-    let cleanup = pruned
-        .cleanup_recovery
+fn result_attention(result: &MutationResult) -> Vec<String> {
+    let staged = match result {
+        MutationResult::PruneWorktrees(pruned) => pruned.staged_path_outcomes.as_slice(),
+        _ => &[],
+    }
+    .iter()
+    .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
+    .map(|outcome| outcome.path.clone());
+    let cleanup = result
+        .cleanup_recovery()
         .iter()
         .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
         .map(cleanup_line);

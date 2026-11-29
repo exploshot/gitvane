@@ -586,6 +586,17 @@ impl MutationOperation {
 }
 
 impl MutationResult {
+    pub fn cleanup_recovery(&self) -> &[shared_types::MergeCleanupRecoveryOutcome] {
+        match self {
+            Self::CleanupBranch(cleanup) => &cleanup.cleanup_recovery,
+            Self::RemoveBranchAndWorktree(removal) => &removal.cleanup_recovery,
+            Self::RemoveWorktree(state) | Self::RemoveWorktreeWithBranch(state) => {
+                &state.cleanup_recovery
+            }
+            Self::PruneWorktrees(pruned) => &pruned.cleanup_recovery,
+            _ => &[],
+        }
+    }
     pub(crate) fn cleanup_recovery_mut(
         &mut self,
     ) -> Option<&mut Vec<shared_types::MergeCleanupRecoveryOutcome>> {
@@ -907,7 +918,7 @@ where
             external_checkpoint()?;
             let guard = gate.acquire_for_operation(Arc::clone(&admission), &operation)?;
             let (path, guard) = guarded_mutation_path(admission.canonical(), guard)?;
-            let removed = match crate::lease_gate::removed_worktrees(&admission, &operation, None) {
+            let removed = match crate::lease_gate::removed_worktrees(&admission, &operation) {
                 Ok(removed) => removed,
                 Err(primary) => {
                     return Err(crate::lease_gate::settlement(primary, guard.release()));
@@ -952,13 +963,7 @@ where
             let mut result = result.ok_or_else(|| Error::Validation {
                 reason: "mutation publication returned no result".to_owned(),
             })?;
-            crate::lease_gate::discard_removed_worktrees(
-                &scope,
-                &admission,
-                &operation,
-                removed,
-                &mut result,
-            );
+            crate::lease_gate::discard_removed_worktrees(&scope, &admission, removed, &mut result)?;
             Ok(result)
         })
         .await

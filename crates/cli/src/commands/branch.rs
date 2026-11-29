@@ -601,6 +601,15 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
                 text.push_str(&format!("Removed worktree {}\n", views::sanitize(path)));
             }
             text.push_str(&format!("Backup ref {}\n", views::sanitize(&outcome.backup_ref)));
+            for recovery in &outcome.cleanup_recovery {
+                let path = views::sanitize(&recovery.path);
+                text.push_str(&match &recovery.detail {
+                    Some(detail) => {
+                        format!("Needs attention {path}: {}\n", views::sanitize(detail))
+                    }
+                    None => format!("Needs attention {path}\n"),
+                });
+            }
             Output::new(HYGIENE_REMOVE_COMMAND, &outcome, text)
         }
         HygieneCommand::Undo { branch_name, yes } => {

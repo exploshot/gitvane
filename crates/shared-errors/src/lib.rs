@@ -78,10 +78,6 @@ pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 
 use std::path::PathBuf;
 
-pub const RELEASE_LAUNCHER_OWNER: &str = "release launcher";
-pub const RELEASE_LEASE_OWNER: &str = "release lease";
-pub const RELEASE_LEASE_TIMED_OUT: &str = "lease acquisition timed out";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StagedDeletionCause {
     StagedTreeDepth,
@@ -490,6 +486,12 @@ pub enum Error {
 
     #[error("structural merge helper at {path:?} is unavailable: {reason}")]
     StructuralHelperUnavailable { path: PathBuf, reason: &'static str },
+
+    #[error("release launcher at {path:?} is unavailable: {reason}")]
+    ReleaseLauncherUnavailable { path: PathBuf, reason: &'static str },
+
+    #[error("release lease was not acquired within {budget:?}")]
+    ReleaseLeaseTimedOut { budget: std::time::Duration },
 
     #[error("structural merge helper cleanup failed during {operation}: {detail}")]
     StructuralHelperCleanup { operation: &'static str, detail: String },

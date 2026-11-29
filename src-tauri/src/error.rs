@@ -647,6 +647,8 @@ define_ipc_error_codes! {
     shared_errors::Error::BranchRemovalBackupRefMalformed { .. } => BranchRemovalBackupRefMalformed,
     shared_errors::Error::GitExit { .. } => Git,
     shared_errors::Error::StructuralHelperUnavailable { .. } => StructuralHelperUnavailable,
+    shared_errors::Error::ReleaseLauncherUnavailable { .. } => Ipc,
+    shared_errors::Error::ReleaseLeaseTimedOut { .. } => Ipc,
     shared_errors::Error::StructuralHelperCleanup { .. } => StructuralHelperCleanup,
     shared_errors::Error::Diff { .. } => Diff,
     shared_errors::Error::WorktreeWipUnrelatedHistories => Diff,

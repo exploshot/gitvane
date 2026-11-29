@@ -62,7 +62,7 @@ pub fn setting_row_frame(
     let mut details = vec![title.into_any_element(), muted_text(meta.help).into_any_element()];
     let mut controls = Vec::new();
     if meta.stacked {
-        details.push(column.w_full().justify_start().into_any_element());
+        details.push(column.w_full().min_w_0().justify_start().into_any_element());
     } else {
         controls.push(
             column

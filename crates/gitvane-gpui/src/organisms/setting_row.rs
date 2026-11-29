@@ -174,7 +174,7 @@ fn number_control(
         let text = shown.map(|from| bounds.unit.format(bounds.stepped(from, up)));
         typed_click(&handlers.typed, key, text)
     };
-    let slider = shown.map(|current| {
+    let slider = shown.filter(|_| enabled).map(|current| {
         let typed = Rc::clone(&handlers.typed);
         let unit = bounds.unit;
         let state = slider_state(

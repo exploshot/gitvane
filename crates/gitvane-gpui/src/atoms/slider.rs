@@ -28,7 +28,7 @@ pub fn slider_state(
         if let Some(on_change) = on_change {
             cx.subscribe_self(move |_, event: &SliderEvent, cx| {
                 if let SliderEvent::Change(value) = event {
-                    on_change(value.end(), cx);
+                    on_change(value.end().clamp(range.min, range.max), cx);
                 }
             })
             .detach();

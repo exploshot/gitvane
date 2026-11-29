@@ -487,7 +487,7 @@ pub enum Error {
     #[error("structural merge helper at {path:?} is unavailable: {reason}")]
     StructuralHelperUnavailable { path: PathBuf, reason: &'static str },
 
-    #[error("release launcher at {path:?} is unavailable: {reason}")]
+    #[error("gv release at {path:?} failed: {reason}")]
     ReleaseLauncherUnavailable { path: PathBuf, reason: &'static str },
 
     #[error("release lease was not acquired within {budget:?}")]

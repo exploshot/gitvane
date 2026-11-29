@@ -2452,6 +2452,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("review_analysis_inventory_limit_exceeded", IpcErrorCode::Refused),
         ("job_not_found", IpcErrorCode::JobNotFound),
         ("process_state_unavailable", IpcErrorCode::Refused),
+        ("release_launcher_unavailable", IpcErrorCode::Ipc),
+        ("release_lease_timed_out", IpcErrorCode::Ipc),
         ("scheduler_saturated", IpcErrorCode::SchedulerSaturated),
         ("job_queue_deadline_exceeded", IpcErrorCode::JobQueueDeadlineExceeded),
         ("job_run_deadline_exceeded", IpcErrorCode::JobRunDeadlineExceeded),

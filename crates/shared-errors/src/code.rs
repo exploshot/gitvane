@@ -533,7 +533,7 @@ define_error_codes! {
     Error::ReviewAnalysisStale { .. } => "review_analysis_stale", Conflict,
     Error::ReviewAnalysisInventoryLimitExceeded { .. } => "review_analysis_inventory_limit_exceeded", Refused,
     Error::JobNotFound { .. } => "job_not_found", NotFound,
-    Error::ReleaseLauncherUnavailable { .. } => "release_launcher_unavailable", Internal,
+    Error::ReleaseLauncherUnavailable { .. } => "release_launcher_unavailable", Unavailable,
     Error::ReleaseLeaseTimedOut { .. } => "release_lease_timed_out", Busy,
     Error::ProcessStateUnavailable { .. } => "process_state_unavailable", Unavailable,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,

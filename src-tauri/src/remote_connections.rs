@@ -2153,6 +2153,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "review_analysis_inventory_limit_exceeded" => Ok(IpcErrorCode::Refused),
         "job_not_found" => Ok(IpcErrorCode::JobNotFound),
         "process_state_unavailable" => Ok(IpcErrorCode::Refused),
+        "release_launcher_unavailable" => Ok(IpcErrorCode::Ipc),
+        "release_lease_timed_out" => Ok(IpcErrorCode::Ipc),
         "scheduler_saturated" => Ok(IpcErrorCode::SchedulerSaturated),
         "job_queue_deadline_exceeded" => Ok(IpcErrorCode::JobQueueDeadlineExceeded),
         "job_run_deadline_exceeded" => Ok(IpcErrorCode::JobRunDeadlineExceeded),

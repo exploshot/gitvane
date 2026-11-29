@@ -1,5 +1,6 @@
 use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingGroup, SettingScope};
 use shared_types::{Ecosystem, SourcedSigningValue};
+use workspace_runtime::settings_document::NumberBounds;
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::VALUE_UNSET;
@@ -268,6 +269,15 @@ pub fn number_value(unit: NumberUnit, value: u64) -> String {
         Some(singular) => format!("{value} {singular}"),
         None => unit.format(value),
     }
+}
+
+pub fn number_range(bounds: &NumberBounds) -> String {
+    format!(
+        "{} - {} · default {}",
+        number_value(bounds.unit, bounds.min),
+        number_value(bounds.unit, bounds.max),
+        number_value(bounds.unit, bounds.default)
+    )
 }
 
 pub fn effect_accounts(count: usize) -> String {

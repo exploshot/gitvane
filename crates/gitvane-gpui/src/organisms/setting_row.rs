@@ -16,7 +16,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
-use crate::model::{ACCENT_KEY, FONT_SIZE_KEY, SCALE_PERCENT_KEY, cli_gate, setting_enabled};
+use crate::model::{ACCENT_KEY, cli_gate, setting_enabled};
 use crate::molecules::{
     SettingRowMeta, ShortcutHandler, derivation_editor, ecosystem_editor, setting_row_frame,
     settings_group, shortcut_editor,
@@ -64,10 +64,14 @@ fn pending_edit(element: Div) -> Div {
 fn typed_click(
     handler: &TypedEditHandler,
     key: &'static str,
-    text: String,
+    text: Option<String>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     let handler = Rc::clone(handler);
-    move |_, _, cx| handler(key, text.clone(), cx)
+    move |_, _, cx| {
+        if let Some(text) = &text {
+            handler(key, text.clone(), cx);
+        }
+    }
 }
 
 fn accent_color(key: &'static str, option: &SettingOption) -> Option<u32> {
@@ -96,7 +100,7 @@ fn choice_control(
                 color_swatch(color, selected),
                 id,
                 enabled,
-                typed_click(&handlers.typed, key, option.value.to_owned()),
+                typed_click(&handlers.typed, key, Some(option.value.to_owned())),
             )
             .hint(option.label)
             .into_any_element(),
@@ -112,10 +116,7 @@ fn choice_control(
             .into_any_element(),
         }
     }));
-    match key == ACCENT_KEY {
-        true => pending_edit(choices),
-        false => choices,
-    }
+    choices.when(key == ACCENT_KEY, pending_edit)
 }
 
 fn editable_field(
@@ -171,36 +172,30 @@ fn number_control(
         .clamp(theme::SETTINGS_NUMBER_FIELD_MIN_WIDTH_PX, theme::SETTINGS_CONTROL_WIDTH_PX);
     let step_click = |up| {
         let text = shown.map(|from| bounds.unit.format(bounds.stepped(from, up)));
-        let typed = Rc::clone(&handlers.typed);
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            if let Some(text) = &text {
-                typed(key, text.clone(), cx);
-            }
-        }
+        typed_click(&handlers.typed, key, text)
     };
-    let slider =
-        shown.filter(|_| matches!(key, FONT_SIZE_KEY | SCALE_PERCENT_KEY)).map(|current| {
-            let typed = Rc::clone(&handlers.typed);
-            let unit = bounds.unit;
-            let state = slider_state(
-                setting_control_id(key, copy::SETTINGS_SLIDER),
-                SliderRange {
-                    min: bounds.min as f32,
-                    max: bounds.max as f32,
-                    step: bounds.step as f32,
-                },
-                current as f32,
-                Some(Rc::new(move |chosen, cx| typed(key, unit.format(chosen as u64), cx))),
-                host.window,
-                host.cx,
-            );
-            sync_slider(&state, current as f32, host.window, host.cx);
-            div().w(px(theme::SETTINGS_SLIDER_WIDTH_PX)).child(value_slider(
-                &state,
-                copy::SETTINGS_SLIDER,
-                host.cx,
-            ))
-        });
+    let slider = shown.map(|current| {
+        let typed = Rc::clone(&handlers.typed);
+        let unit = bounds.unit;
+        let state = slider_state(
+            setting_control_id(key, copy::SETTINGS_SLIDER),
+            SliderRange {
+                min: bounds.min as f32,
+                max: bounds.max as f32,
+                step: bounds.step as f32,
+            },
+            current as f32,
+            Some(Rc::new(move |chosen, cx| typed(key, unit.format(chosen as u64), cx))),
+            host.window,
+            host.cx,
+        );
+        sync_slider(&state, current as f32, host.window, host.cx);
+        div().w(px(theme::SETTINGS_SLIDER_WIDTH_PX)).child(value_slider(
+            &state,
+            copy::SETTINGS_SLIDER,
+            host.cx,
+        ))
+    });
     pending_edit(
         div()
             .flex()
@@ -225,7 +220,8 @@ fn number_control(
                 step_click(false),
                 step_click(true),
             ))
-            .children(slider),
+            .children(slider)
+            .child(muted_text(copy::number_range(&bounds))),
     )
 }
 

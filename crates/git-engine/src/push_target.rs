@@ -51,14 +51,7 @@ pub fn configured_push_target(
         return Err(validation(format!("branch {branch} tracks a local branch, not a remote")));
     }
     let remote_name = push_remote(&repo, branch, upstream_remote.clone(), environment)?;
-    for suffix in [REMOTE_PUSH_CONFIG_SUFFIX, REMOTE_MIRROR_CONFIG_SUFFIX] {
-        let key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{suffix}");
-        if configured_pull_value(&repo, &key, environment)?.is_some() {
-            return Err(validation(format!(
-                "remote {remote_name} configures {key}; push without an explicit refspec is not supported"
-            )));
-        }
-    }
+    reject_mapped_push(&repo, &remote_name, environment)?;
     let triangular = remote_name != upstream_remote;
     let push_default = configured_pull_value(&repo, PUSH_DEFAULT_CONFIG, environment)?;
     let destination_branch = match push_default.as_deref() {
@@ -85,6 +78,30 @@ pub fn configured_push_target(
         destination_branch,
         expected_remote_oid: None,
     })
+}
+
+pub fn reject_push_mapped_remote(
+    repo_path: &str,
+    remote_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    reject_mapped_push(&open_repository(repo_path)?, remote_name, environment)
+}
+
+fn reject_mapped_push(
+    repo: &Repository,
+    remote_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    for suffix in [REMOTE_PUSH_CONFIG_SUFFIX, REMOTE_MIRROR_CONFIG_SUFFIX] {
+        let key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{suffix}");
+        if configured_pull_value(repo, &key, environment)?.is_some() {
+            return Err(validation(format!(
+                "remote {remote_name} configures {key}; push without an explicit refspec is not supported"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn push_remote(

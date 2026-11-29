@@ -251,7 +251,8 @@ pub async fn push_all_remotes(
         return Err(result_mismatch(PUSH_ALL_REMOTES_COMMAND));
     };
     let token_identity =
-        if token.selected() { Some(target.push_identity(&configured.remote_name)?) } else { None };
+        if token.selected() { target.push_identity(&configured.remote_name)? } else { None };
+    let no_token = TokenArgs::default();
     let mut rows = Vec::with_capacity(remotes.len());
     let mut text = String::new();
     let mut stderr = String::new();
@@ -269,30 +270,38 @@ pub async fn push_all_remotes(
             destination_branch,
             expected_remote_oid: expected_remote_oid.clone(),
         };
-        match push_remote(target, request, token, token_identity.as_ref()).await {
+        let attempt = async {
+            target.reject_push_mapped_remote(&remote.name)?;
+            let remote_token = match &token_identity {
+                Some(identity)
+                    if target.push_identity(&remote.name)?.as_ref() == Some(identity) =>
+                {
+                    token
+                }
+                _ => &no_token,
+            };
+            publish(target, request, None, false, remote_token).await
+        }
+        .await;
+        let (outcome, error) = match attempt {
             Ok(output) => {
                 text.push_str(&output.text);
                 warning = merge_warnings(warning, output.warning().map(str::to_owned));
-                rows.push(PushRemoteRow {
-                    remote_name: remote.name,
-                    outcome: Some(output.result),
-                    error: None,
-                });
+                (Some(output.result), None)
             }
             Err(failure) => {
-                stderr.push_str(&views::error(&format!("{}: {}", remote.name, failure.message())));
+                let message = failure.message();
+                stderr.push_str(&views::error(&format!("{}: {message}", remote.name)));
                 first_failure.get_or_insert((failure.class(), failure.exit_code()));
-                rows.push(PushRemoteRow {
-                    remote_name: remote.name,
-                    outcome: None,
-                    error: Some(PushRemoteError {
-                        code: failure.code().to_owned(),
-                        exit_code: failure.exit_code(),
-                        message: failure.message(),
-                    }),
-                });
+                let error = PushRemoteError {
+                    code: failure.code().to_owned(),
+                    exit_code: failure.exit_code(),
+                    message,
+                };
+                (None, Some(error))
             }
-        }
+        };
+        rows.push(PushRemoteRow { remote_name: remote.name, outcome, error });
     }
     let output = Output::new(PUSH_ALL_REMOTES_COMMAND, &rows, text)?.with_warning(warning);
     Ok(match first_failure {
@@ -301,21 +310,6 @@ pub async fn push_all_remotes(
         }
         None => output,
     })
-}
-
-async fn push_remote(
-    target: &Target,
-    request: PushRefspecRequest,
-    token: &TokenArgs,
-    token_identity: Option<&Option<git_engine::RemoteIdentity>>,
-) -> Result<Output, Failure> {
-    let remote_token = match token_identity {
-        Some(identity @ Some(_)) if target.push_identity(&request.remote_name)? == *identity => {
-            token.clone()
-        }
-        _ => TokenArgs::default(),
-    };
-    publish(target, request, None, false, &remote_token).await
 }
 
 fn merge_warnings(first: Option<String>, second: Option<String>) -> Option<String> {

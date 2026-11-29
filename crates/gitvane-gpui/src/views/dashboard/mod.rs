@@ -29,7 +29,7 @@ use workspace_runtime::dashboard_actions::{RecentAction, recent_actions};
 use workspace_runtime::dashboard_filter::RecentFilter;
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
 
-use crate::atoms::SearchInput;
+use crate::atoms::{FocusRing, SearchInput};
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
@@ -85,6 +85,7 @@ pub struct DashboardView {
     reported_watch_failure: Option<String>,
     reported_failures: HashSet<String>,
     pull_requests: Option<Entity<PullRequestPanel>>,
+    row_focus: FocusRing,
     remote: Option<Arc<RemoteRuntime>>,
     consent: Option<Entity<ConsentDialog>>,
 }
@@ -136,6 +137,7 @@ impl DashboardView {
             reported_watch_failure: None,
             reported_failures: HashSet::new(),
             pull_requests: None,
+            row_focus: FocusRing::default(),
             remote: None,
             consent: None,
         }
@@ -151,7 +153,6 @@ impl DashboardView {
             panel.with_jobs(jobs);
             panel.load_programme_summaries(cx);
         });
-        cx.observe(&panel, |_, _, cx| cx.notify()).detach();
         self.pull_requests = Some(panel);
         self
     }

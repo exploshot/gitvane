@@ -158,16 +158,16 @@ pub fn workspace_tab(
                         .mr_1()
                         .rounded(px(theme::CHROME_RADIUS_PX))
                         .opacity(if props.current {
-                            theme::TAB_CLOSE_VISIBLE_OPACITY
+                            theme::REVEAL_VISIBLE_OPACITY
                         } else {
-                            theme::TAB_CLOSE_HIDDEN_OPACITY
+                            theme::REVEAL_HIDDEN_OPACITY
                         })
                         .child(icon(IconName::X, color)),
                     close_id,
                     true,
                     on_close,
                 )
-                .group_hover(GROUP, |hover| hover.opacity(theme::TAB_CLOSE_VISIBLE_OPACITY))
+                .group_hover(GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
                 .hint(close_label)
                 .debug_selector(move || close_selector.clone()),
             )

@@ -85,9 +85,11 @@ impl DashboardView {
                 Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.run_row_action(action, path.clone(), RowFailureSource::Open, cx)
                 })),
-                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    window.focus(&this.queue_focus, cx);
                     this.remove_recent(removed.clone(), cx)
                 })),
+                (&self.row_focus, cx),
             )
         });
         let padded = |element: Div| element.px(px(theme::PANEL_PADDING_X_PX)).pb_3();

@@ -4,8 +4,8 @@ use gpui::{ClickEvent, Div, SharedString, Stateful, div, px, rgb};
 use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{
-    BadgeTone, ClickHandler, IconName, TooltipExt, badge, icon_badge, meta_text, muted_text,
-    outline_chip, text_action,
+    BadgeTone, ClickHandler, FocusWire, IconName, TooltipExt, badge, icon_badge, meta_text,
+    muted_text, outline_chip, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -99,9 +99,10 @@ fn operation_badge(row: &RowView) -> Option<Div> {
     }
 }
 
-fn remove_action(path: &str, remove: ClickHandler) -> Stateful<Div> {
-    text_action(
-        SharedString::from(repository_action_selector(path, RecentAction::Remove)),
+fn remove_action(path: &str, remove: ClickHandler, (ring, cx): FocusWire<'_>) -> Stateful<Div> {
+    let id = SharedString::from(repository_action_selector(path, RecentAction::Remove));
+    let action = text_action(
+        id.clone(),
         copy::REMOVE_FROM_RECENTS,
         true,
         move |event: &ClickEvent, window, cx| {
@@ -110,11 +111,13 @@ fn remove_action(path: &str, remove: ClickHandler) -> Stateful<Div> {
         },
     )
     .ml_auto()
-    .opacity(0.)
-    .group_hover(REPOSITORY_ROW_GROUP, |style| style.opacity(1.))
+    .opacity(theme::REVEAL_HIDDEN_OPACITY)
+    .group_hover(REPOSITORY_ROW_GROUP, |style| style.opacity(theme::REVEAL_VISIBLE_OPACITY))
+    .focus(|style| style.opacity(theme::REVEAL_VISIBLE_OPACITY));
+    ring.wrap(action, &id, cx)
 }
 
-fn title_line(row: &RowView) -> Div {
+fn title_line(row: &RowView, blocked: bool) -> Div {
     let action = repository_action_selector(&row.path, row.actions.primary);
     let current = repository_current_selector(&row.path);
     div()
@@ -122,6 +125,7 @@ fn title_line(row: &RowView) -> Div {
         .items_center()
         .gap_2()
         .debug_selector(move || action)
+        .when(blocked, |line| line.opacity(theme::DISABLED_OPACITY))
         .child(div().min_w_0().truncate().text_sm().child(SharedString::from(row.title.clone())))
         .children(branch_chip(row))
         .children(row.host.clone().map(|host| badge(host, BadgeTone::Neutral)))
@@ -139,20 +143,22 @@ pub fn repository_row(
     reopening: bool,
     primary: ClickHandler,
     remove: ClickHandler,
+    focus: FocusWire<'_>,
 ) -> Stateful<Div> {
     let selector = repository_card_selector(&row.path);
+    let wash = rgb(theme::palette().surface);
     let blocked = reopening && row.actions.primary == RecentAction::ReopenRemote;
     div()
         .id(repository_card_id(&row.path))
         .debug_selector(move || selector)
         .group(REPOSITORY_ROW_GROUP)
-        .cursor_pointer()
-        .on_click(move |event: &ClickEvent, window, cx| {
-            if !blocked {
-                primary(event, window, cx)
-            }
+        .when(!blocked, |card| {
+            card.cursor_pointer().on_click(primary).hover(|hover| hover.bg(wash))
         })
-        .when_some(row.last_opened.as_deref(), |card, date| card.hint(copy::last_opened(date)))
+        .when_some(row.last_opened.as_deref().filter(|_| !blocked), |card, date| {
+            card.hint(copy::last_opened(date))
+        })
+        .when(blocked, |card| card.hint(copy::REOPEN_ALREADY))
         .flex()
         .flex_col()
         .gap_1()
@@ -160,8 +166,7 @@ pub fn repository_row(
         .py(px(theme::palette().row_padding_y_px))
         .border_t_1()
         .border_color(rgb(theme::palette().panel_border))
-        .hover(|style| style.bg(rgb(theme::palette().surface)))
-        .child(title_line(row))
+        .child(title_line(row, blocked))
         .child(muted_text(SharedString::from(middle_ellipsis(
             &row.display_path,
             theme::REPOSITORY_PATH_MAX_CHARS,
@@ -175,6 +180,6 @@ pub fn repository_row(
                 .child(state_badge(row))
                 .children(sync_chip(row))
                 .children(checked_line(row).map(|line| meta_text(SharedString::from(line))))
-                .child(remove_action(&row.path, remove)),
+                .child(remove_action(&row.path, remove, focus)),
         )
 }

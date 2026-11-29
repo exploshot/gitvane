@@ -100,11 +100,9 @@ pub fn agent_run_row(
         .child(
             div()
                 .flex_none()
-                .opacity(theme::AGENT_RUN_CONTROLS_HIDDEN_OPACITY)
-                .group_hover(ROW_GROUP, |shown| {
-                    shown.opacity(theme::AGENT_RUN_CONTROLS_SHOWN_OPACITY)
-                })
-                .when(revealed, |shown| shown.opacity(theme::AGENT_RUN_CONTROLS_SHOWN_OPACITY))
+                .opacity(theme::REVEAL_HIDDEN_OPACITY)
+                .group_hover(ROW_GROUP, |shown| shown.opacity(theme::REVEAL_VISIBLE_OPACITY))
+                .when(revealed, |shown| shown.opacity(theme::REVEAL_VISIBLE_OPACITY))
                 .child(trailing),
         )
         .child(div().flex_none().child(badge(row.state_label, row.tone)));

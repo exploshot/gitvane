@@ -102,7 +102,7 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div
             .gap(px(theme::GRAPH_WIP_OPEN_GAP_PX))
             .text_size(px(theme::GRAPH_WIP_TEXT_PX))
             .text_color(rgb(palette.accent))
-            .opacity(theme::GRAPH_WIP_OPEN_HIDDEN_OPACITY)
+            .opacity(theme::REVEAL_HIDDEN_OPACITY)
             .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
             .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
         uncommitted_open_id(path),
@@ -116,11 +116,7 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div
     )
     .when(pending, |button| button.cursor_default())
     .group_hover(OPEN_GROUP, move |hover| {
-        hover.opacity(if pending {
-            theme::DISABLED_OPACITY
-        } else {
-            theme::GRAPH_WIP_OPEN_VISIBLE_OPACITY
-        })
+        hover.opacity(if pending { theme::DISABLED_OPACITY } else { theme::REVEAL_VISIBLE_OPACITY })
     })
 }
 

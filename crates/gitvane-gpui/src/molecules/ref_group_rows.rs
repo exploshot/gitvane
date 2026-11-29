@@ -172,8 +172,8 @@ pub fn stash_row_actions(buttons: impl IntoIterator<Item = Stateful<Div>>) -> Di
         .items_center()
         .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
         .bg(rgb(theme::palette().surface_raised))
-        .opacity(theme::STASH_ACTIONS_HIDDEN_OPACITY)
-        .group_hover(STASH_ROW_GROUP, |hover| hover.opacity(theme::STASH_ACTIONS_VISIBLE_OPACITY))
+        .opacity(theme::REVEAL_HIDDEN_OPACITY)
+        .group_hover(STASH_ROW_GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
         .children(buttons)
 }
 

@@ -142,6 +142,7 @@ pub struct RepositoryGrantRow {
     pub path: String,
     pub granted: String,
     pub active: bool,
+    pub identity_changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +201,7 @@ pub struct RepositorySettingsModel {
     grants: Option<Rc<[RepositoryGrantRow]>>,
     unreadable: usize,
     reported_unreadable: usize,
+    reported_identity_changes: Vec<String>,
     pending_change: Option<PendingChange>,
     authorizing: bool,
     unavailable: bool,
@@ -273,6 +275,7 @@ fn grant_entry(grant: &RepositoryGrantView) -> Result<RepositoryGrantRow> {
         path: grant.canonical_path.clone(),
         granted: format!("{}: {}", copy::REPO_SETTINGS_GRANT_GRANTED, granted),
         active: grant.active,
+        identity_changed: grant.identity_changed,
     })
 }
 
@@ -339,7 +342,7 @@ impl RepositorySettingsModel {
     pub fn disconnect_targets(&self, remotes: &[RemoteEntry], remote: &str) -> Result<Vec<String>> {
         let not_connected = || Error::Validation { reason: copy::remote_not_connected(remote) };
         let integration = self
-            .integrations(remotes)
+            .integrations(remotes)?
             .into_iter()
             .find(|integration| integration.name == remote)
             .ok_or_else(not_connected)?;
@@ -359,13 +362,17 @@ impl RepositorySettingsModel {
         Ok(targets)
     }
 
-    pub fn connect_kind(&self, remotes: &[RemoteEntry], remote: &str) -> Option<ProviderKind> {
-        self.integrations(remotes).into_iter().find_map(|integration| {
+    pub fn connect_kind(
+        &self,
+        remotes: &[RemoteEntry],
+        remote: &str,
+    ) -> Result<Option<ProviderKind>> {
+        Ok(self.integrations(remotes)?.into_iter().find_map(|integration| {
             match (integration.name == remote, integration.status) {
                 (true, RemoteIntegrationStatus::NotConnected(kind)) => Some(kind),
                 _ => None,
             }
-        })
+        }))
     }
 
     pub fn set_grants(&mut self, grants: RepositoryGrantList) -> Result<()> {
@@ -382,6 +389,21 @@ impl RepositorySettingsModel {
         }
         self.reported_unreadable = self.unreadable;
         (self.unreadable > 0).then_some(self.unreadable)
+    }
+
+    pub fn take_identity_change_report(&mut self) -> Option<Vec<String>> {
+        let changed: Vec<String> = self
+            .grants
+            .iter()
+            .flat_map(|rows| rows.iter())
+            .filter(|row| row.identity_changed)
+            .map(|row| row.path.clone())
+            .collect();
+        if changed == self.reported_identity_changes {
+            return None;
+        }
+        self.reported_identity_changes = changed.clone();
+        (!changed.is_empty()).then_some(changed)
     }
 
     pub fn toggle_operation(
@@ -469,21 +491,27 @@ impl RepositorySettingsModel {
         }
     }
 
-    pub fn integrations(&self, remotes: &[RemoteEntry]) -> Vec<RemoteIntegration> {
+    pub fn integrations(&self, remotes: &[RemoteEntry]) -> Result<Vec<RemoteIntegration>> {
         remote_integrations(remotes, self.accounts.as_deref())
     }
 
-    pub fn body(&self, context: RepositorySettingsContext<'_>) -> Option<RepositorySettingsBody> {
-        match self.tab? {
+    pub fn body(
+        &self,
+        context: RepositorySettingsContext<'_>,
+    ) -> Result<Option<RepositorySettingsBody>> {
+        let Some(tab) = self.tab else {
+            return Ok(None);
+        };
+        Ok(match tab {
             RepositorySettingsTab::General => self.general(context),
-            RepositorySettingsTab::Integrations => Some(self.integrations_body(context.remotes)),
+            RepositorySettingsTab::Integrations => Some(self.integrations_body(context.remotes)?),
             RepositorySettingsTab::Agents => self.agents(),
             RepositorySettingsTab::Rules => {
                 Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
             }
             RepositorySettingsTab::Access => Some(RepositorySettingsBody::Access(self.access())),
             RepositorySettingsTab::Submodules => None,
-        }
+        })
     }
 
     fn general(&self, context: RepositorySettingsContext<'_>) -> Option<RepositorySettingsBody> {
@@ -535,8 +563,8 @@ impl RepositorySettingsModel {
             .collect()
     }
 
-    fn integrations_body(&self, remotes: &[RemoteEntry]) -> RepositorySettingsBody {
-        let remote_rows = self.integrations(remotes).into_iter().map(|integration| {
+    fn integrations_body(&self, remotes: &[RemoteEntry]) -> Result<RepositorySettingsBody> {
+        let remote_rows = self.integrations(remotes)?.into_iter().map(|integration| {
             let action = match &integration.status {
                 RemoteIntegrationStatus::NotConnected(_) => Some((
                     RepositorySettingsAction::ConnectRemote(integration.name.clone()),
@@ -557,9 +585,9 @@ impl RepositorySettingsModel {
         });
         let rows: Vec<RepositorySettingsRow> = remote_rows.collect();
         if rows.is_empty() {
-            return RepositorySettingsBody::Notice(copy::REPO_SETTINGS_NO_REMOTES);
+            return Ok(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_NO_REMOTES));
         }
-        RepositorySettingsBody::Rows(rows)
+        Ok(RepositorySettingsBody::Rows(rows))
     }
 
     fn unavailable_notice(&self) -> Option<RepositorySettingsBody> {

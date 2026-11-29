@@ -91,9 +91,9 @@ fn general_shows_path_branch_remotes_and_structural_merge_toggle() {
     let remotes = remotes();
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::General);
-    assert_eq!(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))), None);
+    assert_eq!(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))).unwrap(), None);
     model.set_settings(RepositorySettings::default());
-    let rows = rows(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))));
+    let rows = rows(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))).unwrap());
     assert_eq!(rows.len(), GENERAL_ROWS);
     assert_eq!(rows[0].detail, PATH);
     assert_eq!(rows[1].detail, BRANCH);
@@ -109,7 +109,7 @@ fn general_reports_detached_head_and_missing_remotes() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::General);
     model.set_settings(RepositorySettings::default());
-    let rows = rows(model.body(context(&[], RepositoryHead::Detached)));
+    let rows = rows(model.body(context(&[], RepositoryHead::Detached)).unwrap());
     assert_eq!(rows[1].detail, copy::DETACHED_HEAD);
     assert_eq!(rows[2].detail, copy::REPO_SETTINGS_NO_REMOTES);
 }
@@ -135,9 +135,9 @@ fn toggles_flip_the_stored_value_into_a_typed_operation() {
 fn agents_show_description_and_sandbox_toggle() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::Agents);
-    assert_eq!(model.body(context(&[], RepositoryHead::Detached)), None);
+    assert_eq!(model.body(context(&[], RepositoryHead::Detached)).unwrap(), None);
     model.set_settings(RepositorySettings::default());
-    let rows = rows(model.body(context(&[], RepositoryHead::Detached)));
+    let rows = rows(model.body(context(&[], RepositoryHead::Detached)).unwrap());
     assert_eq!(rows.len(), AGENT_ROWS);
     assert!(rows[0].detail.ends_with(copy::REPO_SETTINGS_AGENTS_DESCRIPTION));
     assert_eq!(
@@ -149,12 +149,12 @@ fn agents_show_description_and_sandbox_toggle() {
 #[test]
 fn integrations_classify_each_remote_against_connected_accounts() {
     let remotes = remotes();
-    let unchecked = remote_integrations(&remotes, None);
+    let unchecked = remote_integrations(&remotes, None).unwrap();
     assert_eq!(unchecked.len(), EXPECTED_REMOTES);
     assert_eq!(unchecked[0].status, RemoteIntegrationStatus::Unchecked(ProviderKind::GitHub));
     assert_eq!(unchecked[2].status, RemoteIntegrationStatus::Unknown);
     let accounts = [account(ProviderKind::GitHub, "octo", "https://github.com")];
-    let checked = remote_integrations(&remotes, Some(&accounts));
+    let checked = remote_integrations(&remotes, Some(&accounts)).unwrap();
     assert_eq!(checked.len(), EXPECTED_REMOTES);
     assert_eq!(
         checked[0].status,
@@ -173,14 +173,14 @@ fn integrations_rows_render_provider_status_lines() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::Integrations);
     model.set_accounts(vec![account(ProviderKind::GitHub, "octo", "https://github.com")]);
-    let rows = rows(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))));
+    let rows = rows(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))).unwrap());
     assert_eq!(rows.len(), EXPECTED_REMOTES);
     assert!(rows[0].detail.contains("octo"));
     assert!(rows[0].detail.starts_with(copy::REPO_SETTINGS_PROVIDER_GITHUB));
     assert!(rows[1].detail.ends_with(copy::REPO_SETTINGS_NOT_CONNECTED));
     assert_eq!(rows[2].detail, copy::REPO_SETTINGS_PROVIDER_UNKNOWN);
     assert_eq!(
-        model.body(context(&[], RepositoryHead::Detached)),
+        model.body(context(&[], RepositoryHead::Detached)).unwrap(),
         Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_NO_REMOTES))
     );
 }
@@ -190,17 +190,17 @@ fn rules_is_an_unavailable_notice_and_submodules_defers_to_management() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::Rules);
     assert_eq!(
-        model.body(context(&[], RepositoryHead::Detached)),
+        model.body(context(&[], RepositoryHead::Detached)).unwrap(),
         Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
     );
     model.open(RepositorySettingsTab::Submodules);
-    assert_eq!(model.body(context(&[], RepositoryHead::Detached)), None);
+    assert_eq!(model.body(context(&[], RepositoryHead::Detached)).unwrap(), None);
     model.close();
     assert_eq!(model.tab(), None);
 }
 
 fn access_grants(model: &RepositorySettingsModel) -> Option<Vec<RepositoryGrantRow>> {
-    match model.body(context(&[], RepositoryHead::Detached)) {
+    match model.body(context(&[], RepositoryHead::Detached)).unwrap() {
         Some(RepositorySettingsBody::Access(body)) => body.grants.map(|grants| grants.to_vec()),
         other => panic!("expected the access body, got {other:?}"),
     }

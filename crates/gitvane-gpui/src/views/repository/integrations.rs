@@ -201,11 +201,14 @@ impl RepositoryView {
     pub(super) fn connect_remote(&mut self, remote: &str, cx: &mut Context<Self>) {
         let kind = match &self.state {
             RepositoryState::Ready(data) => self.settings.connect_kind(&data.remotes, remote),
-            _ => None,
+            _ => Ok(None),
         };
         match kind {
-            Some(kind) => self.integrations.form.select_kind(IntegrationKind::of_provider(kind)),
-            None => {
+            Err(error) => self.report_operation_error(copy::ACCOUNT_CONNECT_FAILED, &error, cx),
+            Ok(Some(kind)) => {
+                self.integrations.form.select_kind(IntegrationKind::of_provider(kind))
+            }
+            Ok(None) => {
                 let error =
                     Error::Validation { reason: copy::CONNECT_REMOTE_UNAVAILABLE.to_owned() };
                 self.report_operation_error(copy::ACCOUNT_CONNECT_FAILED, &error, cx);

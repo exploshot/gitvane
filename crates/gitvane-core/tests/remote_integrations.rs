@@ -103,7 +103,7 @@ fn every_remote_form_resolves_to_its_expected_status() {
     let cases = cases();
     let mut checked = 0;
     for case in &cases {
-        let integrations = remote_integrations(&[remote(case.url)], Some(&accounts));
+        let integrations = remote_integrations(&[remote(case.url)], Some(&accounts)).unwrap();
         assert_eq!(integrations.len(), 1, "{:?}", case.category);
         assert_eq!(integrations[0].status, case.expected, "{:?}: {}", case.category, case.url);
         checked += 1;
@@ -118,7 +118,7 @@ fn without_accounts_a_known_host_is_unchecked_and_an_unknown_host_stays_unknown(
     let cases = cases();
     let statuses: Vec<RemoteIntegrationStatus> = cases
         .iter()
-        .map(|case| remote_integrations(&[remote(case.url)], None).remove(0).status)
+        .map(|case| remote_integrations(&[remote(case.url)], None).unwrap().remove(0).status)
         .collect();
     assert_eq!(statuses.len(), cases.len());
     assert_eq!(statuses[0], RemoteIntegrationStatus::Unchecked(ProviderKind::GitHub));

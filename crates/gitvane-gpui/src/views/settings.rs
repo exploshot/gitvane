@@ -951,6 +951,9 @@ impl SettingsView {
     }
 
     fn type_edit(&mut self, key: &'static str, text: String, cx: &mut Context<Self>) {
+        if self.editing.as_ref().is_some_and(|(pending, _)| *pending != key) {
+            self.commit_editing(cx);
+        }
         self.editing = Some((key, text));
         self.preview_editing(cx);
         cx.notify();

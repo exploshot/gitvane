@@ -21,7 +21,7 @@ use gitvane_gpui::model::{
     RepositoryTarget, SCALE_PERCENT_KEY, SettingsDestination, SettingsModel, SettingsState,
     ShellNavigation, ShellPage, live_effect,
 };
-use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowState, setting_row};
+use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowHost, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{self, AppearanceDraft};
 
@@ -223,7 +223,7 @@ struct RowHost {
 }
 
 impl Render for RowHost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let handlers = SettingRowHandlers {
             edit: Rc::new(|_, _| {}),
             begin: Rc::new(|_, _| {}),
@@ -232,8 +232,9 @@ impl Render for RowHost {
             shortcut: Rc::new(|_, _| {}),
         };
         let shortcuts = ShortcutRegistry::defaults(Platform::Other);
-        gpui::div().flex().flex_col().children(self.rows.iter().map(|row| {
-            setting_row(
+        let mut rows = Vec::new();
+        for row in &self.rows {
+            rows.push(setting_row(
                 row,
                 self.scope,
                 SettingRowState {
@@ -243,8 +244,10 @@ impl Render for RowHost {
                     agent_status: None,
                 },
                 &handlers,
-            )
-        }))
+                SettingRowHost { window: &mut *window, cx: &mut *cx },
+            ));
+        }
+        gpui::div().flex().flex_col().children(rows)
     }
 }
 

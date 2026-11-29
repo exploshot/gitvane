@@ -233,7 +233,6 @@ pub struct ReviewSubmissionGuard {
 struct RecoveryWatcher {
     stopped: Arc<AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
-    status: watch::Receiver<Result<bool>>,
 }
 
 impl RecoveryWatcher {
@@ -778,7 +777,7 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
     let durable = sql_store.durable_handle();
     let stopped = Arc::new(AtomicBool::new(false));
     let watcher_stopped = Arc::clone(&stopped);
-    let (status_sender, status) = watch::channel(Ok(false));
+    let (status_sender, _) = watch::channel(Ok(false));
     let worker = std::thread::Builder::new()
         .name(RECOVERY_WATCHER_THREAD_NAME.to_string())
         .spawn(move || {
@@ -848,7 +847,7 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
             }
         })
         .map_err(sql_err(SPAWN_OPERATION, STORE_SUBJECT))?;
-    Ok(RecoveryWatcher { stopped, worker: Some(worker), status })
+    Ok(RecoveryWatcher { stopped, worker: Some(worker) })
 }
 
 pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
@@ -3054,13 +3053,6 @@ impl SqlStore {
         let stopped = self.profile_changes.stop();
         let engine_closed = self.durable.close();
         self.with_writer_state(WorkerState::close).await.and(stopped).and(engine_closed)
-    }
-
-    pub fn review_draft_recovery_status(&self) -> Result<bool> {
-        match &self.recovery_watcher {
-            Some(watcher) => watcher.status.borrow().clone(),
-            None => Ok(true),
-        }
     }
 
     pub async fn claim_pull_request_inbox_poll(

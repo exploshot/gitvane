@@ -68,9 +68,23 @@ fn remote_matches_repository(
     port: u16,
     full_path: &str,
 ) -> bool {
-    remote.host.eq_ignore_ascii_case(host)
-        && ports_match(remote.port, port, remote.is_ssh)
-        && remote.full_path.eq_ignore_ascii_case(full_path)
+    endpoint_matches_repository(
+        (&remote.host, remote.port, remote.is_ssh, &remote.full_path),
+        host,
+        port,
+        full_path,
+    )
+}
+
+fn endpoint_matches_repository(
+    (remote_host, remote_port, is_ssh, remote_path): (&str, u16, bool, &str),
+    host: &str,
+    port: u16,
+    full_path: &str,
+) -> bool {
+    remote_host.eq_ignore_ascii_case(host)
+        && ports_match(remote_port, port, is_ssh)
+        && remote_path.eq_ignore_ascii_case(full_path)
 }
 
 pub(crate) fn ports_match(remote_port: u16, provider_port: u16, is_ssh: bool) -> bool {
@@ -93,10 +107,12 @@ pub fn require_remote_url_linked(
 ) -> Result<(), Error> {
     let identity = providers::parse_remote_repository_identity(remote_url)
         .map_err(|_| start_refused::<Error>(PullRequestStartRejection::RemoteNotLinked))?;
-    if identity.host().eq_ignore_ascii_case(host)
-        && ports_match(identity.port(), provider_origin_port(origin)?, identity.is_ssh())
-        && identity.full_path().eq_ignore_ascii_case(full_path)
-    {
+    if endpoint_matches_repository(
+        (identity.host(), identity.port(), identity.is_ssh(), &identity.full_path()),
+        host,
+        provider_origin_port(origin)?,
+        full_path,
+    ) {
         Ok(())
     } else {
         Err(start_refused(PullRequestStartRejection::RemoteNotLinked))

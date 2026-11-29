@@ -176,6 +176,7 @@ pub fn roll_back_open(
     Ok(GrantRollbackOutcome::Restored)
 }
 
+#[cfg(target_os = "macos")]
 fn regrant_repository_grant_with_source(
     store: &store::SqlStore,
     scope: &RepositoryScope,

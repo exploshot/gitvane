@@ -5025,7 +5025,6 @@ fn resolve_add_worktree_path(
     input: &str,
     placement: AddPlacement,
 ) -> Result<PathBuf, Error> {
-    let records = worktree_records(repo)?;
     let target = match placement {
         AddPlacement::Public(WorktreePlacement::ContainedInRepository) => {
             let target = validated_repo_path(repo, input)
@@ -5036,7 +5035,7 @@ fn resolve_add_worktree_path(
             resolve_user_chosen_path(repo, input, ADD_OPERATION)?
         }
         AddPlacement::Public(WorktreePlacement::OutsideRepository) => {
-            resolve_outside_repository_path(repo, &records, input, ADD_OPERATION)?
+            resolve_outside_repository_path(repo, input, ADD_OPERATION)?
         }
         AddPlacement::Agent(run_id) => {
             let expected = agent_checkout_path(repo, run_id)?;
@@ -5050,7 +5049,6 @@ fn resolve_add_worktree_path(
             target
         }
     };
-    reject_registered_worktree_path(&records, &target, ADD_OPERATION)?;
     let gitdir = if repo.is_worktree() {
         let main = main_repository(repo)?;
         canonicalize_path(main.path(), ADD_OPERATION)?
@@ -5063,6 +5061,11 @@ fn resolve_add_worktree_path(
     {
         return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_TARGETS_METADATA));
     }
+    reject_conflicting_worktree_path(
+        &worktree_records(repo)?,
+        &target,
+        matches!(placement, AddPlacement::Public(WorktreePlacement::OutsideRepository)),
+    )?;
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
             Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY))
@@ -5093,7 +5096,6 @@ fn resolve_user_chosen_path(
 
 fn resolve_outside_repository_path(
     repo: &Repository,
-    records: &[Worktree],
     input: &str,
     operation: &'static str,
 ) -> Result<PathBuf, Error> {
@@ -5118,42 +5120,39 @@ fn resolve_outside_repository_path(
     if target.starts_with(&root) {
         return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_REPOSITORY));
     }
-    for record in records {
-        let registered_path = Path::new(&record.path);
-        if target != registered_path && target.starts_with(registered_path) {
-            return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_LINKED_WORKTREE));
-        }
-    }
     Ok(target)
 }
 
-fn reject_registered_worktree_path(
+fn reject_conflicting_worktree_path(
     records: &[Worktree],
     target: &Path,
-    operation: &'static str,
+    reject_nested: bool,
 ) -> Result<(), Error> {
     for record in records {
+        let recorded = Path::new(&record.path);
         let registered = match record.unavailable_reason {
             Some(
                 WorktreeUnavailableReason::Missing | WorktreeUnavailableReason::InvalidRepository,
-            ) => canonicalize_missing_target(Path::new(&record.path), operation)?,
-            Some(WorktreeUnavailableReason::PermissionDenied) | None => PathBuf::from(&record.path),
+            ) => canonicalize_missing_target(recorded, ADD_OPERATION).ok(),
+            Some(WorktreeUnavailableReason::PermissionDenied) | None => {
+                Some(recorded.to_path_buf())
+            }
         };
-        if registered != target {
-            continue;
+        if registered.as_deref() == Some(target) {
+            return Err(Error::WorktreePathRegistered {
+                operation: ADD_OPERATION,
+                state: match record.unavailable_reason {
+                    Some(WorktreeUnavailableReason::Missing) => WorktreePathState::Missing,
+                    _ => WorktreePathState::Occupied,
+                },
+                worktree_path: record.path.clone(),
+                branch_name: record.branch_name.clone(),
+                head_oid: record.head_oid.clone(),
+            });
         }
-        let state = if record.unavailable_reason == Some(WorktreeUnavailableReason::Missing) {
-            WorktreePathState::Missing
-        } else {
-            WorktreePathState::Occupied
-        };
-        return Err(Error::WorktreePathRegistered {
-            operation,
-            state,
-            worktree_path: record.path.clone(),
-            branch_name: record.branch_name.clone(),
-            head_oid: record.head_oid.clone(),
-        });
+        if reject_nested && target.starts_with(recorded) {
+            return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_INSIDE_LINKED_WORKTREE));
+        }
     }
     Ok(())
 }

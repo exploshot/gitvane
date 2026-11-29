@@ -6,7 +6,7 @@ use shared_errors::Result;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{is_endpoint_unsupported, track};
-use crate::messages::MessageSeverity;
+use crate::messages::{MessageSeverity, toast_dropped_pin};
 use crate::model::{
     ManagementTab, PendingChange, RepositoryHead, RepositorySettingsAction,
     RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab, repository_name,
@@ -14,7 +14,6 @@ use crate::model::{
 use crate::organisms::{RepositorySettingsHandler, management_page, repository_settings_panel};
 use crate::picker::{directory_options, picked_paths};
 use crate::runtime::RuntimeFuture;
-use crate::views::dashboard::toast_dropped_pin;
 
 pub(super) fn stored<T>(
     store: fn(&mut RepositorySettingsModel, T),

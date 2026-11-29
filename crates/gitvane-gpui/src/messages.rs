@@ -40,6 +40,16 @@ pub fn deliver_from_task(
     messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
 }
 
+pub fn toast_dropped_pin(
+    dropped: Option<String>,
+    messages: &Entity<MessageCentre>,
+    cx: &mut AsyncApp,
+) {
+    if let Some(path) = dropped {
+        deliver_from_task(messages, copy::PIN_DROPPED, Some(path), cx);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageKind {
     SyncFailed,

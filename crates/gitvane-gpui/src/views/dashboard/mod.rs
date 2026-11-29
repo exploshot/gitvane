@@ -36,7 +36,7 @@ use crate::element_ids::{
 };
 use crate::instrumentation::FirstFrameProbe;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, track};
-use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
+use crate::messages::{MessageCentre, ToastAction, deliver_from_task, toast_dropped_pin};
 use shared_types::endpoint::is_remote_endpoint;
 use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
@@ -257,6 +257,7 @@ impl DashboardView {
     fn apply(&mut self, snapshot: DashboardSnapshot, cx: &mut Context<Self>) {
         let model = Self::next_model(&mut self.model, &snapshot, &self.filter);
         self.snapshot = snapshot;
+        self.pinned.retain(|path| self.snapshot.row(path).is_some());
         self.runtime.follow_snapshot();
         if model.recent_failure != self.reported_failure {
             if let Some(failure) = &model.recent_failure {
@@ -428,7 +429,7 @@ impl DashboardView {
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match started.await {
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| match started.await {
             Ok((outcome, mut updates)) => {
                 let cancelling = runtime.clone();
                 let canceller = clone_cancel(&messages, move || {
@@ -443,7 +444,7 @@ impl DashboardView {
                 if let Some(CloneCompletion::Succeeded { destination, .. }) = &completion {
                     match runtime.open_repository(PathBuf::from(destination.as_str())).await {
                         Ok((_, dropped)) => {
-                            report_dropped_pin(dropped, &this, &messages, cx);
+                            toast_dropped_pin(dropped, &messages, cx);
                             runtime.refresh()
                         }
                         Err(error) => Notice::failure(copy::CLONE_RECORD_FAILED, &error)
@@ -537,7 +538,7 @@ impl DashboardView {
                 notice.deliver(&messages, cx);
             }
             if let Some((opened, dropped)) = opened {
-                report_dropped_pin(dropped, &this, &messages, cx);
+                toast_dropped_pin(dropped, &messages, cx);
                 if let Some(view) = this.upgrade() {
                     view.update(cx, |view, cx| view.set_current(opened, cx));
                 }
@@ -609,7 +610,7 @@ impl DashboardView {
                     remote: None,
                 };
                 match runtime.restore_recent(recorded).await {
-                    Ok(dropped) => report_dropped_pin(dropped, &this, &messages, cx),
+                    Ok(dropped) => toast_dropped_pin(dropped, &messages, cx),
                     Err(error) => {
                         Notice::failure(copy::RECENT_RECORD_FAILED, &error).deliver(&messages, cx)
                     }
@@ -725,7 +726,7 @@ impl DashboardView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match restoring.await {
             Err(error) => Notice::failure(copy::RESTORE_FAILED, &error).deliver(&messages, cx),
             Ok(dropped) => {
-                report_dropped_pin(dropped, &this, &messages, cx);
+                toast_dropped_pin(dropped, &messages, cx);
                 if repin {
                     settle_pins(
                         runtime.set_pinned(path, true),
@@ -822,31 +823,6 @@ impl Notice {
 
     fn deliver(self, messages: &Entity<MessageCentre>, cx: &mut AsyncApp) {
         deliver_from_task(messages, self.summary, self.detail, cx);
-    }
-}
-
-fn report_dropped_pin(
-    dropped: Option<String>,
-    view: &WeakEntity<DashboardView>,
-    messages: &Entity<MessageCentre>,
-    cx: &mut AsyncApp,
-) {
-    if let (Some(path), Some(view)) = (&dropped, view.upgrade()) {
-        view.update(cx, |view, cx| {
-            view.pinned.remove(path);
-            cx.notify();
-        });
-    }
-    toast_dropped_pin(dropped, messages, cx);
-}
-
-pub(crate) fn toast_dropped_pin(
-    dropped: Option<String>,
-    messages: &Entity<MessageCentre>,
-    cx: &mut AsyncApp,
-) {
-    if let Some(path) = dropped {
-        Notice::reopen(copy::PIN_DROPPED, Some(path)).deliver(messages, cx);
     }
 }
 
@@ -1034,7 +1010,7 @@ async fn open_and_report(
     mark_opening(view, false, cx);
     match outcome {
         Ok((opened, dropped)) => {
-            report_dropped_pin(dropped, view, messages, cx);
+            toast_dropped_pin(dropped, messages, cx);
             if let Some(view) = view.upgrade() {
                 view.update(cx, |view, cx| view.set_current(opened, cx));
             }

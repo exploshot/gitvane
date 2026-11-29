@@ -448,8 +448,12 @@ pub(crate) fn worktree_status_entries(repo: &Repository) -> Result<Vec<StatusEnt
     cli_status_entries(repo, &UntrackedFilesMode::Normal, false)
 }
 
-fn refresh_marker_error(path: PathBuf, error: std::io::Error) -> Error {
+fn status_io_error(path: PathBuf, error: std::io::Error) -> Error {
     Error::Repo { operation: STATUSES_OPERATION, path: Some(path), detail: error.to_string() }
+}
+
+fn marker_unrecordable(kind: ErrorKind) -> bool {
+    matches!(kind, ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem)
 }
 
 fn index_identity(repo: &Repository) -> Result<Option<String>, Error> {
@@ -459,7 +463,7 @@ fn index_identity(repo: &Repository) -> Result<Option<String>, Error> {
             Ok(Some(format!("{} {} {}", metadata.mtime(), metadata.mtime_nsec(), metadata.len())))
         }
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(refresh_marker_error(path, error)),
+        Err(error) => Err(status_io_error(path, error)),
     }
 }
 
@@ -468,7 +472,17 @@ fn index_changed_since_refresh(repo: &Repository, current: &str) -> Result<bool,
     match std::fs::read(&path) {
         Ok(recorded) => Ok(recorded != current.as_bytes()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
-        Err(error) => Err(refresh_marker_error(path, error)),
+        Err(error) if marker_unrecordable(error.kind()) => Ok(false),
+        Err(error) => Err(status_io_error(path, error)),
+    }
+}
+
+fn marker_writable(repo: &Repository) -> Result<bool, Error> {
+    let path = repo.path().join(REFRESH_MARKER_FILE);
+    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        Ok(_) => Ok(true),
+        Err(error) if marker_unrecordable(error.kind()) => Ok(false),
+        Err(error) => Err(status_io_error(path, error)),
     }
 }
 
@@ -477,18 +491,7 @@ fn record_refreshed_index(repo: &Repository) -> Result<(), Error> {
         return Ok(());
     };
     let path = repo.path().join(REFRESH_MARKER_FILE);
-    match std::fs::write(&path, current) {
-        Ok(()) => Ok(()),
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
-            ) =>
-        {
-            Ok(())
-        }
-        Err(error) => Err(refresh_marker_error(path, error)),
-    }
+    std::fs::write(&path, current).map_err(|error| status_io_error(path, error))
 }
 
 fn cli_status_entries(
@@ -523,6 +526,7 @@ fn cli_status_entries(
         && started.elapsed() > STATUS_STAT_REFRESH_THRESHOLD
         && let Some(current) = index_identity(repo)?
         && index_changed_since_refresh(repo, &current)?
+        && marker_writable(repo)?
     {
         let refreshed = cli_status_entries(repo, untracked_mode, true)?;
         record_refreshed_index(repo)?;

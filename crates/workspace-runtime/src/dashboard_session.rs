@@ -581,35 +581,12 @@ impl DashboardSession {
     }
 
     pub async fn pinned(&self) -> Result<HashSet<String>> {
-        let listed = recent_repositories::list(&self.store, self.profile).await?;
-        Ok(self.pins_within(&listed).await?.into_iter().collect())
+        Ok(self.store.list_pinned_repositories(self.profile).await?.into_iter().collect())
     }
 
     pub async fn set_pinned(&self, path: &str, pinned: bool) -> Result<HashSet<String>> {
-        let _recents = self.recents.lock().await;
-        let listed = recent_repositories::list(&self.store, self.profile).await?;
-        if !listed.iter().any(|entry| entry.path == path) {
-            return Err(Error::Validation { reason: RECENT_NOT_LISTED.to_owned() });
-        }
-        let mut keep: HashSet<String> =
-            self.pins_within(&listed).await?.into_iter().filter(|kept| kept != path).collect();
-        if pinned {
-            keep.insert(path.to_owned());
-        }
-        self.store
-            .replace_pinned_repositories(self.profile, keep.iter().cloned().collect())
-            .await?;
-        Ok(keep)
-    }
-
-    async fn pins_within(&self, entries: &[RecentRepositoryEntry]) -> Result<Vec<String>> {
-        Ok(self
-            .store
-            .list_pinned_repositories(self.profile)
-            .await?
-            .into_iter()
-            .filter(|path| entries.iter().any(|entry| &entry.path == path))
-            .collect())
+        self.store.set_pinned_repository(self.profile, path.to_owned(), pinned).await?;
+        self.pinned().await
     }
 
     pub async fn restore_recent(&self, entry: RecentRepositoryEntry) -> Result<()> {
@@ -663,18 +640,7 @@ impl DashboardSession {
                 .map(|after| latest.max(after))
                 .ok_or_else(|| Error::Validation { reason: RECENT_ORDER_EXHAUSTED.to_owned() })
         })?;
-        let newest = entry.path.clone();
         entries.insert(0, RecentRepositoryEntry { opened_at, ..entry });
-        let pins = self.pins_within(&entries).await?;
-        while entries.len() > store::RECENT_REPOSITORY_LIMIT {
-            let evictable =
-                |entry: &RecentRepositoryEntry| entry.path != newest && !pins.contains(&entry.path);
-            let evicted = match entries.iter().rposition(evictable) {
-                Some(position) => position,
-                None => entries.len() - 1,
-            };
-            entries.remove(evicted);
-        }
         recent_repositories::replace(&self.store, self.profile, entries).await
     }
 }

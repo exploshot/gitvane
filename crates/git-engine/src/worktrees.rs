@@ -4542,15 +4542,17 @@ pub fn validate_worktree_state_paths(paths: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+fn unavailable_record_at<'a>(records: &'a [Worktree], path: &str) -> Option<&'a Worktree> {
+    records.iter().find(|record| record.path == path && record.unavailable_reason.is_some())
+}
+
 pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
-    if let Some(record) = worktree_records(&repo)?
-        .into_iter()
-        .find(|record| record.path == worktree_path && record.unavailable_reason.is_some())
-    {
+    let records = worktree_records(&repo)?;
+    if let Some(record) = unavailable_record_at(&records, worktree_path) {
         return Ok(WorktreeState {
             cleanup_recovery: Vec::new(),
-            worktree: record,
+            worktree: record.clone(),
             status: unavailable_status(),
         });
     }
@@ -4976,10 +4978,7 @@ fn resolve_worktree_path(
 
     if input_path.is_absolute() {
         let records = worktree_records(repo)?;
-        if records
-            .iter()
-            .any(|worktree| worktree.unavailable_reason.is_some() && worktree.path == input)
-        {
+        if unavailable_record_at(&records, input).is_some() {
             return Ok(input_path.to_path_buf());
         }
         let is_kept_record = |path: &str| {

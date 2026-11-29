@@ -113,12 +113,7 @@ impl DashboardView {
         })
         .detach();
         let jobs = cx.new(|_| BackgroundJobs::new());
-        let loading = runtime.pinned();
-        let pin_messages = messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            settle_pins(loading, &this, copy::PINS_LOAD_FAILED, &pin_messages, cx).await
-        })
-        .detach();
+        Self::spawn_pins(runtime.pinned(), copy::PINS_LOAD_FAILED, &messages, cx);
         Self {
             runtime,
             messages,
@@ -659,9 +654,18 @@ impl DashboardView {
 
     fn toggle_pin(&mut self, path: String, cx: &mut Context<Self>) {
         let changing = self.runtime.set_pinned(path.clone(), !self.pinned.contains(&path));
-        let messages = self.messages.clone();
+        Self::spawn_pins(changing, copy::PIN_FAILED, &self.messages, cx);
+    }
+
+    fn spawn_pins(
+        pending: RuntimeFuture<HashSet<String>>,
+        failure: &'static str,
+        messages: &Entity<MessageCentre>,
+        cx: &mut Context<Self>,
+    ) {
+        let messages = messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            settle_pins(changing, &this, copy::PIN_FAILED, &messages, cx).await
+            settle_pins(pending, &this, failure, &messages, cx).await
         })
         .detach();
     }

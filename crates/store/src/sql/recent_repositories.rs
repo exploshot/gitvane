@@ -40,11 +40,9 @@ const INVALID_ENTRY: &str = "recent repository entry is invalid";
 const TOO_MANY_ENTRIES: &str = "recent repository list exceeds its limit";
 #[cfg(feature = "test-support")]
 const WRITES_REFUSED: &str = "recent repository writes refused";
+const PIN_NOT_LISTED: &str = "repository is not in the recent list";
+const PIN_LIMIT_REACHED: &str = "pinned repositories would fill the recent list";
 const DUPLICATE_PATH: &str = "recent repository path occurs more than once";
-
-fn valid_path(path: &str) -> bool {
-    !path.trim().is_empty() && path.len() <= RECENT_REPOSITORY_PATH_MAX_BYTES
-}
 
 fn validate(entries: &[RecentRepositoryEntry]) -> Result<()> {
     if entries.len() > RECENT_REPOSITORY_LIMIT {
@@ -52,7 +50,10 @@ fn validate(entries: &[RecentRepositoryEntry]) -> Result<()> {
     }
     let mut paths = HashSet::new();
     for entry in entries {
-        if !valid_path(&entry.path) || entry.opened_at < 0 || entry.opened_at > MAX_OPENED_AT_MILLIS
+        if entry.path.trim().is_empty()
+            || entry.path.len() > RECENT_REPOSITORY_PATH_MAX_BYTES
+            || entry.opened_at < 0
+            || entry.opened_at > MAX_OPENED_AT_MILLIS
         {
             return Err(Error::Validation { reason: INVALID_ENTRY.to_string() });
         }
@@ -138,13 +139,23 @@ pub fn replace_recent_repositories(
     profile: RecentRepositoryProfile,
     entries: &[RecentRepositoryEntry],
 ) -> Result<()> {
-    validate(entries)?;
     engine.commit_optimistic(|snapshot| {
+        let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
+        let mut kept = entries.to_vec();
+        while kept.len() > RECENT_REPOSITORY_LIMIT {
+            let evicted = kept
+                .iter()
+                .rposition(|entry| !pins.iter().any(|(_, pin)| pin.value == entry.path))
+                .filter(|position| *position > 0)
+                .ok_or_else(|| Error::Validation { reason: TOO_MANY_ENTRIES.to_string() })?;
+            kept.remove(evicted);
+        }
+        validate(&kept)?;
         let mut writes = WriteSet::new();
         writes.delete_prefix(&RECENT_REPOSITORIES, &profile_prefix(profile))?;
-        stage_entries(&mut writes, profile, entries)?;
-        for (key, pin) in snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))? {
-            if !entries.iter().any(|entry| entry.path == pin.value) {
+        stage_entries(&mut writes, profile, &kept)?;
+        for (key, pin) in pins {
+            if !kept.iter().any(|entry| entry.path == pin.value) {
                 writes.delete(&PINNED_REPOSITORIES, &key)?;
             }
         }
@@ -152,45 +163,35 @@ pub fn replace_recent_repositories(
     })
 }
 
-fn validate_pinned(paths: &[String]) -> Result<()> {
-    if paths.len() > RECENT_REPOSITORY_LIMIT {
-        return Err(Error::Validation { reason: TOO_MANY_ENTRIES.to_string() });
-    }
-    let mut seen = HashSet::new();
-    for path in paths {
-        if !valid_path(path) || !seen.insert(path.as_str()) {
-            return Err(Error::Validation { reason: INVALID_ENTRY.to_string() });
-        }
-    }
-    Ok(())
-}
-
 pub fn list_pinned_repositories(
     engine: &Engine,
     profile: RecentRepositoryProfile,
 ) -> Result<Vec<String>> {
-    let paths: Vec<String> = engine
-        .snapshot()?
-        .scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
-    validate_pinned(&paths)?;
-    Ok(paths)
+    let pins = engine.snapshot()?.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
+    Ok(pins.into_iter().map(|(_, pin)| pin.value).collect())
 }
 
-pub fn replace_pinned_repositories(
+pub fn set_pinned_repository(
     engine: &Engine,
     profile: RecentRepositoryProfile,
-    paths: &[String],
+    path: &str,
+    pinned: bool,
 ) -> Result<()> {
-    validate_pinned(paths)?;
-    engine.commit_optimistic(|_| {
+    let key = entry_key(profile, path);
+    engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        writes.delete_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
-        for path in paths {
-            writes.put(&PINNED_REPOSITORIES, &entry_key(profile, path), path)?;
+        if !pinned {
+            writes.delete(&PINNED_REPOSITORIES, &key)?;
+            return Ok((writes, ()));
         }
+        if snapshot.get(&RECENT_REPOSITORIES, &key)?.is_none() {
+            return Err(Error::Validation { reason: PIN_NOT_LISTED.to_string() });
+        }
+        let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
+        if pins.iter().filter(|(_, pin)| pin.value != path).count() + 1 >= RECENT_REPOSITORY_LIMIT {
+            return Err(Error::Validation { reason: PIN_LIMIT_REACHED.to_string() });
+        }
+        writes.put(&PINNED_REPOSITORIES, &key, &path.to_owned())?;
         Ok((writes, ()))
     })
 }
@@ -204,14 +205,15 @@ impl SqlStore {
         self.read(move || list_pinned_repositories(durable.handle()?.as_ref(), profile)).await
     }
 
-    pub async fn replace_pinned_repositories(
+    pub async fn set_pinned_repository(
         &self,
         profile: RecentRepositoryProfile,
-        paths: Vec<String>,
+        path: String,
+        pinned: bool,
     ) -> Result<()> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&paths, &profile))?, move || {
-            replace_pinned_repositories(durable.handle()?.as_ref(), profile, &paths)
+        self.write(payload_bytes_of(&(&path, &pinned, &profile))?, move || {
+            set_pinned_repository(durable.handle()?.as_ref(), profile, &path, pinned)
         })
         .await
     }

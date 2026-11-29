@@ -53,6 +53,11 @@ impl PullRequestPanel {
             match outcome {
                 Ok((multiplans, outcomes)) => {
                     panel.multiplan.summary_retries = 0;
+                    if outcomes.iter().all(|outcome| outcome.is_ok()) {
+                        panel.messages.update(cx, |messages, cx| {
+                            messages.dismiss_group(PROGRAMME_SUMMARIES_GROUP, cx)
+                        });
+                    }
                     let mut analyses = Vec::new();
                     for outcome in outcomes {
                         match outcome {

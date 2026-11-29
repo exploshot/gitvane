@@ -4,8 +4,6 @@ Vendored from the crates.io source archives already pinned by Cargo.lock:
 - git2 0.21.0, rust-lang/git2-rs; MIT / Apache-2.0 licenses retained.
 - libgit2-sys 0.18.8+1.9.7, libgit2 1.9.7; all bundled licenses retained.
 
-`transport-security.patch` records the complete delta against those archives.
-
 NGG-143/144: RemoteRedirect::None now rejects every HTTP redirect before Location
 parsing or connection replay in both native HTTP and WinHTTP. The advertised-tip
 connection gains an explicit policy API and also uses None. The credential scope

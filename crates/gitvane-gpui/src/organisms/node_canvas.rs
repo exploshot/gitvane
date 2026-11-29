@@ -322,6 +322,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     rect,
                     fold,
                     lines: lines.as_deref(),
+                    rows: constellation?.row_counts(unit),
                     hunk_open: constellation?.hunk_open(unit),
                     actions: CardActions { toggle_hunk, toggle_reviewed, comment },
                 })

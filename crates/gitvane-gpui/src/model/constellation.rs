@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gpui::SharedString;
@@ -60,8 +61,13 @@ const DASH_GENERATED: Dash = (12.0, 4.0);
 const DASH_CONFIG: Dash = (2.0, 4.0);
 const DASH_SIBLING: Dash = (2.0, 2.0);
 
-pub fn diff_text(content: &str) -> String {
-    content.trim_end_matches(['\r', '\n']).replace('\t', &" ".repeat(theme::DIFF_TAB_WIDTH))
+pub fn diff_text(content: &str) -> Cow<'_, str> {
+    let trimmed = content.trim_end_matches(['\r', '\n']);
+    if trimmed.contains('\t') {
+        Cow::Owned(trimmed.replace('\t', &" ".repeat(theme::DIFF_TAB_WIDTH)))
+    } else {
+        Cow::Borrowed(trimmed)
+    }
 }
 
 pub fn wrapped_rows(content: &str) -> usize {
@@ -81,7 +87,7 @@ pub fn wrapped_rows(content: &str) -> usize {
             used = (length - 1) % columns + 1;
         }
     }
-    rows
+    rows.min(theme::DIFF_MAX_WRAPPED_ROWS)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -395,6 +401,10 @@ impl Constellation {
         let drawable =
             self.walk.units.get(unit).is_some_and(|node| self.drawable.contains(&node.path));
         drawable && (level == DetailLevel::Near || selected == Some(unit) || self.hunk_open(unit))
+    }
+
+    pub fn row_counts(&self, unit: usize) -> Option<&[usize]> {
+        self.card_rows.get(&unit).map(|rows| rows.rows.as_slice())
     }
 
     pub fn hunk_open(&self, unit: usize) -> bool {

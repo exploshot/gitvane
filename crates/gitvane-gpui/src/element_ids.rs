@@ -2367,6 +2367,12 @@ pub const CONSTELLATION_DIFF_PREFIX: &str = "constellation-diff";
 pub const CONSTELLATION_TITLE_PREFIX: &str = "constellation-title";
 pub const CONSTELLATION_REVIEWED_PREFIX: &str = "constellation-reviewed";
 
+pub const CONSTELLATION_LOCATION_PREFIX: &str = "constellation-location";
+
+pub fn constellation_location_id(index: usize) -> SharedString {
+    format!("{CONSTELLATION_LOCATION_PREFIX}-{index}").into()
+}
+
 pub fn constellation_title_id(index: usize) -> SharedString {
     format!("{CONSTELLATION_TITLE_PREFIX}-{index}").into()
 }

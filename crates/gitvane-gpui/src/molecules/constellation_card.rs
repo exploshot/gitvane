@@ -8,7 +8,8 @@ use shared_types::DiffLine;
 use crate::atoms::{IconName, TooltipExt, hover_wash, icon, pressable, wrapped_diff_line};
 use crate::copy;
 use crate::element_ids::{
-    constellation_card_id, constellation_line_id, constellation_reviewed_id, constellation_title_id,
+    constellation_card_id, constellation_line_id, constellation_location_id,
+    constellation_reviewed_id, constellation_title_id,
 };
 use crate::model::{
     CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, diff_text,
@@ -46,6 +47,7 @@ pub struct ConstellationCard<'a> {
     pub rect: Rect,
     pub fold: Option<CardFold>,
     pub lines: Option<&'a [DiffLine]>,
+    pub rows: Option<&'a [usize]>,
     pub hunk_open: bool,
     pub actions: CardActions,
 }
@@ -112,11 +114,13 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
         shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note.line))
     };
     let rows = shown_lines.iter().enumerate().flat_map(|(position, line)| {
-        let height = wrapped_rows(&line.content) as f32 * theme::DIFF_ROW_HEIGHT_PX;
+        let measured = props.rows.and_then(|rows| rows.get(position));
+        let rows = measured.map_or_else(|| wrapped_rows(&line.content), |rows| *rows);
+        let height = rows as f32 * theme::DIFF_ROW_HEIGHT_PX;
         let row = div().flex_none().h(px(height)).flex().child(wrapped_diff_line(
             &[line.new_lineno.or(line.old_lineno)],
             Some(line.origin),
-            SharedString::from(diff_text(&line.content)),
+            SharedString::from(diff_text(&line.content).into_owned()),
             &emphasis,
         ));
         let row = match &props.actions.comment {
@@ -228,9 +232,12 @@ fn body(props: &ConstellationCard<'_>) -> Div {
     if far {
         return div().flex().flex_col().justify_center().flex_1().child(heading);
     }
+    let full_location = SharedString::from(copy::constellation_location(&node.path, node.lines));
     let location = meta_text(div().flex_none().min_w_0().truncate())
         .text_color(rgb(palette.text_faint))
-        .child(SharedString::from(copy::constellation_location(&node.path, node.lines)));
+        .id(constellation_location_id(props.index))
+        .hint(full_location.clone())
+        .child(full_location);
     let footer = meta_text(div())
         .flex()
         .flex_none()

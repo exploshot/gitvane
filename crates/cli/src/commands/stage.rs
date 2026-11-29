@@ -141,7 +141,7 @@ fn pathspec_arguments(paths: &[String], target: &Target) -> Result<Vec<String>, 
                 return Ok(path.clone());
             };
             let resolved = target.path_argument(body)?;
-            if magic.is_empty() && git_engine::split_pathspec_magic(&resolved).0.is_empty() {
+            if magic.is_empty() && !resolved.starts_with(git_engine::PATHSPEC_MAGIC_MARKER) {
                 Ok(resolved)
             } else {
                 Ok(format!("{rooted}{resolved}"))

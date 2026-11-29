@@ -127,7 +127,7 @@ pub(crate) fn configured_hooks_path(
     let output = capture_capped_output(
         &mut command,
         HOOKS_PATH_OPERATION,
-        MAX_HOOKS_CONFIG_OUTPUT_BYTES,
+        Some(MAX_HOOKS_CONFIG_OUTPUT_BYTES),
         MAX_HOOKS_CONFIG_ERROR_BYTES,
     )?;
     if output.status.code() == Some(MISSING_CONFIG_EXIT)
@@ -171,7 +171,7 @@ pub(crate) fn configured_pull_value(
     let output = capture_capped_output(
         &mut command,
         PULL_CONFIG_OPERATION,
-        MAX_PULL_CONFIG_OUTPUT_BYTES,
+        Some(MAX_PULL_CONFIG_OUTPUT_BYTES),
         MAX_PULL_CONFIG_ERROR_BYTES,
     )?;
     if output.status.code() == Some(MISSING_CONFIG_EXIT)

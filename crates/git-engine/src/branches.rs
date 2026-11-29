@@ -359,7 +359,7 @@ fn upstream_divergence(repo: &Repository) -> Result<HashMap<String, Option<(u32,
     let output = capture_capped_output(
         &mut command,
         DIVERGENCE_OPERATION,
-        MAX_DIVERGENCE_OUTPUT_BYTES,
+        Some(MAX_DIVERGENCE_OUTPUT_BYTES),
         MAX_DIVERGENCE_ERROR_BYTES,
     )?;
     if !output.status.success() {

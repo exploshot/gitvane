@@ -188,7 +188,7 @@ fn require_identity(repo: &Repository, environment: GitEnvironmentPolicy) -> Res
     let mut command = git_command(repo, environment)?;
     command.arg(GIT_VAR).arg(COMMITTER_IDENT);
     let output =
-        capture_capped_output(&mut command, OPERATION, MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES)?;
+        capture_capped_output(&mut command, OPERATION, Some(MAX_OUTPUT_BYTES), MAX_OUTPUT_BYTES)?;
     if !output.status.success() {
         return Err(validation_error(MISSING_IDENTITY));
     }
@@ -196,7 +196,8 @@ fn require_identity(repo: &Repository, environment: GitEnvironmentPolicy) -> Res
 }
 
 fn run_command(command: &mut Command) -> Result<Option<String>, Error> {
-    let output = capture_capped_output(command, OPERATION, MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES)?;
+    let output =
+        capture_capped_output(command, OPERATION, Some(MAX_OUTPUT_BYTES), MAX_OUTPUT_BYTES)?;
     if output.status.success() {
         return Ok(None);
     }

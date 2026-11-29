@@ -112,8 +112,12 @@ fn run_merge(
         command.arg(MESSAGE).arg(message);
     }
     command.arg(ARGUMENT_TERMINATOR).arg(revision);
-    let output =
-        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
+    let output = capture_capped_output(
+        &mut command,
+        MERGE,
+        Some(MAX_MERGE_OUTPUT_BYTES),
+        MAX_MERGE_OUTPUT_BYTES,
+    )?;
     let after = open_repository(repo_path)?;
     if !output.status.success() {
         if flag == Some(FF_ONLY) && after.state() == RepositoryState::Clean {
@@ -177,8 +181,12 @@ pub(crate) fn fast_forward_merge(
         .arg(FF_ONLY)
         .arg(ARGUMENT_TERMINATOR)
         .arg(target.to_string());
-    let output =
-        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
+    let output = capture_capped_output(
+        &mut command,
+        MERGE,
+        Some(MAX_MERGE_OUTPUT_BYTES),
+        MAX_MERGE_OUTPUT_BYTES,
+    )?;
     if !output.status.success() {
         return Err(output_error(&output));
     }
@@ -215,8 +223,12 @@ pub fn continue_merge(
     } else {
         command.arg(MERGE).arg(CONTINUE);
     }
-    let captured =
-        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES);
+    let captured = capture_capped_output(
+        &mut command,
+        MERGE,
+        Some(MAX_MERGE_OUTPUT_BYTES),
+        MAX_MERGE_OUTPUT_BYTES,
+    );
     let succeeded = captured.as_ref().is_ok_and(|output| output.status.success());
     let restored = match &backup {
         Some(backup) if !succeeded => backup.restore(),
@@ -302,8 +314,12 @@ pub fn abort_merge(
     }
     let mut command = command(&repo, environment)?;
     command.arg(MERGE).arg(ABORT);
-    let output =
-        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
+    let output = capture_capped_output(
+        &mut command,
+        MERGE,
+        Some(MAX_MERGE_OUTPUT_BYTES),
+        MAX_MERGE_OUTPUT_BYTES,
+    )?;
     if !output.status.success() {
         return Err(output_error(&output));
     }

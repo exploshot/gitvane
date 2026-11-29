@@ -51,7 +51,7 @@ pub(crate) fn discard_merge(
     let output = capture_capped_output(
         &mut reset,
         OPERATION,
-        MAX_COMMAND_DIAGNOSTIC_BYTES,
+        Some(MAX_COMMAND_DIAGNOSTIC_BYTES),
         MAX_COMMAND_DIAGNOSTIC_BYTES,
     )?;
     if !output.status.success() {
@@ -136,7 +136,7 @@ fn populate_backup(
     let output = capture_capped_output(
         &mut diff,
         OPERATION,
-        MAX_WORKING_PATCH_BYTES,
+        Some(MAX_WORKING_PATCH_BYTES),
         MAX_COMMAND_DIAGNOSTIC_BYTES,
     )?;
     if !output.status.success() {

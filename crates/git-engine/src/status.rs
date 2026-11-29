@@ -439,7 +439,7 @@ fn cli_status_entries(
     let output = capture_capped_output(
         &mut command,
         STATUSES_OPERATION,
-        MAX_STATUS_CLI_OUTPUT_BYTES,
+        Some(MAX_STATUS_CLI_OUTPUT_BYTES),
         MAX_STATUS_CLI_ERROR_BYTES,
     )?;
     if !output.status.success() {

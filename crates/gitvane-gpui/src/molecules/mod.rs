@@ -109,8 +109,7 @@ pub use commit_row::{
 };
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use constellation_card::{
-    CardActions, CardFold, CardReview, ConstellationCard, LineComment,
-    constellation_card,
+    CardActions, CardFold, CardReview, ConstellationCard, LineComment, constellation_card,
 };
 pub use context_gap::{GapAction, context_gap};
 pub use dashboard_panel::{

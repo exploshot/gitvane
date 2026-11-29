@@ -24,8 +24,8 @@ use crate::model::{
     rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{
-    CardActions, CardFold, CardReview, ConstellationCard, LineComment,
-    constellation_card, empty_state,
+    CardActions, CardFold, CardReview, ConstellationCard, LineComment, constellation_card,
+    empty_state,
 };
 use crate::theme;
 use review_analysis::WalkUnit;

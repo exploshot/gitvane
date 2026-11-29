@@ -28,14 +28,13 @@ pub fn constellation_fold_closed(total: usize) -> String {
 }
 
 pub fn constellation_stack_caption(hunks: usize) -> String {
-    let noun = if hunks == 1 { "hunk" } else { "hunks" };
-    format!("{hunks} {noun} in this stack")
+    format!("{} in this stack", super::plural(hunks, "hunk", "hunks"))
 }
 
 pub const CONSTELLATION_HUNK_COLLAPSE: &str = "\u{25b4} Show fewer lines";
 
 pub fn constellation_more_lines(count: usize) -> String {
-    format!("\u{25be} Show {count} more lines")
+    format!("\u{25be} Show {} more", super::plural(count, "line", "lines"))
 }
 
 pub fn relation_label(kind: ReviewRelationKind) -> &'static str {

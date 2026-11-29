@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use gpui::SharedString;
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
 use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
+use unicode_width::UnicodeWidthStr;
 
 use crate::copy;
 use crate::model::edge_router::{CORNER_RADIUS_PX, route_edges};
@@ -59,13 +60,17 @@ const DASH_GENERATED: Dash = (12.0, 4.0);
 const DASH_CONFIG: Dash = (2.0, 4.0);
 const DASH_SIBLING: Dash = (2.0, 2.0);
 
+pub fn diff_text(content: &str) -> String {
+    content.trim_end_matches(['\r', '\n']).replace('\t', &" ".repeat(theme::DIFF_TAB_WIDTH))
+}
+
 pub fn wrapped_rows(content: &str) -> usize {
     let columns =
         ((CODE_COLUMN_PX / (theme::DIFF_FONT_PX * theme::DIFF_CHAR_ADVANCE_RATIO)) as usize).max(1);
     let mut rows = 1;
     let mut used = 0;
-    for word in content.trim_end_matches(['\r', '\n']).split_inclusive(' ') {
-        let length = word.chars().count();
+    for word in diff_text(content).split_inclusive(' ') {
+        let length = word.width();
         if used + length <= columns {
             used += length;
         } else if length <= columns {

@@ -11,7 +11,7 @@ use crate::element_ids::{
     constellation_card_id, constellation_line_id, constellation_reviewed_id, constellation_title_id,
 };
 use crate::model::{
-    CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect,
+    CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, diff_text,
     syntax_language, wrapped_rows,
 };
 use crate::molecules::{icon_label, review_mark_toggle};
@@ -116,7 +116,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
         let row = div().flex_none().h(px(height)).flex().child(wrapped_diff_line(
             &[line.new_lineno.or(line.old_lineno)],
             Some(line.origin),
-            SharedString::from(line.content.trim_end_matches(['\r', '\n']).to_owned()),
+            SharedString::from(diff_text(&line.content)),
             &emphasis,
         ));
         let row = match &props.actions.comment {
@@ -201,7 +201,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
     let palette = theme::palette();
     let node = props.node;
     let far = props.level == DetailLevel::Far && props.lines.is_none();
-    let full_title = copy::numbered_step_title(node.step, &node.title);
+    let full_title = SharedString::from(copy::numbered_step_title(node.step, &node.title));
     let title = div()
         .flex_none()
         .min_w_0()
@@ -216,7 +216,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .text_color(rgb(palette.text))
         .id(constellation_title_id(props.index))
         .hint(full_title.clone())
-        .child(SharedString::from(full_title));
+        .child(full_title);
     let heading = div()
         .flex()
         .flex_none()

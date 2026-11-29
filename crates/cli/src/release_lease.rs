@@ -37,7 +37,6 @@ const RETIRED_PREFIX: &str = ".retired-";
 const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const CURRENT_NAME: &str = "current";
-const LAUNCH_EXEC_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const LEASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
@@ -264,15 +263,14 @@ fn launch_locked_current(executable: &Path, releases: &Path, deadline: Instant) 
     let mut command = Command::new(binary);
     command
         .args(std::env::args_os().skip(1))
-        .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string())
-        .env(
+        .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string());
+    let error = loop {
+        command.env(
             LEASE_BUDGET_ENV,
             deadline.saturating_duration_since(Instant::now()).as_millis().to_string(),
         );
-    let exec_deadline = Instant::now() + LAUNCH_EXEC_TIMEOUT;
-    let error = loop {
         let error = command.exec();
-        if error.kind() != ErrorKind::ExecutableFileBusy || Instant::now() >= exec_deadline {
+        if error.kind() != ErrorKind::ExecutableFileBusy || Instant::now() >= deadline {
             break error;
         }
         std::thread::sleep(POLL_INTERVAL);

@@ -155,6 +155,7 @@ mod pull_request_checkout;
 mod review_drafts;
 mod review_hotspots;
 
+const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
 const HEAD_REVISION: &str = "HEAD";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const WATCH_OWNER: &str = "gitvane-gpui";
@@ -1647,28 +1648,26 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         sha: String,
-    ) -> RuntimeFuture<Vec<CommitNode>> {
+    ) -> RuntimeFuture<(Vec<CommitNode>, bool)> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let head = resolve_head(&session, &path).await?;
-            let tip = session
-                .load(path.clone(), ReadOperation::ResolveRevision { revision: sha })
-                .await?
-                .into_resolve_revision()?;
             let operation = ReadOperation::LogPage {
                 request: GraphPageRequest {
                     seed_filter: Some(GraphSeedFilter { hidden_refs: vec![head], solo_ref: None }),
                     pinned_sha: None,
                     cursor: None,
-                    limit: git_engine::GraphPageLimits::default().max_page_nodes,
+                    limit: COMMIT_LIST_PAGE_LIMIT,
                 },
-                positive_refs: vec![tip],
+                positive_refs: vec![sha],
                 filter: git_engine::LogFilter::default(),
                 graph: false,
                 oneline: false,
                 cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
             };
-            Ok(session.load(path, operation).await?.into_log_page()?.nodes)
+            let page = session.load(path, operation).await?.into_log_page()?;
+            let more = page.has_more || page.truncation.is_some();
+            Ok((page.nodes, more))
         })
     }
 

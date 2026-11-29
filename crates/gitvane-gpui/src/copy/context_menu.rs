@@ -36,8 +36,9 @@ pub fn commits_ahead_none(sha: &str) -> String {
     format!("{sha} adds no commits beyond HEAD")
 }
 
-pub fn commits_ahead_summary(sha: &str, count: usize) -> String {
-    format!("{} in {sha} but not in HEAD", plural(count, "commit", "commits"))
+pub fn commits_ahead_summary(sha: &str, count: usize, more: bool) -> String {
+    let prefix = if more { "First " } else { "" };
+    format!("{prefix}{} in {sha} but not in HEAD", plural(count, "commit", "commits"))
 }
 
 pub const JOB_FINDING_CONTAINING_BRANCHES: &str = "Finding branches containing the commit";

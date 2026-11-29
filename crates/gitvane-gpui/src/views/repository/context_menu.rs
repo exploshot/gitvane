@@ -309,13 +309,13 @@ impl RepositoryView {
             listing,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(commits) => {
+                Ok((commits, more)) => {
                     let lines: Vec<String> = commits
                         .into_iter()
                         .map(|commit| format!("{} {}", short_oid(&commit.sha), commit.summary))
                         .collect();
                     let short = short_oid(&sha);
-                    let summary = copy::commits_ahead_summary(&short, lines.len());
+                    let summary = copy::commits_ahead_summary(&short, lines.len(), more);
                     view.announce_list(copy::commits_ahead_none(&short), summary, lines, cx)
                 }
                 Err(error) => view.report_operation_error(copy::COMMITS_AHEAD_FAILED, &error, cx),

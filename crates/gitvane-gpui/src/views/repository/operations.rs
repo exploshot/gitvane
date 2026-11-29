@@ -38,7 +38,6 @@ impl RepositoryView {
             match outcome {
                 Ok(sessions) => {
                     view.operations.sessions = sessions;
-                    cx.notify();
                 }
                 Err(error) => view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx),
             }
@@ -52,7 +51,6 @@ impl RepositoryView {
                 Ok(recoveries) => {
                     view.operations.recoveries = recoveries;
                     view.operations.abort_confirmation = None;
-                    cx.notify();
                 }
                 Err(error) => view.report_operation_error(copy::RECOVERIES_LOAD_FAILED, &error, cx),
             }

@@ -494,13 +494,18 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let opening = self.runtime.open_workdir_file(self.shown_path(), path, action);
-        self.spawn_tracked(copy::JOB_OPENING_WORKING_FILE, opening, cx, |view, outcome, cx| {
-            if let Err(error) = outcome {
-                view.messages.update(cx, |messages, cx| {
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if let Err(error) =
+                track(&jobs, &messages, copy::JOB_OPENING_WORKING_FILE, opening, cx).await
+            {
+                messages.update(cx, |messages, cx| {
                     messages.push_error(copy::WORKDIR_FILE_FAILED, &error, cx)
                 });
             }
-        });
+        })
+        .detach();
     }
 
     pub(super) fn open_file_menu(

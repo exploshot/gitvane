@@ -22,15 +22,13 @@ const STORAGE_ROW_TITLES: [&str; 4] = [
     copy::STORAGE_SESSION_ROWS,
 ];
 
-const APPEARANCE_EFFECTS: [(&str, fn(&str) -> Option<&'static str>); 2] =
+type EffectDescriber = fn(&str) -> Option<&'static str>;
+
+const APPEARANCE_EFFECTS: [(&str, EffectDescriber); 2] =
     [("appearance.density", copy::effect_density), ("appearance.theme", copy::effect_theme)];
-const WORKTREE_FALLBACKS: [(&str, &str, &str); 2] = [
-    (
-        "worktrees.defaultParentTemplate",
-        copy::EFFECT_WORKTREE_PARENT,
-        copy::EFFECT_WORKTREE_PARENT_DEFAULT,
-    ),
-    ("worktrees.branchPrefix", copy::EFFECT_WORKTREE_PREFIX, copy::EFFECT_WORKTREE_PREFIX_NONE),
+const WORKTREE_FALLBACKS: [(&str, &str); 2] = [
+    ("worktrees.defaultParentTemplate", copy::EFFECT_WORKTREE_PARENT_DEFAULT),
+    ("worktrees.branchPrefix", copy::EFFECT_WORKTREE_PREFIX_NONE),
 ];
 
 const GENERIC_CATEGORIES: [SettingCategory; 7] = [
@@ -102,14 +100,18 @@ fn display_text(key: &'static str, display: &SettingDisplay) -> Result<String> {
     }
 }
 
+fn is_blank(display: &SettingDisplay) -> bool {
+    match display {
+        SettingDisplay::UnsetToggle | SettingDisplay::UnsetText => true,
+        SettingDisplay::Text(text) => text.is_empty(),
+        _ => false,
+    }
+}
+
 fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Vec<String>> {
     model
         .scope_rows(category)
-        .filter(|row| match &row.display {
-            SettingDisplay::UnsetToggle | SettingDisplay::UnsetText => false,
-            SettingDisplay::Text(text) => !text.is_empty(),
-            _ => true,
-        })
+        .filter(|row| !is_blank(&row.display))
         .map(|row| {
             display_text(row.descriptor.key, &row.display).map(|text| match row.display {
                 SettingDisplay::Number {
@@ -138,15 +140,13 @@ fn appearance_lines(model: &SettingsModel) -> Result<Vec<String>> {
 fn worktree_lines(model: &SettingsModel) -> Result<Vec<String>> {
     let mut lines = category_lines(model, SettingCategory::Worktrees)?;
     for row in model.scope_rows(SettingCategory::Worktrees) {
-        let unset = match &row.display {
-            SettingDisplay::Text(text) => text.is_empty(),
-            SettingDisplay::UnsetText => true,
-            _ => false,
-        };
-        if let Some((_, label, fallback)) =
-            WORKTREE_FALLBACKS.iter().find(|(key, ..)| *key == row.descriptor.key).filter(|_| unset)
+        if !is_blank(&row.display) {
+            continue;
+        }
+        if let Some((_, fallback)) =
+            WORKTREE_FALLBACKS.iter().find(|(key, _)| *key == row.descriptor.key)
         {
-            lines.push(copy::effect_line(label, fallback));
+            lines.push(copy::effect_line(row.descriptor.label, fallback));
         }
     }
     Ok(lines)
@@ -281,10 +281,12 @@ fn page_cards(
             heading: copy::EFFECT_ACCOUNTS,
             lines: vec![copy::effect_accounts(rows.len())],
         }]),
-        (ManagedPage::EngineRemotes, _) => Ok(vec![EffectCard {
-            heading: copy::SIGNING_EFFECTIVE_GROUP,
-            lines: engine_lines(inputs, state)?,
-        }]),
+        (ManagedPage::EngineRemotes, _) if inputs.model.scope() == SettingScope::Repository => {
+            Ok(vec![EffectCard {
+                heading: copy::SIGNING_EFFECTIVE_GROUP,
+                lines: engine_lines(inputs, state)?,
+            }])
+        }
         (ManagedPage::About, ManagedState::Loaded(rows)) => storage_cards(rows),
         _ => Ok(Vec::new()),
     }

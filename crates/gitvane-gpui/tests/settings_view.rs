@@ -860,8 +860,13 @@ fn live_effect_has_one_line_per_global_row_of_each_category() {
         dropped_blank |= model.scope_rows(category).count() > expected;
         assert_eq!(cards.len(), 1, "{category:?}");
         assert_eq!(cards[0].heading, copy::category_label(category));
-        let session_lines = usize::from(matches!(category, SettingCategory::General));
-        assert_eq!(cards[0].lines.len(), expected + session_lines, "{category:?}");
+        let aside_lines = match category {
+            SettingCategory::General => 1,
+            SettingCategory::Appearance => 2,
+            SettingCategory::Worktrees => model.scope_rows(category).count() - expected,
+            _ => 0,
+        };
+        assert_eq!(cards[0].lines.len(), expected + aside_lines, "{category:?}");
         populated += cards[0].lines.len();
     }
     assert!(populated >= EFFECT_CATEGORIES.len());
@@ -904,7 +909,7 @@ fn live_effect_is_empty_while_settings_are_unavailable_and_for_uncarded_pages() 
 }
 
 #[test]
-fn live_effect_omits_accounts_and_counts_shortcuts() {
+fn live_effect_counts_accounts_and_shortcuts() {
     let loaded = model(None);
     let accounts = ManagedState::Loaded(Vec::new());
     let cards = live_effect(&effect_inputs(
@@ -914,7 +919,8 @@ fn live_effect_omits_accounts_and_counts_shortcuts() {
         None,
     ))
     .expect("cards");
-    assert!(cards.is_empty());
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].lines, vec![copy::effect_accounts(0)]);
     let keyboard =
         live_effect(&effect_inputs(&loaded, Some(SettingCategory::Keyboard), None, None))
             .expect("cards");

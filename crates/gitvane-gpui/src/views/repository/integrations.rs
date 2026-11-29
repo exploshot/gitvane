@@ -37,7 +37,7 @@ impl FollowUps for SetupFollowUps {
 pub(super) struct IntegrationsState {
     form: AccountForm,
     backend: Option<ManagedBackend>,
-    remaining: Option<TrackerConnection>,
+    pub(super) remaining: Option<TrackerConnection>,
 }
 
 impl IntegrationsState {
@@ -72,7 +72,6 @@ impl RepositoryView {
     }
 
     pub(super) fn load_integrations(&mut self, cx: &mut Context<Self>) {
-        self.integrations.remaining = None;
         let reading = self.runtime.provider_accounts();
         self.spawn_settings_read(
             copy::JOB_LOADING_ACCOUNTS,
@@ -138,13 +137,7 @@ impl RepositoryView {
                 &self.settings_handler(cx),
             );
             v_flex()
-                .child(tracker_connect(
-                    form,
-                    trackers,
-                    true,
-                    self.integrations.remaining.is_some(),
-                    &on_action,
-                ))
+                .child(tracker_connect(form, trackers, true, self.remaining_listed(), &on_action))
                 .child(account_connect(form, form.visible(false), None, [], &on_action))
         })
     }
@@ -294,6 +287,13 @@ impl RepositoryView {
     pub(super) fn remove_tracker(&mut self, connection_id: &str, cx: &mut Context<Self>) {
         let tracker = self.settings.tracker(connection_id).cloned();
         self.disconnect_tracker(tracker, cx);
+    }
+
+    fn remaining_listed(&self) -> bool {
+        self.integrations
+            .remaining
+            .as_ref()
+            .is_some_and(|tracker| self.settings.tracker(&tracker.connection_id).is_some())
     }
 
     fn remove_remaining(&mut self, cx: &mut Context<Self>) {

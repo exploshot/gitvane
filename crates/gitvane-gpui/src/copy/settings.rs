@@ -44,7 +44,7 @@ pub fn number_rejection(reason: &str, text: &str, range: &str) -> String {
     format!("{reason}: {text} ({range})")
 }
 
-pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Default";
+pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
 pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
 pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";
 pub const SETTINGS_UNAVAILABLE: &str = "Settings are unavailable";
@@ -148,14 +148,14 @@ fn global_category_description(category: SettingCategory) -> &'static str {
     }
 }
 
-pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> &'static str {
+pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Option<&'static str> {
     match (page, scope) {
-        (ManagedPage::EngineRemotes, SettingScope::Global) => "Approved remote hosts",
-        (ManagedPage::EngineRemotes, SettingScope::Repository) => "Repository remotes",
-        (ManagedPage::ModelProviders, _) => "Providers and accounts",
-        (ManagedPage::GuestImage, _) => "Image status",
-        (ManagedPage::About, _) => "This installation",
-        (ManagedPage::GitAccounts, _) | (ManagedPage::UserLayers, _) => SETTINGS_TITLE,
+        (ManagedPage::EngineRemotes, SettingScope::Global) => Some("Approved remote hosts"),
+        (ManagedPage::EngineRemotes, SettingScope::Repository) => Some("Repository remotes"),
+        (ManagedPage::ModelProviders, _) => Some("Providers and accounts"),
+        (ManagedPage::GuestImage, _) => Some("Image status"),
+        (ManagedPage::About, _) => Some("This installation"),
+        (ManagedPage::GitAccounts, _) | (ManagedPage::UserLayers, _) => None,
     }
 }
 

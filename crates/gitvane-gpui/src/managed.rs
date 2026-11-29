@@ -496,16 +496,13 @@ impl ManagedBackend {
                             Ok(consent_rows(grants.as_ref()))
                         }
                         SettingScope::Repository => {
-                            let loaded = match repository {
-                                Some(path) => Some((
-                                    path.clone(),
-                                    runtime.load(path, StartupClock::start()).await?,
-                                )),
+                            let data = match &repository {
+                                Some(path) => {
+                                    Some(runtime.load(path, StartupClock::start()).await?)
+                                }
                                 None => None,
                             };
-                            let repository =
-                                loaded.as_ref().map(|(path, data)| (path.as_path(), data));
-                            Ok(repository_engine_rows(repository))
+                            Ok(repository_engine_rows(repository.as_deref().zip(data.as_ref())))
                         }
                     }
                 }

@@ -22,13 +22,14 @@ const STORAGE_ROW_TITLES: [&str; 4] = [
     copy::STORAGE_SESSION_ROWS,
 ];
 
-const GENERIC_CATEGORIES: [SettingCategory; 6] = [
+const GENERIC_CATEGORIES: [SettingCategory; 7] = [
     SettingCategory::General,
     SettingCategory::Appearance,
     SettingCategory::Performance,
     SettingCategory::Agents,
     SettingCategory::Sandboxing,
     SettingCategory::Worktrees,
+    SettingCategory::Git,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +94,11 @@ fn display_text(key: &'static str, display: &SettingDisplay) -> Result<String> {
 fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Vec<String>> {
     model
         .scope_rows(category)
-        .filter(|row| !matches!(row.display, SettingDisplay::UnsetText))
+        .filter(|row| match &row.display {
+            SettingDisplay::UnsetText => false,
+            SettingDisplay::Text(text) => !text.is_empty(),
+            _ => true,
+        })
         .map(|row| {
             display_text(row.descriptor.key, &row.display).map(|text| match row.display {
                 SettingDisplay::Number {
@@ -172,7 +177,6 @@ fn category_cards(inputs: &EffectInputs<'_>, category: SettingCategory) -> Resul
                 lines: signing_lines(inputs.model)?,
             }])
         }
-        SettingCategory::Git => Ok(vec![category_card(inputs, category)?]),
         SettingCategory::Keyboard => Ok(vec![EffectCard {
             heading: copy::EFFECT_SHORTCUTS,
             lines: vec![inputs.shortcuts.to_string(), copy::EFFECT_KEYBOARD.to_owned()],

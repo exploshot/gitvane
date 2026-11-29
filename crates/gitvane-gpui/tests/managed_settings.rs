@@ -20,9 +20,9 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
     AccountAction, AccountField, AccountForm, AccountRequest, LayerField, LayerForm, Listing,
     ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, ModelBusy,
-    RepositoryData, RepositoryTarget, SignInAvailability, about_rows, agent_status_rows, cli_gate,
-    consent_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
-    repository_engine_rows,
+    RepositoryData, RepositoryTarget, SettingsDestination, SignInAvailability, about_rows,
+    agent_status_rows, cli_gate, consent_rows, git_account_rows, guest_layer_rows, layer_rows,
+    model_provider_rows, repository_engine_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -40,7 +40,7 @@ use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
 use shared_types::settings_schema::{
     AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SETTING_DESCRIPTORS, SettingCategory,
-    SettingOption, SettingScope,
+    SettingOption,
 };
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
@@ -621,7 +621,7 @@ fn show_engine(
 ) -> Vec<ManagedRow> {
     fixture.view.update(cx, |view, cx| {
         view.set_repository(Some(repository.to_path_buf()), cx);
-        view.set_scope(SettingScope::Repository, cx);
+        view.open_at(SettingsDestination::Repository, cx);
         view.select_managed(ManagedPage::EngineRemotes, cx)
     });
     assert!(settle(cx, |cx| loaded_rows(fixture, cx).is_some()));
@@ -664,7 +664,7 @@ fn grant() -> RemoteDeploymentConsentGrant {
 }
 
 #[test]
-fn engine_rows_list_one_revoke_per_grant_and_a_placeholder_without_repository() {
+fn engine_rows_list_one_revoke_per_grant() {
     let granted = RemoteDeploymentConsentList::new(vec![grant()], 0);
     let rows = consent_rows(Some(&granted));
     let revokes: Vec<&ManagedCommand> =
@@ -674,9 +674,9 @@ fn engine_rows_list_one_revoke_per_grant_and_a_placeholder_without_repository() 
         destination: format!("{GRANT_HOST}:{GRANT_PORT}"),
     };
     assert_eq!(revokes, [&begin]);
-    assert_eq!(rows.len(), granted.grants.len() + 1);
+    assert_eq!(rows.len(), granted.grants.len());
     let empty = consent_rows(Some(&RemoteDeploymentConsentList::new(Vec::new(), 0)));
-    assert_eq!(empty.len(), 2);
+    assert_eq!(empty.len(), 1);
     assert!(empty.iter().all(|row| row.actions.is_empty()));
 }
 
@@ -714,12 +714,12 @@ fn engine_rows_disable_push_on_a_detached_head() {
 }
 
 #[gpui::test]
-fn engine_page_without_repository_shows_placeholders_only(cx: &mut TestAppContext) {
+fn global_engine_page_shows_only_the_consent_row(cx: &mut TestAppContext) {
     let (fixture, window_cx) = mount(cx);
     fixture.view.update(window_cx, |view, cx| view.select_managed(ManagedPage::EngineRemotes, cx));
     assert!(settle(window_cx, |cx| loaded_rows(&fixture, cx).is_some()));
     let rows = loaded(&fixture, window_cx);
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 1);
     assert!(rows.iter().all(|row| row.actions.is_empty()));
     assert!(summaries(&fixture, window_cx).is_empty());
 }
@@ -729,7 +729,7 @@ fn push_runs_through_the_runtime_and_reports_the_outcome(cx: &mut TestAppContext
     let (fixture, window_cx) = mount(cx);
     let repositories = repositories(&fixture, None);
     let rows = show_engine(&fixture, &repositories.work, window_cx);
-    assert_eq!(rows.len(), 1 + REPOSITORY_INFO_ROWS + 1);
+    assert_eq!(rows.len(), REPOSITORY_INFO_ROWS + 1);
     assert_eq!(remote_row(&rows).actions.len(), FETCH_AND_PUSH);
     fixture.view.update(window_cx, |view, cx| {
         view.run_managed(ManagedCommand::Push(ORIGIN.to_owned()), cx)

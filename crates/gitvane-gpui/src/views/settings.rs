@@ -1027,9 +1027,11 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub fn set_scope(&mut self, scope: SettingScope, cx: &mut Context<Self>) {
+    fn set_scope(&mut self, scope: SettingScope, cx: &mut Context<Self>) {
         self.commit_editing(cx);
         self.danger_confirming = false;
+        self.outcome.clear();
+        self.engine.clear_revoke();
         self.change_model(|model| model.set_scope(scope), cx);
         match self.managed_page() {
             Some(page) if page.in_scope(scope) => {
@@ -1202,15 +1204,10 @@ impl SettingsView {
             ManagedPage::EngineRemotes => Some(self.engine_section(cx)),
             _ => None,
         };
-        let body = match page {
-            ManagedPage::UserLayers => self.layers_section(entries, cx),
-            ManagedPage::GitAccounts => div().children(entries),
-            _ => settings_group(
-                copy::page_section_title(page, self.model.scope()),
-                None,
-                None,
-                entries,
-            ),
+        let body = match (page, copy::page_section_title(page, self.model.scope())) {
+            (ManagedPage::UserLayers, _) => self.layers_section(entries, cx),
+            (_, Some(title)) => settings_group(title, None, None, entries),
+            (_, None) => div().children(entries),
         };
         div()
             .debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())

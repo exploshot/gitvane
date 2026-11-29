@@ -1,7 +1,10 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 
-use crate::atoms::{ActionHandler, action_click, edit_action, muted_text, text_action, text_input};
+use crate::atoms::{
+    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, text_action,
+    text_input,
+};
 use crate::copy;
 use crate::element_ids::{
     LAYER_BUILD_ID, LAYER_BUILD_SELECTOR, LAYER_REFRESH_ID, LAYER_SOURCE_ID, layer_field_id,
@@ -57,10 +60,21 @@ pub fn layer_build(
         settings_group(
             copy::LAYER_NEW,
             None,
-            Some(layer_action(LAYER_BUILD_ID, copy::LAYER_BUILD, LayerAction::Build, on_action)),
-            form.fields().map(|field| {
-                div().py_3().child(field_row(form, field, on_action)).into_any_element()
-            }),
+            None,
+            form.fields()
+                .map(|field| {
+                    div().py_3().child(field_row(form, field, on_action)).into_any_element()
+                })
+                .chain([div()
+                    .py_3()
+                    .child(button(
+                        ButtonKind::Primary,
+                        LAYER_BUILD_ID,
+                        copy::LAYER_BUILD,
+                        true,
+                        action_click(on_action, LayerAction::Build),
+                    ))
+                    .into_any_element()]),
         )
         .into_any_element(),
         settings_group(

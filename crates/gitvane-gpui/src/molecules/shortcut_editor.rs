@@ -1,7 +1,10 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div};
 
-use crate::atoms::{ActionHandler, action_click, muted_text, text_action};
+use crate::atoms::{
+    ActionHandler, IconButtonKind, IconName, action_click, icon_button, keycaps, muted_text,
+    text_action,
+};
 use crate::copy;
 use crate::element_ids::setting_control_id;
 use crate::molecules::label_actions_row;
@@ -21,19 +24,26 @@ pub type ShortcutHandler = ActionHandler<ShortcutCommand>;
 
 fn action(
     entry: &ShortcutEntry,
+    glyph: IconName,
     label: &'static str,
     command: ShortcutCommand,
     handler: &ShortcutHandler,
 ) -> AnyElement {
-    text_action(setting_control_id(entry.id, label), label, true, action_click(handler, command))
-        .into_any_element()
+    icon_button(
+        setting_control_id(entry.id, label),
+        glyph,
+        label,
+        IconButtonKind::Compact { enabled: true },
+        action_click(handler, command),
+    )
+    .into_any_element()
 }
 
-fn chord_label(entry: &ShortcutEntry, recording: bool, platform: Platform) -> String {
+fn binding(entry: &ShortcutEntry, recording: bool, platform: Platform) -> AnyElement {
     match (&entry.chord, recording) {
-        (_, true) => copy::SETTINGS_SHORTCUT_RECORDING.to_owned(),
-        (Some(chord), false) => chord.label(platform).to_string(),
-        (None, false) => copy::SETTINGS_SHORTCUT_UNBOUND.to_owned(),
+        (_, true) => muted_text(copy::SETTINGS_SHORTCUT_RECORDING).into_any_element(),
+        (Some(chord), false) => keycaps(chord.tokens(platform)).into_any_element(),
+        (None, false) => muted_text(copy::SETTINGS_SHORTCUT_UNBOUND).into_any_element(),
     }
 }
 
@@ -47,24 +57,24 @@ fn shortcut_row(
         entry.label,
         [
             entry.changed.then(|| muted_text(copy::SETTINGS_SHORTCUT_CHANGED).into_any_element()),
-            Some(
-                muted_text(chord_label(entry, recording == Some(entry.id), platform))
-                    .into_any_element(),
-            ),
+            Some(binding(entry, recording == Some(entry.id), platform)),
             Some(action(
                 entry,
+                IconName::Keyboard,
                 copy::SETTINGS_SHORTCUT_RECORD,
                 ShortcutCommand::Record(entry.id),
                 handler,
             )),
             Some(action(
                 entry,
+                IconName::Undo2,
                 copy::SETTINGS_DEFAULT,
                 ShortcutCommand::Rebind(entry.id, Rebinding::Reset),
                 handler,
             )),
             Some(action(
                 entry,
+                IconName::X,
                 copy::SETTINGS_SHORTCUT_CLEAR,
                 ShortcutCommand::Rebind(entry.id, Rebinding::Clear),
                 handler,

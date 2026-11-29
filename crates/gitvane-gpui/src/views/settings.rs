@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{TryRecvError, channel};
 
+use git_engine::signing::OPENPGP;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -48,7 +49,7 @@ use crate::model::{
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
-    settings_group, settings_groups,
+    settings_group, settings_groups, value_row,
 };
 use crate::organisms::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, SettingsPageHeader, SettingsTreeHead,
@@ -1158,6 +1159,11 @@ impl SettingsView {
         SettingRowHandlers { edit, begin, typed, commit, shortcut }
     }
 
+    fn command_handler(cx: &mut Context<Self>) -> ActionHandler<ManagedCommand> {
+        let entity = cx.entity();
+        Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)))
+    }
+
     fn managed_rows(
         rows: &[ManagedRow],
         extra: &[ManagedRow],
@@ -1165,9 +1171,7 @@ impl SettingsView {
         open_menu: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let entity = cx.entity();
-        let on_command: ActionHandler<ManagedCommand> =
-            Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
+        let on_command = Self::command_handler(cx);
         rows.iter()
             .chain(extra)
             .map(|row| managed_row(row, &on_command, busy, open_menu).into_any_element())
@@ -1194,6 +1198,16 @@ impl SettingsView {
                 vec![muted_row(self.empty_line()).into_any_element()]
             }
             ManagedState::Loaded(_) if page == ManagedPage::GitAccounts => Vec::new(),
+            ManagedState::Loaded(rows) if page == ManagedPage::About => {
+                let on_command = Self::command_handler(cx);
+                rows.iter()
+                    .map(|row| match row.actions.is_empty() {
+                        true => value_row(row).into_any_element(),
+                        false => managed_row(row, &on_command, &self.models.busy, None)
+                            .into_any_element(),
+                    })
+                    .collect()
+            }
             ManagedState::Loaded(rows) => {
                 Self::managed_rows(rows, &self.outcome, &self.models.busy, self.models.menu(), cx)
             }
@@ -1340,15 +1354,25 @@ impl SettingsView {
                 let sections = setting_sections(shown, searching, |row| {
                     setting_row(row, scope, state(row.descriptor.key), &handlers).into_any_element()
                 });
+                let openpgp = page.signing.iter().any(|row| {
+                    matches!(
+                        &row.display,
+                        SettingDisplay::Choice { current, .. }
+                            if row.key == SigningKey::Format && current == OPENPGP
+                    )
+                });
                 let signing = (!page.signing.is_empty()).then(|| {
                     settings_group(
                         copy::SETTINGS_GROUP_SIGNING,
                         None,
                         None,
-                        page.signing.iter().map(|row| {
-                            signing_row(row, state(row.key.config_key()), &handlers)
-                                .into_any_element()
-                        }),
+                        page.signing
+                            .iter()
+                            .filter(|row| openpgp || row.key != SigningKey::GpgProgram)
+                            .map(|row| {
+                                signing_row(row, state(row.key.config_key()), &handlers)
+                                    .into_any_element()
+                            }),
                     )
                     .into_any_element()
                 });

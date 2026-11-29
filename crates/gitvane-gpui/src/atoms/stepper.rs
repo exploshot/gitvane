@@ -1,19 +1,20 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Stateful, Window, div};
 
-use crate::atoms::{ButtonKind, FocusWire, button};
+use crate::atoms::{FocusWire, IconButtonKind, IconName, icon_button};
 use crate::copy;
 use crate::element_ids::setting_control_id;
 
 fn step(
     key: &str,
+    glyph: IconName,
     label: &'static str,
     enabled: bool,
     focus: Option<FocusWire<'_>>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let id = setting_control_id(key, label);
-    let control = button(ButtonKind::Secondary, id.clone(), label, enabled, on_click);
+    let control = icon_button(id.clone(), glyph, label, IconButtonKind::Compact { enabled }, on_click);
     match focus {
         Some((ring, cx)) if enabled => ring.wrap(control, &id, cx),
         _ => control,
@@ -32,7 +33,7 @@ pub fn stepper(
         .flex()
         .items_center()
         .gap_2()
-        .child(step(key, copy::STEPPER_DECREASE, can_decrease, focus, on_decrease))
+        .child(step(key, IconName::Minus, copy::STEPPER_DECREASE, can_decrease, focus, on_decrease))
         .child(field)
-        .child(step(key, copy::STEPPER_INCREASE, can_increase, focus, on_increase))
+        .child(step(key, IconName::Plus, copy::STEPPER_INCREASE, can_increase, focus, on_increase))
 }

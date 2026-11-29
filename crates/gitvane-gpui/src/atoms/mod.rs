@@ -5,6 +5,7 @@ mod count_badge;
 mod diff_line;
 mod icon;
 mod icon_button;
+mod keycap;
 mod input_field;
 mod label;
 mod lane_canvas;
@@ -43,6 +44,7 @@ pub use icon::{
     IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,
 };
 pub use icon_button::{IconButtonKind, icon_button};
+pub use keycap::{keycap, keycaps};
 pub use input_field::{
     CodeEditor, SearchInput, SearchKey, counted_input_field, input_field, search_counter,
     search_key,

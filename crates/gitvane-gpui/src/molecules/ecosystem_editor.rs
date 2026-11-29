@@ -14,7 +14,7 @@ pub fn ecosystem_editor(
     enabled: &[Ecosystem],
     edit: &ActionHandler<SettingEdit>,
 ) -> Div {
-    v_flex().gap_2().children(DEPENDENCY_ECOSYSTEMS.map(|ecosystem| {
+    v_flex().w_full().gap_2().children(DEPENDENCY_ECOSYSTEMS.map(|ecosystem| {
         let change = SettingChange::Ecosystems(ListEdit::Toggle(ecosystem));
         label_actions_row(
             copy::ecosystem_label(ecosystem),

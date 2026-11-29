@@ -155,7 +155,7 @@ pub use issue_hovercard::{card_sections, issue_hovercard, issue_hovercard_loadin
 pub use issue_row::{IssueMenu, issue_headings, issue_row};
 pub use issue_text::{IssueHover, IssueOpen, issue_links, issue_ranges, issue_text};
 pub use log_box::{LogLine, log_box};
-pub use managed_row::managed_row;
+pub use managed_row::{managed_row, value_row};
 pub use menu_row::{
     ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,
     menu_separator, reason_menu_row,

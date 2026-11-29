@@ -21,11 +21,20 @@ pub fn settings_row_frame(
     div()
         .debug_selector(move || selector.clone())
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap_4()
+        .gap_x_4()
+        .gap_y_2()
         .py_3()
-        .child(v_flex().gap_1().min_w_0().children(details))
+        .child(
+            v_flex()
+                .flex_grow()
+                .flex_basis(px(theme::SETTINGS_ROW_DETAIL_BASIS_PX))
+                .gap_1()
+                .min_w_0()
+                .children(details),
+        )
         .child(div().flex().items_center().gap_3().children(controls))
 }
 
@@ -53,7 +62,7 @@ pub fn setting_row_frame(
     let column = if meta.stacked {
         column.w_full().justify_start()
     } else {
-        column.flex_shrink_0().justify_end().w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
+        column.flex_shrink_0().justify_end().min_w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
     };
     let bar: Hsla =
         if meta.modified { rgb(theme::palette().accent).into() } else { gpui::transparent_black() };

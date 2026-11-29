@@ -63,7 +63,7 @@ fn choice_control(
     enabled: bool,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    div().flex().flex_wrap().gap_2().children(options.iter().map(|option| {
+    div().flex().whitespace_nowrap().gap_2().children(options.iter().map(|option| {
         let gate = cli_gate(key, option.value, status);
         let selected = option.value == current;
         let id = setting_control_id(key, option.value);
@@ -193,6 +193,7 @@ fn control(
             set_click(&handlers.edit, key, SettingValue::Toggle(!on)),
         )),
         SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
+        SettingDisplay::Choice { options: [only], .. } => div().child(muted_text(only.label)),
         SettingDisplay::Choice { options, current } => {
             choice_control(key, options, current, state.agent_status, enabled, handlers)
         }
@@ -228,7 +229,10 @@ fn origin_tag(row: &SettingRow, scope: SettingScope) -> Option<&'static str> {
 fn is_wide(display: &SettingDisplay) -> bool {
     !matches!(
         display,
-        SettingDisplay::Toggle(_) | SettingDisplay::UnsetToggle | SettingDisplay::Choice { .. }
+        SettingDisplay::Toggle(_)
+            | SettingDisplay::UnsetToggle
+            | SettingDisplay::Choice { .. }
+            | SettingDisplay::Ecosystems(_)
     )
 }
 

@@ -21,6 +21,7 @@ use crate::molecules::{
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub fn dependency_row(row: &DependencyRowView) -> Div {
     let selector = dependency_row_selector(&row.path);
@@ -124,7 +125,7 @@ fn table_body(
     window: std::ops::Range<usize>,
     items: impl Iterator<Item = AnyElement>,
 ) -> Div {
-    div().flex().flex_col().flex_1().min_h_0().child(header).child(virtual_list(
+    v_flex().flex_1().min_h_0().child(header).child(virtual_list(
         DEPENDENCIES_LIST_ID,
         props.scroll,
         total,

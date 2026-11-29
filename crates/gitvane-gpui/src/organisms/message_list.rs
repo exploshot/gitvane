@@ -18,6 +18,7 @@ use crate::molecules::{
     message_text, repeat_badge,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 fn severity_color(severity: MessageSeverity) -> u32 {
     match severity {
@@ -160,9 +161,7 @@ pub fn message_list(
             icon_empty_state(IconName::MessageSquare, copy::MESSAGES_EMPTY, MESSAGE_EMPTY_SELECTOR)
         }))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap(px(theme::MESSAGE_LIST_GAP_PX))
                 .children(rows.iter().map(|row| entry_row(row, centre))),
         )

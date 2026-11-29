@@ -17,6 +17,7 @@ use crate::element_ids::{
 use crate::model::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 use crate::molecules::{field_row, focus_segment, labeled_input, segmented_control};
 use crate::theme;
+use gpui_base::v_flex;
 
 const BASE64_GROUP_CHARS: usize = 4;
 const BASE64_GROUP_BYTES: usize = 3;
@@ -88,9 +89,7 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
             )
         })
         .collect();
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             div()
@@ -148,10 +147,8 @@ fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
         .iter()
         .map(|line| log_row(SharedString::from(line.clone())).into_any_element())
         .collect();
-    div().flex().flex_col().gap_1().child(meta_text(copy::FEEDBACK_LOG_PREVIEW)).child(
-        div()
-            .flex()
-            .flex_col()
+    v_flex().gap_1().child(meta_text(copy::FEEDBACK_LOG_PREVIEW)).child(
+        v_flex()
             .h(px(theme::FEEDBACK_LOG_VIEWPORT_PX))
             .px_2()
             .rounded_md()
@@ -172,9 +169,7 @@ fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
 fn attachments_section(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
     let idle = form.pending() == FeedbackPending::Idle;
     let can_add = idle && form.attachment_slots() > 0;
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .child(section_title(copy::FEEDBACK_ATTACHMENTS))
         .child(

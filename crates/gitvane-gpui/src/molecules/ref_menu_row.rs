@@ -10,6 +10,7 @@ use crate::element_ids::{graph_ref_action_id, graph_ref_row_id, graph_ref_row_se
 use crate::model::{GraphRefAction, GraphRefView};
 use crate::molecules::menu_highlight;
 use crate::theme;
+use gpui_base::v_flex;
 
 fn current_pill() -> Div {
     let color = theme::palette().success;
@@ -65,7 +66,7 @@ pub fn ref_menu_row(
         .text_color(rgb(palette.text))
         .child(icon_sized(ref_glyph(entry.kind), IconSize::Chip, text))
         .child(
-            div().flex().flex_col().flex_1().min_w_0().child(div().truncate().child(title)).child(
+            v_flex().flex_1().min_w_0().child(div().truncate().child(title)).child(
                 div()
                     .truncate()
                     .text_size(px(theme::GRAPH_MENU_DETAIL_TEXT_PX))

@@ -4,6 +4,7 @@ use gpui::{Div, SharedString, div, px, rgb, rgba};
 use crate::atoms::{BadgeTone, IconName, IconSize, icon_sized, meta_text};
 use crate::model::TimelineRow;
 use crate::theme;
+use gpui_base::v_flex;
 
 fn node_icon(tone: BadgeTone) -> IconName {
     match tone {
@@ -34,7 +35,7 @@ fn timeline_row(row: &TimelineRow, last: bool) -> Div {
     div()
         .flex()
         .gap(px(theme::AGENT_TIMELINE_GAP_PX))
-        .child(div().flex().flex_col().flex_none().items_center().child(node).child(rail))
+        .child(v_flex().flex_none().items_center().child(node).child(rail))
         .child(
             div()
                 .flex()
@@ -45,9 +46,7 @@ fn timeline_row(row: &TimelineRow, last: bool) -> Div {
                 .gap_2()
                 .pb(px(theme::AGENT_TIMELINE_GAP_PX))
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    v_flex()
                         .min_w_0()
                         .child(
                             div().text_sm().truncate().child(SharedString::from(row.label.clone())),
@@ -62,8 +61,5 @@ fn timeline_row(row: &TimelineRow, last: bool) -> Div {
 
 pub fn timeline_rows(rows: &[TimelineRow]) -> Div {
     let last = rows.len().saturating_sub(1);
-    div()
-        .flex()
-        .flex_col()
-        .children(rows.iter().enumerate().map(|(index, row)| timeline_row(row, index == last)))
+    v_flex().children(rows.iter().enumerate().map(|(index, row)| timeline_row(row, index == last)))
 }

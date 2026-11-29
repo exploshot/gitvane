@@ -8,6 +8,7 @@ use crate::copy;
 use crate::element_ids::FILE_LIST_TRUNCATED_SELECTOR;
 use crate::molecules::empty_state;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type RowContext = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
 
@@ -23,8 +24,8 @@ pub fn file_selector<'a, A: Clone + 'static>(
     let truncation = (shown.len() > theme::SOURCE_LIST_MAX_ROWS)
         .then(|| empty_state(copy::FILE_LIST_TRUNCATED, None, FILE_LIST_TRUNCATED_SELECTOR));
     shown.truncate(theme::SOURCE_LIST_MAX_ROWS);
-    div().flex().flex_col().gap_1().children(truncation).children(
-        shown.into_iter().enumerate().map(|(index, title)| {
+    v_flex().gap_1().children(truncation).children(shown.into_iter().enumerate().map(
+        |(index, title)| {
             let id = id_for(index);
             let selector_id = id.clone();
             let context = on_context.cloned();
@@ -44,6 +45,6 @@ pub fn file_selector<'a, A: Clone + 'static>(
                         context(index, event.position, cx)
                     })
                 })
-        }),
-    )
+        },
+    ))
 }

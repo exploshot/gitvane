@@ -16,6 +16,7 @@ use crate::element_ids::{
 use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn account_menu(
     open: bool,
@@ -39,9 +40,7 @@ fn account_menu(
     .debug_selector(|| RAIL_ACCOUNT_ID.to_owned())
     .hint(copy::ACCOUNT_MENU);
     let panel = open.then(|| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .p(px(theme::MENU_PADDING_PX))
             .children(accounts.iter().enumerate().map(|(index, (kind, login))| {
                 div()
@@ -82,9 +81,7 @@ pub fn icon_rail(
     let item = |page: ShellPage, id: &'static str, name: IconName, selected: bool| {
         rail_item(id, name, selected).cursor_pointer().on_click(action_click(on_select, page))
     };
-    let rail = div()
-        .flex()
-        .flex_col()
+    let rail = v_flex()
         .items_center()
         .gap_2()
         .w(px(theme::RAIL_WIDTH_PX))

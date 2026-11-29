@@ -4,6 +4,7 @@ use gpui::{App, Div, FocusHandle, MouseDownEvent, SharedString, Window, div};
 use crate::atoms::{ClickHandler, IconButtonKind, IconName, focus_ring, icon, icon_button};
 use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct OverflowItem {
     pub id: SharedString,
@@ -46,8 +47,7 @@ pub fn overflow_menu(
     if items.is_empty() {
         return None;
     }
-    let panel = open
-        .then(|| div().flex().flex_col().children(items.into_iter().map(row)).into_any_element());
+    let panel = open.then(|| v_flex().children(items.into_iter().map(row)).into_any_element());
     let trigger = icon_button(
         trigger_id,
         IconName::Ellipsis,

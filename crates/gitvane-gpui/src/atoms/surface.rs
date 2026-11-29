@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, div, px, rgb, rgba};
 
 use crate::theme;
+use gpui_base::v_flex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceVariant {
@@ -44,9 +45,7 @@ pub fn surface_style(variant: SurfaceVariant) -> SurfaceStyle {
 
 pub fn surface(variant: SurfaceVariant) -> Div {
     let style = surface_style(variant);
-    let base = div()
-        .flex()
-        .flex_col()
+    let base = v_flex()
         .min_w_0()
         .rounded(px(style.radius_px))
         .border(px(theme::PANEL_BORDER_PX))
@@ -70,9 +69,7 @@ pub fn opaque_surface(variant: SurfaceVariant) -> Div {
 }
 
 pub fn dialog_panel(border: u32) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_3()
         .p_4()
         .rounded_md()

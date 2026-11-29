@@ -3,6 +3,7 @@ use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{ClickHandler, hover_wash, meta_text, pressable, selected_wash};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn radio(selected: bool) -> Div {
     let palette = theme::palette();
@@ -43,9 +44,7 @@ pub fn radio_row(
         )
         .child(radio(selected))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .min_w_0()
                 .child(div().text_sm().child(label.into()))
                 .children(detail.map(meta_text)),

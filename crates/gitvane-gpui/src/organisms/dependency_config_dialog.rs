@@ -17,6 +17,7 @@ use crate::model::{
 };
 use crate::molecules::empty_state;
 use crate::theme;
+use gpui_base::v_flex;
 
 fn tabs(dialog: &DependencyConfigDialog, on_action: &ActionHandler<DependencyAction>) -> Div {
     div().flex().flex_wrap().gap_2().children(dialog.sections().iter().enumerate().map(
@@ -33,9 +34,7 @@ fn tabs(dialog: &DependencyConfigDialog, on_action: &ActionHandler<DependencyAct
 
 fn file_block(dialog: &DependencyConfigDialog, file: &ConfigFile) -> Div {
     let path = file.path.as_str();
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             div()

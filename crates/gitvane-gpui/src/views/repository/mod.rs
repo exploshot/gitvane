@@ -117,6 +117,7 @@ use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
 };
 use crate::theme;
+use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
@@ -3898,7 +3899,7 @@ impl RepositoryView {
         );
         let panel = self
             .history_menu_open
-            .then(|| div().flex().flex_col().child(compare_form).child(purge).into_any_element());
+            .then(|| v_flex().child(compare_form).child(purge).into_any_element());
         let menu = dropdown_host(
             icon_button(
                 HISTORY_ACTIONS_ID,
@@ -4504,21 +4505,14 @@ impl RepositoryView {
                 if files.is_none() && detail_pane.is_none() && stash_tabs.is_none() {
                     diff
                 } else {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .children(stash_tabs)
-                        .children(files)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_h_0()
-                                .child(diff.flex_1().min_w_0())
-                                .children(detail_pane),
-                        )
+                    v_flex().flex_1().min_h_0().children(stash_tabs).children(files).child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .child(diff.flex_1().min_w_0())
+                            .children(detail_pane),
+                    )
                 }
             }
         }
@@ -5163,9 +5157,7 @@ impl RepositoryView {
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
-        let history = div()
-            .flex()
-            .flex_col()
+        let history = v_flex()
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -5376,7 +5368,7 @@ impl RepositoryView {
                 .into_any_element(),
             None => content,
         };
-        div().flex().flex_col().flex_1().min_h_0().gap(px(theme::ISLAND_GAP_PX)).child(content)
+        v_flex().flex_1().min_h_0().gap(px(theme::ISLAND_GAP_PX)).child(content)
     }
 }
 

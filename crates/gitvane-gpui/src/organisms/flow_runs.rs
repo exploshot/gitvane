@@ -9,6 +9,7 @@ use crate::element_ids::{
 };
 use crate::model::{FlowAction, FlowLibraryModel, RunFilter};
 use crate::molecules::{empty_state, flow_run_header, flow_run_row, selectable_tab};
+use gpui_base::v_flex;
 
 fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
     let active = model.runs().filter();
@@ -59,7 +60,7 @@ pub fn flow_runs(
     } else if rows.is_empty() {
         empty(model, has_version)
     } else {
-        div().flex().flex_col().flex_1().min_h_0().child(flow_run_header()).child(
+        v_flex().flex_1().min_h_0().child(flow_run_header()).child(
             div()
                 .id(FLOW_RUNS_LIST_ID)
                 .flex()

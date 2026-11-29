@@ -15,6 +15,7 @@ use crate::model::{
 use crate::molecules::{DropdownAlign, dropdown_host, empty_state};
 use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
+use gpui_base::v_flex;
 
 const FILTER_POPOVER_WIDTH_PX: f32 = 520.0;
 
@@ -108,9 +109,7 @@ fn ready(
     on_chip: &dyn Fn(FilterChipTarget) -> ClickHandler,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .flex_1()
         .min_h_0()
         .gap_3()
@@ -192,9 +191,7 @@ pub fn pull_request_centre(
             (ready(view, &inputs, on_filter, on_chip, on_row), view.chips.len())
         }
     };
-    let frame = div()
-        .flex()
-        .flex_col()
+    let frame = v_flex()
         .flex_1()
         .min_h_0()
         .gap_2()

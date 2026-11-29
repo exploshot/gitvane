@@ -14,6 +14,7 @@ use crate::element_ids::{
 };
 use crate::model::{RELEASE_MINIMUM_TAGS, ReleaseAction, ReleaseEnd, ReleaseModel};
 use crate::molecules::{icon_empty_state, option_row, panel_frame};
+use gpui_base::v_flex;
 
 pub type ReleaseHandler = ActionHandler<ReleaseAction>;
 
@@ -24,8 +25,8 @@ fn tag_picker(
     tags: &[String],
     on_action: &ReleaseHandler,
 ) -> Div {
-    div().flex().flex_col().gap_1().child(section_title(title)).children(
-        tags.iter().enumerate().map(|(index, tag)| {
+    v_flex().gap_1().child(section_title(title)).children(tags.iter().enumerate().map(
+        |(index, tag)| {
             option_row(
                 tag.clone(),
                 toggle(
@@ -35,8 +36,8 @@ fn tag_picker(
                     action_click(on_action, ReleaseAction::Pick(end, tag.clone())),
                 ),
             )
-        }),
-    )
+        },
+    ))
 }
 
 fn entry_row(
@@ -61,15 +62,13 @@ fn entry_row(
 }
 
 fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .children(report.groups.is_empty().then(|| {
             icon_empty_state(IconName::Clock, copy::RELEASE_EMPTY, RELEASE_EMPTY_SELECTOR)
         }))
         .children((!report.breaking_changes.is_empty()).then(|| {
-            div().flex().flex_col().child(section_title(copy::RELEASE_BREAKING)).children(
+            v_flex().child(section_title(copy::RELEASE_BREAKING)).children(
                 report
                     .breaking_changes
                     .iter()
@@ -77,9 +76,7 @@ fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div 
             )
         }))
         .children(report.groups.iter().map(|group| {
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .child(section_title(copy::release_group_title(
                     &group.kind,
                     group.scope.as_deref(),

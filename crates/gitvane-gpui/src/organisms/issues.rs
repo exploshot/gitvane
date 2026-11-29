@@ -27,6 +27,7 @@ use crate::molecules::{
     issue_headings, issue_hovercard, issue_row, panel_frame,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
 pub type IssueContext = IssueMenu;
@@ -79,7 +80,7 @@ struct IssueTable<'a> {
 }
 
 fn connection_rows(rows: &[IssueRow], on_action: &IssuesHandler) -> Div {
-    div().flex().flex_col().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
+    v_flex().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
         action_row(
             issue_row_id(index),
             &entry.label,
@@ -100,7 +101,7 @@ fn issue_table(
     scroll: &ScrollHandle,
 ) -> Div {
     let IssueTable { rows, previews, now, card } = table;
-    div().flex().flex_col().gap_1().child(issue_headings()).child(
+    v_flex().gap_1().child(issue_headings()).child(
         div()
             .id(ISSUES_ROWS_ID)
             .flex()
@@ -151,9 +152,7 @@ fn jira_section(
 ) -> Div {
     let JiraInputs { comment, pull_request_url, pull_request_title, busy, can_comment, can_link } =
         inputs;
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(section_title(copy::JIRA_ACTIONS))
         .child(text_action(
@@ -214,9 +213,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
                 .items_start()
                 .justify_between()
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    v_flex()
                         .min_w_0()
                         .child(
                             div()

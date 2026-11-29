@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, div};
+use gpui::{App, Context, Div};
 use shared_errors::Error;
 use shared_types::RepositoryTrackerBinding;
 
@@ -16,6 +16,7 @@ use crate::model::{
 };
 use crate::organisms::{account_connect, tracker_connect, tracker_group};
 use crate::runtime::RuntimeFuture;
+use gpui_base::v_flex;
 
 trait FollowUps {
     fn follow_ups(self) -> SetupFollowUps;
@@ -134,11 +135,13 @@ impl RepositoryView {
                 first_index,
                 &self.settings_handler(cx),
             );
-            div()
-                .flex()
-                .flex_col()
-                .child(tracker_connect(form, trackers, &on_action))
-                .child(account_connect(form, form.visible(false), None, [], &on_action))
+            v_flex().child(tracker_connect(form, trackers, &on_action)).child(account_connect(
+                form,
+                form.visible(false),
+                None,
+                [],
+                &on_action,
+            ))
         })
     }
 

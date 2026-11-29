@@ -13,6 +13,7 @@ use crate::element_ids::{
 use crate::model::{ManagedPage, page_group};
 use crate::molecules::{empty_state, group_heading};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn category_icon(category: SettingCategory) -> IconName {
     match category {
@@ -78,7 +79,7 @@ pub fn settings_nav_group(
     caption: &'static str,
     rows: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
-    div().flex().flex_col().gap_1().child(group_heading(caption, None)).children(rows)
+    v_flex().gap_1().child(group_heading(caption, None)).children(rows)
 }
 
 pub fn settings_tree(

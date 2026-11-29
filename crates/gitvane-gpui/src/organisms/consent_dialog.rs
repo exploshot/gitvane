@@ -12,6 +12,7 @@ use crate::element_ids::{
     CONSENT_RESOURCE_DIGEST_ID, consent_detail_selector,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 fn detail(label: &str, value: String) -> Div {
     let selector = consent_detail_selector(label);
@@ -30,9 +31,7 @@ fn detail(label: &str, value: String) -> Div {
 }
 
 fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(detail(copy::CONSENT_HOST, request.host().to_owned()))
         .children(request.user().map(|user| detail(copy::CONSENT_USER, user.to_owned())))

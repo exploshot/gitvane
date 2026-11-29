@@ -16,6 +16,7 @@ use crate::molecules::{
     hovercard_header, issue_ranges,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct CommitHovercard<'a> {
     pub card: &'a CommitCardView,
@@ -28,7 +29,7 @@ pub struct CommitHovercard<'a> {
 }
 
 fn field(label: &'static str) -> Div {
-    div().flex().flex_col().gap(px(theme::COMMIT_CARD_FIELD_GAP_PX)).child(
+    v_flex().gap(px(theme::COMMIT_CARD_FIELD_GAP_PX)).child(
         div()
             .text_size(px(theme::COMMIT_CARD_LABEL_TEXT_PX))
             .text_color(rgb(theme::palette().text_muted))
@@ -113,9 +114,7 @@ fn parents(card: &CommitCardView, on_copy: &HashAction) -> Div {
     let lines = if card.parents.is_empty() {
         div().text_color(rgb(palette.text_secondary)).child(copy::COMMIT_CARD_ROOT)
     } else {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap(px(theme::COMMIT_CARD_PARENT_LINE_GAP_PX))
             .children(card.parents.iter().map(|parent| oid_line(parent, on_copy)))
     };
@@ -200,17 +199,13 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
             .text_color(rgb(palette.text_secondary))
             .child(copy::COMMIT_CARD_COPIED)
     });
-    let content = div()
-        .flex()
-        .flex_col()
+    let content = v_flex()
         .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
         .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
         .text_size(px(theme::COMMIT_CARD_TEXT_PX))
         .children(body)
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap(px(theme::COMMIT_CARD_FIELDS_GAP_PX))
                 .child(identities)
                 .child(field(copy::COMMIT_CARD_DATE).child(div().child(card.when.clone())))

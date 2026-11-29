@@ -19,6 +19,7 @@ use crate::model::{ContextAction, ContextItem, HighlightStep, ManagementConfirma
 use crate::molecules::{menu_highlight, menu_row, menu_separator, reason_menu_row};
 use crate::organisms::{FocusTrap, discard_confirmation, modal_frame};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type ContextHandler = ActionHandler<ContextAction>;
 
@@ -93,27 +94,25 @@ fn key_action(key: &str, enter: Option<ContextAction>) -> Option<ContextAction> 
 }
 
 fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
-    div().flex().flex_col().children(props.items.iter().enumerate().flat_map(
-        |(index, (item, shortcut))| {
-            let separator = item.separated.then(menu_separator);
-            let row = reason_menu_row(
-                context_item_id(item.command.slug()),
-                SharedString::from(item.label()),
-                item.reason.map(SharedString::from),
-                shortcut.clone(),
-                item.command.danger(),
-                action_click(on_action, ContextAction::Activate(item.command)),
-            );
-            let row = menu_highlight(row, props.highlight == Some(index));
-            separator.into_iter().map(IntoElement::into_any_element).chain([row.into_any_element()])
-        },
-    ))
+    v_flex().children(props.items.iter().enumerate().flat_map(|(index, (item, shortcut))| {
+        let separator = item.separated.then(menu_separator);
+        let row = reason_menu_row(
+            context_item_id(item.command.slug()),
+            SharedString::from(item.label()),
+            item.reason.map(SharedString::from),
+            shortcut.clone(),
+            item.command.danger(),
+            action_click(on_action, ContextAction::Activate(item.command)),
+        );
+        let row = menu_highlight(row, props.highlight == Some(index));
+        separator.into_iter().map(IntoElement::into_any_element).chain([row.into_any_element()])
+    }))
 }
 
 fn picker_rows(picker: Picker, highlight: Option<usize>, on_action: &ContextHandler) -> Div {
     let (heading, entries) = picker_entries(picker);
-    div().flex().flex_col().child(section_title(heading)).children(
-        entries.into_iter().enumerate().map(|(index, entry)| {
+    v_flex().child(section_title(heading)).children(entries.into_iter().enumerate().map(
+        |(index, entry)| {
             menu_highlight(
                 menu_row(
                     entry.id,
@@ -124,8 +123,8 @@ fn picker_rows(picker: Picker, highlight: Option<usize>, on_action: &ContextHand
                 ),
                 highlight == Some(index),
             )
-        }),
-    )
+        },
+    ))
 }
 
 fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {

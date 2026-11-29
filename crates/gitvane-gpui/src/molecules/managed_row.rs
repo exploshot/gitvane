@@ -12,6 +12,7 @@ use crate::element_ids::{managed_action_id, managed_menu_id, managed_row_selecto
 use crate::model::{ManagedAction, ManagedCommand, ManagedDetail, ManagedRow, ModelBusy};
 use crate::molecules::{DropdownAlign, dropdown_host, reason_menu_row, settings_row_frame};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn menu_control(
     row: &ManagedRow,
@@ -32,9 +33,7 @@ fn menu_control(
         move |_, _, cx| toggle(ManagedCommand::SetModelMenu(toggled.clone()), cx),
     );
     let panel = (open && enabled).then(|| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .children(items().map(|action| menu_item(row, action, on_command)))
             .into_any_element()
     });
@@ -110,7 +109,7 @@ pub fn managed_row(
         .gap_3()
         .min_w_0()
         .children(row.provider.map(provider_icon))
-        .child(div().flex().flex_col().gap_1().min_w_0().children(text))
+        .child(v_flex().gap_1().min_w_0().children(text))
         .into_any_element()];
     let menu =
         row.menu.then(|| menu_control(row, on_command, busy, open_menu == Some(row.id.as_str())));

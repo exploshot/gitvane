@@ -31,6 +31,7 @@ use crate::molecules::{
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type ChoiceAction<T> = Rc<dyn Fn(T, &mut App)>;
 pub type LayoutAction = ChoiceAction<DiffLayout>;
@@ -467,9 +468,7 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let model = props.model;
     let close = Rc::clone(props.on_close);
     let top = scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .when(model.subject().is_some(), |header| {
             header.debug_selector(|| DIFF_HEADER_SELECTOR.to_owned())
         })
@@ -626,12 +625,5 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
         Some(tools) if props.model.mode() == DiffMode::File => file_body(tools.file),
         _ => diff_body(props),
     };
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
-        .child(diff_header(props, on_layout))
-        .child(body)
+    v_flex().flex_1().min_w_0().min_h_0().child(diff_header(props, on_layout)).child(body)
 }

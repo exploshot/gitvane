@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div, px};
+use gpui::{AnyElement, Div, px};
 
 use crate::atoms::{ActionHandler, SurfaceVariant, action_click, surface};
 use crate::copy;
@@ -14,6 +14,7 @@ use crate::organisms::flow_header::flow_header;
 use crate::organisms::flow_palette::flow_palette;
 use crate::organisms::flow_runs::flow_runs;
 use crate::theme;
+use gpui_base::v_flex;
 use shared_types::flow::FlowSummary;
 
 fn tabs(active: FlowTab, on_action: &ActionHandler<FlowAction>) -> AnyElement {
@@ -44,9 +45,7 @@ fn selected_body(
     let tab = model.runs().tab();
     let body = match tab {
         FlowTab::Designer => model.working().map(|definition| {
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .flex_1()
                 .min_h_0()
                 .gap_3()

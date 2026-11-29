@@ -29,13 +29,12 @@ use crate::molecules::{
 };
 use crate::organisms::discard_confirmation;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type LocalReviewHandler = ActionHandler<LocalReviewAction>;
 
 fn comment(view: &ThreadCommentView) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .child(muted_text(SharedString::from(view.author.clone())))
         .child(div().child(SharedString::from(view.body.clone())))
 }
@@ -44,9 +43,7 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
     let resolve_label = if view.resolved { copy::REOPEN } else { copy::LOCAL_REVIEW_RESOLVE };
     let id = local_review_thread_id(index);
     let selector_id = id.clone();
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .py_1()
         .when(view.selected, |row| row.bg(theme::palette().accent_bg.rgba()))
@@ -155,9 +152,7 @@ fn suggestion(
         .gap_2()
         .py_1()
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .flex_1()
                 .min_w_0()
                 .child(muted_text(SharedString::from(format!(
@@ -203,9 +198,7 @@ fn agent_review(
 ) -> Div {
     let body = match digest {
         None => div().child(muted_text(copy::LOCAL_REVIEW_AGENT_EMPTY)),
-        Some(digest) => div()
-            .flex()
-            .flex_col()
+        Some(digest) => v_flex()
             .child(muted_text(SharedString::from(format!(
                 "{}{}",
                 copy::LOCAL_REVIEW_AGENT_API_PREFIX,
@@ -230,13 +223,11 @@ fn agent_review(
                     .map(|(index, row)| suggestion(index, row, busy, on_action)),
             ),
     };
-    div().flex().flex_col().child(section_title(copy::LOCAL_REVIEW_AGENT_TITLE)).child(body)
+    v_flex().child(section_title(copy::LOCAL_REVIEW_AGENT_TITLE)).child(body)
 }
 
 fn agent_history(history: &[String]) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .children(
             (!history.is_empty()).then(|| section_title(copy::LOCAL_REVIEW_AGENT_HISTORY_TITLE)),
         )
@@ -275,7 +266,7 @@ fn tab_id(tab: LocalReviewTab) -> &'static str {
 }
 
 fn check_rows(checks: &[CheckRowView]) -> Div {
-    div().flex().flex_col().gap_1().children(checks.iter().enumerate().map(|(index, check)| {
+    v_flex().gap_1().children(checks.iter().enumerate().map(|(index, check)| {
         let id = local_review_check_row_id(index);
         div()
             .debug_selector(move || id.to_string())
@@ -289,9 +280,7 @@ fn check_rows(checks: &[CheckRowView]) -> Div {
 }
 
 fn checks(view: &LocalReviewView<'_>) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             div()
@@ -302,9 +291,7 @@ fn checks(view: &LocalReviewView<'_>) -> Div {
 }
 
 fn comments(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(section_title(copy::LOCAL_REVIEW_THREADS_TITLE))
         .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))
@@ -346,9 +333,7 @@ fn tabs(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
 fn tab_body(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
     match view.tab {
         LocalReviewTab::Comments => comments(view, on_action),
-        LocalReviewTab::Agent => div()
-            .flex()
-            .flex_col()
+        LocalReviewTab::Agent => v_flex()
             .child(agent_review(view.agent, view.busy, on_action))
             .child(agent_history(view.history)),
         LocalReviewTab::Checks => checks(view),
@@ -506,7 +491,7 @@ fn side(view: &LocalReviewView<'_>, width: f32, on_action: &LocalReviewHandler) 
 }
 
 fn centre(diff: Option<Div>) -> Div {
-    let column = div().flex().flex_col().flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
+    let column = v_flex().flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
     match diff {
         Some(diff) => column.child(diff.flex_1().min_h_0()),
         None => column

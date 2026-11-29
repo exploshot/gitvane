@@ -3,6 +3,7 @@ use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::pressable;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct RailRowView {
     pub selector: SharedString,
@@ -33,21 +34,15 @@ pub fn flow_rail_row(
         .text_color(rgb(palette.text))
         .when(view.selected, |row| row.bg(palette.accent_bg.rgba()))
         .child(div().flex_none().child(leading))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().truncate().child(view.label))
-                .children(view.detail.map(|detail| {
-                    div()
-                        .truncate()
-                        .text_size(px(theme::REF_ROW_COUNTER_TEXT_PX))
-                        .text_color(rgb(palette.text_muted))
-                        .child(detail)
-                })),
-        )
+        .child(v_flex().flex_1().min_w_0().child(div().truncate().child(view.label)).children(
+            view.detail.map(|detail| {
+                div()
+                    .truncate()
+                    .text_size(px(theme::REF_ROW_COUNTER_TEXT_PX))
+                    .text_color(rgb(palette.text_muted))
+                    .child(detail)
+            }),
+        ))
         .children(view.meta.map(|meta| {
             div()
                 .flex_none()

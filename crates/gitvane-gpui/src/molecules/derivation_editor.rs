@@ -6,6 +6,7 @@ use workspace_runtime::settings_document::{ListEdit, SettingChange, SettingEdit}
 use crate::atoms::{ActionHandler, action_click, muted_text, text_action};
 use crate::copy;
 use crate::element_ids::setting_control_id;
+use gpui_base::v_flex;
 
 const CONTROL_ID_SEPARATOR: &str = "-";
 
@@ -75,11 +76,9 @@ pub fn derivation_editor(
     edit: &ActionHandler<SettingEdit>,
 ) -> Div {
     let list = if rules.is_empty() {
-        div().flex().flex_col().gap_1().child(muted_text(copy::SETTINGS_RULE_NONE))
+        v_flex().gap_1().child(muted_text(copy::SETTINGS_RULE_NONE))
     } else {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap_2()
             .child(rule_columns(
                 [
@@ -91,9 +90,7 @@ pub fn derivation_editor(
             ))
             .children((0..rules.len()).map(|index| rule_row(key, rules, index, edit)))
     };
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .child(list)
         .child(

@@ -28,6 +28,7 @@ use crate::molecules::{
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub fn commit_rows_scope(rows: impl IntoElement, focus: &FocusHandle) -> Div {
     div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().track_focus(focus).child(rows)
@@ -318,9 +319,7 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         on_toggle: insights.on_toggle,
     });
     let strip = props.insights.as_ref().and_then(graph_insights);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .flex_1()
         .min_w_0()
         .min_h_0()

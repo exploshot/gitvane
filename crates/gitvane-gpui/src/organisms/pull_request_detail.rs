@@ -24,6 +24,7 @@ use crate::organisms::{
     pr_preview_panel,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct PullRequestDetail<'a> {
     pub row: &'a PullRequestRowView,
@@ -42,9 +43,7 @@ fn section_with_action(
     action: Option<AnyElement>,
     body: impl IntoElement,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             div().flex().items_center().justify_between().child(caps_title(title)).children(action),
@@ -62,9 +61,7 @@ fn body_text(text: impl Into<SharedString>) -> Div {
 
 fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -> Div {
     let state = row.detail.state.as_ref().map(state_pill);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .child(
             div()
@@ -122,9 +119,7 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
             .gap(px(theme::DETAIL_IDENTITY_GAP_PX))
             .child(avatar(initials(author), theme::AVATAR_DETAIL_PX))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                v_flex()
                     .min_w_0()
                     .child(
                         div()
@@ -185,7 +180,7 @@ fn sections(
         reviewers.map(|reviewers| {
             section(
                 copy::REPO_PR_SECTION_REVIEWERS,
-                div().flex().flex_col().gap_1().children(reviewers.iter().map(|reviewer| {
+                v_flex().gap_1().children(reviewers.iter().map(|reviewer| {
                     div()
                         .flex()
                         .items_center()
@@ -301,5 +296,5 @@ pub fn pull_request_detail_pane(width_px: f32, body: AnyElement) -> Div {
         .h_full()
         .w(px(width_px))
         .debug_selector(|| REPO_PR_ASIDE_SELECTOR.to_owned())
-        .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+        .child(v_flex().flex_1().min_h_0().child(body))
 }

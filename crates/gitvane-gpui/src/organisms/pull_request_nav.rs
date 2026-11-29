@@ -21,6 +21,7 @@ use crate::model::{
 use crate::molecules::{STASH_ROW_GROUP, group_heading, stash_row_actions};
 use crate::organisms::SavedHandler;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct PullRequestNavView<'a> {
     pub width_px: f32,
@@ -78,7 +79,7 @@ fn node(
 
 fn inbox(view: &PullRequestNavView<'_>, handlers: &PullRequestNavHandlers<'_>) -> Div {
     let active = (!view.multiplan_selected).then_some(view.filter);
-    div().flex().flex_col().child(group_heading(copy::PR_NAV_INBOX, None)).children(
+    v_flex().child(group_heading(copy::PR_NAV_INBOX, None)).children(
         DashboardPullRequestFilter::ORDERED.into_iter().map(|filter| {
             let handler = (handlers.on_filter)(filter);
             node(
@@ -120,12 +121,8 @@ fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_
             move |event, window, cx| on_multiplan(event, window, cx),
         )
     });
-    div()
-        .flex()
-        .flex_col()
-        .child(group_heading(copy::PR_NAV_PROGRAMMES, Some(compose)))
-        .children(opener)
-        .children(view.programmes.iter().map(|choice| {
+    v_flex().child(group_heading(copy::PR_NAV_PROGRAMMES, Some(compose))).children(opener).children(
+        view.programmes.iter().map(|choice| {
             let handler = (handlers.on_programme)(&choice.id);
             node(
                 Node {
@@ -142,7 +139,8 @@ fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_
                 },
                 move |event, window, cx| handler(event, window, cx),
             )
-        }))
+        }),
+    )
 }
 
 fn saved_node(
@@ -212,13 +210,13 @@ fn saved_section(
     }
     let applied = saved.applied().filter(|(applied_kind, _)| *applied_kind == kind);
     let list_focused = kind == SavedKind::View && saved.focused() == Some(SavedField::List);
-    Some(div().flex().flex_col().child(group_heading(title, add)).children(
-        rows.iter().enumerate().map(|(index, row)| {
+    Some(v_flex().child(group_heading(title, add)).children(rows.iter().enumerate().map(
+        |(index, row)| {
             let selected = applied.is_some_and(|(_, id)| *id == row.id);
             let cursor = list_focused && index == saved.active_index();
             saved_node(kind, row, (selected, cursor), on_action)
-        }),
-    ))
+        },
+    )))
 }
 
 pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) -> Div {

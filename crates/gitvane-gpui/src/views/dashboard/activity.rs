@@ -10,6 +10,7 @@ use crate::element_ids::ACTIVITY_PANEL_SELECTOR;
 use crate::model::{MultiplanChoice, QueueTarget, RunGroup, RunRow, SourceState};
 use crate::molecules::{activity_row, panel_header};
 use crate::theme;
+use gpui_base::v_flex;
 
 const PROGRAMME_SLUG: &str = "programme";
 const RUN_SLUG: &str = "run";
@@ -26,9 +27,7 @@ impl DashboardView {
             .enumerate()
             .map(|(index, choice)| {
                 let detail = match choice.steps {
-                    Some((done, total)) if total > 0 => div()
-                        .flex()
-                        .flex_col()
+                    Some((done, total)) if total > 0 => v_flex()
                         .gap_1()
                         .child(meta_text(SharedString::from(copy::plan_steps(done, total))))
                         .child(progress_bar(

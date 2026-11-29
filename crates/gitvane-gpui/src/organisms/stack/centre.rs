@@ -25,6 +25,7 @@ use crate::element_ids::{
 use crate::model::{StackAction, StackEmpty, StackMode, StackModeTab, StackSections, StackTitle};
 use crate::molecules::{centred_empty_state, stack_grid};
 use crate::theme;
+use gpui_base::v_flex;
 
 const PREVIEW_ACTIONS: [(&str, &str, StackAction); 3] = [
     (STACK_PREVIEW_ID, copy::STACK_ACTION_PREVIEW, StackAction::Preview),
@@ -57,9 +58,7 @@ fn toolbar(title: &StackTitle, sections: &StackSections, on_action: &StackHandle
         .justify_between()
         .gap_3()
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .flex_1()
                 .min_w_0()
                 .gap_1()

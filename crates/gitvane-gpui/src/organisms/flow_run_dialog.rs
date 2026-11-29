@@ -15,6 +15,7 @@ use crate::model::{FlowAction, FlowField, FlowLibraryModel, RunField};
 use crate::molecules::labeled_input;
 use crate::organisms::modal_frame;
 use crate::theme;
+use gpui_base::v_flex;
 
 struct RunFieldSpec {
     id: &'static str,
@@ -99,9 +100,7 @@ fn repository_choices(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAc
             .into_any_element()
         }
     });
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(muted_text(copy::FLOW_RUN_REPOSITORY_LABEL))
         .child(div().flex().flex_wrap().gap_2().children(buttons))

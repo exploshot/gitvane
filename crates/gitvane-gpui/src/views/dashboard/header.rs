@@ -7,6 +7,7 @@ use crate::copy;
 use crate::element_ids::{OPEN_REPOSITORY_ID, REFRESH_ACTION_ID, SEARCH_FIELD_SELECTOR};
 use crate::theme;
 use crate::views::DashboardView;
+use gpui_base::v_flex;
 
 impl DashboardView {
     pub(super) fn render_search(&self) -> Div {
@@ -31,13 +32,7 @@ impl DashboardView {
             .items_center()
             .justify_between()
             .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(heading(copy::TAB_DASHBOARD))
-                    .children(self.render_subtitle()),
-            )
+            .child(v_flex().child(heading(copy::TAB_DASHBOARD)).children(self.render_subtitle()))
             .child(
                 div()
                     .flex()

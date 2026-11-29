@@ -33,6 +33,7 @@ use crate::molecules::{
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
+use gpui_base::v_flex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewAction {
@@ -172,9 +173,7 @@ pub(super) fn grouped_actions(groups: impl IntoIterator<Item = Div>) -> Div {
 fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     let has_link = props.header.is_some_and(|header| !header.web_url.is_empty());
     let panel = props.overflow_open.then(|| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .child(menu_row(
                 REVIEW_COPY_OID_MENU_ID,
                 copy::REVIEW_COPY_OID,
@@ -497,7 +496,7 @@ fn tree_rows_in_window(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -
 }
 
 pub(super) fn pane(width: f32) -> Div {
-    div().flex().flex_col().flex_none().w(px(width)).min_h_0()
+    v_flex().flex_none().w(px(width)).min_h_0()
 }
 
 fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
@@ -520,16 +519,13 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Div {
-    let section = |title: &'static str, body: Div| {
-        div().flex().flex_col().gap_1().child(section_title(title)).child(body)
-    };
+    let section =
+        |title: &'static str, body: Div| v_flex().gap_1().child(section_title(title)).child(body);
     let description = match &header.description {
         Some(text) => div().text_sm().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
         None => muted_text(copy::REVIEW_NO_DESCRIPTION),
     };
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_3()
         .p_3()
         .child(section_title(copy::REVIEW_SIDE_OVERVIEW))
@@ -553,7 +549,7 @@ fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Div {
 }
 
 pub(super) fn skeleton_column(lines: usize) -> Div {
-    (0..lines).fold(div().flex().flex_col().gap_2().p_3(), |column, index| {
+    (0..lines).fold(v_flex().gap_2().p_3(), |column, index| {
         column.child(skeleton_line(
             theme::REVIEW_SKELETON_WIDTHS[index % theme::REVIEW_SKELETON_WIDTHS.len()],
         ))
@@ -561,7 +557,7 @@ pub(super) fn skeleton_column(lines: usize) -> Div {
 }
 
 fn centre(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {
-    let column = div().flex().flex_col().flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
+    let column = v_flex().flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
     if props.file_count == 0 {
         return column.children(props.files_empty.then(|| {
             empty_state(copy::REVIEW_FILES_EMPTY, None, REVIEW_FILES_EMPTY_SELECTOR).p_3()

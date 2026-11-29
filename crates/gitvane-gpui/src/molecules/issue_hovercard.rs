@@ -9,6 +9,7 @@ use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR};
 use crate::model::{CardValue, CardView, initials};
 use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn value_row(value: &CardValue) -> Div {
     let palette = theme::palette();
@@ -37,11 +38,11 @@ fn value_row(value: &CardValue) -> Div {
 fn list_field(label: &'static str, items: &[CardValue]) -> Div {
     let body = div().flex().gap_1().children(items.iter().map(value_row));
     let body = if items.iter().all(|item| item.chip) { body.flex_wrap() } else { body.flex_col() };
-    div().flex().flex_col().child(muted_text(label)).child(body)
+    v_flex().child(muted_text(label)).child(body)
 }
 
 pub fn card_sections(card: &CardView) -> Div {
-    div().flex().flex_col().gap(px(theme::COMMIT_CARD_SECTION_GAP_PX)).children(
+    v_flex().gap(px(theme::COMMIT_CARD_SECTION_GAP_PX)).children(
         card.sections
             .iter()
             .filter(|(_, lines)| !lines.is_empty())
@@ -55,9 +56,7 @@ pub fn issue_hovercard(card: &CardView) -> impl IntoElement + use<> {
     hovercard_frame(ISSUE_CARD_SELECTOR)
         .child(hovercard_header().child(card.heading.clone()))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
                 .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
                 .children(card.description.as_ref().map(|text| {
@@ -91,9 +90,7 @@ pub fn issue_hovercard_loading() -> impl IntoElement + use<> {
     hovercard_frame(ISSUE_CARD_SELECTOR)
         .child(hovercard_header().child(copy::ISSUE_PILL_JOB))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
                 .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
                 .child(skeleton_line(theme::ISSUE_CARD_SKELETON_LONG))

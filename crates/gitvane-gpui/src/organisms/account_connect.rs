@@ -23,6 +23,7 @@ use crate::molecules::{
     SelectState, cycle_row, empty_state, labeled_input, select_row, settings_group,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 fn field_row(
     form: &AccountForm,
@@ -58,9 +59,7 @@ fn menu_action(open: bool, menu: AccountMenu) -> AccountAction {
 }
 
 fn prefix_panel(form: &AccountForm, on_action: &ActionHandler<AccountAction>) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .child(field_row(form, AccountField::Prefixes, on_action))
         .child(muted_text(copy::ACCOUNT_PREFIXES_HINT))

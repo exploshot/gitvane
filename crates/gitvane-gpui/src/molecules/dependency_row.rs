@@ -25,6 +25,7 @@ use crate::molecules::{
     menu_row, name_column, severity_badge,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 struct ColumnSpec {
     column: DependencyColumn,
@@ -193,9 +194,7 @@ fn row_menu(
     on_action: &ActionHandler<DependencyAction>,
 ) -> AnyElement {
     let key = row.key;
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .child(menu_row(
             dependencies_part_id(DEPENDENCIES_PART_MENU_OPEN, key),
             copy::DEPENDENCY_ROW_MENU_OPEN,

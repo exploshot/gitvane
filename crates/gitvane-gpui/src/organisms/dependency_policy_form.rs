@@ -20,6 +20,7 @@ use crate::model::{
 };
 use crate::molecules::{Segment, focus_segment, segmented_control};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct PolicyHost<'a> {
     pub element: Stateful<Div>,
@@ -59,7 +60,7 @@ pub(super) fn kind_segments(
 }
 
 fn field(label: &'static str, control: impl IntoElement) -> Div {
-    div().flex().flex_col().gap_1().child(caps_title(label)).child(control)
+    v_flex().gap_1().child(caps_title(label)).child(control)
 }
 
 fn reason_input(
@@ -79,9 +80,7 @@ fn waiver_fieldset(
     ((ring, app), typed): (FocusWire<'_>, &PolicyTyped),
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .p_2()
         .rounded_md()
@@ -144,7 +143,7 @@ fn duration_field(
         .children(form.until.as_ref().map(|until| meta_text(SharedString::from(until.clone()))));
     field(
         copy::DEPENDENCY_POLICY_DURATION_LABEL,
-        div().flex().flex_col().gap_1().child(segmented_control(durations)).child(stepper(
+        v_flex().gap_1().child(segmented_control(durations)).child(stepper(
             DEPENDENCY_POLICY_DAYS_STEPPER_ID,
             until,
             (days > POLICY_MIN_DAYS, days < form.max_days),

@@ -17,6 +17,7 @@ use crate::model::{
 };
 use crate::molecules::{empty_state, panel_header};
 use crate::theme;
+use gpui_base::v_flex;
 
 impl DashboardView {
     fn pull_request_state(&self, cx: &gpui::App) -> Option<PullRequestSummaryState> {
@@ -225,11 +226,9 @@ impl DashboardView {
                 QUEUE_EMPTY_SELECTOR,
             ))
         } else {
-            div().flex().flex_col().children(items.iter().copied().enumerate().map(
-                |(index, item)| {
-                    self.render_queue_row(index, item, focused && index == selected, cx)
-                },
-            ))
+            v_flex().children(items.iter().copied().enumerate().map(|(index, item)| {
+                self.render_queue_row(index, item, focused && index == selected, cx)
+            }))
         };
         surface(SurfaceVariant::Standard)
             .debug_selector(|| QUEUE_SELECTOR.to_owned())

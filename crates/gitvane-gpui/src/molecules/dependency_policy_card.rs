@@ -8,6 +8,7 @@ use crate::copy;
 use crate::element_ids::{dependency_policy_extend_id, dependency_policy_remove_id};
 use crate::model::{DependencyAction, PolicyCardView};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn card_actions(card: &PolicyCardView, on_action: &ActionHandler<DependencyAction>) -> Div {
     if card.kind == PolicyKind::Waiver {
@@ -37,9 +38,7 @@ pub fn dependency_policy_card(
     card: &PolicyCardView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .p_2()
         .rounded_md()

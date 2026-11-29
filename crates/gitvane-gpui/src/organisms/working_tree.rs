@@ -21,6 +21,7 @@ use crate::model::{
 };
 use crate::molecules::{RowReveal, changed_file_row, empty_state, ownership_panel, panel_header};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
 pub type WorkingRowHover = Rc<dyn Fn(usize, bool, &mut App)>;
@@ -212,7 +213,7 @@ fn section(
         )
         .debug_selector(|| WORKING_LIST_SELECTOR.to_owned())
     });
-    let group_element = div().flex().flex_col().min_h_0();
+    let group_element = v_flex().min_h_0();
     let group_element =
         if list.is_some() { group_element.flex_1() } else { group_element.flex_none() };
     group_element.child(header).children(list).into_any_element()
@@ -237,13 +238,9 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
         }
         WorkingStatus::Ready if props.model.filtered_out() => notice(copy::WORKING_NO_MATCH, None),
         WorkingStatus::Ready if props.model.is_empty() => notice(copy::WORKING_CLEAN, None),
-        WorkingStatus::Ready => div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .children(sections(props, actions))
-            .into_any_element(),
+        WorkingStatus::Ready => {
+            v_flex().flex_1().min_h_0().children(sections(props, actions)).into_any_element()
+        }
     };
     surface(SurfaceVariant::Standard)
         .flex_1()
@@ -261,5 +258,5 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
                 .and_then(|ownership| ownership_panel(ownership.rows())),
         )
         .child(div().px(px(theme::PANEL_PADDING_X_PX)).pb_2().child(filter))
-        .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+        .child(v_flex().flex_1().min_h_0().child(body))
 }

@@ -7,11 +7,10 @@ use crate::element_ids::{CI_PANEL_SELECTOR, CI_REFRESH_ID};
 use crate::model::{CiInsightsBody, CiReadyView, RepositoryPullRequestsAction};
 use crate::molecules::{ci_check_table, ci_slow_table};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn report(view: &CiReadyView) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_3()
         .child(muted_text(SharedString::from(view.sample.clone())))
         .child(ci_check_table(&view.checks))

@@ -6,16 +6,10 @@ use crate::copy;
 use crate::element_ids::ConfirmationIds;
 use crate::model::{ConsequenceView, ManagementConfirmation};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub fn danger_panel() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_3()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::palette().danger))
+    v_flex().gap_2().p_3().rounded_md().border_1().border_color(rgb(theme::palette().danger))
 }
 
 pub fn discard_confirmation(

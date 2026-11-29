@@ -8,6 +8,7 @@ use crate::element_ids::{GRAPH_INSIGHTS_CLEAR_ID, graph_insight_bin_id};
 use crate::model::{GraphInsights, bar_fraction};
 use crate::molecules::InsightsToggleAction;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type BinPick = Rc<dyn Fn(usize, &mut App)>;
 pub type InsightsClear = Rc<dyn Fn(&mut App)>;
@@ -63,9 +64,7 @@ pub fn graph_insights(props: &GraphInsightsProps) -> Option<Div> {
     let status =
         props.state.is_empty_range().then(|| SharedString::from(copy::GRAPH_INSIGHTS_NONE));
     Some(
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .flex_none()
             .h(px(theme::GRAPH_INSIGHTS_HEIGHT_PX))
             .px(px(theme::GRAPH_CELL_PADDING_X_PX))

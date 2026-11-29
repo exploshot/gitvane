@@ -24,6 +24,7 @@ use crate::molecules::{
     commit_header, directory_row, empty_state, panel_header, stat_summary, untitled_panel_header,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type FileAction = Rc<dyn Fn(usize, &mut App)>;
 
@@ -65,13 +66,9 @@ fn hash_action(on_intent: &IntentAction, intent: fn(String) -> DetailIntent) -> 
 
 fn clock_notice(line: &'static str, detail: Option<&'static str>, sha: Option<&str>) -> AnyElement {
     let palette = theme::palette();
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .items_center()
                 .p_3()
                 .child(
@@ -195,9 +192,7 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
                 truncation.total,
             )))
         }));
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .child(eyebrow)
         .children((!model.is_empty()).then(|| {
             stat_summary(model.len(), model.totals())
@@ -207,9 +202,7 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
 }
 
 fn files(props: &CommitDetail, actions: &DetailActions) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .flex_1()
         .min_w_0()
         .min_h_0()
@@ -227,9 +220,7 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
             props.model.missing_sha(),
         ),
         DetailStatus::Unavailable(reason) => notice(reason.line(), Some(reason.detail())),
-        DetailStatus::Ready => div()
-            .flex()
-            .flex_col()
+        DetailStatus::Ready => v_flex()
             .flex_1()
             .min_h_0()
             .children(props.model.header().map(|header| {
@@ -274,7 +265,5 @@ pub fn side_panel(
     if layout.is_collapsed() {
         return panel.child(untitled_panel_header().child(toggle));
     }
-    panel
-        .child(panel_header(title).child(toggle))
-        .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+    panel.child(panel_header(title).child(toggle)).child(v_flex().flex_1().min_h_0().child(body))
 }

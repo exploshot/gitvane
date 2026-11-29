@@ -11,6 +11,7 @@ use crate::atoms::{
 };
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub fn settings_row_frame(
     selector: String,
@@ -24,7 +25,7 @@ pub fn settings_row_frame(
         .justify_between()
         .gap_4()
         .py_3()
-        .child(div().flex().flex_col().gap_1().min_w_0().children(details))
+        .child(v_flex().gap_1().min_w_0().children(details))
         .child(div().flex().items_center().gap_3().children(controls))
 }
 
@@ -109,9 +110,7 @@ pub fn select_row<A: Clone + 'static>(
 ) -> Div {
     let SelectState { open, enabled } = state;
     let panel = (open && enabled).then(|| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .children(choices.into_iter().enumerate().map(|(index, (text, action))| {
                 menu_row(
                     choice_id(selector, index),
@@ -162,9 +161,9 @@ pub fn field_row(id: SharedString, label: &'static str, input: TextInput) -> Div
     div()
         .debug_selector(move || selector)
         .min_w_0()
-        .child(div().flex().flex_col().gap_1().child(section_title(label)).child(input))
+        .child(v_flex().gap_1().child(section_title(label)).child(input))
 }
 
 pub fn labeled_input(label: &'static str, input: TextInput) -> Div {
-    div().flex().flex_col().gap_1().child(section_title(label)).child(input)
+    v_flex().gap_1().child(section_title(label)).child(input)
 }

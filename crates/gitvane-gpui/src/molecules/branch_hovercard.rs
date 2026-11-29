@@ -7,11 +7,10 @@ use crate::element_ids::BRANCH_CARD_ID;
 use crate::model::BranchCardView;
 use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn section(label: &'static str, body: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX))
         .child(
             div()
@@ -56,9 +55,7 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
         )
         .child(div().flex_1().min_w_0().truncate().child(card.tip_summary.clone()));
     hovercard_frame(BRANCH_CARD_ID).child(header).child(
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
             .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
             .children(relation)

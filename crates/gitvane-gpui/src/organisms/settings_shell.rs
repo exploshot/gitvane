@@ -4,6 +4,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use crate::atoms::{heading, muted_text};
 use crate::element_ids::{SETTINGS_PAGE_ID, SETTINGS_PAGE_SELECTOR};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct SettingsPageHeader {
     pub breadcrumb: SharedString,
@@ -13,9 +14,7 @@ pub struct SettingsPageHeader {
 
 pub fn settings_page(header: Option<SettingsPageHeader>, body: impl IntoElement) -> AnyElement {
     let heading_block = header.map(|header| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .child(
                 div()
                     .text_size(px(theme::TYPE_CAPTION_PX))
@@ -36,9 +35,7 @@ pub fn settings_page(header: Option<SettingsPageHeader>, body: impl IntoElement)
         .p_4()
         .overflow_y_scroll()
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap_4()
                 .w_full()
                 .max_w(px(theme::SETTINGS_PAGE_MAX_WIDTH_PX))
@@ -64,11 +61,16 @@ pub fn settings_shell(
         .p_3()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(div().flex().items_center().gap_3().child(close).child(
-            div().flex().flex_col().child(heading(title)).children(subtitle.map(muted_text)),
-        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(close)
+                .child(v_flex().child(heading(title)).children(subtitle.map(muted_text))),
+        )
         .child(div().flex().items_center().gap_2().children(controls.into_iter().flatten()));
-    div().flex().flex_col().size_full().child(header).child(
+    v_flex().size_full().child(header).child(
         div().flex().flex_1().min_h_0().child(tree).child(page).child(match aside {
             Some(aside) => aside.into_any_element(),
             None => div().flex_none().w(px(theme::SETTINGS_ASIDE_WIDTH_PX)).into_any_element(),

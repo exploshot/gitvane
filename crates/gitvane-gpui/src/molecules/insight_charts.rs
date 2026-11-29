@@ -15,6 +15,7 @@ use crate::model::{
     group_thousands,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type InsightsHandler = ActionHandler<InsightsAction>;
 
@@ -417,9 +418,7 @@ pub fn commit_lines(
     more_id: &'static str,
     on_action: &InsightsHandler,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .children(lines.iter().map(|line| commit_row(line, more_id, on_action)))
         .children(more.map(|(label, action)| {

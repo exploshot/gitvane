@@ -22,6 +22,7 @@ use crate::organisms::{
     management_toolbar, submodule_inspector,
 };
 use crate::runtime::RuntimeFuture;
+use gpui_base::v_flex;
 
 impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
@@ -472,9 +473,7 @@ impl RepositoryView {
             (tab == ManagementTab::Submodules).then(|| self.submodule_inspector(&handler)).flatten()
         });
         let form = match picker {
-            Some(picker) => {
-                Some(div().flex().flex_col().min_w_0().gap_2().child(picker).children(form))
-            }
+            Some(picker) => Some(v_flex().min_w_0().gap_2().child(picker).children(form)),
             None => form,
         };
         Some(management_panel(

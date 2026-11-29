@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent,
-    MouseDownEvent, Pixels, Render, SharedString, Task, WeakEntity, Window, div,
+    MouseDownEvent, Pixels, Render, SharedString, Task, WeakEntity, Window,
 };
 use gpui_component::input::InputState;
 use shared_errors::Result;
@@ -26,6 +26,7 @@ use crate::runtime::run_on;
 use crate::shortcuts::{OPEN_SHORTCUTS_ID, ShortcutRegistry};
 use crate::theme;
 use crate::views::DashboardView;
+use gpui_base::v_flex;
 
 const PROFILE_WRITER_STATE_GROUP: &str = "profile-writer-state";
 const PROFILE_WRITER_REFRESH_GROUP: &str = "profile-writer-refresh";
@@ -421,6 +422,6 @@ impl Render for StatusFooter {
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_shortcuts(window, cx)),
             ),
         };
-        div().flex().flex_col().flex_none().child(status_bar(state, widgets))
+        v_flex().flex_none().child(status_bar(state, widgets))
     }
 }

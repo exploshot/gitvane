@@ -15,6 +15,7 @@ use crate::model::{
 };
 use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub fn dependency_status_icon(surface: &str, key: &str, status: DependencyStatus) -> Stateful<Div> {
     div()
@@ -25,9 +26,7 @@ pub fn dependency_status_icon(surface: &str, key: &str, status: DependencyStatus
 }
 
 fn finding(view: &DependencyFindingView) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .pl_2()
         .border_l_1()
         .border_color(rgb(theme::palette().border))
@@ -53,11 +52,9 @@ pub fn dependency_entry(row: &DependencyDetailRowView) -> Div {
     let findings = if row.findings.is_empty() {
         div().child(muted_text(copy::DEPENDENCY_NO_FINDINGS))
     } else {
-        div().flex().flex_col().gap_1().children(row.findings.iter().map(finding))
+        v_flex().gap_1().children(row.findings.iter().map(finding))
     };
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(head)
         .child(muted_text(SharedString::from(row.release.clone())))
@@ -92,9 +89,7 @@ pub fn dependency_hovercard(
             ),
         );
     hovercard_frame(DEPENDENCY_CARD_SELECTOR).child(header).child(
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap_2()
             .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
             .child(dependency_entry(&view.row))

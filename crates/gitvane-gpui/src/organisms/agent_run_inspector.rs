@@ -23,6 +23,7 @@ use crate::molecules::{
 };
 use crate::organisms::{discard_confirmation, modal_frame};
 use crate::theme;
+use gpui_base::v_flex;
 
 type Handler = ActionHandler<AgentRunAction>;
 
@@ -93,7 +94,7 @@ fn toolbar(row: &RunRow, on_action: &Handler) -> Div {
 }
 
 fn facts(model: &AgentRunsModel, now_seconds: i64) -> Div {
-    div().flex().flex_col().gap_2().child(section_title(copy::AGENT_RUNS_FACTS_TITLE)).children(
+    v_flex().gap_2().child(section_title(copy::AGENT_RUNS_FACTS_TITLE)).children(
         model.facts(now_seconds).into_iter().map(|fact| {
             if fact.label == copy::AGENT_RUN_FACT_WORKTREE {
                 inspector_mono_field_row(fact.label, fact.value)
@@ -107,9 +108,7 @@ fn facts(model: &AgentRunsModel, now_seconds: i64) -> Div {
 fn timeline(model: &AgentRunsModel, now_seconds: i64) -> Option<Div> {
     let rows = model.timeline(now_seconds);
     (!rows.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap_2()
             .child(section_title(copy::AGENT_RUNS_STEPS_TITLE))
             .child(timeline_rows(&rows))
@@ -172,9 +171,7 @@ fn artifact_row(row: &ArtifactRow, on_action: &Handler) -> impl IntoElement {
 fn artifacts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
     let rows = model.artifact_rows(now_seconds);
     let more = model.console().artifact.as_ref().is_some_and(|cursor| !cursor.eof);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .children(rows.is_empty().then(|| muted_text(copy::AGENT_RUNS_ARTIFACTS_EMPTY)))
         .children(rows.iter().map(|row| artifact_row(row, on_action)))
@@ -204,9 +201,7 @@ fn console(
             action_click(on_action, AgentRunAction::SetTab(tab)),
         )
     });
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .child(
             div()
@@ -238,9 +233,7 @@ fn run_body(
     scroll: &ScrollHandle,
     on_action: &Handler,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap(px(theme::AGENT_INSPECTOR_GAP_PX))
         .child(facts(model, now_seconds))
         .children(timeline(model, now_seconds))

@@ -17,12 +17,11 @@ use crate::model::{
 use crate::molecules::{inspector_field_row, timeline_rows};
 use crate::organisms::{flow_limits_inspector, flow_step_inspector, side_panel};
 use crate::theme;
+use gpui_base::v_flex;
 use shared_types::flow::FlowExecution;
 
 fn field_rows(rows: Vec<FlowDetailRow>) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .children(rows.into_iter().map(|row| inspector_field_row(row.label, row.value, None)))
 }
@@ -102,9 +101,7 @@ fn subject(
                 ),
                 None => (
                     copy::FLOW_PANEL_FLOW_TITLE,
-                    div()
-                        .flex()
-                        .flex_col()
+                    v_flex()
                         .gap_3()
                         .child(field_rows(flow_detail_rows(record, definition)))
                         .child(flow_limits_inspector(definition, on_action)),

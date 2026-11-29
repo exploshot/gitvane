@@ -11,6 +11,7 @@ use crate::atoms::{
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct Segment {
     pub id: SharedString,
@@ -151,9 +152,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
             .when(highlighted, |row| row.bg(palette.accent_bg.rgba()))
             .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, palette.text_muted)))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                v_flex()
                     .flex_1()
                     .min_w_0()
                     .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
@@ -186,9 +185,7 @@ fn panel_element(panel: SwitcherPanel) -> AnyElement {
     } else {
         rows
     };
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .p(px(theme::MENU_PADDING_PX))
         .child(
             div()
@@ -210,9 +207,7 @@ fn panel_element(panel: SwitcherPanel) -> AnyElement {
                 .children(body),
         )
         .children((!footer.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .mt_1()
                 .pt_1()
                 .border_t_1()

@@ -16,6 +16,7 @@ use crate::model::{
 };
 use crate::molecules::{icon_label, review_mark_toggle};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct CardFold {
     pub view: FoldView,
@@ -167,11 +168,9 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[RowedLine]) -> Div {
             },
         )
     });
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .flex_none()
-        .child(div().flex().flex_col().flex_none().w_full().bg(surface).children(rows))
+        .child(v_flex().flex_none().w_full().bg(surface).children(rows))
         .children(control)
 }
 
@@ -246,7 +245,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .child(title.flex_1())
         .children(reviewed_control(props));
     if far {
-        return div().flex().flex_col().justify_center().flex_1().child(heading);
+        return v_flex().justify_center().flex_1().child(heading);
     }
     let full_location = SharedString::from(copy::constellation_location(&node.path, node.lines));
     let location = meta_text(div().flex_none().min_w_0().truncate())
@@ -267,9 +266,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         )
         .children(notes_mark(props.review.notes.len()))
         .children(props.fold.as_ref().map(fold_chip));
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap(px(theme::CANVAS_CARD_GAP_PX))
         .flex_1()
         .min_h_0()

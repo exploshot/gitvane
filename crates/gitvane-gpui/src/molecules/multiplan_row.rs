@@ -10,6 +10,7 @@ use crate::atoms::{
 use crate::element_ids::{MULTIPLAN_ROW_ID_SUFFIX, multiplan_row_selector};
 use crate::model::MultiplanRowView;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub fn step_circle(number: usize) -> Div {
     let palette = theme::palette();
@@ -40,9 +41,7 @@ pub fn multiplan_queue_row(
         .gap_2()
         .children(step.map(step_circle))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .flex_1()
                 .min_w_0()
                 .child(SharedString::from(row.title.clone()))

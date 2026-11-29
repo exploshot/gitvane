@@ -19,6 +19,7 @@ use crate::model::{
 };
 use crate::molecules::{dependency_entry, dependency_status_pills};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn origin_row(origin: &DependencyOriginView, on_action: &ActionHandler<DependencyAction>) -> Div {
     let line = SharedString::from(origin.line.clone());
@@ -33,7 +34,7 @@ fn origin_row(origin: &DependencyOriginView, on_action: &ActionHandler<Dependenc
     } else {
         muted_text(line).into_any_element()
     };
-    div().flex().flex_col().child(section_title(copy::DEPENDENCY_ORIGIN_TITLE)).child(body)
+    v_flex().child(section_title(copy::DEPENDENCY_ORIGIN_TITLE)).child(body)
 }
 
 fn online_pill(online: bool) -> impl IntoElement {

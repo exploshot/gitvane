@@ -9,6 +9,7 @@ use crate::copy;
 use crate::element_ids::agent_run_row_id;
 use crate::model::{RunGroup, RunRow};
 use crate::theme;
+use gpui_base::v_flex;
 
 const ROW_GROUP: &str = "agent-run-row";
 
@@ -77,9 +78,7 @@ pub fn agent_run_row(
         .hover(|hover| hover.bg(rgb(palette.wash_hover)))
         .child(leading_icon(row))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .flex_1()
                 .min_w_0()
                 .child(

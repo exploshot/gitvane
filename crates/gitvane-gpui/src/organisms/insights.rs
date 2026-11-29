@@ -27,6 +27,7 @@ use crate::molecules::{
 };
 use crate::organisms::dependency_row;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct InsightsDashboard<'a> {
     pub preset: Option<InsightsPreset>,
@@ -338,9 +339,7 @@ fn dependencies_panel(frame: &Frame, rows: &[DependencyRowView]) -> Div {
         PanelState::Empty(copy::INSIGHTS_DEPENDENCIES_EMPTY)
     } else {
         PanelState::Ready(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap_1()
                 .children(rows.iter().take(theme::INSIGHTS_DEPENDENCY_ROWS).map(dependency_row))
                 .children((rows.len() > theme::INSIGHTS_DEPENDENCY_ROWS).then(|| {

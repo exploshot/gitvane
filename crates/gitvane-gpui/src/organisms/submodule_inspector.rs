@@ -11,6 +11,7 @@ use crate::model::{InspectorField, ManagementAction, SubmoduleInspectorView};
 use crate::molecules::{hash_copy_button, inspector_field_row, panel_header};
 use crate::organisms::ManagementHandler;
 use crate::theme;
+use gpui_base::v_flex;
 
 fn field_row(index: usize, field: &InspectorField, on_action: &ManagementHandler) -> Div {
     let copier = field.copy.as_ref().map(|oid| {
@@ -39,9 +40,7 @@ pub fn submodule_inspector(view: &SubmoduleInspectorView, on_action: &Management
             action_click(on_action, ManagementAction::CloseInspection),
         )))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap_1()
                 .px_4()
                 .pb_3()

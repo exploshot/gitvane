@@ -6,6 +6,7 @@ use crate::copy;
 use crate::element_ids::{CI_CHECK_SELECTOR, CI_SLOW_SELECTOR};
 use crate::model::{CiCheckRow, CiSlowRow, CiTrendPoint};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn cell(text: impl Into<SharedString>) -> Div {
     div().w(px(theme::CI_COLUMN_WIDTH_PX)).flex_none().text_right().child(text.into())
@@ -53,9 +54,7 @@ fn latest(row: &CiCheckRow) -> String {
 }
 
 pub fn ci_check_rows(rows: &[CiCheckRow]) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(header(&[
             copy::CI_CHECK,
@@ -88,9 +87,7 @@ pub fn ci_check_rows(rows: &[CiCheckRow]) -> Div {
 
 pub fn ci_slow_rows(rows: &[CiSlowRow]) -> Div {
     let peak = peak_seconds(rows.iter().map(|row| row.seconds));
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .children(rows.iter().map(|row| {
             div()
@@ -115,7 +112,7 @@ pub fn ci_slow_rows(rows: &[CiSlowRow]) -> Div {
 }
 
 fn titled(title: &'static str, rows: Div) -> Div {
-    div().flex().flex_col().gap_1().child(section_title(title)).child(rows)
+    v_flex().gap_1().child(section_title(title)).child(rows)
 }
 
 pub fn ci_check_table(rows: &[CiCheckRow]) -> Div {

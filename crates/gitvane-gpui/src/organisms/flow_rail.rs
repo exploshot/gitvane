@@ -19,6 +19,7 @@ use crate::model::{
 };
 use crate::molecules::{RailRowView, SectionAction, empty_state, flow_rail_row, section_header};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn run_icon(row: &ExecutionRow) -> impl IntoElement + use<> {
     let name = match row.tone {
@@ -90,7 +91,7 @@ fn section(
     model: &FlowLibraryModel,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    div().flex().flex_col().flex_none().child(section_header(
+    v_flex().flex_none().child(section_header(
         FLOW_RAIL_SECTION_PREFIX,
         kind as usize,
         title,
@@ -137,9 +138,7 @@ pub fn flow_rail(
         .w(px(model.panes().rail().rendered_width()))
         .child(header)
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .flex_none()
                 .gap_1()
                 .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))

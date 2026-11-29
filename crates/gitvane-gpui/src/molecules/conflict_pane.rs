@@ -5,6 +5,7 @@ use crate::atoms::{TextInput, diff_line, muted_text, section_title};
 use crate::copy;
 use crate::model::{Emphasis, PaneText};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub fn conflict_editor_pane(id: SharedString, title: &'static str, field: TextInput) -> Div {
     pane_frame(id, title, field)
@@ -17,9 +18,7 @@ pub fn conflict_pane(id: SharedString, title: &'static str, text: Option<&PaneTe
         Some(PaneText::Binary) => div().p_2().child(muted_text(copy::CONFLICT_BINARY)),
         Some(PaneText::Lines(lines)) => {
             let omitted = lines.len().saturating_sub(theme::CONFLICT_PANE_MAX_LINES);
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .children(lines.iter().take(theme::CONFLICT_PANE_MAX_LINES).map(|line| {
                     div().h(px(theme::CONFLICT_ROW_HEIGHT_PX)).flex().child(diff_line(
                         &[line.number],
@@ -40,9 +39,7 @@ pub fn conflict_pane(id: SharedString, title: &'static str, text: Option<&PaneTe
 }
 
 fn pane_frame(id: SharedString, title: &'static str, body: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .flex_1()
         .min_w_0()
         .border_1()

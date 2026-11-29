@@ -25,6 +25,7 @@ use crate::molecules::{
     stash_row_actions, stash_row_button, subtree_pull_button,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type SelectRef = Rc<dyn Fn(&str, &mut App)>;
 pub type ToggleSidebar = Rc<dyn Fn(&mut App)>;
@@ -379,9 +380,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
     };
     shell
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .flex_none()
                 .gap(px(theme::SIDEBAR_BLOCK_GAP_PX))
                 .p(px(theme::SIDEBAR_BLOCK_PADDING_PX))

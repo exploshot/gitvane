@@ -14,6 +14,7 @@ use crate::element_ids::{
 use crate::model::{WorkerRun, outcome_label};
 use crate::molecules::{LogLine, SelectState, empty_state, log_box, muted_row, select_row};
 use crate::theme;
+use gpui_base::v_flex;
 
 const INPUT_MIN_HEIGHT_PX: f32 = 72.0;
 const LOGS_MAX_HEIGHT_PX: f32 = 256.0;
@@ -57,9 +58,7 @@ fn log_view(run: &WorkerRun) -> Stateful<Div> {
 }
 
 fn run_view(run: &WorkerRun, blocked: bool) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .children(
             run.outcome
@@ -81,9 +80,7 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
     let editable = !panel.pending && !panel.blocked;
     let empty = !panel.loading && !panel.load_failed && panel.profiles.is_empty();
     let form = (!panel.profiles.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap_2()
             .children(selected_label.map(|label| {
                 select_row(

@@ -13,6 +13,7 @@ use crate::molecules::{
     MessageCardProps, message_card, message_detail, message_dismiss, repeat_badge,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
@@ -58,9 +59,7 @@ fn technical_details(
 ) -> AnyElement {
     let color = theme::palette().text_secondary;
     let id = props.id;
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .text_color(rgb(color))
         .child(
             pressable(

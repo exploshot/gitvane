@@ -3,6 +3,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{caps_title, muted_text, section_title};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn group_card(
     border: u32,
@@ -18,11 +19,9 @@ fn group_card(
         .justify_between()
         .gap_3()
         .py_3()
-        .child(div().flex().flex_col().min_w_0().child(title).children(description.map(muted_text)))
+        .child(v_flex().min_w_0().child(title).children(description.map(muted_text)))
         .children(action);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .px(px(theme::SETTINGS_GROUP_PADDING_X_PX))
         .rounded_md()
         .border_1()
@@ -37,7 +36,7 @@ fn group_card(
 
 pub fn settings_rows(rows: impl IntoIterator<Item = AnyElement>) -> Div {
     let border = theme::palette().border;
-    div().flex().flex_col().children(
+    v_flex().children(
         rows.into_iter().map(|row| div().border_t_1().border_color(rgb(border)).child(row)),
     )
 }
@@ -57,12 +56,7 @@ pub fn settings_group(
         .h(px(theme::ROW_H_PX))
         .child(caps_title(&title))
         .children(action);
-    div()
-        .flex()
-        .flex_col()
-        .child(header)
-        .children(description.map(muted_text))
-        .child(settings_rows(rows))
+    v_flex().child(header).children(description.map(muted_text)).child(settings_rows(rows))
 }
 
 pub fn danger_group(
@@ -75,5 +69,5 @@ pub fn danger_group(
 }
 
 pub fn settings_groups(groups: impl IntoIterator<Item = AnyElement>) -> Div {
-    div().flex().flex_col().gap(px(theme::SETTINGS_GROUP_GAP_PX)).children(groups)
+    v_flex().gap(px(theme::SETTINGS_GROUP_GAP_PX)).children(groups)
 }

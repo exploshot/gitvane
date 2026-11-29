@@ -13,6 +13,7 @@ use crate::element_ids::{
 use crate::model::{AgentRunAction, AgentRunsModel, AgentsMode, RunControl, RunGroupView, RunRow};
 use crate::molecules::{RunRowControl, agent_run_row, section_header, selectable_tab};
 use crate::theme;
+use gpui_base::v_flex;
 
 const SKELETON_ROWS: usize = 4;
 const SKELETON_WIDTH: f32 = 0.7;
@@ -27,9 +28,7 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
             action_click(on_action, AgentRunAction::SetMode(target)),
         )
     };
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .flex_none()
         .gap_2()
         .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
@@ -118,9 +117,7 @@ fn group_section(
 }
 
 fn skeleton() -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_3()
         .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
         .children((0..SKELETON_ROWS).map(|_| skeleton_line(SKELETON_WIDTH)))

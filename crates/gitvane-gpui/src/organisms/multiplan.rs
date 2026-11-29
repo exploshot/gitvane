@@ -35,6 +35,7 @@ use crate::molecules::{
 };
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
+use gpui_base::v_flex;
 
 type Act = ActionHandler<MultiplanAction>;
 
@@ -74,9 +75,7 @@ fn queue_group(
     group: &MultiplanBoardView,
     on: &Act,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             inline_row()
@@ -114,9 +113,7 @@ fn work_queue(
 fn do_next(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div {
     let lead = view.next.first().map(|next| {
         let id = &next.row.id;
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap_2()
             .child(
                 inline_row()
@@ -275,9 +272,7 @@ fn programme_page(
             .gap_3()
             .child(work_queue(tab, &view.graph, handlers.search, on))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                v_flex()
                     .gap_3()
                     .child(do_next(view, tab, on))
                     .children(view.graph.path_line.as_deref().map(|line| {
@@ -296,7 +291,7 @@ fn programme_page(
             handlers.on_canvas,
         ),
     };
-    div().flex().flex_col().gap_3().child(header).child(goal_line(tab, on)).child(body)
+    v_flex().gap_3().child(header).child(goal_line(tab, on)).child(body)
 }
 
 fn graph_node(node: &MultiplanGraphNodeView, focused: bool, rect: Rect, scale: f32) -> Div {
@@ -451,13 +446,11 @@ fn empty_programme(actions: Option<Div>) -> Div {
 }
 
 fn guide() -> Div {
-    div().flex().flex_col().gap_2().children((1..).zip(copy::MULTIPLAN_GUIDE).map(
-        |(number, (title, detail))| {
-            inline_row()
-                .child(step_circle(number))
-                .child(div().flex().flex_col().child(title).child(meta_text(detail)))
-        },
-    ))
+    v_flex().gap_2().children((1..).zip(copy::MULTIPLAN_GUIDE).map(|(number, (title, detail))| {
+        inline_row()
+            .child(step_circle(number))
+            .child(v_flex().child(title).child(meta_text(detail)))
+    }))
 }
 
 fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
@@ -660,13 +653,11 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                 tap(on, MultiplanAction::Retry),
             ))
         }
-        MultiplanLoad::Loading => div().flex().flex_col().gap_2().children(
+        MultiplanLoad::Loading => v_flex().gap_2().children(
             (0..theme::MULTIPLAN_SKELETON_ROWS)
                 .map(|_| skeleton_line(theme::MULTIPLAN_SKELETON_WIDTH_FRACTION)),
         ),
-        MultiplanLoad::Loaded => div()
-            .flex()
-            .flex_col()
+        MultiplanLoad::Loaded => v_flex()
             .gap_3()
             .children(composing.then(|| {
                 let form = create_form(tab, on);

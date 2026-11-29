@@ -24,6 +24,7 @@ use crate::model::{
 use crate::molecules::{copy_button, radio_row};
 use crate::organisms::{detail_frame, pull_request_detail_empty};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct PanelHandlers<'a> {
     pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
@@ -47,9 +48,7 @@ pub struct MultiplanDetailHandlers<'a> {
 type QuestionBuild = fn(String) -> QuestionAction;
 
 fn verify_check(view: &MultiplanVerifyCheckView) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             inline_row()
@@ -86,9 +85,7 @@ fn question(
         (resolve, MULTIPLAN_ACCEPT_ID, copy::MULTIPLAN_ACCEPT_ACTION, QuestionAction::Accept),
         (resolve, MULTIPLAN_DISMISS_ID, copy::MULTIPLAN_DISMISS_ACTION, QuestionAction::Dismiss),
     ];
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             inline_row()
@@ -121,14 +118,8 @@ fn question(
 }
 
 fn group<T>(title: &'static str, items: &[T], render: impl Fn(&T) -> Div) -> Option<Div> {
-    (!items.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(section_title(title))
-            .children(items.iter().map(render))
-    })
+    (!items.is_empty())
+        .then(|| v_flex().gap_2().child(section_title(title)).children(items.iter().map(render)))
 }
 
 fn ask_form(
@@ -139,9 +130,7 @@ fn ask_form(
 ) -> Div {
     let field =
         |id, text: &str, placeholder, which| text_input(id, text, placeholder, on_edit(which));
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .child(field(
             MULTIPLAN_ASK_PROMPT_ID,
@@ -201,9 +190,7 @@ fn summary(view: &MultiplanSummaryView, copied: bool, on_copy: ClickHandler) -> 
                 Some(label) => label.as_str(),
                 None => copy::MULTIPLAN_UNANSWERED,
             };
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .child(muted_text(decision.prompt.clone()))
                 .child(meta_text(answer.to_owned()))
                 .children(decision.note.clone().map(muted_text))
@@ -247,7 +234,7 @@ fn state_body(
         on_copy_hash,
     } = handlers;
     let state = panel.state;
-    let column = div().flex().flex_col().gap_2();
+    let column = v_flex().gap_2();
     let body = match state {
         MultiplanDetailState::Question => {
             column.children(panel.open.iter().map(|item| question(item, on_action))).child(

@@ -6,6 +6,7 @@ use crate::copy;
 use crate::element_ids::IMAGE_SWIPE_SELECTOR;
 use crate::model::{DiffLayout, ImagePreview, ReadyImage, image_change_line};
 use crate::theme;
+use gpui_base::v_flex;
 
 #[derive(IntoElement)]
 pub struct ImageCompare {
@@ -41,9 +42,7 @@ fn picture(ready: &ReadyImage) -> gpui::Img {
 }
 
 fn side(label: &'static str, preview: Option<&ImagePreview>) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .flex_1()
         .min_w_0()
         .min_h_0()
@@ -103,9 +102,7 @@ impl ImageCompare {
             cx,
         );
         let percent = slider_percent(&state, cx);
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap_1()
             .flex_1()
             .min_h_0()
@@ -145,9 +142,7 @@ impl RenderOnce for ImageCompare {
                 .child(side(copy::IMAGE_BEFORE, self.before.as_ref()))
                 .child(side(copy::IMAGE_AFTER, self.after.as_ref())),
         };
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap_1()
             .w_full()
             .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::DIFF_ROW_HEIGHT_PX))

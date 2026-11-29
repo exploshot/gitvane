@@ -18,6 +18,7 @@ use crate::model::{
 };
 use crate::molecules::{action_row_with_label, identified_branch_chip, stack_grid};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn candidate_chain(index: usize, branches: &[String]) -> AnyElement {
     div()
@@ -42,7 +43,7 @@ pub fn candidate_section(rows: &[StackCandidateRow], on_action: &StackHandler) -
     if rows.is_empty() {
         return None;
     }
-    Some(div().flex().flex_col().gap_1().child(section_title(copy::STACK_CANDIDATES)).children(
+    Some(v_flex().gap_1().child(section_title(copy::STACK_CANDIDATES)).children(
         rows.iter().enumerate().map(|(index, row)| {
             action_row_with_label(
                 stack_candidate_id(index),
@@ -61,11 +62,9 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
     if rows.is_empty() {
         return None;
     }
-    Some(div().flex().flex_col().gap_1().child(section_title(copy::STACK_BUILT_ON)).children(
+    Some(v_flex().gap_1().child(section_title(copy::STACK_BUILT_ON)).children(
         rows.iter().enumerate().map(|(index, row)| {
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .child(pressable(
                     div()
                         .flex()
@@ -162,8 +161,8 @@ pub fn overview_section(groups: &[StackOverviewGroup]) -> Option<Div> {
     if groups.is_empty() {
         return None;
     }
-    Some(div().flex().flex_col().gap_3().children(groups.iter().map(|group| {
-        div().flex().flex_col().gap_1().child(section_title(group.title)).child(
+    Some(v_flex().gap_3().children(groups.iter().map(|group| {
+        v_flex().gap_1().child(section_title(group.title)).child(
             div()
                 .flex()
                 .flex_wrap()
@@ -191,14 +190,14 @@ fn graph_block(graphs: &[StackPreviewGraph]) -> Option<Div> {
             .gap_1()
             .child(section_title(copy::STACK_GRAPH_TITLE))
             .children(graphs.iter().map(|graph| {
-                div().flex().flex_col().gap_1().child(muted_text(graph.heading)).children(
-                    graph.rows.iter().map(|row| {
+                v_flex().gap_1().child(muted_text(graph.heading)).children(graph.rows.iter().map(
+                    |row| {
                         div()
                             .flex()
                             .pl(px(row.depth as f32 * theme::STACK_GRAPH_INDENT_PX))
                             .child(badge(row.label.clone(), row.tone))
-                    }),
-                )
+                    },
+                ))
             }))
             .child(muted_text(copy::STACK_GRAPH_UNRESOLVED_LEGEND))
             .child(muted_text(copy::STACK_GRAPH_JOIN_LEGEND))
@@ -206,7 +205,7 @@ fn graph_block(graphs: &[StackPreviewGraph]) -> Option<Div> {
 }
 
 pub fn titled(title: &'static str, body: Option<Div>) -> Option<Div> {
-    body.map(|grid| div().flex().flex_col().gap_1().child(section_title(title)).child(grid))
+    body.map(|grid| v_flex().gap_1().child(section_title(title)).child(grid))
 }
 
 pub fn preview_section(sections: &StackSections) -> Option<Div> {
@@ -221,9 +220,7 @@ pub fn preview_section(sections: &StackSections) -> Option<Div> {
             false => sections.next_steps.iter().map(|step| muted_text(step.clone())).collect(),
         });
     Some(
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap_1()
             .child(section_title(copy::STACK_PREVIEW_TITLE))
             .child(

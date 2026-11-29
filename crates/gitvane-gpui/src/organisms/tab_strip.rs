@@ -26,6 +26,7 @@ use crate::molecules::{
 };
 use crate::shortcuts::OpenCommandPalette;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct RepositoryTab {
     pub label: SharedString,
@@ -177,9 +178,7 @@ fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<An
         (SOURCE_CLONE_ID, IconName::FolderDown, copy::SOURCE_CLONE, ChromeAction::OpenClone),
     ];
     open.then(|| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .p(px(theme::MENU_PADDING_PX))
             .children(rows.into_iter().map(|(id, glyph, label, action)| {
                 div().debug_selector(move || id.to_owned()).child(icon_menu_row(

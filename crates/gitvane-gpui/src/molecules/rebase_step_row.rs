@@ -24,6 +24,7 @@ use crate::molecules::{
     when_text,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type DropHandler<T = RebaseDrag> = Box<dyn Fn(&T, &mut Window, &mut App)>;
 
@@ -49,9 +50,7 @@ impl Render for DragPreview {
 }
 
 fn action_menu(index: usize, on_pick: &ActionHandler<RebaseAction>) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .p(px(theme::MENU_PADDING_PX))
         .children(REBASE_ACTIONS.into_iter().map(|action| {
             let pick = Rc::clone(on_pick);

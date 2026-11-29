@@ -16,6 +16,7 @@ use crate::element_ids::{
 use crate::model::{FlowAction, FlowLibraryModel, flow_state_name, flow_version_label};
 use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
 use crate::theme;
+use gpui_base::v_flex;
 use shared_types::flow::FlowSummary;
 
 fn more_menu(
@@ -29,7 +30,7 @@ fn more_menu(
         (FlowAction::Duplicate(summary.id.clone()), copy::FLOW_DUPLICATE),
         (FlowAction::SetArchived { id: summary.id.clone(), archived }, archive_label),
     ];
-    let panel = div().flex().flex_col().children(actions.into_iter().map(|(action, label)| {
+    let panel = v_flex().children(actions.into_iter().map(|(action, label)| {
         menu_row(
             flow_action_id(&summary.id, label),
             label,
@@ -78,9 +79,7 @@ pub fn flow_header(
         .justify_between()
         .gap(px(theme::FLOW_HEADER_GAP_PX))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .min_w_0()
                 .gap_1()
                 .child(

@@ -27,6 +27,7 @@ use crate::molecules::{
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type CommandHandler = Rc<dyn Fn(CommandAction, &mut App)>;
 
@@ -162,9 +163,7 @@ fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHan
 }
 
 fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .p(px(theme::MENU_PADDING_PX))
         .children(menu.items().into_iter().map(|item| {
             let id = toolbar_menu_item_id(&item.slug);
@@ -299,9 +298,7 @@ fn command_panel(
     let groups: Vec<Div> = match kind {
         CommandKind::Fetch => vec![
             remote_group(panel, chosen, state, handlers),
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .child(toggle_row(
                     copy::COMMAND_PRUNE_LABEL,
                     COMMAND_PRUNE_ID,
@@ -421,7 +418,7 @@ fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
 }
 
 fn option_group(title: &'static str, rows: impl Iterator<Item = Stateful<Div>>) -> Div {
-    div().flex().flex_col().gap(px(theme::SPACE_1_PX)).child(caps_title(title)).children(rows)
+    v_flex().gap(px(theme::SPACE_1_PX)).child(caps_title(title)).children(rows)
 }
 
 fn remote_group(

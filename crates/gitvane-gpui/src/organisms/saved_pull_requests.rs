@@ -25,6 +25,7 @@ use crate::model::{
 use crate::molecules::{DropdownAlign, dropdown_host, labeled_input, menu_row, mode_pill};
 use crate::organisms::discard_confirmation;
 use crate::theme;
+use gpui_base::v_flex;
 
 const CLAUSE_MENU_WIDTH_PX: f32 = 220.0;
 const INVALID_CLAUSE_PART: &str = "remove";
@@ -123,9 +124,7 @@ fn naming_prompt(text: &str, on_action: &SavedHandler) -> Div {
 }
 
 fn clause_menu(index: usize, on_action: &SavedHandler) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .children(ClauseField::ORDERED.into_iter().map(|option| {
             let id = saved_clause_option_id(index, option.label());
             let selector = id.to_string();
@@ -211,9 +210,7 @@ fn builder(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
             on_action,
         )
     });
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .children(combine)
         .children(
@@ -238,9 +235,7 @@ fn invalid_clause_row(index: usize, clause: &InvalidClause, on_action: &SavedHan
         InvalidLabel::Unnamed => copy::SAVED_INVALID_CLAUSE,
     };
     let value_id = saved_invalid_clause_id(index, INVALID_CLAUSE_VALUE_PART);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             div()

@@ -22,6 +22,7 @@ use crate::molecules::{SelectState, empty_state, labeled_input, panel_frame, sel
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type RepositoryPullRequestsHandler = ActionHandler<RepositoryPullRequestsAction>;
 
@@ -73,9 +74,7 @@ fn local_row(
 }
 
 fn local_row_body(row: &LocalRowView) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .py_1()
         .child(div().child(SharedString::from(row.title.clone())))
@@ -196,7 +195,7 @@ fn local_list(
         .child(if rows.is_empty() {
             empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
         } else {
-            div().flex().flex_col().gap_1().children(
+            v_flex().gap_1().children(
                 rows.iter().enumerate().map(|(index, row)| local_row(index, row, on_action)),
             )
         })
@@ -208,7 +207,7 @@ fn filter_toolbar(
     search: Div,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    div().flex().flex_col().gap_2().child(search).child(
+    v_flex().gap_2().child(search).child(
         div()
             .flex()
             .items_center()
@@ -248,9 +247,7 @@ fn linked(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let visible = view.visible(filter);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
         .child(filter_toolbar(filter, search, on_action))
@@ -299,9 +296,7 @@ fn unloaded(
     search: Div,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(filter_toolbar(filter, search, on_action))
         .child(skeleton_rows(theme::PR_SKELETON_ROWS))

@@ -34,6 +34,7 @@ use crate::molecules::{
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::theme;
+use gpui_base::v_flex;
 
 const RESOLVED_COMMENT_LIMIT: usize = 1;
 
@@ -106,9 +107,7 @@ fn group_header(title: &'static str, count: usize) -> Div {
 }
 
 fn thread_comment(comment: &crate::model::ReviewThreadComment) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             div()
@@ -143,9 +142,7 @@ fn thread_card(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -
         _ => thread.comments.len(),
     };
     let hidden = thread.comments.len().saturating_sub(shown);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .p_2()
         .min_h(px(theme::REVIEW_THREAD_MIN_HEIGHT_PX))
@@ -176,7 +173,7 @@ fn outdated_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler)
 }
 
 fn threads_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let body = div().flex().flex_col().gap_3().p_3();
+    let body = v_flex().gap_3().p_3();
     if props.threads.is_empty() {
         let line = if props.comments_unavailable {
             copy::REVIEW_THREADS_UNAVAILABLE
@@ -196,9 +193,7 @@ fn threads_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
             _ => thread_card(*index, thread, on_action).into_any_element(),
         });
         body.child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap_2()
                 .child(group_header(thread_group_title(*state), members.len()))
                 .children(rows),
@@ -326,9 +321,7 @@ fn check_log_find(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHand
 }
 
 fn check_log_body(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let header = div()
-        .flex()
-        .flex_col()
+    let header = v_flex()
         .gap_2()
         .p_3()
         .child(check_log_toolbar(log, on_action))
@@ -359,7 +352,7 @@ fn check_log_body(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHand
                     log_row(line.clone()).font_family(theme::MONO_FONT_FAMILY).into_any_element()
                 })
                 .collect();
-            div().flex().flex_col().flex_1().min_h_0().px_3().child(virtual_list(
+            v_flex().flex_1().min_h_0().px_3().child(virtual_list(
                 REVIEW_CHECK_LOG_LIST_ID,
                 props.check_log_scroll,
                 lines.len(),
@@ -369,11 +362,11 @@ fn check_log_body(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHand
             ))
         }
     };
-    div().flex().flex_col().flex_1().min_h_0().child(header).child(content)
+    v_flex().flex_1().min_h_0().child(header).child(content)
 }
 
 fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let body = div().flex().flex_col().gap_3().p_3();
+    let body = v_flex().gap_3().p_3();
     if props.checks.is_empty() {
         let line = if props.checks_unavailable {
             copy::REVIEW_CHECKS_UNAVAILABLE
@@ -389,9 +382,7 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
             return body;
         }
         body.child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap_2()
                 .child(group_header(check_title(*state), members.len()))
                 .children(members.iter().map(|(index, check)| check_row(*index, check, on_action))),
@@ -400,9 +391,7 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 fn intent_section(intent: &ReviewIntent) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(section_title(copy::REVIEW_ANALYSIS_INTENT))
         .child(
@@ -416,9 +405,7 @@ fn intent_section(intent: &ReviewIntent) -> Div {
 
 fn groups_section(intent: &ReviewIntent, on_action: &ReviewHandler) -> Option<Div> {
     (!intent.groups.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap_1()
             .child(group_header(copy::REVIEW_ANALYSIS_GROUPS, intent.groups.len()))
             .children(intent.visible_groups().iter().map(|group| {
@@ -480,9 +467,7 @@ fn stack_section(stack: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Di
         ReviewStackNav::Absent => copy::REVIEW_STACK_ABSENT,
         ReviewStackNav::Layers(layers) => {
             return Some(
-                div()
-                    .flex()
-                    .flex_col()
+                v_flex()
                     .gap_1()
                     .child(group_header(copy::REVIEW_STACK_TITLE, layers.len()))
                     .children(
@@ -498,7 +483,7 @@ fn stack_section(stack: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Di
 }
 
 fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let body = div().flex().flex_col().gap_3().p_3();
+    let body = v_flex().gap_3().p_3();
     let body = match (props.analysis, props.analysis_state) {
         (Some(intent), _) => {
             body.child(intent_section(intent)).children(groups_section(intent, on_action))
@@ -518,9 +503,7 @@ fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 fn pending_card(index: usize, row: &PendingRow, enabled: bool, on_action: &ReviewHandler) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .p_2()
         .border_1()
@@ -600,7 +583,7 @@ fn recovery_panel(controls: &PendingControls, on_action: &ReviewHandler) -> Opti
         }
     };
     Some(
-        div().flex().flex_col().gap_2().child(div().text_sm().child(notice)).child(
+        v_flex().gap_2().child(div().text_sm().child(notice)).child(
             div().flex().flex_wrap().gap_2().children(
                 actions
                     .iter()
@@ -612,7 +595,7 @@ fn recovery_panel(controls: &PendingControls, on_action: &ReviewHandler) -> Opti
 }
 
 fn pending_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let body = div().flex().flex_col().gap_3().p_3();
+    let body = v_flex().gap_3().p_3();
     let line = match props.pending_phase {
         DraftPhase::Loading => {
             return super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES);

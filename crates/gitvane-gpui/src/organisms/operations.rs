@@ -37,6 +37,7 @@ use crate::molecules::{
     rebase_preview_row, rebase_step_row, recovery_row,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 4] = [
     (OPERATION_CONFLICTS_SLUG, copy::OPS_CONFLICTS, OperationAction::Conflicts),
@@ -118,9 +119,7 @@ pub fn integration_dialog(
 }
 fn moved_commits(dialog: &IntegrationDialog, on_action: &ActionHandler<OperationAction>) -> Div {
     let remaining = dialog.remaining_commits();
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             div()
@@ -320,9 +319,7 @@ fn recovery_block(
             .into_any_element(),
         );
     }
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .child(recovery_row(SharedString::from(row.label.clone()), controls))
         .children(row.details.iter().map(|line| muted_row(SharedString::from(line.clone()))))
         .children((confirming == Some(row.index)).then(|| {
@@ -396,7 +393,7 @@ pub fn conflicts_panel(
             .child(empty_state(copy::CONFLICTS_EMPTY, None, CONFLICTS_EMPTY_SELECTOR))
             .child(footer);
     };
-    let files = div().flex().flex_col().w(px(theme::CONFLICT_FILES_WIDTH_PX)).flex_none().children(
+    let files = v_flex().w(px(theme::CONFLICT_FILES_WIDTH_PX)).flex_none().children(
         model.files().iter().enumerate().map(|(index, file)| {
             let resolved = if file.is_resolved() {
                 copy::marked(copy::MARK_DONE, &file.path)

@@ -6,6 +6,7 @@ use gpui::{
 use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized, pressable};
 use crate::copy;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct MessageCardProps {
     pub severity_color: u32,
@@ -19,9 +20,7 @@ pub struct MessageCardProps {
 }
 
 pub fn message_card(props: MessageCardProps) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .w_full()
         .min_w_0()
         .gap(px(theme::MESSAGE_ROW_GAP_PX))

@@ -15,6 +15,7 @@ use crate::model::{
     FlowAction, FlowField, FlowLibraryModel, FlowStepper, edge_target, stepper_state,
 };
 use crate::molecules::{flow_stepper_row, inspector_field_row, labeled_input};
+use gpui_base::v_flex;
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
 
 const DISCONNECT_ACTION: &str = "disconnect";
@@ -96,9 +97,7 @@ fn edges(
         })
         .collect();
     let empty = rows.is_empty().then(|| muted_text(copy::FLOW_INSPECTOR_EDGES_EMPTY));
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .child(section_title(copy::FLOW_INSPECTOR_EDGES_TITLE))
         .children(rows)
@@ -147,9 +146,7 @@ pub fn flow_step_inspector(
         ],
         on_action,
     );
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_3()
         .child(text_field(
             model,
@@ -176,22 +173,13 @@ pub fn flow_limits_inspector(
     definition: &FlowDefinition,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(section_title(copy::FLOW_INSPECTOR_LIMITS_TITLE))
-        .children(stepper_rows(
-            definition,
-            None,
-            &[
-                (
-                    FlowStepper::MaxParallel,
-                    copy::FLOW_DETAIL_MAX_PARALLEL,
-                    FLOW_STEPPER_PARALLEL_KEY,
-                ),
-                (FlowStepper::MaxSteps, copy::FLOW_DETAIL_MAX_STEPS, FLOW_STEPPER_STEPS_KEY),
-            ],
-            on_action,
-        ))
+    v_flex().gap_2().child(section_title(copy::FLOW_INSPECTOR_LIMITS_TITLE)).children(stepper_rows(
+        definition,
+        None,
+        &[
+            (FlowStepper::MaxParallel, copy::FLOW_DETAIL_MAX_PARALLEL, FLOW_STEPPER_PARALLEL_KEY),
+            (FlowStepper::MaxSteps, copy::FLOW_DETAIL_MAX_STEPS, FLOW_STEPPER_STEPS_KEY),
+        ],
+        on_action,
+    ))
 }

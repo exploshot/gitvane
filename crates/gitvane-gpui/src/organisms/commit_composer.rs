@@ -16,6 +16,7 @@ use crate::element_ids::{
 use crate::model::{AmendState, ComposerTab};
 use crate::molecules::{option_row, selectable_tab};
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct CommitComposer {
     pub tab: ComposerTab,
@@ -61,9 +62,7 @@ const COMPOSER_TABS: [(&str, &str, ComposerTab); 2] = [
 ];
 
 fn message_box(summary: TextInput, description: TextInput, counter: Div) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .min_w_0()
         .rounded(px(theme::RADIUS_MD_PX))
         .border_1()
@@ -139,14 +138,12 @@ pub fn commit_composer(
     );
     let body = match props.tab {
         ComposerTab::Stash => {
-            div().flex().flex_col().gap_2().child(message_box(summary, description, div())).child(
-                primary_action(
-                    COMPOSER_STASH_ID,
-                    copy::COMPOSER_STASH_ACTION,
-                    !props.stash_blocked,
-                    on_stash,
-                ),
-            )
+            v_flex().gap_2().child(message_box(summary, description, div())).child(primary_action(
+                COMPOSER_STASH_ID,
+                copy::COMPOSER_STASH_ACTION,
+                !props.stash_blocked,
+                on_stash,
+            ))
         }
         ComposerTab::Commit => {
             let author_label = if props.author_editing {
@@ -161,9 +158,7 @@ pub fn commit_composer(
                 (false, false, staged) => SharedString::from(copy::composer_commit_label(staged)),
             };
             let options =
-                div()
-                    .flex()
-                    .flex_col()
+                v_flex()
                     .gap_2()
                     .child(chevron_action(
                         COMPOSER_OPTIONS_ID,
@@ -181,9 +176,7 @@ pub fn commit_composer(
                         move |event, window, cx| on_options(event, window, cx),
                     ))
                     .children(props.options_open.then(|| {
-                        div()
-                            .flex()
-                            .flex_col()
+                        v_flex()
                             .gap_2()
                             .child(toggle_row(
                                 COMPOSER_PUSH_AFTER_ID,
@@ -216,9 +209,7 @@ pub fn commit_composer(
                                 move |event, window, cx| on_author(event, window, cx),
                             ))
                     }));
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap_2()
                 .child(toggle_row(
                     COMPOSER_AMEND_ID,
@@ -263,5 +254,5 @@ pub fn commit_composer(
         .debug_selector(|| COMPOSER_SELECTOR.to_owned())
         .flex_none()
         .child(tabs)
-        .child(div().flex().flex_col().min_w_0().px_3().pb_3().child(body))
+        .child(v_flex().min_w_0().px_3().pb_3().child(body))
 }

@@ -13,11 +13,12 @@ use crate::model::{
 };
 use crate::molecules::{dependency_policy_card, segmented_control, severity_badge};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn section(title: &'static str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
     let fallback =
         empty.filter(|_| body.is_empty()).map(|text| muted_text(text).into_any_element());
-    div().flex().flex_col().gap_1().child(caps_title(title)).children(body).children(fallback)
+    v_flex().gap_1().child(caps_title(title)).children(body).children(fallback)
 }
 
 pub(super) fn lines(title: &'static str, entries: &[String]) -> Div {
@@ -66,9 +67,7 @@ fn timeline_entry(entry: &TimelineEntryView) -> AnyElement {
 
 fn advisory_card(card: &AdvisoryCardView) -> AnyElement {
     let palette = theme::palette();
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .px_2()
         .py_1()
@@ -126,9 +125,7 @@ pub fn dependency_package_facts(
             .map(|card| dependency_policy_card(card, on_action).into_any_element())
             .collect()
     };
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .child(section(
             copy::DEPENDENCY_VERSIONS_TITLE,
@@ -152,9 +149,7 @@ pub fn dependency_package_facts(
         ))
         .child(lines(copy::DEPENDENCY_WHY_TITLE, &facts.why))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap_1()
                 .child(caps_title(copy::DEPENDENCY_POLICY_CARDS_TITLE))
                 .children(cards)

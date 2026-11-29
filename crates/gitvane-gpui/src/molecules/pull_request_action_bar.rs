@@ -20,6 +20,7 @@ use crate::model::{
     PullRequestRowView, ReviewTarget, control_block, merge_button_label, merge_method_label,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 fn overflow_entries(
     row: &PullRequestRowView,
@@ -56,9 +57,7 @@ fn overflow_menu<A: Clone + 'static>(
     on_action: &ActionHandler<A>,
 ) -> Div {
     let panel = view.overflow_open.then(|| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .children(overflow_entries(row, view).into_iter().enumerate().map(
                 |(index, (label, action, blocked))| {
                     reason_menu_row(
@@ -90,9 +89,7 @@ fn merge_methods_panel<A: Clone + 'static>(
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .children(MERGE_METHODS.into_iter().enumerate().map(|(index, method)| {
             menu_row(
                 choice_id(REPO_PR_MERGE_METHODS_ID, index),

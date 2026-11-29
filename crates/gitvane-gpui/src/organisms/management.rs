@@ -26,6 +26,7 @@ use crate::molecules::{
 };
 use crate::organisms::consequence_confirmation;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub type ManagementHandler = ActionHandler<ManagementAction>;
 
@@ -114,7 +115,7 @@ fn section_action(
 
 fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &ManagementHandler) -> Div {
     let scope = tab.slug();
-    div().flex().flex_col().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
+    v_flex().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
         let row = action_row(
             management_row_id(scope, index),
             &entry.label,
@@ -206,9 +207,7 @@ fn health_table(
     on_action: &ManagementHandler,
 ) -> Div {
     let scope = tab.slug();
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(action_rows(tab, std::slice::from_ref(controls), on_action))
         .child(health_header())
@@ -264,9 +263,7 @@ fn management_rows(
         }
         ManagementBody::Rows(rows) => action_rows(tab, rows, on_action),
         ManagementBody::Health { controls, rows } => health_table(tab, controls, rows, on_action),
-        ManagementBody::Incomplete(rows) => div()
-            .flex()
-            .flex_col()
+        ManagementBody::Incomplete(rows) => v_flex()
             .gap_1()
             .child(
                 div().flex().child(
@@ -401,9 +398,7 @@ pub fn management_page(
     consequence: &ConsequenceView,
     on_action: &ManagementHandler,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_3()
         .children(confirmation.map(|text| management_confirmation(&text, consequence, on_action)))
         .children(sections.into_iter().map(|(tab, body, form)| {

@@ -47,6 +47,7 @@ use crate::organisms::{
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::{pull_request_command_work, spawn_pull_request_command};
+use gpui_base::v_flex;
 
 mod multiplan;
 mod saved;
@@ -923,15 +924,7 @@ impl Render for PullRequestPanel {
             cx.listener(|this, _: &ClickEvent, _, cx| this.reset_split(SplitSide::Sidebar, cx)),
         );
         let nav_gutter = nav.is_some().then(|| split_gutter(Some(nav_handle)));
-        let list = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .gap_3()
-            .children(centre)
-            .children(forms);
+        let list = v_flex().flex_1().min_w_0().min_h_0().gap_3().children(centre).children(forms);
         div()
             .flex()
             .size_full()

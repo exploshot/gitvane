@@ -1,11 +1,12 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div};
+use gpui::{AnyElement, Div};
 
 use crate::atoms::{ActionHandler, action_click, muted_text, text_action};
 use crate::copy;
 use crate::element_ids::setting_control_id;
 use crate::molecules::label_actions_row;
 use crate::shortcuts::{Platform, Rebinding, ShortcutEntry, ShortcutRegistry};
+use gpui_base::v_flex;
 
 const SHORTCUT_RESET_ALL_SCOPE: &str = "shortcuts";
 
@@ -80,9 +81,7 @@ pub fn shortcut_editor(
     handler: &ShortcutHandler,
 ) -> Div {
     let any_changed = registry.entries().iter().any(|entry| entry.changed);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .children(
             registry

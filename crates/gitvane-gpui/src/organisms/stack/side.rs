@@ -21,11 +21,10 @@ use crate::element_ids::{
 use crate::model::{StackAction, StackInspector, StackRestoreRow, StackSections};
 use crate::molecules::{empty_state, inspector_field_row};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn inspector_header(inspector: &StackInspector, on_action: &StackHandler) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             div()
@@ -69,7 +68,7 @@ fn inspector_header(inspector: &StackInspector, on_action: &StackHandler) -> Div
 }
 
 fn merge_order(inspector: &StackInspector, on_action: &StackHandler) -> Div {
-    div().flex().flex_col().gap_1().child(caps_title(copy::STACK_MERGE_ORDER_TITLE)).children(
+    v_flex().gap_1().child(caps_title(copy::STACK_MERGE_ORDER_TITLE)).children(
         inspector.order.iter().enumerate().map(|(index, row)| {
             let body = div()
                 .flex()
@@ -107,9 +106,7 @@ fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
             inspector_field_row(field.label, field.value.clone(), None).debug_selector(move || id)
         }))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .gap_2()
                 .child(
                     stack_button(
@@ -158,9 +155,7 @@ fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
 
 fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) -> Div {
     let selector = stack_restore_id(index);
-    let summary = div()
-        .flex()
-        .flex_col()
+    let summary = v_flex()
         .flex_1()
         .min_w_0()
         .gap_1()
@@ -185,9 +180,7 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
             )
         },
     ));
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(
             div()
@@ -222,9 +215,7 @@ fn restore_section(sections: &StackSections, on_action: &StackHandler) -> Div {
             STACK_RESTORE_EMPTY_SELECTOR,
         ));
     }
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .children(
             sections

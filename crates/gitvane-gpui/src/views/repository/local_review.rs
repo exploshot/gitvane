@@ -25,6 +25,7 @@ use crate::organisms::{
     LocalReviewHandler, LocalReviewWorkspace, ReviewGutters, local_review_workspace,
 };
 use crate::runtime::RuntimeFuture;
+use gpui_base::v_flex;
 
 impl RepositoryView {
     pub fn footer_label(&self) -> SharedString {
@@ -379,7 +380,7 @@ impl RepositoryView {
             return self.local_review_workspace(cx);
         }
         let panel = Self::subview_body(self.subview, self.pull_requests_panel(branches, cx));
-        let list = div().flex().flex_col().flex_1().min_w_0().min_h_0().child(panel);
+        let list = v_flex().flex_1().min_w_0().min_h_0().child(panel);
         let layout = div().flex().flex_1().min_h_0().child(list);
         if !matches!(self.pull_requests_body(), Some(RepositoryPullRequestsBody::Linked(_))) {
             return layout;

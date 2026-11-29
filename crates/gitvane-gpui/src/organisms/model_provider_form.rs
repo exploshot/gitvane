@@ -15,6 +15,7 @@ use crate::model::{ModelField, ModelForm, ModelFormAction, ModelLane};
 use crate::molecules::{cycle_row, label_actions_row, settings_row_frame};
 use crate::organisms::discard_confirmation;
 use crate::theme;
+use gpui_base::v_flex;
 
 fn field_row(
     form: &ModelForm,
@@ -30,7 +31,7 @@ fn field_row(
     )
     .autofocus(field == ModelField::Label)
     .on_enter_action(on_action, ModelFormAction::Submit);
-    div().flex().flex_col().gap_1().child(section_title(label)).child(input)
+    v_flex().gap_1().child(section_title(label)).child(input)
 }
 
 fn rename_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
@@ -134,9 +135,7 @@ pub fn model_provider_form(form: &ModelForm, on_action: &ActionHandler<ModelForm
         !form.account_scoped(),
         action_click(on_action, ModelFormAction::Toggle),
     );
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_3()
         .pb_4()
         .child(label_actions_row(copy::MODEL_ADD_TITLE, [toggle.into_any_element()]))

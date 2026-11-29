@@ -8,11 +8,10 @@ use crate::element_ids::{
 };
 use crate::model::{LayerAction, LayerField, LayerForm};
 use crate::molecules::{cycle_row, labeled_input, settings_group, settings_groups};
+use gpui_base::v_flex;
 
 fn field_row(form: &LayerForm, field: LayerField, on_action: &ActionHandler<LayerAction>) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_1()
         .child(labeled_input(
             field.label(),

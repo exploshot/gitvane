@@ -7,6 +7,7 @@ use crate::copy;
 use crate::element_ids::{OWNERSHIP_LIST_ID, OWNERSHIP_NOTICE_SELECTOR, OWNERSHIP_PANEL_SELECTOR};
 use crate::model::{OwnershipLine, OwnershipRows};
 use crate::theme;
+use gpui_base::v_flex;
 
 fn ownership_line(line: &OwnershipLine) -> Div {
     div()
@@ -36,7 +37,7 @@ pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
             .children(lines.iter().map(ownership_line))
             .into_any_element(),
     };
-    Some(div().flex().flex_col().gap_1().child(section_title(copy::OWNERSHIP_TITLE)).child(body))
+    Some(v_flex().gap_1().child(section_title(copy::OWNERSHIP_TITLE)).child(body))
 }
 
 pub fn ownership_panel(rows: &OwnershipRows) -> Option<Div> {

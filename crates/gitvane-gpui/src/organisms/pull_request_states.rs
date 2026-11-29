@@ -11,9 +11,10 @@ use crate::element_ids::{
 };
 use crate::molecules::empty_state;
 use crate::theme;
+use gpui_base::v_flex;
 
 pub fn skeleton_rows(rows: usize) -> Div {
-    (0..rows).fold(div().flex().flex_col().gap_3(), |column, index| {
+    (0..rows).fold(v_flex().gap_3(), |column, index| {
         column.child(skeleton_line(
             theme::PR_SKELETON_ROW_WIDTHS[index % theme::PR_SKELETON_ROW_WIDTHS.len()],
         ))
@@ -23,9 +24,7 @@ pub fn skeleton_rows(rows: usize) -> Div {
 pub fn repository_loading_body() -> Div {
     let palette = theme::palette();
     let pane = |width: Option<f32>, rows: usize| {
-        let column = div()
-            .flex()
-            .flex_col()
+        let column = v_flex()
             .min_h_0()
             .p_3()
             .rounded(px(theme::ISLAND_RADIUS_PX))
@@ -74,9 +73,7 @@ pub fn pull_request_detail_loading() -> AnyElement {
 }
 
 pub fn pull_request_no_account(on_open: ClickHandler) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .flex_1()
         .min_h_0()
         .gap_2()

@@ -1,10 +1,15 @@
 use git2::{ErrorCode, Repository, RepositoryState};
+use serde::Deserialize;
 use shared_errors::Error;
 use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::command_failure::bounded_failure_detail;
+use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail, printable};
 use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
 use crate::repository::{git_err, open_repository};
 
@@ -21,6 +26,19 @@ const QUIET: &str = "--quiet";
 const AMEND: &str = "--amend";
 const NO_VERIFY: &str = "--no-verify";
 const MESSAGE_FLAG: &str = "-m";
+const TRACE_EVENT_ENV: &str = "GIT_TRACE2_EVENT";
+const TRACE_PARENT_NAME_ENV: &str = "GIT_TRACE2_PARENT_NAME";
+const TRACE_PARENT_SID_ENV: &str = "GIT_TRACE2_PARENT_SID";
+const CHILD_START_EVENT: &str = "child_start";
+const CHILD_EXIT_EVENT: &str = "child_exit";
+const HOOK_CHILD_CLASS: &str = "hook";
+const CMD_NAME_EVENT: &str = "cmd_name";
+const COMMIT_HIERARCHY: &str = "commit";
+const MAX_TRACE_LINE_BYTES: u64 = 1 << 16;
+const MAX_HOOK_NAME_BYTES: usize = 64;
+const HOOK_STATUS_LABEL: &str = "hook exited with status";
+const ATTRIBUTION_UNAVAILABLE_LABEL: &str = "hook attribution unavailable";
+const INVALID_HOOK_NAME: &str = "trace names an invalid hook";
 const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
 const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
 const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
@@ -247,6 +265,9 @@ fn write_commit(
     if request.no_verify {
         command.arg(NO_VERIFY);
     }
+    let trace = tempfile::NamedTempFile::new().map_err(|error| commit_error(&error.to_string()))?;
+    command.env(TRACE_EVENT_ENV, trace.path());
+    command.env_remove(TRACE_PARENT_NAME_ENV).env_remove(TRACE_PARENT_SID_ENV);
     let output = command
         .arg(MESSAGE_FLAG)
         .arg(&request.message)
@@ -254,7 +275,18 @@ fn write_commit(
         .map_err(|error| commit_error(&error.to_string()))?;
     if !output.status.success() {
         let detail = bounded_failure_detail(&output.stdout, &output.stderr);
-        return Err(commit_error(if detail.is_empty() { COMMIT_FAILED } else { &detail }));
+        let detail = if detail.is_empty() { COMMIT_FAILED.to_owned() } else { detail };
+        let (prefix, suffix) = match attribute_hook(trace.path()) {
+            Ok(HookAttribution::Hook { name, code }) => {
+                (format!("{name} {HOOK_STATUS_LABEL} {code}: "), String::new())
+            }
+            Ok(HookAttribution::Unattributed) => (String::new(), String::new()),
+            Err(reason) => (String::new(), format!(" ({ATTRIBUTION_UNAVAILABLE_LABEL}: {reason})")),
+        };
+        let budget =
+            MAX_ERROR_CHARS.saturating_sub(prefix.chars().count() + suffix.chars().count());
+        let detail: String = printable(&detail).chars().take(budget).collect();
+        return Err(commit_error(&format!("{prefix}{detail}{suffix}")));
     }
     let head = repo.head().map_err(|error| git_err("repo_head", error))?;
     let commit = head.peel_to_commit().map_err(|error| git_err("head_commit", error))?;
@@ -263,6 +295,73 @@ fn write_commit(
         stdout: Some(String::from_utf8_lossy(&output.stdout).into_owned()),
         stderr: Some(String::from_utf8_lossy(&output.stderr).into_owned()),
     })
+}
+
+#[derive(Deserialize)]
+struct TraceEvent {
+    sid: String,
+    event: String,
+    hierarchy: Option<String>,
+    child_id: Option<u64>,
+    child_class: Option<String>,
+    hook_name: Option<String>,
+    code: Option<i32>,
+}
+
+enum HookAttribution {
+    Hook { name: String, code: i32 },
+    Unattributed,
+}
+
+fn valid_hook_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_HOOK_NAME_BYTES
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn attribute_hook(trace: &Path) -> Result<HookAttribution, Error> {
+    let mut reader =
+        BufReader::new(File::open(trace).map_err(|error| commit_error(&error.to_string()))?);
+    let mut line = Vec::new();
+    let mut top_sid = None;
+    let mut hooks = HashMap::new();
+    let mut last_failure = HookAttribution::Unattributed;
+    loop {
+        line.clear();
+        let read = (&mut reader)
+            .take(MAX_TRACE_LINE_BYTES)
+            .read_until(b'\n', &mut line)
+            .map_err(|error| commit_error(&error.to_string()))?;
+        if read == 0 {
+            return Ok(last_failure);
+        }
+        let event: TraceEvent =
+            serde_json::from_slice(&line).map_err(|error| commit_error(&error.to_string()))?;
+        if event.event == CMD_NAME_EVENT && event.hierarchy.as_deref() == Some(COMMIT_HIERARCHY) {
+            top_sid = Some(event.sid);
+            continue;
+        }
+        if top_sid.as_deref() != Some(event.sid.as_str()) {
+            continue;
+        }
+        match (event.event.as_str(), event.child_id, event.code) {
+            (CHILD_START_EVENT, Some(id), _)
+                if event.child_class.as_deref() == Some(HOOK_CHILD_CLASS) =>
+            {
+                let name = event.hook_name.filter(|name| valid_hook_name(name));
+                hooks.insert(id, name.ok_or_else(|| commit_error(INVALID_HOOK_NAME))?);
+            }
+            (CHILD_EXIT_EVENT, Some(id), Some(code)) if code != 0 => {
+                last_failure = match hooks.get(&id) {
+                    Some(name) => HookAttribution::Hook { name: name.clone(), code },
+                    None => HookAttribution::Unattributed,
+                };
+            }
+            _ => {}
+        }
+    }
 }
 
 fn remove_inherited(command: &mut Command, name: &str, environment: GitEnvironmentPolicy) {

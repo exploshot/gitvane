@@ -1,5 +1,11 @@
 pub(crate) const MAX_ERROR_CHARS: usize = 4096;
 
+pub(crate) fn printable(text: &str) -> String {
+    text.chars()
+        .filter(|character| matches!(character, '\n' | '\t') || !character.is_control())
+        .collect()
+}
+
 pub(crate) fn full_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
     let mut detail = String::from_utf8_lossy(stderr).into_owned();
     if !stdout.is_empty() {

@@ -1428,7 +1428,7 @@ impl Render for SettingsView {
             .into_any_element()]
         });
         let subtitle = (self.model.scope() == SettingScope::Repository)
-            .then(|| self.repository.as_deref())
+            .then_some(self.repository.as_deref())
             .flatten()
             .and_then(Path::file_name)
             .map(|name| SharedString::from(name.to_string_lossy().into_owned()));

@@ -633,6 +633,8 @@ pub enum Command {
         set_upstream: bool,
         #[arg(help = "Delete the branch on the remote", long, requires = "remote_name")]
         delete: bool,
+        #[arg(help = "Push the current branch to every configured remote in turn", long, conflicts_with_all = ["remote_name", "branch", "set_upstream", "delete"])]
+        all_remotes: bool,
         #[arg(help = "Require this remote branch tip before pushing", long, value_name = OID_VALUE, value_parser = crate::parse_text)]
         expected_remote_oid: Option<String>,
         #[command(flatten)]
@@ -1206,7 +1208,18 @@ async fn dispatch(
             transport::fetch(target, remote_name, prune, no_tags, &token).await
         }
         Command::Pull { policy, token } => transport::pull(target, policy, &token).await,
-        Command::Push { remote_name, branch, set_upstream, delete, expected_remote_oid, token } => {
+        Command::Push { all_remotes: true, expected_remote_oid, token, .. } => {
+            transport::push_all_remotes(target, expected_remote_oid, &token).await
+        }
+        Command::Push {
+            remote_name,
+            branch,
+            set_upstream,
+            delete,
+            expected_remote_oid,
+            token,
+            ..
+        } => {
             transport::push(
                 target,
                 remote_name,

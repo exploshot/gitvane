@@ -872,6 +872,19 @@ impl Target {
         }
     }
 
+    pub fn push_identity(
+        &self,
+        remote_name: &str,
+    ) -> Result<Option<git_engine::RemoteIdentity>, Failure> {
+        let path = self.local_path(TOKEN_REMOTE_UNSUPPORTED)?;
+        Ok(git_engine::configured_remote_credential_identity(
+            path,
+            remote_name,
+            git_engine::RemoteIntent::Push,
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )?)
+    }
+
     pub fn configured_fetch_remote(&self) -> Result<String, Failure> {
         let path = self.local_path(FETCH_REMOTE_UNSUPPORTED)?;
         let remote =

@@ -3,6 +3,7 @@ use crate::target::Target;
 use crate::views;
 use clap::Args;
 use providers::token_credentials::EnvFileCredentialSource;
+use serde::Serialize;
 use shared_errors::Error;
 use shared_errors::ErrorClass;
 use shared_types::{
@@ -17,6 +18,7 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 const FETCH_COMMAND: &str = "fetch";
 const PULL_COMMAND: &str = "pull";
 const PUSH_COMMAND: &str = "push";
+const PUSH_ALL_REMOTES_COMMAND: &str = "push.all_remotes";
 const PUSH_DELETE_COMMAND: &str = "push.delete";
 const SET_UPSTREAM_COMMAND: &str = "push.set_upstream";
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
@@ -25,8 +27,25 @@ const FETCH_REFSPEC_REQUIRED: &str = "remote has no configured fetch refspec";
 const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or pull.ff=only";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
+const NO_PUSH_REMOTES: &str = "repository has no remote to push to";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 const UPSTREAM_FETCH_ADVISORY: &str = "upstream fetch failed";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PushRemoteRow {
+    remote_name: String,
+    outcome: Option<serde_json::Value>,
+    error: Option<PushRemoteError>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PushRemoteError {
+    code: String,
+    exit_code: u8,
+    message: String,
+}
 
 enum UpstreamSetupOutcome {
     Skipped,
@@ -215,6 +234,97 @@ pub async fn push(
     publish(target, request, local_branches, set_upstream, token).await
 }
 
+pub async fn push_all_remotes(
+    target: &Target,
+    expected_remote_oid: Option<String>,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let remotes = target.read(ReadOperation::Remotes {}).await?;
+    let ReadResult::Remotes(remotes) = remotes else {
+        return Err(result_mismatch(PUSH_ALL_REMOTES_COMMAND));
+    };
+    if remotes.is_empty() {
+        return Err(Error::Validation { reason: NO_PUSH_REMOTES.to_owned() }.into());
+    }
+    let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
+    let ReadResult::ConfiguredPushTarget(configured) = configured else {
+        return Err(result_mismatch(PUSH_ALL_REMOTES_COMMAND));
+    };
+    let token_identity =
+        if token.selected() { Some(target.push_identity(&configured.remote_name)?) } else { None };
+    let mut rows = Vec::with_capacity(remotes.len());
+    let mut text = String::new();
+    let mut stderr = String::new();
+    let mut warning = None;
+    let mut first_failure = None;
+    for remote in remotes {
+        let destination_branch = if remote.name == configured.remote_name {
+            configured.destination_branch.clone()
+        } else {
+            configured.source_branch.clone()
+        };
+        let request = PushRefspecRequest {
+            remote_name: remote.name.clone(),
+            source_branch: configured.source_branch.clone(),
+            destination_branch,
+            expected_remote_oid: expected_remote_oid.clone(),
+        };
+        match push_remote(target, request, token, token_identity.as_ref()).await {
+            Ok(output) => {
+                text.push_str(&output.text);
+                warning = merge_warnings(warning, output.warning().map(str::to_owned));
+                rows.push(PushRemoteRow {
+                    remote_name: remote.name,
+                    outcome: Some(output.result),
+                    error: None,
+                });
+            }
+            Err(failure) => {
+                stderr.push_str(&views::error(&format!("{}: {}", remote.name, failure.message())));
+                first_failure.get_or_insert((failure.class(), failure.exit_code()));
+                rows.push(PushRemoteRow {
+                    remote_name: remote.name,
+                    outcome: None,
+                    error: Some(PushRemoteError {
+                        code: failure.code().to_owned(),
+                        exit_code: failure.exit_code(),
+                        message: failure.message(),
+                    }),
+                });
+            }
+        }
+    }
+    let output = Output::new(PUSH_ALL_REMOTES_COMMAND, &rows, text)?.with_warning(warning);
+    Ok(match first_failure {
+        Some((class, status)) => {
+            output.with_stderr(stderr).with_exit_class(class).with_exit_status(status)
+        }
+        None => output,
+    })
+}
+
+async fn push_remote(
+    target: &Target,
+    request: PushRefspecRequest,
+    token: &TokenArgs,
+    token_identity: Option<&Option<git_engine::RemoteIdentity>>,
+) -> Result<Output, Failure> {
+    let remote_token = match token_identity {
+        Some(identity @ Some(_)) if target.push_identity(&request.remote_name)? == *identity => {
+            token.clone()
+        }
+        _ => TokenArgs::default(),
+    };
+    publish(target, request, None, false, &remote_token).await
+}
+
+fn merge_warnings(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first}; {second}")),
+        (first, second) => first.or(second),
+    }
+}
+
 fn split_push_refspec(branch: String) -> Result<(String, String), Failure> {
     match branch.split_once(':') {
         Some((source, destination)) if !source.is_empty() && !destination.is_empty() => {
@@ -302,13 +412,7 @@ async fn publish(
                 .with_partial_failure(Failure::PushUpstream { source: Box::new(failure) }));
         }
     };
-    let warning = match (response.warning, upstream_warning) {
-        (Some(first), Some(second)) => Some(format!("{first}; {second}")),
-        (Some(first), None) => Some(first),
-        (None, Some(second)) => Some(second),
-        (None, None) => None,
-    };
-    Ok(output.with_warning(warning))
+    Ok(output.with_warning(merge_warnings(response.warning, upstream_warning)))
 }
 
 async fn set_branch_upstream_after_push(

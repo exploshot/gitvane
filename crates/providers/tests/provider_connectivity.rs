@@ -173,7 +173,8 @@ async fn github_enterprise_verifies_prefixed_origin_port_and_capabilities_over_t
         .unwrap(),
     );
     let adapter = GithubAdapter::new(ApiClient::new(credential, transport).unwrap()).unwrap();
-    let (version, capabilities) = adapter.verified_capabilities().await.unwrap();
+    let version = adapter.verify_connection().await.unwrap();
+    let capabilities = adapter.capabilities_for_version(&version).unwrap();
     assert_eq!(version.release(), Some("3.21.0"));
     assert!(capabilities.supports(Capability::ChangeRequestList));
     assert!(!capabilities.supports(Capability::NativeStacks));

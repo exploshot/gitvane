@@ -1133,22 +1133,17 @@ impl GitlabAdapter {
         description: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let source_branch = wire::ref_name(source_branch, "source_branch")
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-        let target_branch = wire::ref_name(target_branch, "target_branch")
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-        let title = wire::outgoing_prose(title, "title")
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-        let description = wire::outgoing_prose(description, "description")
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-        let title = if draft { format!("{GITLAB_DRAFT_PREFIX}{title}") } else { title };
+        let request =
+            wire::OutgoingChangeRequest::new(source_branch, target_branch, title, description)?;
+        let title =
+            if draft { format!("{GITLAB_DRAFT_PREFIX}{}", request.title) } else { request.title };
         let mut path = self
             .repository_path(repository)
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         path.push("merge_requests".into());
         let outcome = self.client.post(
             &borrow_path(&path),
-            json!({"source_branch": source_branch, "target_branch": target_branch, "title": title, "description": description}),
+            json!({"source_branch": request.source_branch, "target_branch": request.target_branch, "title": title, "description": request.body}),
         ).await?;
         map_write(outcome, |value| parse_change_request(value, self.scope().instance(), repository))
     }

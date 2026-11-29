@@ -190,12 +190,6 @@ impl GithubAdapter {
         }
     }
 
-    pub async fn verified_capabilities(&self) -> Result<(ServerVersion, CapabilitySet)> {
-        let version = self.verify_connection().await?;
-        let capabilities = self.capabilities_for_version(&version)?;
-        Ok((version, capabilities))
-    }
-
     pub async fn verify_connection(&self) -> Result<crate::contract::capability::ServerVersion> {
         self.verify_account().await?;
         if self.scope().instance().deployment() == Deployment::Cloud {
@@ -957,17 +951,14 @@ impl GithubAdapter {
         body: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let source_branch = pre_send(wire::ref_name(source_branch, "source_branch"))?;
-        let target_branch = pre_send(wire::ref_name(target_branch, "target_branch"))?;
-        let title = pre_send(wire::outgoing_prose(title, "title"))?;
-        let body = pre_send(wire::outgoing_prose(body, "body"))?;
+        let request = wire::OutgoingChangeRequest::new(source_branch, target_branch, title, body)?;
         let mut path = pre_send(self.repository_path(repository).await)?;
         path.push("pulls".into());
         let outcome = self
             .client
             .post(
                 &borrow_path(&path),
-                json!({"title": title, "head": source_branch, "base": target_branch, "body": body, "draft": draft}),
+                json!({"title": request.title, "head": request.source_branch, "base": request.target_branch, "body": request.body, "draft": draft}),
             )
             .await?;
         map_write(outcome, |value| {

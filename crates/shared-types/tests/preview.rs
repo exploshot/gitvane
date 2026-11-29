@@ -4,7 +4,7 @@ use shared_types::preview::{
     PreviewConnection, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
     PreviewProposalLayer, PreviewReadiness, PreviewRejection, PreviewRequirement,
     PreviewRouteAvailability, PreviewSession, PreviewSessionOutcome, PreviewSettings,
-    PreviewStartAuthorization, PreviewStopReason, StartPreviewRequest, preview_revision_is_current,
+    PreviewStartAuthorization, StartPreviewRequest, preview_revision_is_current,
     resolve_preview_proposal, validate_preview_route,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
@@ -66,7 +66,6 @@ fn preview_identity_isolated_by_repository_pr_and_revision() {
         identities.iter().collect::<std::collections::BTreeSet<_>>().len(),
         identities.len()
     );
-    assert_eq!(first.require_revision(OTHER_REVISION), Err(PreviewRejection::StaleRevision));
 }
 
 #[test]
@@ -245,28 +244,6 @@ fn every_preview_phase_pair_obeys_the_transition_matrix() {
 }
 
 #[test]
-fn restart_never_reports_a_persisted_ready_session_as_ready() {
-    let session = PreviewSession {
-        identity: identity(),
-        generation: 2,
-        phase: PreviewPhase::Ready,
-        connection: PreviewConnection::Connected,
-        failure: None,
-        stop_reason: None,
-        cleanup_error: false,
-        endpoint: Some("http://127.0.0.1:45678".to_owned()),
-        logs: Vec::new(),
-        dropped_log_bytes: 0,
-        guest_running: None,
-        snapshot_residue: None,
-    };
-    let restarted = session.after_restart();
-    assert_eq!(restarted.phase, PreviewPhase::Stopped);
-    assert_eq!(restarted.stop_reason, Some(PreviewStopReason::Restarted));
-    assert_eq!(restarted.endpoint, None);
-}
-
-#[test]
 fn stopping_a_preview_removes_its_forwarded_endpoint() {
     let mut session = PreviewSession {
         identity: identity(),
@@ -284,30 +261,6 @@ fn stopping_a_preview_removes_its_forwarded_endpoint() {
     };
     session.transition(PreviewPhase::Stopping).expect("stop transition");
     assert_eq!(session.endpoint, None);
-}
-
-#[test]
-fn reconnect_requires_ready_and_follows_disconnected_reconnecting_connected() {
-    let mut session = PreviewSession {
-        identity: identity(),
-        generation: 1,
-        phase: PreviewPhase::Ready,
-        connection: PreviewConnection::Connected,
-        failure: None,
-        stop_reason: None,
-        cleanup_error: false,
-        endpoint: None,
-        logs: Vec::new(),
-        dropped_log_bytes: 0,
-        guest_running: None,
-        snapshot_residue: None,
-    };
-    assert!(session.reconnect(PreviewConnection::Reconnecting).is_err());
-    session.reconnect(PreviewConnection::Disconnected).expect("disconnect");
-    session.reconnect(PreviewConnection::Reconnecting).expect("reconnect");
-    session.reconnect(PreviewConnection::Connected).expect("connected");
-    session.transition(PreviewPhase::Stopping).expect("stopping");
-    assert!(session.reconnect(PreviewConnection::Connected).is_err());
 }
 
 #[test]

@@ -73,16 +73,38 @@ fn remote_matches_repository(
         && remote.full_path.eq_ignore_ascii_case(full_path)
 }
 
-pub fn ports_match(remote_port: u16, provider_port: u16, is_ssh: bool) -> bool {
+pub(crate) fn ports_match(remote_port: u16, provider_port: u16, is_ssh: bool) -> bool {
     remote_port == provider_port
         || (is_ssh && remote_port == DEFAULT_SSH_PORT && provider_port == DEFAULT_HTTPS_PORT)
 }
 
-pub fn provider_origin_port(origin: &str) -> Result<u16, Error> {
+fn provider_origin_port(origin: &str) -> Result<u16, Error> {
     url::Url::parse(origin)
         .map_err(|_| Error::Validation { reason: MALFORMED_PROVIDER_ORIGIN.to_string() })?
         .port_or_known_default()
         .ok_or_else(|| Error::Validation { reason: MALFORMED_PROVIDER_ORIGIN.to_string() })
+}
+
+pub fn require_remote_url_linked(
+    remote_url: &str,
+    host: &str,
+    origin: &str,
+    full_path: &str,
+) -> Result<(), Error> {
+    let identity = providers::parse_remote_repository_identity(remote_url)
+        .map_err(|_| start_refused::<Error>(PullRequestStartRejection::RemoteNotLinked))?;
+    let remote = RemoteRepositoryIdentitySnapshot {
+        remote_name: String::new(),
+        host: identity.host().to_string(),
+        port: identity.port(),
+        is_ssh: identity.is_ssh(),
+        full_path: identity.full_path(),
+    };
+    if remote_matches_repository(&remote, host, provider_origin_port(origin)?, full_path) {
+        Ok(())
+    } else {
+        Err(start_refused(PullRequestStartRejection::RemoteNotLinked))
+    }
 }
 
 fn repository_path_exists(path: &Path) -> Result<bool, Error> {

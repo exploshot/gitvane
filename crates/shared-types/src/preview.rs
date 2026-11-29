@@ -303,14 +303,6 @@ impl PreviewIdentity {
         }
         Ok(())
     }
-
-    pub fn require_revision(&self, current: &str) -> Result<(), PreviewRejection> {
-        self.validate()?;
-        if self.revision != current {
-            return Err(PreviewRejection::StaleRevision);
-        }
-        Ok(())
-    }
 }
 
 pub fn preview_revision_is_current(revision: &str, head: &str, base: Option<&str>) -> bool {
@@ -864,34 +856,6 @@ impl PreviewSession {
             self.failure = Some(PreviewFailure::Unknown);
         }
         Ok(())
-    }
-
-    pub fn reconnect(&mut self, next: PreviewConnection) -> Result<(), PreviewRejection> {
-        if !matches!(self.phase, PreviewPhase::Running | PreviewPhase::Ready)
-            || !matches!(
-                (self.connection, next),
-                (PreviewConnection::Connected, PreviewConnection::Disconnected)
-                    | (PreviewConnection::Disconnected, PreviewConnection::Reconnecting)
-                    | (
-                        PreviewConnection::Reconnecting,
-                        PreviewConnection::Connected | PreviewConnection::Disconnected
-                    )
-            )
-        {
-            return Err(PreviewRejection::InvalidTransition);
-        }
-        self.connection = next;
-        Ok(())
-    }
-
-    pub fn after_restart(mut self) -> Self {
-        if self.phase != PreviewPhase::Stopped {
-            self.phase = PreviewPhase::Stopped;
-            self.stop_reason = Some(PreviewStopReason::Restarted);
-        }
-        self.connection = PreviewConnection::Disconnected;
-        self.endpoint = None;
-        self
     }
 }
 

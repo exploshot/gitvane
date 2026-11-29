@@ -4,8 +4,8 @@ use std::sync::Arc;
 use clap::Args;
 use gitvane_core::cli_provider::PullRequestCreation;
 use gitvane_core::repository_provider_links::{
-    RemoteBranchReviewSnapshotOutcome, ports_match, provider_origin_port,
-    snapshot_remote_branch_review_at, start_refused,
+    RemoteBranchReviewSnapshotOutcome, require_remote_url_linked, snapshot_remote_branch_review_at,
+    start_refused,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -150,18 +150,12 @@ pub async fn run(
     if snapshot.observed_oid != head_oid {
         return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch));
     }
-    let remote = providers::parse_remote_repository_identity(&snapshot.remote_url)
-        .map_err(|_| start_refused::<Failure>(PullRequestStartRejection::RemoteNotLinked))?;
-    if store::ProviderHost::parse(remote.host())? != linked.account.host
-        || !ports_match(
-            remote.port(),
-            provider_origin_port(&linked.account.origin)?,
-            remote.is_ssh(),
-        )
-        || !remote.full_path().eq_ignore_ascii_case(&linked.full_path)
-    {
-        return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
-    }
+    require_remote_url_linked(
+        &snapshot.remote_url,
+        linked.account.host.as_str(),
+        &linked.account.origin,
+        &linked.full_path,
+    )?;
     let binding = PullRequestCreateBinding {
         head_branch: head_branch.clone(),
         base_branch: base_branch.clone(),

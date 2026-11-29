@@ -1,5 +1,5 @@
 use serde_json::Value;
-use shared_errors::{Error, Result};
+use shared_errors::{DispatchPhase, Error, Result};
 
 pub const MAX_TEXT_BYTES: usize = 8_192;
 pub const MAX_PROSE_BYTES: usize = 262_144;
@@ -236,6 +236,25 @@ pub fn ref_name(raw: &str, field: &str) -> Result<String> {
         return Err(rejected(field));
     }
     Ok(raw.to_owned())
+}
+
+pub struct OutgoingChangeRequest {
+    pub source_branch: String,
+    pub target_branch: String,
+    pub title: String,
+    pub body: String,
+}
+
+impl OutgoingChangeRequest {
+    pub fn new(source_branch: &str, target_branch: &str, title: &str, body: &str) -> Result<Self> {
+        Ok(Self {
+            source_branch: ref_name(source_branch, "source_branch")?,
+            target_branch: ref_name(target_branch, "target_branch")?,
+            title: outgoing_prose(title, "title")?,
+            body: outgoing_prose(body, "body")?,
+        })
+        .map_err(|error: Error| error.with_dispatch_phase(DispatchPhase::PreSend))
+    }
 }
 
 pub fn ref_name_field(value: &Value, field: &str) -> Result<String> {

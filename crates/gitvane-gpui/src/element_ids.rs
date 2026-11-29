@@ -1489,6 +1489,7 @@ pub const CONTEXT_SLUG_OPEN_ISSUE: &str = "open-issue";
 pub const CONTEXT_SLUG_START_WORK: &str = "start-work";
 pub const CONTEXT_SLUG_COPY_KEY: &str = "copy-key";
 pub const CONTEXT_SLUG_SELECT_COMMIT: &str = "select-commit";
+pub const CONTEXT_SLUG_BRANCHES_CONTAINING: &str = "branches-containing";
 pub const CONTEXT_SLUG_CHERRY_PICK: &str = "cherry-pick";
 pub const CONTEXT_SLUG_REBASE_FROM_HERE: &str = "rebase-from-here";
 pub const CONTEXT_SLUG_COMPARE_WORKDIR: &str = "compare-workdir";

@@ -253,6 +253,32 @@ impl RepositoryView {
         self.open_diff(cx);
     }
 
+    fn show_containing_branches(&mut self, sha: String, cx: &mut Context<Self>) {
+        let finding = self.runtime.branches_containing(self.path.clone(), sha.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_FINDING_CONTAINING_BRANCHES, finding, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(branches) if branches.is_empty() => {
+                        view.announce(copy::CONTAINING_BRANCHES_NONE, cx)
+                    }
+                    Ok(branches) => {
+                        let names: Vec<String> =
+                            branches.into_iter().map(|branch| branch.name).collect();
+                        view.announce(copy::containing_branches_line(&short_oid(&sha), &names), cx)
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::CONTAINING_BRANCHES_FAILED, &error, cx)
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
         let creating = self.runtime.commit_patch(self.path.clone(), sha);
         let messages = self.messages.clone();
@@ -689,6 +715,7 @@ impl RepositoryView {
                     self.open_branch_form_at(Some(sha), cx);
                 }
             }
+            ContextEffect::ShowContainingBranches(sha) => self.show_containing_branches(sha, cx),
             ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
             ContextEffect::DeleteLocalBranches(requests) => {
                 self.delete_local_branches(requests, cx)

@@ -1607,6 +1607,20 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn branches_containing(
+        &self,
+        path: PathBuf,
+        revision: String,
+    ) -> RuntimeFuture<Vec<BranchRef>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::BranchesContaining { revision })
+                .await?
+                .into_branches()
+        })
+    }
+
     pub fn commit_patch(&self, path: PathBuf, commit_oid: String) -> RuntimeFuture<String> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {

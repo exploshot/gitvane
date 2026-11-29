@@ -290,6 +290,7 @@ pub enum ContextCommand {
     StartWork,
     CopyKey,
     SelectCommit,
+    BranchesContaining,
     CherryPick,
     RebaseFromHere,
     CompareWorkdir,
@@ -376,6 +377,7 @@ impl ContextCommand {
             Self::StartWork => copy::ISSUE_START_WORK,
             Self::CopyKey => copy::MENU_COPY_KEY,
             Self::SelectCommit => copy::MENU_SELECT_COMMIT,
+            Self::BranchesContaining => copy::MENU_BRANCHES_CONTAINING,
             Self::CherryPick => copy::OPS_CHERRY_PICK,
             Self::RebaseFromHere => copy::MENU_REBASE_FROM_HERE,
             Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
@@ -455,6 +457,7 @@ impl ContextCommand {
             Self::StartWork => ids::CONTEXT_SLUG_START_WORK,
             Self::CopyKey => ids::CONTEXT_SLUG_COPY_KEY,
             Self::SelectCommit => ids::CONTEXT_SLUG_SELECT_COMMIT,
+            Self::BranchesContaining => ids::CONTEXT_SLUG_BRANCHES_CONTAINING,
             Self::CherryPick => ids::CONTEXT_SLUG_CHERRY_PICK,
             Self::RebaseFromHere => ids::CONTEXT_SLUG_REBASE_FROM_HERE,
             Self::CompareWorkdir => ids::CONTEXT_SLUG_COMPARE_WORKDIR,
@@ -632,6 +635,7 @@ pub enum ContextEffect {
     OpenFile(usize),
     Rebase { upstream: String, head: String },
     SelectCommit(String),
+    ShowContainingBranches(String),
     CreateBranchAt(String),
     DeleteLocalBranches(Vec<BranchDeleteRequest>),
     DeleteRemoteBranches(Vec<DeleteRemoteBranchRequest>),
@@ -761,7 +765,7 @@ const REMOTE_GROUPS: &[Group] = &[
     TAG_GROUP,
 ];
 const COMMIT_GROUPS: &[Group] = &[
-    &[C::SelectCommit, C::CopySha],
+    &[C::SelectCommit, C::CopySha, C::BranchesContaining],
     &[C::CreateBranch, C::CheckoutCommit, C::CreateWorktree, C::ResetCurrent],
     &[C::EditMessage, C::CherryPick, C::MoveDown, C::RebaseFromHere, C::Revert, C::DropCommit],
     &[C::StartPullRequest, C::ApplyPatch, C::PastePatch, C::CreatePatch],
@@ -1250,6 +1254,9 @@ fn effect_on_mainline(
         }
         (ContextTarget::Commit { sha, .. }, C::SelectCommit) => {
             Ok(ContextEffect::SelectCommit(sha.clone()))
+        }
+        (ContextTarget::Commit { sha, .. }, C::BranchesContaining) => {
+            Ok(ContextEffect::ShowContainingBranches(sha.clone()))
         }
         (_, C::CompareWorkdir) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;

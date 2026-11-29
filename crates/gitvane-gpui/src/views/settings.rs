@@ -240,6 +240,9 @@ impl SettingsView {
     }
 
     pub fn set_repository(&mut self, repository: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.repository == repository {
+            return;
+        }
         self.repository = repository;
         self.outcome.clear();
         self.accounts.clear_tracker_removal();
@@ -516,6 +519,9 @@ impl SettingsView {
     }
 
     pub fn set_target(&mut self, target: RepositoryTarget, cx: &mut Context<Self>) {
+        if self.model.target() == &target {
+            return;
+        }
         if target != RepositoryTarget::Unresolved {
             self.messages
                 .update(cx, |messages, cx| messages.dismiss_group(copy::SETTINGS_TARGET_GROUP, cx));
@@ -529,15 +535,24 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub fn target_unresolved(&mut self, detail: String, cx: &mut Context<Self>) {
+    pub fn target_unresolved(
+        &mut self,
+        repository: Option<&Path>,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
         self.set_target(RepositoryTarget::Unresolved, cx);
+        let code = match repository {
+            Some(path) => format!("{}:{}", path.display(), error.code()),
+            None => error.code().to_owned(),
+        };
         report_to(
             &self.messages,
             copy::SETTINGS_TARGET_GROUP,
             MessageKind::SettingsFailed,
-            None,
+            Some(code),
             copy::SETTINGS_REPOSITORY_UNAVAILABLE,
-            detail,
+            error.to_string(),
             cx,
         );
     }

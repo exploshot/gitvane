@@ -3679,11 +3679,12 @@ impl<M: InputModeKind> Element for TextElement<M> {
                 ..editor_style.selection
             };
             for (path, is_active) in prepaint.search_match_paths.iter() {
-                window.paint_path(path.clone(), secondary_selection);
-
-                if *is_active {
-                    window.paint_path(path.clone(), editor_style.selection);
-                }
+                let color = if *is_active {
+                    editor_style.search_match_active
+                } else {
+                    editor_style.search_match
+                };
+                window.paint_path(path.clone(), color);
             }
 
             for path in prepaint.selection_paths.drain(..) {

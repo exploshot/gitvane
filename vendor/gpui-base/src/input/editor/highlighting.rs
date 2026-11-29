@@ -112,6 +112,8 @@ pub struct InputEditorStyle {
     pub background: Hsla,
     pub border: Hsla,
     pub selection: Hsla,
+    pub search_match: Hsla,
+    pub search_match_active: Hsla,
     pub caret: Hsla,
     pub diagnostics: DiagnosticColors,
     pub highlight_styles: SharedHighlightStyleResolver,
@@ -153,6 +155,8 @@ impl InputEditorStyle {
             background: or(self.background, colors.surface),
             border: or(self.border, colors.border),
             selection,
+            search_match: or(self.search_match, Hsla { s: 0.1, ..selection }),
+            search_match_active: or(self.search_match_active, selection),
             caret: or(self.caret, foreground),
             ..self.clone()
         }
@@ -167,6 +171,8 @@ impl Default for InputEditorStyle {
             background: Hsla::default(),
             border: Hsla::default(),
             selection: Hsla::default(),
+            search_match: Hsla::default(),
+            search_match_active: Hsla::default(),
             caret: Hsla::default(),
             diagnostics: DiagnosticColors::default(),
             highlight_styles: Arc::new(NoHighlightStyles),

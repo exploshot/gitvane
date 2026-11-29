@@ -229,6 +229,10 @@ pub struct ThemeColor {
     pub secondary_hover: Hsla,
     /// Input selection background color.
     pub selection: Hsla,
+    /// Code editor search match background color.
+    pub search_match: Hsla,
+    /// Code editor active search match background color.
+    pub search_match_active: Hsla,
     /// Sidebar background color.
     pub sidebar: Hsla,
     /// Sidebar accent background color.
@@ -489,6 +493,8 @@ define_theme_tokens! {
     secondary_active,
     secondary_foreground,
     secondary_hover,
+    search_match,
+    search_match_active,
     selection,
     sidebar,
     sidebar_accent,

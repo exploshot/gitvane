@@ -110,7 +110,7 @@ mod worktree_health;
 use std::fmt::Display;
 
 use chrono::TimeZone;
-use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot, RowPhase};
+use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
 
 pub use account_form::{

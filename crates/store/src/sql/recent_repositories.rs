@@ -139,10 +139,15 @@ pub fn replace_recent_repositories(
     entries: &[RecentRepositoryEntry],
 ) -> Result<()> {
     validate(entries)?;
-    engine.commit_optimistic(|_| {
+    engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         writes.delete_prefix(&RECENT_REPOSITORIES, &profile_prefix(profile))?;
         stage_entries(&mut writes, profile, entries)?;
+        for (key, pin) in snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))? {
+            if !entries.iter().any(|entry| entry.path == pin.value) {
+                writes.delete(&PINNED_REPOSITORIES, &key)?;
+            }
+        }
         Ok((writes, ()))
     })
 }

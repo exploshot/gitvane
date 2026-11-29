@@ -572,9 +572,7 @@ impl DashboardSession {
                 .position(|entry| entry.path == path)
                 .ok_or_else(|| Error::Validation { reason: RECENT_NOT_LISTED.to_owned() })?;
             let removed = entries.remove(position);
-            recent_repositories::replace(&self.store, self.profile, entries.clone()).await?;
-            let pins = self.pins_within(&entries).await?;
-            self.store.replace_pinned_repositories(self.profile, pins).await?;
+            recent_repositories::replace(&self.store, self.profile, entries).await?;
             removed
         };
         self.service.clear_row_failure(path);
@@ -665,17 +663,18 @@ impl DashboardSession {
                 .map(|after| latest.max(after))
                 .ok_or_else(|| Error::Validation { reason: RECENT_ORDER_EXHAUSTED.to_owned() })
         })?;
+        let newest = entry.path.clone();
         entries.insert(0, RecentRepositoryEntry { opened_at, ..entry });
         let pins = self.pins_within(&entries).await?;
         while entries.len() > store::RECENT_REPOSITORY_LIMIT {
-            let evicted = match entries.iter().rposition(|entry| !pins.contains(&entry.path)) {
+            let evictable =
+                |entry: &RecentRepositoryEntry| entry.path != newest && !pins.contains(&entry.path);
+            let evicted = match entries.iter().rposition(evictable) {
                 Some(position) => position,
                 None => entries.len() - 1,
             };
             entries.remove(evicted);
         }
-        let kept = self.pins_within(&entries).await?;
-        recent_repositories::replace(&self.store, self.profile, entries).await?;
-        self.store.replace_pinned_repositories(self.profile, kept).await
+        recent_repositories::replace(&self.store, self.profile, entries).await
     }
 }

@@ -681,7 +681,11 @@ impl DashboardView {
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
             Ok(entry) => match this.upgrade() {
-                Some(_) => {
+                Some(view) => {
+                    view.update(cx, |view, cx| {
+                        view.pinned.remove(&entry.path);
+                        cx.notify();
+                    });
                     removed(cx);
                     let action = undo_action(this.clone(), messages.clone(), entry, repin);
                     messages.update(cx, |messages, cx| {

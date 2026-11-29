@@ -463,6 +463,7 @@ pub fn add_worktree_with_placement(
             run_hook: true,
             environment,
             verify_run: None,
+            reset_to: None,
         },
     )
 }
@@ -472,6 +473,7 @@ struct AddPolicy<'a> {
     run_hook: bool,
     environment: GitEnvironmentPolicy,
     verify_run: Option<&'a dyn Fn() -> Result<(), Error>>,
+    reset_to: Option<&'a str>,
 }
 
 fn add_worktree_with_placement_internal(
@@ -481,7 +483,7 @@ fn add_worktree_with_placement_internal(
     branch_name: &str,
     policy: AddPolicy,
 ) -> Result<WorktreeState, Error> {
-    let AddPolicy { placement, run_hook, environment, verify_run } = policy;
+    let AddPolicy { placement, run_hook, environment, verify_run, reset_to } = policy;
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
 
@@ -515,13 +517,23 @@ fn add_worktree_with_placement_internal(
         existed,
         created_branch: false,
     };
+    let reset_created_branch = match reset_to {
+        Some(start_point) => {
+            let result = reset_branch_to_start(&repo, repo_path, branch_name, start_point);
+            match result {
+                Ok(created) => created,
+                Err(err) => return Err(with_rollback(err, rollback_add(&repo, &rollback, true))),
+            }
+        }
+        None => false,
+    };
     let (branch, created_branch) = match find_or_create_branch(&repo, branch_name) {
         Ok(branch) => branch,
         Err(err) => {
             return Err(with_rollback(err, rollback_add(&repo, &rollback, true)));
         }
     };
-    rollback.created_branch = created_branch;
+    rollback.created_branch = created_branch || reset_created_branch;
     if !matches!(placement, AddPlacement::Agent(_))
         && let Err(err) = require_worktree_branch_available(&repo, branch_name)
     {
@@ -609,16 +621,23 @@ pub fn add_worktree_from_start_with_placement(
     validate_branch_name(branch_name)?;
     resolve_add_worktree_path(&repo, worktree_path, AddPlacement::Public(placement))?;
     ensure_worktree_name_available(&repo, name)?;
-    let branch_preexisted = match repo.find_branch(branch_name, BranchType::Local) {
-        Ok(_) => true,
-        Err(error) if error.code() == ErrorCode::NotFound => false,
-        Err(error) => return Err(git_err(ADD_OPERATION, error)),
-    };
     if force_branch {
-        require_worktree_branch_available(&repo, branch_name)?;
+        return add_worktree_with_placement_internal(
+            repo_path,
+            name,
+            worktree_path,
+            branch_name,
+            AddPolicy {
+                placement: AddPlacement::Public(placement),
+                run_hook: true,
+                environment,
+                verify_run: None,
+                reset_to: Some(start_point),
+            },
+        );
     }
     // NGG-590: creates the branch directly, unlike checkout::create_branch, so
-    create_branch_at_revision(repo_path, &repo, branch_name, start_point, force_branch)?;
+    create_branch_at_revision(repo_path, &repo, branch_name, start_point, false)?;
     match add_worktree_with_placement(
         repo_path,
         name,
@@ -628,7 +647,6 @@ pub fn add_worktree_from_start_with_placement(
         environment,
     ) {
         Ok(state) => Ok(state),
-        Err(err) if branch_preexisted => Err(err),
         Err(err) => Err(with_rollback(
             err,
             delete_created_branch_if_worktree_absent(&repo, name, branch_name),
@@ -935,7 +953,7 @@ fn add_worktree_detached_at_revision(
         name,
         worktree_path,
         &temp_branch_name,
-        AddPolicy { placement, run_hook: false, environment, verify_run },
+        AddPolicy { placement, run_hook: false, environment, verify_run, reset_to: None },
     ) {
         Ok(state) => state,
         Err(err) => {
@@ -4860,6 +4878,22 @@ fn find_or_create_branch<'repo>(
 }
 
 // NGG-590: `worktree add` always targets a brand-new path, so any worktree
+fn reset_branch_to_start(
+    repo: &Repository,
+    repo_path: &str,
+    branch_name: &str,
+    start_point: &str,
+) -> Result<bool, Error> {
+    require_worktree_branch_available(repo, branch_name)?;
+    let created = match repo.find_branch(branch_name, BranchType::Local) {
+        Ok(_) => false,
+        Err(error) if error.code() == ErrorCode::NotFound => true,
+        Err(error) => return Err(git_err(ADD_OPERATION, error)),
+    };
+    create_branch_at_revision(repo_path, repo, branch_name, start_point, true)?;
+    Ok(created)
+}
+
 fn require_worktree_branch_available(repo: &Repository, branch_name: &str) -> Result<(), Error> {
     for worktree in worktree_records(repo)? {
         if worktree.branch_name.as_deref() == Some(branch_name) {

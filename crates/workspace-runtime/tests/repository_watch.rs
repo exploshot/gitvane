@@ -1169,7 +1169,6 @@ fn watch_relevance_drops_ignored_and_non_state_git_dir_paths() {
         root.join("conflict.log"),
         git_dir.join("HEAD"),
         git_dir.join("index"),
-        git_dir.join("index.lock"),
         git_dir.join("config.lock"),
         git_dir.join("MERGE_HEAD"),
         git_dir.join("refs/heads/feature"),
@@ -1181,6 +1180,7 @@ fn watch_relevance_drops_ignored_and_non_state_git_dir_paths() {
         root.join("target/track"),
         root.join("target/tracked-output"),
         git_dir.join("gate.raw.log"),
+        git_dir.join("index.lock"),
         git_dir.join("gate.lock/pid"),
         git_dir.join("FETCH_HEAD"),
     ];

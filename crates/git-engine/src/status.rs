@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use sha1::{Digest, Sha1};
 
@@ -16,15 +17,10 @@ use crate::git_environment::{
 use crate::repository::{git_err, open_repository, with_read_repository};
 
 const GIT_PROGRAM: &str = "git";
-const STATUS_CLI_ARGS: [&str; 7] = [
-    "--no-optional-locks",
-    "-c",
-    "core.fsmonitor=false",
-    "status",
-    "--porcelain=v2",
-    "-z",
-    "--renames",
-];
+const STATUS_CLI_ARGS: [&str; 6] =
+    ["-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--renames"];
+const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
+const STATUS_STAT_REFRESH_THRESHOLD: Duration = Duration::from_secs(1);
 const MAX_STATUS_CLI_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_STATUS_CLI_ERROR_BYTES: usize = 64 * 1024;
 const STATUS_RECORD_SEPARATOR: u8 = 0;
@@ -255,7 +251,7 @@ pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error>
         let (head, head_sha, detached) = head_info(repo)?;
         let merge_state = merge_state(repo)?;
         let untracked_mode = untracked_files_mode(repo)?;
-        let entries = cli_status_entries(repo, &untracked_mode)?;
+        let entries = cli_status_entries(repo, &untracked_mode, false)?;
         Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
     })
 }
@@ -428,9 +424,14 @@ fn head_info(repo: &Repository) -> Result<(Option<String>, Option<String>, bool)
 fn cli_status_entries(
     repo: &Repository,
     untracked_mode: &UntrackedFilesMode,
+    refresh_index: bool,
 ) -> Result<Vec<StatusEntry>, Error> {
+    let started = Instant::now();
     let mut command = Command::new(GIT_PROGRAM);
     select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
+    if !refresh_index {
+        command.arg(NO_OPTIONAL_LOCKS);
+    }
     command.args(STATUS_CLI_ARGS).arg(match untracked_mode {
         UntrackedFilesMode::No => "--untracked-files=no",
         UntrackedFilesMode::Normal => "--untracked-files=normal",
@@ -447,6 +448,9 @@ fn cli_status_entries(
             operation: STATUSES_OPERATION,
             detail: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
+    }
+    if !refresh_index && started.elapsed() > STATUS_STAT_REFRESH_THRESHOLD {
+        return cli_status_entries(repo, untracked_mode, true);
     }
     let mut records = output.stdout.split(|byte| *byte == STATUS_RECORD_SEPARATOR);
     let mut entries = Vec::new();

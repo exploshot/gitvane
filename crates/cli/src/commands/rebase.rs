@@ -8,7 +8,7 @@ use git_engine::InProgressOperations;
 use shared_errors::Error;
 use shared_types::{RebasePause, RebaseRecoveryEntry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const PLAN_ABOUT: &str = "Build a rebase plan onto an upstream";
 const AVAILABILITY_ABOUT: &str =
@@ -121,13 +121,13 @@ async fn run_rebase(
 
 async fn paused(target: &Target, command: &'static str) -> Result<Option<RebasePause>, Failure> {
     let progress = target.read(ReadOperation::InProgressOperations {}).await?;
-    expect_read!(&result, InProgressOperations(InProgressOperations { rebasing: native_active, .. }) =
-        progress
-    else {
-        return Err(result_mismatch(command));
-    };
+    expect_read!(
+        progress,
+        InProgressOperations(InProgressOperations { rebasing: native_active, .. }),
+        command
+    );
     let result = target.read(ReadOperation::RebaseRecoveries {}).await?;
-    let ReadResult::RebaseRecoveries(listing), command);
+    expect_read!(&result, RebaseRecoveries(listing), command);
     if native_active {
         if listing.entries.iter().any(|entry| {
             matches!(entry, RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort)

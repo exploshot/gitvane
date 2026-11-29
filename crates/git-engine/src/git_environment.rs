@@ -33,6 +33,7 @@ const INVALID_PULL_CONFIG_VALUE: &str = "Git returned an invalid pull configurat
 const HOOKS_PATH_OPERATION: &str = "resolve_hooks_path";
 const PULL_CONFIG_OPERATION: &str = "read_pull_config";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
+const GIT_CONFIG_TYPE_BOOL: &str = "--type=bool";
 const GIT_CONFIG_GET_ALL: &str = "--get-all";
 const INVALID_FETCH_CONFIG_VALUE: &str = "Git returned an invalid fetch configuration value";
 const MAX_HOOKS_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
@@ -192,6 +193,49 @@ pub(crate) fn configured_pull_value(
         .strip_suffix('\n')
         .ok_or_else(|| Error::Validation { reason: INVALID_PULL_CONFIG_VALUE.to_owned() })?;
     Ok(Some(value.to_owned()))
+}
+
+pub(crate) fn configured_bool_value(
+    repository: &Repository,
+    key: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<bool>, Error> {
+    if environment == GitEnvironmentPolicy::ScrubInherited {
+        let config = repository
+            .config()
+            .map_err(|error| crate::repository::git_err(PULL_CONFIG_OPERATION, error))?;
+        return match config.get_bool(key) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+            Err(error) => Err(crate::repository::git_err(PULL_CONFIG_OPERATION, error)),
+        };
+    }
+    let mut command = Command::new(GIT_PROGRAM);
+    command.args([GIT_CONFIG, GIT_CONFIG_TYPE_BOOL, GIT_CONFIG_GET, key]);
+    select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
+    let output = capture_capped_output(
+        &mut command,
+        PULL_CONFIG_OPERATION,
+        Some(MAX_PULL_CONFIG_OUTPUT_BYTES),
+        MAX_PULL_CONFIG_ERROR_BYTES,
+    )?;
+    if output.status.code() == Some(MISSING_CONFIG_EXIT)
+        && output.stdout.is_empty()
+        && output.stderr.is_empty()
+    {
+        return Ok(None);
+    }
+    if !output.status.success() {
+        return Err(Error::Git {
+            operation: PULL_CONFIG_OPERATION,
+            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
+    match output.stdout.as_slice() {
+        b"true\n" => Ok(Some(true)),
+        b"false\n" => Ok(Some(false)),
+        _ => Err(Error::Validation { reason: INVALID_PULL_CONFIG_VALUE.to_owned() }),
+    }
 }
 
 pub(crate) fn caller_fetch_values(

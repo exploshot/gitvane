@@ -4,7 +4,7 @@ use shared_types::PushRefspecRequest;
 
 use crate::{
     GitEnvironmentPolicy,
-    git_environment::configured_pull_value,
+    git_environment::{configured_bool_value, configured_pull_value},
     pull::branch_upstream_config,
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
@@ -93,30 +93,21 @@ fn reject_mapped_push(
     remote_name: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    for suffix in [REMOTE_PUSH_CONFIG_SUFFIX, REMOTE_MIRROR_CONFIG_SUFFIX] {
-        let key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{suffix}");
-        let Some(value) = configured_pull_value(repo, &key, environment)? else {
-            continue;
-        };
-        if suffix == REMOTE_MIRROR_CONFIG_SUFFIX && !git_boolean_is_true(&key, &value)? {
-            continue;
-        }
-        return Err(validation(format!(
+    let remote_key = |suffix: &str| format!("{REMOTE_CONFIG_PREFIX}{remote_name}{suffix}");
+    let push_key = remote_key(REMOTE_PUSH_CONFIG_SUFFIX);
+    let mirror_key = remote_key(REMOTE_MIRROR_CONFIG_SUFFIX);
+    let configured_key = if configured_pull_value(repo, &push_key, environment)?.is_some() {
+        Some(push_key)
+    } else if configured_bool_value(repo, &mirror_key, environment)? == Some(true) {
+        Some(mirror_key)
+    } else {
+        None
+    };
+    match configured_key {
+        Some(key) => Err(validation(format!(
             "remote {remote_name} configures {key}; push without an explicit refspec is not supported"
-        )));
-    }
-    Ok(())
-}
-
-fn git_boolean_is_true(key: &str, value: &str) -> Result<bool, Error> {
-    let lowered = value.to_ascii_lowercase();
-    match lowered.as_str() {
-        "true" | "yes" | "on" => Ok(true),
-        "false" | "no" | "off" | "" => Ok(false),
-        other => other
-            .parse::<i64>()
-            .map(|number| number != 0)
-            .map_err(|_| validation(format!("{key} is not a Git boolean: {value}"))),
+        ))),
+        None => Ok(()),
     }
 }
 

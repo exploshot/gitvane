@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, Div, ElementId, SharedString, Window, div, img, px, relative, rgb};
 
-use crate::atoms::{meta_text, muted_text, percent_slider, slider_percent, slider_state};
+use crate::atoms::{SliderRange, meta_text, muted_text, slider_state, slider_value, value_slider};
 use crate::copy;
 use crate::element_ids::IMAGE_SWIPE_SELECTOR;
 use crate::model::{DiffLayout, ImagePreview, ReadyImage, image_change_line};
@@ -96,12 +96,17 @@ impl ImageCompare {
     ) -> Div {
         let state = slider_state(
             ElementId::Name(self.key.clone()),
+            SliderRange {
+                min: theme::IMAGE_SWIPE_MIN_PERCENT,
+                max: theme::IMAGE_SWIPE_MAX_PERCENT,
+                step: theme::IMAGE_SWIPE_STEP_PERCENT,
+            },
             theme::IMAGE_SWIPE_START_PERCENT,
-            theme::IMAGE_SWIPE_MAX_PERCENT,
+            None,
             window,
             cx,
         );
-        let percent = slider_percent(&state, cx);
+        let percent = slider_value(&state, cx);
         v_flex()
             .gap_1()
             .flex_1()
@@ -114,7 +119,7 @@ impl ImageCompare {
                     .child(picture(before))
                     .children(reveal(after, percent)),
             )
-            .child(div().debug_selector(|| IMAGE_SWIPE_SELECTOR.to_owned()).child(percent_slider(
+            .child(div().debug_selector(|| IMAGE_SWIPE_SELECTOR.to_owned()).child(value_slider(
                 &state,
                 copy::IMAGE_SWIPE_LABEL,
                 cx,

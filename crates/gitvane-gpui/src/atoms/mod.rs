@@ -62,7 +62,7 @@ pub use ref_chip::{ChipColors, ref_chip, ref_count_pill, ref_glyph, tone_colors}
 pub use reveal::reveal_spring;
 pub use row_state::{hover_wash, selected_row, selected_wash};
 pub use skeleton::skeleton_line;
-pub use slider::{percent_slider, slider_percent, slider_state};
+pub use slider::{SliderRange, slider_state, slider_value, sync_slider, value_slider};
 pub use split_handle::{split_gutter, split_handle, split_pane_handle};
 pub use status_code::status_code;
 pub use status_dot::{color_swatch, hollow_dot, status_dot};

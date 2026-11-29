@@ -52,9 +52,10 @@ use crate::molecules::{
     settings_group, settings_groups, value_row,
 };
 use crate::organisms::{
-    BeginEditHandler, SettingRowHandlers, SettingRowState, SettingsPageHeader, SettingsTreeHead,
-    TypedEditHandler, setting_row, setting_sections, settings_live_effect, settings_page,
-    settings_shell, settings_tree, signing_effective_group, signing_row, skeleton_rows,
+    BeginEditHandler, SettingRowHandlers, SettingRowHost, SettingRowState, SettingsPageHeader,
+    SettingsTreeHead, TypedEditHandler, setting_row, setting_sections, settings_live_effect,
+    settings_page, settings_shell, settings_tree, signing_effective_group, signing_row,
+    skeleton_rows,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::theme;
@@ -979,12 +980,19 @@ impl SettingsView {
                         copy::number_rejection(
                             &Error::SettingsEdit { key, reason }.to_string(),
                             &text,
-                            &copy::number_range(&bounds),
                         ),
                         cx,
                     )
                 }
             },
+            SettingDisplay::Choice { current, .. } if current == text => self.revert_preview(cx),
+            SettingDisplay::Choice { .. } => {
+                self.previewing = false;
+                self.apply_edit(
+                    SettingEdit { key, change: SettingChange::Set(SettingValue::Choice(text)) },
+                    cx,
+                )
+            }
             SettingDisplay::Derivations(_) if text.trim().is_empty() => {}
             SettingDisplay::Derivations(_) => match parse_derivation(&text) {
                 Ok(rule) => self.apply_edit(
@@ -1317,7 +1325,12 @@ impl SettingsView {
         )
     }
 
-    fn render_page(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
+    fn render_page(
+        &self,
+        page: &SettingsPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if let Some((managed, state)) = self.managed.as_ref() {
             return self.section_page(page, self.managed_body(*managed, state, cx));
         }
@@ -1352,7 +1365,14 @@ impl SettingsView {
                 let searching = !page.hits.is_empty();
                 let shown = if searching { &page.hits } else { &page.rows };
                 let sections = setting_sections(shown, searching, |row| {
-                    setting_row(row, scope, state(row.descriptor.key), &handlers).into_any_element()
+                    setting_row(
+                        row,
+                        scope,
+                        state(row.descriptor.key),
+                        &handlers,
+                        SettingRowHost { window: &mut *window, cx: &mut *cx },
+                    )
+                    .into_any_element()
                 });
                 let openpgp = self.model.signing().iter().any(|row| {
                     matches!(
@@ -1370,8 +1390,13 @@ impl SettingsView {
                             .iter()
                             .filter(|row| openpgp || row.key != SigningKey::GpgProgram)
                             .map(|row| {
-                                signing_row(row, state(row.key.config_key()), &handlers)
-                                    .into_any_element()
+                                signing_row(
+                                    row,
+                                    state(row.key.config_key()),
+                                    &handlers,
+                                    SettingRowHost { window: &mut *window, cx: &mut *cx },
+                                )
+                                .into_any_element()
                             }),
                     )
                     .into_any_element()
@@ -1435,7 +1460,7 @@ impl Render for SettingsView {
             self.managed_page(),
             &on_managed,
         );
-        let page = self.render_page(&page, cx);
+        let page = self.render_page(&page, window, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
             copy::SETTINGS_CLOSE,

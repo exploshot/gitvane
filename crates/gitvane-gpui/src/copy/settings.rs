@@ -1,6 +1,5 @@
 use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingGroup, SettingScope};
 use shared_types::{Ecosystem, SourcedSigningValue};
-use workspace_runtime::settings_document::NumberBounds;
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::VALUE_UNSET;
@@ -40,8 +39,8 @@ pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
 pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review which files belong together so they are read in sequence.";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
 
-pub fn number_rejection(reason: &str, text: &str, range: &str) -> String {
-    format!("{reason}: {text} ({range})")
+pub fn number_rejection(reason: &str, text: &str) -> String {
+    format!("{reason}: {text}")
 }
 
 pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
@@ -56,6 +55,7 @@ pub const SETTINGS_OPEN_FAILED: &str = "The settings file could not be located";
 pub const SETTINGS_LOAD_FAILED: &str = "Settings could not be loaded";
 pub const SETTINGS_EVENT_UNRESOLVED: &str = "A settings file change could not be attributed";
 pub const SETTINGS_WATCH_FAILED: &str = "Settings changes are not being watched";
+pub const SETTINGS_SLIDER: &str = "Adjust value";
 pub const STEPPER_DECREASE: &str = "Decrease";
 pub const STEPPER_INCREASE: &str = "Increase";
 pub const SETTINGS_FILE_MISSING: &str = "The settings file does not exist yet";
@@ -265,15 +265,6 @@ pub fn number_value(unit: NumberUnit, value: u64) -> String {
         Some(singular) => format!("{value} {singular}"),
         None => unit.format(value),
     }
-}
-
-pub fn number_range(bounds: &NumberBounds) -> String {
-    format!(
-        "{} - {} · default {}",
-        number_value(bounds.unit, bounds.min),
-        number_value(bounds.unit, bounds.max),
-        number_value(bounds.unit, bounds.default)
-    )
 }
 
 pub fn effect_line(label: &str, value: &str) -> String {

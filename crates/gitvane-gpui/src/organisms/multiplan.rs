@@ -650,7 +650,7 @@ fn add_popover(
                             .truncate()
                             .child(SharedString::from(pr.title.clone())),
                     )
-                    .child(meta_text(repository.name.clone()).flex_none())
+                    .child(badge(repository.name.clone(), BadgeTone::Neutral).flex_none())
                     .child(button(
                         ButtonKind::Secondary,
                         prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),

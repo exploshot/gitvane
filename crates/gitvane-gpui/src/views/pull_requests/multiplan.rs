@@ -336,7 +336,9 @@ impl PullRequestPanel {
         match self.multiplan.repository_action() {
             Ok(Some(action)) => cx.emit(RepositoryActionRequested(action)),
             Ok(None) => {}
-            Err(error) => self.report_multiplan(copy::MULTIPLAN_MISSING_PR, &error, cx),
+            Err(error) => {
+                self.report_multiplan(copy::MULTIPLAN_REPOSITORY_ACTION_FAILED, &error, cx)
+            }
         }
     }
 

@@ -59,21 +59,22 @@ pub fn setting_row_frame(
         .child(section_title(meta.label))
         .children(meta.tag.map(|tag| badge(tag, BadgeTone::Neutral)));
     let column = div().flex().items_center().gap_2().child(control).children(reset);
-    let column = if meta.stacked {
-        column.w_full().justify_start()
+    let mut details = vec![title.into_any_element(), muted_text(meta.help).into_any_element()];
+    let mut controls = Vec::new();
+    if meta.stacked {
+        details.push(column.w_full().justify_start().into_any_element());
     } else {
-        column.flex_shrink_0().justify_end().min_w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
-    };
+        controls.push(
+            column
+                .flex_shrink_0()
+                .justify_end()
+                .min_w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
+                .into_any_element(),
+        );
+    }
     let bar: Hsla =
         if meta.modified { rgb(theme::palette().accent).into() } else { gpui::transparent_black() };
-    settings_row_frame(
-        selector,
-        [title.into_any_element(), muted_text(meta.help).into_any_element()],
-        [column.into_any_element()],
-    )
-    .border_l_2()
-    .border_color(bar)
-    .pl_3()
+    settings_row_frame(selector, details, controls).border_l_2().border_color(bar).pl_3()
 }
 
 pub fn label_actions_row(

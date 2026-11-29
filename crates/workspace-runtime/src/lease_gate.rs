@@ -223,7 +223,7 @@ fn occupied_by(record: &RepositoryLeaseControlRecord) -> Error {
         task_id: record.holder().task_id().to_owned(),
     }
 }
-fn settlement(primary: Error, cleanup: Result<(), Error>) -> Error {
+pub(crate) fn settlement(primary: Error, cleanup: Result<(), Error>) -> Error {
     match cleanup {
         Ok(()) => primary,
         Err(cleanup) => Error::LeaseSettlement {
@@ -394,7 +394,10 @@ pub(crate) fn repository_str(admission: &RepositoryAdmission) -> Result<&str, Er
         path: admission.canonical().to_path_buf(),
     })
 }
-fn worktree_identity(admission: &RepositoryAdmission, raw: &str) -> Result<PathBuf, Error> {
+pub(crate) fn worktree_identity(
+    admission: &RepositoryAdmission,
+    raw: &str,
+) -> Result<PathBuf, Error> {
     let path = admission.canonical().join(raw);
     match std::fs::canonicalize(&path) {
         Ok(canonical) => Ok(canonical),

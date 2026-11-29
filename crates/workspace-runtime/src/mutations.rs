@@ -828,14 +828,7 @@ pub fn guarded_mutation_path(
         Some(path) => Ok((path, guard)),
         None => {
             let primary = Error::Validation { reason: PATH_NOT_UTF8.to_string() };
-            match guard.release() {
-                Ok(()) => Err(primary),
-                Err(cleanup) => Err(Error::LeaseSettlement {
-                    operation: "repository_mutation",
-                    primary: Box::new(primary),
-                    cleanup: Box::new(cleanup),
-                }),
-            }
+            Err(crate::lease_gate::settlement(primary, guard.release()))
         }
     }
 }
@@ -902,10 +895,16 @@ where
             external_checkpoint()?;
             let guard = gate.acquire_for_operation(Arc::clone(&admission), &operation)?;
             let (path, guard) = guarded_mutation_path(admission.canonical(), guard)?;
-            if let Some(worktree) =
-                crate::lease_gate::removed_worktree_identity(&admission, &operation)?
-            {
-                RepositoryLocalLeaseBackend::discard_worktree_files(&scope, &admission, &worktree)?;
+            let discarded = crate::lease_gate::removed_worktree_identity(&admission, &operation)
+                .and_then(|removed| {
+                    removed.map_or(Ok(()), |worktree| {
+                        RepositoryLocalLeaseBackend::discard_worktree_files(
+                            &scope, &admission, &worktree,
+                        )
+                    })
+                });
+            if let Err(primary) = discarded {
+                return Err(crate::lease_gate::settlement(primary, guard.release()));
             }
             let mut result = None;
             guard.execute_with_publication(&mut |publication| {

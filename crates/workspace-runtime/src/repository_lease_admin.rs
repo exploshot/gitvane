@@ -1,4 +1,4 @@
-use crate::lease_gate::{lease_error, repository_lease_request, repository_str};
+use crate::lease_gate::{lease_error, repository_lease_request, repository_str, worktree_identity};
 use crate::repository_leases::{
     RepositoryLeaseHandoff, RepositoryLeaseRepair, RepositoryLocalLeaseBackend,
     RepositoryLocalLeasePermit,
@@ -111,11 +111,8 @@ pub fn inspect_live_worktree_leases(
     admission: Arc<RepositoryAdmission>,
 ) -> Result<Vec<RepositoryLeaseView>, Error> {
     let mut views = Vec::new();
-    for worktree in
-        git_engine::list_worktrees(repository_str(&admission)?)?.iter().filter(|w| !w.prunable)
-    {
-        let canonical = std::fs::canonicalize(&worktree.path)
-            .map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+    for worktree in git_engine::list_worktrees(repository_str(&admission)?)?.iter() {
+        let canonical = worktree_identity(&admission, &worktree.path)?;
         let backend = RepositoryLocalLeaseBackend::for_local_worktree(
             Arc::clone(&scope),
             Arc::clone(&admission),

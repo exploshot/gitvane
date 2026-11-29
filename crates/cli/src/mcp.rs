@@ -120,6 +120,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "review.analysis.start",
     "pr.browse",
     "pr.start",
+    "pr.create",
     "pr.merge",
     "pr.close",
     "pr.reopen",

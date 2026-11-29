@@ -71,6 +71,7 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "pr", "rerun-checks"],
         &["gv", "pr", "request-reviewers"],
         &["gv", "pr", "labels"],
+        &["gv", "pr", "create"],
         &["gv", "review", "local"],
     ];
     let tree = Cli::command();

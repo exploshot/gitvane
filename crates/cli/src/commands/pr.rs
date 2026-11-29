@@ -38,6 +38,7 @@ use crate::commands::pr_action::{
     self, CLOSE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs, PullRequestWriteArgs,
     READY_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES,
 };
+use crate::commands::pr_create::{self, PullRequestCreateArgs};
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -123,6 +124,11 @@ pub enum PrCommand {
     Link {
         #[command(subcommand)]
         command: LinkCommand,
+    },
+    #[command(about = "Create a pull request after a preview and confirmation")]
+    Create {
+        #[command(flatten)]
+        args: PullRequestCreateArgs,
     },
     #[command(about = "Check whether a remote branch can start a pull request")]
     StartCheck {
@@ -922,6 +928,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             pr_action::run_action(local, &sql, write, action, LABELS_NAMES).await
         }
         PrCommand::Checkout { args } => pr_action::run_checkout(target, local, &sql, args).await,
+        PrCommand::Create { args } => pr_create::run(target, local, &sql, args).await,
         PrCommand::StartCheck { remote_ref_name, expected_oid } => {
             let service = provider_service(&sql)?;
             service.restore().await?;

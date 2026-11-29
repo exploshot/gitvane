@@ -954,17 +954,20 @@ impl GithubAdapter {
         source_branch: &str,
         target_branch: &str,
         title: &str,
+        body: &str,
+        draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
         let source_branch = pre_send(wire::ref_name(source_branch, "source_branch"))?;
         let target_branch = pre_send(wire::ref_name(target_branch, "target_branch"))?;
         let title = pre_send(wire::outgoing_prose(title, "title"))?;
+        let body = pre_send(wire::outgoing_prose(body, "body"))?;
         let mut path = pre_send(self.repository_path(repository).await)?;
         path.push("pulls".into());
         let outcome = self
             .client
             .post(
                 &borrow_path(&path),
-                json!({"title": title, "head": source_branch, "base": target_branch}),
+                json!({"title": title, "head": source_branch, "base": target_branch, "body": body, "draft": draft}),
             )
             .await?;
         map_write(outcome, |value| {

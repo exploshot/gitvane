@@ -35,6 +35,7 @@ pub mod merge;
 pub mod multiplan;
 pub mod pr;
 pub mod pr_action;
+pub mod pr_create;
 pub mod preview;
 pub mod rebase;
 pub mod refs;

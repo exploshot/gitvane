@@ -699,6 +699,27 @@ async fn open_store() -> Result<Arc<store::SqlStore>, Failure> {
     Ok(Arc::new(opened))
 }
 
+pub(crate) async fn stack_parent_branch(
+    local: &Local,
+    store: &store::SqlStore,
+    branch: &str,
+) -> Result<Option<String>, Failure> {
+    let listing = stack_commands::list_stacks_for_repository_impl(
+        &STACK_SERVICES,
+        store,
+        identity_path(local)?,
+        repo_path_string(local)?,
+    )
+    .await?;
+    Ok(listing.stacks.iter().find_map(|stack| {
+        stack
+            .edges
+            .iter()
+            .find(|edge| edge.primary && edge.child_branch == branch)
+            .map(|edge| edge.parent_branch.clone())
+    }))
+}
+
 async fn list(local: &Local) -> Result<Output, Failure> {
     let store = open_store().await?;
     list_with_store(local, &store).await

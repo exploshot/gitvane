@@ -255,13 +255,33 @@ impl Adapter {
         source_branch: &str,
         target_branch: &str,
         title: &str,
+        body: &str,
+        draft: bool,
     ) -> Result<domain::WriteOutcome<domain::ChangeRequest>, Error> {
         match self {
             Self::GitHub(adapter) => {
-                adapter.create_change_request(repository, source_branch, target_branch, title).await
+                adapter
+                    .create_change_request(
+                        repository,
+                        source_branch,
+                        target_branch,
+                        title,
+                        body,
+                        draft,
+                    )
+                    .await
             }
             Self::GitLab(adapter) => {
-                adapter.create_change_request(repository, source_branch, target_branch, title).await
+                adapter
+                    .create_change_request(
+                        repository,
+                        source_branch,
+                        target_branch,
+                        title,
+                        body,
+                        draft,
+                    )
+                    .await
             }
         }
     }

@@ -2,6 +2,7 @@ use std::path::Path;
 
 use providers::contract::{
     auth::{ApiToken, OsApiCredentialStore},
+    dto::{ChangeRequestState, WriteOutcome},
     identity,
     time::{Clock, SystemClock},
 };
@@ -44,6 +45,9 @@ const REPOSITORY_UNAVAILABLE: &str = "the repository is unavailable";
 const DRAFT_REPOSITORY_MISMATCH: &str = "review draft belongs to another repository";
 const DRAFT_NOT_FOUND: &str = "review draft was not found";
 const DRAFT_COMMENT_NOT_FOUND: &str = "draft comment was not found in this review draft";
+const NO_DEFAULT_BRANCH: &str = "the provider repository reports no default branch";
+const CREATED_PULL_REQUEST_MISMATCH: &str =
+    "the provider created a pull request that does not match the request";
 const PULL_REQUEST_NOT_IN_REPOSITORY: &str = "pull request is not in this repository";
 
 fn invalid(reason: &str) -> Error {
@@ -60,6 +64,43 @@ pub struct LinkedAccount {
     pub account: ProviderAccountRecord,
     pub full_path: String,
     pub linked_remote_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestCreation {
+    pub head_branch: String,
+    pub base_branch: String,
+    pub head_oid: String,
+    pub title: String,
+    pub body: String,
+    pub draft: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedPullRequest {
+    pub confirmed: bool,
+    pub detail: Option<String>,
+    pub number: Option<u64>,
+    pub web_url: Option<String>,
+    pub draft: bool,
+    pub sync: Option<PrSyncSummary>,
+    pub sync_error: Option<String>,
+}
+
+impl CreatedPullRequest {
+    fn unconfirmed(detail: String, draft: bool) -> Self {
+        Self {
+            confirmed: false,
+            detail: Some(detail),
+            number: None,
+            web_url: None,
+            draft,
+            sync: None,
+            sync_error: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -252,6 +293,89 @@ impl LinkedAccount {
         )
         .await?;
         Ok(LinkedSyncReport { summary, stale_remote_url: mapped.stale_remote_url })
+    }
+
+    async fn repository_identity(
+        &self,
+        sql: &SqlStore,
+        connection: &HeadlessConnection,
+    ) -> Result<identity::RepositoryIdentity> {
+        let cached = self.cached_repository(sql).await?;
+        Ok(identity::RepositoryIdentity::new(
+            connection.adapter.scope().clone(),
+            identity::RemoteRepositoryId::new(&cached.remote_repository_id)?,
+            identity::RepositoryLocator::parse(&cached.full_path)?,
+        ))
+    }
+
+    pub async fn default_branch(
+        &self,
+        sql: &SqlStore,
+        connection: &HeadlessConnection,
+    ) -> Result<String> {
+        connection.adapter.verify_connection().await?;
+        let identity = self.repository_identity(sql, connection).await?;
+        let summary = connection.adapter.repository(identity.locator()).await?;
+        if &summary.remote_id != identity.remote_id() {
+            return Err(Error::ProviderRepositoryIdentityChanged {
+                full_path: self.full_path.clone(),
+            });
+        }
+        summary.default_branch.ok_or_else(|| invalid(NO_DEFAULT_BRANCH))
+    }
+
+    pub async fn create_pull_request(
+        &self,
+        sql: &SqlStore,
+        connection: &HeadlessConnection,
+        request: &PullRequestCreation,
+    ) -> Result<CreatedPullRequest> {
+        connection.adapter.verify_connection().await?;
+        let identity = self.repository_identity(sql, connection).await?;
+        let outcome = connection
+            .adapter
+            .create_change_request(
+                &identity,
+                &request.head_branch,
+                &request.base_branch,
+                &request.title,
+                &request.body,
+                request.draft,
+            )
+            .await?;
+        let (created, fault) = match outcome {
+            WriteOutcome::Confirmed(created) => (created, None),
+            WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
+            WriteOutcome::Uncertain { detail } => {
+                return Ok(CreatedPullRequest::unconfirmed(detail, request.draft));
+            }
+        };
+        if created.number == 0
+            || created.web_url.is_empty()
+            || created.source.ref_name != request.head_branch
+            || created.source.repository_id.as_ref() != Some(identity.remote_id())
+            || created.target.ref_name != request.base_branch
+            || created.head_oid != request.head_oid
+            || created.state != ChangeRequestState::Open
+        {
+            return Ok(CreatedPullRequest::unconfirmed(
+                CREATED_PULL_REQUEST_MISMATCH.to_owned(),
+                request.draft,
+            ));
+        }
+        let (sync, sync_error) = match self.sync(sql, connection).await {
+            Ok(report) => (Some(report.summary), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+        Ok(CreatedPullRequest {
+            confirmed: true,
+            detail: fault,
+            number: Some(created.number),
+            web_url: Some(created.web_url),
+            draft: created.draft,
+            sync,
+            sync_error,
+        })
     }
 
     pub async fn submit_draft(

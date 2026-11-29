@@ -403,7 +403,7 @@ fn mcp_input_open_error(error: Errno, path: PathBuf) -> Failure {
     }
 }
 
-fn read_bounded(source: impl Read, limit: usize) -> Result<String, Failure> {
+pub(crate) fn read_bounded(source: impl Read, limit: usize) -> Result<String, Failure> {
     let mut bytes = Vec::new();
     source.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|error| Error::Repo {
         operation: INPUT_OPERATION,

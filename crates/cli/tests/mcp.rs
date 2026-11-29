@@ -388,6 +388,7 @@ fn mcp_hides_pr_browser_commands() {
     for name in [
         "pr.browse",
         "pr.start",
+        "pr.create",
         "pr.merge",
         "pr.close",
         "pr.reopen",
@@ -3206,6 +3207,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "issue.provider.browse",
         "pr.browse",
         "pr.start",
+        "pr.create",
         "pr.merge",
         "pr.close",
         "pr.reopen",

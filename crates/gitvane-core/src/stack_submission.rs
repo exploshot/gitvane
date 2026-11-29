@@ -760,6 +760,8 @@ pub fn submission_run_action(
                 branch_name,
                 target_branch,
                 branch_name,
+                "",
+                false,
             ));
             match outcome {
                 Ok(

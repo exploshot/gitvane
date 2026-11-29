@@ -45,6 +45,7 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
     Capability::NativeStacks,
 ];
 
+const GITLAB_DRAFT_PREFIX: &str = "Draft: ";
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
 
 const GITLAB_QUERY_STATE_KEY: &str = "state";
@@ -1131,6 +1132,8 @@ impl GitlabAdapter {
         source_branch: &str,
         target_branch: &str,
         title: &str,
+        description: &str,
+        draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
         let source_branch = wire::ref_name(source_branch, "source_branch")
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
@@ -1138,13 +1141,16 @@ impl GitlabAdapter {
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         let title = wire::outgoing_prose(title, "title")
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let description = wire::outgoing_prose(description, "description")
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let title = if draft { format!("{GITLAB_DRAFT_PREFIX}{title}") } else { title };
         let mut path = self
             .repository_path(repository)
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         path.push("merge_requests".into());
         let outcome = self.client.post(
             &borrow_path(&path),
-            json!({"source_branch": source_branch, "target_branch": target_branch, "title": title}),
+            json!({"source_branch": source_branch, "target_branch": target_branch, "title": title, "description": description}),
         ).await?;
         map_write(outcome, |value| parse_change_request(value, self.scope().instance(), repository))
     }

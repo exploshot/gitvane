@@ -33,12 +33,12 @@ use crate::views;
 
 const INVALID_REPOSITORY: &str = "pull request repository is invalid";
 const CHECKOUT_COMMAND: &str = "pr.checkout";
-const DEFAULT_REMOTE_NAME: &str = "origin";
+pub(crate) const DEFAULT_REMOTE_NAME: &str = "origin";
 const CHECKOUT_DIRTY: &str = "pull request checkout refused: the working tree has local changes";
 const REPOSITORY_HELP: &str = "Provider repository as JSON";
 const NUMBER_HELP: &str = "Pull request number";
 const EXPECTED_HEAD_HELP: &str = "Commit expected at the pull request head";
-const CONFIRM_HELP: &str = "Confirmation token from the preview";
+pub(crate) const CONFIRM_HELP: &str = "Confirmation token from the preview";
 const REMOTE_NAME_HELP: &str = "Git remote that serves the pull request refs";
 
 #[derive(Debug, Clone, Copy)]

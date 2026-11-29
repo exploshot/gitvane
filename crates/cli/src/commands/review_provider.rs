@@ -254,6 +254,14 @@ pub(crate) async fn linked_write_link(
     requested: &ProviderRepository,
 ) -> Result<store::RepositoryProviderLinkRecord, Failure> {
     require_repository(requested, linked, cached)?;
+    linked_repository_link(sql, local, cached).await
+}
+
+pub(crate) async fn linked_repository_link(
+    sql: &Arc<store::SqlStore>,
+    local: &Local,
+    cached: &store::ProviderRepositoryRecord,
+) -> Result<store::RepositoryProviderLinkRecord, Failure> {
     let admission = local.admission()?;
     let expected_link = sql
         .find_repository_provider_link_by_provider_repository(cached.id.clone())

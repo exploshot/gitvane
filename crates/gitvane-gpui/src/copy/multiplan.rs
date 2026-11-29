@@ -13,6 +13,7 @@ pub const JOB_LOADING_MULTIPLAN: &str = "Loading multiplan";
 pub const MULTIPLAN_LIST_FAILED: &str = "Could not load multiplans";
 pub const MULTIPLAN_LOAD_FAILED: &str = "Could not load the multiplan";
 pub const MULTIPLAN_MISSING_PR: &str = "Multiplan PR unavailable";
+pub const MULTIPLAN_MISSING_EDGE: &str = "Multiplan dependency unavailable";
 pub const MULTIPLAN_NO_PR_SELECTED: &str = "No multiplan PR is selected";
 pub const MULTIPLAN_REPOSITORY_ACTION_FAILED: &str = "Could not open the PR repository";
 pub const MULTIPLAN_MISSING_GROUP: &str = "Multiplan group unavailable";
@@ -164,6 +165,10 @@ pub fn programme_nav_label(title: &str, needs_you: Option<usize>) -> String {
         }
         _ => title.to_owned(),
     }
+}
+
+pub fn multiplan_missing_edge(id: &str) -> String {
+    format!("{MULTIPLAN_MISSING_EDGE}: {id}")
 }
 
 pub fn multiplan_missing_pr(id: &str) -> String {

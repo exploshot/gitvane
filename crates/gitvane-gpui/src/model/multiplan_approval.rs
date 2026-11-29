@@ -8,7 +8,7 @@ use workspace_runtime::multiplan::approval_states;
 
 use super::{
     PillView, invalid,
-    multiplan::missing_pr,
+    multiplan::missing_pr_for,
     multiplan_panel::{pr_questions, recorded_answer},
 };
 use crate::atoms::BadgeTone;
@@ -141,7 +141,7 @@ impl MultiplanApprovalView {
                     .iter()
                     .find(|entry| entry.pr_id == pr.id)
                     .map(|entry| (pr, entry.state))
-                    .ok_or_else(missing_pr)
+                    .ok_or_else(|| missing_pr_for(&pr.id))
             })
             .transpose()?;
         let branch = selection.and_then(|(pr, _)| local_target_branch(pr));

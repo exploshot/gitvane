@@ -128,7 +128,11 @@ fn do_next(
             .flex()
             .flex_col()
             .gap_2()
-            .child(meta_text(next.row.meta.clone()))
+            .child(
+                inline_row()
+                    .child(badge(next.row.repository.name.clone(), BadgeTone::Neutral))
+                    .child(meta_text(next.row.meta.clone())),
+            )
             .child(SharedString::from(next.row.title.clone()))
             .child(muted_text(next.why.clone()))
             .child(div().flex().child(button(

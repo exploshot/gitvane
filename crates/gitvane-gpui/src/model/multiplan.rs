@@ -346,7 +346,11 @@ pub(super) fn missing_pr() -> Error {
     invalid(copy::MULTIPLAN_NO_PR_SELECTED)
 }
 
-fn missing_pr_for(id: &str) -> Error {
+fn missing_edge(id: &str) -> Error {
+    Error::Validation { reason: copy::multiplan_missing_edge(id) }
+}
+
+pub(super) fn missing_pr_for(id: &str) -> Error {
     Error::Validation { reason: copy::multiplan_missing_pr(id) }
 }
 
@@ -550,7 +554,7 @@ impl MultiplanGraphView {
                             .blocking_edges
                             .iter()
                             .find(|edge| &edge.id == id)
-                            .ok_or_else(|| missing_pr_for(id))?;
+                            .ok_or_else(|| missing_edge(id))?;
                         Ok(format!(
                             "{}{}{}",
                             key_of(&edge.from_pr_id)?,

@@ -193,7 +193,9 @@ fn control(
             set_click(&handlers.edit, key, SettingValue::Toggle(!on)),
         )),
         SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
-        SettingDisplay::Choice { options: [only], .. } => div().child(muted_text(only.label)),
+        SettingDisplay::Choice { options: [only], current } if only.value == current.as_str() => {
+            div().child(muted_text(only.label))
+        }
         SettingDisplay::Choice { options, current } => {
             choice_control(key, options, current, state.agent_status, enabled, handlers)
         }

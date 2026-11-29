@@ -90,6 +90,16 @@ pub fn badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     frame(tone).child(label.into())
 }
 
+pub fn chord_badges(tokens: impl IntoIterator<Item = SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .font_family(theme::MONO_FONT_FAMILY)
+        .children(tokens.into_iter().map(|token| badge(token, BadgeTone::Neutral)))
+}
+
 pub fn badge_scaled(label: impl Into<SharedString>, tone: BadgeTone, scale: f32) -> Div {
     badge(label, tone)
         .h(px(theme::STATUS_PILL_HEIGHT_PX * scale))

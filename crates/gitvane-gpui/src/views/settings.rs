@@ -1354,7 +1354,7 @@ impl SettingsView {
                 let sections = setting_sections(shown, searching, |row| {
                     setting_row(row, scope, state(row.descriptor.key), &handlers).into_any_element()
                 });
-                let openpgp = page.signing.iter().any(|row| {
+                let openpgp = self.model.signing().iter().any(|row| {
                     matches!(
                         &row.display,
                         SettingDisplay::Choice { current, .. }

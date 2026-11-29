@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Entity, Pixels, Window, div, px, rgb};
 use gpui_component::input::InputState;
 
-use crate::atoms::{BadgeTone, ButtonKind, badge, button, input_field, section_title};
+use crate::atoms::{ButtonKind, button, chord_badges, input_field, section_title};
 use crate::copy;
 use crate::element_ids::{
     SHORTCUTS_BODY_ID, SHORTCUTS_CLOSE_ID, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR,
@@ -23,20 +23,7 @@ fn shortcut_row(entry: &ShortcutEntry, platform: Platform) -> Div {
         .gap_3()
         .py_1()
         .child(div().child(entry.label))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .font_family(theme::MONO_FONT_FAMILY)
-                .children(
-                    entry
-                        .tokens(platform)
-                        .into_iter()
-                        .map(|token| badge(token, BadgeTone::Neutral)),
-                ),
-        )
+        .child(chord_badges(entry.tokens(platform)))
 }
 
 fn shortcut_section(group: &'static str, rows: Vec<&ShortcutEntry>, platform: Platform) -> Div {

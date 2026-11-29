@@ -6,7 +6,6 @@ mod diff_line;
 mod icon;
 mod icon_button;
 mod input_field;
-mod keycap;
 mod label;
 mod lane_canvas;
 mod log_row;
@@ -32,7 +31,8 @@ mod virtual_list;
 
 pub use avatar::avatar;
 pub use badge::{
-    BadgeTone, badge, badge_scaled, health_dot, icon_badge, outline_chip, tinted_badge,
+    BadgeTone, badge, badge_scaled, chord_badges, health_dot, icon_badge, outline_chip,
+    tinted_badge,
 };
 pub use button::{ButtonKind, back_action, button, chevron_action, control_button, text_action};
 pub use count_badge::count_badge;
@@ -48,7 +48,6 @@ pub use input_field::{
     CodeEditor, SearchInput, SearchKey, counted_input_field, input_field, search_counter,
     search_key,
 };
-pub use keycap::{keycap, keycaps};
 pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
 pub use lane_canvas::{Stroke, edge_layer, lane_canvas};
 pub use log_row::log_row;

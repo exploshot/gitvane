@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, icon_button, keycaps, muted_text,
+    ActionHandler, IconButtonKind, IconName, action_click, chord_badges, icon_button, muted_text,
     text_action,
 };
 use crate::copy;
@@ -42,7 +42,7 @@ fn action(
 fn binding(entry: &ShortcutEntry, recording: bool, platform: Platform) -> AnyElement {
     match (&entry.chord, recording) {
         (_, true) => muted_text(copy::SETTINGS_SHORTCUT_RECORDING).into_any_element(),
-        (Some(chord), false) => keycaps(chord.tokens(platform)).into_any_element(),
+        (Some(chord), false) => chord_badges(chord.tokens(platform)).into_any_element(),
         (None, false) => muted_text(copy::SETTINGS_SHORTCUT_UNBOUND).into_any_element(),
     }
 }

@@ -31,6 +31,8 @@ pub fn constellation_stack_caption(hunks: usize) -> String {
     format!("{} in this stack", super::plural(hunks, "hunk", "hunks"))
 }
 
+pub const ELLIPSIS: &str = "\u{2026}";
+
 pub const CONSTELLATION_HUNK_COLLAPSE: &str = "\u{25b4} Show fewer lines";
 
 pub fn constellation_more_lines(count: usize) -> String {

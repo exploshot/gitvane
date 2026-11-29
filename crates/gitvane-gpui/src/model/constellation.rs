@@ -71,6 +71,14 @@ pub fn diff_text(content: &str) -> Cow<'_, str> {
 }
 
 pub fn wrapped_rows(content: &str) -> usize {
+    raw_rows(content).min(theme::DIFF_MAX_WRAPPED_ROWS)
+}
+
+pub fn clipped_line(content: &str) -> bool {
+    raw_rows(content) > theme::DIFF_MAX_WRAPPED_ROWS
+}
+
+fn raw_rows(content: &str) -> usize {
     let columns =
         ((CODE_COLUMN_PX / (theme::DIFF_FONT_PX * theme::DIFF_CHAR_ADVANCE_RATIO)) as usize).max(1);
     let mut rows = 1;
@@ -87,7 +95,7 @@ pub fn wrapped_rows(content: &str) -> usize {
             used = (length - 1) % columns + 1;
         }
     }
-    rows.min(theme::DIFF_MAX_WRAPPED_ROWS)
+    rows
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

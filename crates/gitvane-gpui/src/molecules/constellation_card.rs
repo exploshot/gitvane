@@ -8,12 +8,12 @@ use shared_types::DiffLine;
 use crate::atoms::{IconName, TooltipExt, hover_wash, icon, pressable, wrapped_diff_line};
 use crate::copy;
 use crate::element_ids::{
-    constellation_card_id, constellation_line_id, constellation_location_id,
+    constellation_card_id, constellation_clip_id, constellation_line_id, constellation_location_id,
     constellation_reviewed_id, constellation_title_id,
 };
 use crate::model::{
-    CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, diff_text,
-    syntax_language, wrapped_rows,
+    CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, clipped_line,
+    diff_text, syntax_language, wrapped_rows,
 };
 use crate::molecules::{icon_label, review_mark_toggle};
 use crate::theme;
@@ -117,12 +117,26 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
         let measured = props.rows.and_then(|rows| rows.get(position));
         let rows = measured.map_or_else(|| wrapped_rows(&line.content), |rows| *rows);
         let height = rows as f32 * theme::DIFF_ROW_HEIGHT_PX;
-        let row = div().flex_none().h(px(height)).flex().child(wrapped_diff_line(
+        let text = SharedString::from(diff_text(&line.content).into_owned());
+        let clip = clipped_line(&line.content).then(|| {
+            div()
+                .absolute()
+                .right_0()
+                .bottom_0()
+                .px(px(theme::CANVAS_CARD_GAP_PX))
+                .bg(surface)
+                .text_color(rgb(theme::palette().text_muted))
+                .id(constellation_clip_id(props.index, position))
+                .hint(text.clone())
+                .child(copy::ELLIPSIS)
+        });
+        let row = div().relative().flex_none().h(px(height)).flex().child(wrapped_diff_line(
             &[line.new_lineno.or(line.old_lineno)],
             Some(line.origin),
-            SharedString::from(diff_text(&line.content).into_owned()),
+            text,
             &emphasis,
         ));
+        let row = row.children(clip);
         let row = match &props.actions.comment {
             Some(comment) => {
                 let comment = Rc::clone(comment);

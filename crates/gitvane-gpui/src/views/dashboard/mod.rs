@@ -245,7 +245,7 @@ impl DashboardView {
     }
 
     fn apply(&mut self, snapshot: DashboardSnapshot, cx: &mut Context<Self>) {
-        let model = Self::next_model(&mut self.model, &snapshot, &self.filter);
+        let model = Self::next_model(&self.model, &snapshot, &self.filter);
         self.snapshot = snapshot;
         self.runtime.follow_snapshot();
         if model.recent_failure != self.reported_failure {
@@ -325,20 +325,17 @@ impl DashboardView {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        self.model = Self::next_model(&mut self.model, &self.snapshot, &self.filter);
+        self.model = Self::next_model(&self.model, &self.snapshot, &self.filter);
         cx.notify();
     }
 
     fn next_model(
-        previous: &mut DashboardModel,
+        previous: &DashboardModel,
         snapshot: &DashboardSnapshot,
         filter: &RecentFilter,
     ) -> DashboardModel {
         let mut model = DashboardModel::from_snapshot(snapshot, filter, &Local);
-        if !model.queue_settled && previous.queue_settled {
-            model.queue = std::mem::take(&mut previous.queue);
-            model.queue_settled = true;
-        }
+        model.queue_settled |= previous.queue_settled;
         model
     }
 

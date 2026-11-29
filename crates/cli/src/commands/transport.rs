@@ -271,7 +271,14 @@ pub async fn push_all_remotes(
             expected_remote_oid: expected_remote_oid.clone(),
         };
         let attempt = async {
-            target.reject_push_mapped_remote(&remote.name)?;
+            if remote.name != configured.remote_name {
+                let checked = target
+                    .read(ReadOperation::PushMappedRemote { remote_name: remote.name.clone() })
+                    .await?;
+                let ReadResult::PushMappedRemote(()) = checked else {
+                    return Err(result_mismatch(PUSH_ALL_REMOTES_COMMAND));
+                };
+            }
             let remote_token = match &token_identity {
                 Some(identity)
                     if target.push_identity(&remote.name)?.as_ref() == Some(identity) =>

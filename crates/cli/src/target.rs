@@ -94,7 +94,6 @@ const JOB_CANCEL_COMMAND: &str = "job.cancel";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const LOCAL_REMOTE: &str = ".";
 const DEFAULT_FETCH_REMOTE: &str = "origin";
-const PUSH_ALL_REMOTES_REMOTE_UNSUPPORTED: &str = "push --all-remotes requires a local gv process";
 const FETCH_REMOTE_UNSUPPORTED: &str = "fetch without REMOTE requires a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
@@ -882,15 +881,6 @@ impl Target {
             path,
             remote_name,
             git_engine::RemoteIntent::Push,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
-        )?)
-    }
-
-    pub fn reject_push_mapped_remote(&self, remote_name: &str) -> Result<(), Failure> {
-        let path = self.local_path(PUSH_ALL_REMOTES_REMOTE_UNSUPPORTED)?;
-        Ok(git_engine::reject_push_mapped_remote(
-            path,
-            remote_name,
             git_engine::GitEnvironmentPolicy::HonourCaller,
         )?)
     }

@@ -160,6 +160,9 @@ pub enum ReadOperation {
     },
     ConfiguredPullPolicy {},
     ConfiguredPushTarget {},
+    PushMappedRemote {
+        remote_name: String,
+    },
     CommitPatch {
         commit_oid: String,
     },
@@ -417,6 +420,7 @@ pub enum ReadResult {
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
     ConfiguredPushTarget(shared_types::PushRefspecRequest),
+    PushMappedRemote(()),
     BuildRebase(RebasePlan),
     HistoryReorderPreflight(shared_types::history_reorder::HistoryReorderPreflight),
     RebaseAvailability(shared_types::RebaseAvailability),
@@ -517,6 +521,7 @@ impl ReadOperation {
             Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
             Self::ConfiguredPushTarget { .. } => "configured_push_target",
+            Self::PushMappedRemote { .. } => "push_mapped_remote",
             Self::CommitPatch { .. } => "create_patch_from_commit",
             Self::BuildRebase { .. } => "build_rebase_plan",
             Self::HistoryReorderPreflight { .. } => "get_history_reorder_preflight",
@@ -615,7 +620,8 @@ impl ReadOperation {
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
             Self::ConfiguredFetchRefspecs { .. }
             | Self::ConfiguredPullPolicy {}
-            | Self::ConfiguredPushTarget {} => GitOperationKind::Read,
+            | Self::ConfiguredPushTarget {}
+            | Self::PushMappedRemote { .. } => GitOperationKind::Read,
             Self::BuildRebase { .. } => GitOperationKind::Read,
             Self::HistoryReorderPreflight { .. } => GitOperationKind::Read,
             Self::RebaseAvailability { .. } => GitOperationKind::Read,
@@ -822,6 +828,7 @@ impl ReadResult {
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
                 | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
                 | (Self::ConfiguredPushTarget(_), ReadOperation::ConfiguredPushTarget {})
+                | (Self::PushMappedRemote(_), ReadOperation::PushMappedRemote { .. })
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
                 | (Self::HistoryReorderPreflight(_), ReadOperation::HistoryReorderPreflight { .. })
                 | (Self::RebaseAvailability(_), ReadOperation::RebaseAvailability { .. })
@@ -1447,6 +1454,10 @@ fn dispatch_read(
         ReadOperation::ConfiguredPushTarget {} => {
             git_engine::configured_push_target(path, environment)
                 .map(ReadResult::ConfiguredPushTarget)
+        }
+        ReadOperation::PushMappedRemote { remote_name } => {
+            git_engine::reject_push_mapped_remote(path, &remote_name, environment)
+                .map(ReadResult::PushMappedRemote)
         }
         ReadOperation::HistoryReorderPreflight { branch_name } => {
             git_engine::history_reorder_preflight(path, &branch_name)

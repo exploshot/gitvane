@@ -327,6 +327,12 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "push",
     ),
     (
+        "PushMappedRemote",
+        "push_mapped_remote",
+        "../crates/cli/src/commands/transport.rs",
+        "push_all_remotes",
+    ),
+    (
         "ResolveRevision",
         "resolve_revision",
         "../crates/cli/src/commands/revision.rs",

@@ -72,6 +72,7 @@ impl RepositoryView {
     }
 
     pub(super) fn load_integrations(&mut self, cx: &mut Context<Self>) {
+        self.integrations.remaining = None;
         let reading = self.runtime.provider_accounts();
         self.spawn_settings_read(
             copy::JOB_LOADING_ACCOUNTS,
@@ -291,25 +292,17 @@ impl RepositoryView {
     }
 
     pub(super) fn remove_tracker(&mut self, connection_id: &str, cx: &mut Context<Self>) {
-        let (Some(tracker), Some(backend)) =
-            (self.settings.tracker(connection_id).cloned(), self.integrations.backend.clone())
-        else {
-            return self.report_integrations_unavailable(copy::TRACKER_REMOVE_FAILED, cx);
-        };
-        let removing = backend.disconnect_tracker(tracker);
-        self.spawn_integration_change(
-            copy::JOB_REMOVING_TRACKER,
-            copy::TRACKER_REMOVE_FAILED,
-            removing,
-            |_| {},
-            cx,
-        );
+        let tracker = self.settings.tracker(connection_id).cloned();
+        self.disconnect_tracker(tracker, cx);
     }
 
     fn remove_remaining(&mut self, cx: &mut Context<Self>) {
-        let (Some(tracker), Some(backend)) =
-            (self.integrations.remaining.take(), self.integrations.backend.clone())
-        else {
+        let tracker = self.integrations.remaining.take();
+        self.disconnect_tracker(tracker, cx);
+    }
+
+    fn disconnect_tracker(&mut self, tracker: Option<TrackerConnection>, cx: &mut Context<Self>) {
+        let (Some(tracker), Some(backend)) = (tracker, self.integrations.backend.clone()) else {
             return self.report_integrations_unavailable(copy::TRACKER_REMOVE_FAILED, cx);
         };
         let removing = backend.disconnect_tracker(tracker);
@@ -331,21 +324,19 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.spawn_tracked(job, change, cx, move |view, outcome, cx| {
+            view.load_integrations(cx);
             match outcome {
                 Ok(done) => {
                     on_success(&mut view.integrations.form);
                     cx.emit(RepositoryEvent::AccountsChanged);
                     let follow_ups = done.follow_ups();
-                    if follow_ups.partial.is_some() {
-                        view.integrations.remaining = follow_ups.partial;
-                    }
+                    view.integrations.remaining = follow_ups.partial;
                     for (summary, error) in follow_ups.reports {
                         view.report_operation_error(summary, &error, cx);
                     }
                 }
                 Err(error) => view.report_operation_error(failure, &error, cx),
             }
-            view.load_integrations(cx);
             cx.notify();
         });
     }

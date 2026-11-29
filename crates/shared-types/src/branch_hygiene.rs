@@ -1,3 +1,4 @@
+use crate::MergeCleanupRecoveryOutcome;
 use crate::stack::StackMergePatchPairing;
 
 // see NGG-434: editing a DTO here requires `pnpm generate:types` before
@@ -207,6 +208,9 @@ pub struct BranchRemovalOutcome {
     pub branch_name: String,
     pub removed_worktree_path: Option<String>,
     pub backup_ref: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(optional)]
+    pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

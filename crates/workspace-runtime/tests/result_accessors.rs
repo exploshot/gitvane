@@ -67,6 +67,7 @@ fn branch_removal_results_match_their_repository_operations() {
         branch_name: "landed".to_owned(),
         removed_worktree_path: None,
         backup_ref: "refs/backup/landed".to_owned(),
+        cleanup_recovery: Vec::new(),
     });
     let restored = MutationResult::UndoBranchRemoval(BranchRemovalUndo {
         branch_name: "landed".to_owned(),

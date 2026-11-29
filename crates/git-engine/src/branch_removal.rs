@@ -201,6 +201,7 @@ pub fn remove_branch_and_worktree_with(
         branch_name: branch_name.to_string(),
         removed_worktree_path,
         backup_ref,
+        cleanup_recovery: Vec::new(),
     })
 }
 

@@ -1,6 +1,5 @@
 use crate::jobs::{GitScheduler, MutationInterruption, named_job_for_request};
 use crate::local_review_quality::corruption_cause;
-use crate::repository_leases::RepositoryLocalLeaseBackend;
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
 };
@@ -587,6 +586,19 @@ impl MutationOperation {
 }
 
 impl MutationResult {
+    pub(crate) fn cleanup_recovery_mut(
+        &mut self,
+    ) -> Option<&mut Vec<shared_types::MergeCleanupRecoveryOutcome>> {
+        match self {
+            Self::CleanupBranch(cleanup) => Some(&mut cleanup.cleanup_recovery),
+            Self::RemoveBranchAndWorktree(removal) => Some(&mut removal.cleanup_recovery),
+            Self::RemoveWorktree(state) | Self::RemoveWorktreeWithBranch(state) => {
+                Some(&mut state.cleanup_recovery)
+            }
+            Self::PruneWorktrees(pruned) => Some(&mut pruned.cleanup_recovery),
+            _ => None,
+        }
+    }
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
         into_save_working_file => SaveWorkingFile: WorkingFileSave,
         into_ignore_file => IgnoreFile: (),
@@ -895,8 +907,7 @@ where
             external_checkpoint()?;
             let guard = gate.acquire_for_operation(Arc::clone(&admission), &operation)?;
             let (path, guard) = guarded_mutation_path(admission.canonical(), guard)?;
-            let removed = match crate::lease_gate::removed_worktree_identity(&admission, &operation)
-            {
+            let removed = match crate::lease_gate::removed_worktrees(&admission, &operation, None) {
                 Ok(removed) => removed,
                 Err(primary) => {
                     return Err(crate::lease_gate::settlement(primary, guard.release()));
@@ -938,15 +949,16 @@ where
                 })?);
                 Ok(())
             })?;
-            let result = result.ok_or_else(|| Error::Validation {
+            let mut result = result.ok_or_else(|| Error::Validation {
                 reason: "mutation publication returned no result".to_owned(),
             })?;
-            let discarded = removed
-                .into_iter()
-                .chain(crate::lease_gate::result_removed_worktrees(&admission, &result)?);
-            for worktree in discarded {
-                RepositoryLocalLeaseBackend::discard_worktree_files(&scope, &admission, &worktree)?;
-            }
+            crate::lease_gate::discard_removed_worktrees(
+                &scope,
+                &admission,
+                &operation,
+                removed,
+                &mut result,
+            );
             Ok(result)
         })
         .await

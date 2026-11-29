@@ -1029,7 +1029,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 225] = [
     ("../crates/workspace-runtime/src/conflict_agent.rs", "validate_conflict_agent_proposal"),
     ("../crates/workspace-runtime/src/repository_lease_admin.rs", "run_backend"),
     ("../crates/workspace-runtime/src/repository_lease_admin.rs", "inspect_live_worktree_leases"),
-    ("../crates/workspace-runtime/src/lease_gate.rs", "removed_worktree_identity"),
+    ("../crates/workspace-runtime/src/lease_gate.rs", "removed_worktrees"),
     (
         "../crates/workspace-runtime/src/repository_leases.rs",
         "RepositoryLocalLeaseBackend::for_run_worktree",

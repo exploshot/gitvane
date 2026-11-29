@@ -55,6 +55,7 @@ pub enum RepositoryLeaseDiagnosis {
     Healthy,
     Foreign,
     Malformed,
+    HalfRemoved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -339,19 +340,16 @@ impl RepositoryLocalLeaseBackend {
                 backend.lock_name.as_str(),
                 OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
             )? {
-                match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-                    Ok(()) => {}
-                    Err(Errno::WOULDBLOCK) => return Err(LeaseError::Occupied),
-                    Err(error) => return Err(io(error)),
-                }
+                probe_free(&lock)?;
             }
             for name in [&backend.lock_name, &backend.control_name] {
                 match unlinkat(&*backend.directory, name.as_str(), AtFlags::empty()) {
                     Ok(()) | Err(Errno::NOENT) => {}
                     Err(error) => return Err(io(error)),
                 }
+                backend.directory.sync_all().map_err(state_error)?;
             }
-            backend.directory.sync_all().map_err(state_error)
+            Ok(())
         })();
         discarded.map_err(crate::lease_gate::lease_error(admission))
     }
@@ -1011,10 +1009,10 @@ fn diagnose_under_arbiter(
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
     )?;
     let Some(lock_file) = lock_file else {
-        return Ok(if control_file.is_some() {
-            RepositoryLeaseDiagnosis::Malformed
-        } else {
-            RepositoryLeaseDiagnosis::Healthy
+        return Ok(match (control_file.is_some(), backend.run_worktree) {
+            (false, _) => RepositoryLeaseDiagnosis::Healthy,
+            (true, true) => RepositoryLeaseDiagnosis::HalfRemoved,
+            (true, false) => RepositoryLeaseDiagnosis::Malformed,
         });
     };
     regular(&lock_file)?;
@@ -1121,29 +1119,23 @@ fn diagnose_under_arbiter(
     }
 }
 
-fn finish_half_removal(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<()> {
-    if !backend.run_worktree {
-        return Ok(());
-    }
-    let lock = open_existing(
-        backend,
-        backend.lock_name.as_str(),
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-    )?;
-    if lock.is_some() {
-        return Ok(());
-    }
-    match unlinkat(&*backend.directory, backend.control_name.as_str(), AtFlags::empty()) {
-        Ok(()) => backend.directory.sync_all().map_err(state_error),
-        Err(Errno::NOENT) => Ok(()),
+fn probe_free(file: &File) -> LeaseResult<()> {
+    match flock(file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(()),
+        Err(Errno::WOULDBLOCK) => Err(LeaseError::Occupied),
         Err(error) => Err(io(error)),
     }
 }
 
+fn remove_orphan_control(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<()> {
+    backend.unlink(backend.control_name.as_str())?;
+    backend.directory.sync_all().map_err(state_error)
+}
+
 fn ensure_healthy(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<()> {
-    finish_half_removal(backend)?;
     match diagnose_under_arbiter(backend)? {
         RepositoryLeaseDiagnosis::Healthy => Ok(()),
+        RepositoryLeaseDiagnosis::HalfRemoved => remove_orphan_control(backend),
         RepositoryLeaseDiagnosis::Foreign => Err(LeaseError::RepositoryLeaseForeignControlRecord),
         RepositoryLeaseDiagnosis::Malformed => Err(malformed()),
     }
@@ -1153,12 +1145,15 @@ fn repair_under_arbiter(
     backend: &RepositoryLocalLeaseBackend,
     foreign_only: bool,
 ) -> LeaseResult<RepositoryLeaseRepair> {
-    finish_half_removal(backend)?;
     let diagnosis = diagnose_under_arbiter(backend)?;
     if diagnosis == RepositoryLeaseDiagnosis::Healthy
         || foreign_only && diagnosis != RepositoryLeaseDiagnosis::Foreign
     {
         return Ok(RepositoryLeaseRepair { diagnosis, repaired: false, backup: None });
+    }
+    if diagnosis == RepositoryLeaseDiagnosis::HalfRemoved {
+        remove_orphan_control(backend)?;
+        return Ok(RepositoryLeaseRepair { diagnosis, repaired: true, backup: None });
     }
     let lock_file = open_existing(
         backend,
@@ -1167,11 +1162,7 @@ fn repair_under_arbiter(
     )?;
     if let Some(lock_file) = &lock_file {
         regular(lock_file)?;
-        match flock(lock_file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => {}
-            Err(Errno::WOULDBLOCK) => return Err(LeaseError::Occupied),
-            Err(error) => return Err(io(error)),
-        }
+        probe_free(lock_file)?;
     }
     let diagnosis = diagnose_under_arbiter(backend)?;
     if diagnosis == RepositoryLeaseDiagnosis::Healthy
@@ -1193,11 +1184,7 @@ fn repair_under_arbiter(
         regular(control)?;
         let control_stat = fstat(control).map_err(io)?;
         if control_stat.st_nlink > 1 {
-            match flock(control, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => {}
-                Err(Errno::WOULDBLOCK) => return Err(LeaseError::Occupied),
-                Err(error) => return Err(io(error)),
-            }
+            probe_free(control)?;
             if lock_stat.as_ref().is_none_or(|stat| stat.st_nlink == 1) {
                 let frame: Frame = match select(control, HEADER, FRAME) {
                     Ok(frame) => frame,

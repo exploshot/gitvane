@@ -17,6 +17,7 @@ use agents::{
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use rustix::io::Errno;
 use shared_errors::Error;
+use shared_types::{MergeCleanupRecoveryOutcome, StagedPathStatus};
 use std::any::Any;
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
@@ -413,40 +414,69 @@ pub(crate) fn worktree_identity(
         Err(_) => Err(Error::RepositoryLeaseStateUnavailable),
     }
 }
-pub(crate) fn removed_worktree_identity(
+pub(crate) fn removed_worktrees(
     admission: &RepositoryAdmission,
     operation: &MutationOperation,
-) -> Result<Option<PathBuf>, Error> {
-    match operation {
-        MutationOperation::RemoveWorktree { .. }
-        | MutationOperation::RemoveWorktreeRegistration { .. }
-        | MutationOperation::RemoveWorktreeWithBranch { .. } => {
-            reservation_target(admission, operation)
-        }
-        MutationOperation::RemoveBranchAndWorktree { request, .. } => {
-            git_engine::list_worktrees(repository_str(admission)?)?
-                .iter()
-                .find(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
-                .map(|worktree| worktree_identity(admission, &worktree.path))
-                .transpose()
-        }
-        _ => Ok(None),
-    }
-}
-pub(crate) fn result_removed_worktrees(
-    admission: &RepositoryAdmission,
-    result: &MutationResult,
+    result: Option<&MutationResult>,
 ) -> Result<Vec<PathBuf>, Error> {
-    match result {
-        MutationResult::CleanupBranch(cleanup) => {
+    match (operation, result) {
+        (_, Some(MutationResult::CleanupBranch(cleanup))) => {
             cleanup.worktree_removed.iter().map(|path| worktree_identity(admission, path)).collect()
         }
-        MutationResult::PruneWorktrees(pruned) => pruned
+        (_, Some(MutationResult::PruneWorktrees(pruned))) => pruned
             .pruned_registrations
             .iter()
             .map(|worktree| worktree_identity(admission, &worktree.path))
             .collect(),
+        (_, Some(_)) => Ok(Vec::new()),
+        (
+            MutationOperation::RemoveWorktree { .. }
+            | MutationOperation::RemoveWorktreeRegistration { .. }
+            | MutationOperation::RemoveWorktreeWithBranch { .. },
+            None,
+        ) => Ok(reservation_target(admission, operation)?.into_iter().collect()),
+        (MutationOperation::RemoveBranchAndWorktree { request, .. }, None) => {
+            git_engine::list_worktrees(repository_str(admission)?)?
+                .iter()
+                .filter(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
+                .map(|worktree| worktree_identity(admission, &worktree.path))
+                .collect()
+        }
         _ => Ok(Vec::new()),
+    }
+}
+pub(crate) fn discard_removed_worktrees(
+    scope: &Arc<RepositoryScope>,
+    admission: &Arc<RepositoryAdmission>,
+    operation: &MutationOperation,
+    removed: Vec<PathBuf>,
+    result: &mut MutationResult,
+) {
+    let outcomes: Vec<(PathBuf, Result<(), Error>)> =
+        match removed_worktrees(admission, operation, Some(&*result)) {
+            Ok(settled) => removed
+                .into_iter()
+                .chain(settled)
+                .map(|worktree| {
+                    let outcome = RepositoryLocalLeaseBackend::discard_worktree_files(
+                        scope, admission, &worktree,
+                    );
+                    (worktree, outcome)
+                })
+                .collect(),
+            Err(error) => vec![(admission.canonical().to_path_buf(), Err(error))],
+        };
+    let retained = outcomes.into_iter().filter_map(|(worktree, outcome)| {
+        outcome.err().map(|error| MergeCleanupRecoveryOutcome {
+            path: worktree.to_string_lossy().into_owned(),
+            status: StagedPathStatus::RequiresAttention,
+            error_code: Some(error.code().to_owned()),
+            detail: Some(error.to_string()),
+            recovery_command: Vec::new(),
+        })
+    });
+    if let Some(recovery) = result.cleanup_recovery_mut() {
+        recovery.extend(retained);
     }
 }
 fn reservation_target(
@@ -476,7 +506,9 @@ pub fn missing_worktree_identity(path: &Path) -> Result<PathBuf, Error> {
     };
     match std::fs::canonicalize(parent) {
         Ok(parent) => Ok(parent.join(name)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(missing_worktree_identity(parent)?.join(name))
+        }
         Err(_) => Err(Error::RepositoryLeaseStateUnavailable),
     }
 }

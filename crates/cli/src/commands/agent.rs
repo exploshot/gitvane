@@ -1740,6 +1740,7 @@ async fn run_lease(command: AgentLeaseCommand, target: &Target) -> Result<Output
                 RepositoryLeaseDiagnosis::Healthy => "healthy",
                 RepositoryLeaseDiagnosis::Foreign => "foreign",
                 RepositoryLeaseDiagnosis::Malformed => "malformed",
+                RepositoryLeaseDiagnosis::HalfRemoved => "half_removed",
             };
             let action = if outcome.repaired { "repaired" } else { "unchanged" };
             let mut line = format!("Lease control: {diagnosis}; {action}");

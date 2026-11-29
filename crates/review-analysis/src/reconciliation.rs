@@ -732,6 +732,7 @@ fn local_status_tag(value: DiffFileStatus) -> &'static str {
         DiffFileStatus::Deleted => "deleted",
         DiffFileStatus::Renamed => "renamed",
         DiffFileStatus::Copied => "copied",
+        DiffFileStatus::TypeChanged => "typeChanged",
     }
 }
 

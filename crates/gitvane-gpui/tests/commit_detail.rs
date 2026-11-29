@@ -97,6 +97,7 @@ fn summary(path: &str, status: DiffFileStatus) -> DiffFileSummary {
         old_path: Some(path.to_owned()),
         new_path: Some(path.to_owned()),
         status,
+        similarity: None,
         identity: None,
     }
 }
@@ -120,6 +121,7 @@ fn selecting_a_graph_commit_yields_its_header_and_file_list() {
             old_path: Some("old.rs".to_owned()),
             new_path: Some("new.rs".to_owned()),
             status: DiffFileStatus::Renamed,
+            similarity: None,
             identity: None,
         },
     ];
@@ -495,6 +497,7 @@ fn a_changed_file_without_a_usable_path_fails_the_detail_instead_of_borrowing_a_
         old_path: old_path.map(str::to_owned),
         new_path: new_path.map(str::to_owned),
         status: DiffFileStatus::Modified,
+        similarity: None,
         identity: None,
     };
     let cases = [pathless(None, None), pathless(None, Some("")), pathless(Some("/"), None)];

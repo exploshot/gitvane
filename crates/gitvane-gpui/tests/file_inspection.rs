@@ -83,6 +83,7 @@ fn ready_detail(paths: &[&str]) -> (DetailModel, u64) {
             old_path: Some((*path).to_owned()),
             new_path: Some((*path).to_owned()),
             status: DiffFileStatus::Modified,
+            similarity: None,
             identity: None,
         })
         .collect();

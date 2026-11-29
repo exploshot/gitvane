@@ -138,7 +138,7 @@ impl From<DiffFileStatus> for StatusCode {
     fn from(status: DiffFileStatus) -> Self {
         match status {
             DiffFileStatus::Added => Self::Added,
-            DiffFileStatus::Modified => Self::Modified,
+            DiffFileStatus::Modified | DiffFileStatus::TypeChanged => Self::Modified,
             DiffFileStatus::Deleted => Self::Deleted,
             DiffFileStatus::Renamed => Self::Renamed,
             DiffFileStatus::Copied => Self::Copied,

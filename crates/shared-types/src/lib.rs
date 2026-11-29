@@ -552,6 +552,7 @@ pub enum DiffFileStatus {
     Deleted,
     Renamed,
     Copied,
+    TypeChanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -608,6 +609,9 @@ pub struct DiffFileSummary {
     pub old_path: Option<String>,
     pub new_path: Option<String>,
     pub status: DiffFileStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub similarity: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub identity: Option<String>,

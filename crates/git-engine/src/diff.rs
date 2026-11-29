@@ -403,6 +403,7 @@ fn live_diff_restricted<'repo>(
 ) -> Result<Diff<'repo>, Error> {
     let mut options = DiffOptions::new();
     options.reverse(reverse).disable_pathspec_match(true).show_binary(true);
+    options.include_typechange(true);
     let mut diff = if staged {
         let tree = head_tree(repo)?;
         repo.diff_tree_to_index(tree.as_ref(), None, Some(&mut options))
@@ -464,11 +465,12 @@ pub(crate) fn tree_diff<'repo>(
     repo: &'repo Repository,
     old_sha: Option<&str>,
     new_sha: &str,
+    include_typechange: bool,
 ) -> Result<Diff<'repo>, Error> {
     let old_tree = old_sha.map(|sha| resolve_tree(repo, sha)).transpose()?;
     let new_tree = resolve_tree(repo, new_sha)?;
     let mut options = DiffOptions::new();
-    options.disable_pathspec_match(true);
+    options.disable_pathspec_match(true).include_typechange(include_typechange);
     let mut diff = repo
         .diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), Some(&mut options))
         .map_err(|err| git_err("diff_tree_to_tree", err))?;
@@ -485,7 +487,7 @@ fn tree_diff_files(
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
-        let diff = tree_diff(repo, old_sha, new_sha)?;
+        let diff = tree_diff(repo, old_sha, new_sha, true)?;
         let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
         let target = match old_sha {
             Some(old_sha) => DiffTarget::TreeToTree {
@@ -529,7 +531,7 @@ pub(crate) fn workdir_diff_with_untracked<'repo>(
         return empty_diff(repo);
     }
     let mut options = DiffOptions::new();
-    options.disable_pathspec_match(true);
+    options.disable_pathspec_match(true).include_typechange(true);
     restrict_to_paths(&mut options, &dirty, include_untracked);
     let mut diff = repo
         .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
@@ -759,8 +761,10 @@ pub fn list_diff_files_filtered_with_progress(
                 live_diff_with_untracked(repo, false, false, !tracked_only)?
             }
             DiffTarget::IndexToHead => live_diff(repo, true, false)?,
-            DiffTarget::TreeToTree { old_sha, new_sha } => tree_diff(repo, Some(old_sha), new_sha)?,
-            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha)?,
+            DiffTarget::TreeToTree { old_sha, new_sha } => {
+                tree_diff(repo, Some(old_sha), new_sha, true)?
+            }
+            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha, true)?,
             DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha)?,
         };
         checkpoint()?;
@@ -776,6 +780,7 @@ pub fn list_diff_files_filtered_with_progress(
                     old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
                     new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
                     status: file_status(delta.status()),
+                    similarity: similarity_score(&delta)?,
                     identity: summary_identity(repo, target, &delta)?,
                 };
                 progress(
@@ -788,6 +793,15 @@ pub fn list_diff_files_filtered_with_progress(
             })
             .collect()
     })
+}
+
+fn similarity_score(delta: &DiffDelta<'_>) -> Result<Option<u8>, Error> {
+    match delta.status() {
+        Delta::Renamed | Delta::Copied => u8::try_from(delta.similarity())
+            .map(Some)
+            .map_err(|_| Error::Diff { detail: "Diff similarity score exceeds 255".to_owned() }),
+        _ => Ok(None),
+    }
 }
 
 fn summary_identity(
@@ -1151,8 +1165,10 @@ fn rename_pairs(
     let listed = match target {
         DiffTarget::WorkdirToIndex => live_diff(repo, false, false)?,
         DiffTarget::IndexToHead => live_diff(repo, true, false)?,
-        DiffTarget::TreeToTree { old_sha, new_sha } => tree_diff(repo, Some(old_sha), new_sha)?,
-        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha)?,
+        DiffTarget::TreeToTree { old_sha, new_sha } => {
+            tree_diff(repo, Some(old_sha), new_sha, true)?
+        }
+        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha, true)?,
         DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha)?,
     };
     let mut pairs = Vec::new();
@@ -1208,6 +1224,7 @@ fn pathspec_diff<'repo>(
 ) -> Result<Diff<'repo>, Error> {
     let mut options = DiffOptions::new();
     options.disable_pathspec_match(true).show_binary(true).ignore_whitespace(ignore_whitespace);
+    options.include_typechange(true);
     for path in paths {
         options.pathspec(crate::path_identity::decode(path)?);
     }
@@ -1531,8 +1548,8 @@ pub(crate) fn file_status(status: Delta) -> DiffFileStatus {
         Delta::Deleted => DiffFileStatus::Deleted,
         Delta::Renamed => DiffFileStatus::Renamed,
         Delta::Copied => DiffFileStatus::Copied,
+        Delta::Typechange => DiffFileStatus::TypeChanged,
         Delta::Modified
-        | Delta::Typechange
         | Delta::Unmodified
         | Delta::Ignored
         | Delta::Unreadable

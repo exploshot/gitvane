@@ -403,6 +403,7 @@ impl Script {
                 old_path: Some(CHANGED_FILE.to_owned()),
                 new_path: Some(CHANGED_FILE.to_owned()),
                 status: DiffFileStatus::Modified,
+                similarity: None,
                 identity: Some("content-id".to_owned()),
             }]),
             ReadOperation::Diff { .. } => ReadResult::Diff(vec![DiffFile {

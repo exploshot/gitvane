@@ -28,7 +28,7 @@ export const DIFF_COPY = {
   oldLine: 'Old line',
   newLine: 'New line',
   statuses: {
-    added: 'Added', modified: 'Modified', deleted: 'Deleted', renamed: 'Renamed', copied: 'Copied',
+    added: 'Added', modified: 'Modified', deleted: 'Deleted', renamed: 'Renamed', copied: 'Copied', typeChanged: 'Type changed',
   } satisfies Record<DiffFileStatus, string>,
   origins: { context: 'Context', addition: 'Added', deletion: 'Deleted' } satisfies Record<DiffLineOrigin, string>,
 } as const

@@ -273,9 +273,9 @@ pub fn get_diff_file_stats_with_checkpoint(
             }
             DiffTarget::IndexToHead => live_diff(&repo, true, false)?,
             DiffTarget::TreeToTree { old_sha, new_sha } => {
-                tree_diff(&repo, Some(old_sha), new_sha)?
+                tree_diff(&repo, Some(old_sha), new_sha, true)?
             }
-            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha)?,
+            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha, true)?,
             DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
         };
         let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
@@ -318,8 +318,10 @@ pub fn get_diff_file_stats_with_checkpoint(
     let diff = match target {
         DiffTarget::WorkdirToIndex => live_diff(&repo, false, false),
         DiffTarget::IndexToHead => live_diff(&repo, true, false),
-        DiffTarget::TreeToTree { old_sha, new_sha } => tree_diff(&repo, Some(old_sha), new_sha),
-        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha),
+        DiffTarget::TreeToTree { old_sha, new_sha } => {
+            tree_diff(&repo, Some(old_sha), new_sha, true)
+        }
+        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha, true),
         DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha),
     };
     let diff = match diff {

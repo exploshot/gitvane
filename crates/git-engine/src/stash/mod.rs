@@ -80,7 +80,7 @@ pub fn stash_show_patch(
                 .diff_tree_to_index(Some(&old_tree), Some(&index), Some(&mut options))
                 .map_err(|err| git_err(STASH_SHOW_PATCH_OPERATION, err))?
         }
-        None => crate::diff::tree_diff(&repository, old_sha, new_sha)?,
+        None => crate::diff::tree_diff(&repository, old_sha, new_sha, false)?,
     };
     let mut bytes = Vec::new();
     diff.print(DiffFormat::Patch, |_, _, line| {

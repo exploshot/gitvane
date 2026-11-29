@@ -872,3 +872,32 @@ fn selected_rename_reports_missing_similarity_object() {
         Err(shared_errors::Error::Git { operation: "diff_find_similar", .. })
     ));
 }
+
+#[test]
+fn summary_reports_rename_score_below_hundred_and_typechange() {
+    use std::os::unix::fs::symlink;
+
+    const TYPE_CHANGED_PATH: &str = "became-link.txt";
+    const TYPE_CHANGED_BODY: &str = "regular file\n";
+    const EXPECTED_SUMMARIES: usize = 2;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    std::fs::write(temp.path().join(TYPE_CHANGED_PATH), TYPE_CHANGED_BODY).unwrap();
+    stage(&repo, OLD_PATH);
+    stage(&repo, TYPE_CHANGED_PATH);
+    let old = commit(&repo, None);
+    rename(&repo, temp.path());
+    std::fs::remove_file(temp.path().join(TYPE_CHANGED_PATH)).unwrap();
+    symlink(OLD_PATH, temp.path().join(TYPE_CHANGED_PATH)).unwrap();
+    stage(&repo, TYPE_CHANGED_PATH);
+    let path = temp.path().to_str().unwrap();
+    let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
+    let listed = git_engine::list_diff_files(path, &target).unwrap();
+    assert_eq!(listed.len(), EXPECTED_SUMMARIES);
+    let renamed = listed.iter().find(|file| file.status == DiffFileStatus::Renamed).unwrap();
+    assert!(renamed.similarity.is_some_and(|score| score > 0 && score < 100));
+    let changed = listed.iter().find(|file| file.status == DiffFileStatus::TypeChanged).unwrap();
+    assert_eq!(changed.similarity, None);
+}

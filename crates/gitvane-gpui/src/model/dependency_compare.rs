@@ -159,6 +159,7 @@ pub struct DependencyCompareSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDeltaDetailView {
     pub name: String,
+    pub version: Option<String>,
     pub kind: DeltaKind,
     pub blocks: Vec<(&'static str, Vec<String>)>,
 }
@@ -249,7 +250,12 @@ pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
         _ => copy::DEPENDENCY_CHANGELOG_UNAVAILABLE.to_owned(),
     };
     blocks.push((copy::DEPENDENCY_DELTA_CHANGELOG_TITLE, vec![changelog]));
-    DependencyDeltaDetailView { name: delta.identity.name.clone(), kind: entry.kind, blocks }
+    DependencyDeltaDetailView {
+        name: delta.identity.name.clone(),
+        version: delta.to.clone().or_else(|| delta.from.clone()),
+        kind: entry.kind,
+        blocks,
+    }
 }
 
 pub fn delta_body(

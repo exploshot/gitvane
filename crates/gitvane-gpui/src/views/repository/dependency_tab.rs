@@ -78,19 +78,27 @@ impl RepositoryView {
         if lines.is_empty() {
             return;
         }
-        let key = MessageKey {
-            group: self.notice_group(DEPENDENCY_LOCKFILE_GROUP),
-            kind: MessageKind::DependencyLockfileNotice,
-            code: Some(lines.join("\n")),
-        };
+        let (group, kind) = (DEPENDENCY_LOCKFILE_GROUP, MessageKind::DependencyLockfileNotice);
+        let title = copy::DEPENDENCY_LOCKFILE_NOTICE;
+        self.warn_dependency((group, kind), lines.join("\n"), (title, lines.join("\n")), cx);
+    }
+
+    fn warn_dependency(
+        &mut self,
+        (group, kind): (&str, MessageKind),
+        code: String,
+        (title, detail): (&'static str, String),
+        cx: &mut Context<Self>,
+    ) {
+        let key = MessageKey { group: self.notice_group(group), kind, code: Some(code) };
         let repository = Some(self.repository_label.clone());
         self.messages.update(cx, |messages, cx| {
             messages.push_keyed_in(
                 key,
                 MessageSeverity::Warning,
                 repository,
-                copy::DEPENDENCY_LOCKFILE_NOTICE,
-                Some(lines.join("\n")),
+                title,
+                Some(detail),
                 cx,
             )
         });
@@ -188,22 +196,10 @@ impl RepositoryView {
                     cx,
                 );
                 if view.history_deps_mut().compare_is_partial() {
-                    let key = MessageKey {
-                        group: view.notice_group(DEPENDENCY_PARTIAL_GROUP),
-                        kind: MessageKind::DependencyComparePartial,
-                        code: Some(compared),
-                    };
-                    let repository = Some(view.repository_label.clone());
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_keyed_in(
-                            key,
-                            MessageSeverity::Warning,
-                            repository,
-                            copy::DEPENDENCY_PARTIAL_TITLE,
-                            Some(copy::DEPENDENCY_PARTIAL.to_owned()),
-                            cx,
-                        )
-                    });
+                    let kind = (DEPENDENCY_PARTIAL_GROUP, MessageKind::DependencyComparePartial);
+                    let text =
+                        (copy::DEPENDENCY_PARTIAL_TITLE, copy::DEPENDENCY_PARTIAL.to_owned());
+                    view.warn_dependency(kind, compared, text, cx);
                 }
             },
         );

@@ -951,7 +951,7 @@ impl NodeFacts {
                 self.risk = RiskGroup::EvaluationFailed;
             }
             ReleaseStatus::Evaluated { status: UpdateStatus::UpToDate, .. } => {
-                if self.facet != StatusFacet::Vulnerable {
+                if self.facet != StatusFacet::Vulnerable && (self.unreported || !self.unchecked) {
                     self.facet = StatusFacet::UpToDate;
                     self.status = UP_TO_DATE_STATUS;
                     self.risk = RiskGroup::UpToDate;
@@ -1812,8 +1812,7 @@ impl DependencyInsightsModel {
                     Some(DependencyReadLimit::Documents) => {
                         Some(copy::DEPENDENCY_OMITTED_DOCUMENTS)
                     }
-                    None if read.inventory.truncated => Some(copy::DEPENDENCY_OMITTED_PACKAGES),
-                    None => None,
+                    None => read.inventory.truncated.then_some(copy::DEPENDENCY_OMITTED_PACKAGES),
                 };
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
                 for insight in read.direct.iter().chain(&transitive) {
@@ -1834,10 +1833,14 @@ impl DependencyInsightsModel {
                         .any(|node| node.identity.ecosystem == *ecosystem),
                     _ => true,
                 });
-                let mut manifests: Vec<String> =
-                    read.inventory.nodes.iter().map(|node| node.manifest.clone()).collect();
-                manifests.sort();
-                manifests.dedup();
+                let manifests: Vec<String> = read
+                    .inventory
+                    .nodes
+                    .iter()
+                    .map(|node| node.manifest.clone())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
                 let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
                 for (key, node) in read.inventory.nodes.iter().enumerate() {
                     by_name.entry(node.identity.name.clone()).or_default().push(key);

@@ -86,7 +86,7 @@ pub fn dependency_delta_pane(
         .child(div().min_w_0().truncate().child(SharedString::from(view.name.clone())))
         .child(badge(view.kind.label(), view.kind.tone()))
         .child(div().ml_auto().child(close_button(on_action)));
-    pane_frame(&view.name, "")
+    pane_frame(&view.name, view.version.as_deref().map_or("", |version| version))
         .child(heading)
         .children(view.blocks.iter().map(|(title, entries)| lines(title, entries)))
 }
@@ -119,31 +119,16 @@ pub fn dependency_detail_pane(
                 ))
                 .child(close_button(on_action)),
         );
-    let actions = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(button(
-            ButtonKind::Secondary,
-            DEPENDENCY_REFRESH_ID,
-            copy::DEPENDENCY_REFRESH,
-            true,
-            action_click(on_action, DependencyAction::Refresh),
-        ))
-        .child(button(
-            ButtonKind::Secondary,
-            DEPENDENCY_SCAN_ID,
-            copy::DEPENDENCY_SCAN,
-            view.online,
-            action_click(on_action, DependencyAction::Scan),
-        ))
-        .child(button(
-            ButtonKind::Secondary,
-            DEPENDENCY_SYNC_ID,
-            copy::DEPENDENCY_SYNC,
-            view.online,
-            action_click(on_action, DependencyAction::SyncCorpus),
-        ));
+    let actions = div().flex().items_center().gap_2().children(
+        [
+            (DEPENDENCY_REFRESH_ID, copy::DEPENDENCY_REFRESH, true, DependencyAction::Refresh),
+            (DEPENDENCY_SCAN_ID, copy::DEPENDENCY_SCAN, view.online, DependencyAction::Scan),
+            (DEPENDENCY_SYNC_ID, copy::DEPENDENCY_SYNC, view.online, DependencyAction::SyncCorpus),
+        ]
+        .map(|(id, label, enabled, action)| {
+            button(ButtonKind::Secondary, id, label, enabled, action_click(on_action, action))
+        }),
+    );
     pane_frame(&view.name, view.row.as_ref().map_or("", |row| row.version.as_str()))
         .child(heading)
         .children(view.row.as_ref().map(chip_row))

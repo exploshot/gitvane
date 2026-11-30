@@ -2455,7 +2455,6 @@ pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";
 pub const AGENT_MODE_RUNS_ID: &str = "agent-mode-runs";
 pub const AGENT_MODE_FLOWS_ID: &str = "agent-mode-flows";
 pub const AGENT_RUNS_RUN_FLOW_ID: &str = "agent-runs-run-flow";
-pub const AGENT_RUNS_OPEN_FLOWS_ID: &str = "agent-runs-open-flows";
 pub const AGENT_RUN_CONFIRM_ID: &str = "agent-run-confirm";
 pub const AGENT_RUN_CONFIRM_CANCEL_ID: &str = "agent-run-confirm-cancel";
 pub const AGENT_RUN_CONFIRM_SELECTOR: &str = "agent-run-confirmation";
@@ -2472,6 +2471,15 @@ pub const FLOW_DECISION_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: FLOW_DECISION_CONFIRM_CANCEL_ID,
     selector: FLOW_DECISION_CONFIRM_SELECTOR,
 };
+pub const AGENT_RUNS_SEARCH_ID: &str = "agent-runs-search";
+pub const AGENT_RUNS_NO_MATCHES_SELECTOR: &str = "agent-runs-no-matches";
+pub const AGENT_RUNS_RAIL_EMPTY_SELECTOR: &str = "agent-runs-rail-empty";
+pub const AGENT_RUN_OPEN_FLOW_ID: &str = "agent-run-open-flow";
+const AGENT_RUN_DETAIL_TAB_PREFIX: &str = "agent-run-detail-tab-";
+
+pub fn agent_run_detail_tab_id(tab: &str) -> SharedString {
+    SharedString::from(format!("{AGENT_RUN_DETAIL_TAB_PREFIX}{tab}"))
+}
 pub const AGENT_RUN_GROUP_PREFIX: &str = "agent-run-group-";
 const AGENT_RUN_ROW_PREFIX: &str = "agent-run-row-";
 const AGENT_RUN_CONTROL_PREFIX: &str = "agent-run-control-";

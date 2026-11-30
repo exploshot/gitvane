@@ -27,8 +27,8 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
     FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
-    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
-    SplitSide, canvas_centre, step_target,
+    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunFlowLink, RunRow, Selection,
+    SourceState, SplitSide, canvas_centre, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
@@ -64,6 +64,7 @@ pub struct AgentsView {
     canvas_bounds: CanvasBounds,
     canvas_focus: FocusHandle,
     flow_search: Option<SearchInput>,
+    run_search: Option<SearchInput>,
 }
 
 impl AgentsView {
@@ -96,6 +97,7 @@ impl AgentsView {
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
             canvas_focus: cx.focus_handle(),
             flow_search: None,
+            run_search: None,
         }
     }
 
@@ -433,6 +435,16 @@ impl AgentsView {
         );
     }
 
+    fn sync_flow_link(&mut self) {
+        let link = self.runs.selected_run().map(|run| run.run_id).and_then(|id| {
+            self.model.runs().execution_of_agent_run(&id.to_hex()).map(|execution| RunFlowLink {
+                name: execution.definition.name.clone(),
+                execution_id: execution.id.clone(),
+            })
+        });
+        self.runs.set_flow_link(link);
+    }
+
     fn run_action(&mut self, action: AgentRunAction, cx: &mut Context<Self>) {
         match action {
             AgentRunAction::SetMode(mode) => {
@@ -446,6 +458,11 @@ impl AgentsView {
                 self.load_detail(run_id, true, cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
+            AgentRunAction::SetDetailTab(tab) => self.runs.set_detail_tab(tab),
+            AgentRunAction::OpenFlowRun(execution_id) => {
+                self.runs.set_mode(AgentsMode::Flows);
+                self.model.show_run(&execution_id);
+            }
             AgentRunAction::Control(run_id, control) => {
                 if let Some(request) = self.runs.request(run_id, control) {
                     self.run_control(request.run_id, request.revision, request.control, cx);
@@ -1139,6 +1156,22 @@ impl Render for AgentsView {
         if let Some(search) = &self.flow_search {
             search.sync(self.model.query(), window, cx);
         }
+        let run_search = self
+            .run_search
+            .get_or_insert_with(|| {
+                SearchInput::new(
+                    copy::AGENT_RUNS_SEARCH_PLACEHOLDER,
+                    window,
+                    cx,
+                    |view, query, _, cx| {
+                        view.runs.set_query(query);
+                        cx.notify();
+                    },
+                )
+            })
+            .state()
+            .clone();
+        self.sync_flow_link();
         if let (Some(record), Some(definition)) = (self.model.record(), self.model.working()) {
             let area = self.canvas_bounds.get();
             self.canvas.settle(&record.summary.id, (area.width, area.height), definition);
@@ -1192,13 +1225,20 @@ impl Render for AgentsView {
                     .size_full()
                     .child(
                         layout
-                            .child(agent_run_list(&self.runs, now, &on_run_action, width))
+                            .child(agent_run_list(
+                                &self.runs,
+                                now,
+                                &on_run_action,
+                                &run_search,
+                                width,
+                            ))
                             .child(split_gutter(Some(rail_handle)))
                             .child(agent_run_inspector(
                                 &self.runs,
                                 now,
                                 &self.console_scroll,
                                 &on_run_action,
+                                Vec::new(),
                             )),
                     )
                     .children(agent_run_confirmation(&self.runs, &on_run_action))

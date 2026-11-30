@@ -80,7 +80,7 @@ mod tab_strip;
 mod working_tree;
 
 pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
-pub use agent_run_inspector::{agent_run_confirmation, agent_run_inspector};
+pub use agent_run_inspector::{DetailPanel, agent_run_confirmation, agent_run_inspector};
 pub use agent_run_list::{agent_mode_header, agent_run_list};
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use ci_insights::{ci_insights_content, ci_insights_panel};

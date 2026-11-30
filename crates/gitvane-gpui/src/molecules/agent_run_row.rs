@@ -3,9 +3,8 @@ use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb, r
 
 use crate::atoms::{
     BadgeTone, ClickHandler, IconButtonKind, IconName, IconSize, badge, hover_reveal, icon_button,
-    icon_sized, muted_text, pressable,
+    icon_sized, muted_text, pressable, progress_bar_indeterminate,
 };
-use crate::copy;
 use crate::element_ids::agent_run_row_id;
 use crate::model::{RunGroup, RunRow};
 use crate::theme;
@@ -89,14 +88,19 @@ pub fn agent_run_row(
                         .child(SharedString::from(row.title.clone())),
                 )
                 .child(
-                    muted_text(
-                        [row.subtitle.as_str(), row.age.as_str()].join(copy::AGENT_RUNS_SEPARATOR),
-                    )
-                    .truncate()
-                    .text_size(px(theme::TYPE_META_PX)),
+                    muted_text(SharedString::from(row.subtitle.clone()))
+                        .truncate()
+                        .text_size(px(theme::TYPE_META_PX)),
                 ),
         )
         .child(hover_reveal(div().flex_none(), ROW_GROUP, revealed).child(trailing))
-        .child(div().flex_none().child(badge(row.state_label, row.tone)));
+        .child(
+            v_flex()
+                .flex_none()
+                .items_end()
+                .gap_1()
+                .child(badge(row.state_label, row.tone))
+                .children(row.progress.then(progress_bar_indeterminate)),
+        );
     pressable(body, id, true, on_click)
 }

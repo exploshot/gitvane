@@ -328,6 +328,15 @@ impl FlowRunsModel {
         self.executions.len()
     }
 
+    pub fn execution_of_agent_run(&self, agent_run_id: &str) -> Option<&FlowExecution> {
+        self.executions.iter().find(|execution| {
+            execution
+                .nodes
+                .iter()
+                .any(|node| node.agent_run_ids.iter().any(|id| id == agent_run_id))
+        })
+    }
+
     pub fn set_executions(&mut self, executions: Vec<FlowExecution>) {
         let kept = self
             .selected

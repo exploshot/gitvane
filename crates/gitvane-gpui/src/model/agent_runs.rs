@@ -18,6 +18,8 @@ use crate::copy;
 use crate::messages::escape_control;
 
 pub const CONSOLE_MAX_LINES: usize = 2000;
+pub const DETAIL_TAB_OVERVIEW: &str = "overview";
+pub const DETAIL_TAB_CONSOLE: &str = "console";
 const SHORT_RUN_ID_CHARS: usize = 8;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -411,6 +413,8 @@ pub enum AgentRunAction {
     ConfirmControl,
     DismissConfirm,
     SetTab(ConsoleTab),
+    SetDetailTab(&'static str),
+    OpenFlowRun(String),
     ToggleFollow,
     OpenArtifact(String),
     LoadMoreArtifact,
@@ -456,6 +460,7 @@ pub struct PendingConfirmation {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRow {
+    pub progress: bool,
     pub id: AgentRunId,
     pub title: String,
     pub subtitle: String,
@@ -482,8 +487,23 @@ pub struct RunFact {
     pub value: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunFlowLink {
+    pub name: String,
+    pub execution_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunTail {
+    pub text: String,
+    pub tone: BadgeTone,
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentRunsModel {
+    query: String,
+    detail_tab: &'static str,
+    flow_link: Option<RunFlowLink>,
     mode: AgentsMode,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
@@ -502,6 +522,9 @@ pub struct AgentRunsModel {
 impl Default for AgentRunsModel {
     fn default() -> Self {
         Self {
+            query: String::new(),
+            detail_tab: DETAIL_TAB_OVERVIEW,
+            flow_link: None,
             mode: AgentsMode::default(),
             runs: Vec::new(),
             selected: None,
@@ -534,6 +557,32 @@ fn optional_text(value: Option<&String>) -> String {
     value.map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), |text| escape_control(text))
 }
 
+fn shows_progress(state: RunState) -> bool {
+    matches!(
+        state,
+        RunState::Preparing
+            | RunState::Running
+            | RunState::Pausing
+            | RunState::Cancelling
+            | RunState::Idle
+            | RunState::Paused
+            | RunState::WaitingForAccount
+    )
+}
+
+fn matches_query(run: &AgentRun, needle: &str) -> bool {
+    needle.is_empty()
+        || [
+            Some(run_title(run)),
+            Some(run_kind_label(run.kind).to_owned()),
+            Some(run.repository_id.to_string()),
+            run.worktree_path.as_ref().map(ToString::to_string),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|field| field.to_lowercase().contains(needle))
+}
+
 fn sum_reported(values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
     values.flatten().reduce(u64::saturating_add)
 }
@@ -561,8 +610,53 @@ impl AgentRunsModel {
 
     pub fn reset(&mut self) {
         let mode = self.mode;
+        let query = std::mem::take(&mut self.query);
         *self = Self::default();
         self.mode = mode;
+        self.query = query;
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn set_query(&mut self, query: String) {
+        self.query = query;
+    }
+
+    pub fn detail_tab(&self) -> &'static str {
+        self.detail_tab
+    }
+
+    pub fn set_detail_tab(&mut self, tab: &'static str) {
+        self.detail_tab = tab;
+    }
+
+    pub fn set_flow_link(&mut self, link: Option<RunFlowLink>) {
+        self.flow_link = link;
+    }
+
+    pub fn flow_link(&self) -> Option<&RunFlowLink> {
+        self.flow_link.as_ref()
+    }
+
+    pub fn state_tail(&self) -> Option<RunTail> {
+        let run = self.selected_run()?;
+        let tail = |text: String, tone: BadgeTone| Some(RunTail { text, tone });
+        let reason = || {
+            run.failure.as_ref().map_or_else(|| run_state_label(run.state).to_owned(), failure_line)
+        };
+        match run.state {
+            RunState::Cancelled => {
+                tail(copy::AGENT_RUN_TAIL_STOPPED.to_owned(), BadgeTone::Neutral)
+            }
+            RunState::Queued | RunState::WaitingForAccount => {
+                tail(copy::AGENT_RUN_TAIL_WAITING.to_owned(), BadgeTone::Neutral)
+            }
+            RunState::Failed | RunState::RecoveryBlocked => tail(reason(), BadgeTone::Danger),
+            RunState::Idle | RunState::Paused => tail(reason(), BadgeTone::Warning),
+            _ => None,
+        }
     }
 
     pub fn attention(&self) -> Option<String> {
@@ -853,26 +947,12 @@ impl AgentRunsModel {
     }
 
     fn row(&self, run: &AgentRun, now_seconds: i64) -> RunRow {
-        let step = self
-            .detail
-            .as_ref()
-            .filter(|detail| detail.run.run_id == run.run_id)
-            .and_then(|detail| detail.steps.last())
-            .map(|step| step_kind_label(step.kind).to_owned());
-        let parts: Vec<String> = [
-            Some(run_state_label(run.state).to_owned()),
-            step,
-            run.failure.as_ref().map(failure_line),
-            run.ticket_ref.as_deref().map(escape_control),
-            run.provider.as_deref().map(escape_control),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
         RunRow {
+            progress: shows_progress(run.state),
             id: run.run_id,
             title: run_title(run),
-            subtitle: parts.join(copy::AGENT_RUNS_SEPARATOR),
+            subtitle: [run_kind_label(run.kind), escape_control(&run.repository_id).as_str()]
+                .join(copy::AGENT_RUNS_SEPARATOR),
             state_label: run_state_label(run.state),
             tone: run_state_tone(run.state),
             group: RunGroup::of(run.state),
@@ -884,13 +964,21 @@ impl AgentRunsModel {
     }
 
     pub fn groups(&self, now_seconds: i64) -> Vec<RunGroupView> {
+        self.grouped(now_seconds, "")
+    }
+
+    pub fn visible_groups(&self, now_seconds: i64) -> Vec<RunGroupView> {
+        self.grouped(now_seconds, &self.query.trim().to_lowercase())
+    }
+
+    fn grouped(&self, now_seconds: i64, needle: &str) -> Vec<RunGroupView> {
         RunGroup::EVERY
             .into_iter()
             .filter_map(|group| {
                 let rows: Vec<RunRow> = self
                     .runs
                     .iter()
-                    .filter(|run| RunGroup::of(run.state) == group)
+                    .filter(|run| RunGroup::of(run.state) == group && matches_query(run, needle))
                     .map(|run| self.row(run, now_seconds))
                     .collect();
                 (!rows.is_empty()).then(|| RunGroupView {
@@ -934,19 +1022,24 @@ impl AgentRunsModel {
             );
         let actual = run.actual_isolation.map_or(copy::AGENT_RUNS_NOT_REPORTED, isolation_label);
         let fact = |label: &'static str, value: String| RunFact { label, value };
+        let flow = self.flow_link.as_ref().map_or_else(
+            || copy::AGENT_RUN_FLOW_NONE.to_owned(),
+            |link| escape_control(&link.name),
+        );
         vec![
             fact(copy::AGENT_RUN_FACT_KIND, run_kind_label(run.kind).to_owned()),
+            fact(copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id)),
+            fact(copy::AGENT_RUN_FACT_FLOW, flow),
+            fact(copy::AGENT_RUN_FACT_WORKTREE, worktree),
+            fact(copy::AGENT_RUN_FACT_STARTED, run_started_label(run.created_at_ms, now_seconds)),
             fact(copy::AGENT_RUN_FACT_PROVIDER, optional_text(run.provider.as_ref())),
             fact(copy::AGENT_RUN_FACT_TICKET, optional_text(run.ticket_ref.as_ref())),
-            fact(copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id)),
-            fact(copy::AGENT_RUN_FACT_WORKTREE, worktree),
             fact(copy::AGENT_RUN_FACT_LEASE, lease),
             fact(
                 copy::AGENT_RUN_FACT_ISOLATION,
                 copy::agent_runs_isolation_pair(isolation_label(run.required_isolation), actual),
             ),
             fact(copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
-            fact(copy::AGENT_RUN_FACT_CREATED, run_started_label(run.created_at_ms, now_seconds)),
             fact(copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
         ]
     }

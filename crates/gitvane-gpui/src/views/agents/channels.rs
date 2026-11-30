@@ -13,7 +13,7 @@ use crate::runtime::RuntimeFuture;
 
 #[derive(Default)]
 pub(super) struct ChannelsState {
-    model: AgentChannelsModel,
+    pub(super) model: AgentChannelsModel,
     steer: Option<SearchInput>,
 }
 
@@ -158,7 +158,7 @@ impl AgentsView {
                         act_job(copy::JOB_SENDING_AGENT_STEER)
                             .failing(|view| view.channels.model.steer_failed()),
                         work,
-                        |view, (), cx| {
+                        move |view, (), cx| {
                             view.channels.model.steer_sent(run);
                             view.channel_tab_opened(cx);
                         },

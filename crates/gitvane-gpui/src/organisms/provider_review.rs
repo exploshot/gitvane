@@ -24,12 +24,12 @@ use crate::element_ids::{
     REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewMode,
-    ReviewRow, ReviewSideTab, ReviewVerdict,
+    DraftPhase, DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader,
+    ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
 };
 use crate::molecules::{
-    DropdownAlign, changed_file_row, directory_row, dropdown_host, empty_state, menu_row,
-    mode_pill, review_mark_toggle,
+    DropdownAlign, ReviewHeaderControls, changed_file_row, directory_row, dropdown_host,
+    empty_state, menu_row, mode_pill, review_header_controls, review_mark_toggle,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
@@ -42,6 +42,8 @@ pub enum ReviewAction {
     OpenProvider,
     CopyOid,
     CopyLink,
+    Preview,
+    DownloadPatch,
     SetOverflow(bool),
     SelectFile(usize),
     ToggleReviewed,
@@ -112,6 +114,9 @@ pub struct ReviewWorkspace<'a> {
     pub marks_saving: bool,
     pub reviewed_count: usize,
     pub notice: Option<&'static str>,
+    pub preview_block: Option<&'static str>,
+    pub patch_block: Option<&'static str>,
+    pub credential_pending: bool,
     pub diff_focused: bool,
     pub totals: LineCounts,
     pub verdicts: &'a [VerdictControl],
@@ -286,7 +291,19 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         )
         .into_any_element()
     };
+    let controls = review_header_controls(
+        &ReviewHeaderControls {
+            ready: ready(props),
+            preview_block: props.preview_block,
+            patch_block: props.patch_block,
+            saved: props.side.pending_phase == DraftPhase::Ready && !props.side.pending.is_empty(),
+            credential_pending: props.credential_pending,
+        },
+        action_click(on_action, ReviewAction::Preview),
+        action_click(on_action, ReviewAction::DownloadPatch),
+    );
     grouped_actions([
+        controls,
         action_group(drafts.into_iter().chain(review)),
         action_group([
             step(

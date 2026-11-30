@@ -529,6 +529,7 @@ impl AppShell {
             }
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            ReviewEvent::OpenPreview { path, number } => this.preview_review(path, *number, cx),
         })
         .detach();
         if let Err(error) = self.push_tab(TabContent::Review(view), path, label) {
@@ -536,6 +537,22 @@ impl AppShell {
         }
         self.select_page(ShellPage::Workspace, cx);
         self.tab_changed(cx);
+    }
+
+    fn preview_review(&mut self, path: &Path, number: u64, cx: &mut Context<Self>) {
+        let opened =
+            self.tabs.index_of(path).and_then(|index| match &self.tabs.get(index)?.content {
+                TabContent::Open(view) => Some((index, view.clone())),
+                _ => None,
+            });
+        let Some((index, view)) = opened else {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::REVIEW_PREVIEW_REPOSITORY_CLOSED, None, cx)
+            });
+            return;
+        };
+        self.select_tab(index, cx);
+        view.update(cx, |view, cx| view.open_preview(number, cx));
     }
 
     fn prepare_agent_flow(&mut self, draft: RunDraft, cx: &mut Context<Self>) {

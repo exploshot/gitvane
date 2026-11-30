@@ -126,3 +126,19 @@ pub const REVIEW_SUBMITTING: &str = "Submitting\u{2026}";
 pub const REVIEW_BODY_PLACEHOLDER: &str = "Write the review summary";
 pub const REVIEW_COMMENT_BODY_REQUIRED: &str = "Write a comment before submitting";
 pub const REVIEW_BODY_TOO_LONG: &str = "The review summary is too long";
+
+pub const REVIEW_PREVIEW: &str = "Preview";
+pub const REVIEW_PREVIEW_UNLINKED: &str = "Link a local repository to preview this pull request";
+pub const REVIEW_PREVIEW_REPOSITORY_CLOSED: &str =
+    "Open the linked repository to preview this pull request";
+pub const REVIEW_PREVIEW_TARGET_MISSING: &str =
+    "The repository pull request list does not include this pull request yet";
+pub const REVIEW_PATCH_DOWNLOAD: &str = "Download patch";
+pub const REVIEW_PATCH_NO_FILE: &str = "Select a file to download its patch";
+pub const REVIEW_PATCH_FALLBACK_NAME: &str = "file.patch";
+pub const REVIEW_PATCH_SUFFIX: &str = ".patch";
+pub const JOB_EXPORTING_PATCH: &str = "Saving patch";
+pub const REVIEW_PATCH_EXPORT_FAILED: &str = "Could not save the patch";
+pub const REVIEW_DRAFT_SAVED: &str = "Saved";
+pub const REVIEW_DRAFT_SAVED_HINT: &str = "Draft comments are saved on this device";
+pub const REVIEW_CREDENTIAL_PENDING: &str = "Waiting for keychain";

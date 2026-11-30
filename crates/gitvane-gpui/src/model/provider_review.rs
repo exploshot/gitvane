@@ -641,6 +641,14 @@ impl ProviderReviewModel {
         }
     }
 
+    pub fn patch_block(&self) -> Option<&'static str> {
+        match self.selected_file() {
+            None => Some(copy::REVIEW_PATCH_NO_FILE),
+            Some(file) if file.patch.is_none() => Some(copy::REVIEW_PATCH_UNAVAILABLE),
+            Some(_) => None,
+        }
+    }
+
     pub fn header(&self) -> Option<ReviewHeader> {
         let request = self.request.as_ref()?;
         Some(ReviewHeader {
@@ -940,4 +948,14 @@ fn diff_file(file: &ProviderChangedFile) -> Result<DiffFile> {
         new_blob: None,
         hunks,
     })
+}
+
+pub fn patch_download_name(path: &str) -> String {
+    let last = path.rsplit_once(['/', '\\']).map_or(path, |(_, tail)| tail);
+    let base: String = last.chars().filter(|character| !character.is_control()).collect();
+    let base = base.trim();
+    match base {
+        "" | "." | ".." => copy::REVIEW_PATCH_FALLBACK_NAME.to_owned(),
+        base => format!("{base}{}", copy::REVIEW_PATCH_SUFFIX),
+    }
 }

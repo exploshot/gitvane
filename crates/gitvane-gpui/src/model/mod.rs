@@ -331,7 +331,7 @@ pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, co
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
     ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread, ReviewThreadComment,
-    ReviewThreadState,
+    ReviewThreadState, patch_download_name,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,

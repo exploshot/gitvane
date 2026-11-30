@@ -56,12 +56,12 @@ fn copy_target(text: &str, on_copy: &HashAction) -> impl IntoElement {
     )
 }
 
-fn issue_key(card: &CommitCardView, binding: ReferenceBinding) -> Option<SharedString> {
-    let range = issue_ranges(&card.summary, binding).next()?;
-    card.summary.get(range).map(|key| SharedString::from(key.to_owned()))
+pub fn issue_key(summary: &str, binding: ReferenceBinding) -> Option<SharedString> {
+    let range = issue_ranges(summary, binding).next()?;
+    summary.get(range).map(|key| SharedString::from(key.to_owned()))
 }
 
-fn issue_pill(
+pub fn issue_pill(
     key: SharedString,
     on_copy: &HashAction,
     on_issue: &IssueOpen,
@@ -165,7 +165,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
                 .child(icon(IconName::Pin, palette.accent))
         }))
         .children(
-            issue_key(card, issue_binding)
+            issue_key(&card.summary, issue_binding)
                 .map(|key| issue_pill(key, on_copy, on_issue, on_issue_hover)),
         );
     let body = card.body.as_ref().map(|body| {

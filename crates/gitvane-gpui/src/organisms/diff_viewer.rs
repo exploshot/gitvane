@@ -21,13 +21,13 @@ use crate::element_ids::{
     diff_agent_marker_id, diff_line_id, diff_line_selector,
 };
 use crate::model::{
-    AgentSuggestionRow, Before, DependencyInsightsModel, DiffLayout, DiffLineView, DiffMode,
-    DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths, ImagePreview, InspectionMode,
-    InspectionModel, InspectionStatus, LineAnchor, LineToken,
+    AgentSuggestionRow, BlameLineRef, BlameModel, DependencyInsightsModel, DiffLayout,
+    DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths,
+    ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken,
 };
 use crate::molecules::{
-    GapAction, HunkStep, HunkStepper, InspectionRowHandlers, Segment, context_gap, empty_state,
-    hunk_header, hunk_stepper, image_compare, inspection_row, segmented_control,
+    BlameCell, BlameHover, GapAction, HunkStep, HunkStepper, Segment, blame_cell, context_gap,
+    empty_state, hunk_header, hunk_stepper, image_compare, inspection_row, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::theme;
@@ -36,7 +36,6 @@ use gpui_base::v_flex;
 pub type ChoiceAction<T> = Rc<dyn Fn(T, &mut App)>;
 pub type LayoutAction = ChoiceAction<DiffLayout>;
 pub type ModeAction = ChoiceAction<DiffMode>;
-pub type InspectAction = ChoiceAction<InspectionMode>;
 pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
@@ -72,11 +71,15 @@ pub struct FileText<'a> {
 pub struct DiffTools<'a> {
     pub file: FileText<'a>,
     pub on_mode: &'a ModeAction,
-    pub on_inspect: &'a InspectAction,
+    pub revision: &'a str,
+    pub on_history: &'a FocusAction,
+    pub on_blame: &'a FocusAction,
+    pub on_blame_hover: &'a BlameHover,
+    pub blame_highlight: Option<&'a str>,
+    pub blame: &'a BlameModel,
     pub inspection: &'a InspectionModel,
     pub inspection_scroll: &'a ScrollHandle,
     pub on_navigate: &'a ChoiceAction<String>,
-    pub on_before: &'a ChoiceAction<Before>,
     pub on_whitespace: &'a FocusAction,
 }
 
@@ -191,6 +194,36 @@ fn line_tokens(view: &DiffLineView, props: &DiffViewer) -> Vec<LineToken> {
     }
 }
 
+fn active_blame<'a>(props: &DiffViewer<'a>) -> Option<DiffTools<'a>> {
+    props.tools.filter(|tools| tools.blame.serves(tools.file.path, tools.revision))
+}
+
+fn blame_line(blame: &BlameModel, number: u32) -> Option<BlameLineRef<'_>> {
+    blame.at((number as usize).checked_sub(1)?)
+}
+
+fn line_cell(tools: DiffTools, index: usize, line: BlameLineRef) -> Div {
+    blame_cell(BlameCell::Line {
+        commit: line.commit,
+        first: line.first,
+        highlighted: tools.blame_highlight == Some(line.commit.sha.as_str()),
+        line: index,
+        hover: tools.on_blame_hover,
+    })
+}
+
+fn blame_gutter(view: &DiffLineView, split_old: Option<bool>, tools: DiffTools) -> Div {
+    let cell = match (view.origin, split_old) {
+        (DiffLineOrigin::Deletion, _) | (_, Some(true)) => None,
+        (DiffLineOrigin::Addition, _) => return blame_cell(BlameCell::Chip),
+        (DiffLineOrigin::Context, _) => view.new_lineno,
+    };
+    match cell.and_then(|number| blame_line(tools.blame, number).map(|line| (number, line))) {
+        Some((number, line)) => line_cell(tools, number as usize, line),
+        None => blame_cell(BlameCell::Blank),
+    }
+}
+
 fn body_line(
     view: &DiffLineView,
     numbers: &[Option<u32>],
@@ -203,8 +236,21 @@ fn body_line(
     let decoration = props.dependencies.and_then(|lens| {
         Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
     });
-    decorated_diff_line(numbers, origin, chosen, view.text.clone(), &view.emphasis, decoration)
-        .children(agent_marker(view, split_old, props))
+    let content =
+        decorated_diff_line(numbers, origin, chosen, view.text.clone(), &view.emphasis, decoration)
+            .children(agent_marker(view, split_old, props));
+    match active_blame(props) {
+        Some(tools) => div()
+            .flex()
+            .flex_1()
+            .h_full()
+            .when(view.origin == DiffLineOrigin::Deletion, |row| {
+                row.opacity(theme::BLAME_DIMMED_OPACITY)
+            })
+            .child(blame_gutter(view, split_old, tools))
+            .child(content.flex_1().min_w_0()),
+        None => content,
+    }
 }
 
 fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
@@ -220,8 +266,20 @@ fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
 fn side(view: &Option<DiffLineView>, old: bool, props: &DiffViewer) -> AnyElement {
     match view {
         Some(view) => line(view, old, props),
-        None => diff_line(&[None], None, false, SharedString::default(), &Emphasis::default())
-            .into_any_element(),
+        None => {
+            let blank =
+                diff_line(&[None], None, false, SharedString::default(), &Emphasis::default());
+            match active_blame(props) {
+                Some(_) => div()
+                    .flex()
+                    .flex_1()
+                    .h_full()
+                    .child(blame_cell(BlameCell::Blank))
+                    .child(blank.flex_1().min_w_0())
+                    .into_any_element(),
+                None => blank.into_any_element(),
+            }
+        }
     }
 }
 
@@ -380,15 +438,30 @@ fn mode_switch(current: Option<DiffMode>, on_mode: &ModeAction) -> Div {
     )
 }
 
-fn inspect_switch(current: Option<InspectionMode>, on_inspect: &InspectAction) -> Div {
-    choice_switch(
-        current,
-        [
-            (InspectionMode::Blame, DIFF_BLAME_ID, InspectionMode::Blame.label()),
-            (InspectionMode::History, DIFF_HISTORY_ID, InspectionMode::History.label()),
-        ],
-        on_inspect,
-    )
+fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAction) -> Div {
+    let action = Rc::clone(action);
+    segmented_control(vec![Segment {
+        id: SharedString::from(id),
+        label: SharedString::from(label),
+        active,
+        enabled: true,
+        focus: None,
+        on_click: Box::new(move |_, _, cx| action(cx)),
+    }])
+}
+
+fn inspect_toggles(tools: DiffTools) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
+        .child(toggle(DIFF_BLAME_ID, copy::DETAIL_BLAME, tools.blame.enabled(), tools.on_blame))
+        .child(toggle(
+            DIFF_HISTORY_ID,
+            copy::DETAIL_HISTORY,
+            tools.inspection.is_open(),
+            tools.on_history,
+        ))
 }
 
 fn whitespace_toggle(model: &DiffModel, on_whitespace: &FocusAction) -> Stateful<Div> {
@@ -408,7 +481,7 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let focus = Rc::clone(props.on_focus);
     let diff_mode = props
         .tools
-        .is_none_or(|tools| model.mode() == DiffMode::Diff && tools.inspection.mode().is_none());
+        .is_none_or(|tools| model.mode() == DiffMode::Diff && !tools.inspection.is_open());
     let (focus_glyph, focus_label) = match props.focused {
         true => (IconName::Minimize2, copy::DIFF_RESTORE),
         false => (IconName::Maximize2, copy::DIFF_FOCUS),
@@ -435,7 +508,7 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
             }),
         ))
         .children(props.tools.map(|tools| {
-            let current = tools.inspection.mode().is_none().then(|| model.mode());
+            let current = (!tools.inspection.is_open()).then(|| model.mode());
             mode_switch(current, tools.on_mode)
         }))
         .child(
@@ -454,11 +527,7 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                         move |_, _, cx| less(cx),
                     )
                 }))
-                .children(
-                    props
-                        .tools
-                        .map(|tools| inspect_switch(tools.inspection.mode(), tools.on_inspect)),
-                )
+                .children(props.tools.map(inspect_toggles))
                 .children(
                     props
                         .tools
@@ -550,13 +619,11 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
                 .p_3()
                 .into_any_element()
         }
-        InspectionStatus::Ready if inspection.is_empty() => empty_state(
-            inspection.mode().map_or(copy::INSPECTION_NO_LINES, InspectionMode::empty_line),
-            None,
-            DIFF_EMPTY_SELECTOR,
-        )
-        .p_3()
-        .into_any_element(),
+        InspectionStatus::Ready if inspection.is_empty() => {
+            empty_state(copy::INSPECTION_NO_HISTORY, None, DIFF_EMPTY_SELECTOR)
+                .p_3()
+                .into_any_element()
+        }
         InspectionStatus::Ready => {
             let total = inspection.len();
             let window = scrolled_rows(tools.inspection_scroll, total, theme::DIFF_ROW_HEIGHT_PX);
@@ -565,14 +632,8 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
                 .iter()
                 .enumerate()
                 .map(|(offset, row)| {
-                    let handlers = InspectionRowHandlers {
-                        navigate: click_with(tools.on_navigate, row.sha.clone()),
-                        before: row
-                            .before
-                            .clone()
-                            .map(|before| click_with(tools.on_before, before)),
-                    };
-                    inspection_row(window.start + offset, row, handlers).into_any_element()
+                    let navigate = click_with(tools.on_navigate, row.sha.clone());
+                    inspection_row(window.start + offset, row, navigate).into_any_element()
                 })
                 .collect();
             virtual_list(
@@ -586,6 +647,55 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
             .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
             .into_any_element()
         }
+    }
+}
+
+fn blame_file_row(tools: DiffTools, index: usize, line: BlameLineRef) -> AnyElement {
+    let number = u32::try_from(index + 1).ok();
+    div()
+        .flex()
+        .size_full()
+        .child(line_cell(tools, index, line))
+        .child(
+            diff_line(&[number], None, false, line.content.clone(), &Emphasis::default())
+                .flex_1()
+                .min_w_0(),
+        )
+        .into_any_element()
+}
+
+fn blame_file_body(tools: DiffTools) -> AnyElement {
+    let blame = tools.blame;
+    match blame.status() {
+        InspectionStatus::Unavailable(reason) => {
+            empty_state(reason.line(), Some(reason.detail()), DIFF_EMPTY_SELECTOR)
+                .p_3()
+                .into_any_element()
+        }
+        InspectionStatus::Ready => {
+            if blame.is_empty() {
+                return empty_state(copy::INSPECTION_NO_LINES, None, DIFF_EMPTY_SELECTOR)
+                    .p_3()
+                    .into_any_element();
+            }
+            let total = blame.len();
+            let window = scrolled_rows(tools.inspection_scroll, total, theme::DIFF_ROW_HEIGHT_PX);
+            let rows = window
+                .clone()
+                .filter_map(|index| blame.at(index).map(|line| blame_file_row(tools, index, line)))
+                .collect();
+            virtual_list(
+                INSPECTION_LIST_ID,
+                tools.inspection_scroll,
+                total,
+                window,
+                theme::DIFF_ROW_HEIGHT_PX,
+                rows,
+            )
+            .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
+            .into_any_element()
+        }
+        _ => file_body(tools.file),
     }
 }
 
@@ -633,7 +743,10 @@ fn diff_body(props: &DiffViewer) -> AnyElement {
 
 pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let body = match props.tools {
-        Some(tools) if tools.inspection.mode().is_some() => inspection_body(tools),
+        Some(tools) if tools.inspection.is_open() => inspection_body(tools),
+        Some(tools) if props.model.mode() == DiffMode::File && tools.blame.enabled() => {
+            blame_file_body(tools)
+        }
         Some(tools) if props.model.mode() == DiffMode::File => file_body(tools.file),
         _ => diff_body(props),
     };

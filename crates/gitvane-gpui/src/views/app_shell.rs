@@ -46,7 +46,7 @@ use crate::shortcuts::{
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
     PullRepository, PushRepository, RefreshRepositories, ReviewNextFile, ReviewPreviousFile,
     ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository, StageSelected,
-    TEXT_FIELD_TAB_OWNER_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -2066,6 +2066,7 @@ impl Render for AppShell {
                 }),
             )
             .on_action(Self::shortcut_listener::<FindInHistory>(RepositoryShortcut::ToggleFind, cx))
+            .on_action(Self::shortcut_listener::<ToggleBlame>(RepositoryShortcut::ToggleBlame, cx))
             .on_action(Self::shortcut_listener::<FetchRepository>(
                 RepositoryShortcut::Run(CommandKind::Fetch),
                 cx,

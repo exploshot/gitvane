@@ -7,6 +7,7 @@ use shared_types::{
     CommitNode, DiffFileStats, DiffFileStatus, DiffFileSummary, RepositoryUnavailableReason,
 };
 
+use super::blame::BlameModel;
 use super::diff::{current_path, path_title};
 use super::file_tree::{DetailRow, TreePath, tree_rows};
 use super::inspection::InspectionModel;
@@ -240,6 +241,7 @@ pub struct DetailModel {
     cursor: Option<usize>,
     truncation: Option<StatsTruncation>,
     inspection: InspectionModel,
+    blame: BlameModel,
     tree: bool,
     collapsed: HashSet<String>,
     rows: Vec<DetailRow>,
@@ -317,6 +319,7 @@ impl DetailModel {
         self.collapsed.clear();
         self.rows.clear();
         self.inspection.close();
+        self.blame.disable();
     }
 
     pub fn apply(
@@ -413,6 +416,14 @@ impl DetailModel {
 
     pub fn inspection_mut(&mut self) -> &mut InspectionModel {
         &mut self.inspection
+    }
+
+    pub fn blame(&self) -> &BlameModel {
+        &self.blame
+    }
+
+    pub fn blame_mut(&mut self) -> &mut BlameModel {
+        &mut self.blame
     }
 
     pub fn status(&self) -> DetailStatus {

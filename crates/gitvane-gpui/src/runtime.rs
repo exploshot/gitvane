@@ -104,6 +104,7 @@ use shared_types::{
 use shared_types::{
     DependencyIdentity, DependencyInsight, DependencyOriginOutcome, DependencyRevision,
 };
+use shared_types::{FileBlame, FileHistoryEntry};
 use shared_types::{SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -141,9 +142,9 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    FileInspection, FlowDecision, InspectionMode, InspectionRequest, Listing,
-    LocalPullRequestDraft, MarkChange, PageRequest, PreviewTarget, ProviderReference,
-    PullRequestCheckoutTarget, RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
+    FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest,
+    PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RepositoryData,
+    ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
@@ -2406,27 +2407,33 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn file_inspection(
+    pub fn file_history(
         &self,
         path: PathBuf,
         request: InspectionRequest,
-    ) -> RuntimeFuture<FileInspection> {
+    ) -> RuntimeFuture<Vec<FileHistoryEntry>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
-            let InspectionRequest { mode, path: file, revision, .. } = request;
-            let revision = Some(revision);
-            match mode {
-                InspectionMode::History => session
-                    .load(path, ReadOperation::FileHistory { path: file, revision })
-                    .await?
-                    .into_file_history()
-                    .map(FileInspection::History),
-                InspectionMode::Blame => session
-                    .load(path, ReadOperation::FileBlame { path: file, revision })
-                    .await?
-                    .into_file_blame()
-                    .map(FileInspection::Blame),
-            }
+            let InspectionRequest { path: file, revision, .. } = request;
+            session
+                .load(path, ReadOperation::FileHistory { path: file, revision: Some(revision) })
+                .await?
+                .into_file_history()
+        })
+    }
+
+    pub fn file_blame(
+        &self,
+        path: PathBuf,
+        request: InspectionRequest,
+    ) -> RuntimeFuture<FileBlame> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            let InspectionRequest { path: file, revision, .. } = request;
+            session
+                .load(path, ReadOperation::FileBlame { path: file, revision: Some(revision) })
+                .await?
+                .into_file_blame()
         })
     }
 

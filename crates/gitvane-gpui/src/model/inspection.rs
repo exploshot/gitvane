@@ -1,48 +1,12 @@
 use std::ops::Range;
 
 use gpui::SharedString;
-use shared_errors::Result;
-use shared_types::{FileBlame, FileHistoryEntry};
+use shared_errors::{Error, Result};
+use shared_types::FileHistoryEntry;
 
 use super::detail::Unavailable;
 use super::graph::timestamp_label;
 use super::repository::{LoadGate, unavailable_reason};
-use crate::copy;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InspectionMode {
-    History,
-    Blame,
-}
-
-impl InspectionMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::History => copy::DETAIL_HISTORY,
-            Self::Blame => copy::DETAIL_BLAME,
-        }
-    }
-
-    pub fn job_label(self) -> &'static str {
-        match self {
-            Self::History => copy::JOB_LOADING_FILE_HISTORY,
-            Self::Blame => copy::JOB_LOADING_BLAME,
-        }
-    }
-
-    pub fn empty_line(self) -> &'static str {
-        match self {
-            Self::History => copy::INSPECTION_NO_HISTORY,
-            Self::Blame => copy::INSPECTION_NO_LINES,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum FileInspection {
-    History(Vec<FileHistoryEntry>),
-    Blame(FileBlame),
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Before {
@@ -53,19 +17,15 @@ pub struct Before {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectionRow {
     pub sha: String,
-    pub number: Option<SharedString>,
     pub short: SharedString,
     pub author: SharedString,
     pub date: SharedString,
     pub summary: SharedString,
-    pub content: Option<SharedString>,
-    pub before: Option<Before>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectionRequest {
     pub generation: u64,
-    pub mode: InspectionMode,
     pub path: String,
     pub revision: String,
 }
@@ -91,105 +51,76 @@ pub enum InspectionEffect {
 #[derive(Debug, Default)]
 pub struct InspectionModel {
     gate: LoadGate,
-    mode: Option<InspectionMode>,
+    open: bool,
     status: InspectionStatus,
     rows: Vec<InspectionRow>,
-}
-
-fn short(sha: &str) -> SharedString {
-    SharedString::from(super::rebase::short_oid(sha))
 }
 
 fn history_row(entry: &FileHistoryEntry) -> Result<InspectionRow> {
     Ok(InspectionRow {
         sha: entry.sha.clone(),
-        number: None,
-        short: short(&entry.sha),
+        short: SharedString::from(super::rebase::short_oid(&entry.sha)),
         author: SharedString::from(entry.author.clone()),
         date: SharedString::from(timestamp_label(entry.timestamp, entry.offset_minutes)?),
         summary: SharedString::from(entry.summary.clone()),
-        content: None,
-        before: None,
     })
 }
 
-fn rows_of(inspection: FileInspection) -> Result<Vec<InspectionRow>> {
-    match inspection {
-        FileInspection::History(entries) => entries.iter().map(history_row).collect(),
-        FileInspection::Blame(blame) => blame
-            .lines
-            .into_iter()
-            .map(|line| {
-                let before = line
-                    .parent_sha
-                    .zip(line.parent_path)
-                    .map(|(revision, path)| Before { revision, path });
-                Ok(InspectionRow {
-                    short: short(&line.sha),
-                    sha: line.sha,
-                    number: Some(SharedString::from(line.number.to_string())),
-                    author: SharedString::from(line.author),
-                    date: SharedString::from(timestamp_label(line.timestamp, line.offset_minutes)?),
-                    summary: SharedString::from(line.summary),
-                    content: Some(SharedString::from(line.content)),
-                    before,
-                })
-            })
-            .collect(),
+pub(super) fn settle_failure(status: &mut InspectionStatus, error: Error) -> InspectionEffect {
+    match unavailable_reason(&error) {
+        Some(reason) => {
+            *status = InspectionStatus::Unavailable(Unavailable::Repository(reason));
+            InspectionEffect::Unavailable
+        }
+        None => {
+            *status = InspectionStatus::Failed;
+            InspectionEffect::Failed(error.to_string())
+        }
     }
 }
 
 impl InspectionModel {
-    pub fn begin(
-        &mut self,
-        mode: InspectionMode,
-        path: String,
-        revision: String,
-    ) -> InspectionRequest {
-        self.mode = Some(mode);
+    pub fn begin(&mut self, path: String, revision: String) -> InspectionRequest {
+        self.open = true;
         self.status = InspectionStatus::Loading;
         self.rows.clear();
-        InspectionRequest { generation: self.gate.begin(), mode, path, revision }
+        InspectionRequest { generation: self.gate.begin(), path, revision }
     }
 
     pub fn mark_outside_window(&mut self) {
         self.gate.begin();
+        self.open = true;
         self.status = InspectionStatus::Unavailable(Unavailable::OutsideWindow);
         self.rows.clear();
     }
 
     pub fn close(&mut self) {
         self.gate.begin();
-        self.mode = None;
+        self.open = false;
         self.status = InspectionStatus::Closed;
         self.rows.clear();
     }
 
-    pub fn apply(&mut self, generation: u64, outcome: Result<FileInspection>) -> InspectionEffect {
+    pub fn apply(
+        &mut self,
+        generation: u64,
+        outcome: Result<Vec<FileHistoryEntry>>,
+    ) -> InspectionEffect {
         if !self.gate.admits(generation) {
             return InspectionEffect::Stale;
         }
-        match outcome.and_then(rows_of) {
+        match outcome.and_then(|entries| entries.iter().map(history_row).collect()) {
             Ok(rows) => {
                 self.rows = rows;
                 self.status = InspectionStatus::Ready;
                 InspectionEffect::Applied
             }
-            Err(error) => match unavailable_reason(&error) {
-                Some(reason) => {
-                    self.status = InspectionStatus::Unavailable(Unavailable::Repository(reason));
-                    InspectionEffect::Unavailable
-                }
-                None => {
-                    self.status = InspectionStatus::Failed;
-                    InspectionEffect::Failed(error.to_string())
-                }
-            },
+            Err(error) => settle_failure(&mut self.status, error),
         }
     }
 
-    pub fn mode(&self) -> Option<InspectionMode> {
-        self.mode
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     pub fn status(&self) -> InspectionStatus {

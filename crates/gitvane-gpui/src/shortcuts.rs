@@ -39,6 +39,7 @@ actions!(
         ReviewPreviousFile,
         DiffPreviousHunk,
         DiffNextHunk,
+        ToggleBlame,
         IssueStartWork,
         IssueOpenInProvider
     ]
@@ -71,6 +72,7 @@ pub const REVIEW_NEXT_FILE_ID: &str = "review-next-file";
 pub const REVIEW_PREVIOUS_FILE_ID: &str = "review-previous-file";
 pub const DIFF_PREVIOUS_HUNK_ID: &str = "diff-previous-hunk";
 pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
+pub const TOGGLE_BLAME_ID: &str = "toggle-blame";
 pub const ISSUE_START_WORK_ID: &str = "issues-start-work";
 pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
 
@@ -503,6 +505,15 @@ static SPECS: [ShortcutSpec; 29] = [
         &NO_ALIASES,
         Some(OUTSIDE_TEXT_FIELD),
         action_of::<DiffNextHunk>,
+    ),
+    spec(
+        TOGGLE_BLAME_ID,
+        copy::SHORTCUT_GROUP_DIFF,
+        copy::SHORTCUT_TOGGLE_BLAME_LABEL,
+        Chord::fixed(false, false, false, "b"),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<ToggleBlame>,
     ),
     spec(
         ISSUE_START_WORK_ID,

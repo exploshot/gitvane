@@ -765,14 +765,18 @@ pub fn detail_directory_id(row: usize) -> SharedString {
 pub const INSPECTION_LIST_ID: &str = "inspection-list";
 pub const INSPECTION_LIST_SELECTOR: &str = "inspection-list";
 const INSPECTION_SHA_PREFIX: &str = "inspection-sha-";
-const INSPECTION_BEFORE_PREFIX: &str = "inspection-before-";
+const BLAME_CELL_PREFIX: &str = "blame-cell-";
+pub const BLAME_CARD_ID: &str = "blame-card";
+pub const BLAME_CARD_SHOW_ID: &str = "blame-card-show";
+pub const BLAME_CARD_BEFORE_ID: &str = "blame-card-before";
+pub const BLAME_CARD_COPY_SELECTOR: &str = "blame-card-copy";
 
 pub fn inspection_sha_id(index: usize) -> SharedString {
     SharedString::from(format!("{INSPECTION_SHA_PREFIX}{index}"))
 }
 
-pub fn inspection_before_id(index: usize) -> SharedString {
-    SharedString::from(format!("{INSPECTION_BEFORE_PREFIX}{index}"))
+pub fn blame_cell_id(line: usize) -> SharedString {
+    SharedString::from(format!("{BLAME_CELL_PREFIX}{line}"))
 }
 
 pub const WORKING_LIST_ID: &str = "working-list";

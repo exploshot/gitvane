@@ -63,5 +63,6 @@ pub const SHORTCUT_REVIEW_NEXT_FILE_LABEL: &str = "Go to the next reviewed file"
 pub const SHORTCUT_REVIEW_PREVIOUS_FILE_LABEL: &str = "Go to the previous reviewed file";
 pub const SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL: &str = "Go to the previous hunk";
 pub const SHORTCUT_DIFF_NEXT_HUNK_LABEL: &str = "Go to the next hunk";
+pub const SHORTCUT_TOGGLE_BLAME_LABEL: &str = "Toggle blame";
 pub const SHORTCUT_ISSUE_START_WORK_LABEL: &str = "Start work on the selected issue";
 pub const SHORTCUT_ISSUE_OPEN_LABEL: &str = "Open the selected issue in the provider";

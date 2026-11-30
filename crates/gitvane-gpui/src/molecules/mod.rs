@@ -3,6 +3,8 @@ mod activity_row;
 mod agent_run_row;
 mod ahead_behind;
 mod appearance_preview;
+mod blame_gutter;
+mod blame_hovercard;
 mod branch_chip;
 mod branch_hovercard;
 mod centre_bar;
@@ -93,6 +95,8 @@ pub use activity_row::activity_row;
 pub use agent_run_row::{RunRowControl, agent_run_row};
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
+pub use blame_gutter::{BlameCell, BlameHover, blame_cell};
+pub use blame_hovercard::{BlameHovercard, blame_hovercard};
 pub use branch_chip::{branch_chip, identified_branch_chip};
 pub use branch_hovercard::branch_hovercard;
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, labelled_action, tab_track};
@@ -101,7 +105,7 @@ pub use ci_tables::{ci_check_rows, ci_check_table, ci_slow_rows, ci_slow_table};
 pub use code_search_hit::code_search_hit;
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
-pub use commit_hovercard::{CommitHovercard, commit_hovercard};
+pub use commit_hovercard::{CommitHovercard, commit_hovercard, issue_key, issue_pill};
 pub use commit_row::{
     BranchNameDraft, CommitRowHandlers, CommitRowState, author_text, branch_name_field, commit_row,
     sha_text, subject_text, when_text,
@@ -149,7 +153,7 @@ pub use insight_charts::{
     BarKind, InsightsHandler, bar_chart, churn_legend, commit_lines, heat_calendar, heat_legend,
     punch_grid,
 };
-pub use inspection_row::{InspectionRowHandlers, inspection_row};
+pub use inspection_row::inspection_row;
 pub use inspector_field_row::{inspector_field_row, inspector_mono_field_row, labelled_row};
 pub use issue_hovercard::{card_sections, issue_hovercard, issue_hovercard_loading};
 pub use issue_row::{

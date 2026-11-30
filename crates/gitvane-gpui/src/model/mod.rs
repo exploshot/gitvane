@@ -1,5 +1,6 @@
 mod account_form;
 mod agent_runs;
+mod blame;
 mod check_log;
 mod ci_insights;
 mod code_search;
@@ -122,6 +123,7 @@ pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, LineBuffer, ReplayOutcome,
     RunControl, RunFact, RunGroup, RunGroupView, RunRow, Selection,
 };
+pub use blame::{BlameCommit, BlameLineRef, BlameModel};
 pub use check_log::{CheckLog, CheckLogPhase};
 pub use ci_insights::{
     CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendPoint, ci_attempts, ci_percent,
@@ -256,8 +258,7 @@ pub use insights::{
 };
 pub use insights_axis::{Axis, AxisTick, SPARK_BUCKETS, axis_fraction, nice_axis, sparkline};
 pub use inspection::{
-    Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
-    InspectionRow, InspectionStatus,
+    Before, InspectionEffect, InspectionModel, InspectionRequest, InspectionRow, InspectionStatus,
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issue_pill::IssuePill;

@@ -21,6 +21,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.card.dismiss();
+        self.blame_card.dismiss();
         self.pill_card.dismiss();
         self.pill_card.track_pointer(pointer);
         self.pill_card.open_pinned(key.to_owned());

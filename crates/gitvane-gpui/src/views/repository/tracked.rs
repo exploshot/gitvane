@@ -13,6 +13,7 @@ pub(super) enum LoadKind {
     Coupling,
     Divergence,
     Inspection,
+    Blame,
     Diff { review: bool },
     Subtrees,
     Working,
@@ -112,6 +113,7 @@ impl RepositoryView {
             LoadKind::Coupling
             | LoadKind::Divergence
             | LoadKind::Inspection
+            | LoadKind::Blame
             | LoadKind::CommandOptions
             | LoadKind::MessageInsights
             | LoadKind::Stacks

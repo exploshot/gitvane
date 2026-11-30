@@ -75,4 +75,6 @@ pub use tab_pill::{compact_tab, tab_pill, toolbar_tab};
 pub use text_field::{TextEditHandler, TextInput, edit_action, text_input, typing_in_field};
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;
-pub use virtual_list::{scrolled_rows, scrolled_top, viewport_rows, virtual_list, visible_rows};
+pub use virtual_list::{
+    reveal_row, scrolled_rows, scrolled_top, viewport_rows, virtual_list, visible_rows,
+};

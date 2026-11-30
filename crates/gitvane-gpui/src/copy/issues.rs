@@ -18,7 +18,6 @@ pub const ISSUES_LINK_HINT: &str =
 pub const ISSUES_PLACEHOLDER: &str = "Search issues";
 pub const ISSUES_PREFIX_PLACEHOLDER: &str = "Issue key prefix, for example NGG";
 pub const ISSUES_REFRESH: &str = "Refresh";
-pub const ISSUES_LOAD_MORE: &str = "Load more";
 pub const ISSUES_STALE: &str = "Showing cached issues; the tracker could not be reached";
 pub const ISSUE_OPEN: &str = "Open";
 pub const ISSUE_START_WORK: &str = "Start work";
@@ -51,7 +50,7 @@ pub const ISSUES_PROVIDER_UNAVAILABLE_DETAIL: &str =
     "The message centre lists what went wrong. Retry to load them again.";
 pub const ISSUES_RETRY: &str = "Retry";
 pub const ISSUES_PROVIDER_CURSOR_REPEATED: &str =
-    "The provider repeated a page cursor; remaining issues need Load more";
+    "The provider repeated a page cursor; some issues could not be loaded";
 pub const ISSUE_PROVIDER_URL_REFUSED: &str = "The provider returned an unsafe issue address";
 pub const ISSUES_LINK_FAILED: &str = "Could not link the issue tracker";
 pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";

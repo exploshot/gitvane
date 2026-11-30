@@ -28,8 +28,8 @@ use workspace_runtime::repository_watch_hub::HubSubscription;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName,
-    SearchInput, SurfaceVariant, TextInput, button, icon_button, muted_text, scrolled_rows,
-    scrolled_top, split_gutter, split_pane_handle, surface, text_action, text_input,
+    SearchInput, SurfaceVariant, TextInput, button, icon_button, muted_text, reveal_row,
+    scrolled_rows, scrolled_top, split_gutter, split_pane_handle, surface, text_action, text_input,
     toolbar_divider, viewport_rows,
 };
 use crate::copy;
@@ -79,9 +79,9 @@ use crate::model::{
     ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
     WorktreeRowView, commit_prefix, message_notices, next_hit, reorder_block, row_scroll_offset_px,
-    saved_view_id, scroll_into_view, short_oid, sidebar_sections, sidebar_stops, stash_label,
-    tracker_index, unavailable_line, watch_start_effect, with_saved_views, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
+    unavailable_line, watch_start_effect, with_saved_views, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab, Unavailable};
 use crate::molecules::{
@@ -2915,10 +2915,7 @@ impl RepositoryView {
         self.close_panels();
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
-        let viewport = f32::from(self.graph_scroll.bounds().size.height);
-        let offset = -f32::from(self.graph_scroll.offset().y);
-        let target_offset = scroll_into_view(row, theme::COMMIT_ROW_HEIGHT_PX, viewport, offset);
-        self.graph_scroll.set_offset(gpui::point(px(0.0), px(-target_offset)));
+        reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
         self.management.open_branch_form(sha);
         cx.notify();
     }
@@ -5447,6 +5444,9 @@ impl Render for RepositoryView {
             }
             if !self.graph.in_flight() && self.revealing.is_none() {
                 self.sync_history_job(cx);
+            }
+            if self.subview == RepositorySubview::Issues {
+                self.load_more_issues_when_scrolled(cx);
             }
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;

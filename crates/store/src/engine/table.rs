@@ -95,3 +95,35 @@ pub(super) fn rewrite_keyspace<V>(
     }
     Ok(())
 }
+
+pub(super) fn backfill_index<S, I>(
+    table: &mut EngineTable<'_>,
+    source: &Keyspace<S>,
+    index: &Keyspace<I>,
+    derive: impl Fn(&S) -> (RecordKey, I),
+) -> Result<(), Error>
+where
+    S: DeserializeOwned,
+    I: serde::Serialize,
+{
+    let prefix = source.prefix().bytes;
+    let mut derived = Vec::new();
+    for entry in table.range(prefix..).map_err(store_err("range", source.name()))? {
+        let (key, stored) = entry.map_err(store_err("iter", source.name()))?;
+        if !key.value().starts_with(prefix) {
+            break;
+        }
+        let record = source.decode_record(stored.value())?;
+        let (index_key, index_value) = derive(&record.value);
+        derived.push((
+            index.physical_key(&index_key),
+            stored_record(record.version, &index.encode_value(&index_value)?),
+        ));
+    }
+    for (key, record) in derived {
+        table
+            .insert(key.as_slice(), record.as_slice())
+            .map_err(store_err("insert", index.name()))?;
+    }
+    Ok(())
+}

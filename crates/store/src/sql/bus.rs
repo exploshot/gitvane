@@ -56,6 +56,7 @@ const SESSION_PRINCIPAL_PREFIX: &str = "agent-session-";
 const RETIRED_RECIPIENT_REASON: &str = "recipient_retired";
 const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const INVALID_TIMESTAMP: &str = "bus timestamp or lease is invalid";
+const INVALID_PAGE_LIMIT: &str = "bus page limit is invalid";
 const INVALID_DELIVERY_RECEIPT: &str = "stored bus delivery receipt is invalid";
 const INVALID_RETENTION_CURSOR: &str = "stored bus retention cursor is invalid";
 const ONE: i64 = 1;
@@ -1355,21 +1356,21 @@ fn conversation_page(
     seqs: impl Iterator<Item = i64>,
     limit: u32,
 ) -> Result<Vec<StoredBusConversationRow>> {
+    let limit = usize::try_from(limit).map_err(|_| bus_storage_error(INVALID_PAGE_LIMIT))?;
     let deleting = deleting_message(snapshot)?;
-    let mut messages = Vec::new();
+    let mut rows = Vec::new();
     for seq in seqs {
-        if messages.len()
-            >= usize::try_from(limit).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?
-        {
+        if rows.len() >= limit {
             break;
         }
         if let Some(message) = message_by_seq(snapshot, seq)?
             && is_available(&deleting, &message.id)
+            && let Some(row) = conversation_row(snapshot, human_id, message)?
         {
-            messages.push(message);
+            rows.push(row);
         }
     }
-    conversation_rows(snapshot, human_id, messages)
+    Ok(rows)
 }
 
 pub(crate) fn gui_conversation_page(
@@ -1416,70 +1417,38 @@ pub(crate) fn gui_run_conversation_page(
             seqs.insert(index.value);
         }
     }
-    let limit = usize::try_from(limit).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
-    let deleting = deleting_message(&snapshot)?;
-    let mut messages = Vec::new();
-    for seq in seqs.into_iter().rev() {
-        if messages.len() >= limit {
-            break;
-        }
-        if let Some(message) = message_by_seq(&snapshot, seq)?
-            && is_available(&deleting, &message.id)
-            && visible_to_human(&snapshot, human_id, &message)?
-        {
-            messages.push(message);
-        }
-    }
-    conversation_rows(&snapshot, human_id, messages)
+    conversation_page(&snapshot, human_id, seqs.into_iter().rev(), limit)
 }
 
-fn visible_to_human(
+fn conversation_row(
     snapshot: &Snapshot,
     human_id: &str,
-    message: &StoredBusMessage,
-) -> Result<bool> {
-    Ok(message.sender_id == human_id
-        || message_deliveries(snapshot, &message.id)?
-            .iter()
-            .any(|record| record.value.recipient_id == human_id))
-}
-
-fn conversation_rows(
-    snapshot: &Snapshot,
-    human_id: &str,
-    messages: Vec<StoredBusMessage>,
-) -> Result<Vec<StoredBusConversationRow>> {
-    messages
+    message: StoredBusMessage,
+) -> Result<Option<StoredBusConversationRow>> {
+    let sent_by_human = message.sender_id == human_id;
+    let mut deliveries: Vec<StoredBusDeliveryRow> = message_deliveries(snapshot, &message.id)?
         .into_iter()
-        .map(|message| {
-            let sent_by_human = message.sender_id == human_id;
-            let mut deliveries: Vec<StoredBusDeliveryRow> =
-                message_deliveries(snapshot, &message.id)?
-                    .into_iter()
-                    .map(|record| record.value)
-                    .filter(|delivery| sent_by_human || delivery.recipient_id == human_id)
-                    .collect();
-            deliveries.sort_by(|left, right| left.recipient_id.cmp(&right.recipient_id));
-            let deliveries = deliveries
-                .into_iter()
-                .map(|delivery| {
-                    validate_delivery_receipt(
-                        &delivery.state,
-                        delivery.acked_at_ms,
-                        PAGE_OPERATION,
-                    )?;
-                    Ok(StoredBusConversationReceipt {
-                        id: delivery.id,
-                        recipient_id: delivery.recipient_id,
-                        state: delivery.state,
-                        acked_at_ms: delivery.acked_at_ms,
-                        refusal_reason: delivery.refusal_reason,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(StoredBusConversationRow { message: bus_message(message)?, deliveries })
+        .map(|record| record.value)
+        .filter(|delivery| sent_by_human || delivery.recipient_id == human_id)
+        .collect();
+    if !sent_by_human && deliveries.is_empty() {
+        return Ok(None);
+    }
+    deliveries.sort_by(|left, right| left.recipient_id.cmp(&right.recipient_id));
+    let deliveries = deliveries
+        .into_iter()
+        .map(|delivery| {
+            validate_delivery_receipt(&delivery.state, delivery.acked_at_ms, PAGE_OPERATION)?;
+            Ok(StoredBusConversationReceipt {
+                id: delivery.id,
+                recipient_id: delivery.recipient_id,
+                state: delivery.state,
+                acked_at_ms: delivery.acked_at_ms,
+                refusal_reason: delivery.refusal_reason,
+            })
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(StoredBusConversationRow { message: bus_message(message)?, deliveries }))
 }
 
 pub(crate) fn bus_delivery_body_bytes(

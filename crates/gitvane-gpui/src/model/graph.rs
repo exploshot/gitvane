@@ -18,8 +18,8 @@ use workspace_runtime::history_reveal::page_from_range;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
-    BranchCardView, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout,
-    WorktreeRowView, pass_through, short_oid, tracker_index,
+    AuthorCache, AuthorIdentity, BranchCardView, GraphHover, GraphRefView, LoadGate, PrimaryRef,
+    RefView, WorktreeReadout, WorktreeRowView, pass_through, short_oid, tracker_index,
 };
 use crate::theme;
 
@@ -42,6 +42,7 @@ pub struct CommitRowView {
     pub short: String,
     pub summary: String,
     pub author: String,
+    pub identity: Rc<AuthorIdentity>,
     pub timestamp: i64,
     pub refs: Vec<GraphRefView>,
     pub unlinked_worktrees: Vec<String>,
@@ -185,6 +186,7 @@ pub struct GraphModel {
     rows: GraphRows,
     dates: VecDeque<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
+    authors: AuthorCache,
     pinned_ref: Option<String>,
     pinned_sha: Option<String>,
     hidden_refs: Vec<String>,
@@ -923,6 +925,7 @@ impl GraphModel {
             short: short_oid(&node.sha),
             summary: node.summary.clone(),
             author: node.author.name.clone(),
+            identity: self.authors.identify(&node.author),
             timestamp: node.author.timestamp,
             refs,
         }

@@ -1,5 +1,6 @@
 mod account_form;
 mod agent_runs;
+mod author_identity;
 mod check_log;
 mod ci_insights;
 mod code_search;
@@ -122,6 +123,7 @@ pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, LineBuffer, ReplayOutcome,
     RunControl, RunFact, RunGroup, RunGroupView, RunRow, Selection,
 };
+pub use author_identity::{AuthorCache, AuthorIdentity};
 pub use check_log::{CheckLog, CheckLogPhase};
 pub use ci_insights::{
     CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendPoint, ci_attempts, ci_percent,

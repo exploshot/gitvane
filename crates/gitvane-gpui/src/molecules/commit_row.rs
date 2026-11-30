@@ -12,18 +12,18 @@ use workspace_runtime::graph_rows::RowRail;
 use crate::atoms::{
     ActionHandler, ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, MoveHandler,
     TooltipExt, edit_action, icon_sized, lane_canvas, named, pressable, ref_chip, ref_count_pill,
-    text_input,
+    text_input, tinted_avatar,
 };
 use crate::copy;
 use crate::element_ids::{
-    GRAPH_BRANCH_NAME_ID, commit_issue_id, commit_overflow_id, commit_overflow_selector,
-    commit_ref_chip_id, commit_ref_chip_selector, commit_row_id, commit_row_selector,
-    commit_worktree_marker_id,
+    GRAPH_BRANCH_NAME_ID, commit_author_id, commit_issue_id, commit_overflow_id,
+    commit_overflow_selector, commit_ref_chip_id, commit_ref_chip_selector, commit_row_id,
+    commit_row_selector, commit_worktree_marker_id,
 };
 use crate::model::times::relative_short;
 use crate::model::{
-    CommitDrag, CommitRowView, DraftEdit, GraphColumn, GraphColumns, GraphHover, GraphRefView,
-    ManagementAction, PRIMARY_FIELD, RefRowKind, ReorderReason, drag_line,
+    AuthorIdentity, CommitDrag, CommitRowView, DraftEdit, GraphColumn, GraphColumns, GraphHover,
+    GraphRefView, ManagementAction, PRIMARY_FIELD, RefRowKind, ReorderReason, drag_line,
 };
 use crate::molecules::{
     BranchDropWiring, DragPreview, DropHandler, IssueHover, IssueOpen, branch_drag_source, faded,
@@ -105,6 +105,24 @@ pub fn subject_text(cell: Div, summary: impl IntoElement, selected: bool) -> Div
 
 pub fn author_text(cell: Div, author: impl Into<SharedString>) -> Div {
     text_cell(cell, theme::GRAPH_AUTHOR_TEXT_PX, theme::palette().text_secondary, author)
+}
+
+fn author_cell(cell: Div, sha: &str, identity: &AuthorIdentity) -> Div {
+    let author = div()
+        .id(commit_author_id(sha))
+        .flex()
+        .items_center()
+        .gap(px(theme::GRAPH_AUTHOR_GAP_PX))
+        .min_w_0()
+        .child(tinted_avatar(
+            identity.initials.clone(),
+            theme::AVATAR_GRAPH_PX,
+            theme::AVATAR_GRAPH_TEXT_PX,
+            identity.tint,
+        ))
+        .child(author_text(div().min_w_0(), identity.name.clone()))
+        .card_hint(identity.card());
+    cell.child(author)
 }
 
 pub fn when_text(cell: Div, when: impl Into<SharedString>) -> Div {
@@ -229,9 +247,10 @@ pub fn commit_row(
             ),
             selected,
         ))
-        .child(author_text(
+        .child(author_cell(
             faded(graph_cell(columns, GraphColumn::Author, true), dim),
-            SharedString::from(view.author.clone()),
+            &view.sha,
+            &view.identity,
         ))
         .child(when_text(
             faded(graph_cell(columns, GraphColumn::When, true), dim),

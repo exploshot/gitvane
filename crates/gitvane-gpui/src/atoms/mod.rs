@@ -29,7 +29,7 @@ mod toggle;
 mod tooltip;
 mod virtual_list;
 
-pub use avatar::avatar;
+pub use avatar::{avatar, tinted_avatar};
 pub use badge::{
     BadgeTone, badge, badge_scaled, chord_badges, health_dot, icon_badge, outline_chip,
     tinted_badge,

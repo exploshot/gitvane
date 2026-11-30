@@ -140,11 +140,7 @@ pub trait FlowProgress: Send + Sync {
             {
                 return Err(rejected(FlowRejection::Checkpoint));
             }
-            let entry = execution
-                .nodes
-                .iter_mut()
-                .find(|entry| entry.node_id == execution.current_node_id)
-                .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
+            let entry = current_entry_mut(&mut execution.nodes, &execution.current_node_id)?;
             if entry.state != FlowNodeState::Running || entry.has_run(&run_id) {
                 return Err(rejected(FlowRejection::ExecutionChanged));
             }
@@ -278,6 +274,23 @@ pub fn start(
     })
 }
 
+fn current_entry<'a>(nodes: &'a [FlowNodeExecution], id: &str) -> Result<&'a FlowNodeExecution> {
+    nodes
+        .iter()
+        .find(|entry| entry.node_id == id)
+        .ok_or_else(|| rejected(FlowRejection::UnknownNode))
+}
+
+fn current_entry_mut<'a>(
+    nodes: &'a mut [FlowNodeExecution],
+    id: &str,
+) -> Result<&'a mut FlowNodeExecution> {
+    nodes
+        .iter_mut()
+        .find(|entry| entry.node_id == id)
+        .ok_or_else(|| rejected(FlowRejection::UnknownNode))
+}
+
 fn current_node(execution: &FlowExecution) -> Result<FlowNode> {
     execution
         .definition
@@ -322,11 +335,7 @@ fn change_node(
     outcome: Option<&str>,
     now_ms: i64,
 ) -> Result<()> {
-    let entry = execution
-        .nodes
-        .iter_mut()
-        .find(|entry| entry.node_id == execution.current_node_id)
-        .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
+    let entry = current_entry_mut(&mut execution.nodes, &execution.current_node_id)?;
     entry.state = state;
     if state == FlowNodeState::Running {
         entry.attempts = entry
@@ -368,11 +377,7 @@ fn record_failure(
 }
 
 fn restart_node(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
-    let entry = execution
-        .nodes
-        .iter_mut()
-        .find(|entry| entry.node_id == execution.current_node_id)
-        .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
+    let entry = current_entry_mut(&mut execution.nodes, &execution.current_node_id)?;
     entry.state = FlowNodeState::Running;
     let attempt = entry.attempts;
     append_event(execution, FlowNodeState::Running, Some(OUTCOME_RESUMED), attempt, now_ms)
@@ -422,12 +427,7 @@ pub(crate) fn record_delivery_approval(execution: &mut FlowExecution, now_ms: i6
     {
         return Err(rejected(FlowRejection::Checkpoint));
     }
-    let attempt = execution
-        .nodes
-        .iter()
-        .find(|entry| entry.node_id == execution.current_node_id)
-        .ok_or_else(|| rejected(FlowRejection::UnknownNode))?
-        .attempts;
+    let attempt = current_entry(&execution.nodes, &execution.current_node_id)?.attempts;
     append_event(execution, FlowNodeState::Waiting, Some(OUTCOME_APPROVED), attempt, now_ms)
 }
 
@@ -438,11 +438,7 @@ fn record_task(
 ) -> Result<()> {
     shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
     git_engine::LocalPullRequestId::parse(&local_pull_request_id)?;
-    let entry = execution
-        .nodes
-        .iter_mut()
-        .find(|entry| entry.node_id == execution.current_node_id)
-        .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
+    let entry = current_entry_mut(&mut execution.nodes, &execution.current_node_id)?;
     let attempt_limit = usize::try_from(entry.attempts)
         .map_err(|_| rejected(FlowRejection::SimulationLimit))?
         .checked_mul(execution.plan.len())
@@ -789,12 +785,7 @@ pub fn interrupt(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
     if execution.state != FlowExecutionState::Running {
         return Err(rejected(FlowRejection::Checkpoint));
     }
-    let in_flight = execution
-        .nodes
-        .iter()
-        .find(|entry| entry.node_id == execution.current_node_id)
-        .ok_or_else(|| rejected(FlowRejection::UnknownNode))?
-        .state;
+    let in_flight = current_entry(&execution.nodes, &execution.current_node_id)?.state;
     execution.state = FlowExecutionState::Interrupted;
     let outcome = if matches!(in_flight, FlowNodeState::Running | FlowNodeState::Waiting) {
         OUTCOME_INTERRUPTED

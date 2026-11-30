@@ -1239,8 +1239,7 @@ impl Render for AgentsView {
         match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
-                let mut panels = Vec::new();
-                panels.extend(self.channel_panels(window, cx));
+                let panels = self.channel_panels(window, cx);
                 div()
                     .size_full()
                     .child(

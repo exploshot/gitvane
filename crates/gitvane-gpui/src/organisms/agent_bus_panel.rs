@@ -12,9 +12,7 @@ use crate::element_ids::{
     AGENT_BUS_PANEL_SELECTOR, AGENT_BUS_STEER_SEND_ID, AGENT_BUS_UNAVAILABLE_SELECTOR,
     agent_bus_mode_id, agent_bus_release_id,
 };
-use crate::model::{
-    AgentChannelsModel, BusRow, ChannelAction, HeldRow, MAILBOX_MODES, MailboxRow, mode_label,
-};
+use crate::model::{AgentChannelsModel, BusRow, ChannelAction, HeldRow, MAILBOX_MODES, MailboxRow};
 use crate::molecules::{
     Segment, centred_empty_state, option_row, segmented_control, titled_section,
 };
@@ -41,9 +39,9 @@ fn message_row(row: BusRow) -> Div {
 fn mailbox_row(row: MailboxRow, on_action: &Handler) -> Div {
     let segments = MAILBOX_MODES
         .into_iter()
-        .map(|mode| Segment {
+        .map(|(mode, label)| Segment {
             id: agent_bus_mode_id(&row.principal.0, &format!("{mode:?}")),
-            label: mode_label(mode).into(),
+            label: label.into(),
             active: row.mode == mode,
             enabled: true,
             focus: None,

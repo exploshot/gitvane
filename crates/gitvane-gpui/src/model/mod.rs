@@ -123,8 +123,8 @@ pub use account_form::{
 };
 pub use agent_channels::{
     APPROVAL_SCOPES, AgentChannelsModel, BusRow, CallRow, ChannelAction, DETAIL_TAB_BUS,
-    DETAIL_TAB_TOOLING, HeldRow, MAILBOX_MODES, MailboxRow, ServerRow, ToolChoice, mode_label,
-    scope_label,
+    DETAIL_TAB_TOOLING, HeldRow, MAILBOX_MODES, MailboxRow, RunBusSnapshot, RunToolingSnapshot,
+    ServerRow, ToolChoice, scope_label,
 };
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, DETAIL_TAB_CONSOLE,

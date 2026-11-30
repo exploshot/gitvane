@@ -4,15 +4,12 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::agent_bus::{
-    BusConversationEntry, BusDeliveryId, BusDeliverySummary, BusMailbox, BusMessageKind,
-    BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode, SendBusMessageRequest,
+    BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
+    SendBusMessageRequest,
 };
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::AgentRunReplay;
-use shared_types::agent_tooling::{
-    GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
-    ToolCallRecord, ToolingConfigurationStatus,
-};
+use shared_types::agent_tooling::{GitVaneTool, RunToolGrantPreview, ToolApprovalScope};
 use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
@@ -22,6 +19,7 @@ use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::flow_service;
 
+use crate::model::{RunBusSnapshot, RunToolingSnapshot};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 #[derive(Clone)]
@@ -31,16 +29,11 @@ pub struct AgentRunBackend {
     engine: Option<RepositoryRuntime>,
 }
 
-pub struct RunBusSnapshot {
-    pub mailboxes: Vec<BusMailbox>,
-    pub conversation: Vec<BusConversationEntry>,
-    pub held: Vec<(BusPrincipalId, Vec<BusDeliverySummary>)>,
+fn steer_thread(run_id: AgentRunId) -> BusThreadId {
+    BusThreadId(format!("{STEER_THREAD_PREFIX}{}", run_id.to_hex()))
 }
 
-pub struct RunToolingSnapshot {
-    pub status: ToolingConfigurationStatus,
-    pub calls: Vec<ToolCallRecord>,
-}
+const STEER_THREAD_PREFIX: &str = "steer-";
 
 fn host_unavailable() -> Error {
     Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::InitializationFailed }
@@ -116,7 +109,7 @@ impl AgentRunBackend {
                 after_seq: BUS_RECENT_PAGE_CURSOR,
                 limit: BUS_MAX_PAGE,
             };
-            let thread = format!("steer-{}", run_id.to_hex());
+            let thread = steer_thread(run_id);
             let principals: Vec<_> =
                 mailboxes.iter().map(|mailbox| mailbox.principal_id.clone()).collect();
             let conversation = bus
@@ -125,8 +118,7 @@ impl AgentRunBackend {
                 .rows
                 .into_iter()
                 .filter(|entry| {
-                    entry.message.thread_id.0 == thread
-                        || principals.contains(&entry.message.sender)
+                    entry.message.thread_id == thread || principals.contains(&entry.message.sender)
                 })
                 .collect();
             let mut held = Vec::new();
@@ -152,7 +144,7 @@ impl AgentRunBackend {
     ) -> RuntimeFuture<()> {
         self.with_bus(move |_, bus| async move {
             bus.send_gui(SendBusMessageRequest {
-                thread_id: BusThreadId(format!("steer-{}", run_id.to_hex())),
+                thread_id: steer_thread(run_id),
                 recipients,
                 kind: BusMessageKind::Note,
                 body,

@@ -215,9 +215,14 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
     )
     .h(px(theme::REVIEW_ACTION_BUTTON_HEIGHT_PX))
     .debug_selector(|| REVIEW_MORE_ID.to_owned());
-    dropdown_host(trigger, panel, theme::MENU_WIDTH_PX, DropdownAlign::End, move |_, _, cx| {
-        dismiss(ReviewAction::SetOverflow(false), cx)
-    })
+    dropdown_host(
+        REVIEW_MORE_ID,
+        trigger,
+        panel,
+        theme::MENU_WIDTH_PX,
+        DropdownAlign::End,
+        move |_, _, cx| dismiss(ReviewAction::SetOverflow(false), cx),
+    )
 }
 
 fn step_bounds(props: &ReviewWorkspace<'_>) -> (bool, bool) {

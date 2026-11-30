@@ -580,8 +580,15 @@ fn window_chip(
             on_open,
         ),
     };
-    dropdown_host(chip, editor, theme::MULTIPLAN_POPOVER_WIDTH_PX, DropdownAlign::Start, on_dismiss)
-        .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
+    dropdown_host(
+        MULTIPLAN_WINDOW_CHIP_ID,
+        chip,
+        editor,
+        theme::MULTIPLAN_POPOVER_WIDTH_PX,
+        DropdownAlign::Start,
+        on_dismiss,
+    )
+    .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
 }
 
 fn add_popover(kind: ButtonKind, tab: &MultiplanTab, on: &Act) -> Div {
@@ -619,6 +626,7 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, on: &Act) -> Div {
             .into_any_element()
     });
     dropdown_host(
+        MULTIPLAN_ADD_PRS_ID,
         button(
             kind,
             MULTIPLAN_ADD_PRS_ID,

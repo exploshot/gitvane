@@ -3037,6 +3037,7 @@ impl RepositoryView {
             cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_switcher(menu, cx)),
         );
         switcher_dropdown(
+            switcher.id.clone(),
             switcher_button(switcher, &focus, on_click),
             panel,
             align,
@@ -3910,6 +3911,7 @@ impl RepositoryView {
         );
         let panel = self.history_menu_open.then(|| v_flex().child(compare_form).into_any_element());
         let menu = dropdown_host(
+            HISTORY_ACTIONS_ID,
             icon_button(
                 HISTORY_ACTIONS_ID,
                 IconName::Ellipsis,

@@ -312,6 +312,7 @@ pub fn health_base_picker(
     let dismiss = Rc::clone(on_action);
     div().flex().min_w_0().child(
         dropdown_host(
+            MANAGEMENT_HEALTH_BASE_ID,
             trigger,
             panel,
             theme::MENU_WIDTH_PX,

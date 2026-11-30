@@ -48,6 +48,7 @@ fn more_menu(
     );
     let handler = Rc::clone(on_action);
     dropdown_host(
+        FLOW_MORE_ID,
         trigger,
         model.more_open().then(|| panel.into_any_element()),
         theme::FLOW_MORE_MENU_WIDTH_PX,

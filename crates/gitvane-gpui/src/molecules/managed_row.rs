@@ -52,7 +52,7 @@ fn menu_control(
     let toggled = (!open).then(|| row.id.clone());
     let toggle = Rc::clone(on_command);
     let trigger = icon_button(
-        id,
+        id.clone(),
         IconName::Ellipsis,
         copy::MODEL_MENU_LABEL,
         IconButtonKind::Compact { enabled },
@@ -64,7 +64,7 @@ fn menu_control(
             .into_any_element()
     });
     let dismiss = Rc::clone(on_command);
-    dropdown_host(trigger, panel, theme::MENU_WIDTH_PX, DropdownAlign::End, move |_, _, cx| {
+    dropdown_host(id, trigger, panel, theme::MENU_WIDTH_PX, DropdownAlign::End, move |_, _, cx| {
         dismiss(ManagedCommand::SetModelMenu(None), cx)
     })
     .into_any_element()

@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, MouseButton, SharedString, Stateful, Window, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, MouseButton, SharedString, Stateful, Window, div,
+    px,
 };
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
@@ -15,8 +16,8 @@ use crate::copy;
 use crate::element_ids::{
     COMMAND_CANCEL_ID, COMMAND_CANCEL_PULL_ID, COMMAND_NO_VERIFY_ID, COMMAND_PANEL_SELECTOR,
     COMMAND_POLICY_ID, COMMAND_PRUNE_ID, COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID,
-    COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR, command_choice_id, command_options_id, command_run_id,
-    toolbar_action_id, toolbar_menu_item_id,
+    COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR, TOOLBAR_COMPACT_COMMANDS_ID, command_choice_id,
+    command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
 };
 use crate::model::{
     CommandAction, CommandKind, MenuAction, PULL_POLICIES, RefRowKind, RefTone, ToolbarAction,
@@ -156,6 +157,7 @@ fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHan
         action_click(handlers.command, CommandAction::Options(kind)),
     );
     command_host(
+        toolbar_action_id(kind.slug()),
         ghost_split(command_run_button(kind, state, handlers.command), options),
         state,
         handlers,
@@ -215,6 +217,7 @@ fn menu_split(
     let panel = (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
+        toolbar_action_id(menu.slug()),
         ghost_split(primary, chevron),
         panel,
         theme::TOOLBAR_MENU_WIDTH_PX,
@@ -231,6 +234,7 @@ pub fn repository_toolbar_actions(
     let network = if state.compact {
         vec![
             command_host(
+                TOOLBAR_COMPACT_COMMANDS_ID,
                 menu_split(
                     ToolbarMenu::Network,
                     command_run_button(CommandKind::Fetch, state, handlers.command),
@@ -491,6 +495,7 @@ fn toggle_row(
 }
 
 fn command_host(
+    id: impl Into<ElementId>,
     trigger: Div,
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
@@ -503,6 +508,7 @@ fn command_host(
         .map(|panel| command_panel(panel, state, handlers));
     let dismiss = Rc::clone(handlers.command);
     dropdown_host(
+        id,
         trigger,
         panel,
         theme::COMMAND_PANEL_WIDTH_PX,

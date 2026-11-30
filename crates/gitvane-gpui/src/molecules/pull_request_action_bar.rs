@@ -74,9 +74,14 @@ fn overflow_menu<A: Clone + 'static>(
         IconButtonKind::Compact { enabled: true },
         action_click(on_action, wrap(PullRequestBarAction::SetOverflow(!view.overflow_open))),
     );
-    dropdown_host(trigger, panel, theme::MENU_WIDTH_PX, DropdownAlign::End, move |_, _, cx| {
-        dismiss(wrap(PullRequestBarAction::SetOverflow(false)), cx)
-    })
+    dropdown_host(
+        REPO_PR_MORE_ID,
+        trigger,
+        panel,
+        theme::MENU_WIDTH_PX,
+        DropdownAlign::End,
+        move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetOverflow(false)), cx),
+    )
 }
 
 fn merge_methods_panel<A: Clone + 'static>(
@@ -158,6 +163,7 @@ fn merge_split<A: Clone + 'static>(
     let panel = view.merge_menu_open.then(|| merge_methods_panel(wrap, on_action));
     let dismiss = Rc::clone(on_action);
     dropdown_host(
+        REPO_PR_MERGE_METHODS_ID,
         split_button(primary, chevron),
         panel,
         theme::MENU_WIDTH_PX,

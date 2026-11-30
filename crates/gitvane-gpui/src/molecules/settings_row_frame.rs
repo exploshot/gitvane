@@ -145,10 +145,8 @@ pub fn select_row<A: Clone + 'static>(
     .debug_selector(move || trigger_selector);
     let trigger = if enabled {
         let opener = Rc::clone(on_action);
-        let (opened, closed) = (set_open(true), set_open(false));
-        open_on_arrows(trigger, open, move |next, cx| {
-            opener(if next { opened.clone() } else { closed.clone() }, cx)
-        })
+        let opened = set_open(true);
+        open_on_arrows(trigger, move |cx| opener(opened.clone(), cx))
     } else {
         trigger
     };
@@ -156,6 +154,7 @@ pub fn select_row<A: Clone + 'static>(
         selector.to_owned(),
         [section_title(label).into_any_element()],
         [dropdown_host(
+            selector,
             trigger,
             panel,
             theme::MENU_WIDTH_PX,

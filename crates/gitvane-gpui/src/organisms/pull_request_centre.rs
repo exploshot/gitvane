@@ -136,7 +136,14 @@ fn filters_control(
             move |event, window, cx| on_filters(event, window, cx),
         ))
         .children((active > 0).then(|| count_badge(active.to_string())));
-    dropdown_host(trigger, panel, FILTER_POPOVER_WIDTH_PX, DropdownAlign::End, on_dismiss)
+    dropdown_host(
+        PR_FILTERS_ID,
+        trigger,
+        panel,
+        FILTER_POPOVER_WIDTH_PX,
+        DropdownAlign::End,
+        on_dismiss,
+    )
 }
 
 struct Toolbar<'a> {

@@ -59,5 +59,12 @@ pub fn overflow_menu(
         Some(handle) => focus_ring(trigger, &handle),
         None => trigger,
     };
-    Some(dropdown_host(trigger, panel, theme::TAB_MENU_WIDTH_PX, DropdownAlign::Start, on_dismiss))
+    Some(dropdown_host(
+        trigger_id,
+        trigger,
+        panel,
+        theme::TAB_MENU_WIDTH_PX,
+        DropdownAlign::Start,
+        on_dismiss,
+    ))
 }

@@ -62,6 +62,7 @@ fn account_menu(
     });
     let dismiss = Rc::clone(on_chrome);
     dropdown_host(
+        RAIL_ACCOUNT_ID,
         trigger,
         panel,
         theme::ACCOUNT_MENU_WIDTH_PX,

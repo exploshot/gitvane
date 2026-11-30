@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FocusHandle, FontWeight, MouseDownEvent, Role, SharedString,
-    Stateful, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseDownEvent, Role,
+    SharedString, Stateful, Window, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -218,11 +218,12 @@ fn panel_element(panel: SwitcherPanel) -> AnyElement {
 }
 
 pub fn switcher_dropdown(
+    id: impl Into<ElementId>,
     trigger: Stateful<Div>,
     panel: Option<SwitcherPanel>,
     align: DropdownAlign,
     width_px: f32,
     on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    dropdown_host(trigger, panel.map(panel_element), width_px, align, on_dismiss)
+    dropdown_host(id, trigger, panel.map(panel_element), width_px, align, on_dismiss)
 }

@@ -229,6 +229,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
     .hint(copy::SOURCE_MENU);
     let dismiss = Rc::clone(on_action);
     dropdown_host(
+        SOURCE_MENU_ID,
         split_button(primary, chevron),
         source_menu(open, on_action),
         theme::SOURCE_MENU_WIDTH_PX,

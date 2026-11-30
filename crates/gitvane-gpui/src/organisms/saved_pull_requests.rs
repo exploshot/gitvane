@@ -159,6 +159,7 @@ fn clause_row(index: usize, clause: &Clause, editor: &ViewEditor, on_action: &Sa
         .items_center()
         .gap_2()
         .child(dropdown_host(
+            saved_clause_id(index, SAVED_CLAUSE_FIELD_PART),
             trigger,
             menu,
             CLAUSE_MENU_WIDTH_PX,

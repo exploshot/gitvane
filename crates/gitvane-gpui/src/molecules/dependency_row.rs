@@ -265,6 +265,7 @@ pub fn dependency_inventory_row(
     );
     let dismiss = Rc::clone(on_action);
     dropdown_host(
+        dependencies_row_id(key),
         graph_row_states(pressed, row.selected, false, false, false),
         row.menu_open.then(|| row_menu(row, on_action)),
         theme::MENU_WIDTH_PX,

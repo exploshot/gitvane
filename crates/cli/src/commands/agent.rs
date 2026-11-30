@@ -107,6 +107,8 @@ const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
 const LIST_ABOUT: &str = "List agent runs for this repository";
 const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
+const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
+const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
 const AUTHOR_ABOUT: &str =
     "Show the author artifact for a run, or start a Feature author run with --title and --task";
 const UNBORN_HEAD: &str = "the repository has no commits to author against";
@@ -393,9 +395,9 @@ pub enum RunCommand {
     Author {
         #[arg(value_parser = crate::parse_text, required_unless_present = "title", conflicts_with = "title", help = "Agent run to inspect or control")]
         run_id: Option<String>,
-        #[arg(long, value_parser = crate::parse_text, requires = "task", help = "Title of the new author task")]
+        #[arg(long, value_parser = crate::parse_text, requires = "task", help = AUTHOR_TITLE_HELP)]
         title: Option<String>,
-        #[arg(long, value_parser = crate::parse_text, requires = "title", help = "Instructions for the new author task")]
+        #[arg(long, value_parser = crate::parse_text, requires = "title", help = AUTHOR_TASK_HELP)]
         task: Option<String>,
     },
     #[command(about = PUBLISH_ABOUT)]
@@ -992,7 +994,8 @@ async fn run_with_services_mode(
         }
         RunCommand::Author { run_id: None, .. } => Err(command_unsupported()),
         RunCommand::Author { run_id: Some(run_id), .. } => {
-            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            let (run_id, _) =
+                admit_run_in(local.common_directory(), store.as_ref(), run_id).await?;
             let artifact = services.get_author_artifact(run_id).await?;
             debug_output(AUTHOR_COMMAND, &artifact)
         }
@@ -1080,10 +1083,17 @@ async fn admit_run(
     store: &SqlStore,
     run_id: String,
 ) -> Result<(AgentRunId, store::AgentRunRecord), Failure> {
+    admit_run_in(local.admission()?.common(), store, run_id).await
+}
+
+async fn admit_run_in(
+    common: &Path,
+    store: &SqlStore,
+    run_id: String,
+) -> Result<(AgentRunId, store::AgentRunRecord), Failure> {
     let run_id = run_id_value(run_id)?;
     let record = store.get_agent_run(run_id).await?;
-    let admission = local.admission()?;
-    if Path::new(&record.run.repository_id) != admission.common() {
+    if Path::new(&record.run.repository_id) != common {
         return Err(Error::RepositoryNotInSession { path: None }.into());
     }
     Ok((run_id, record))
@@ -1115,8 +1125,9 @@ pub async fn model_with_store(
             (SNAPSHOT_COMMAND, model_providers::snapshot_with_probe(store, &profile_root).await?)
         }
         ModelCommand::Pool { run_id } => {
+            let run_id = run_id_value(run_id)?;
             let local = local.ok_or_else(host_unavailable)?;
-            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            admit_run(local, store.as_ref(), run_id.to_hex()).await?;
             let pool = model_providers::pool_observability(store, run_id).await?;
             let text = pool_text(&pool);
             return bounded_output(POOL_COMMAND, &pool, text);

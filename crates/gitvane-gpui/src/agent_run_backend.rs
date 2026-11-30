@@ -11,7 +11,7 @@ use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
 use tokio::runtime::Handle;
 use workspace_runtime::agent_environment::{
-    AgentEnvironmentStatus, AgentHostApprovalStatus, approve_environment_hosts,
+    AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, approve_environment_hosts,
     enabled_pool_concurrency, environment_host_approval, environment_status, environment_target,
     prune_environment, rebuild_environment,
 };
@@ -20,6 +20,7 @@ use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
+use workspace_runtime::jobs::JobLane;
 
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
@@ -137,23 +138,42 @@ impl AgentRunBackend {
         })
     }
 
+    fn with_target<T: Send + 'static>(
+        &self,
+        path: PathBuf,
+        operation: impl FnOnce(&store::SqlStore, &Path, &EnvironmentTarget) -> Result<T>
+        + Send
+        + 'static,
+    ) -> RuntimeFuture<T> {
+        let status = match &self.engine {
+            Some(engine) => engine.status(path.clone(), JobLane::Interactive),
+            None => return run_on(&self.handle, async { Err(host_unavailable()) }),
+        };
+        let backend = self.clone();
+        Box::pin(async move {
+            let head = status.await?.head_sha;
+            backend
+                .with_blocking(move |store, data_dir| {
+                    operation(store, data_dir, &environment_target(&path, head)?)
+                })
+                .await
+        })
+    }
+
     pub fn environment(
         &self,
         path: PathBuf,
     ) -> RuntimeFuture<(AgentEnvironmentStatus, AgentHostApprovalStatus)> {
-        self.with_blocking(move |store, data_dir| {
-            let target = environment_target(&path)?;
+        self.with_target(path, |store, data_dir, target| {
             Ok((
-                environment_status(&target, data_dir)?,
-                environment_host_approval(&target, data_dir, store)?,
+                environment_status(target, data_dir)?,
+                environment_host_approval(target, data_dir, store)?,
             ))
         })
     }
 
     pub fn rebuild_environment(&self, path: PathBuf) -> RuntimeFuture<String> {
-        self.with_blocking(move |_, data_dir| {
-            rebuild_environment(&environment_target(&path)?, data_dir)
-        })
+        self.with_target(path, |_, data_dir, target| rebuild_environment(target, data_dir))
     }
 
     pub fn prune_environment(&self) -> RuntimeFuture<usize> {
@@ -165,8 +185,8 @@ impl AgentRunBackend {
         path: PathBuf,
         digest: String,
     ) -> RuntimeFuture<AgentHostApprovalStatus> {
-        self.with_blocking(move |store, data_dir| {
-            approve_environment_hosts(&environment_target(&path)?, data_dir, store, &digest)
+        self.with_target(path, move |store, data_dir, target| {
+            approve_environment_hosts(target, data_dir, store, &digest)
         })
     }
 

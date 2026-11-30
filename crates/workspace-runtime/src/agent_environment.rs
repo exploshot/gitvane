@@ -434,11 +434,11 @@ pub struct EnvironmentTarget {
     pub repository_id: String,
 }
 
-pub fn environment_target(repository: &Path) -> Result<EnvironmentTarget> {
+pub fn environment_target(repository: &Path, head: Option<String>) -> Result<EnvironmentTarget> {
     let unavailable =
         || Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable };
     let path = repository.to_str().ok_or_else(unavailable)?;
-    let revision = git_engine::get_repository_status(path)?.head_sha.ok_or_else(unavailable)?;
+    let revision = head.ok_or_else(unavailable)?;
     let repository_id = crate::repository_scope::repository_identity_from_directory(repository)?;
     Ok(EnvironmentTarget {
         path: path.to_owned(),

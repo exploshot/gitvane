@@ -44,6 +44,7 @@ use workspace_runtime::agent_run_remote::{
 };
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_lease_admin::repair_repository_lease;
 use workspace_runtime::repository_leases::RepositoryLeaseDiagnosis;
 
@@ -290,7 +291,10 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
     let app_data = data_dir::app_data_dir()?;
     let environment = match command {
         AgentEnvCommand::Prune => None,
-        _ => Some(environment_target(local.path())?),
+        _ => {
+            let head = target.read(ReadOperation::Status {}).await?.into_status()?.head_sha;
+            Some(environment_target(local.path(), head)?)
+        }
     };
     match (command, environment) {
         (AgentEnvCommand::Prune, _) => {

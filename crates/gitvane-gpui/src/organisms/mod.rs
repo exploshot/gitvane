@@ -47,6 +47,7 @@ mod multiplan;
 mod multiplan_panel;
 mod node_canvas;
 mod operations;
+mod preview_comparison_panel;
 mod provider_review;
 mod pull_request_browser;
 mod pull_request_centre;
@@ -149,6 +150,7 @@ pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions,
 };
+pub use preview_comparison_panel::preview_comparison_panel;
 pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };

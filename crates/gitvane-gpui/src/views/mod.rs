@@ -1,5 +1,6 @@
 mod agents;
 mod app_shell;
+mod ci_insights;
 mod dashboard;
 mod feedback;
 mod pull_request_commands;
@@ -11,6 +12,7 @@ mod status_footer;
 
 pub use agents::AgentsView;
 pub use app_shell::AppShell;
+pub use ci_insights::spawn_ci_insights;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
 pub use feedback::FeedbackView;
 pub use pull_request_commands::{

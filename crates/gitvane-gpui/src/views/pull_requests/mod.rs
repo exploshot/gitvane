@@ -885,6 +885,7 @@ impl Render for PullRequestPanel {
                     row,
                     ci: None,
                     preview: None,
+                    comparison: None,
                     bar: self.bar.view(false),
                     confirmation: self.bar.confirmation(row),
                 },

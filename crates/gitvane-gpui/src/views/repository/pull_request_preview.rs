@@ -6,23 +6,34 @@ use workspace_runtime::preview::PreviewReview;
 use super::RepositoryView;
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind};
-use crate::model::{PreviewAction, PreviewOpenRefusal};
+use crate::model::{ComparisonAction, PreviewAction, PreviewSide};
 use crate::runtime::RuntimeFuture;
 
 type SessionRequest = RuntimeFuture<PreviewSessionOutcome>;
 
+#[derive(Clone, Copy)]
+struct PreviewRun {
+    side: PreviewSide,
+    sequence: u64,
+}
+
 impl RepositoryView {
-    pub(super) fn preview_action(&mut self, action: PreviewAction, cx: &mut Context<Self>) {
+    pub(super) fn preview_action(
+        &mut self,
+        side: PreviewSide,
+        action: PreviewAction,
+        cx: &mut Context<Self>,
+    ) {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let model = self.repository_pull_requests.preview_mut();
+        let model = self.repository_pull_requests.preview_side_mut(side);
         match action {
             PreviewAction::Open(number) => match model.begin_open(number) {
                 Ok(target) => {
-                    let sequence = model.sequence();
+                    let run = PreviewRun { side, sequence: model.sequence() };
                     let opening = runtime.preview_open(path, target);
                     self.finish_open(
-                        sequence,
+                        run,
                         copy::JOB_OPENING_PREVIEW,
                         copy::PREVIEW_OPEN_FAILED,
                         opening,
@@ -30,19 +41,16 @@ impl RepositoryView {
                     );
                 }
                 Err(refusal) => {
-                    let summary = match refusal {
-                        PreviewOpenRefusal::Busy => copy::PREVIEW_BUSY,
-                        PreviewOpenRefusal::Missing => copy::REVIEW_PREVIEW_TARGET_MISSING,
-                    };
-                    self.messages.update(cx, |messages, cx| messages.push(summary, None, cx));
+                    self.messages
+                        .update(cx, |messages, cx| messages.push(refusal.summary(), None, cx));
                 }
             },
             PreviewAction::Approve => {
                 if let Some((identity, digest)) = model.begin_approve() {
-                    let sequence = model.sequence();
+                    let run = PreviewRun { side, sequence: model.sequence() };
                     let approving = runtime.preview_approve(path, identity, digest);
                     self.finish_open(
-                        sequence,
+                        run,
                         copy::JOB_APPROVING_PREVIEW,
                         copy::PREVIEW_APPROVE_FAILED,
                         approving,
@@ -52,10 +60,10 @@ impl RepositoryView {
             }
             PreviewAction::Start => {
                 if let Some(identity) = model.begin_start() {
-                    let sequence = model.sequence();
+                    let run = PreviewRun { side, sequence: model.sequence() };
                     let starting = runtime.preview_start(path, identity);
                     self.finish_session(
-                        sequence,
+                        run,
                         copy::JOB_STARTING_PREVIEW,
                         copy::PREVIEW_START_FAILED,
                         starting,
@@ -65,10 +73,10 @@ impl RepositoryView {
             }
             PreviewAction::Stop => {
                 if let Some((identity, generation)) = model.begin_stop() {
-                    let sequence = model.sequence();
+                    let run = PreviewRun { side, sequence: model.sequence() };
                     let stopping = runtime.preview_stop(path, identity, generation);
                     self.finish_session(
-                        sequence,
+                        run,
                         copy::JOB_STOPPING_PREVIEW,
                         copy::PREVIEW_STOP_FAILED,
                         stopping,
@@ -78,10 +86,10 @@ impl RepositoryView {
             }
             PreviewAction::Refresh => {
                 if let Some(identity) = model.begin_refresh() {
-                    let sequence = model.sequence();
+                    let run = PreviewRun { side, sequence: model.sequence() };
                     let refreshing = runtime.preview_session(path, identity);
                     self.finish_session(
-                        sequence,
+                        run,
                         copy::JOB_REFRESHING_PREVIEW,
                         copy::PREVIEW_REFRESH_FAILED,
                         refreshing,
@@ -91,13 +99,71 @@ impl RepositoryView {
             }
             PreviewAction::Close => model.close(),
         }
-        self.sync_preview_message(cx);
+        self.sync_preview_message(side, cx);
         cx.notify();
     }
 
-    fn sync_preview_message(&mut self, cx: &mut Context<Self>) {
-        let group = self.notice_group(copy::PREVIEW_UNAVAILABLE_GROUP);
-        let line = self.repository_pull_requests.preview().unavailable_message();
+    pub(super) fn comparison_action(&mut self, action: ComparisonAction, cx: &mut Context<Self>) {
+        match action {
+            ComparisonAction::Pin(number) => self.pin_comparison(number, cx),
+            ComparisonAction::Close => {
+                self.repository_pull_requests.comparison_mut().close();
+                self.sync_preview_message(PreviewSide::Base, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn pin_comparison(&mut self, number: u64, cx: &mut Context<Self>) {
+        let pinned = self
+            .repository_pull_requests
+            .preview_side(PreviewSide::Head)
+            .target(number)
+            .cloned()
+            .and_then(|head| {
+                self.repository_pull_requests.comparison_mut().begin_pair(number, &head)
+            });
+        match pinned {
+            Ok((pair, sequence)) => {
+                let loading =
+                    self.runtime.commit_files(self.path.clone(), pair.head, vec![pair.base]);
+                self.spawn_tracked(
+                    copy::JOB_LOADING_PREVIEW_COMPARISON,
+                    loading,
+                    cx,
+                    move |view, outcome, cx| match outcome {
+                        Ok(files) => view
+                            .repository_pull_requests
+                            .comparison_mut()
+                            .apply_changed(sequence, &files),
+                        Err(error) => {
+                            let comparison = view.repository_pull_requests.comparison_mut();
+                            if comparison.is_current(sequence) {
+                                comparison.close();
+                                view.sync_preview_message(PreviewSide::Base, cx);
+                                view.report_operation_error(
+                                    copy::PREVIEW_COMPARISON_FAILED,
+                                    &error,
+                                    cx,
+                                );
+                            }
+                        }
+                    },
+                );
+                self.preview_action(PreviewSide::Base, PreviewAction::Open(number), cx);
+            }
+            Err(refusal) => {
+                self.messages.update(cx, |messages, cx| messages.push(refusal.summary(), None, cx));
+            }
+        }
+    }
+
+    fn sync_preview_message(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
+        let group = self.notice_group(match side {
+            PreviewSide::Head => copy::PREVIEW_UNAVAILABLE_GROUP,
+            PreviewSide::Base => copy::PREVIEW_BASE_UNAVAILABLE_GROUP,
+        });
+        let line = self.repository_pull_requests.preview_side(side).unavailable_message();
         self.messages.update(cx, |messages, cx| match line {
             Some(line) => {
                 messages.dismiss_group_except(&group, line, cx);
@@ -114,19 +180,21 @@ impl RepositoryView {
 
     fn finish_open(
         &mut self,
-        sequence: u64,
+        run: PreviewRun,
         job: &'static str,
         failure: &'static str,
         request: RuntimeFuture<PreviewReview>,
         cx: &mut Context<Self>,
     ) {
         self.finish_preview(
-            sequence,
+            run,
             job,
             failure,
             request,
             move |view, opened| {
-                view.repository_pull_requests.preview_mut().apply_open(sequence, opened)
+                view.repository_pull_requests
+                    .preview_side_mut(run.side)
+                    .apply_open(run.sequence, opened)
             },
             cx,
         );
@@ -134,19 +202,21 @@ impl RepositoryView {
 
     fn finish_session(
         &mut self,
-        sequence: u64,
+        run: PreviewRun,
         job: &'static str,
         failure: &'static str,
         request: SessionRequest,
         cx: &mut Context<Self>,
     ) {
         self.finish_preview(
-            sequence,
+            run,
             job,
             failure,
             request,
             move |view, session| {
-                view.repository_pull_requests.preview_mut().apply_session(sequence, session)
+                view.repository_pull_requests
+                    .preview_side_mut(run.side)
+                    .apply_session(run.sequence, session)
             },
             cx,
         );
@@ -154,7 +224,7 @@ impl RepositoryView {
 
     fn finish_preview<T: 'static>(
         &mut self,
-        sequence: u64,
+        run: PreviewRun,
         job: &'static str,
         failure: &'static str,
         request: impl Future<Output = Result<T>> + 'static,
@@ -165,15 +235,17 @@ impl RepositoryView {
             match outcome {
                 Ok(value) => {
                     apply(view, value);
-                    if view.repository_pull_requests.preview().is_current(sequence) {
-                        view.sync_preview_message(cx);
+                    if view.repository_pull_requests.preview_side(run.side).is_current(run.sequence)
+                    {
+                        view.sync_preview_message(run.side, cx);
                     }
                 }
                 Err(error) => {
-                    let current = view.repository_pull_requests.preview().is_current(sequence);
-                    view.repository_pull_requests.preview_mut().fail(sequence);
+                    let model = view.repository_pull_requests.preview_side_mut(run.side);
+                    let current = model.is_current(run.sequence);
+                    model.fail(run.sequence);
                     if current {
-                        view.sync_preview_message(cx);
+                        view.sync_preview_message(run.side, cx);
                         view.report_operation_error(failure, &error, cx);
                     }
                 }

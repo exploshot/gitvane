@@ -14,7 +14,7 @@ use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureReject
 use crate::atoms::{SearchInput, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
-use crate::jobs::{BackgroundJobs, JobOutcome, ci_job_outcome, settle, track, track_classified};
+use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
     AnalysisState, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, ConstellationSession,
@@ -891,6 +891,9 @@ impl ReviewView {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.load(cx);
         self.load_constellation(cx);
+        if self.ci.take().is_some() {
+            self.load_ci(cx);
+        }
     }
 
     fn step_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -1061,32 +1064,19 @@ impl ReviewView {
         self.ci = Some(CiInsightsBody::Loading);
         let target = self.model.target();
         let loading = self.runtime.repository_ci_insights(target.repository(), target.number);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track_classified(
-                &jobs,
-                &messages,
-                copy::JOB_LOADING_CI_INSIGHTS,
-                loading,
-                ci_job_outcome,
-                cx,
-            )
-            .await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(insights) => view.ci = Some(CiInsightsBody::from_insights(&insights)),
-                        Err(error) => {
-                            view.ci = None;
-                            view.report(copy::REPO_PR_CI_FAILED, &error, cx);
-                        }
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        spawn_ci_insights(
+            self.jobs.clone(),
+            self.messages.clone(),
+            loading,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(insights) => view.ci = Some(CiInsightsBody::from_insights(&insights)),
+                Err(error) => {
+                    view.ci = None;
+                    view.report(copy::REPO_PR_CI_FAILED, &error, cx);
+                }
+            },
+        );
     }
 
     fn open_check(&mut self, job_id: &str, cx: &mut Context<Self>) {

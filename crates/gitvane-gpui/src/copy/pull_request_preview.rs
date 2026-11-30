@@ -11,8 +11,7 @@ pub const PREVIEW_APPROVAL_REQUIRED: &str =
 pub const PREVIEW_INSTALL_PREFIX: &str = "Install: ";
 pub const PREVIEW_START_PREFIX: &str = "Start: ";
 pub const PREVIEW_READY_PREFIX: &str = "Ready route: ";
-pub const PREVIEW_BASE_REVISION_PREFIX: &str = "Base: ";
-pub const PREVIEW_HEAD_REVISION_PREFIX: &str = "Head: ";
+pub const PREVIEW_REVISION_PREFIX: &str = "Revision: ";
 pub const PREVIEW_IMAGE_PREFIX: &str = "Image: ";
 pub const PREVIEW_TOOLCHAIN_PREFIX: &str = "Toolchain: ";
 pub const PREVIEW_PROJECT_ROOT_PREFIX: &str = "Project root: ";
@@ -61,3 +60,22 @@ pub const JOB_APPROVING_PREVIEW: &str = "Approving preview configuration";
 pub const JOB_STARTING_PREVIEW: &str = "Starting pull request preview";
 pub const JOB_STOPPING_PREVIEW: &str = "Stopping pull request preview";
 pub const JOB_REFRESHING_PREVIEW: &str = "Refreshing pull request preview";
+pub const PREVIEW_BASE_TITLE_PREFIX: &str = "Base preview of pull request #";
+pub const PREVIEW_BASE_UNAVAILABLE_GROUP: &str = "pull-request-preview-base";
+pub const PREVIEW_COMPARE_TITLE: &str = "Compare base and head";
+pub const PREVIEW_COMPARE: &str = "Compare";
+pub const PREVIEW_COMPARE_REFRESH: &str = "Refresh comparison";
+pub const PREVIEW_COMPARE_CLOSE: &str = "Close comparison";
+pub const PREVIEW_COMPARE_STALE: &str =
+    "The pull request changed since this comparison was pinned. Refresh it.";
+pub const PREVIEW_COMPARE_BASE_ABSENT: &str = "This pull request has no base revision to compare.";
+pub const PREVIEW_COMPARE_LOADING: &str = "Loading changed paths";
+pub const PREVIEW_COMPARE_BASE_PREFIX: &str = "Base: ";
+pub const PREVIEW_COMPARE_HEAD_PREFIX: &str = "Head: ";
+pub const PREVIEW_COMPARE_RENAMED: &str = " -> ";
+pub const JOB_LOADING_PREVIEW_COMPARISON: &str = "Loading preview comparison";
+pub const PREVIEW_COMPARISON_FAILED: &str = "Could not load the preview comparison";
+
+pub fn preview_comparison_hidden(count: usize) -> String {
+    format!("{count} more changed paths")
+}

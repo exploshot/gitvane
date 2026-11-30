@@ -68,6 +68,7 @@ mod multiplan_panel;
 mod node_canvas;
 mod operations;
 mod ownership_gaps;
+mod preview_comparison;
 mod provider_card;
 mod provider_review;
 mod pull_request_actions;
@@ -126,8 +127,8 @@ pub use agent_runs::{
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use check_log::{CheckLog, CheckLogPhase};
 pub use ci_insights::{
-    CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendPoint, ci_attempts, ci_percent,
-    ci_seconds, ci_unavailable_line,
+    CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendPoint, ci_attempts, ci_job_outcome,
+    ci_percent, ci_seconds, ci_unavailable_line,
 };
 pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
 pub use command_palette::{
@@ -327,6 +328,7 @@ pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
     ownership_window_start,
 };
+pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
@@ -340,7 +342,7 @@ pub use pull_request_actions::{
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, escape_step};
 pub use pull_request_preview::{
-    PreviewAction, PreviewModel, PreviewOpenRefusal, PreviewPanelView, PreviewTarget,
+    PreviewAction, PreviewModel, PreviewOpenRefusal, PreviewPanelView, PreviewSide, PreviewTarget,
 };
 pub use pull_requests::{
     PillView, PullRequestBarAction, PullRequestCardState, PullRequestCardView,

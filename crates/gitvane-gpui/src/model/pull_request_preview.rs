@@ -10,7 +10,6 @@ use shared_types::pull_request_ipc::NormalizedPullRequest;
 use workspace_runtime::preview::{PreviewReview, PreviewReviewState};
 
 use crate::copy;
-use crate::model::short_oid;
 
 const LOG_TAIL_LINES: usize = 40;
 const LOG_LINE_CHARS: usize = 400;
@@ -19,13 +18,27 @@ const LOG_LINE_CHARS: usize = 400;
 pub struct PreviewTarget {
     pub pull_request_id: String,
     pub revision: String,
-    pub base_revision: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewOpenRefusal {
     Busy,
     Missing,
+}
+
+impl PreviewOpenRefusal {
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Busy => copy::PREVIEW_BUSY,
+            Self::Missing => copy::REVIEW_PREVIEW_TARGET_MISSING,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewSide {
+    Head,
+    Base,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +55,6 @@ pub enum PreviewAction {
 pub struct PreviewPanelView {
     pub number: u64,
     pub notice: Option<&'static str>,
-    pub comparison: Vec<String>,
     pub phase: Option<&'static str>,
     pub endpoint: Option<String>,
     pub commands: Vec<String>,
@@ -155,28 +167,18 @@ fn log_tail(session: &PreviewSession) -> Vec<String> {
     lines
 }
 
-fn comparison_lines(target: &PreviewTarget) -> Vec<String> {
-    target
-        .base_revision
-        .iter()
-        .map(|base| format!("{}{}", copy::PREVIEW_BASE_REVISION_PREFIX, short_oid(base)))
-        .chain([format!("{}{}", copy::PREVIEW_HEAD_REVISION_PREFIX, short_oid(&target.revision))])
-        .collect()
+pub fn pull_request_number(item: &NormalizedPullRequest) -> Result<u64> {
+    u64::try_from(item.number)
+        .map_err(|_| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })
 }
 
 pub fn preview_targets(items: &[NormalizedPullRequest]) -> Result<HashMap<u64, PreviewTarget>> {
     items
         .iter()
         .map(|item| {
-            let number = u64::try_from(item.number).map_err(|_| Error::Validation {
-                reason: copy::REPO_PR_NUMBER_INVALID.to_owned(),
-            })?;
-            let target = PreviewTarget {
-                pull_request_id: item.id.clone(),
-                revision: item.head_oid.clone(),
-                base_revision: item.base_oid.clone(),
-            };
-            Ok((number, target))
+            let target =
+                PreviewTarget { pull_request_id: item.id.clone(), revision: item.head_oid.clone() };
+            Ok((pull_request_number(item)?, target))
         })
         .collect()
 }
@@ -206,6 +208,10 @@ impl PreviewModel {
         self.targets.extend(targets);
     }
 
+    pub fn target(&self, number: u64) -> std::result::Result<&PreviewTarget, PreviewOpenRefusal> {
+        self.targets.get(&number).ok_or(PreviewOpenRefusal::Missing)
+    }
+
     pub fn close(&mut self) {
         self.number = None;
         self.body = None;
@@ -232,7 +238,7 @@ impl PreviewModel {
         if self.busy {
             return Err(PreviewOpenRefusal::Busy);
         }
-        let target = self.targets.get(&number).ok_or(PreviewOpenRefusal::Missing)?.clone();
+        let target = self.target(number)?.clone();
         self.number = Some(number);
         self.body = Some(PreviewBody::Opening);
         self.busy = true;
@@ -335,9 +341,6 @@ impl PreviewModel {
         let number =
             self.number.or_else(|| selected.filter(|number| self.targets.contains_key(number)))?;
         let mut view = PreviewPanelView { number, ..PreviewPanelView::default() };
-        if let Some(target) = self.targets.get(&number) {
-            view.comparison = comparison_lines(target);
-        }
         let Some(body) = self.body.as_ref() else {
             view.can_open = !self.busy;
             return Some(view);
@@ -358,6 +361,7 @@ impl PreviewModel {
             Some(settings) => {
                 let proposal = &settings.proposal;
                 view.commands = vec![
+                    format!("{}{}", copy::PREVIEW_REVISION_PREFIX, opened.identity.revision),
                     format!("{}{}", copy::PREVIEW_IMAGE_PREFIX, proposal.image),
                     format!("{}{}", copy::PREVIEW_TOOLCHAIN_PREFIX, proposal.toolchain),
                     format!("{}{}", copy::PREVIEW_PROJECT_ROOT_PREFIX, proposal.project_root),

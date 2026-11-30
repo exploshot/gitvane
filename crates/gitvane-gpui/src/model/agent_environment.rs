@@ -65,7 +65,7 @@ fn host_rows(approval: &AgentHostApprovalStatus) -> HostRows {
 
 impl AgentEnvironmentModel {
     pub fn environment_idle(&self) -> bool {
-        self.environment.is_none() && !self.environment_loading
+        self.environment.is_none() && !self.busy()
     }
 
     pub fn pool_idle(&self) -> bool {
@@ -120,7 +120,7 @@ impl AgentEnvironmentModel {
     }
 
     pub fn busy(&self) -> bool {
-        self.busy
+        self.busy || self.environment_loading
     }
 
     pub fn set_busy(&mut self, busy: bool) {

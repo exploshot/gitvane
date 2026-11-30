@@ -210,7 +210,10 @@ impl PreviewModel {
         self.sequence
     }
 
-    pub fn begin_open(&mut self, number: u64) -> Result<PreviewTarget, PreviewOpenRefusal> {
+    pub fn begin_open(
+        &mut self,
+        number: u64,
+    ) -> std::result::Result<PreviewTarget, PreviewOpenRefusal> {
         if self.busy {
             return Err(PreviewOpenRefusal::Busy);
         }

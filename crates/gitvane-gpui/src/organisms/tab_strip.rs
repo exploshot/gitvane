@@ -29,6 +29,7 @@ use crate::theme;
 use gpui_base::v_flex;
 
 pub struct RepositoryTab {
+    pub icon: IconName,
     pub label: SharedString,
     pub status: TabStatus,
     pub offset_px: f32,
@@ -114,7 +115,7 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
             Some(index) => props.repositories.get(index).map(|repository| Tab {
                 props: WorkspaceTab {
                     id: tab_repository_id(index),
-                    icon: IconName::Folder,
+                    icon: repository.icon,
                     label: repository.label.clone(),
                     current: entry.selected,
                     repository: Some(TabRepository { index, status: repository.status.clone() }),

@@ -32,12 +32,11 @@ pub enum ShellPage {
     Workspace,
     Agents,
     Settings,
-    Review,
 }
 
 impl ShellPage {
     fn is_overlay(self) -> bool {
-        matches!(self, Self::Settings | Self::Review)
+        matches!(self, Self::Settings)
     }
 }
 

@@ -78,7 +78,7 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
             copy::TAB_UNAVAILABLE,
             BadgeTone::Warning,
         )),
-        TabStatus::Unresolved => pills,
+        TabStatus::Unresolved | TabStatus::Review => pills,
     }
 }
 

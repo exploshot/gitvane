@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -29,6 +30,7 @@ use crate::model::{
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
+const REVIEW_TAB_KEY_SCHEME: &str = "review://";
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
 const KIND_TYPE_CHANGED: &str = "typechanged";
@@ -158,6 +160,13 @@ impl ReviewTarget {
             web_url: String::new(),
             can_write: false,
         }
+    }
+
+    pub fn tab_key(&self) -> PathBuf {
+        PathBuf::from(format!(
+            "{REVIEW_TAB_KEY_SCHEME}{}/{}/{}",
+            self.connection_id, self.remote_id, self.number
+        ))
     }
 
     pub fn footer_label(&self) -> String {

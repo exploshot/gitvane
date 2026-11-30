@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::mem::{Discriminant, discriminant};
 use std::path::PathBuf;
 
 use gitvane_core::issue_intake::{
@@ -323,6 +324,21 @@ impl ProviderEntry {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum FailureKind {
+    Read,
+    Tracker(Discriminant<TrackerIssueListFailure>),
+}
+
+impl From<&SourceFailureReason> for FailureKind {
+    fn from(reason: &SourceFailureReason) -> Self {
+        match reason {
+            SourceFailureReason::Tracker(failure) => Self::Tracker(discriminant(failure)),
+            SourceFailureReason::Read(_) => Self::Read,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct IssuesModel {
     provider_refresh: bool,
@@ -344,7 +360,8 @@ pub struct IssuesModel {
     provider_seen: BTreeSet<String>,
     tracker_sent: BTreeSet<IssueSource>,
     stale_reported: bool,
-    failures_reported: BTreeSet<String>,
+    failures_reported: HashSet<(String, FailureKind)>,
+    provider_origin: Option<IssueOrigin>,
     tracker_cancelled: bool,
     cursor: Option<IssueTarget>,
     selected: Option<IssueTarget>,
@@ -564,12 +581,13 @@ impl IssuesModel {
     }
 
     pub fn unreported_failures(&mut self, failures: Vec<SourceFailure>) -> Vec<SourceFailure> {
-        let fresh: Vec<SourceFailure> = failures
+        failures
             .into_iter()
-            .filter(|failure| !self.failures_reported.contains(&failure.connection_id))
-            .collect();
-        self.failures_reported.extend(fresh.iter().map(|failure| failure.connection_id.clone()));
-        fresh
+            .filter(|failure| {
+                self.failures_reported
+                    .insert((failure.connection_id.clone(), FailureKind::from(&failure.reason)))
+            })
+            .collect()
     }
 
     pub fn set_branches(&mut self, branches: Vec<String>) {
@@ -639,8 +657,8 @@ impl IssuesModel {
         let cursor = linked.next.clone()?;
         let blocked = self.provider_busy || self.provider_failed || self.provider_cancelled;
         let shown = self
-            .source
-            .is_none_or(|wanted| linked.entries.iter().any(|entry| entry.origin == wanted));
+            .provider_origin
+            .is_none_or(|origin| self.source.is_none_or(|wanted| wanted == origin));
         (self.wants_provider() && shown && !blocked).then(|| self.start_provider(Some(cursor)))
     }
 
@@ -649,6 +667,10 @@ impl IssuesModel {
         self.provider_failed = false;
         self.provider_cancelled = false;
         (self.provider_loads.begin(), cursor)
+    }
+
+    pub fn set_provider_origin(&mut self, kind: ProviderKind) {
+        self.provider_origin = Some(kind.into());
     }
 
     pub fn provider_repository(&self) -> Option<ProviderRepository> {

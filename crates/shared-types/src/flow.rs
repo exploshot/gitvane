@@ -193,14 +193,6 @@ impl FlowNodeRun {
     pub fn new(run_id: String, role: FlowNodeRunRole) -> Self {
         Self { run_id, role, local_pull_request_id: None }
     }
-
-    pub fn delivered(run_id: String, local_pull_request_id: String) -> Self {
-        Self {
-            run_id,
-            role: FlowNodeRunRole::Author,
-            local_pull_request_id: Some(local_pull_request_id),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

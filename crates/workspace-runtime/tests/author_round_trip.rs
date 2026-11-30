@@ -1618,7 +1618,11 @@ async fn stopping_flow_removes_its_completed_author_worktree_inner() {
     .expect("running flow");
     let author_node =
         execution.nodes.iter_mut().find(|entry| entry.node_id == "implement").expect("author node");
-    author_node.runs.push(FlowNodeRun::delivered(run_id.to_hex(), staged.id.as_str().to_owned()));
+    author_node.runs.push(FlowNodeRun {
+        run_id: run_id.to_hex(),
+        role: FlowNodeRunRole::Author,
+        local_pull_request_id: Some(staged.id.as_str().to_owned()),
+    });
     store.create_flow_execution(execution).await.expect("store running flow");
     let services = Arc::new(services);
     let runner = Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&store), None));
@@ -2135,10 +2139,11 @@ async fn refuse_inherited_multiplan_artifact(foreign: bool) {
         execution.nodes.iter_mut().find(|entry| entry.node_id == implement).expect("first author");
     first.state = FlowNodeState::Completed;
     first.attempts = FLOW_AUTHOR_ATTEMPT;
-    first.runs.push(FlowNodeRun::delivered(
-        author_run_ids.last().expect("prior author").to_hex(),
-        expected,
-    ));
+    first.runs.push(FlowNodeRun {
+        run_id: author_run_ids.last().expect("prior author").to_hex(),
+        role: FlowNodeRunRole::Author,
+        local_pull_request_id: Some(expected),
+    });
     execution.current_node_id = second.id.clone();
     let current = execution
         .nodes

@@ -624,10 +624,11 @@ async fn recorded_build(fixture: &BuildFixture) -> FlowExecution {
     .expect("execution");
     let id = multiplan_build_local_pr_id(&execution).expect("binding");
     assert!(!execution.nodes.is_empty());
-    execution.nodes[0].runs.push(shared_types::flow::FlowNodeRun::delivered(
-        shared_types::agent_runtime::AgentRunId::from_bytes([3; 16]).to_hex(),
-        id,
-    ));
+    execution.nodes[0].runs.push(shared_types::flow::FlowNodeRun {
+        run_id: shared_types::agent_runtime::AgentRunId::from_bytes([3; 16]).to_hex(),
+        role: shared_types::flow::FlowNodeRunRole::Author,
+        local_pull_request_id: Some(id),
+    });
     let snapshot =
         store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("snapshot").expect("multiplan");
     fixture

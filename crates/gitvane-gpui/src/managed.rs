@@ -147,6 +147,11 @@ fn settled(persistence: TrackerPersistence) -> SetupFollowUps {
     }
 }
 
+pub struct DetectedTrackerBindings {
+    pub bindings: Vec<RepositoryTrackerBinding>,
+    pub lookup_failure: Option<Error>,
+}
+
 #[derive(Clone)]
 pub struct ManagedBackend {
     handle: Handle,
@@ -413,7 +418,8 @@ impl ManagedBackend {
     pub fn detected_tracker_bindings(
         &self,
         repository: PathBuf,
-    ) -> RuntimeFuture<Vec<RepositoryTrackerBinding>> {
+        refresh: bool,
+    ) -> RuntimeFuture<DetectedTrackerBindings> {
         let store = Arc::clone(&self.store);
         let service = Arc::clone(&self.trackers);
         run_on(&self.handle, async move {
@@ -428,9 +434,21 @@ impl ManagedBackend {
             })
             .await?;
             if candidates.is_empty() {
-                return Ok(candidates);
+                return Ok(DetectedTrackerBindings { bindings: candidates, lookup_failure: None });
             }
-            Ok(service.verify_detected_bindings(&path, candidates, false).await?.bindings)
+            if refresh {
+                service.refresh_project_lists(&candidates).await?;
+            }
+            let outcome = service.verify_detected_bindings(&path, candidates, false).await?;
+            let project_keys = outcome
+                .lookup_failures
+                .iter()
+                .map(|failure| failure.project_key.as_str())
+                .collect::<Vec<_>>()
+                .join(copy::ISSUES_FAILURE_SEPARATOR);
+            let lookup_failure = (!project_keys.is_empty())
+                .then_some(Error::TrackerProjectLookupFailed { project_keys });
+            Ok(DetectedTrackerBindings { bindings: outcome.bindings, lookup_failure })
         })
     }
 

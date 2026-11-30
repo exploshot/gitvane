@@ -73,25 +73,37 @@ impl RepositoryView {
 
     pub(super) fn reload_tracker_bindings(&mut self, cx: &mut Context<Self>) {
         if let Some(backend) = self.integrations.backend.clone() {
-            self.detect_tracker_prefixes(&backend, cx);
+            self.detect_tracker_prefixes(&backend, true, cx);
         }
     }
 
-    fn detect_tracker_prefixes(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
+    fn detect_tracker_prefixes(
+        &mut self,
+        backend: &ManagedBackend,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.integrations.detection_generation += 1;
         let generation = self.integrations.detection_generation;
-        let detecting = backend.detected_tracker_bindings(self.path.clone());
+        let detecting = backend.detected_tracker_bindings(self.path.clone(), refresh);
         self.spawn_tracked(
             copy::JOB_LOADING_TRACKER_BINDINGS,
             detecting,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(bindings) if view.integrations.detection_generation == generation => {
-                    view.settings.set_detected_prefixes(bindings);
+                Ok(detected) if view.integrations.detection_generation == generation => {
+                    view.settings.set_detected_prefixes(detected.bindings);
+                    if let Some(error) = detected.lookup_failure {
+                        view.report_operation_error(
+                            copy::TRACKER_PROJECT_LOOKUP_FAILED,
+                            &error,
+                            cx,
+                        );
+                    }
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    view.report_operation_error(copy::TRACKER_BINDINGS_LOAD_FAILED, &error, cx)
+                    view.report_settings_read_error(copy::TRACKER_BINDINGS_LOAD_FAILED, &error, cx)
                 }
             },
         );
@@ -106,7 +118,7 @@ impl RepositoryView {
             stored(RepositorySettingsModel::set_bindings),
             cx,
         );
-        self.detect_tracker_prefixes(backend, cx);
+        self.detect_tracker_prefixes(backend, false, cx);
         let linking = self.runtime.linked_provider(self.path.clone());
         self.spawn_settings_read(
             copy::PROVIDER_LINK_JOB,

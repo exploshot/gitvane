@@ -87,6 +87,7 @@ pub const REPO_SETTINGS_PREFIX_SEPARATOR: &str = ", ";
 pub const TRACKER_EDIT_FAILED: &str = "The issue tracker could not be edited";
 pub const TRACKER_BIND_FAILED: &str = "The project key override could not be saved";
 pub const TRACKER_UNBIND_FAILED: &str = "The project key override could not be cleared";
+pub const TRACKER_PROJECT_LOOKUP_FAILED: &str = "Issue prefixes could not be verified";
 pub const TRACKER_BINDINGS_LOAD_FAILED: &str = "Project key overrides could not be loaded";
 pub const JOB_LOADING_TRACKER_BINDINGS: &str = "Loading project key overrides";
 pub const JOB_BINDING_TRACKER: &str = "Saving project key override";

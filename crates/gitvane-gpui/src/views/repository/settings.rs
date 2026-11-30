@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{App, AsyncApp, Context, Div, SharedString, WeakEntity};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
 use super::{RepositoryState, RepositoryView};
 
@@ -140,16 +140,23 @@ impl RepositoryView {
                     }
                     Err(error) => view.report_operation_error(failure, &error, cx),
                 },
-                Err(error) => {
-                    if is_endpoint_unsupported(&error) {
-                        view.settings.mark_unavailable();
-                    } else {
-                        view.report_operation_error(failure, &error, cx)
-                    }
-                }
+                Err(error) => view.report_settings_read_error(failure, &error, cx),
             }
             cx.notify();
         });
+    }
+
+    pub(super) fn report_settings_read_error(
+        &mut self,
+        failure: &'static str,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        if is_endpoint_unsupported(error) {
+            self.settings.mark_unavailable();
+        } else {
+            self.report_operation_error(failure, error, cx)
+        }
     }
 
     fn report_unreadable_grants(&mut self, cx: &mut Context<Self>) {

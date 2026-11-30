@@ -96,7 +96,7 @@ fn forward<A: 'static>(
 fn hidden_count_key() -> MessageKey {
     MessageKey {
         group: copy::PR_HIDDEN_COUNT_GROUP.to_owned(),
-        kind: MessageKind::PullRequestPollFailed,
+        kind: MessageKind::PullRequestHiddenCountFailed,
         code: None,
     }
 }

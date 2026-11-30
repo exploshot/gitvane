@@ -79,6 +79,7 @@ pub enum MessageKind {
     RemoteRecentMalformed,
     PullRequestPollFailed,
     PullRequestLoadFailed,
+    PullRequestHiddenCountFailed,
     PullRequestNotice,
     PreviewUnavailable,
     FlowLibraryFailed,
@@ -112,6 +113,7 @@ impl MessageKind {
             | Self::RemoteRecentMalformed
             | Self::PullRequestPollFailed
             | Self::PullRequestLoadFailed
+            | Self::PullRequestHiddenCountFailed
             | Self::PullRequestNotice
             | Self::PreviewUnavailable
             | Self::FlowLibraryFailed

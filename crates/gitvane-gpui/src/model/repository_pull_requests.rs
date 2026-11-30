@@ -464,6 +464,7 @@ impl RepositoryPullRequestsModel {
     pub fn begin_load(&mut self) -> u64 {
         self.repository = None;
         self.sync_wanted = false;
+        self.state_views.clear();
         self.deselect();
         self.loading = true;
         self.gate.begin()
@@ -558,6 +559,7 @@ impl RepositoryPullRequestsModel {
         self.repository = None;
         self.sync_wanted = false;
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
+            self.state_views.clear();
             self.preview.set_targets(HashMap::new());
         }
         self.body = Some(match loaded {
@@ -625,7 +627,7 @@ impl RepositoryPullRequestsModel {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body else {
             return None;
         };
-        if !view.has_more || view.paging {
+        if !view.has_more || view.paging || view.loading {
             return None;
         }
         view.paging = true;

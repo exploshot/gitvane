@@ -975,14 +975,23 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn linked_provider(&self, path: PathBuf) -> RuntimeFuture<Option<ProviderRepository>> {
+    pub fn linked_provider(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<(ProviderRepository, ProviderKind)>> {
         let providers = self.providers.clone();
         run_on(&self.handle, async move {
             local_path(&path)?;
-            match providers {
-                Some(providers) => resolve_linked_repository(&providers.environment, path).await,
-                None => Ok(None),
-            }
+            let Some(providers) = providers else {
+                return Ok(None);
+            };
+            let Some(repository) = resolve_linked_repository(&providers.environment, path).await?
+            else {
+                return Ok(None);
+            };
+            let connection =
+                providers.environment.provider().connection(&repository.connection_id).await?;
+            Ok(Some((repository, connection.account.kind)))
         })
     }
 

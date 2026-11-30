@@ -19,7 +19,7 @@ use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
     BranchCardView, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout,
-    WorktreeRowView, initials, pass_through, short_oid, tracker_index,
+    WorktreeRowView, initials, near_end, pass_through, short_oid, tracker_index,
 };
 use crate::theme;
 
@@ -664,11 +664,12 @@ impl GraphModel {
         query: &str,
         resume_staged: bool,
     ) -> bool {
-        let near_end = window_end + theme::COMMIT_PREFETCH_VIEWPORTS * viewport_rows >= self.len();
         !self.loading
             && !self.failed
             && !self.exhausted()
-            && (near_end || resume_staged && self.staged.is_some() || !query.trim().is_empty())
+            && (near_end(self.len(), window_end, viewport_rows)
+                || resume_staged && self.staged.is_some()
+                || !query.trim().is_empty())
     }
 
     fn matches_query(&self, node: &CommitNode, query: &str) -> bool {

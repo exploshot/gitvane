@@ -7,10 +7,11 @@ use gpui::{
 };
 
 use super::RepositoryView;
+use crate::atoms::reveal_row;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     BranchCardView, CardKey, CardMove, CardTimer, CommitCard, CommitCardView, DetailRow,
-    GraphRowKey, SelectionGesture, TokenPointer, cursor_target, scroll_into_view,
+    GraphRowKey, SelectionGesture, TokenPointer, cursor_target,
 };
 use crate::molecules::{HashAction, IssueHover, IssueOpen};
 use crate::theme;
@@ -225,10 +226,7 @@ impl RepositoryView {
         };
         self.card.dismiss();
         self.card.set_cursor(Some(key.id().to_owned()));
-        let viewport = f32::from(self.graph_scroll.bounds().size.height);
-        let offset = -f32::from(self.graph_scroll.offset().y);
-        let target_offset = scroll_into_view(target, theme::COMMIT_ROW_HEIGHT_PX, viewport, offset);
-        self.graph_scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(-target_offset)));
+        reveal_row(&self.graph_scroll, target, theme::COMMIT_ROW_HEIGHT_PX);
         cx.notify();
     }
 
@@ -290,9 +288,6 @@ impl RepositoryView {
             }
             None => return,
         }
-        let viewport = f32::from(self.detail_scroll.bounds().size.height);
-        let offset = -f32::from(self.detail_scroll.offset().y);
-        let target_offset = scroll_into_view(target, theme::COMMIT_ROW_HEIGHT_PX, viewport, offset);
-        self.detail_scroll.set_offset(point(px(0.0), px(-target_offset)));
+        reveal_row(&self.detail_scroll, target, theme::COMMIT_ROW_HEIGHT_PX);
     }
 }

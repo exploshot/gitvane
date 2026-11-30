@@ -3,6 +3,7 @@ use std::ops::Range;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ElementId, ScrollHandle, Stateful, div, point, px};
 
+use crate::model::scroll_into_view;
 use crate::theme;
 
 pub fn visible_rows(row_px: f32, offset_px: f32, viewport_px: f32, total: usize) -> Range<usize> {
@@ -41,6 +42,13 @@ fn clamp_offset(handle: &ScrollHandle, total: usize, row_px: f32) {
 pub fn scrolled_rows(handle: &ScrollHandle, total: usize, row_px: f32) -> Range<usize> {
     clamp_offset(handle, total, row_px);
     visible_rows(row_px, -f32::from(handle.offset().y), viewport_px(handle, row_px), total)
+}
+
+pub fn reveal_row(handle: &ScrollHandle, index: usize, row_px: f32) {
+    let viewport = f32::from(handle.bounds().size.height);
+    let offset = -f32::from(handle.offset().y);
+    let target = scroll_into_view(index, row_px, viewport, offset);
+    handle.set_offset(point(px(0.0), px(-target)));
 }
 
 fn spacer(rows: usize, row_px: f32) -> Div {

@@ -141,7 +141,10 @@ impl RepositoryView {
             copy::PROVIDER_LINK_JOB,
             copy::PROVIDER_LINK_FAILURE,
             linking,
-            stored(RepositorySettingsModel::set_provider),
+            |model, linked| {
+                model.set_provider(linked.map(|(repository, _)| repository));
+                Ok(())
+            },
             cx,
         );
     }

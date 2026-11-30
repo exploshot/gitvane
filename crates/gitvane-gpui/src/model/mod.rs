@@ -136,7 +136,7 @@ pub use command_palette::{
     PaletteTarget, palette_entries,
 };
 pub use commit_card::{
-    CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, reveal_span,
+    CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
     scroll_into_view,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};

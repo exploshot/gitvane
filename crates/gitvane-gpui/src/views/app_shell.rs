@@ -61,8 +61,7 @@ use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHost};
 use shared_types::settings_schema::SettingCategory;
 use shared_types::{
-    CommitMoveDirection, RepositoryUnavailableReason, WorkspaceReview, WorkspaceSession,
-    WorkspaceTab,
+    CommitMoveDirection, RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab,
 };
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
@@ -512,8 +511,8 @@ impl AppShell {
             ReviewEvent::Closed => this.close_review(cx),
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
-            ReviewEvent::OpenPreview { review, number } => {
-                this.preview_review(review.clone(), *number, cx)
+            ReviewEvent::OpenPreview { linked, number } => {
+                this.preview_review(linked.clone(), *number, cx)
             }
         })
         .detach();
@@ -521,20 +520,20 @@ impl AppShell {
         self.select_page(ShellPage::Review, cx);
     }
 
-    fn preview_review(&mut self, review: WorkspaceReview, number: u64, cx: &mut Context<Self>) {
+    fn preview_review(&mut self, linked: PathBuf, number: u64, cx: &mut Context<Self>) {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
         let tabs = self.tabs.tabs().iter().map(|tab| tab.path.clone()).collect();
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
-        let resolving = runtime.review_preview_tab(review, tabs);
+        let resolving = runtime.review_preview_tab(linked, tabs);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome =
                 track(&jobs, &messages, copy::JOB_RESOLVING_PREVIEW_TAB, resolving, cx).await;
             if let Some(shell) = this.upgrade() {
                 shell.update(cx, |shell, cx| match outcome {
-                    Ok(Some(index)) => shell.open_preview_tab(index, number, cx),
+                    Ok(Some(path)) => shell.open_preview_tab(&path, number, cx),
                     Ok(None) => shell.messages.update(cx, |messages, cx| {
                         messages.push(copy::REVIEW_PREVIEW_REPOSITORY_CLOSED, None, cx)
                     }),
@@ -545,15 +544,16 @@ impl AppShell {
         .detach();
     }
 
-    fn open_preview_tab(&mut self, index: usize, number: u64, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(index) else {
-            return;
+    fn open_preview_tab(&mut self, path: &Path, number: u64, cx: &mut Context<Self>) {
+        let Some(index) = self.tabs.index_of(path) else {
+            return self.messages.update(cx, |messages, cx| {
+                messages.push(copy::REVIEW_PREVIEW_REPOSITORY_CLOSED, None, cx)
+            });
         };
-        if tab.view().is_none() {
-            self.open_repository(tab.path.clone(), cx);
+        if self.tabs.get(index).is_some_and(|tab| tab.view().is_none()) {
+            self.open_repository(path.to_path_buf(), cx);
         }
         self.select_tab(index, cx);
-        self.select_page(ShellPage::Workspace, cx);
         if let Some(view) = self.tabs.get(index).and_then(OpenRepository::view).cloned() {
             view.update(cx, |view, cx| view.open_preview(number, cx));
         }

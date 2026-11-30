@@ -36,14 +36,14 @@ use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
-use shared_types::{ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress, WorkspaceReview};
+use shared_types::{ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, watch};
 
 pub enum ReviewEvent {
     Closed,
     OpenRepository,
     OpenReview(ReviewTarget),
-    OpenPreview { review: WorkspaceReview, number: u64 },
+    OpenPreview { linked: PathBuf, number: u64 },
 }
 
 fn requires_linked_repository(error: &Error) -> bool {
@@ -1222,12 +1222,8 @@ impl ReviewView {
     }
 
     fn preview(&mut self, cx: &mut Context<Self>) {
-        if self.linked_path.is_some() {
-            let target = self.model.target();
-            cx.emit(ReviewEvent::OpenPreview {
-                review: target.workspace_review(),
-                number: target.number,
-            });
+        if let Some(linked) = self.linked_path.clone() {
+            cx.emit(ReviewEvent::OpenPreview { linked, number: self.model.target().number });
         }
     }
 

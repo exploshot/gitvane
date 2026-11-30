@@ -45,36 +45,25 @@ impl RepositoryRuntime {
 
     pub fn review_preview_tab(
         &self,
-        review: WorkspaceReview,
+        linked: PathBuf,
         tabs: Vec<PathBuf>,
-    ) -> RuntimeFuture<Option<usize>> {
-        let providers = self.providers();
+    ) -> RuntimeFuture<Option<PathBuf>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let environment = providers?.environment;
-            let store = environment.store();
-            let (_, repository, _) =
-                resolve_review_repository_record(&review, store, environment.provider()).await?;
             let scope = session.repository_scope();
-            let Some((_, linked)) =
-                admitted_linked_review_repository(&repository.id, store, &scope).await?
-            else {
-                return Ok(None);
-            };
-            for (index, tab) in tabs.iter().enumerate() {
-                if is_remote_path(tab) {
-                    continue;
-                }
-                match scope.admit(tab) {
-                    Ok(admission) if admission.common() == linked.common() => {
-                        return Ok(Some(index));
-                    }
+            let linked = scope.admit(&linked)?;
+            let mut failure = None;
+            for tab in tabs.into_iter().filter(|tab| !is_remote_path(tab)) {
+                match scope.admit(&tab) {
+                    Ok(admission) if admission.common() == linked.common() => return Ok(Some(tab)),
                     Ok(_) | Err(Error::RepositoryNotInSession { .. }) => {}
                     Err(error) if error.is_repository_unavailable() => {}
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        failure.get_or_insert(error);
+                    }
                 }
             }
-            Ok(None)
+            failure.map_or(Ok(None), Err)
         })
     }
 

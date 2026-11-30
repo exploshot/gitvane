@@ -1,4 +1,5 @@
 use crate::GlobalArgs;
+use crate::commands::revision::resolve_revision;
 use crate::commands::{agent_bus, agent_conflict, agent_tool};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -96,6 +97,8 @@ const ENV_PRUNE_ABOUT: &str = "Remove cached agent environment snapshots";
 const ENV_HOSTS_ABOUT: &str = "Show repository setup and agent egress hosts and approval digest";
 const ENV_APPROVE_HOSTS_ABOUT: &str = "Approve the reviewed setup and agent egress host sets";
 const ENV_STATUS_COMMAND: &str = "agent.env.status";
+const ENV_HEAD_COMMAND: &str = "agent.env.head";
+const HEAD_REVISION: &str = "HEAD";
 const ENV_REBUILD_COMMAND: &str = "agent.env.rebuild";
 const ENV_PRUNE_COMMAND: &str = "agent.env.prune";
 const ENV_HOSTS_COMMAND: &str = "agent.env.hosts";
@@ -298,7 +301,11 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
         let removed = prune_environment(&app_data)?;
         return Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"));
     }
-    let head = target.read(ReadOperation::Status {}).await?.into_status()?.head_sha;
+    let head = match resolve_revision(target, ENV_HEAD_COMMAND, HEAD_REVISION).await {
+        Ok(head) => Some(head),
+        Err(Failure::Local(Error::RevisionNotFound { .. } | Error::Validation { .. })) => None,
+        Err(failure) => return Err(failure),
+    };
     let environment = environment_target(local.path(), head)?;
     match command {
         AgentEnvCommand::Status => {

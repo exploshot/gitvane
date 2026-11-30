@@ -34,6 +34,7 @@ use crate::organisms::{
 use crate::picker::picked_save_path;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
+use crate::views::spawn_ci_insights;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::{ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
@@ -88,6 +89,7 @@ pub struct ReviewView {
     check_log_find: Option<SearchInput>,
     check_log_find_focus_pending: bool,
     ci: Option<CiInsightsBody>,
+    ci_generation: u64,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -134,6 +136,7 @@ impl ReviewView {
             check_log_find: None,
             check_log_find_focus_pending: false,
             ci: None,
+            ci_generation: 0,
         };
         view.load(cx);
         view.load_constellation(cx);
@@ -1062,6 +1065,8 @@ impl ReviewView {
             return;
         }
         self.ci = Some(CiInsightsBody::Loading);
+        self.ci_generation += 1;
+        let generation = self.ci_generation;
         let target = self.model.target();
         let loading = self.runtime.repository_ci_insights(target.repository(), target.number);
         spawn_ci_insights(
@@ -1069,11 +1074,16 @@ impl ReviewView {
             self.messages.clone(),
             loading,
             cx,
-            |view, outcome, cx| match outcome {
-                Ok(insights) => view.ci = Some(CiInsightsBody::from_insights(&insights)),
-                Err(error) => {
-                    view.ci = None;
-                    view.report(copy::REPO_PR_CI_FAILED, &error, cx);
+            move |view, outcome, cx| {
+                if view.ci_generation != generation {
+                    return;
+                }
+                match outcome {
+                    Ok(insights) => view.ci = Some(CiInsightsBody::from_insights(&insights)),
+                    Err(error) => {
+                        view.ci = None;
+                        view.report(copy::REPO_PR_CI_FAILED, &error, cx);
+                    }
                 }
             },
         );

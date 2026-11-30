@@ -47,11 +47,8 @@ impl RepositoryView {
                     self.load_ci_insights(repository, number, cx);
                 }
             }
-            RepositoryPullRequestsAction::Preview(action) => {
-                self.preview_action(PreviewSide::Head, action, cx)
-            }
-            RepositoryPullRequestsAction::BasePreview(action) => {
-                self.preview_action(PreviewSide::Base, action, cx)
+            RepositoryPullRequestsAction::Preview(side, action) => {
+                self.preview_action(side, action, cx)
             }
             RepositoryPullRequestsAction::Comparison(action) => self.comparison_action(action, cx),
             RepositoryPullRequestsAction::RefreshCi => {

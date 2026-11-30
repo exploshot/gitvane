@@ -1,8 +1,8 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, rgb};
+use gpui::{Div, SharedString, div, rgb};
 
-use super::pull_request_preview_panel::{lines, pr_preview_panel};
-use crate::atoms::{ButtonKind, action_click, button, muted_text, section_title};
+use super::pull_request_preview_panel::{control, lines, pr_preview_panel};
+use crate::atoms::{muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_COMPARE_CLOSE_ID, PR_PREVIEW_COMPARE_ID, PR_PREVIEW_COMPARE_REFRESH_ID,
@@ -12,19 +12,8 @@ use crate::model::{ComparisonAction, ComparisonView, PreviewSide, RepositoryPull
 use crate::organisms::RepositoryPullRequestsHandler;
 use crate::theme;
 
-fn control(
-    id: &'static str,
-    label: &'static str,
-    action: ComparisonAction,
-    on_action: &RepositoryPullRequestsHandler,
-) -> Stateful<Div> {
-    button(
-        ButtonKind::Secondary,
-        id,
-        label,
-        true,
-        action_click(on_action, RepositoryPullRequestsAction::Comparison(action)),
-    )
+fn comparison(action: ComparisonAction) -> RepositoryPullRequestsAction {
+    RepositoryPullRequestsAction::Comparison(action)
 }
 
 pub fn preview_comparison_panel(
@@ -46,16 +35,19 @@ pub fn preview_comparison_panel(
                 .flex()
                 .items_center()
                 .gap_2()
-                .children(
-                    view.can_compare.then(|| {
-                        control(PR_PREVIEW_COMPARE_ID, copy::PREVIEW_COMPARE, pin, on_action)
-                    }),
-                )
+                .children(view.can_compare.then(|| {
+                    control(
+                        PR_PREVIEW_COMPARE_ID,
+                        copy::PREVIEW_COMPARE,
+                        comparison(pin),
+                        on_action,
+                    )
+                }))
                 .children(view.can_refresh.then(|| {
                     control(
                         PR_PREVIEW_COMPARE_REFRESH_ID,
                         copy::PREVIEW_COMPARE_REFRESH,
-                        pin,
+                        comparison(pin),
                         on_action,
                     )
                 }))
@@ -63,7 +55,7 @@ pub fn preview_comparison_panel(
                     control(
                         PR_PREVIEW_COMPARE_CLOSE_ID,
                         copy::PREVIEW_COMPARE_CLOSE,
-                        ComparisonAction::Close,
+                        comparison(ComparisonAction::Close),
                         on_action,
                     )
                 })),
@@ -71,7 +63,6 @@ pub fn preview_comparison_panel(
         .children(view.notice.map(muted_text))
         .children(view.stale.then(|| muted_text(copy::PREVIEW_COMPARE_STALE)))
         .children(lines(&view.revisions))
-        .children(view.loading.then(|| muted_text(copy::PREVIEW_COMPARE_LOADING)))
         .children(lines(&view.changed))
         .children(
             (view.hidden > 0).then(|| {

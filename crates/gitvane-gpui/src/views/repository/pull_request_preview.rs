@@ -6,7 +6,7 @@ use workspace_runtime::preview::PreviewReview;
 use super::RepositoryView;
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind};
-use crate::model::{ComparisonAction, PreviewAction, PreviewSide};
+use crate::model::{ComparisonAction, PreviewAction, PreviewOpenRefusal, PreviewSide};
 use crate::runtime::RuntimeFuture;
 
 type SessionRequest = RuntimeFuture<PreviewSessionOutcome>;
@@ -106,27 +106,31 @@ impl RepositoryView {
     pub(super) fn comparison_action(&mut self, action: ComparisonAction, cx: &mut Context<Self>) {
         match action {
             ComparisonAction::Pin(number) => self.pin_comparison(number, cx),
-            ComparisonAction::Close => {
-                self.repository_pull_requests.comparison_mut().close();
-                self.sync_preview_message(PreviewSide::Base, cx);
-            }
+            ComparisonAction::Close => self.close_comparison(cx),
         }
         cx.notify();
     }
 
+    fn close_comparison(&mut self, cx: &mut Context<Self>) {
+        self.preview_action(PreviewSide::Base, PreviewAction::Stop, cx);
+        self.repository_pull_requests.comparison_mut().close();
+        self.sync_preview_message(PreviewSide::Base, cx);
+    }
+
     fn pin_comparison(&mut self, number: u64, cx: &mut Context<Self>) {
+        self.preview_action(PreviewSide::Base, PreviewAction::Stop, cx);
         let pinned = self
             .repository_pull_requests
             .preview_side(PreviewSide::Head)
             .target(number)
             .cloned()
+            .ok_or(PreviewOpenRefusal::Missing)
             .and_then(|head| {
                 self.repository_pull_requests.comparison_mut().begin_pair(number, &head)
             });
         match pinned {
-            Ok((pair, sequence)) => {
-                let loading =
-                    self.runtime.commit_files(self.path.clone(), pair.head, vec![pair.base]);
+            Ok((base, head, sequence)) => {
+                let loading = self.runtime.commit_files(self.path.clone(), head, vec![base]);
                 self.spawn_tracked(
                     copy::JOB_LOADING_PREVIEW_COMPARISON,
                     loading,
@@ -137,10 +141,8 @@ impl RepositoryView {
                             .comparison_mut()
                             .apply_changed(sequence, &files),
                         Err(error) => {
-                            let comparison = view.repository_pull_requests.comparison_mut();
-                            if comparison.is_current(sequence) {
-                                comparison.close();
-                                view.sync_preview_message(PreviewSide::Base, cx);
+                            if view.repository_pull_requests.comparison_mut().is_current(sequence) {
+                                view.close_comparison(cx);
                                 view.report_operation_error(
                                     copy::PREVIEW_COMPARISON_FAILED,
                                     &error,

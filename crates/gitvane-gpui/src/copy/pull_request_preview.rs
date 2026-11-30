@@ -69,7 +69,6 @@ pub const PREVIEW_COMPARE_CLOSE: &str = "Close comparison";
 pub const PREVIEW_COMPARE_STALE: &str =
     "The pull request changed since this comparison was pinned. Refresh it.";
 pub const PREVIEW_COMPARE_BASE_ABSENT: &str = "This pull request has no base revision to compare.";
-pub const PREVIEW_COMPARE_LOADING: &str = "Loading changed paths";
 pub const PREVIEW_COMPARE_BASE_PREFIX: &str = "Base: ";
 pub const PREVIEW_COMPARE_HEAD_PREFIX: &str = "Head: ";
 pub const PREVIEW_COMPARE_RENAMED: &str = " -> ";

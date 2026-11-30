@@ -30,12 +30,12 @@ use crate::model::{
     AgentTaskDraft, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome, FlowAction,
     FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect, ReplayOutcome,
     RepositoryChoice, RunControl, RunDraft, RunFlowLink, RunRow, Selection, SourceState, SplitSide,
-    canvas_centre, step_target,
+    canvas_centre, metrics_view, step_target,
 };
 use crate::organisms::{
-    CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
-    agent_run_inspector, agent_run_list, agent_task_dialog, flow_decision_confirmation, flow_rail,
-    flow_run_dialog, flow_side_panel, flow_workspace,
+    CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
+    agent_run_confirmation, agent_run_inspector, agent_run_list, agent_task_dialog,
+    flow_decision_confirmation, flow_rail, flow_run_dialog, flow_side_panel, flow_workspace,
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
@@ -1189,8 +1189,7 @@ impl Render for AgentsView {
             runs_entity.update(cx, |view, cx| view.run_action(action, cx))
         });
         let rail_handle = self.split(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
-        let layout = div()
-            .flex()
+        let layout = v_flex()
             .size_full()
             .debug_selector(|| AGENTS_VIEW_SELECTOR.to_owned())
             .track_focus(&self.focus)
@@ -1212,15 +1211,17 @@ impl Render for AgentsView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             );
+        let row = || div().flex().size_full();
         let body = match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
                 let mut panels = self.channel_panels(window, cx);
                 panels.extend(self.environment_panels(cx));
                 div()
-                    .size_full()
+                    .flex_1()
+                    .min_h_0()
                     .child(
-                        layout
+                        row()
                             .child(agent_run_list(
                                 &self.runs,
                                 now,
@@ -1245,17 +1246,21 @@ impl Render for AgentsView {
                     ))
                     .children(self.environment_confirmation(cx))
             }
-            AgentsMode::Map => self.map_surface(layout, cx),
-            AgentsMode::Metrics => self.metrics_surface(layout),
+            AgentsMode::Map => div().flex_1().min_h_0().child(row().child(self.map_surface(cx))),
+            AgentsMode::Metrics => div()
+                .flex_1()
+                .min_h_0()
+                .child(row().child(agent_metrics(&metrics_view(&self.runs)))),
             AgentsMode::Flows => {
                 let panel = flow_side_panel(&self.model, now, &on_action);
                 let panel_handle = (panel.is_some()
                     && !self.model.panes().inspector().is_collapsed())
                 .then(|| self.split(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
                 div()
-                    .size_full()
+                    .flex_1()
+                    .min_h_0()
                     .child(
-                        layout
+                        row()
                             .child(flow_rail(&self.model, now, &flow_search, &on_action))
                             .child(split_gutter(Some(rail_handle)))
                             .child(flow_workspace(&self.model, now, &designer, &on_action))
@@ -1272,9 +1277,6 @@ impl Render for AgentsView {
                     .children(flow_decision_confirmation(&self.model, &on_action))
             }
         };
-        v_flex()
-            .size_full()
-            .child(agent_mode_header(&self.runs, &on_run_action))
-            .child(div().flex_1().min_h_0().child(body))
+        layout.child(agent_mode_header(&self.runs, &on_run_action)).child(body)
     }
 }

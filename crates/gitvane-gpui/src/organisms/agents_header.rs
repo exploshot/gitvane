@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
+use gpui_base::v_flex;
 
 use crate::atoms::{ActionHandler, ButtonKind, action_click, button, caps_title, meta_text};
 use crate::copy;
@@ -30,17 +31,14 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
             action_click(on_action, AgentRunAction::SetMode(target)),
         ))
     });
-    div()
+    let toolbar = div()
         .flex()
-        .flex_none()
         .items_center()
         .gap_2()
-        .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
         .child(caps_title(copy::AGENT_RUNS_TITLE))
         .child(meta_text(copy::agent_runs_active_count(model.active_count())))
         .children(model.usage_text().map(meta_text))
         .child(div().flex_1())
-        .child(tabs)
         .children((mode == AgentsMode::Runs).then(|| {
             button(
                 ButtonKind::Primary,
@@ -49,5 +47,11 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
                 !model.unavailable(),
                 action_click(on_action, AgentRunAction::NewTask),
             )
-        }))
+        }));
+    v_flex()
+        .flex_none()
+        .gap_2()
+        .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
+        .child(toolbar)
+        .child(tabs)
 }

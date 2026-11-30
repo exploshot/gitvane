@@ -39,17 +39,12 @@ actions!(
         ReviewPreviousFile,
         ReviewShowFiles,
         ReviewShowConstellation,
-        ReviewNextNode,
-        ReviewPreviousNode,
+        ReviewShortcutHelp,
         ReviewNextStack,
         ReviewPreviousStack,
         ReviewToggleNode,
-        ReviewClosePane,
-        ReviewZoomIn,
-        ReviewZoomOut,
         ReviewFit,
         ReviewMarkRead,
-        ReviewShortcutHelp,
         DiffPreviousHunk,
         DiffNextHunk,
         ToggleBlame,
@@ -83,19 +78,9 @@ pub const SHOW_PULL_REQUESTS_ID: &str = "navigation-show-pull-requests";
 pub const SHOW_AGENTS_ID: &str = "navigation-show-agents";
 pub const REVIEW_NEXT_FILE_ID: &str = "review-next-file";
 pub const REVIEW_PREVIOUS_FILE_ID: &str = "review-previous-file";
-pub const REVIEW_SHOW_FILES_ID: &str = "review-show-files";
-pub const REVIEW_SHOW_CONSTELLATION_ID: &str = "review-show-constellation";
-pub const REVIEW_NEXT_NODE_ID: &str = "review-next-node";
-pub const REVIEW_PREVIOUS_NODE_ID: &str = "review-previous-node";
-pub const REVIEW_NEXT_STACK_ID: &str = "review-next-stack";
-pub const REVIEW_PREVIOUS_STACK_ID: &str = "review-previous-stack";
-pub const REVIEW_TOGGLE_NODE_ID: &str = "review-toggle-node";
-pub const REVIEW_CLOSE_PANE_ID: &str = "review-close-pane";
-pub const REVIEW_ZOOM_IN_ID: &str = "review-zoom-in";
-pub const REVIEW_ZOOM_OUT_ID: &str = "review-zoom-out";
-pub const REVIEW_FIT_ID: &str = "review-fit";
-pub const REVIEW_MARK_READ_ID: &str = "review-mark-read";
-pub const REVIEW_SHORTCUT_HELP_ID: &str = "review-shortcut-help";
+pub const REVIEW_SHOW_FILES_ID: &str = "review-mode-files";
+pub const REVIEW_SHOW_CONSTELLATION_ID: &str = "review-mode-constellation";
+pub const REVIEW_SHORTCUT_SHEET_ID: &str = "review-shortcut-sheet";
 pub const DIFF_PREVIOUS_HUNK_ID: &str = "diff-previous-hunk";
 pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
 pub const TOGGLE_BLAME_ID: &str = "toggle-blame";
@@ -273,6 +258,23 @@ const fn spec(
     ShortcutSpec { id, group, label, default, aliases, context, action }
 }
 
+const fn review_spec(
+    id: &'static str,
+    label: &'static str,
+    key: &'static str,
+    action: fn() -> Box<dyn Action>,
+) -> ShortcutSpec {
+    spec(
+        id,
+        copy::SHORTCUT_GROUP_REVIEW,
+        label,
+        Chord::fixed(false, false, false, key),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action,
+    )
+}
+
 static NO_ALIASES: [Chord; 0] = [];
 static ZOOM_IN_ALIASES: [Chord; 4] = [
     Chord::fixed(true, false, false, "+"),
@@ -288,10 +290,20 @@ static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 static ISSUE_START_WORK_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "s")];
 static ISSUE_OPEN_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "o")];
 
-static REVIEW_NEXT_NODE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "n")];
-static REVIEW_FIT_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "f")];
+static REVIEW_NEXT_FILE_ALIASES: [Chord; 2] =
+    [Chord::fixed(false, false, false, "j"), Chord::fixed(false, false, false, "n")];
+static REVIEW_PREVIOUS_FILE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "k")];
 
-static SPECS: [ShortcutSpec; 43] = [
+const REVIEW_FIXED_KEYSTROKES: [(&str, fn() -> Box<dyn Action>); 6] = [
+    ("}", action_of::<ReviewNextStack>),
+    ("{", action_of::<ReviewPreviousStack>),
+    ("o", action_of::<ReviewToggleNode>),
+    ("0", action_of::<ReviewFit>),
+    ("f", action_of::<ReviewFit>),
+    ("m", action_of::<ReviewMarkRead>),
+];
+
+static SPECS: [ShortcutSpec; 33] = [
     spec(
         OPEN_COMMAND_PALETTE_ID,
         copy::SHORTCUT_GROUP_NAVIGATION,
@@ -504,7 +516,7 @@ static SPECS: [ShortcutSpec; 43] = [
         copy::SHORTCUT_GROUP_REVIEW,
         copy::SHORTCUT_REVIEW_NEXT_FILE_LABEL,
         Chord::fixed(false, false, false, "]"),
-        &NO_ALIASES,
+        &REVIEW_NEXT_FILE_ALIASES,
         Some(OUTSIDE_TEXT_FIELD),
         action_of::<ReviewNextFile>,
     ),
@@ -513,125 +525,26 @@ static SPECS: [ShortcutSpec; 43] = [
         copy::SHORTCUT_GROUP_REVIEW,
         copy::SHORTCUT_REVIEW_PREVIOUS_FILE_LABEL,
         Chord::fixed(false, false, false, "["),
-        &NO_ALIASES,
+        &REVIEW_PREVIOUS_FILE_ALIASES,
         Some(OUTSIDE_TEXT_FIELD),
         action_of::<ReviewPreviousFile>,
     ),
-    spec(
+    review_spec(
         REVIEW_SHOW_FILES_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
         copy::SHORTCUT_REVIEW_SHOW_FILES_LABEL,
-        Chord::fixed(false, false, false, "1"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
+        "1",
         action_of::<ReviewShowFiles>,
     ),
-    spec(
+    review_spec(
         REVIEW_SHOW_CONSTELLATION_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
         copy::SHORTCUT_REVIEW_SHOW_CONSTELLATION_LABEL,
-        Chord::fixed(false, false, false, "3"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
+        "3",
         action_of::<ReviewShowConstellation>,
     ),
-    spec(
-        REVIEW_NEXT_NODE_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
-        copy::SHORTCUT_REVIEW_NEXT_NODE_LABEL,
-        Chord::fixed(false, false, false, "j"),
-        &REVIEW_NEXT_NODE_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ReviewNextNode>,
-    ),
-    spec(
-        REVIEW_PREVIOUS_NODE_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
-        copy::SHORTCUT_REVIEW_PREVIOUS_NODE_LABEL,
-        Chord::fixed(false, false, false, "k"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ReviewPreviousNode>,
-    ),
-    spec(
-        REVIEW_NEXT_STACK_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
-        copy::SHORTCUT_REVIEW_NEXT_STACK_LABEL,
-        Chord::fixed(false, false, true, "]"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ReviewNextStack>,
-    ),
-    spec(
-        REVIEW_PREVIOUS_STACK_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
-        copy::SHORTCUT_REVIEW_PREVIOUS_STACK_LABEL,
-        Chord::fixed(false, false, true, "["),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ReviewPreviousStack>,
-    ),
-    spec(
-        REVIEW_TOGGLE_NODE_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
-        copy::SHORTCUT_REVIEW_TOGGLE_NODE_LABEL,
-        Chord::fixed(false, false, false, "o"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ReviewToggleNode>,
-    ),
-    spec(
-        REVIEW_CLOSE_PANE_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
-        copy::SHORTCUT_REVIEW_CLOSE_PANE_LABEL,
-        Chord::fixed(false, false, false, "escape"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ReviewClosePane>,
-    ),
-    spec(
-        REVIEW_ZOOM_IN_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
-        copy::SHORTCUT_REVIEW_ZOOM_IN_LABEL,
-        Chord::fixed(false, false, true, "="),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ReviewZoomIn>,
-    ),
-    spec(
-        REVIEW_ZOOM_OUT_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
-        copy::SHORTCUT_REVIEW_ZOOM_OUT_LABEL,
-        Chord::fixed(false, false, false, "-"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ReviewZoomOut>,
-    ),
-    spec(
-        REVIEW_FIT_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
-        copy::SHORTCUT_REVIEW_FIT_LABEL,
-        Chord::fixed(false, false, false, "0"),
-        &REVIEW_FIT_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ReviewFit>,
-    ),
-    spec(
-        REVIEW_MARK_READ_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
-        copy::SHORTCUT_REVIEW_MARK_READ_LABEL,
-        Chord::fixed(false, false, false, "m"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ReviewMarkRead>,
-    ),
-    spec(
-        REVIEW_SHORTCUT_HELP_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
+    review_spec(
+        REVIEW_SHORTCUT_SHEET_ID,
         copy::SHORTCUT_REVIEW_HELP_LABEL,
-        Chord::fixed(false, false, true, "/"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
+        "?",
         action_of::<ReviewShortcutHelp>,
     ),
     spec(
@@ -863,6 +776,13 @@ impl ShortcutRegistry {
                     .map_err(|error| Error::Validation { reason: error.to_string() })
             })
             .collect::<Result<Vec<_>>>()?;
+        for (keystroke, action) in REVIEW_FIXED_KEYSTROKES {
+            let context = parse_context(OUTSIDE_TEXT_FIELD)?;
+            bindings.push(
+                KeyBinding::load(keystroke, action(), Some(context), false, None, cx)
+                    .map_err(|error| Error::Validation { reason: error.to_string() })?,
+            );
+        }
         for (keystroke, action) in [
             (FOCUS_NEXT_KEYSTROKE, Box::new(FocusNext) as Box<dyn Action>),
             (FOCUS_PREV_KEYSTROKE, Box::new(FocusPrev) as Box<dyn Action>),

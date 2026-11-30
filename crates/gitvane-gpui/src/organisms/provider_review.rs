@@ -74,7 +74,6 @@ pub enum ReviewAction {
     RecoverDraft(DraftRecoveryAction),
     ShowMoreStacks,
     ToggleNode,
-    ClosePane,
     Zoom(isize),
     Fit,
     MarkRead,
@@ -290,7 +289,7 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             ButtonKind::Danger,
             REVIEW_DISCARD_ID,
             label,
-            !props.side.pending_controls.busy,
+            props.side.pending_controls.discardable,
             action_click(on_action, ReviewAction::RecoverDraft(DraftRecoveryAction::Discard)),
         )
         .into_any_element()

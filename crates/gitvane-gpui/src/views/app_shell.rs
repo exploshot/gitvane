@@ -46,10 +46,9 @@ use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FindInHistory, FocusNext, FocusPrev, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ReviewClosePane, ReviewFit,
-    ReviewMarkRead, ReviewNextFile, ReviewNextNode, ReviewNextStack, ReviewPreviousFile,
-    ReviewPreviousNode, ReviewPreviousStack, ReviewShortcutHelp, ReviewShowConstellation,
-    ReviewShowFiles, ReviewToggleNode, ReviewZoomIn, ReviewZoomOut, ShortcutRegistry, ShowAgents,
+    PullRepository, PushRepository, RefreshRepositories, ReviewFit, ReviewMarkRead, ReviewNextFile,
+    ReviewNextStack, ReviewPreviousFile, ReviewPreviousStack, ReviewShortcutHelp,
+    ReviewShowConstellation, ReviewShowFiles, ReviewToggleNode, ShortcutRegistry, ShowAgents,
     ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame,
     UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
@@ -1708,33 +1707,41 @@ impl AppShell {
     }
 
     fn review_shortcut(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
-        if let Some(view) = self.shown_review().cloned() {
-            view.update(cx, |view, cx| view.handle(action, cx));
-        }
-    }
-
-    fn review_workspace_shortcut(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
-        if self.shown_review().is_some() {
-            self.review_shortcut(action, cx);
-        } else {
-            cx.propagate();
-        }
-    }
-
-    fn review_close_pane(&mut self, cx: &mut Context<Self>) {
         match self.shown_review().cloned() {
-            Some(view) if view.read(cx).has_closable_layer() => {
-                view.update(cx, |view, cx| view.handle(ReviewAction::ClosePane, cx))
+            Some(view) if view.read(cx).accepts(&action) => {
+                view.update(cx, |view, cx| view.handle(action, cx))
             }
             _ => cx.propagate(),
         }
     }
 
-    fn diff_hunk_shortcut(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn review_listener<A: 'static>(
+        action: ReviewAction,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &A, _, cx| this.review_shortcut(action.clone(), cx))
+    }
+
+    fn review_or_repository(
+        &mut self,
+        review: ReviewAction,
+        shortcut: RepositoryShortcut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.shown_review() {
-            Some(_) => self.review_shortcut(ReviewAction::DiffHunk { forward }, cx),
-            None => self.repository_shortcut(RepositoryShortcut::DiffHunk { forward }, window, cx),
+            Some(_) => self.review_shortcut(review, cx),
+            None => self.repository_shortcut(shortcut, window, cx),
         }
+    }
+
+    fn diff_hunk_shortcut(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.review_or_repository(
+            ReviewAction::DiffHunk { forward },
+            RepositoryShortcut::DiffHunk { forward },
+            window,
+            cx,
+        )
     }
 
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2185,8 +2192,22 @@ impl Render for AppShell {
                 cx,
             ))
             .on_action(Self::shortcut_listener::<CommitStaged>(RepositoryShortcut::Commit, cx))
-            .on_action(Self::shortcut_listener::<StageSelected>(RepositoryShortcut::Stage, cx))
-            .on_action(Self::shortcut_listener::<UnstageSelected>(RepositoryShortcut::Unstage, cx))
+            .on_action(cx.listener(|this, _: &StageSelected, window, cx| {
+                this.review_or_repository(
+                    ReviewAction::Zoom(1),
+                    RepositoryShortcut::Stage,
+                    window,
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &UnstageSelected, window, cx| {
+                this.review_or_repository(
+                    ReviewAction::Zoom(-1),
+                    RepositoryShortcut::Unstage,
+                    window,
+                    cx,
+                )
+            }))
             .on_action(Self::shortcut_listener::<MoveCommitUp>(
                 RepositoryShortcut::MoveCommit(CommitMoveDirection::Newer),
                 cx,
@@ -2207,48 +2228,32 @@ impl Render for AppShell {
             .on_action(
                 cx.listener(|this, _: &ShowAgents, _, cx| this.select_page(ShellPage::Agents, cx)),
             )
-            .on_action(cx.listener(|this, _: &ReviewNextFile, _, cx| {
-                this.review_shortcut(ReviewAction::NextFile, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewPreviousFile, _, cx| {
-                this.review_shortcut(ReviewAction::PreviousFile, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewShowFiles, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::SetMode(ReviewMode::Files), cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewShowConstellation, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::SetMode(ReviewMode::Constellation), cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewNextNode, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::NextFile, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewPreviousNode, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::PreviousFile, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewNextStack, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::StackNeighbour(1), cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewPreviousStack, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::StackNeighbour(-1), cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewToggleNode, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::ToggleNode, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewZoomIn, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::Zoom(1), cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewZoomOut, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::Zoom(-1), cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewFit, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::Fit, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewMarkRead, _, cx| {
-                this.review_workspace_shortcut(ReviewAction::MarkRead, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReviewClosePane, _, cx| this.review_close_pane(cx)))
+            .on_action(Self::review_listener::<ReviewNextFile>(ReviewAction::NextFile, cx))
+            .on_action(Self::review_listener::<ReviewPreviousFile>(ReviewAction::PreviousFile, cx))
+            .on_action(Self::review_listener::<ReviewShowFiles>(
+                ReviewAction::SetMode(ReviewMode::Files),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewShowConstellation>(
+                ReviewAction::SetMode(ReviewMode::Constellation),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewNextStack>(
+                ReviewAction::StackNeighbour(1),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewPreviousStack>(
+                ReviewAction::StackNeighbour(-1),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewToggleNode>(ReviewAction::ToggleNode, cx))
+            .on_action(Self::review_listener::<ReviewFit>(ReviewAction::Fit, cx))
+            .on_action(Self::review_listener::<ReviewMarkRead>(ReviewAction::MarkRead, cx))
             .on_action(cx.listener(|this, _: &ReviewShortcutHelp, window, cx| {
-                this.toggle_shortcuts(window, cx)
+                match this.shown_review() {
+                    Some(_) => this.toggle_shortcuts(window, cx),
+                    None => cx.propagate(),
+                }
             }))
             .on_action(cx.listener(|this, _: &DiffPreviousHunk, window, cx| {
                 this.diff_hunk_shortcut(false, window, cx)

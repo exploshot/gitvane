@@ -881,19 +881,12 @@ impl ReviewView {
         .detach();
     }
 
-    pub fn has_closable_layer(&self) -> bool {
-        self.drafts.composer().is_some()
-            || self.model.form().verdict().is_some()
-            || self.check_log.is_some()
-    }
-
-    fn close_top_layer(&mut self) {
-        if self.drafts.composer().is_some() {
-            self.drafts.close_composer();
-        } else if self.model.form().verdict().is_some() {
-            self.model.form_mut().close();
-        } else {
-            self.check_log = None;
+    pub fn accepts(&self, action: &ReviewAction) -> bool {
+        match action {
+            ReviewAction::ToggleNode | ReviewAction::Zoom(_) | ReviewAction::Fit => {
+                self.mode == ReviewMode::Constellation
+            }
+            _ => true,
         }
     }
 
@@ -1372,18 +1365,17 @@ impl ReviewView {
             ReviewAction::ShowMoreStacks => self.constellation.show_more_stacks(),
             ReviewAction::ToggleNode => {
                 if let Some(unit) = self.constellation.selected() {
-                    self.constellation.toggle_hunk(unit);
+                    self.canvas_action(CanvasAction::ToggleHunk(unit), cx);
                 }
             }
-            ReviewAction::ClosePane => self.close_top_layer(),
             ReviewAction::Zoom(direction) => {
                 let at = canvas_centre(&self.canvas_bounds);
-                self.constellation.zoom_step(direction, at);
+                self.canvas_action(CanvasAction::Zoom { direction, at }, cx)
             }
-            ReviewAction::Fit => self.constellation.fit(),
+            ReviewAction::Fit => self.canvas_action(CanvasAction::Fit, cx),
             ReviewAction::MarkRead => match self.constellation.selected() {
                 Some(unit) if self.mode == ReviewMode::Constellation => {
-                    self.toggle_card_reviewed(unit, cx)
+                    self.canvas_action(CanvasAction::ToggleReviewed(unit), cx)
                 }
                 _ => self.toggle_reviewed(cx),
             },

@@ -73,6 +73,7 @@ pub struct PendingControls {
     pub recovery: Option<DraftRecovery>,
     pub discard_armed: bool,
     pub busy: bool,
+    pub discardable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -277,6 +278,7 @@ impl ReviewDrafts {
             recovery: self.recovery(head),
             discard_armed: self.discard_armed,
             busy: self.busy,
+            discardable: self.recovery_refusal().is_none(),
         }
     }
 

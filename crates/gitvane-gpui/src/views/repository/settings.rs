@@ -166,13 +166,7 @@ impl RepositoryView {
     fn report_lookup_failures(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.settings.take_lookup_report() {
             self.messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Error,
-                    copy::TRACKER_PROJECT_LOOKUP_FAILED,
-                    Some(detail),
-                    None,
-                    cx,
-                )
+                messages.push(copy::TRACKER_PROJECT_LOOKUP_FAILED, Some(detail), cx)
             });
         }
     }

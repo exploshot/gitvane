@@ -1462,14 +1462,6 @@ impl RepositoryRuntime {
         self
     }
 
-    fn retrying<T: Send + 'static>(
-        &self,
-        attempt: impl Fn(&Self) -> RuntimeFuture<T> + Send + 'static,
-    ) -> RuntimeFuture<T> {
-        let runtime = self.clone();
-        Box::pin(retry_superseded(move || attempt(&runtime)))
-    }
-
     fn issue_intake(&self) -> Result<Arc<IssueIntake>> {
         self.issues
             .clone()
@@ -1497,39 +1489,16 @@ impl RepositoryRuntime {
         connection_id: String,
         issue_id: String,
     ) -> RuntimeFuture<()> {
-        self.retrying(move |runtime| {
-            runtime.open_issue_once(path.clone(), connection_id.clone(), issue_id.clone())
-        })
-    }
-
-    fn open_issue_once(
-        &self,
-        path: PathBuf,
-        connection_id: String,
-        issue_id: String,
-    ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
         run_on(&self.handle, open_tracked_issue(issues, path, issue_id, Some(connection_id)))
     }
 
     pub fn open_issue_key(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
-        self.retrying(move |runtime| runtime.open_issue_key_once(path.clone(), issue_id.clone()))
-    }
-
-    fn open_issue_key_once(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
         run_on(&self.handle, open_tracked_issue(issues, path, issue_id, None))
     }
 
     pub fn issue_preview(
-        &self,
-        path: PathBuf,
-        issue_id: String,
-    ) -> RuntimeFuture<TrackerIssueOutcome> {
-        self.retrying(move |runtime| runtime.issue_preview_once(path.clone(), issue_id.clone()))
-    }
-
-    fn issue_preview_once(
         &self,
         path: PathBuf,
         issue_id: String,
@@ -1710,20 +1679,6 @@ impl RepositoryRuntime {
     }
 
     pub fn jira_action(
-        &self,
-        path: PathBuf,
-        connection_id: String,
-        issue_id: String,
-        action: JiraIssueAction,
-    ) -> RuntimeFuture<Vec<JiraTransition>> {
-        self.retrying(move |runtime| {
-            let (path, connection_id, issue_id) =
-                (path.clone(), connection_id.clone(), issue_id.clone());
-            runtime.jira_action_once(path, connection_id, issue_id, action.clone())
-        })
-    }
-
-    fn jira_action_once(
         &self,
         path: PathBuf,
         connection_id: String,

@@ -9,7 +9,6 @@ use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::jobs::retry_superseded;
 use crate::managed::{ManagedBackend, SetupFollowUps};
 use crate::model::{
     AccountAction, AccountField, AccountForm, IntegrationKind, RepositorySettingsModel,
@@ -94,10 +93,7 @@ impl RepositoryView {
         );
         self.integrations.bindings_generation += 1;
         let generation = self.integrations.bindings_generation;
-        let (backend, path, mut refresh) = (backend.clone(), self.path.clone(), refresh);
-        let detecting = retry_superseded(move || {
-            backend.detected_tracker_bindings(path.clone(), std::mem::take(&mut refresh))
-        });
+        let detecting = backend.detected_tracker_bindings(self.path.clone(), refresh);
         self.spawn_guarded_settings_read(
             copy::JOB_LOADING_TRACKER_BINDINGS,
             copy::TRACKER_BINDINGS_LOAD_FAILED,

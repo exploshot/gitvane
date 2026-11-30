@@ -12,6 +12,7 @@ use gpui::{
 
 use super::settings::report_to;
 use crate::atoms::{ActionHandler, SearchInput, split_gutter, split_pane_handle};
+use gpui_component::input::InputState;
 use workspace_runtime::flows;
 
 use crate::agent_run_backend::AgentRunBackend;
@@ -27,8 +28,8 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentRunAction, AgentRunsModel, AgentTaskDraft, AgentsMode, CanvasBounds, DecisionRequest,
     DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
-    Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
-    SplitSide, canvas_centre, step_target,
+    Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunFlowLink, RunRow, Selection,
+    SourceState, SplitSide, canvas_centre, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
@@ -67,6 +68,7 @@ pub struct AgentsView {
     canvas_bounds: CanvasBounds,
     canvas_focus: FocusHandle,
     flow_search: Option<SearchInput>,
+    run_search: Option<SearchInput>,
 }
 
 impl AgentsView {
@@ -101,6 +103,7 @@ impl AgentsView {
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
             canvas_focus: cx.focus_handle(),
             flow_search: None,
+            run_search: None,
         }
     }
 
@@ -268,6 +271,7 @@ impl AgentsView {
     }
 
     fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
+        self.load_flow_link(run_id, cx);
         let work = self.runs_backend.detail(run_id);
         let label = tracked.then_some(copy::JOB_LOADING_AGENT_RUN_DETAIL);
         self.runs_job(
@@ -441,6 +445,18 @@ impl AgentsView {
         );
     }
 
+    fn load_flow_link(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        let work = self.runs_backend.flow_of(run_id);
+        self.runs_job(
+            RunsJob::new(None, copy::AGENT_RUNS_FLOW_LINK_FAILED, copy::AGENT_RUNS_FLOW_LINK_GROUP),
+            work,
+            move |view, execution, _| {
+                view.runs.apply_flow(run_id, execution.map(|execution| RunFlowLink { execution }))
+            },
+            cx,
+        );
+    }
+
     fn run_action(&mut self, action: AgentRunAction, cx: &mut Context<Self>) {
         match action {
             AgentRunAction::SetMode(mode) => {
@@ -454,6 +470,16 @@ impl AgentsView {
                 self.load_detail(run_id, true, cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
+            AgentRunAction::SetDetailTab(tab) => self.runs.set_detail_tab(tab),
+            AgentRunAction::OpenFlowRun => {
+                if let Some(link) = self.runs.flow_link().cloned() {
+                    self.flow_action(FlowAction::Open(link.execution.flow_id.clone()), cx);
+                    if self.model.unsaved_name().is_none() {
+                        self.runs.set_mode(AgentsMode::Flows);
+                        self.model.show_started(link.execution);
+                    }
+                }
+            }
             AgentRunAction::Control(run_id, control) => {
                 if let Some(request) = self.runs.request(run_id, control) {
                     self.run_control(request.run_id, request.revision, request.control, cx);
@@ -1131,26 +1157,42 @@ impl AgentsView {
     }
 }
 
+fn search_state(
+    slot: &mut Option<SearchInput>,
+    placeholder: &'static str,
+    window: &mut Window,
+    cx: &mut Context<AgentsView>,
+    apply: fn(&mut AgentsView, String),
+) -> Entity<InputState> {
+    slot.get_or_insert_with(|| {
+        SearchInput::new(placeholder, window, cx, move |view, query, _, cx| {
+            apply(view, query);
+            cx.notify();
+        })
+    })
+    .state()
+    .clone()
+}
+
 impl Render for AgentsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let flow_search = self
-            .flow_search
-            .get_or_insert_with(|| {
-                SearchInput::new(
-                    copy::FLOWS_SEARCH_PLACEHOLDER,
-                    window,
-                    cx,
-                    |view, query, _, cx| {
-                        view.model.set_text(FlowField::Search, query);
-                        cx.notify();
-                    },
-                )
-            })
-            .state()
-            .clone();
+        let flow_search = search_state(
+            &mut self.flow_search,
+            copy::FLOWS_SEARCH_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.model.set_text(FlowField::Search, query),
+        );
         if let Some(search) = &self.flow_search {
             search.sync(self.model.query(), window, cx);
         }
+        let run_search = search_state(
+            &mut self.run_search,
+            copy::AGENT_RUNS_SEARCH_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.runs.set_query(query),
+        );
         if let (Some(record), Some(definition)) = (self.model.record(), self.model.working()) {
             let area = self.canvas_bounds.get();
             self.canvas.settle(&record.summary.id, (area.width, area.height), definition);
@@ -1204,13 +1246,20 @@ impl Render for AgentsView {
                     .size_full()
                     .child(
                         layout
-                            .child(agent_run_list(&self.runs, now, &on_run_action, width))
+                            .child(agent_run_list(
+                                &self.runs,
+                                now,
+                                &on_run_action,
+                                &run_search,
+                                width,
+                            ))
                             .child(split_gutter(Some(rail_handle)))
                             .child(agent_run_inspector(
                                 &self.runs,
                                 now,
                                 &self.console_scroll,
                                 &on_run_action,
+                                Vec::new(),
                             )),
                     )
                     .children(agent_run_confirmation(&self.runs, &on_run_action))

@@ -101,7 +101,8 @@ pub const AGENT_RUN_FACT_WORKTREE: &str = "Worktree";
 pub const AGENT_RUN_FACT_LEASE: &str = "Lease holder";
 pub const AGENT_RUN_FACT_ISOLATION: &str = "Isolation";
 pub const AGENT_RUN_FACT_ATTEMPT: &str = "Attempt";
-pub const AGENT_RUN_FACT_CREATED: &str = "Created";
+pub const AGENT_RUN_FACT_STARTED: &str = "Started";
+pub const AGENT_RUN_FACT_FLOW: &str = "Flow";
 pub const AGENT_RUN_FACT_UPDATED: &str = "Updated";
 pub const AGENT_RUN_NO_LEASE: &str = "No lease";
 
@@ -128,8 +129,14 @@ pub const AGENT_RUN_CONSOLE_DROPPED_PREFIX: &str = "Earlier lines dropped: ";
 pub const AGENT_RUNS_EMPTY_TITLE: &str = "No agent runs yet";
 pub const AGENT_RUNS_EMPTY: &str =
     "Runs start from a flow. Open Flows, pick one and run it against this repository.";
-pub const AGENT_RUNS_OPEN_FLOWS: &str = "Open flows";
 pub const AGENT_RUNS_NEW: &str = "New";
+pub const AGENT_RUNS_OPEN_FLOW: &str = "Open flow";
+pub const AGENT_RUNS_SEARCH_PLACEHOLDER: &str = "Search runs";
+pub const AGENT_RUNS_NO_MATCHES: &str = "No runs match your search.";
+pub const AGENT_RUN_TAIL_STOPPED: &str = "Stopped by you";
+pub const AGENT_RUN_TAIL_WAITING: &str = "Waiting for a free slot";
+pub const AGENT_RUN_DETAIL_OVERVIEW: &str = "Overview";
+pub const AGENT_RUN_DETAIL_CONSOLE: &str = "Console";
 pub const AGENT_RUNS_NO_REPOSITORY_TITLE: &str = "No repository open";
 pub const AGENT_RUNS_NO_REPOSITORY: &str = "Open a repository to see its agent runs.";
 pub const AGENT_RUNS_SELECTION_MISSING: &str = "No run selected";
@@ -157,6 +164,8 @@ pub const JOB_LOADING_AGENT_RUN_ARTIFACT: &str = "Loading artifact";
 pub const JOB_STARTING_AGENT_RUN: &str = "Starting agent";
 pub const JOB_DECIDING_FLOW: &str = "Applying flow decision";
 
+pub const AGENT_RUNS_FLOW_LINK_GROUP: &str = "agent-runs-flow-link";
+pub const AGENT_RUNS_FLOW_LINK_FAILED: &str = "The flow of this run could not be loaded";
 pub const AGENT_RUNS_LOAD_FAILED: &str = "Agent runs could not be loaded";
 pub const AGENT_RUNS_CONTROL_FAILED: &str = "Run control failed";
 pub const AGENT_RUNS_START_FAILED: &str = "Agent could not be started";

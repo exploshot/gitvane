@@ -122,8 +122,9 @@ pub use account_form::{
     deployment_text, sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
 };
 pub use agent_runs::{
-    AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, LineBuffer, ReplayOutcome,
-    RunControl, RunFact, RunGroup, RunGroupView, RunRow, Selection,
+    AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, DETAIL_TAB_CONSOLE,
+    DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunFact, RunFlowLink, RunGroup,
+    RunGroupView, RunRow, Selection,
 };
 pub use agent_task_draft::{AgentTaskDraft, TASK_KINDS, TaskField, TaskKindOption};
 pub use blame::{BlameCommit, BlameLine, BlameModel};

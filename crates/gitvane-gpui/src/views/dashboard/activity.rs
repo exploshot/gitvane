@@ -7,7 +7,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::ACTIVITY_PANEL_SELECTOR;
-use crate::model::{MultiplanChoice, QueueTarget, RunGroup, RunRow, SourceState};
+use crate::model::{MultiplanChoice, QueueTarget, RunRow, SourceState};
 use crate::molecules::{activity_row, panel_header};
 use crate::theme;
 use gpui_base::v_flex;
@@ -60,9 +60,7 @@ impl DashboardView {
                     .items_center()
                     .gap_2()
                     .child(badge(run.state_label, run.tone))
-                    .when(run.group == RunGroup::Active, |row| {
-                        row.child(progress_bar_indeterminate())
-                    })
+                    .when(run.progress, |row| row.child(progress_bar_indeterminate()))
                     .child(meta_text(SharedString::from(run.age.clone())));
                 activity_row(
                     RUN_SLUG,

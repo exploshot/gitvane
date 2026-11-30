@@ -18,6 +18,7 @@ impl AgentsView {
             work,
             |view| view.rerun_pending = false,
             |view| view.rerun_pending = false,
+            true,
             cx,
         );
     }
@@ -55,7 +56,7 @@ impl AgentsView {
         };
         draft.set_pending(true);
         let work = self.runs_backend.submit(path, submission);
-        self.begin_agent_run(work, |view| view.task = None, |_| {}, cx);
+        self.begin_agent_run(work, |view| view.task = None, |_| {}, false, cx);
     }
 
     fn begin_agent_run(
@@ -63,6 +64,7 @@ impl AgentsView {
         work: RuntimeFuture<AgentRun>,
         on_started: fn(&mut Self),
         on_failed: fn(&mut Self),
+        keeps_task: bool,
         cx: &mut Context<Self>,
     ) {
         self.runs_job(
@@ -71,7 +73,8 @@ impl AgentsView {
                 copy::AGENT_RUNS_START_FAILED,
                 copy::AGENT_RUNS_START_GROUP,
             )
-            .failing(on_failed),
+            .failing(on_failed)
+            .keeping_task(keeps_task),
             work,
             move |view, run, cx| {
                 on_started(view);

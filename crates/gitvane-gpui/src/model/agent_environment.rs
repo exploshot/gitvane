@@ -120,7 +120,7 @@ impl AgentEnvironmentModel {
     }
 
     pub fn busy(&self) -> bool {
-        self.busy
+        self.busy || self.environment_loading
     }
 
     pub fn set_busy(&mut self, busy: bool) {

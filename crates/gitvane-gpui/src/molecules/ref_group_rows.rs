@@ -6,7 +6,9 @@ use gpui::{
     Window, div, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, TooltipExt, count_badge, icon_sized, pressable};
+use crate::atoms::{
+    IconName, IconSize, TooltipExt, count_badge, hover_reveal, icon_sized, pressable,
+};
 use crate::copy;
 use crate::element_ids::{
     ref_folder_id, ref_folder_selector, remote_fetch_id, remote_fetch_selector,
@@ -163,7 +165,7 @@ pub fn stash_row_button(
 pub const STASH_ROW_GROUP: &str = "sidebar-stash-row";
 
 pub fn stash_row_actions(buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
-    div()
+    hover_reveal(div(), STASH_ROW_GROUP, false)
         .absolute()
         .right_0()
         .top_0()
@@ -172,8 +174,6 @@ pub fn stash_row_actions(buttons: impl IntoIterator<Item = Stateful<Div>>) -> Di
         .items_center()
         .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
         .bg(rgb(theme::palette().surface_raised))
-        .opacity(theme::REVEAL_HIDDEN_OPACITY)
-        .group_hover(STASH_ROW_GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
         .children(buttons)
 }
 

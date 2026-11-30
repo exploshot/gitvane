@@ -17,11 +17,11 @@ use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_I
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
-    AnalysisState, CanvasBounds, CheckLog, CommentTarget, ConstellationSession, DiffLayout,
-    DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel, ProviderReviewModel,
-    Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
-    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, canvas_centre, is_browsable,
-    node_file, ownership_window_start, patch_download_name,
+    AnalysisState, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, ConstellationSession,
+    DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel,
+    ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewSideTab,
+    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
+    canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
 };
 use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines, visible_rows};
 use crate::molecules::{CardReview, GapAction};
@@ -34,6 +34,7 @@ use crate::organisms::{
 use crate::picker::picked_save_path;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
+use crate::views::spawn_ci_insights;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::{ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
@@ -87,6 +88,8 @@ pub struct ReviewView {
     check_log_generation: u64,
     check_log_find: Option<SearchInput>,
     check_log_find_focus_pending: bool,
+    ci: Option<CiInsightsBody>,
+    ci_generation: u64,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -132,6 +135,8 @@ impl ReviewView {
             check_log_generation: 0,
             check_log_find: None,
             check_log_find_focus_pending: false,
+            ci: None,
+            ci_generation: 0,
         };
         view.load(cx);
         view.load_constellation(cx);
@@ -901,6 +906,9 @@ impl ReviewView {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.load(cx);
         self.load_constellation(cx);
+        if self.ci.take().is_some() {
+            self.load_ci(cx);
+        }
     }
 
     fn step_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -1062,6 +1070,35 @@ impl ReviewView {
             Ok(None) => {}
             Err(error) => self.report(copy::REVIEW_THREAD_REVEAL_FAILED, &error, cx),
         }
+    }
+
+    fn load_ci(&mut self, cx: &mut Context<Self>) {
+        if self.ci.is_some() {
+            return;
+        }
+        self.ci = Some(CiInsightsBody::Loading);
+        self.ci_generation += 1;
+        let generation = self.ci_generation;
+        let target = self.model.target();
+        let loading = self.runtime.repository_ci_insights(target.repository(), target.number);
+        spawn_ci_insights(
+            self.jobs.clone(),
+            self.messages.clone(),
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if view.ci_generation != generation {
+                    return;
+                }
+                match outcome {
+                    Ok(insights) => view.ci = Some(CiInsightsBody::from_insights(&insights)),
+                    Err(error) => {
+                        view.ci = None;
+                        view.report(copy::REPO_PR_CI_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
     }
 
     fn open_check(&mut self, job_id: &str, cx: &mut Context<Self>) {
@@ -1347,7 +1384,12 @@ impl ReviewView {
             ReviewAction::SubmitReview => self.submit(cx),
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
             ReviewAction::TypeBody(body) => self.type_body(body),
-            ReviewAction::SelectSideTab(tab) => self.model.set_side_tab(tab),
+            ReviewAction::SelectSideTab(tab) => {
+                self.model.set_side_tab(tab);
+                if tab == ReviewSideTab::Checks {
+                    self.load_ci(cx);
+                }
+            }
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
             ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, cx),
             ReviewAction::CloseCheckLog => self.check_log = None,
@@ -1658,6 +1700,7 @@ impl Render for ReviewView {
                     comments_unavailable: self.model.comments_unavailable(),
                     checks: self.model.checks(),
                     checks_unavailable: self.model.checks_unavailable(),
+                    ci: self.ci.as_ref(),
                     check_log: self.check_log.as_ref(),
                     check_log_scroll: &self.check_log_scroll,
                     check_log_find: &check_log_find,

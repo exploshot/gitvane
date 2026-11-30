@@ -15,9 +15,12 @@ use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
+use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
-use super::pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, preview_targets};
+use super::pull_request_preview::{
+    PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
+};
 use super::pull_requests::{
     PillView, PullRequestBarAction, PullRequestRowView, author_text, ci_pill, decision_pill,
     row_detail, row_head, updated_ago,
@@ -277,7 +280,8 @@ pub enum RepositoryPullRequestsAction {
     PickLocal(LocalPullRequestField, String),
     OpenLocal(String),
     Bar(PullRequestBarAction),
-    Preview(PreviewAction),
+    Preview(PreviewSide, PreviewAction),
+    Comparison(ComparisonAction),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -332,6 +336,7 @@ pub struct RepositoryPullRequestsModel {
     bar: PullRequestBarState,
     local_form: LocalPullRequestForm,
     preview: PreviewModel,
+    comparison: PreviewComparison,
     filter: PullRequestFilter,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
 }
@@ -402,16 +407,41 @@ impl RepositoryPullRequestsModel {
         &mut self.bar
     }
 
-    pub fn preview(&self) -> &PreviewModel {
-        &self.preview
-    }
-
     pub fn preview_mut(&mut self) -> &mut PreviewModel {
         &mut self.preview
     }
 
+    pub fn preview_side(&self, side: PreviewSide) -> &PreviewModel {
+        match side {
+            PreviewSide::Head => &self.preview,
+            PreviewSide::Base => self.comparison.base(),
+        }
+    }
+
+    pub fn preview_side_mut(&mut self, side: PreviewSide) -> &mut PreviewModel {
+        match side {
+            PreviewSide::Head => &mut self.preview,
+            PreviewSide::Base => self.comparison.base_mut(),
+        }
+    }
+
+    pub fn comparison_mut(&mut self) -> &mut PreviewComparison {
+        &mut self.comparison
+    }
+
     pub fn preview_panel(&self) -> Option<PreviewPanelView> {
         self.preview.panel(self.selected)
+    }
+
+    pub fn comparison_view(&self) -> Option<ComparisonView> {
+        let number = self.selected?;
+        self.comparison.view(number, self.preview.target(number)?)
+    }
+
+    fn clear_preview(&mut self) {
+        self.preview.set_targets(HashMap::new());
+        self.comparison.close();
+        self.comparison.set_bases(HashMap::new());
     }
 
     pub fn close(&mut self) {
@@ -524,7 +554,7 @@ impl RepositoryPullRequestsModel {
         self.deselect();
         self.filter = PullRequestFilter::default();
         self.state_views.clear();
-        self.preview.set_targets(HashMap::new());
+        self.clear_preview();
     }
 
     pub fn finish_sync(&mut self) -> Option<ProviderRepository> {
@@ -561,7 +591,7 @@ impl RepositoryPullRequestsModel {
         self.sync_wanted = false;
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
             self.state_views.clear();
-            self.preview.set_targets(HashMap::new());
+            self.clear_preview();
         }
         self.body = Some(match loaded {
             RepositoryPullRequests::NotLinked(reason) => RepositoryPullRequestsBody::Notice {
@@ -609,7 +639,9 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|item| linked_row(item, &linked.repository, now_seconds))
             .collect::<Result<Vec<_>>>()?;
-        self.preview.set_targets(preview_targets(&linked.page.items)?);
+        let (targets, bases) = preview_inputs(&linked.page.items)?;
+        self.preview.set_targets(targets);
+        self.comparison.set_bases(bases);
         self.repository = Some(linked.repository.clone());
         self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(LinkedView {
@@ -680,7 +712,9 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|item| linked_row(item, repository, now_seconds))
             .collect::<Result<Vec<_>>>()?;
-        self.preview.extend_targets(preview_targets(&page.items)?);
+        let (targets, bases) = preview_inputs(&page.items)?;
+        self.preview.extend_targets(targets);
+        self.comparison.extend_bases(bases);
         view.rows.extend(rows);
         view.page = page.page;
         view.has_more = has_more(page);

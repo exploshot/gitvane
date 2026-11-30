@@ -6,19 +6,19 @@ use gpui::{
     MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_types::provider::ProviderRepository;
-use shared_types::{BranchRef, CiInsights, RefKind};
+use shared_types::{BranchRef, RefKind};
 
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{SearchKey, search_key, typing_in_field};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REPO_PR_SEARCH_ID};
-use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
+use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardMove, EscapeStep, PreviewAction, PullRequestBarAction, PullRequestBarEffect,
+    CardMove, EscapeStep, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect,
     PullRequestCommand, PullRequestKey, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositorySettingsTab, RepositorySubview, ci_unavailable_line, escape_step, sync_outcome,
+    RepositorySettingsTab, RepositorySubview, escape_step, sync_outcome,
 };
 use crate::organisms::{
     PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
@@ -26,14 +26,7 @@ use crate::organisms::{
     repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
-use crate::views::{pull_request_command_work, spawn_pull_request_command};
-
-fn ci_job_outcome(insights: &CiInsights) -> JobOutcome {
-    match insights {
-        CiInsights::Ready(_) => JobOutcome::Finished,
-        CiInsights::Unavailable { reason } => JobOutcome::Unavailable(ci_unavailable_line(*reason)),
-    }
-}
+use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 
 impl RepositoryView {
     pub(super) fn pull_requests_action(
@@ -54,7 +47,10 @@ impl RepositoryView {
                     self.load_ci_insights(repository, number, cx);
                 }
             }
-            RepositoryPullRequestsAction::Preview(action) => self.preview_action(action, cx),
+            RepositoryPullRequestsAction::Preview(side, action) => {
+                self.preview_action(side, action, cx)
+            }
+            RepositoryPullRequestsAction::Comparison(action) => self.comparison_action(action, cx),
             RepositoryPullRequestsAction::RefreshCi => {
                 if let Some((repository, number)) = self.repository_pull_requests.refresh_ci() {
                     self.load_ci_insights(repository, number, cx);
@@ -183,7 +179,7 @@ impl RepositoryView {
             return;
         }
         if let Some(number) = self.repository_pull_requests.preview_mut().take_requested() {
-            self.preview_action(PreviewAction::Open(number), cx);
+            self.preview_action(PreviewSide::Head, PreviewAction::Open(number), cx);
         }
     }
 
@@ -384,32 +380,19 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let loading = self.runtime.repository_ci_insights(repository, number);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track_classified(
-                &jobs,
-                &messages,
-                copy::JOB_LOADING_CI_INSIGHTS,
-                loading,
-                ci_job_outcome,
-                cx,
-            )
-            .await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(insights) => view.repository_pull_requests.apply_ci(number, &insights),
-                        Err(error) => {
-                            view.repository_pull_requests.fail_ci(number);
-                            view.report_operation_error(copy::REPO_PR_CI_FAILED, &error, cx);
-                        }
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        spawn_ci_insights(
+            self.jobs.clone(),
+            self.messages.clone(),
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(insights) => view.repository_pull_requests.apply_ci(number, &insights),
+                Err(error) => {
+                    view.repository_pull_requests.fail_ci(number);
+                    view.report_operation_error(copy::REPO_PR_CI_FAILED, &error, cx);
+                }
+            },
+        );
     }
 
     pub(super) fn pull_requests_panel(
@@ -504,12 +487,14 @@ impl RepositoryView {
     pub(super) fn pull_request_detail_surface(&self, cx: &mut Context<Self>) -> Div {
         let model = &self.repository_pull_requests;
         let preview = model.preview_panel();
+        let comparison = model.comparison_view();
         let body = match model.selected_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
                     row,
                     ci: model.ci(),
                     preview: preview.as_ref(),
+                    comparison: comparison.as_ref(),
                     bar: model.bar().view(true),
                     confirmation: model.bar().confirmation(row),
                 },

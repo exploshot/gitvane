@@ -26,6 +26,21 @@ pub enum PreviewOpenRefusal {
     Missing,
 }
 
+impl PreviewOpenRefusal {
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Busy => copy::PREVIEW_BUSY,
+            Self::Missing => copy::REVIEW_PREVIEW_TARGET_MISSING,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewSide {
+    Head,
+    Base,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewAction {
     Open(u64),
@@ -152,18 +167,22 @@ fn log_tail(session: &PreviewSession) -> Vec<String> {
     lines
 }
 
-pub fn preview_targets(items: &[NormalizedPullRequest]) -> Result<HashMap<u64, PreviewTarget>> {
-    items
-        .iter()
-        .map(|item| {
-            let number = u64::try_from(item.number).map_err(|_| Error::Validation {
-                reason: copy::REPO_PR_NUMBER_INVALID.to_owned(),
-            })?;
-            let target =
-                PreviewTarget { pull_request_id: item.id.clone(), revision: item.head_oid.clone() };
-            Ok((number, target))
-        })
-        .collect()
+pub type PreviewInputs = (HashMap<u64, PreviewTarget>, HashMap<u64, String>);
+
+pub fn preview_inputs(items: &[NormalizedPullRequest]) -> Result<PreviewInputs> {
+    let mut targets = HashMap::new();
+    let mut bases = HashMap::new();
+    for item in items {
+        let number = u64::try_from(item.number)
+            .map_err(|_| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
+        let target =
+            PreviewTarget { pull_request_id: item.id.clone(), revision: item.head_oid.clone() };
+        targets.insert(number, target);
+        if let Some(base) = &item.base_oid {
+            bases.insert(number, base.clone());
+        }
+    }
+    Ok((targets, bases))
 }
 
 #[derive(Default)]
@@ -189,6 +208,10 @@ impl PreviewModel {
 
     pub fn extend_targets(&mut self, targets: HashMap<u64, PreviewTarget>) {
         self.targets.extend(targets);
+    }
+
+    pub fn target(&self, number: u64) -> Option<&PreviewTarget> {
+        self.targets.get(&number)
     }
 
     pub fn close(&mut self) {
@@ -217,7 +240,7 @@ impl PreviewModel {
         if self.busy {
             return Err(PreviewOpenRefusal::Busy);
         }
-        let target = self.targets.get(&number).ok_or(PreviewOpenRefusal::Missing)?.clone();
+        let target = self.target(number).ok_or(PreviewOpenRefusal::Missing)?.clone();
         self.number = Some(number);
         self.body = Some(PreviewBody::Opening);
         self.busy = true;

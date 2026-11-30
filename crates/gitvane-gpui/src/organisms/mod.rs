@@ -47,6 +47,7 @@ mod multiplan;
 mod multiplan_panel;
 mod node_canvas;
 mod operations;
+mod preview_comparison_panel;
 mod provider_review;
 mod pull_request_browser;
 mod pull_request_centre;
@@ -82,7 +83,7 @@ pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
 pub use agent_run_inspector::{agent_run_confirmation, agent_run_inspector};
 pub use agent_run_list::{agent_mode_header, agent_run_list};
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
-pub use ci_insights::ci_insights_panel;
+pub use ci_insights::{ci_insights_content, ci_insights_panel};
 pub use code_search::{CodeSearchHandlers, code_search_panel};
 pub use command_palette::{PickHandler, command_palette};
 pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
@@ -149,6 +150,7 @@ pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions,
 };
+pub use preview_comparison_panel::preview_comparison_panel;
 pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };

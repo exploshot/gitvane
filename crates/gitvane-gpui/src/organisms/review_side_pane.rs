@@ -24,14 +24,15 @@ use crate::element_ids::{
     review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    AnalysisState, CheckLog, CheckLogPhase, DraftPhase, DraftRecovery, DraftRecoveryAction,
-    OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewIntent,
-    ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
+    AnalysisState, CheckLog, CheckLogPhase, CiInsightsBody, DraftPhase, DraftRecovery,
+    DraftRecoveryAction, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
+    ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
 };
 use crate::molecules::{
     CentreTabView, FindBarHandlers, centre_bar, centre_tab, empty_state, find_bar,
     ownership_section,
 };
+use crate::organisms::ci_insights_content;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::theme;
 use gpui_base::v_flex;
@@ -44,6 +45,7 @@ pub struct ReviewSide<'a> {
     pub comments_unavailable: bool,
     pub checks: &'a [ReviewCheck],
     pub checks_unavailable: bool,
+    pub ci: Option<&'a CiInsightsBody>,
     pub check_log: Option<&'a CheckLog>,
     pub check_log_scroll: &'a ScrollHandle,
     pub check_log_find: &'a Entity<InputState>,
@@ -367,15 +369,18 @@ fn check_log_body(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHand
 
 fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let body = v_flex().gap_3().p_3();
+    let trends = props.ci.map(|ci| {
+        v_flex().gap_2().child(section_title(copy::CI_TITLE)).child(ci_insights_content(ci))
+    });
     if props.checks.is_empty() {
         let line = if props.checks_unavailable {
             copy::REVIEW_CHECKS_UNAVAILABLE
         } else {
             copy::REVIEW_CHECKS_EMPTY
         };
-        return body.child(empty_state(line, None, REVIEW_CHECKS_EMPTY_SELECTOR));
+        return body.child(empty_state(line, None, REVIEW_CHECKS_EMPTY_SELECTOR)).children(trends);
     }
-    ReviewCheckState::ORDERED.iter().fold(body, |body, state| {
+    let grouped = ReviewCheckState::ORDERED.iter().fold(body, |body, state| {
         let members: Vec<(usize, &ReviewCheck)> =
             props.checks.iter().enumerate().filter(|(_, check)| check.state == *state).collect();
         if members.is_empty() {
@@ -387,7 +392,8 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
                 .child(group_header(check_title(*state), members.len()))
                 .children(members.iter().map(|(index, check)| check_row(*index, check, on_action))),
         )
-    })
+    });
+    grouped.children(trends)
 }
 
 fn intent_section(intent: &ReviewIntent) -> Div {

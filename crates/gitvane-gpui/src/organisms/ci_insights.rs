@@ -17,14 +17,17 @@ fn report(view: &CiReadyView) -> Div {
         .child(ci_slow_table(&view.slowest))
 }
 
+pub fn ci_insights_content(body: &CiInsightsBody) -> Div {
+    match body {
+        CiInsightsBody::Loading | CiInsightsBody::Unavailable => div(),
+        CiInsightsBody::Ready(view) => report(view),
+    }
+}
+
 pub fn ci_insights_panel(
     body: &CiInsightsBody,
     on_action: &ActionHandler<RepositoryPullRequestsAction>,
 ) -> Div {
-    let content = match body {
-        CiInsightsBody::Loading | CiInsightsBody::Unavailable => div(),
-        CiInsightsBody::Ready(view) => report(view),
-    };
     div()
         .debug_selector(|| CI_PANEL_SELECTOR.to_owned())
         .flex()
@@ -47,5 +50,5 @@ pub fn ci_insights_panel(
                     action_click(on_action, RepositoryPullRequestsAction::RefreshCi),
                 )),
         )
-        .child(content)
+        .child(ci_insights_content(body))
 }

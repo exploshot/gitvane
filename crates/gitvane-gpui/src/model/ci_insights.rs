@@ -3,6 +3,7 @@ use shared_types::{
 };
 
 use crate::copy;
+use crate::jobs::JobOutcome;
 use crate::model::times::fetched_label;
 
 const MILLIS_PER_SECOND: i64 = 1_000;
@@ -109,5 +110,12 @@ impl CiInsightsBody {
             CiInsights::Ready(report) => Self::Ready(ready_view(report)),
             CiInsights::Unavailable { .. } => Self::Unavailable,
         }
+    }
+}
+
+pub fn ci_job_outcome(insights: &CiInsights) -> JobOutcome {
+    match insights {
+        CiInsights::Ready(_) => JobOutcome::Finished,
+        CiInsights::Unavailable { reason } => JobOutcome::Unavailable(ci_unavailable_line(*reason)),
     }
 }

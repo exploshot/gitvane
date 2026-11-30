@@ -14,14 +14,14 @@ use crate::element_ids::{
     REPO_PR_OPEN_BROWSER_ID,
 };
 use crate::model::{
-    CiInsightsBody, ManagementConfirmation, PreviewPanelView, PullRequestBarAction,
-    PullRequestBarView, PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction,
-    ReviewTarget, control_block, initials, state_pill,
+    CiInsightsBody, ComparisonView, ManagementConfirmation, PreviewPanelView, PreviewSide,
+    PullRequestBarAction, PullRequestBarView, PullRequestControl, PullRequestRowView,
+    RepositoryPullRequestsAction, ReviewTarget, control_block, initials, state_pill,
 };
 use crate::molecules::{control_button, empty_state, pull_request_action_bar};
 use crate::organisms::{
     RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, modal_frame,
-    pr_preview_panel,
+    pr_preview_panel, preview_comparison_panel,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -30,6 +30,7 @@ pub struct PullRequestDetail<'a> {
     pub row: &'a PullRequestRowView,
     pub ci: Option<&'a CiInsightsBody>,
     pub preview: Option<&'a PreviewPanelView>,
+    pub comparison: Option<&'a ComparisonView>,
     pub bar: PullRequestBarView,
     pub confirmation: Option<ManagementConfirmation>,
 }
@@ -251,7 +252,14 @@ pub fn pull_request_detail(
         div()
             .children(sections(row, &detail.bar, on_action))
             .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
-            .children(detail.preview.map(|preview| pr_preview_panel(preview, on_action))),
+            .children(
+                detail
+                    .preview
+                    .map(|preview| pr_preview_panel(preview, PreviewSide::Head, on_action)),
+            )
+            .children(
+                detail.comparison.map(|comparison| preview_comparison_panel(comparison, on_action)),
+            ),
     )
     .children(detail.confirmation.as_ref().map(|text| action_confirmation(text, on_action)))
     .into_any_element()

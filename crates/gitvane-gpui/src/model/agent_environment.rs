@@ -2,7 +2,7 @@ use shared_types::account_registry::AccountRegistry;
 use workspace_runtime::agent_environment::{AgentEnvironmentStatus, AgentHostApprovalStatus};
 
 use super::ManagedRow;
-use super::load_gate::{Begin, LoadGate};
+use super::load_gate::{Begin, PanelGate};
 use super::managed::row;
 use crate::copy;
 use crate::messages::escape_control;
@@ -46,8 +46,8 @@ pub struct PoolSnapshot {
 
 #[derive(Debug, Default)]
 pub struct AgentEnvironmentModel {
-    environment: LoadGate<(AgentEnvironmentStatus, AgentHostApprovalStatus), ()>,
-    pub pool: LoadGate<PoolSnapshot, ()>,
+    environment: PanelGate<(AgentEnvironmentStatus, AgentHostApprovalStatus), ()>,
+    pub pool: PanelGate<PoolSnapshot, ()>,
     busy: bool,
     approving: bool,
 }
@@ -66,10 +66,6 @@ impl AgentEnvironmentModel {
         self.environment.ready().is_none() && !self.busy()
     }
 
-    pub fn pool_idle(&self) -> bool {
-        !self.pool.loading()
-    }
-
     pub fn begin_environment(&mut self) -> bool {
         self.environment.begin(()) != Begin::Deferred
     }
@@ -86,8 +82,8 @@ impl AgentEnvironmentModel {
         self.environment.fail(Some(()));
     }
 
-    pub fn begin_pool(&mut self) {
-        self.pool.begin(());
+    pub fn begin_pool(&mut self) -> bool {
+        self.pool.begin(()) != Begin::Deferred
     }
 
     pub fn apply_pool(&mut self, registry: &AccountRegistry, concurrency: usize) {

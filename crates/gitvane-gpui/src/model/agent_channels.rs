@@ -13,7 +13,7 @@ use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::escape_control;
 
-use super::load_gate::LoadGate;
+use super::load_gate::PanelGate;
 use super::{ConsequenceView, ManagementConfirmation, RunFact};
 
 pub const DETAIL_TAB_BUS: &str = "bus";
@@ -91,8 +91,8 @@ pub struct CallRow {
 #[derive(Default)]
 pub struct AgentChannelsModel {
     run: Option<AgentRunId>,
-    pub bus: LoadGate<Option<RunBusSnapshot>>,
-    pub tooling: LoadGate<RunToolingSnapshot>,
+    pub bus: PanelGate<Option<RunBusSnapshot>>,
+    pub tooling: PanelGate<RunToolingSnapshot>,
     pending: Option<ChannelAction>,
     preview: Option<RunToolGrantPreview>,
     selected_tools: Vec<GitVaneTool>,

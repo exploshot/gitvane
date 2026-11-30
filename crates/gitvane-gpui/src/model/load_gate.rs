@@ -8,27 +8,27 @@ pub enum Begin {
 }
 
 #[derive(Debug)]
-pub struct LoadGate<T, K = AgentRunId> {
+pub struct PanelGate<T, K = AgentRunId> {
     value: Option<T>,
     failed: bool,
     loading: Option<K>,
     again: bool,
 }
 
-impl<T, K> Default for LoadGate<T, K> {
+impl<T, K> Default for PanelGate<T, K> {
     fn default() -> Self {
         Self { value: None, failed: false, loading: None, again: false }
     }
 }
 
-impl<T, K: Copy + PartialEq> LoadGate<T, K> {
+impl<T, K: PartialEq> PanelGate<T, K> {
     pub fn begin(&mut self, key: K) -> Begin {
         if self.loading.is_some() {
             self.again = true;
             return Begin::Deferred;
         }
         self.loading = Some(key);
-        if self.value.is_none() { Begin::First } else { Begin::Refresh }
+        if self.value.is_none() && !self.failed { Begin::First } else { Begin::Refresh }
     }
 
     pub fn fail(&mut self, current: Option<K>) {

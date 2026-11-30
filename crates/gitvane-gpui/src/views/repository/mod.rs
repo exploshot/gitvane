@@ -1681,14 +1681,24 @@ impl RepositoryView {
     }
 
     fn compare_with_current(&mut self, cx: &mut Context<Self>) {
+        self.compare_with_head(self.graph_selected.clone(), cx);
+    }
+
+    fn compare_with_head(&mut self, target: Option<String>, cx: &mut Context<Self>) -> bool {
         let head = self.working.head_sha().map(str::to_owned);
-        match (head, self.graph_selected.clone()) {
-            (Some(head), Some(selected)) => self.load_short_compare(head, selected, cx),
-            _ => self
-                .messages
-                .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_COMMIT, None, cx)),
-        }
+        let compared = match (head, target) {
+            (Some(head), Some(target)) => {
+                self.load_short_compare(head, target, cx);
+                true
+            }
+            _ => {
+                self.messages
+                    .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_COMMIT, None, cx));
+                false
+            }
+        };
         cx.notify();
+        compared
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {

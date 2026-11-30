@@ -244,9 +244,9 @@ impl RepositoryView {
     }
 
     fn compare_commit_with_head(&mut self, sha: String, cx: &mut Context<Self>) {
-        self.graph_selected = Some(sha);
-        self.compare_with_current(cx);
-        self.open_diff(cx);
+        if self.compare_with_head(Some(sha), cx) {
+            self.open_diff(cx);
+        }
     }
 
     fn preview_stash(&mut self, oid: String, cx: &mut Context<Self>) {

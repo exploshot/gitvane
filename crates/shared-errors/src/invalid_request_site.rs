@@ -64,6 +64,7 @@ pub enum InvalidRequestSite {
     LocalTaskRefInvalid,
     RunKindUnsupported,
     ConflictBundleKindMismatch,
+    FlowOwnedRerun,
 }
 
 impl InvalidRequestSite {
@@ -128,6 +129,7 @@ impl InvalidRequestSite {
         Self::LocalTaskRefInvalid,
         Self::RunKindUnsupported,
         Self::ConflictBundleKindMismatch,
+        Self::FlowOwnedRerun,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -192,6 +194,7 @@ impl InvalidRequestSite {
             Self::LocalTaskRefInvalid => "local_task_ref_invalid",
             Self::RunKindUnsupported => "run_kind_unsupported",
             Self::ConflictBundleKindMismatch => "conflict_bundle_kind_mismatch",
+            Self::FlowOwnedRerun => "flow_owned_rerun",
         }
     }
 }

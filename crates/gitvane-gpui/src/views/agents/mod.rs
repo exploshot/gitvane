@@ -23,7 +23,7 @@ use crate::element_ids::{
 };
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
@@ -233,7 +233,7 @@ impl AgentsView {
                                 MessageKind::AgentRunFailed,
                                 None,
                                 job.failure,
-                                error.to_string(),
+                                failure_detail(&error),
                                 cx,
                             );
                         }

@@ -5372,6 +5372,28 @@ impl RunServices {
         self.reconcile_idle_flow_run(record).await
     }
 
+    pub async fn rerun_request(&self, run_id: AgentRunId) -> Result<AgentRunRequest> {
+        let record = self.store.get_agent_run(run_id).await?;
+        self.admit_record(&record)?;
+        if !matches!(record.run.state, RunState::Completed | RunState::Failed | RunState::Cancelled)
+        {
+            return Err(invalid_transition(record.run.state, RunState::Queued));
+        }
+        let (Some(input), Some(repository_path)) = (record.input, record.source_worktree_path)
+        else {
+            return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
+        };
+        AgentRunRequest::new(
+            AgentRunId::generate()?,
+            repository_path,
+            record.run.kind,
+            record.task_ref,
+            record.run.required_isolation,
+            input,
+        )?
+        .with_origin(record.run.display_name, record.run.provider, record.run.ticket_ref)
+    }
+
     pub(crate) async fn settle_flow_local_tasks(
         &self,
         execution: &shared_types::flow::FlowExecution,

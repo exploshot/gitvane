@@ -93,29 +93,19 @@ pub struct AgentTaskDraft {
     branch: String,
     base: String,
     head: String,
-    rerun: bool,
     pending: bool,
 }
 
 impl AgentTaskDraft {
     pub fn blank() -> Self {
-        Self::new(String::new(), false)
-    }
-
-    pub fn rerun(title: String) -> Self {
-        Self::new(title, true)
-    }
-
-    fn new(title: String, rerun: bool) -> Self {
         Self {
-            title,
+            title: String::new(),
             instructions: String::new(),
             kind: TaskKind::Feature,
             review_target_kind: ReviewTargetKind::Branch,
             branch: String::new(),
             base: String::new(),
             head: String::new(),
-            rerun,
             pending: false,
         }
     }
@@ -144,10 +134,6 @@ impl AgentTaskDraft {
 
     pub fn can_start(&self) -> bool {
         !self.pending && self.blocker().is_none()
-    }
-
-    pub fn is_rerun(&self) -> bool {
-        self.rerun
     }
 
     pub fn text(&self, field: TaskField) -> &str {

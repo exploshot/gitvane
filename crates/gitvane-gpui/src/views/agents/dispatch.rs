@@ -3,14 +3,23 @@ use gpui::Context;
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
-use crate::model::{AgentTaskDraft, ReviewTargetKind, TaskField, TaskKind};
-use shared_types::AgentRunId;
+use crate::model::{ReviewTargetKind, TaskField, TaskKind};
+use crate::runtime::RuntimeFuture;
+use shared_types::{AgentRun, AgentRunId};
 
 impl AgentsView {
-    pub(super) fn begin_rerun(&mut self, run_id: AgentRunId) {
-        if let Some(title) = self.runs.title_of(run_id) {
-            self.task = Some(AgentTaskDraft::rerun(title));
+    pub(super) fn rerun(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        if self.rerun_pending {
+            return;
         }
+        self.rerun_pending = true;
+        let work = self.runs_backend.rerun(run_id);
+        self.begin_agent_run(
+            work,
+            |view| view.rerun_pending = false,
+            |view| view.rerun_pending = false,
+            cx,
+        );
     }
 
     pub(super) fn release_task(&mut self) {
@@ -46,15 +55,26 @@ impl AgentsView {
         };
         draft.set_pending(true);
         let work = self.runs_backend.submit(path, submission);
+        self.begin_agent_run(work, |view| view.task = None, |_| {}, cx);
+    }
+
+    fn begin_agent_run(
+        &mut self,
+        work: RuntimeFuture<AgentRun>,
+        on_started: fn(&mut Self),
+        on_failed: fn(&mut Self),
+        cx: &mut Context<Self>,
+    ) {
         self.runs_job(
             RunsJob::new(
                 Some(copy::JOB_STARTING_AGENT_RUN),
                 copy::AGENT_RUNS_START_FAILED,
                 copy::AGENT_RUNS_START_GROUP,
-            ),
+            )
+            .failing(on_failed),
             work,
-            |view, run, cx| {
-                view.task = None;
+            move |view, run, cx| {
+                on_started(view);
                 let run_id = run.run_id;
                 view.runs.apply_run(run);
                 view.runs.select(run_id);

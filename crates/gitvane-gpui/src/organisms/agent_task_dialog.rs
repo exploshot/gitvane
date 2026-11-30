@@ -60,7 +60,7 @@ fn task_field(
             edit_action(on_action, move |text| AgentRunAction::EditTask(field, text)),
         )
         .multiline_when(field == TaskField::Instructions, theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX)
-        .autofocus((field == TaskField::Instructions) == draft.is_rerun()),
+        .autofocus(field == TaskField::Title),
     )
 }
 
@@ -132,12 +132,10 @@ fn task_panel(
     repository: &Path,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
-    let title =
-        if draft.is_rerun() { copy::AGENT_RUN_CONTROL_RUN_AGAIN } else { copy::AGENT_TASK_TITLE };
     surface(SurfaceVariant::Menu)
         .debug_selector(|| AGENT_TASK_DIALOG_SELECTOR.to_owned())
         .gap_2()
-        .child(section_title(title))
+        .child(section_title(copy::AGENT_TASK_TITLE))
         .child(inspector_field_row(
             copy::AGENT_RUN_FACT_REPOSITORY,
             repository.display().to_string(),

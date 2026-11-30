@@ -63,6 +63,7 @@ pub struct AgentsView {
     repository: Option<PathBuf>,
     shown: bool,
     poll_in_flight: bool,
+    rerun_pending: bool,
     reload: ReloadState,
     reload_generation: u64,
     epoch: u64,
@@ -102,6 +103,7 @@ impl AgentsView {
             repository: None,
             shown: false,
             poll_in_flight: false,
+            rerun_pending: false,
             reload: ReloadState::default(),
             reload_generation: 0,
             epoch: 0,
@@ -150,6 +152,7 @@ impl AgentsView {
             self.task = None;
             self.epoch += 1;
             self.poll_in_flight = false;
+            self.rerun_pending = false;
             self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());
@@ -461,7 +464,7 @@ impl AgentsView {
                 self.runs_backend.resume(run_id, revision)
             }
             RunControl::Cancel => self.runs_backend.cancel(run_id, revision),
-            RunControl::RunAgain => return self.begin_rerun(run_id),
+            RunControl::RunAgain => return self.rerun(run_id, cx),
         };
         self.runs_job(
             RunsJob::new(

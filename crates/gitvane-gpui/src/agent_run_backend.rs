@@ -310,6 +310,13 @@ impl AgentRunBackend {
         self.with_services(move |services| async move { services.resume(run_id, revision).await })
     }
 
+    pub fn rerun(&self, run_id: AgentRunId) -> RuntimeFuture<AgentRun> {
+        self.with_services(move |services| async move {
+            let request = services.rerun_request(run_id).await?;
+            submit_agent_run(&services, request).await
+        })
+    }
+
     pub fn cancel(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move { services.cancel(run_id, revision).await })
     }

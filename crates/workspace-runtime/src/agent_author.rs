@@ -205,6 +205,9 @@ fn validate_author_title(title: &str) -> Result<()> {
 
 pub fn author_task_ref(target_sha: &str, title: &str) -> Result<String> {
     validate_oid(target_sha)?;
+    if title.len() > MAX_AUTHOR_TITLE_BYTES {
+        return Err(invalid_task_ref());
+    }
     validate_author_title(title)?;
     Ok(format!("{NEW_AUTHOR_PREFIX}{target_sha}:{title}"))
 }

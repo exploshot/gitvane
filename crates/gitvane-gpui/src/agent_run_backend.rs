@@ -17,7 +17,7 @@ use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
 use tokio::runtime::Handle;
-use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BUS_RECENT_PAGE_CURSOR};
+use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BUS_RECENT_PAGE_CURSOR, BusService};
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::flow_service;
@@ -93,6 +93,18 @@ impl AgentRunBackend {
         })
     }
 
+    fn with_bus<T, Operation, Pending>(&self, operation: Operation) -> RuntimeFuture<T>
+    where
+        T: Send + 'static,
+        Operation: FnOnce(Arc<RunServices>, BusService) -> Pending + Send + 'static,
+        Pending: Future<Output = Result<T>> + Send + 'static,
+    {
+        self.with_services(move |services| async move {
+            let bus = services.bus().cloned().ok_or_else(host_unavailable)?;
+            operation(services, bus).await
+        })
+    }
+
     pub fn bus_snapshot(&self, run_id: AgentRunId) -> RuntimeFuture<Option<RunBusSnapshot>> {
         self.with_services(move |services| async move {
             let Some(bus) = services.bus().cloned() else {
@@ -104,7 +116,19 @@ impl AgentRunBackend {
                 after_seq: BUS_RECENT_PAGE_CURSOR,
                 limit: BUS_MAX_PAGE,
             };
-            let conversation = bus.gui_conversation_page(recent).await?.rows;
+            let thread = format!("steer-{}", run_id.to_hex());
+            let principals: Vec<_> =
+                mailboxes.iter().map(|mailbox| mailbox.principal_id.clone()).collect();
+            let conversation = bus
+                .gui_conversation_page(recent)
+                .await?
+                .rows
+                .into_iter()
+                .filter(|entry| {
+                    entry.message.thread_id.0 == thread
+                        || principals.contains(&entry.message.sender)
+                })
+                .collect();
             let mut held = Vec::new();
             for mailbox in mailboxes.iter().filter(|mailbox| mailbox.mode == MailboxMode::Hold) {
                 let request = BusPageRequest {
@@ -126,8 +150,7 @@ impl AgentRunBackend {
         body: String,
         idempotency_key: String,
     ) -> RuntimeFuture<()> {
-        self.with_services(move |services| async move {
-            let bus = services.bus().cloned().ok_or_else(host_unavailable)?;
+        self.with_bus(move |_, bus| async move {
             bus.send_gui(SendBusMessageRequest {
                 thread_id: BusThreadId(format!("steer-{}", run_id.to_hex())),
                 recipients,
@@ -147,8 +170,7 @@ impl AgentRunBackend {
         principal: BusPrincipalId,
         mode: MailboxMode,
     ) -> RuntimeFuture<()> {
-        self.with_services(move |services| async move {
-            let bus = services.bus().cloned().ok_or_else(host_unavailable)?;
+        self.with_bus(move |services, bus| async move {
             services.set_run_bus_mailbox_mode(bus, run_id, principal, mode).await
         })
     }
@@ -158,10 +180,10 @@ impl AgentRunBackend {
         run_id: AgentRunId,
         principal: BusPrincipalId,
         delivery_id: BusDeliveryId,
-    ) -> RuntimeFuture<bool> {
-        self.with_services(move |services| async move {
-            let bus = services.bus().cloned().ok_or_else(host_unavailable)?;
-            services.release_held_run_bus_delivery(bus, run_id, principal, delivery_id).await
+    ) -> RuntimeFuture<()> {
+        self.with_bus(move |services, bus| async move {
+            services.release_held_run_bus_delivery(bus, run_id, principal, delivery_id).await?;
+            Ok(())
         })
     }
 
@@ -183,9 +205,11 @@ impl AgentRunBackend {
         &self,
         path: String,
         run_id: AgentRunId,
+        live: bool,
     ) -> RuntimeFuture<RunToolingSnapshot> {
         self.with_tooling(move |tooling| async move {
-            let status = tooling.get_tooling_configuration_status(&path, Some(run_id)).await?;
+            let status =
+                tooling.get_tooling_configuration_status(&path, live.then_some(run_id)).await?;
             let calls = tooling.list_run_tool_calls(&path, run_id).await?;
             Ok(RunToolingSnapshot { status, calls })
         })
@@ -206,16 +230,18 @@ impl AgentRunBackend {
         path: String,
         run_id: AgentRunId,
         tools: Vec<GitVaneTool>,
-    ) -> RuntimeFuture<RunToolGrant> {
+    ) -> RuntimeFuture<()> {
         self.with_tooling(move |tooling| async move {
-            tooling.approve_run_tool_grant(&path, run_id, &tools).await
+            tooling.approve_run_tool_grant(&path, run_id, &tools).await?;
+            Ok(())
         })
     }
 
-    pub fn tool_scope(&self, scope: ToolApprovalScope) -> RuntimeFuture<ToolApprovalScope> {
-        self.with_tooling(
-            move |tooling| async move { tooling.set_tool_approval_scope(scope).await },
-        )
+    pub fn tool_scope(&self, scope: ToolApprovalScope) -> RuntimeFuture<()> {
+        self.with_tooling(move |tooling| async move {
+            tooling.set_tool_approval_scope(scope).await?;
+            Ok(())
+        })
     }
 
     pub fn tool_activation(
@@ -224,9 +250,10 @@ impl AgentRunBackend {
         server_id: String,
         definition_digest: String,
         active: bool,
-    ) -> RuntimeFuture<McpServerActivation> {
+    ) -> RuntimeFuture<()> {
         self.with_tooling(move |tooling| async move {
-            tooling.set_mcp_server_activation(&path, server_id, definition_digest, active).await
+            tooling.set_mcp_server_activation(&path, server_id, definition_digest, active).await?;
+            Ok(())
         })
     }
 

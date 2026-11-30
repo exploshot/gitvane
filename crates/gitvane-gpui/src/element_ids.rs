@@ -2475,14 +2475,15 @@ pub const AGENT_RUNS_SEARCH_ID: &str = "agent-runs-search";
 pub const AGENT_RUNS_NO_MATCHES_SELECTOR: &str = "agent-runs-no-matches";
 pub const AGENT_BUS_PANEL_SELECTOR: &str = "agent-bus-panel";
 pub const AGENT_BUS_UNAVAILABLE_SELECTOR: &str = "agent-bus-unavailable";
-pub const AGENT_BUS_REFRESH_ID: &str = "agent-bus-refresh";
 pub const AGENT_BUS_STEER_SEND_ID: &str = "agent-bus-steer-send";
-pub const AGENT_BUS_CONVERSATION_ID: &str = "agent-bus-conversation";
-pub const AGENT_BUS_CONVERSATION_SELECTOR: &str = "agent-bus-conversation";
 pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
-pub const AGENT_TOOLING_REFRESH_ID: &str = "agent-tooling-refresh";
 pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
 pub const AGENT_TOOLING_APPROVE_ID: &str = "agent-tooling-approve";
+pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "agent-tooling-confirm",
+    cancel_id: "agent-tooling-confirm-cancel",
+    selector: "agent-tooling-confirmation",
+};
 const AGENT_CHANNEL_MODE_PREFIX: &str = "agent-bus-mode-";
 const AGENT_CHANNEL_RELEASE_PREFIX: &str = "agent-bus-release-";
 const AGENT_TOOLING_SCOPE_PREFIX: &str = "agent-tooling-scope-";

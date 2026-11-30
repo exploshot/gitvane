@@ -109,6 +109,7 @@ use shared_types::{SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_leases::parse_agent_lease_id;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::app_data_dir;
@@ -733,11 +734,17 @@ fn conflict_agent_profile_root() -> Result<PathBuf> {
     Ok(model_providers::model_provider_profile_root(&workspace_runtime::app_data::app_data_dir()?))
 }
 
+#[derive(Default)]
+struct RunServicesSlot {
+    cell: OnceLock<Arc<RunServices>>,
+    bus: Option<BusService>,
+}
+
 fn resolve_run_services(
-    cell: &OnceLock<Arc<RunServices>>,
+    slot: &RunServicesSlot,
     session: &DashboardSession,
 ) -> Result<Arc<RunServices>> {
-    if let Some(services) = cell.get() {
+    if let Some(services) = slot.cell.get() {
         return Ok(Arc::clone(services));
     }
     let built = gitvane_core::agent_run_setup::build_local_run_services(
@@ -745,8 +752,9 @@ fn resolve_run_services(
         session.repository_scope(),
         session.scheduler(),
         gitvane_core::agent_run_setup::discover_packaged_resource_directory(),
+        slot.bus.clone(),
     )?;
-    Ok(Arc::clone(cell.get_or_init(|| built)))
+    Ok(Arc::clone(slot.cell.get_or_init(|| built)))
 }
 
 pub struct SavedGraphView {
@@ -763,7 +771,7 @@ pub struct RepositoryRuntime {
     providers: Option<RepositoryProviders>,
     dependencies: Option<Arc<DependencySource>>,
     preview: Option<Arc<PreviewHost>>,
-    run_services: Arc<OnceLock<Arc<RunServices>>>,
+    run_services: Arc<RunServicesSlot>,
     watches: RepositoryWatchHub,
 }
 
@@ -817,8 +825,13 @@ impl RepositoryRuntime {
             providers: None,
             dependencies: None,
             preview: None,
-            run_services: Arc::new(OnceLock::new()),
+            run_services: Arc::new(RunServicesSlot::default()),
         }
+    }
+
+    pub fn with_bus(mut self, bus: BusService) -> Self {
+        self.run_services = Arc::new(RunServicesSlot { cell: OnceLock::new(), bus: Some(bus) });
+        self
     }
 
     pub fn agent_run_services(&self) -> Result<Arc<RunServices>> {

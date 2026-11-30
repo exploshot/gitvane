@@ -12,7 +12,6 @@ pub const AGENT_BUS_HELD_EMPTY: &str = "No deliveries are held.";
 pub const AGENT_BUS_STEER_PLACEHOLDER: &str = "Steer this run";
 pub const AGENT_BUS_STEER_SEND: &str = "Send";
 pub const AGENT_BUS_RELEASE: &str = "Release";
-pub const AGENT_BUS_REFRESH: &str = "Refresh";
 pub const AGENT_BUS_MODE_ACCEPT: &str = "Accept";
 pub const AGENT_BUS_MODE_HOLD: &str = "Hold";
 pub const AGENT_BUS_MODE_REFUSE: &str = "Refuse";
@@ -44,8 +43,6 @@ pub const AGENT_TOOLING_FENCE: &str = "Fence";
 pub const AGENT_TOOLING_DIGEST: &str = "Configuration digest";
 pub const AGENT_TOOLING_SERVERS: &str = "MCP servers";
 pub const AGENT_TOOLING_SERVERS_EMPTY: &str = "No MCP servers are configured.";
-pub const AGENT_TOOLING_ACTIVATE: &str = "Activate";
-pub const AGENT_TOOLING_DEACTIVATE: &str = "Deactivate";
 pub const AGENT_TOOLING_ACTIVE: &str = "Active";
 pub const AGENT_TOOLING_INACTIVE: &str = "Inactive";
 pub const AGENT_TOOLING_STALE: &str = "Definition changed";
@@ -81,3 +78,19 @@ pub const AGENT_TOOLING_RESULT_RECORDED: &str = "Result recorded";
 pub const AGENT_TOOLING_ROLE_AUTHOR: &str = "Author";
 pub const AGENT_TOOLING_ROLE_REVIEWER: &str = "Reviewer";
 pub const AGENT_TOOLING_ROLE_CONFLICT: &str = "Conflict";
+pub const AGENT_BUS_QUESTION_HEADING: &str = "Needs your answer";
+pub const AGENT_TOOLING_LOADING: &str = "Loading run tooling";
+pub const AGENT_TOOLING_NOT_LIVE: &str = "Grants can be previewed only while the run is running.";
+pub const AGENT_TOOLING_NEXT_LAUNCH: &str = "An approval applies from the next launch of an agent.";
+pub const AGENT_TOOLING_EXECUTABLE: &str = "Executable";
+pub const AGENT_TOOLING_WORKDIR: &str = "Working directory";
+pub const AGENT_TOOLING_CONFIRM_TITLE: &str = "Confirm tool change";
+pub const AGENT_TOOLING_CONFIRM_APPROVE_WARNING: &str =
+    "These tools stay approved beyond this run until the approval is changed.";
+pub const AGENT_TOOLING_CONFIRM_SCOPE_WARNING: &str =
+    "Approvals will persist beyond a single run under this scope.";
+pub const AGENT_TOOLING_CONFIRM_ACTIVATE_WARNING: &str =
+    "This server will run the executable below on your machine for agents.";
+pub const AGENT_TOOLING_APPROVE_CONFIRM: &str = "Approve tools";
+pub const AGENT_TOOLING_SCOPE_CONFIRM: &str = "Change scope";
+pub const AGENT_TOOLING_ACTIVATE_CONFIRM: &str = "Activate server";

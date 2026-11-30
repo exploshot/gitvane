@@ -528,6 +528,7 @@ pub fn build_local_run_services(
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     resource_dir: Result<Option<PathBuf>>,
+    bus: Option<BusService>,
 ) -> Result<Arc<RunServices>> {
     let root = workspace_runtime::app_data::app_data_dir()?;
     let tooling = crate::agent_tooling::tooling_service(Arc::clone(&scope), Arc::clone(&store));
@@ -536,7 +537,7 @@ pub fn build_local_run_services(
         Arc::clone(&scope),
         scheduler.clone(),
         Arc::clone(&store),
-        None,
+        bus.clone(),
     ));
     let leases = LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
         .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
@@ -547,7 +548,7 @@ pub fn build_local_run_services(
         scope,
         scheduler,
         Arc::new(leases),
-        RunServiceIntegrations { mcp_host, bus: None, isolation_probe: None },
+        RunServiceIntegrations { mcp_host, bus, isolation_probe: None },
     )?;
     Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
 }

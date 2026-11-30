@@ -85,6 +85,7 @@ mod stat_bar;
 mod stat_tile;
 mod switcher;
 mod timeline_row;
+mod titled_section;
 mod toast_card;
 mod uncommitted_row;
 mod window_controls;
@@ -215,6 +216,7 @@ pub use switcher::{
     switcher_button, switcher_dropdown, switcher_item_id,
 };
 pub use timeline_row::timeline_rows;
+pub use titled_section::titled_section;
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
 pub use window_controls::{

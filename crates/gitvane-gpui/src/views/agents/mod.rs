@@ -26,7 +26,7 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AgentChannelsModel, AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
+    AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
     FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
     ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunFlowLink, RunRow, Selection,
     SourceState, SplitSide, canvas_centre, step_target,
@@ -40,6 +40,7 @@ use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT};
 use crate::theme;
+use channels::ChannelsState;
 use reload_state::{ReloadState, RunsJob};
 use shared_types::AgentRunId;
 use shared_types::flow::FlowRecord;
@@ -67,8 +68,7 @@ pub struct AgentsView {
     canvas_focus: FocusHandle,
     flow_search: Option<SearchInput>,
     run_search: Option<SearchInput>,
-    channels: AgentChannelsModel,
-    steer_input: Option<SearchInput>,
+    channels: ChannelsState,
 }
 
 impl AgentsView {
@@ -102,8 +102,7 @@ impl AgentsView {
             canvas_focus: cx.focus_handle(),
             flow_search: None,
             run_search: None,
-            channels: AgentChannelsModel::default(),
-            steer_input: None,
+            channels: ChannelsState::default(),
         }
     }
 
@@ -376,6 +375,7 @@ impl AgentsView {
                                     && ids.contains(&run_id)
                                 {
                                     view.load_detail(run_id, false, cx);
+                                    view.channel_tab_opened(cx);
                                 }
                             }
                         }
@@ -1212,7 +1212,6 @@ impl Render for AgentsView {
         let on_run_action: ActionHandler<AgentRunAction> = Rc::new(move |action, cx| {
             runs_entity.update(cx, |view, cx| view.run_action(action, cx))
         });
-        let channel_panels = self.channel_panels(window, cx);
         let rail_handle = self.split(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
         let layout = div()
             .flex()
@@ -1240,6 +1239,8 @@ impl Render for AgentsView {
         match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
+                let mut panels = Vec::new();
+                panels.extend(self.channel_panels(window, cx));
                 div()
                     .size_full()
                     .child(
@@ -1257,7 +1258,7 @@ impl Render for AgentsView {
                                 now,
                                 &self.console_scroll,
                                 &on_run_action,
-                                channel_panels,
+                                panels,
                             )),
                     )
                     .children(agent_run_confirmation(&self.runs, &on_run_action))

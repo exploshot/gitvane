@@ -25,6 +25,7 @@ use gpui::{App, AppContext, TitlebarOptions, WindowOptions, point, px};
 use gpui_platform::application;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::open_app_sql_store;
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::descriptor_limit::raise_descriptor_limit;
@@ -36,6 +37,7 @@ const STAGE_RUNTIME: &str = "tokio runtime failed";
 const STAGE_DATA_DIR: &str = "application data directory unavailable";
 const STAGE_STORE: &str = "application store failed";
 const STAGE_CACHE: &str = "cache database failed";
+const STAGE_BUS: &str = "agent message bus failed";
 const STAGE_REMOTE: &str = "remote runtime failed";
 const STAGE_PROVIDERS: &str = "provider environment failed";
 const STAGE_SETTINGS: &str = "application settings failed";
@@ -111,8 +113,16 @@ fn main() {
         Ok(environment) => Arc::new(environment),
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
+    let bus = match store.bus().map(BusService::new) {
+        Ok(bus) => bus,
+        Err(error) => fail(STAGE_BUS, error),
+    };
+    if let Err(error) = tokio_runtime.block_on(bus.register_gui_human()) {
+        fail(STAGE_BUS, error);
+    }
     let settings_store = Arc::clone(&store);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
+        .with_bus(bus)
         .with_remote(Arc::clone(&remote))
         .with_issues(Arc::clone(&store))
         .with_providers(Arc::clone(&environment), Arc::clone(&cache))

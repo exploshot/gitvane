@@ -5,7 +5,7 @@ use shared_types::{AgentRunId, RunState};
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
-use crate::atoms::{ActionHandler, SearchInput, search_state};
+use crate::atoms::{ActionHandler, SearchInput};
 use crate::copy;
 use crate::model::{AgentChannelsModel, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING};
 use crate::organisms::{DetailPanel, agent_bus_panel, agent_tooling_panel};
@@ -31,16 +31,14 @@ impl AgentsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<DetailPanel> {
-        let steer = search_state(
-            &mut self.channels.steer,
-            copy::AGENT_BUS_STEER_PLACEHOLDER,
-            window,
-            cx,
-            |view, text| view.channels.model.set_draft(text),
-        );
-        if let Some(input) = &self.channels.steer {
-            input.sync(self.channels.model.draft(), window, cx);
-        }
+        let steer = self.channels.steer.get_or_insert_with(|| {
+            SearchInput::new(copy::AGENT_BUS_STEER_PLACEHOLDER, window, cx, |view, text, _, cx| {
+                view.channels.model.set_draft(text);
+                cx.notify();
+            })
+        });
+        steer.sync(self.channels.model.draft(), window, cx);
+        let steer = steer.state().clone();
         let entity = cx.entity();
         let on_action: ActionHandler<ChannelAction> = Rc::new(move |action, cx| {
             entity.update(cx, |view, cx| view.channel_action(action, cx))

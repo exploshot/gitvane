@@ -23,11 +23,11 @@ const TILE_SELECTORS: [&str; 4] = [
 ];
 const KIND_HEADERS: [&str; 6] = [
     copy::AGENT_METRICS_COLUMN_KIND,
-    copy::AGENT_METRICS_COLUMN_RUNS,
-    copy::AGENT_METRICS_COLUMN_SUCCESS,
+    copy::AGENT_METRICS_RUNS,
+    copy::AGENT_METRICS_SUCCESS,
     copy::AGENT_METRICS_COLUMN_DURATION,
-    copy::AGENT_METRICS_COLUMN_TOKENS,
-    copy::AGENT_METRICS_COLUMN_COST,
+    copy::AGENT_METRICS_TOKENS,
+    copy::AGENT_METRICS_COST,
 ];
 
 fn column_width(index: usize) -> f32 {
@@ -38,12 +38,8 @@ fn column_width(index: usize) -> f32 {
     }
 }
 
-fn cell(text: String, width: f32) -> Div {
-    div().w(px(width)).flex_none().child(muted_text(text))
-}
-
-fn head(text: &'static str, width: f32) -> Div {
-    div().w(px(width)).flex_none().child(meta_text(text))
+fn cell(width: f32, text: impl IntoElement) -> Div {
+    div().w(px(width)).flex_none().child(text)
 }
 
 fn kind_table(kinds: &[KindRow]) -> PanelState {
@@ -51,11 +47,16 @@ fn kind_table(kinds: &[KindRow]) -> PanelState {
         return PanelState::Empty(copy::AGENT_METRICS_NO_KINDS);
     }
     let header = div().flex().children(
-        KIND_HEADERS.into_iter().enumerate().map(|(index, label)| head(label, column_width(index))),
+        KIND_HEADERS
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| cell(column_width(index), meta_text(label))),
     );
     let rows = kinds.iter().map(|row| {
         div().flex().children(
-            row.iter().enumerate().map(|(index, text)| cell(text.clone(), column_width(index))),
+            row.iter()
+                .enumerate()
+                .map(|(index, text)| cell(column_width(index), muted_text(text.clone()))),
         )
     });
     PanelState::Ready(v_flex().gap_1().child(header).children(rows).into_any_element())
@@ -66,9 +67,9 @@ fn day_row(day: &DayRow) -> Div {
         .flex()
         .items_center()
         .gap_2()
-        .child(cell(day.label.clone(), theme::AGENT_METRICS_DAY_COLUMN_PX))
+        .child(cell(theme::AGENT_METRICS_DAY_COLUMN_PX, muted_text(day.label.clone())))
         .child(div().flex_1().children(day.percent.map(progress_bar)))
-        .child(cell(day.runs.to_string(), theme::AGENT_METRICS_NUMBER_COLUMN_PX))
+        .child(cell(theme::AGENT_METRICS_NUMBER_COLUMN_PX, muted_text(day.runs.to_string())))
 }
 
 fn throughput(days: &[DayRow]) -> PanelState {

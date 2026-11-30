@@ -11,6 +11,7 @@ use super::agent_runs::{RunGroup, run_kind_label, run_state_label, run_state_ton
 use super::edge_router::route_edges;
 use super::flow_canvas::flow_card_height;
 use super::flow_runs::{execution_state_label, execution_tone};
+use super::multiplan::column_rect;
 use super::node_canvas::{
     CanvasBounds, MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame,
     hit_test,
@@ -99,39 +100,26 @@ fn worktree_label(branch: Option<&String>, path: &str) -> String {
     }
 }
 
-fn flow_covers(execution: &FlowExecution, run: &AgentRun) -> bool {
-    let id = run.run_id.to_hex();
-    execution.nodes.iter().any(|node| node.has_run(&id))
-}
-
-fn card_height() -> f32 {
-    flow_card_height(true, theme::MULTIPLAN_LABEL_LINES)
-}
-
 fn layout(columns: &[Column], count: usize) -> (Vec<Rect>, Vec<SceneFrame>) {
+    let card = flow_card_height(true, theme::MULTIPLAN_LABEL_LINES);
     let mut rects = vec![Rect::new(0.0, 0.0, 0.0, 0.0); count];
     let mut frames = Vec::new();
     let mut tops = std::collections::BTreeMap::new();
     for column in columns {
-        let x = column.rank as f32
-            * (theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX + theme::MULTIPLAN_COLUMN_GAP_PX);
         let top = tops.entry(column.rank).or_insert(0.0_f32);
-        let height = theme::MULTIPLAN_COLUMN_HEADER_PX
-            + column.nodes.len() as f32 * (card_height() + theme::MULTIPLAN_NODE_GAP_PX);
+        let frame = column_rect(column.rank, *top, column.nodes.len());
         for (offset, index) in column.nodes.clone().enumerate() {
             rects[index] = Rect::new(
-                x,
-                *top + theme::MULTIPLAN_COLUMN_HEADER_PX
-                    + offset as f32 * (card_height() + theme::MULTIPLAN_NODE_GAP_PX),
-                theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX,
-                card_height(),
+                frame.x,
+                frame.y
+                    + theme::MULTIPLAN_COLUMN_HEADER_PX
+                    + offset as f32 * (card + theme::MULTIPLAN_NODE_GAP_PX),
+                frame.width,
+                card,
             );
         }
-        frames.push(SceneFrame {
-            rect: Rect::new(x, *top, theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX, height),
-            title: column.title.to_owned(),
-        });
-        *top += height + theme::AGENT_MAP_FRAME_GAP_PX;
+        *top += frame.height + theme::AGENT_MAP_FRAME_GAP_PX;
+        frames.push(SceneFrame { rect: frame, title: column.title.to_owned() });
     }
     (rects, frames)
 }
@@ -163,17 +151,26 @@ impl AgentMapSession {
 
     pub fn build(&self, runs: &[AgentRun]) -> AgentMap {
         let mut ordered: Vec<&AgentRun> = runs.iter().collect();
-        ordered
-            .sort_by_key(|run| (RunGroup::of(run.state), run.created_at_ms, run.run_id.to_hex()));
-        let flows: Vec<&FlowExecution> = self
+        ordered.sort_by_cached_key(|run| {
+            (RunGroup::of(run.state), run.created_at_ms, run.run_id.to_hex())
+        });
+        let run_ids: Vec<String> = ordered.iter().map(|run| run.run_id.to_hex()).collect();
+        let covering: Vec<(&FlowExecution, Vec<usize>)> = self
             .flows
             .iter()
-            .filter(|execution| ordered.iter().any(|run| flow_covers(execution, run)))
+            .filter_map(|execution| {
+                let covered: Vec<usize> = (0..run_ids.len())
+                    .filter(|at| execution.nodes.iter().any(|node| node.has_run(&run_ids[*at])))
+                    .collect();
+                (!covered.is_empty()).then_some((execution, covered))
+            })
             .collect();
-        let owned: Vec<&OwnedWorktree> = self
+        let owned: Vec<(&OwnedWorktree, usize)> = self
             .owned
             .iter()
-            .filter(|owned| ordered.iter().any(|run| run.run_id == owned.run_id))
+            .filter_map(|owned| {
+                ordered.iter().position(|run| run.run_id == owned.run_id).map(|run| (owned, run))
+            })
             .collect();
 
         let mut nodes = vec![MapNode {
@@ -185,17 +182,15 @@ impl AgentMapSession {
             lit: false,
         }];
         let mut columns =
-            vec![Column { rank: 0, title: copy::AGENT_MAP_ORCHESTRATOR_FRAME, nodes: ROOT..1 }];
+            vec![Column { rank: 0, title: copy::AGENT_MAP_ORCHESTRATOR_KIND, nodes: ROOT..1 }];
         let mut rank = 1;
-        if !flows.is_empty() {
+        if !covering.is_empty() {
             let start = nodes.len();
-            nodes.extend(flows.iter().map(|execution| MapNode {
+            nodes.extend(covering.iter().map(|(execution, covered)| MapNode {
                 target: MapTarget::Flow(execution.id.clone()),
                 kind: copy::AGENT_MAP_FLOW_KIND,
                 label: escape_control(&execution.definition.name),
-                meta: copy::agent_map_run_count(
-                    ordered.iter().filter(|run| flow_covers(execution, run)).count(),
-                ),
+                meta: copy::agent_map_run_count(covered.len()),
                 state: Some((
                     execution_tone(execution.state),
                     execution_state_label(execution.state),
@@ -228,7 +223,7 @@ impl AgentMapSession {
         }
         rank += 1;
         let worktree_start = nodes.len();
-        nodes.extend(owned.iter().map(|owned| MapNode {
+        nodes.extend(owned.iter().map(|(owned, _)| MapNode {
             target: MapTarget::Worktree,
             kind: copy::AGENT_MAP_WORKTREE_KIND,
             label: owned.label.clone(),
@@ -244,20 +239,17 @@ impl AgentMapSession {
             });
         }
 
-        let run_index = |id: AgentRunId| {
-            ordered.iter().position(|run| run.run_id == id).map(|at| run_start + at)
-        };
-        let mut ends: Vec<(usize, usize)> = (0..flows.len()).map(|at| (ROOT, 1 + at)).collect();
-        ends.extend(ordered.iter().enumerate().map(|(at, run)| {
-            let source = flows
+        let mut ends: Vec<(usize, usize)> = (0..covering.len()).map(|at| (ROOT, 1 + at)).collect();
+        ends.extend((0..ordered.len()).map(|at| {
+            let source = covering
                 .iter()
-                .position(|execution| flow_covers(execution, run))
+                .position(|(_, covered)| covered.contains(&at))
                 .map_or(ROOT, |flow| 1 + flow);
             (source, run_start + at)
         }));
-        ends.extend(owned.iter().enumerate().filter_map(|(at, owned)| {
-            run_index(owned.run_id).map(|run| (run, worktree_start + at))
-        }));
+        ends.extend(
+            owned.iter().enumerate().map(|(at, (_, run))| (run_start + run, worktree_start + at)),
+        );
 
         let (rects, frames) = layout(&columns, nodes.len());
         let routes = route_edges(&rects, &ends);

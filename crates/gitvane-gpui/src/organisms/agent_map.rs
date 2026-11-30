@@ -6,7 +6,7 @@ use crate::copy;
 use crate::element_ids::{
     AGENT_MAP_EMPTY_SELECTOR, AGENT_MAP_NODE_PREFIX, AGENT_MAP_SELECTOR, prefixed_id,
 };
-use crate::model::{AgentMap, AgentMapSession, CanvasBounds, MapNode, MapTarget, Rect};
+use crate::model::{AgentMap, AgentMapSession, MapNode, MapTarget, Rect};
 use crate::molecules::{FlowNodeCard, empty_state, flow_node_card};
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
@@ -31,7 +31,6 @@ pub fn agent_map(
     map: &AgentMap,
     session: &AgentMapSession,
     selected: Option<AgentRunId>,
-    bounds: &CanvasBounds,
     focus: &FocusHandle,
     on_canvas: &CanvasHandler,
 ) -> Div {
@@ -44,8 +43,8 @@ pub fn agent_map(
         });
         framed_canvas(
             focus,
-            bounds,
-            canvas_layers(viewport, &map.scene, None, cards, bounds, on_canvas, false),
+            &session.bounds,
+            canvas_layers(viewport, &map.scene, None, cards, &session.bounds, on_canvas, false),
             on_canvas,
         )
         .size_full()

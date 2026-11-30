@@ -91,14 +91,7 @@ impl AgentsView {
             let map = self.map.build(self.runs.runs());
             let area = self.map.bounds.get();
             self.map.settle((area.width, area.height), &map);
-            agent_map(
-                &map,
-                &self.map,
-                self.selected_run_id(),
-                &self.map.bounds,
-                &self.canvas_focus,
-                &on_canvas,
-            )
+            agent_map(&map, &self.map, self.selected_run_id(), &self.canvas_focus, &on_canvas)
         };
         self.surface(layout, on_run_action, body)
     }

@@ -27,10 +27,6 @@ fn overflow_entries(
     view: &PullRequestBarView,
 ) -> Vec<(&'static str, PullRequestBarAction, Option<&'static str>)> {
     let target = ReviewTarget::from_row(row);
-    let close = PullRequestControl::Close;
-    let close_entry = close
-        .applies_to(row)
-        .then(|| (close.label(), close.bar_action(), control_block(close, row, view)));
     let copies = [
         row.web_url.clone().map(|url| (copy::REPO_PR_COPY_LINK, url)),
         Some((copy::REPO_PR_COPY_REFERENCE, row.reference.clone())),
@@ -42,9 +38,7 @@ fn overflow_entries(
     let go_to_branch = row.head.as_ref().map(|_| {
         (copy::REPO_PR_GO_TO_BRANCH, branch.bar_action(), control_block(branch, row, view))
     });
-    close_entry
-        .into_iter()
-        .chain(copies)
+    copies
         .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser(target), None)])
         .chain(go_to_branch)
         .collect()
@@ -179,28 +173,22 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    use PullRequestControl::{Checkout, MarkReady, Merge, Reopen};
+    use PullRequestControl::{Checkout, Close, MarkReady, Merge, Reopen};
     let blocked = |control| control_block(control, row, view);
     let merge_block = blocked(Merge);
-    let primary = if MarkReady.applies_to(row) {
-        Some(
-            control_button(MarkReady, ButtonKind::Primary, blocked(MarkReady), wrap, on_action)
+    let primary = match [MarkReady, Reopen].into_iter().find(|control| control.applies_to(row)) {
+        Some(control) => Some(
+            control_button(control, ButtonKind::Primary, blocked(control), wrap, on_action)
                 .into_any_element(),
-        )
-    } else if Reopen.applies_to(row) {
-        Some(
-            control_button(Reopen, ButtonKind::Primary, blocked(Reopen), wrap, on_action)
-                .into_any_element(),
-        )
-    } else if Merge.applies_to(row) && merge_block.is_none() {
-        Some(merge_split(view, wrap, on_action).into_any_element())
-    } else if Merge.applies_to(row) {
-        Some(
+        ),
+        None if Merge.applies_to(row) && merge_block.is_none() => {
+            Some(merge_split(view, wrap, on_action).into_any_element())
+        }
+        None if Merge.applies_to(row) => Some(
             control_button(Merge, ButtonKind::Secondary, merge_block, wrap, on_action)
                 .into_any_element(),
-        )
-    } else {
-        None
+        ),
+        None => None,
     };
     let review_kind =
         if Merge.applies_to(row) && merge_block.is_some() && !MarkReady.applies_to(row) {
@@ -228,5 +216,10 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
         .children(Checkout.applies_to(row).then(|| {
             control_button(Checkout, ButtonKind::Secondary, blocked(Checkout), wrap, on_action)
         }))
+        .children(
+            Close
+                .applies_to(row)
+                .then(|| control_button(Close, ButtonKind::Ghost, blocked(Close), wrap, on_action)),
+        )
         .child(overflow_menu(row, view, wrap, on_action))
 }

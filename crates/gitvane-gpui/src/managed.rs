@@ -21,7 +21,7 @@ use shared_types::settings_schema::SettingScope;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::{
     AgentSettingsStatus, RepositoryCommandOptions, RepositoryTrackerBinding, TrackerConnection,
-    TrackerProjectLookupFailure, TrackerSource, derive_tracker_connection,
+    TrackerSource, derive_tracker_connection,
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
@@ -34,7 +34,7 @@ use crate::flow_backend::FlowBackend;
 use crate::instrumentation::StartupClock;
 use crate::model::{
     AccountRequest, CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand,
-    ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows, consent_rows,
+    ManagedPage, ManagedRow, ModelLogin, TrackerBindings, TrackerRequest, about_rows, consent_rows,
     fetch_outcome_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
     push_outcome_rows, repository_engine_rows, tracker_rows,
 };
@@ -145,11 +145,6 @@ fn settled(persistence: TrackerPersistence) -> SetupFollowUps {
             partial: (!previously_configured).then_some(connection),
         },
     }
-}
-
-pub struct DetectedTrackerBindings {
-    pub bindings: Vec<RepositoryTrackerBinding>,
-    pub lookup_failures: Vec<TrackerProjectLookupFailure>,
 }
 
 #[derive(Clone)]
@@ -407,44 +402,32 @@ impl ManagedBackend {
     pub fn tracker_bindings(
         &self,
         repository: PathBuf,
-    ) -> RuntimeFuture<Vec<RepositoryTrackerBinding>> {
-        let store = Arc::clone(&self.store);
-        run_on(&self.handle, async move {
-            crate::runtime::local_path(&repository)?;
-            blocking(move || store::get_repository_tracker_bindings(&store, &repository)).await
-        })
-    }
-
-    pub fn detected_tracker_bindings(
-        &self,
-        repository: PathBuf,
         refresh: bool,
-    ) -> RuntimeFuture<DetectedTrackerBindings> {
+    ) -> RuntimeFuture<TrackerBindings> {
         let store = Arc::clone(&self.store);
         let service = Arc::clone(&self.trackers);
         run_on(&self.handle, async move {
             crate::runtime::local_path(&repository)?;
             let path = crate::runtime::path_text(&repository)?.to_owned();
             let scanned = path.clone();
-            let candidates = blocking(move || {
+            let (stored, candidates) = blocking(move || {
+                let stored = store::get_repository_tracker_bindings(&store, Path::new(&scanned))?;
                 if store::list_tracker_connections(&store)?.is_empty() {
-                    return Ok(Vec::new());
+                    return Ok((stored, Vec::new()));
                 }
-                get_bindings_impl(&store, &scanned)
+                Ok((stored, get_bindings_impl(&store, &scanned)?))
             })
             .await?;
             if candidates.is_empty() {
-                return Ok(DetectedTrackerBindings {
-                    bindings: candidates,
-                    lookup_failures: Vec::new(),
-                });
+                return Ok(TrackerBindings { stored, ..TrackerBindings::default() });
             }
             if refresh {
                 service.refresh_project_lists(&candidates).await?;
             }
             let outcome = service.verify_detected_bindings(&path, candidates, false).await?;
-            Ok(DetectedTrackerBindings {
-                bindings: outcome.bindings,
+            Ok(TrackerBindings {
+                stored,
+                detected: outcome.bindings,
                 lookup_failures: outcome.lookup_failures,
             })
         })

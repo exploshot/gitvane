@@ -13,7 +13,7 @@ use providers::issue_tracker::{
     TrackerHttpClient, TrackerIssueFetch, TrackerIssueQuery, ValidatedTrackerConnection,
 };
 use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
-use shared_errors::Error;
+use shared_errors::{Error, JobCancellationCause};
 use shared_types::{
     BranchRef, JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, RefKind, RepositoryTrackerBinding,
     RepositoryTrackerBindingsOutcome, TrackerConnection, TrackerIssueListFailure,
@@ -39,7 +39,8 @@ const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
 const ISSUE_LIST_REQUEST_VERSION_EXHAUSTED: &str =
     "issue tracker list request version is exhausted";
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
-pub const PROJECT_LIST_INVALIDATED: &str = "issue tracker project list request was invalidated";
+const PROJECT_LIST_INVALIDATED: &str = "issue tracker project list request was invalidated";
+const PROJECT_LIST_QUERY_KEY: &str = "issue-tracker-project-list";
 pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
 const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
 const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
@@ -364,7 +365,7 @@ impl ProjectListCache {
                 lists.get(connection_id).is_some_and(|value| Arc::ptr_eq(&value.value, &entry));
             if !current {
                 if entry.explicitly_invalidated.load(Ordering::SeqCst) {
-                    return Err(invalid(PROJECT_LIST_INVALIDATED));
+                    return Err(project_list_invalidated());
                 }
                 continue;
             }
@@ -404,14 +405,14 @@ impl ProjectListCache {
             let fetched = fetched?;
             let Some(cache_entry) = lists.get_mut(connection_id) else {
                 return if entry.explicitly_invalidated.load(Ordering::SeqCst) {
-                    Err(invalid(PROJECT_LIST_INVALIDATED))
+                    Err(project_list_invalidated())
                 } else {
                     Ok(fetched)
                 };
             };
             if !Arc::ptr_eq(&cache_entry.value, &entry) {
                 return if entry.explicitly_invalidated.load(Ordering::SeqCst) {
-                    Err(invalid(PROJECT_LIST_INVALIDATED))
+                    Err(project_list_invalidated())
                 } else {
                     Ok(fetched)
                 };
@@ -1043,6 +1044,15 @@ impl TrackerService {
         blocking_store(move || store::get_tracker_connection(&store, &connection_id))
             .await?
             .ok_or_else(|| invalid(CONNECTION_NOT_CONFIGURED))
+    }
+}
+
+fn project_list_invalidated() -> Error {
+    Error::JobCancelled {
+        query_key: PROJECT_LIST_QUERY_KEY.to_owned(),
+        sequence: 0,
+        reason: PROJECT_LIST_INVALIDATED.to_owned(),
+        cause: JobCancellationCause::SupersededByNewerRequest,
     }
 }
 

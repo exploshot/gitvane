@@ -1,20 +1,19 @@
 use std::rc::Rc;
 
-use gitvane_core::issue_trackers::PROJECT_LIST_INVALIDATED;
 use gpui::prelude::*;
 use gpui::{App, Context, Div, Entity};
 use shared_errors::Error;
-use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerProjectLookupFailure};
+use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
-use super::settings::stored;
+use super::settings::{Generation, stored};
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::ActionHandler;
 use crate::copy;
+use crate::jobs::retry_superseded;
 use crate::managed::{ManagedBackend, SetupFollowUps};
-use crate::messages::MessageSeverity;
 use crate::model::{
     AccountAction, AccountField, AccountForm, IntegrationKind, RepositorySettingsModel,
-    RepositorySettingsTab, lookup_failure_detail,
+    RepositorySettingsTab,
 };
 use crate::organisms::{account_connect, tracker_connect, tracker_group};
 use crate::runtime::RuntimeFuture;
@@ -41,7 +40,7 @@ pub(super) struct IntegrationsState {
     form: AccountForm,
     backend: Option<ManagedBackend>,
     pub(super) remaining: Option<TrackerConnection>,
-    detection_generation: u64,
+    bindings: Generation,
 }
 
 impl IntegrationsState {
@@ -50,7 +49,7 @@ impl IntegrationsState {
             form: AccountForm::default(),
             backend: None,
             remaining: None,
-            detection_generation: 0,
+            bindings: Generation::default(),
         }
     }
 }
@@ -69,73 +68,33 @@ impl RepositoryView {
     }
 
     pub fn attach_managed(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
-        self.load_tracker_bindings(&backend, cx);
+        self.load_tracker_bindings(&backend, false, cx);
         self.integrations.backend = Some(backend);
     }
 
     pub(super) fn reload_tracker_bindings(&mut self, cx: &mut Context<Self>) {
         if let Some(backend) = self.integrations.backend.clone() {
-            self.detect_tracker_prefixes(&backend, true, cx);
+            self.load_tracker_bindings(&backend, true, cx);
         }
     }
 
-    fn detect_tracker_prefixes(
+    fn load_tracker_bindings(
         &mut self,
         backend: &ManagedBackend,
         refresh: bool,
         cx: &mut Context<Self>,
     ) {
-        self.integrations.detection_generation += 1;
-        let generation = self.integrations.detection_generation;
-        let detecting = backend.detected_tracker_bindings(self.path.clone(), refresh);
-        self.spawn_tracked(
-            copy::JOB_LOADING_TRACKER_BINDINGS,
-            detecting,
-            cx,
-            move |view, outcome, cx| match outcome {
-                Ok(detected) if view.integrations.detection_generation == generation => {
-                    view.settings.set_detected_prefixes(detected.bindings);
-                    view.report_lookup_failures(&detected.lookup_failures, cx);
-                }
-                Err(error)
-                    if view.integrations.detection_generation == generation
-                        && !is_project_list_invalidated(&error) =>
-                {
-                    view.report_settings_read_error(copy::TRACKER_BINDINGS_LOAD_FAILED, &error, cx)
-                }
-                Ok(_) | Err(_) => {}
-            },
-        );
-    }
-
-    fn report_lookup_failures(
-        &mut self,
-        failures: &[TrackerProjectLookupFailure],
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(detail) = lookup_failure_detail(failures) {
-            self.messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Error,
-                    copy::TRACKER_PROJECT_LOOKUP_FAILED,
-                    Some(detail),
-                    None,
-                    cx,
-                )
-            });
-        }
-    }
-
-    fn load_tracker_bindings(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
-        let bindings = backend.tracker_bindings(self.path.clone());
-        self.spawn_settings_read(
+        let generation = self.integrations.bindings.advance();
+        let (backend, path) = (backend.clone(), self.path.clone());
+        let bindings = retry_superseded(move || backend.tracker_bindings(path.clone(), refresh));
+        self.spawn_guarded_settings_read(
             copy::JOB_LOADING_TRACKER_BINDINGS,
             copy::TRACKER_BINDINGS_LOAD_FAILED,
             bindings,
-            stored(RepositorySettingsModel::set_bindings),
+            RepositorySettingsModel::set_tracker_bindings,
+            move |view| !view.integrations.bindings.is_current(generation),
             cx,
         );
-        self.detect_tracker_prefixes(backend, false, cx);
         let linking = self.runtime.linked_provider(self.path.clone());
         self.spawn_settings_read(
             copy::PROVIDER_LINK_JOB,
@@ -169,7 +128,7 @@ impl RepositoryView {
             stored(RepositorySettingsModel::set_trackers),
             cx,
         );
-        self.load_tracker_bindings(&backend, cx);
+        self.load_tracker_bindings(&backend, false, cx);
     }
 
     fn integrations_backend(
@@ -438,8 +397,4 @@ impl RepositoryView {
             cx.notify();
         });
     }
-}
-
-fn is_project_list_invalidated(error: &Error) -> bool {
-    matches!(error, Error::Validation { reason } if reason == PROJECT_LIST_INVALIDATED)
 }

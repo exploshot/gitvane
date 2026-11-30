@@ -555,10 +555,7 @@ fn recovery_button(
         DraftRecoveryAction::Reconcile => (ButtonKind::Secondary, copy::REVIEW_PENDING_RECONCILE),
         DraftRecoveryAction::Confirm => (ButtonKind::Secondary, copy::REVIEW_PENDING_CONFIRM),
         DraftRecoveryAction::Reopen => (ButtonKind::Secondary, copy::REVIEW_PENDING_REOPEN),
-        DraftRecoveryAction::Discard if controls.discard_armed => {
-            (ButtonKind::Danger, copy::REVIEW_PENDING_DISCARD_CONFIRM)
-        }
-        DraftRecoveryAction::Discard => (ButtonKind::Danger, copy::REVIEW_PENDING_DISCARD),
+        DraftRecoveryAction::Discard => (ButtonKind::Danger, controls.discard_label()),
     };
     button(
         kind,

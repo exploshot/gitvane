@@ -15,13 +15,14 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     NODE_CANVAS_MORE_STACKS_ID, REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID,
-    REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_ID, REVIEW_DRAFTS_ID, REVIEW_FILES_EMPTY_SELECTOR,
-    REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MARK_BAR_SELECTOR,
-    REVIEW_MARK_TOGGLE_ID, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
-    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
-    REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
-    REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
-    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
+    REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_ID, REVIEW_DISCARD_ID, REVIEW_DRAFTS_ID,
+    REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR,
+    REVIEW_MARK_BAR_SELECTOR, REVIEW_MARK_TOGGLE_ID, REVIEW_MODE_CONSTELLATION_ID,
+    REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR,
+    REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID,
+    REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID,
+    REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id,
+    review_file_id, verdict_id,
 };
 use crate::model::{
     DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewMode,
@@ -72,6 +73,11 @@ pub enum ReviewAction {
     DeleteDraftComment(usize),
     RecoverDraft(DraftRecoveryAction),
     ShowMoreStacks,
+    ToggleNode,
+    Zoom(isize),
+    Fit,
+    MarkRead,
+    StackNeighbour(isize),
     ToggleGroups,
     OpenStackLayer(usize),
 }
@@ -274,6 +280,16 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             .hint(copy::REVIEW_DRAFTS_HINT)
             .into_any_element()
     });
+    let discard = (!props.side.pending.is_empty()).then(|| {
+        button(
+            ButtonKind::Danger,
+            REVIEW_DISCARD_ID,
+            props.side.pending_controls.discard_label(),
+            props.side.pending_controls.discardable,
+            action_click(on_action, ReviewAction::RecoverDraft(DraftRecoveryAction::Discard)),
+        )
+        .into_any_element()
+    });
     let (at_start, at_end) = step_bounds(props);
     let (previous_label, next_label) = step_labels(props.mode);
     let step = |id: &'static str,
@@ -302,7 +318,7 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     );
     grouped_actions([
         controls,
-        action_group(drafts.into_iter().chain(review)),
+        action_group(drafts.into_iter().chain(discard).chain(review)),
         action_group([
             step(
                 REVIEW_PREVIOUS_FILE_ID,

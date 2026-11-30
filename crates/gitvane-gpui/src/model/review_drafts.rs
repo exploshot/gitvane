@@ -73,6 +73,16 @@ pub struct PendingControls {
     pub recovery: Option<DraftRecovery>,
     pub discard_armed: bool,
     pub busy: bool,
+    pub discardable: bool,
+}
+
+impl PendingControls {
+    pub fn discard_label(&self) -> &'static str {
+        match self.discard_armed {
+            true => copy::REVIEW_PENDING_DISCARD_CONFIRM,
+            false => copy::REVIEW_PENDING_DISCARD,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -277,6 +287,7 @@ impl ReviewDrafts {
             recovery: self.recovery(head),
             discard_armed: self.discard_armed,
             busy: self.busy,
+            discardable: self.recovery_refusal().is_none(),
         }
     }
 

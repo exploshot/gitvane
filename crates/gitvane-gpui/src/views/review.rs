@@ -21,7 +21,7 @@ use crate::model::{
     DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel,
     ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewSideTab,
     ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
-    is_browsable, node_file, ownership_window_start, patch_download_name,
+    canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
 };
 use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines, visible_rows};
 use crate::molecules::{CardReview, GapAction};
@@ -886,6 +886,18 @@ impl ReviewView {
         .detach();
     }
 
+    pub fn accepts(&self, action: &ReviewAction) -> bool {
+        if self.drafts.composer().is_some() || self.model.form().verdict().is_some() {
+            return false;
+        }
+        match action {
+            ReviewAction::ToggleNode | ReviewAction::Zoom(_) | ReviewAction::Fit => {
+                self.mode == ReviewMode::Constellation
+            }
+            _ => true,
+        }
+    }
+
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
         self.mode = mode;
         cx.notify();
@@ -1396,6 +1408,36 @@ impl ReviewView {
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
             ReviewAction::ShowMoreStacks => self.constellation.show_more_stacks(),
+            ReviewAction::ToggleNode => {
+                if let Some(unit) = self.constellation.selected() {
+                    self.canvas_action(CanvasAction::ToggleHunk(unit), cx);
+                }
+            }
+            ReviewAction::Zoom(direction) => {
+                let at = canvas_centre(&self.canvas_bounds);
+                self.canvas_action(CanvasAction::Zoom { direction, at }, cx)
+            }
+            ReviewAction::Fit => self.canvas_action(CanvasAction::Fit, cx),
+            ReviewAction::MarkRead => match self.constellation.selected() {
+                Some(unit) if self.mode == ReviewMode::Constellation => {
+                    self.canvas_action(CanvasAction::ToggleReviewed(unit), cx)
+                }
+                _ => self.toggle_reviewed(cx),
+            },
+            ReviewAction::StackNeighbour(delta) => {
+                match self.stack.neighbour(delta, self.model.target()) {
+                    Some(target) => cx.emit(ReviewEvent::OpenReview(target)),
+                    None => {
+                        let reason = match self.stack {
+                            ReviewStackNav::Absent => copy::REVIEW_STACK_ABSENT,
+                            ReviewStackNav::Unlinked => copy::REVIEW_LINK_REQUIRED,
+                            _ => copy::REVIEW_STACK_NO_NEIGHBOUR,
+                        };
+                        let error = Error::Validation { reason: reason.to_owned() };
+                        self.report(copy::REVIEW_STACK_NAVIGATION_FAILED, &error, cx);
+                    }
+                }
+            }
             ReviewAction::ToggleGroups => {
                 if let Some(analysis) = self.analysis.as_mut() {
                     analysis.toggle_groups();

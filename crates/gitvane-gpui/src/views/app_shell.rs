@@ -26,10 +26,11 @@ use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
     RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
-    RepositoryShortcut, RepositorySurface, RepositoryTarget, ReviewTarget, RunDraft, SavedAction,
-    SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction,
-    SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus,
-    palette_entries, repository_display, shell_entries, unavailable_line, unavailable_reason,
+    RepositoryShortcut, RepositorySurface, RepositoryTarget, ReviewMode, ReviewTarget, RunDraft,
+    SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
+    SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect,
+    TabStatus, palette_entries, repository_display, shell_entries, unavailable_line,
+    unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -45,9 +46,11 @@ use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FindInHistory, FocusNext, FocusPrev, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ReviewNextFile, ReviewPreviousFile,
-    ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository, StageSelected,
-    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    PullRepository, PushRepository, RefreshRepositories, ReviewFit, ReviewMarkRead, ReviewNextFile,
+    ReviewNextStack, ReviewPreviousFile, ReviewPreviousStack, ReviewShortcutHelp,
+    ReviewShowConstellation, ReviewShowFiles, ReviewToggleNode, ShortcutRegistry, ShowAgents,
+    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame,
+    UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -1703,17 +1706,40 @@ impl AppShell {
         cx.listener(move |this, _: &A, window, cx| this.repository_shortcut(shortcut, window, cx))
     }
 
-    fn review_shortcut(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
-        if let Some(view) = self.shown_review().cloned() {
-            view.update(cx, |view, cx| view.handle(action, cx));
+    fn review_or(
+        &mut self,
+        action: ReviewAction,
+        cx: &mut Context<Self>,
+        otherwise: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
+        match self.shown_review().cloned() {
+            Some(view) if view.read(cx).accepts(&action) => {
+                view.update(cx, |view, cx| view.handle(action, cx))
+            }
+            _ => otherwise(self, cx),
         }
     }
 
-    fn diff_hunk_shortcut(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        match self.shown_review() {
-            Some(_) => self.review_shortcut(ReviewAction::DiffHunk { forward }, cx),
-            None => self.repository_shortcut(RepositoryShortcut::DiffHunk { forward }, window, cx),
-        }
+    fn review_shortcut(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
+        self.review_or(action, cx, |_, cx| cx.propagate());
+    }
+
+    fn review_listener<A: 'static>(
+        action: ReviewAction,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &A, _, cx| this.review_shortcut(action.clone(), cx))
+    }
+
+    fn review_or_repository_listener<A: 'static>(
+        review: ReviewAction,
+        shortcut: RepositoryShortcut,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &A, window, cx| match this.shown_review() {
+            Some(_) => this.review_shortcut(review.clone(), cx),
+            None => this.repository_shortcut(shortcut, window, cx),
+        })
     }
 
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2186,27 +2212,62 @@ impl Render for AppShell {
             .on_action(
                 cx.listener(|this, _: &ShowAgents, _, cx| this.select_page(ShellPage::Agents, cx)),
             )
-            .on_action(cx.listener(|this, _: &ReviewNextFile, _, cx| {
-                this.review_shortcut(ReviewAction::NextFile, cx)
+            .on_action(Self::review_listener::<ReviewNextFile>(ReviewAction::NextFile, cx))
+            .on_action(Self::review_listener::<ReviewPreviousFile>(ReviewAction::PreviousFile, cx))
+            .on_action(Self::review_listener::<ReviewShowFiles>(
+                ReviewAction::SetMode(ReviewMode::Files),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewShowConstellation>(
+                ReviewAction::SetMode(ReviewMode::Constellation),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewNextStack>(
+                ReviewAction::StackNeighbour(1),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewPreviousStack>(
+                ReviewAction::StackNeighbour(-1),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewToggleNode>(ReviewAction::ToggleNode, cx))
+            .on_action(Self::review_listener::<ReviewFit>(ReviewAction::Fit, cx))
+            .on_action(Self::review_listener::<ReviewMarkRead>(ReviewAction::MarkRead, cx))
+            .on_action(cx.listener(|this, _: &ReviewShortcutHelp, window, cx| {
+                match this.shown_review() {
+                    Some(_) => this.toggle_shortcuts(window, cx),
+                    None => cx.propagate(),
+                }
             }))
-            .on_action(cx.listener(|this, _: &ReviewPreviousFile, _, cx| {
-                this.review_shortcut(ReviewAction::PreviousFile, cx)
-            }))
-            .on_action(cx.listener(|this, _: &DiffPreviousHunk, window, cx| {
-                this.diff_hunk_shortcut(false, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &DiffNextHunk, window, cx| {
-                this.diff_hunk_shortcut(true, window, cx)
-            }))
+            .on_action(Self::review_or_repository_listener::<DiffPreviousHunk>(
+                ReviewAction::DiffHunk { forward: false },
+                RepositoryShortcut::DiffHunk { forward: false },
+                cx,
+            ))
+            .on_action(Self::review_or_repository_listener::<DiffNextHunk>(
+                ReviewAction::DiffHunk { forward: true },
+                RepositoryShortcut::DiffHunk { forward: true },
+                cx,
+            ))
             .on_action(cx.listener(|this, _: &NewTab, _, cx| this.open_repository_picker(cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
             .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(-1, cx)))
             .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_active_tab(1, cx)))
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(InterfaceZoom::In, cx)))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(InterfaceZoom::Out, cx)))
-            .on_action(
-                cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(InterfaceZoom::Reset, cx)),
-            )
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
+                this.review_or(ReviewAction::Zoom(1), cx, |this, cx| {
+                    this.zoom(InterfaceZoom::In, cx)
+                })
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
+                this.review_or(ReviewAction::Zoom(-1), cx, |this, cx| {
+                    this.zoom(InterfaceZoom::Out, cx)
+                })
+            }))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
+                this.review_or(ReviewAction::Fit, cx, |this, cx| {
+                    this.zoom(InterfaceZoom::Reset, cx)
+                })
+            }))
             .flex()
             .flex_col()
             .size_full()

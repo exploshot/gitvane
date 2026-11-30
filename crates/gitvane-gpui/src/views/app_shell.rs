@@ -26,10 +26,11 @@ use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
     RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
-    RepositoryShortcut, RepositorySurface, RepositoryTarget, ReviewTarget, RunDraft, SavedAction,
-    SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction,
-    SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus,
-    palette_entries, repository_display, shell_entries, unavailable_line, unavailable_reason,
+    RepositoryShortcut, RepositorySurface, RepositoryTarget, ReviewMode, ReviewTarget, RunDraft,
+    SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
+    SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect,
+    TabStatus, palette_entries, repository_display, shell_entries, unavailable_line,
+    unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -45,9 +46,12 @@ use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FindInHistory, FocusNext, FocusPrev, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ReviewNextFile, ReviewPreviousFile,
-    ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository, StageSelected,
-    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    PullRepository, PushRepository, RefreshRepositories, ReviewClosePane, ReviewFit,
+    ReviewMarkRead, ReviewNextFile, ReviewNextNode, ReviewNextStack, ReviewPreviousFile,
+    ReviewPreviousNode, ReviewPreviousStack, ReviewShortcutHelp, ReviewShowConstellation,
+    ReviewShowFiles, ReviewToggleNode, ReviewZoomIn, ReviewZoomOut, ShortcutRegistry, ShowAgents,
+    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame,
+    UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -1709,6 +1713,23 @@ impl AppShell {
         }
     }
 
+    fn review_workspace_shortcut(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
+        if self.shown_review().is_some() {
+            self.review_shortcut(action, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    fn review_close_pane(&mut self, cx: &mut Context<Self>) {
+        match self.shown_review().cloned() {
+            Some(view) if view.read(cx).has_closable_layer() => {
+                view.update(cx, |view, cx| view.handle(ReviewAction::ClosePane, cx))
+            }
+            _ => cx.propagate(),
+        }
+    }
+
     fn diff_hunk_shortcut(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         match self.shown_review() {
             Some(_) => self.review_shortcut(ReviewAction::DiffHunk { forward }, cx),
@@ -2191,6 +2212,43 @@ impl Render for AppShell {
             }))
             .on_action(cx.listener(|this, _: &ReviewPreviousFile, _, cx| {
                 this.review_shortcut(ReviewAction::PreviousFile, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewShowFiles, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::SetMode(ReviewMode::Files), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewShowConstellation, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::SetMode(ReviewMode::Constellation), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewNextNode, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::NextFile, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewPreviousNode, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::PreviousFile, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewNextStack, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::StackNeighbour(1), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewPreviousStack, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::StackNeighbour(-1), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewToggleNode, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::ToggleNode, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewZoomIn, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::Zoom(1), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewZoomOut, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::Zoom(-1), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewFit, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::Fit, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewMarkRead, _, cx| {
+                this.review_workspace_shortcut(ReviewAction::MarkRead, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewClosePane, _, cx| this.review_close_pane(cx)))
+            .on_action(cx.listener(|this, _: &ReviewShortcutHelp, window, cx| {
+                this.toggle_shortcuts(window, cx)
             }))
             .on_action(cx.listener(|this, _: &DiffPreviousHunk, window, cx| {
                 this.diff_hunk_shortcut(false, window, cx)

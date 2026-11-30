@@ -1893,6 +1893,7 @@ pub const REVIEW_PROGRESS_SELECTOR: &str = "review-progress";
 pub const REVIEW_TREE_HANDLE_ID: &str = "review-tree-handle";
 pub const REVIEW_SIDE_HANDLE_ID: &str = "review-side-handle";
 pub const REVIEW_DRAFTS_ID: &str = "review-drafts";
+pub const REVIEW_DISCARD_ID: &str = "review-discard";
 pub const REVIEW_MORE_ID: &str = "review-more";
 pub const REVIEW_PREVIEW_ID: &str = "review-preview";
 pub const REVIEW_PATCH_ID: &str = "review-patch";

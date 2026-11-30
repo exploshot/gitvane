@@ -109,6 +109,12 @@ impl ReviewStackNav {
         }
     }
 
+    pub fn neighbour(&self, delta: isize, target: &ReviewTarget) -> Option<ReviewTarget> {
+        let layers = self.layers();
+        let current = layers.iter().position(|layer| layer.current)?;
+        self.sibling(current.checked_add_signed(delta)?, target)
+    }
+
     pub fn sibling(&self, index: usize, target: &ReviewTarget) -> Option<ReviewTarget> {
         let layer = self.layers().get(index).filter(|layer| !layer.current)?;
         Some(ReviewTarget {

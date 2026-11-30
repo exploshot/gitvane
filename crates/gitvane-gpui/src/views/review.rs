@@ -20,8 +20,8 @@ use crate::model::{
     AnalysisState, CanvasBounds, CheckLog, CommentTarget, ConstellationSession, DiffLayout,
     DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel, ProviderReviewModel,
     Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
-    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
-    ownership_window_start, patch_download_name,
+    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, canvas_centre, is_browsable,
+    node_file, ownership_window_start, patch_download_name,
 };
 use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines, visible_rows};
 use crate::molecules::{CardReview, GapAction};
@@ -881,6 +881,22 @@ impl ReviewView {
         .detach();
     }
 
+    pub fn has_closable_layer(&self) -> bool {
+        self.drafts.composer().is_some()
+            || self.model.form().verdict().is_some()
+            || self.check_log.is_some()
+    }
+
+    fn close_top_layer(&mut self) {
+        if self.drafts.composer().is_some() {
+            self.drafts.close_composer();
+        } else if self.model.form().verdict().is_some() {
+            self.model.form_mut().close();
+        } else {
+            self.check_log = None;
+        }
+    }
+
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
         self.mode = mode;
         cx.notify();
@@ -1354,6 +1370,28 @@ impl ReviewView {
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
             ReviewAction::ShowMoreStacks => self.constellation.show_more_stacks(),
+            ReviewAction::ToggleNode => {
+                if let Some(unit) = self.constellation.selected() {
+                    self.constellation.toggle_hunk(unit);
+                }
+            }
+            ReviewAction::ClosePane => self.close_top_layer(),
+            ReviewAction::Zoom(direction) => {
+                let at = canvas_centre(&self.canvas_bounds);
+                self.constellation.zoom_step(direction, at);
+            }
+            ReviewAction::Fit => self.constellation.fit(),
+            ReviewAction::MarkRead => match self.constellation.selected() {
+                Some(unit) if self.mode == ReviewMode::Constellation => {
+                    self.toggle_card_reviewed(unit, cx)
+                }
+                _ => self.toggle_reviewed(cx),
+            },
+            ReviewAction::StackNeighbour(delta) => {
+                if let Some(target) = self.stack.neighbour(delta, self.model.target()) {
+                    cx.emit(ReviewEvent::OpenReview(target));
+                }
+            }
             ReviewAction::ToggleGroups => {
                 if let Some(analysis) = self.analysis.as_mut() {
                     analysis.toggle_groups();

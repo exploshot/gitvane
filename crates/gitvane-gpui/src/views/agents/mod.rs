@@ -443,16 +443,10 @@ impl AgentsView {
         }
         let work = self.runs_backend.flow_of(run_id);
         self.runs_job(
-            RunsJob::load(None),
+            RunsJob::new(None, copy::AGENT_RUNS_FLOW_LINK_FAILED, copy::AGENT_RUNS_FLOW_LINK_GROUP),
             work,
             move |view, execution, _| {
-                view.runs.apply_flow(
-                    run_id,
-                    execution.map(|execution| RunFlowLink {
-                        name: execution.definition.name,
-                        execution_id: execution.id,
-                    }),
-                )
+                view.runs.apply_flow(run_id, execution.map(|execution| RunFlowLink { execution }))
             },
             cx,
         );
@@ -472,9 +466,14 @@ impl AgentsView {
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
             AgentRunAction::SetDetailTab(tab) => self.runs.set_detail_tab(tab),
-            AgentRunAction::OpenFlowRun(execution_id) => {
-                self.runs.set_mode(AgentsMode::Flows);
-                self.model.show_run(&execution_id);
+            AgentRunAction::OpenFlowRun => {
+                if let Some(link) = self.runs.flow_link().cloned() {
+                    let flow_id = link.execution.flow_id.clone();
+                    self.runs.set_mode(AgentsMode::Flows);
+                    self.model.select(flow_id.clone());
+                    self.load_record(flow_id, cx);
+                    self.model.show_started(link.execution);
+                }
             }
             AgentRunAction::Control(run_id, control) => {
                 if let Some(request) = self.runs.request(run_id, control) {

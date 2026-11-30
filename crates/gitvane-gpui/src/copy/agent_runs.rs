@@ -162,6 +162,8 @@ pub const JOB_LOADING_AGENT_RUN_OUTPUT: &str = "Loading run output";
 pub const JOB_LOADING_AGENT_RUN_ARTIFACT: &str = "Loading artifact";
 pub const JOB_DECIDING_FLOW: &str = "Applying flow decision";
 
+pub const AGENT_RUNS_FLOW_LINK_GROUP: &str = "agent-runs-flow-link";
+pub const AGENT_RUNS_FLOW_LINK_FAILED: &str = "The flow of this run could not be loaded";
 pub const AGENT_RUNS_LOAD_FAILED: &str = "Agent runs could not be loaded";
 pub const AGENT_RUNS_CONTROL_FAILED: &str = "Run control failed";
 pub const AGENT_RUNS_FLOW_DECISION_FAILED: &str = "Flow decision failed";

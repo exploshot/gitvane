@@ -5,6 +5,7 @@ use shared_types::agent_history::{
     AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
 use shared_types::agent_runtime::AgentRunReplay;
+use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{
@@ -414,7 +415,7 @@ pub enum AgentRunAction {
     DismissConfirm,
     SetTab(ConsoleTab),
     SetDetailTab(&'static str),
-    OpenFlowRun(String),
+    OpenFlowRun,
     ToggleFollow,
     OpenArtifact(String),
     LoadMoreArtifact,
@@ -489,8 +490,7 @@ pub struct RunFact {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunFlowLink {
-    pub name: String,
-    pub execution_id: String,
+    pub execution: FlowExecution,
 }
 
 #[derive(Debug, Clone)]
@@ -563,7 +563,6 @@ fn shows_progress(state: RunState) -> bool {
             | RunState::Pausing
             | RunState::Cancelling
             | RunState::Idle
-            | RunState::Paused
     )
 }
 
@@ -630,7 +629,9 @@ impl AgentRunsModel {
     }
 
     pub fn apply_flow(&mut self, run_id: AgentRunId, link: Option<RunFlowLink>) {
-        if self.selected == Some(run_id) {
+        let settled = link.is_some()
+            || self.run(run_id).is_some_and(|run| RunGroup::of(run.state) == RunGroup::Finished);
+        if self.selected == Some(run_id) && settled {
             self.flow = Some((run_id, link));
         }
     }
@@ -800,11 +801,17 @@ impl AgentRunsModel {
         self.loaded = true;
         self.unavailable = false;
         let listed = self.selected.is_some_and(|run_id| self.run(run_id).is_some());
+        let needle = self.needle();
         if !listed
-            && let Some(first) = self
-                .visible_groups(0)
-                .into_iter()
-                .find_map(|view| view.rows.first().map(|row| row.id))
+            && let Some(first) =
+                RunGroup::EVERY.iter().filter(|group| !self.is_folded(**group)).find_map(|group| {
+                    self.runs
+                        .iter()
+                        .find(|run| {
+                            RunGroup::of(run.state) == *group && matches_query(run, &needle)
+                        })
+                        .map(|run| run.run_id)
+                })
         {
             self.select(first);
         }
@@ -958,8 +965,7 @@ impl AgentRunsModel {
             progress: shows_progress(run.state),
             id: run.run_id,
             title: run_title(run),
-            subtitle: [run_kind_label(run.kind), escape_control(&run.repository_id).as_str()]
-                .join(copy::AGENT_RUNS_SEPARATOR),
+            subtitle: run_kind_label(run.kind).to_owned(),
             state_label: run_state_label(run.state),
             tone: run_state_tone(run.state),
             group: RunGroup::of(run.state),
@@ -975,7 +981,11 @@ impl AgentRunsModel {
     }
 
     pub fn visible_groups(&self, now_seconds: i64) -> Vec<RunGroupView> {
-        self.grouped(now_seconds, &self.query.trim().to_lowercase())
+        self.grouped(now_seconds, &self.needle())
+    }
+
+    fn needle(&self) -> String {
+        self.query.trim().to_lowercase()
     }
 
     fn grouped(&self, now_seconds: i64, needle: &str) -> Vec<RunGroupView> {
@@ -1032,7 +1042,7 @@ impl AgentRunsModel {
         let flow = self.selected_flow().map(|link| {
             link.as_ref().map_or_else(
                 || copy::AGENT_RUN_FLOW_NONE.to_owned(),
-                |link| escape_control(&link.name),
+                |link| escape_control(&link.execution.definition.name),
             )
         });
         let mut facts = vec![

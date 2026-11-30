@@ -104,10 +104,7 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
                         AGENT_RUN_OPEN_FLOW_ID,
                         copy::AGENT_RUNS_OPEN_FLOW,
                         true,
-                        action_click(
-                            on_action,
-                            AgentRunAction::OpenFlowRun(link.execution_id.clone()),
-                        ),
+                        action_click(on_action, AgentRunAction::OpenFlowRun),
                     )
                 });
                 inspector_field_row(fact.label, fact.value, open)

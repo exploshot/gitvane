@@ -249,6 +249,7 @@ pub fn start(
             state: FlowNodeState::Queued,
             attempts: 0,
             started_at_ms: None,
+            runs: Vec::new(),
             finished_at_ms: None,
             review_verdicts: Vec::new(),
             gate_results: Vec::new(),

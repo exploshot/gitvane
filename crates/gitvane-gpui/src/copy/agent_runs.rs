@@ -155,6 +155,7 @@ pub const AGENT_RUNS_ARTIFACT_STALE: &str = "Artifact chunk arrived out of order
 pub const AGENT_RUNS_ARTIFACT_NOT_TEXT: &str = "Artifact is not valid text";
 
 pub const AGENT_RUNS_LOAD_GROUP: &str = "agent-runs-load";
+pub const AGENT_RUNS_METRICS_GROUP: &str = "agent-runs-metrics";
 pub const AGENT_RUNS_CONTROL_GROUP: &str = "agent-runs-control";
 pub const AGENT_RUNS_START_GROUP: &str = "agent-runs-start";
 pub const AGENT_RUNS_DECIDE_GROUP: &str = "agent-runs-decide";

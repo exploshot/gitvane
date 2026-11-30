@@ -64,6 +64,7 @@ pub struct AgentsView {
     shown: bool,
     poll_in_flight: bool,
     reload: ReloadState,
+    reload_generation: u64,
     epoch: u64,
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
@@ -102,6 +103,7 @@ impl AgentsView {
             shown: false,
             poll_in_flight: false,
             reload: ReloadState::default(),
+            reload_generation: 0,
             epoch: 0,
             messages,
             jobs,
@@ -218,7 +220,9 @@ impl AgentsView {
                             if job.reload {
                                 view.reload.failed(Instant::now());
                             }
-                            view.release_task();
+                            if !job.keeps_task {
+                                view.release_task();
+                            }
                             if let Some(failed) = job.failed {
                                 failed(view);
                             }
@@ -247,6 +251,7 @@ impl AgentsView {
         if self.reload.in_flight() {
             return;
         }
+        self.reload_generation += 1;
         let backend = self.runs_backend.clone();
         let work: RuntimeFuture<_> = Box::pin(async move {
             let page = backend.list(key.clone()).await?;
@@ -281,10 +286,15 @@ impl AgentsView {
             return;
         }
         let work = self.runs_backend.metrics(key, run_ids);
+        let generation = self.reload_generation;
         self.runs_job(
-            RunsJob::load(None),
+            RunsJob::refreshing(None),
             work,
-            |view, metrics, _| view.runs.merge_metrics(metrics),
+            move |view, metrics, _| {
+                if view.reload_generation == generation {
+                    view.runs.merge_metrics(metrics);
+                }
+            },
             cx,
         );
     }
@@ -412,10 +422,10 @@ impl AgentsView {
                         match view.runs.apply_replay(&replay) {
                             ReplayOutcome::Reload => view.reload_runs(cx),
                             ReplayOutcome::Refresh(ids) => {
-                                view.refresh_metrics(ids.clone(), cx);
-                                if let Some(run_id) = view.selected_run_id()
-                                    && ids.contains(&run_id)
-                                {
+                                let selected =
+                                    view.selected_run_id().filter(|run_id| ids.contains(run_id));
+                                view.refresh_metrics(ids, cx);
+                                if let Some(run_id) = selected {
                                     view.load_detail(run_id, false, cx);
                                     view.channel_tab_opened(cx);
                                 }

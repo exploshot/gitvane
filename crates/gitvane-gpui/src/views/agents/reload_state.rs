@@ -10,12 +10,13 @@ pub(super) struct RunsJob {
     pub failure: &'static str,
     pub group: &'static str,
     pub reload: bool,
+    pub keeps_task: bool,
     pub failed: Option<fn(&mut AgentsView)>,
 }
 
 impl RunsJob {
     pub fn new(label: Option<&'static str>, failure: &'static str, group: &'static str) -> Self {
-        Self { label, failure, group, reload: false, failed: None }
+        Self { label, failure, group, reload: false, keeps_task: false, failed: None }
     }
 
     pub fn load(label: Option<&'static str>) -> Self {
@@ -24,6 +25,13 @@ impl RunsJob {
 
     pub fn failing(self, failed: fn(&mut AgentsView)) -> Self {
         Self { failed: Some(failed), ..self }
+    }
+
+    pub fn refreshing(label: Option<&'static str>) -> Self {
+        Self {
+            keeps_task: true,
+            ..Self::new(label, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_METRICS_GROUP)
+        }
     }
 
     pub fn reloading(self) -> Self {

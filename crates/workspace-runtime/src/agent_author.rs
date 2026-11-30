@@ -272,7 +272,7 @@ pub fn parse_review_task(value: &str) -> Result<Option<ReviewRange>> {
     let (base_oid, head_oid) = range.split_once(':').ok_or_else(invalid_task_ref)?;
     validate_oid(base_oid)?;
     validate_oid(head_oid)?;
-    if base_oid == head_oid {
+    if base_oid.eq_ignore_ascii_case(head_oid) {
         return Err(invalid_task_ref());
     }
     Ok(Some(ReviewRange { base_oid: base_oid.to_owned(), head_oid: head_oid.to_owned() }))

@@ -861,11 +861,11 @@ impl AgentRunsModel {
                 output_tokens,
                 cached_input_tokens,
                 cache_creation_input_tokens,
-            }) => sum_reported(
-                [input_tokens, output_tokens, cached_input_tokens, cache_creation_input_tokens]
-                    .into_iter(),
-            )
-            .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), copy::agent_runs_tokens),
+            }) => sum_reported([input_tokens, output_tokens].into_iter())
+                .or_else(|| {
+                    sum_reported([cached_input_tokens, cache_creation_input_tokens].into_iter())
+                })
+                .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), copy::agent_runs_tokens),
             Some(RunTokenUsage::NotReported) | None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
         }
     }

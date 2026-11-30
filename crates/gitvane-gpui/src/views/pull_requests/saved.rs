@@ -1,13 +1,13 @@
 use std::future::Future;
 
 use gitvane_core::dashboard_pull_requests::dashboard_default_filter;
-use gpui::{AsyncApp, Context, Entity, KeyDownEvent, WeakEntity};
+use gpui::{Context, Entity, KeyDownEvent};
 use shared_errors::{Error, Result};
 
 use super::PullRequestPanel;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
-use crate::jobs::{BackgroundJobs, track};
+use crate::jobs::BackgroundJobs;
 use crate::messages::MessageSeverity;
 use crate::model::{
     SavedAction, SavedField, SavedKind, SavedRow, ViewEditor, ViewMove, without_chip,
@@ -352,17 +352,9 @@ impl PullRequestPanel {
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let jobs = self.jobs.clone();
-        let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, label, work, cx).await;
-            if let Some(panel) = this.upgrade() {
-                panel.update(cx, |panel, cx| match outcome {
-                    Ok(value) => apply(panel, value, cx),
-                    Err(error) => panel.report_saved(failure, &error, cx),
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(label, work, cx, move |panel, outcome, cx| match outcome {
+            Ok(value) => apply(panel, value, cx),
+            Err(error) => panel.report_saved(failure, &error, cx),
+        });
     }
 }

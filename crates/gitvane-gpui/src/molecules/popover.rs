@@ -21,18 +21,6 @@ pub enum DropdownAlign {
     StartAbove,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Placement {
-    anchor: Anchor,
-    offset_y_px: f32,
-}
-
-impl Placement {
-    fn snap(anchor: Anchor, offset_y_px: f32) -> Self {
-        Self { anchor, offset_y_px }
-    }
-}
-
 pub fn popover_host(
     trigger: impl IntoElement,
     panel: Option<AnyElement>,
@@ -42,7 +30,8 @@ pub fn popover_host(
     let popover = panel.map(|panel| {
         floating(
             panel,
-            Placement::snap(Anchor::BottomLeft, -theme::MESSAGE_POPOVER_GAP_PX),
+            Anchor::BottomLeft,
+            -theme::MESSAGE_POPOVER_GAP_PX,
             width_px,
             SurfaceVariant::Island,
         )
@@ -125,7 +114,7 @@ pub fn dropdown_host(
             )
             .child(panel)
             .into_any_element();
-        floating(panel, Placement::snap(anchor, gap_px), width_px, SurfaceVariant::Menu)
+        floating(panel, anchor, gap_px, width_px, SurfaceVariant::Menu)
     });
     let dismiss = Rc::new(on_dismiss);
     let dismiss_on_escape = Rc::clone(&dismiss);
@@ -176,14 +165,15 @@ fn focus_trigger(id: &ElementId, window: &mut Window, cx: &mut App) {
 
 fn floating(
     panel: AnyElement,
-    placement: Placement,
+    anchor: Anchor,
+    offset_y_px: f32,
     width_px: f32,
     variant: SurfaceVariant,
 ) -> Deferred {
     deferred(
         anchored()
-            .anchor(placement.anchor)
-            .offset(point(px(0.), px(placement.offset_y_px)))
+            .anchor(anchor)
+            .offset(point(px(0.), px(offset_y_px)))
             .snap_to_window()
             .child(opaque_surface(variant).occlude().w(px(width_px)).child(panel)),
     )

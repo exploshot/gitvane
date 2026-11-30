@@ -46,9 +46,14 @@ pub struct AskDraft {
 }
 
 #[derive(Debug, Clone, Default)]
+struct AnswerDraft {
+    option: Option<String>,
+    note: String,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct MultiplanPanelInput {
-    choices: HashMap<String, String>,
-    notes: HashMap<String, String>,
+    answers: HashMap<String, AnswerDraft>,
     ask: AskDraft,
     copied: bool,
 }
@@ -235,7 +240,8 @@ fn question_view(
     input: &MultiplanPanelInput,
     busy: bool,
 ) -> MultiplanQuestionView {
-    let chosen = input.choices.get(&question.id);
+    let draft = input.answers.get(&question.id);
+    let chosen = draft.and_then(|answer| answer.option.as_ref());
     let (answer, note) = recorded_answer(snapshot, question);
     let state = question.state;
     MultiplanQuestionView {
@@ -258,7 +264,7 @@ fn question_view(
             .collect(),
         answer,
         note,
-        draft: input.notes.get(&question.id).map_or_else(String::new, Clone::clone),
+        draft: draft.map_or_else(String::new, |answer| answer.note.clone()),
         choosable: state == MultiplanQuestionState::Open,
         can_answer: !busy && state == MultiplanQuestionState::Open && chosen.is_some(),
         can_reopen: !busy && state == MultiplanQuestionState::Answered,
@@ -328,7 +334,7 @@ impl MultiplanTab {
     }
 
     pub fn choose_option(&mut self, question: &str, option: &str) {
-        self.panel.choices.insert(question.to_owned(), option.to_owned());
+        self.panel.answers.entry(question.to_owned()).or_default().option = Some(option.to_owned());
     }
 
     pub fn repository_action(&self) -> Result<Option<RepositoryAction>> {
@@ -377,7 +383,7 @@ impl MultiplanTab {
     }
 
     pub fn set_note(&mut self, question: &str, note: String) {
-        self.panel.notes.insert(question.to_owned(), note);
+        self.panel.answers.entry(question.to_owned()).or_default().note = note;
     }
 
     pub fn mark_hash_copied(&mut self) {
@@ -390,12 +396,11 @@ impl MultiplanTab {
                 &question.id == id && question.state == MultiplanQuestionState::Open
             })
         };
-        let MultiplanPanelInput { mut choices, mut notes, ask, .. } =
-            std::mem::take(&mut self.panel);
-        choices.retain(|id, _| open(id));
-        notes.retain(|id, _| open(id));
-        let ask = if advanced { AskDraft::default() } else { ask };
-        self.panel = MultiplanPanelInput { choices, notes, ask, ..MultiplanPanelInput::default() };
+        self.panel.answers.retain(|id, _| open(id));
+        self.panel.copied = false;
+        if advanced {
+            self.panel.ask = AskDraft::default();
+        }
     }
 
     pub(super) fn reset_panel(&mut self) {
@@ -412,17 +417,12 @@ impl MultiplanTab {
                 return Err(invalid(copy::MULTIPLAN_QUESTION_MISSING));
             }
             QuestionAction::Answer(id) => {
-                let option_id = self
-                    .panel
-                    .choices
-                    .get(id)
-                    .cloned()
+                let draft = self.panel.answers.get(id);
+                let option_id = draft
+                    .and_then(|answer| answer.option.clone())
                     .ok_or_else(|| invalid(copy::MULTIPLAN_NEEDS_OPTION))?;
-                let note = self
-                    .panel
-                    .notes
-                    .get(id)
-                    .map(|text| text.trim())
+                let note = draft
+                    .map(|answer| answer.note.trim())
                     .filter(|text| !text.is_empty())
                     .map(str::to_owned);
                 (id, QuestionCommand::Answer { option_id, note })

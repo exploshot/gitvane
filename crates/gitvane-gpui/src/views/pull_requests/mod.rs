@@ -94,31 +94,22 @@ fn forward<A: 'static>(
 }
 
 fn hidden_count_key() -> MessageKey {
-    MessageKey {
-        group: copy::PR_HIDDEN_COUNT_GROUP.to_owned(),
-        kind: MessageKind::PullRequestHiddenCountFailed,
-        code: None,
-    }
+    MessageKey::bare(copy::PR_HIDDEN_COUNT_GROUP, MessageKind::PullRequestHiddenCountFailed)
 }
 
 fn notice_key(notice: &PullRequestNotice) -> MessageKey {
     MessageKey {
-        group: copy::PR_NOTICE_GROUP.to_owned(),
-        kind: MessageKind::PullRequestNotice,
         code: Some(notice.identity()),
+        ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
     }
 }
 
 fn sweep_failure_key() -> MessageKey {
-    MessageKey { group: PR_SWEEP_GROUP.to_owned(), kind: MessageKind::SyncFailed, code: None }
+    MessageKey::bare(PR_SWEEP_GROUP, MessageKind::SyncFailed)
 }
 
 fn load_failure_key() -> MessageKey {
-    MessageKey {
-        group: copy::PR_LOAD_GROUP.to_owned(),
-        kind: MessageKind::PullRequestLoadFailed,
-        code: None,
-    }
+    MessageKey::bare(copy::PR_LOAD_GROUP, MessageKind::PullRequestLoadFailed)
 }
 
 pub struct PullRequestPanel {
@@ -246,11 +237,7 @@ impl PullRequestPanel {
         let (health, mut polled) = unbounded_channel();
         runtime.start_polling(health);
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let key = MessageKey {
-                group: copy::PR_POLL_GROUP.to_owned(),
-                kind: MessageKind::PullRequestPollFailed,
-                code: None,
-            };
+            let key = MessageKey::bare(copy::PR_POLL_GROUP, MessageKind::PullRequestPollFailed);
             while let Some(event) = polled.recv().await {
                 messages.update(cx, |messages, cx| match event {
                     PollHealth::Failed(error) => messages.push_keyed(
@@ -906,24 +893,20 @@ impl Render for PullRequestPanel {
             (None, None) if loading => pull_request_detail_loading(),
             (None, None) => pull_request_detail_empty(),
         };
-        let handle = split_pane_handle(
-            PR_DETAIL_SPLIT_HANDLE_ID,
-            self.drag.is_some(),
-            SplitSide::PullRequest.axis(),
-            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.begin_drag(SplitSide::PullRequest, event, cx)
-            }),
-            cx.listener(|this, _: &ClickEvent, _, cx| this.reset_split(SplitSide::PullRequest, cx)),
-        );
-        let nav_handle = split_pane_handle(
-            PR_NAV_SPLIT_HANDLE_ID,
-            self.drag.is_some(),
-            SplitSide::Sidebar.axis(),
-            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.begin_drag(SplitSide::Sidebar, event, cx)
-            }),
-            cx.listener(|this, _: &ClickEvent, _, cx| this.reset_split(SplitSide::Sidebar, cx)),
-        );
+        let dragging = self.drag.is_some();
+        let split_handle = |id: &'static str, side: SplitSide| {
+            split_pane_handle(
+                id,
+                dragging,
+                side.axis(),
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.begin_drag(side, event, cx)
+                }),
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.reset_split(side, cx)),
+            )
+        };
+        let handle = split_handle(PR_DETAIL_SPLIT_HANDLE_ID, SplitSide::PullRequest);
+        let nav_handle = split_handle(PR_NAV_SPLIT_HANDLE_ID, SplitSide::Sidebar);
         let nav_gutter = nav.is_some().then(|| split_gutter(Some(nav_handle)));
         let list = v_flex().flex_1().min_w_0().min_h_0().gap_3().children(centre).children(forms);
         div()

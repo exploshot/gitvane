@@ -579,30 +579,22 @@ impl PullRequestPanel {
             return;
         }
         let generation = self.multiplan_generation;
-        let jobs = self.jobs.clone();
-        let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, label, work, cx).await;
-            if let Some(panel) = this.upgrade() {
-                panel.update(cx, |panel, cx| {
-                    if panel.multiplan_generation == generation {
-                        let applied = outcome.and_then(|analysis| {
-                            panel.multiplan.set_busy(false)?;
-                            panel.multiplan.set_analysis(&analysis)
-                        });
-                        if let Err(error) = applied {
-                            panel.report_multiplan(failure, &error, cx);
-                            if let Err(error) = panel.multiplan.set_busy(false) {
-                                panel.report_multiplan(failure, &error, cx);
-                            }
-                            panel.refresh_multiplan(cx);
-                        }
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(label, work, cx, move |panel, outcome, cx| {
+            if panel.multiplan_generation != generation {
+                return;
             }
-        })
-        .detach();
+            let applied = outcome.and_then(|analysis| {
+                panel.multiplan.set_busy(false)?;
+                panel.multiplan.set_analysis(&analysis)
+            });
+            if let Err(error) = applied {
+                panel.report_multiplan(failure, &error, cx);
+                if let Err(error) = panel.multiplan.set_busy(false) {
+                    panel.report_multiplan(failure, &error, cx);
+                }
+                panel.refresh_multiplan(cx);
+            }
+        });
         cx.notify();
     }
 
@@ -619,7 +611,7 @@ impl PullRequestPanel {
         });
     }
 
-    fn spawn_tracked<T: 'static>(
+    pub(super) fn spawn_tracked<T: 'static>(
         &self,
         label: &'static str,
         work: impl Future<Output = Result<T>> + 'static,

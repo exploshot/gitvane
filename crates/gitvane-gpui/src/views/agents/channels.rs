@@ -7,7 +7,7 @@ use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::atoms::{ActionHandler, SearchInput};
 use crate::copy;
-use crate::model::{AgentChannelsModel, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING};
+use crate::model::{AgentChannelsModel, Begin, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING};
 use crate::organisms::{DetailPanel, agent_bus_panel, agent_tooling_panel};
 use crate::runtime::RuntimeFuture;
 
@@ -76,17 +76,17 @@ impl AgentsView {
     }
 
     fn load_bus(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
-        let Some(first) = self.channels.model.bus.begin(run) else {
-            return;
+        let label = match self.channels.model.bus.begin(run) {
+            Begin::Deferred => return,
+            Begin::First => Some(copy::JOB_LOADING_AGENT_BUS),
+            Begin::Refresh => None,
         };
-        let label = first.then_some(copy::JOB_LOADING_AGENT_BUS);
         let work = self.runs_backend.bus_snapshot(run);
         self.runs_job(
             load_job(label).failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
             work,
             move |view, snapshot, cx| {
-                view.channels.model.apply_bus(run, snapshot);
-                if view.channels.model.bus.take_again() {
+                if view.channels.model.apply_bus(run, snapshot) {
                     view.channel_tab_opened(cx);
                 }
             },
@@ -100,18 +100,18 @@ impl AgentsView {
         };
         let live =
             self.runs.selected_run().is_some_and(|selected| selected.state == RunState::Running);
-        let Some(first) = self.channels.model.tooling.begin(run) else {
-            return;
+        let label = match self.channels.model.tooling.begin(run) {
+            Begin::Deferred => return,
+            Begin::First => Some(copy::JOB_LOADING_AGENT_TOOLING),
+            Begin::Refresh => None,
         };
-        let label = first.then_some(copy::JOB_LOADING_AGENT_TOOLING);
         let work = self.runs_backend.tooling_snapshot(path, run, live);
         self.runs_job(
             load_job(label)
                 .failing(|view| view.channels.model.tooling.fail(view.selected_run_id())),
             work,
             move |view, snapshot, cx| {
-                view.channels.model.apply_tooling(run, live, snapshot);
-                if view.channels.model.tooling.take_again() {
+                if view.channels.model.apply_tooling(run, snapshot) {
                     view.channel_tab_opened(cx);
                 }
             },

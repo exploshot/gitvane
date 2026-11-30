@@ -37,6 +37,7 @@ use crate::theme;
 use crate::views::spawn_ci_insights;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
+use shared_types::provider::ProviderRepository;
 use shared_types::{ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, watch};
 
@@ -147,6 +148,20 @@ impl ReviewView {
         self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
     }
 
+    fn repository(
+        &self,
+        summary: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<ProviderRepository> {
+        match self.model.target().repository() {
+            Ok(repository) => Some(repository),
+            Err(error) => {
+                self.report(summary, &error, cx);
+                None
+            }
+        }
+    }
+
     fn absorb_files(&mut self, cx: &mut Context<Self>) {
         let drawable = self.readable_files(0, cx);
         self.constellation.set_drawable(drawable);
@@ -177,8 +192,12 @@ impl ReviewView {
         let generation = self.model.begin();
         self.load_drafts(cx);
         self.loading = true;
-        let target = self.model.target();
-        let loading = self.runtime.provider_review(target.repository(), target.number);
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            self.loading = false;
+            self.model.fail(generation);
+            return;
+        };
+        let loading = self.runtime.provider_review(repository, self.model.target().number);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -382,9 +401,11 @@ impl ReviewView {
             self.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx);
             return;
         }
-        let target = self.model.target();
-        let Some(request) = self.drafts.begin_recovery(action, target.repository(), target.number)
-        else {
+        let Some(repository) = self.repository(copy::REVIEW_DRAFT_RECOVERY_FAILED, cx) else {
+            return;
+        };
+        let number = self.model.target().number;
+        let Some(request) = self.drafts.begin_recovery(action, repository, number) else {
             return;
         };
         let recovering = self.runtime.recover_review_draft(request);
@@ -426,11 +447,13 @@ impl ReviewView {
         else {
             return;
         };
-        let target = self.model.target();
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            return;
+        };
         let (pages, mut arrivals) = mpsc::unbounded_channel();
         let loading = self.runtime.provider_review_remaining_files(
-            target.repository(),
-            target.number,
+            repository,
+            self.model.target().number,
             head,
             cursor,
             self.model.file_count(),
@@ -972,7 +995,10 @@ impl ReviewView {
         let Some(verdict) = self.model.form().verdict() else {
             return;
         };
-        let Some(request) = self.model.begin_submit() else {
+        let Some(repository) = self.repository(copy::REVIEW_SUBMIT_FAILED, cx) else {
+            return;
+        };
+        let Some(request) = self.model.begin_submit(repository) else {
             return;
         };
         let submitting: RuntimeFuture<bool> = match self.drafts.begin_submit(&request, verdict) {
@@ -1079,8 +1105,11 @@ impl ReviewView {
         self.ci = Some(CiInsightsBody::Loading);
         self.ci_generation += 1;
         let generation = self.ci_generation;
-        let target = self.model.target();
-        let loading = self.runtime.repository_ci_insights(target.repository(), target.number);
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            self.ci = None;
+            return;
+        };
+        let loading = self.runtime.repository_ci_insights(repository, self.model.target().number);
         spawn_ci_insights(
             self.jobs.clone(),
             self.messages.clone(),
@@ -1121,6 +1150,9 @@ impl ReviewView {
     }
 
     fn reload_check_log(&mut self, searched: Option<String>, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            return;
+        };
         let Some(log) = self.check_log.as_mut() else {
             return;
         };
@@ -1128,11 +1160,8 @@ impl ReviewView {
         self.check_log_generation += 1;
         let generation = self.check_log_generation;
         let running = log.running();
-        let fetching = self.runtime.provider_job_log(
-            self.model.target().repository(),
-            log.job_id().to_owned(),
-            searched.clone(),
-        );
+        let fetching =
+            self.runtime.provider_job_log(repository, log.job_id().to_owned(), searched.clone());
         let loading = async move {
             match fetching.await {
                 Err(Error::ProviderJobLogUnavailable) if running => Ok(None),
@@ -1176,13 +1205,16 @@ impl ReviewView {
             let Some(view) = this.upgrade() else {
                 return;
             };
-            let target = view.update(cx, |view, _| {
+            let target = view.update(cx, |view, cx| {
                 let live = view.check_log_generation == generation
                     && view.check_log.as_ref().is_some_and(CheckLog::running);
                 live.then(|| {
-                    let target = view.model.target();
                     let shown = view.model.side_tab() == ReviewSideTab::Checks;
-                    shown.then(|| view.runtime.provider_review(target.repository(), target.number))
+                    let repository =
+                        shown.then(|| view.repository(copy::REVIEW_LOAD_FAILED, cx)).flatten();
+                    repository.map(|repository| {
+                        view.runtime.provider_review(repository, view.model.target().number)
+                    })
                 })
             });
             let loading = match target {

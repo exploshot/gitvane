@@ -92,6 +92,8 @@ fn linked_row(
         account_unavailable: false,
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url: None,
+        repository_web_url: Some(repository.web_url.clone()),
+        repository_can_write: Some(repository.can_write),
         head: row_head(pull_request),
         detail: row_detail(pull_request, now_seconds),
     })

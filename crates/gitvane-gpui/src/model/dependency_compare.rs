@@ -250,9 +250,10 @@ pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
         _ => copy::DEPENDENCY_CHANGELOG_UNAVAILABLE.to_owned(),
     };
     blocks.push((copy::DEPENDENCY_DELTA_CHANGELOG_TITLE, vec![changelog]));
+    let version = delta.to.clone().or_else(|| delta.from.clone());
     DependencyDeltaDetailView {
         name: delta.identity.name.clone(),
-        version: delta.to.clone().or_else(|| delta.from.clone()),
+        version,
         kind: entry.kind,
         blocks,
     }

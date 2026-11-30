@@ -11,15 +11,17 @@ pub enum TaskField {
     ReviewHead,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TaskKind {
+    #[default]
     Feature,
     Reviewer,
     Conflict,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ReviewTargetKind {
+    #[default]
     Branch,
     CommitRange,
 }
@@ -84,30 +86,19 @@ pub struct TaskSubmission {
     pub review: Option<ReviewTarget>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+const TASK_FIELD_COUNT: usize = 5;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AgentTaskDraft {
-    title: String,
-    instructions: String,
+    fields: [String; TASK_FIELD_COUNT],
     kind: TaskKind,
     review_target_kind: ReviewTargetKind,
-    branch: String,
-    base: String,
-    head: String,
     pending: bool,
 }
 
 impl AgentTaskDraft {
     pub fn blank() -> Self {
-        Self {
-            title: String::new(),
-            instructions: String::new(),
-            kind: TaskKind::Feature,
-            review_target_kind: ReviewTargetKind::Branch,
-            branch: String::new(),
-            base: String::new(),
-            head: String::new(),
-            pending: false,
-        }
+        Self::default()
     }
 
     pub fn kind(&self) -> TaskKind {
@@ -141,35 +132,28 @@ impl AgentTaskDraft {
     }
 
     pub fn text(&self, field: TaskField) -> &str {
-        match field {
-            TaskField::Title => &self.title,
-            TaskField::Instructions => &self.instructions,
-            TaskField::ReviewBranch => &self.branch,
-            TaskField::ReviewBase => &self.base,
-            TaskField::ReviewHead => &self.head,
-        }
+        &self.fields[field as usize]
     }
 
     pub fn set(&mut self, field: TaskField, text: String) {
-        match field {
-            TaskField::Title if text.len() <= MAX_AUTHOR_TITLE_BYTES => self.title = text,
-            TaskField::Title => {}
-            TaskField::Instructions => self.instructions = text,
-            TaskField::ReviewBranch => self.branch = text,
-            TaskField::ReviewBase => self.base = text,
-            TaskField::ReviewHead => self.head = text,
+        if field != TaskField::Title || text.len() <= MAX_AUTHOR_TITLE_BYTES {
+            self.fields[field as usize] = text;
         }
+    }
+
+    fn trimmed(&self, field: TaskField) -> String {
+        self.text(field).trim().to_owned()
     }
 
     fn review_target(&self) -> Option<ReviewTarget> {
         match (self.kind, self.review_target_kind) {
             (TaskKind::Reviewer, ReviewTargetKind::Branch) => {
-                Some(ReviewTarget::Branch { name: self.branch.trim().to_owned() })
+                Some(ReviewTarget::Branch { name: self.trimmed(TaskField::ReviewBranch) })
             }
             (TaskKind::Reviewer, ReviewTargetKind::CommitRange) => {
                 Some(ReviewTarget::CommitRange {
-                    base_oid: self.base.trim().to_owned(),
-                    head_oid: self.head.trim().to_owned(),
+                    base_oid: self.trimmed(TaskField::ReviewBase),
+                    head_oid: self.trimmed(TaskField::ReviewHead),
                 })
             }
             _ => None,
@@ -177,9 +161,9 @@ impl AgentTaskDraft {
     }
 
     pub fn blocker(&self) -> Option<&'static str> {
-        if self.title.trim().is_empty() {
+        if self.text(TaskField::Title).trim().is_empty() {
             Some(copy::AGENT_TASK_NEEDS_TITLE)
-        } else if self.instructions.trim().is_empty() {
+        } else if self.text(TaskField::Instructions).trim().is_empty() {
             Some(copy::AGENT_TASK_NEEDS_INSTRUCTIONS)
         } else if self.review_target().is_some_and(|target| target.validate().is_err()) {
             Some(copy::AGENT_TASK_NEEDS_TARGET)
@@ -190,8 +174,8 @@ impl AgentTaskDraft {
 
     pub fn submission(&self) -> Option<TaskSubmission> {
         self.can_start().then(|| TaskSubmission {
-            title: self.title.trim().to_owned(),
-            instructions: self.instructions.trim().to_owned(),
+            title: self.trimmed(TaskField::Title),
+            instructions: self.trimmed(TaskField::Instructions),
             review: self.review_target(),
         })
     }

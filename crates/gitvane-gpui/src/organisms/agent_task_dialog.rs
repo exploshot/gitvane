@@ -64,28 +64,9 @@ fn task_field(
     )
 }
 
-fn target_field(
-    draft: &AgentTaskDraft,
-    id: &'static str,
-    label: &'static str,
-    placeholder: &'static str,
-    field: TaskField,
-    on_action: &ActionHandler<AgentRunAction>,
-) -> Div {
-    labeled_input(
-        label,
-        text_input(
-            id,
-            draft.text(field),
-            placeholder,
-            edit_action(on_action, move |text| AgentRunAction::EditTask(field, text)),
-        ),
-    )
-}
-
 fn review_target_picker(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
     let fields = match draft.review_target_kind() {
-        ReviewTargetKind::Branch => v_flex().child(target_field(
+        ReviewTargetKind::Branch => v_flex().child(task_field(
             draft,
             AGENT_TASK_BRANCH_ID,
             copy::AGENT_TASK_BRANCH_LABEL,
@@ -95,7 +76,7 @@ fn review_target_picker(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentR
         )),
         ReviewTargetKind::CommitRange => v_flex()
             .gap_2()
-            .child(target_field(
+            .child(task_field(
                 draft,
                 AGENT_TASK_BASE_ID,
                 copy::AGENT_TASK_BASE_LABEL,
@@ -103,7 +84,7 @@ fn review_target_picker(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentR
                 TaskField::ReviewBase,
                 on_action,
             ))
-            .child(target_field(
+            .child(task_field(
                 draft,
                 AGENT_TASK_HEAD_ID,
                 copy::AGENT_TASK_HEAD_LABEL,

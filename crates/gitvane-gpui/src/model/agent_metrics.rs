@@ -69,10 +69,6 @@ fn finished(stats: &AgentTypeRunStats) -> u64 {
     stats.completed_count + stats.failed_count + stats.cancelled_count
 }
 
-fn tokens_of(stats: &AgentTypeRunStats) -> Option<u64> {
-    sum_reported([stats.input_tokens, stats.output_tokens].into_iter())
-}
-
 fn tokens_text(tokens: Option<u64>) -> String {
     tokens.map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), group_thousands)
 }
@@ -87,7 +83,7 @@ fn kind_row(stats: &AgentTypeRunStats) -> KindRow {
         stats.run_count.to_string(),
         success_text(stats.completed_count, finished(stats)),
         duration_text(stats),
-        tokens_text(tokens_of(stats)),
+        tokens_text(sum_reported([stats.input_tokens, stats.output_tokens].into_iter())),
         cost_text(stats.cost_micros_usd),
     ]
 }

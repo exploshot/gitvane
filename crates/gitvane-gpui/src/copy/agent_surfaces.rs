@@ -7,7 +7,6 @@ pub const AGENT_MAP_EMPTY: &str = "No agent runs to map";
 pub const AGENT_MAP_EMPTY_DETAIL: &str = "Start a task or a flow and its runs appear here.";
 pub const AGENT_MAP_ORCHESTRATOR_KIND: &str = "Orchestrator";
 pub const AGENT_MAP_ORCHESTRATOR_LABEL: &str = "Agent orchestrator";
-pub const AGENT_MAP_ORCHESTRATOR_FRAME: &str = "Orchestrator";
 pub const AGENT_MAP_FLOW_KIND: &str = "Flow run";
 pub const AGENT_MAP_FLOW_FRAME: &str = "Flow runs";
 pub const AGENT_MAP_WORKTREE_KIND: &str = "Worktree";
@@ -24,11 +23,7 @@ pub const AGENT_METRICS_UNAVAILABLE_DETAIL: &str = "The repository could not be 
 pub const AGENT_METRICS_NO_RUNS: &str = "No runs started yet";
 pub const AGENT_METRICS_NO_KINDS: &str = "No agent runs recorded";
 pub const AGENT_METRICS_COLUMN_KIND: &str = "Kind";
-pub const AGENT_METRICS_COLUMN_RUNS: &str = "Runs";
-pub const AGENT_METRICS_COLUMN_SUCCESS: &str = "Success";
 pub const AGENT_METRICS_COLUMN_DURATION: &str = "Avg time";
-pub const AGENT_METRICS_COLUMN_TOKENS: &str = "Tokens";
-pub const AGENT_METRICS_COLUMN_COST: &str = "Cost";
 pub const AGENT_METRICS_DAY_FORMAT: &str = "%b %d";
 
 pub fn agent_map_run_count(count: usize) -> String {

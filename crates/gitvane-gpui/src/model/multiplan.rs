@@ -193,10 +193,10 @@ impl GraphKey {
     }
 }
 
-fn column_rect(column: usize, rows: usize) -> Rect {
+pub(super) fn column_rect(column: usize, top: f32, rows: usize) -> Rect {
     Rect::new(
         column as f32 * (theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX + theme::MULTIPLAN_COLUMN_GAP_PX),
-        0.0,
+        top,
         theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX,
         theme::MULTIPLAN_COLUMN_HEADER_PX
             + rows as f32
@@ -206,7 +206,7 @@ fn column_rect(column: usize, rows: usize) -> Rect {
 }
 
 fn cell_rect((column, row): GraphCell) -> Rect {
-    let frame = column_rect(column, row);
+    let frame = column_rect(column, 0.0, row);
     Rect::new(
         frame.x,
         frame.height + theme::MULTIPLAN_NODE_GAP_PX,
@@ -649,7 +649,7 @@ impl MultiplanGraphView {
             .iter()
             .enumerate()
             .map(|(column, step)| SceneFrame {
-                rect: column_rect(column, step.len()),
+                rect: column_rect(column, 0.0, step.len()),
                 title: copy::multiplan_column_title(column + 1, step.len()),
             })
             .collect();

@@ -39,7 +39,7 @@ pub(super) struct IntegrationsState {
     form: AccountForm,
     backend: Option<ManagedBackend>,
     pub(super) remaining: Option<TrackerConnection>,
-    bindings_generation: u64,
+    detection_generation: u64,
 }
 
 impl IntegrationsState {
@@ -48,7 +48,7 @@ impl IntegrationsState {
             form: AccountForm::default(),
             backend: None,
             remaining: None,
-            bindings_generation: 0,
+            detection_generation: 0,
         }
     }
 }
@@ -91,15 +91,15 @@ impl RepositoryView {
             stored(RepositorySettingsModel::set_bindings),
             cx,
         );
-        self.integrations.bindings_generation += 1;
-        let generation = self.integrations.bindings_generation;
+        self.integrations.detection_generation += 1;
+        let generation = self.integrations.detection_generation;
         let detecting = backend.detected_tracker_bindings(self.path.clone(), refresh);
         self.spawn_guarded_settings_read(
             copy::JOB_LOADING_TRACKER_BINDINGS,
             copy::TRACKER_BINDINGS_LOAD_FAILED,
             detecting,
             stored(RepositorySettingsModel::set_detected),
-            move |view| view.integrations.bindings_generation != generation,
+            move |view| view.integrations.detection_generation != generation,
             cx,
         );
         let linking = self.runtime.linked_provider(self.path.clone());

@@ -852,7 +852,7 @@ impl TrackerService {
         refresh_on_miss: bool,
     ) -> Result<RepositoryTrackerBindingsOutcome, Error> {
         for _ in 0..PROJECT_LIST_RETRY_LIMIT {
-            match self.verify_once(repo_path, candidates.clone(), refresh_on_miss).await {
+            match self.verify_once(repo_path, &candidates, refresh_on_miss).await {
                 Err(Error::JobCancelled {
                     cause: JobCancellationCause::SupersededByNewerRequest,
                     ..
@@ -860,13 +860,19 @@ impl TrackerService {
                 outcome => return outcome,
             }
         }
-        self.verify_once(repo_path, candidates, refresh_on_miss).await
+        match self.verify_once(repo_path, &candidates, refresh_on_miss).await {
+            Err(Error::JobCancelled {
+                cause: JobCancellationCause::SupersededByNewerRequest,
+                ..
+            }) => Err(invalid(PROJECT_LIST_INVALIDATED)),
+            outcome => outcome,
+        }
     }
 
     async fn verify_once(
         &self,
         repo_path: &str,
-        candidates: Vec<RepositoryTrackerBinding>,
+        candidates: &[RepositoryTrackerBinding],
         refresh_on_miss: bool,
     ) -> Result<RepositoryTrackerBindingsOutcome, Error> {
         let store = Arc::clone(&self.store);
@@ -879,7 +885,7 @@ impl TrackerService {
         let mut priority: Vec<String> =
             configured.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
         let mut prioritized: HashSet<String> = priority.iter().cloned().collect();
-        for candidate in &candidates {
+        for candidate in candidates {
             for prefix in &candidate.prefixes {
                 if prioritized.insert(prefix.clone()) {
                     priority.push(prefix.clone());
@@ -888,16 +894,20 @@ impl TrackerService {
         }
         let mut pending_by_connection = Vec::<(String, Vec<String>)>::new();
         for candidate in candidates {
-            let pending = candidate.prefixes.into_iter().filter(|prefix| {
-                !configured.iter().any(|binding| binding.prefixes.contains(prefix))
-            });
+            let pending = candidate
+                .prefixes
+                .iter()
+                .filter(|prefix| {
+                    !configured.iter().any(|binding| binding.prefixes.contains(prefix))
+                })
+                .cloned();
             if let Some((_, prefixes)) = pending_by_connection
                 .iter_mut()
                 .find(|(connection_id, _)| connection_id == &candidate.connection_id)
             {
                 prefixes.extend(pending);
             } else {
-                pending_by_connection.push((candidate.connection_id, pending.collect()));
+                pending_by_connection.push((candidate.connection_id.clone(), pending.collect()));
             }
         }
         let mut lookup_failures = Vec::new();

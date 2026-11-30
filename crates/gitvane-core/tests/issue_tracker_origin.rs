@@ -662,8 +662,14 @@ async fn invalidated_project_list_waiter_does_not_refetch() {
     cache.invalidate("work").await;
     release_sender.send(()).unwrap();
 
-    assert!(matches!(request.await.unwrap(), Err(Error::Validation { .. })));
-    assert!(matches!(waiter.await.unwrap(), Err(Error::Validation { .. })));
+    assert!(matches!(
+        request.await.unwrap(),
+        Err(Error::JobCancelled { cause: JobCancellationCause::SupersededByNewerRequest, .. })
+    ));
+    assert!(matches!(
+        waiter.await.unwrap(),
+        Err(Error::JobCancelled { cause: JobCancellationCause::SupersededByNewerRequest, .. })
+    ));
     assert_eq!(waiter_calls.load(Ordering::SeqCst), 0);
 }
 

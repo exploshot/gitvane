@@ -438,9 +438,6 @@ impl AgentsView {
     }
 
     fn load_flow_link(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
-        if self.runs.flow_known(run_id) {
-            return;
-        }
         let work = self.runs_backend.flow_of(run_id);
         self.runs_job(
             RunsJob::new(None, copy::AGENT_RUNS_FLOW_LINK_FAILED, copy::AGENT_RUNS_FLOW_LINK_GROUP),
@@ -467,11 +464,17 @@ impl AgentsView {
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
             AgentRunAction::SetDetailTab(tab) => self.runs.set_detail_tab(tab),
             AgentRunAction::OpenFlowRun => {
+                if let Some(name) = self.model.unsaved_name() {
+                    let summary = copy::flow_unsaved_blocks(name);
+                    self.warn(summary, cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some(link) = self.runs.flow_link().cloned() {
                     let flow_id = link.execution.flow_id.clone();
                     self.runs.set_mode(AgentsMode::Flows);
                     self.model.select(flow_id.clone());
-                    self.load_record(flow_id, cx);
+                    self.open_flow(flow_id, cx);
                     self.model.show_started(link.execution);
                 }
             }

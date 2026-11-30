@@ -102,7 +102,6 @@ pub const AGENT_RUN_FACT_ISOLATION: &str = "Isolation";
 pub const AGENT_RUN_FACT_ATTEMPT: &str = "Attempt";
 pub const AGENT_RUN_FACT_STARTED: &str = "Started";
 pub const AGENT_RUN_FACT_FLOW: &str = "Flow";
-pub const AGENT_RUN_FLOW_NONE: &str = "No flow";
 pub const AGENT_RUN_FACT_UPDATED: &str = "Updated";
 pub const AGENT_RUN_NO_LEASE: &str = "No lease";
 

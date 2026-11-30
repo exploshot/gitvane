@@ -98,7 +98,7 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
             if fact.label == copy::AGENT_RUN_FACT_WORKTREE {
                 inspector_mono_field_row(fact.label, fact.value)
             } else if fact.label == copy::AGENT_RUN_FACT_FLOW {
-                let open = model.flow_link().map(|link| {
+                let open = model.flow_link().map(|_| {
                     button(
                         ButtonKind::Secondary,
                         AGENT_RUN_OPEN_FLOW_ID,

@@ -497,7 +497,7 @@ pub struct RunFlowLink {
 pub struct AgentRunsModel {
     query: String,
     detail_tab: &'static str,
-    flow: Option<(AgentRunId, Option<RunFlowLink>)>,
+    flow: Option<(AgentRunId, RunFlowLink)>,
     mode: AgentsMode,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
@@ -629,22 +629,14 @@ impl AgentRunsModel {
     }
 
     pub fn apply_flow(&mut self, run_id: AgentRunId, link: Option<RunFlowLink>) {
-        let settled = link.is_some()
-            || self.run(run_id).is_some_and(|run| RunGroup::of(run.state) == RunGroup::Finished);
-        if self.selected == Some(run_id) && settled {
+        if self.selected == Some(run_id)
+            && let Some(link) = link
+        {
             self.flow = Some((run_id, link));
         }
     }
 
-    pub fn flow_known(&self, run_id: AgentRunId) -> bool {
-        self.flow.as_ref().is_some_and(|(known, _)| *known == run_id)
-    }
-
     pub fn flow_link(&self) -> Option<&RunFlowLink> {
-        self.selected_flow().and_then(|link| link.as_ref())
-    }
-
-    fn selected_flow(&self) -> Option<&Option<RunFlowLink>> {
         self.flow
             .as_ref()
             .filter(|(run_id, _)| self.selected == Some(*run_id))
@@ -1039,12 +1031,7 @@ impl AgentRunsModel {
             );
         let actual = run.actual_isolation.map_or(copy::AGENT_RUNS_NOT_REPORTED, isolation_label);
         let fact = |label: &'static str, value: String| RunFact { label, value };
-        let flow = self.selected_flow().map(|link| {
-            link.as_ref().map_or_else(
-                || copy::AGENT_RUN_FLOW_NONE.to_owned(),
-                |link| escape_control(&link.execution.definition.name),
-            )
-        });
+        let flow = self.flow_link().map(|link| escape_control(&link.execution.definition.name));
         let mut facts = vec![
             fact(copy::AGENT_RUN_FACT_KIND, run_kind_label(run.kind).to_owned()),
             fact(copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id)),

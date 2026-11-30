@@ -149,6 +149,7 @@ impl AgentsView {
         self.model.set_repositories(choices, active);
         if self.repository.as_deref() != active {
             self.repository = active.map(Path::to_path_buf);
+            self.report_unreadable_repository(cx);
             self.task = None;
             self.epoch += 1;
             self.poll_in_flight = false;
@@ -176,6 +177,23 @@ impl AgentsView {
             }
         })
         .detach();
+    }
+
+    fn report_unreadable_repository(&self, cx: &mut Context<Self>) {
+        if self.repository.is_some() && self.repository_key().is_none() {
+            let error = shared_errors::Error::invalid_agent_run(
+                shared_errors::InvalidRequestSite::PathNotUtf8,
+            );
+            report_to(
+                &self.messages,
+                copy::AGENT_RUNS_LOAD_GROUP,
+                MessageKind::AgentRunFailed,
+                None,
+                copy::AGENT_RUNS_LOAD_FAILED,
+                error.to_string(),
+                cx,
+            );
+        }
     }
 
     fn repository_key(&self) -> Option<String> {

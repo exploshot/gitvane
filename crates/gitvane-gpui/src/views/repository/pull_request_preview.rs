@@ -28,6 +28,10 @@ impl RepositoryView {
                         opening,
                         cx,
                     );
+                } else {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push(copy::REVIEW_PREVIEW_TARGET_MISSING, None, cx)
+                    });
                 }
             }
             PreviewAction::Approve => {

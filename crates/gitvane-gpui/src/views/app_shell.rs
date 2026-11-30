@@ -519,19 +519,23 @@ impl AppShell {
     }
 
     fn preview_review(&mut self, path: &Path, number: u64, cx: &mut Context<Self>) {
-        let opened =
-            self.tabs.index_of(path).and_then(|index| match &self.tabs.get(index)?.content {
-                TabContent::Open(view) => Some((index, view.clone())),
-                _ => None,
-            });
-        let Some((index, view)) = opened else {
+        let linked = self.tabs.tabs().iter().position(|tab| {
+            std::fs::canonicalize(&tab.path).is_ok_and(|tab_path| tab_path == path)
+        });
+        let Some(index) = linked else {
             self.messages.update(cx, |messages, cx| {
                 messages.push(copy::REVIEW_PREVIEW_REPOSITORY_CLOSED, None, cx)
             });
             return;
         };
-        self.select_tab(index, cx);
-        view.update(cx, |view, cx| view.open_preview(number, cx));
+        match self.tabs.get(index).map(|tab| (tab.view().is_some(), tab.path.clone())) {
+            Some((true, _)) => self.select_tab(index, cx),
+            Some((false, tab_path)) => self.open_repository(tab_path, cx),
+            None => return,
+        }
+        if let Some(view) = self.tabs.get(index).and_then(OpenRepository::view).cloned() {
+            view.update(cx, |view, cx| view.open_preview(number, cx));
+        }
     }
 
     fn close_review(&mut self, cx: &mut Context<Self>) {

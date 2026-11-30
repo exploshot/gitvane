@@ -24,8 +24,8 @@ use crate::element_ids::{
     REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    DraftPhase, DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader,
-    ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
+    DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewMode,
+    ReviewRow, ReviewSideTab, ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, changed_file_row, directory_row, dropdown_host,
@@ -293,10 +293,8 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     };
     let controls = review_header_controls(
         &ReviewHeaderControls {
-            ready: ready(props),
-            preview_block: props.preview_block,
-            patch_block: props.patch_block,
-            saved: props.side.pending_phase == DraftPhase::Ready && !props.side.pending.is_empty(),
+            preview: gated_tooltip(props, copy::REVIEW_PREVIEW, props.preview_block),
+            patch: gated_tooltip(props, copy::REVIEW_PATCH_DOWNLOAD, props.patch_block),
             credential_pending: props.credential_pending,
         },
         action_click(on_action, ReviewAction::Preview),

@@ -200,10 +200,6 @@ impl PreviewModel {
         self.requested.take()
     }
 
-    pub fn has_target(&self, number: u64) -> bool {
-        self.targets.contains_key(&number)
-    }
-
     pub fn sequence(&self) -> u64 {
         self.sequence
     }

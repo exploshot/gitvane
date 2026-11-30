@@ -46,8 +46,6 @@ pub enum ReviewEvent {
     OpenPreview { path: PathBuf, number: u64 },
 }
 
-const PATCH_EXPORT_OPERATION: &str = "export_patch";
-
 fn requires_linked_repository(error: &Error) -> bool {
     matches!(
         error,
@@ -188,13 +186,13 @@ impl ReviewView {
                 view.update(cx, |view, cx| {
                     if view.model.admits(generation) {
                         view.loading = false;
+                        view.credential_pending = matches!(
+                            &outcome,
+                            Err(Error::CredentialStoreUnavailable {
+                                reason: CredentialStoreUnavailableReason::PromptPending
+                            })
+                        );
                     }
-                    view.credential_pending = matches!(
-                        &outcome,
-                        Err(Error::CredentialStoreUnavailable {
-                            reason: CredentialStoreUnavailableReason::PromptPending
-                        })
-                    );
                     match outcome {
                         Ok(detail) => {
                             let diagnostics: Vec<String> = detail
@@ -1237,19 +1235,8 @@ impl ReviewView {
             return;
         };
         let name = patch_download_name(&file.path);
-        let directory = match &self.linked_path {
-            Some(path) => path.clone(),
-            None => match std::env::current_dir() {
-                Ok(directory) => directory,
-                Err(error) => {
-                    let error = Error::Repo {
-                        operation: PATCH_EXPORT_OPERATION,
-                        path: None,
-                        detail: error.to_string(),
-                    };
-                    return self.report(copy::REVIEW_PATCH_EXPORT_FAILED, &error, cx);
-                }
-            },
+        let Some(directory) = self.linked_path.clone() else {
+            return;
         };
         let picked = cx.prompt_for_new_path(&directory, Some(&name));
         let runtime = self.runtime.clone();
@@ -1619,7 +1606,11 @@ impl Render for ReviewView {
                 reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(),
                 preview_block: self.linked_path.is_none().then_some(copy::REVIEW_PREVIEW_UNLINKED),
-                patch_block: self.model.patch_block(),
+                patch_block: self
+                    .linked_path
+                    .is_none()
+                    .then_some(copy::REVIEW_PATCH_UNLINKED)
+                    .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
                 diff_focused: self.diff_focused,
                 verdicts: &verdicts,

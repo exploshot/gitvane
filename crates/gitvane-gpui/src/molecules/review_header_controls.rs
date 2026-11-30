@@ -3,27 +3,13 @@ use gpui::{App, ClickEvent, Div, Window, div, px};
 
 use crate::atoms::{BadgeTone, IconName, TooltipExt, badge, control_button};
 use crate::copy;
-use crate::element_ids::{
-    REVIEW_CREDENTIAL_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_ID, REVIEW_SAVED_ID,
-};
+use crate::element_ids::{REVIEW_CREDENTIAL_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_ID};
 use crate::theme;
 
 pub struct ReviewHeaderControls {
-    pub ready: bool,
-    pub preview_block: Option<&'static str>,
-    pub patch_block: Option<&'static str>,
-    pub saved: bool,
+    pub preview: (bool, &'static str),
+    pub patch: (bool, &'static str),
     pub credential_pending: bool,
-}
-
-fn gate(ready: bool, label: &'static str, block: Option<&'static str>) -> (bool, &'static str) {
-    if !ready {
-        return (false, copy::REVIEW_LOADING);
-    }
-    match block {
-        Some(reason) => (false, reason),
-        None => (true, label),
-    }
 }
 
 fn header_button(
@@ -53,24 +39,18 @@ pub fn review_header_controls(
                 .hint(copy::ACCOUNT_CREDENTIAL_PENDING)
                 .debug_selector(|| REVIEW_CREDENTIAL_ID.to_owned())
         }))
-        .children(props.saved.then(|| {
-            badge(copy::REVIEW_DRAFT_SAVED, BadgeTone::Success)
-                .id(REVIEW_SAVED_ID)
-                .hint(copy::REVIEW_DRAFT_SAVED_HINT)
-                .debug_selector(|| REVIEW_SAVED_ID.to_owned())
-        }))
         .child(header_button(
             REVIEW_PREVIEW_ID,
             IconName::Eye,
             copy::REVIEW_PREVIEW,
-            gate(props.ready, copy::REVIEW_PREVIEW, props.preview_block),
+            props.preview,
             on_preview,
         ))
         .child(header_button(
             REVIEW_PATCH_ID,
             IconName::Download,
             copy::REVIEW_PATCH_DOWNLOAD,
-            gate(props.ready, copy::REVIEW_PATCH_DOWNLOAD, props.patch_block),
+            props.patch,
             on_patch,
         ))
 }

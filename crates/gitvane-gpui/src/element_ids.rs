@@ -1896,7 +1896,6 @@ pub const REVIEW_DRAFTS_ID: &str = "review-drafts";
 pub const REVIEW_MORE_ID: &str = "review-more";
 pub const REVIEW_PREVIEW_ID: &str = "review-preview";
 pub const REVIEW_PATCH_ID: &str = "review-patch";
-pub const REVIEW_SAVED_ID: &str = "review-saved";
 pub const REVIEW_CREDENTIAL_ID: &str = "review-credential";
 pub const REVIEW_COPY_OID_MENU_ID: &str = "review-copy-oid-menu";
 pub const REVIEW_COPY_LINK_ID: &str = "review-copy-link";

@@ -195,7 +195,7 @@ fn line_tokens(view: &DiffLineView, props: &DiffViewer) -> Vec<LineToken> {
 }
 
 fn active_blame<'a>(props: &DiffViewer<'a>) -> Option<DiffTools<'a>> {
-    props.tools.filter(|tools| tools.blame.serves(tools.file.path, tools.revision))
+    props.tools.filter(|tools| tools.blame.ready())
 }
 
 fn blame_line(blame: &BlameModel, number: u32) -> Option<BlameLineRef<'_>> {
@@ -713,8 +713,10 @@ fn diff_body(props: &DiffViewer) -> AnyElement {
                     let continues = position
                         .checked_sub(1)
                         .and_then(|previous| shown.get(previous))
-                        .is_some_and(|previous| {
-                            matches!(previous, DiffRow::Unified(_) | DiffRow::Split { .. })
+                        .is_some_and(|previous| match previous {
+                            DiffRow::Unified(body) => body.origin != DiffLineOrigin::Deletion,
+                            DiffRow::Split { new, .. } => new.is_some(),
+                            _ => false,
                         });
                     row(model, view, continues, props)
                 })
@@ -746,10 +748,7 @@ fn diff_body(props: &DiffViewer) -> AnyElement {
 pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let body = match props.tools {
         Some(tools) if tools.inspection.is_open() => inspection_body(tools),
-        Some(tools)
-            if props.model.mode() == DiffMode::File
-                && tools.blame.serves(tools.file.path, tools.revision) =>
-        {
+        Some(tools) if props.model.mode() == DiffMode::File && tools.blame.ready() => {
             blame_file_body(tools)
         }
         Some(tools) if props.model.mode() == DiffMode::File => file_body(tools.file),

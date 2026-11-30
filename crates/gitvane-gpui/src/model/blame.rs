@@ -163,8 +163,8 @@ impl BlameModel {
             .is_some_and(|target| target.path == path && target.revision == revision)
     }
 
-    pub fn serves(&self, path: &str, revision: &str) -> bool {
-        self.status == InspectionStatus::Ready && self.targets(path, revision)
+    pub fn ready(&self) -> bool {
+        self.status == InspectionStatus::Ready
     }
 
     pub fn commit(&self, sha: &str) -> Option<&BlameCommit> {

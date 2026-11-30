@@ -1259,6 +1259,7 @@ impl RepositoryView {
         self.diff.reset();
         self.review_diff.reset();
         self.detail.inspection_mut().close();
+        self.detail.blame_mut().disable();
         self.close_panels();
         self.close_subviews();
         self.repository_pull_requests.close();

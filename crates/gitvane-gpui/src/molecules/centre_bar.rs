@@ -1,7 +1,8 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, px, rgb};
 
-use crate::atoms::{compact_tab, pressable};
+use crate::atoms::{TooltipExt, compact_tab, pressable};
+use crate::copy;
 use crate::element_ids::CENTRE_BAR_SELECTOR;
 use crate::theme;
 use gpui_base::v_flex;
@@ -18,6 +19,10 @@ pub fn centre_tab(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let id: ElementId = tab.id.into();
+    let hint = match tab.count {
+        Some(count) => copy::group_count(tab.label, count),
+        None => tab.label.to_owned(),
+    };
     let selector = tab.id;
     let label = div().child(SharedString::from(tab.label));
     let count = tab.count.map(|count| {
@@ -33,6 +38,7 @@ pub fn centre_tab(
         true,
         on_click,
     )
+    .hint(hint)
 }
 
 pub fn tab_track(tabs: Vec<AnyElement>) -> Div {

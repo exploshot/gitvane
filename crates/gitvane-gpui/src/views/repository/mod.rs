@@ -38,15 +38,14 @@ use crate::element_ids::{
     COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
     COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
     GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
-    HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
-    KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID,
-    REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
-    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID,
-    STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
-    view_menu_item_id,
+    INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_ENTER, KEY_ESCAPE,
+    KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
+    compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -3897,16 +3896,6 @@ impl RepositoryView {
         find_panel: Option<Div>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let purge = menu_row(
-            HISTORY_PURGE_MENU_ID,
-            copy::HISTORY_PURGE_ACTION,
-            true,
-            true,
-            cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.history_menu_open = false;
-                this.purge_action(PurgeAction::Open, cx);
-            }),
-        );
         let compare_form = menu_row(
             HISTORY_COMPARE_FORM_MENU_ID,
             copy::COMPARE_FORM_ACTION,
@@ -3914,9 +3903,7 @@ impl RepositoryView {
             false,
             cx.listener(|this, _: &ClickEvent, _, cx| this.open_compare_form(cx)),
         );
-        let panel = self
-            .history_menu_open
-            .then(|| v_flex().child(compare_form).child(purge).into_any_element());
+        let panel = self.history_menu_open.then(|| v_flex().child(compare_form).into_any_element());
         let menu = dropdown_host(
             icon_button(
                 HISTORY_ACTIONS_ID,

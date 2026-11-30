@@ -551,7 +551,6 @@ pub const CENTRE_BAR_SELECTOR: &str = "centre-bar";
 pub const STASH_PART_TRACKED_ID: &str = "stash-part-tracked";
 pub const STASH_PART_UNTRACKED_ID: &str = "stash-part-untracked";
 pub const HISTORY_ACTIONS_ID: &str = "history-actions";
-pub const HISTORY_PURGE_MENU_ID: &str = "history-purge-menu";
 pub const HISTORY_COMPARE_ID: &str = "history-compare";
 pub const HISTORY_COMPARE_FORM_MENU_ID: &str = "history-compare-form-menu";
 pub const COMPARE_OLD_INPUT_ID: &str = "compare-old-input";

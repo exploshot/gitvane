@@ -1,5 +1,4 @@
 pub const HISTORY_PURGE_TITLE: &str = "Remove from history";
-pub const HISTORY_PURGE_ACTION: &str = "Remove from history\u{2026}";
 pub const HISTORY_PURGE_CLOSE: &str = "Close";
 pub const HISTORY_PURGE_BACK: &str = "Back";
 pub const HISTORY_PURGE_PREVIEW: &str = "Preview changes";

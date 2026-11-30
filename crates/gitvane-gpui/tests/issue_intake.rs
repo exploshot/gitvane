@@ -203,7 +203,6 @@ fn load_more_appends_and_clears_the_cursor() {
     let mut first = listing(true);
     first.cursor = more();
     assert!(model.apply(generation, first, false));
-    assert!(model.has_more());
     let Some((generation, cursor)) = model.begin_more() else {
         panic!("expected a next page");
     };
@@ -211,7 +210,7 @@ fn load_more_appends_and_clears_the_cursor() {
     let mut second = listing(true);
     second.issues = vec![issue("NGG-4", "Delta", TrackerStateCategory::Open, None)];
     assert!(model.apply(generation, second, true));
-    assert!(!model.has_more());
+    assert!(model.begin_more().is_none());
     assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)) + 1);
 }
 
@@ -325,13 +324,12 @@ fn provider_issues_page_filter_by_source_and_mention() {
         panic!("expected a first provider page");
     };
     assert!(model.apply_provider(generation, provider_batch(&[1, 2], Some("page-2")), false));
-    assert!(model.has_more());
     let Some((generation, Some(cursor))) = model.next_provider_page() else {
         panic!("expected a next provider page");
     };
     assert_eq!(cursor, "page-2");
     assert!(model.apply_provider(generation, provider_batch(&[3], None), true));
-    assert!(!model.has_more());
+    assert!(model.next_provider_page().is_none());
     assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)) + 3);
     model.cycle_source();
     assert_eq!(rows(&model), ["#1", "#2", "#3"]);
@@ -361,6 +359,5 @@ fn a_repeated_provider_cursor_is_reported_once_and_stops_provider_paging() {
     assert!(model.apply_provider(generation, provider_batch(&[2], Some("same")), true));
     assert!(model.take_cursor_repeated());
     assert!(!model.take_cursor_repeated());
-    assert!(model.has_more());
     assert!(model.next_provider_page().is_none());
 }

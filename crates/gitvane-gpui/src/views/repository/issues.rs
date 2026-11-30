@@ -19,7 +19,9 @@ use crate::element_ids::{
 };
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
-use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable};
+use crate::model::{
+    CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable, near_end,
+};
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
     issues_panel,
@@ -166,7 +168,7 @@ impl RepositoryView {
         let total = self.issues.visible_count();
         let window = scrolled_rows(&self.issues_scroll, total, theme::ISSUE_ROW_HEIGHT_PX);
         let viewport = viewport_rows(&self.issues_scroll, theme::ISSUE_ROW_HEIGHT_PX);
-        if !IssuesModel::near_end(total, window.end, viewport) {
+        if !near_end(total, window.end, viewport) {
             return;
         }
         if let Some((generation, cursor)) = self.issues.begin_more() {
@@ -314,15 +316,20 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let stale = listing.stale;
-        let detail = failure_detail(&listing.failures, &listing.connections);
+        let failures = listing.failures.clone();
+        let connections = listing.connections.clone();
         if !self.issues.apply(generation, listing, appended) {
             return;
         }
-        if stale {
+        if self.issues.report_stale_once(stale) {
             self.warn(copy::ISSUES_STALE, None, cx);
         }
-        if detail.is_some() {
-            self.warn(copy::ISSUES_LIST_FAILURE, detail, cx);
+        let fresh = self.issues.unreported_failures(&failures, &connections);
+        if let Some(detail) = failure_detail(&fresh, &connections) {
+            self.warn(copy::ISSUES_LIST_FAILURE, Some(detail), cx);
+        }
+        if self.issues.take_cursor_repeated() {
+            self.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
         }
     }
 
@@ -482,6 +489,7 @@ impl RepositoryView {
             }
             Some(CardKey::Select) => {
                 if let Some(index) = self.issues.cursor_index() {
+                    reveal_row(&self.issues_scroll, index, theme::ISSUE_ROW_HEIGHT_PX);
                     self.issues_action(IssuesAction::SelectIssue(index), cx);
                 }
             }

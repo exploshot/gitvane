@@ -1,9 +1,9 @@
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use gitvane_core::issue_intake::{
-    IssueCursor, IssueListing, IssueScope, PROVIDER_ISSUE_PREFIX, SourceFailure,
+    IssueCursor, IssueListing, IssueScope, IssueSource, PROVIDER_ISSUE_PREFIX, SourceFailure,
     SourceFailureReason, WORK_BRANCH_PREFIX, key_prefix, work_branch_name,
 };
 use shared_errors::Result;
@@ -20,7 +20,6 @@ use workspace_runtime::mutations::MutationOperation;
 use super::flow_workspace::RunDraft;
 use super::{CardMove, LoadGate, cursor_target};
 use crate::copy;
-use crate::theme;
 
 const BRANCH_START_POINT: &str = "HEAD";
 const HOVER_KEY_SEPARATOR: char = '\u{1f}';
@@ -342,7 +341,11 @@ pub struct IssuesModel {
     provider_failure_reported: bool,
     unavailable: bool,
     cursor_repeated: bool,
-    cursor_stalled: bool,
+    provider_seen: BTreeSet<String>,
+    tracker_seen: BTreeMap<IssueSource, BTreeSet<u32>>,
+    tracker_sent: BTreeSet<IssueSource>,
+    stale_reported: bool,
+    failures_reported: BTreeSet<String>,
     tracker_cancelled: bool,
     cursor: Option<IssueTarget>,
     selected: Option<IssueTarget>,
@@ -465,7 +468,7 @@ impl IssuesModel {
         self.provider_busy = false;
         self.provider_failed = false;
         self.provider_cancelled = false;
-        self.cursor_stalled = false;
+        self.reset_paging_run();
         self.tracker_cancelled = false;
         self.loads.begin();
         self.provider_loads.begin();
@@ -548,6 +551,33 @@ impl IssuesModel {
     fn clear_cancelled(&mut self) {
         self.tracker_cancelled = false;
         self.provider_cancelled = false;
+        self.reset_paging_run();
+    }
+
+    fn reset_paging_run(&mut self) {
+        self.provider_seen.clear();
+        self.tracker_seen.clear();
+        self.tracker_sent.clear();
+        self.stale_reported = false;
+        self.failures_reported.clear();
+    }
+
+    pub fn report_stale_once(&mut self, stale: bool) -> bool {
+        stale && !std::mem::replace(&mut self.stale_reported, true)
+    }
+
+    pub fn unreported_failures(
+        &mut self,
+        failures: &[SourceFailure],
+        connections: &[TrackerConnection],
+    ) -> Vec<SourceFailure> {
+        failures
+            .iter()
+            .filter(|failure| {
+                self.failures_reported.insert(source_failure_line(failure, connections))
+            })
+            .cloned()
+            .collect()
     }
 
     pub fn set_branches(&mut self, branches: Vec<String>) {
@@ -601,7 +631,7 @@ impl IssuesModel {
             && (self.provider_refresh || matches!(self.provider, ProviderListing::Unloaded)))
         .then(|| {
             self.provider_refresh = false;
-            self.cursor_stalled = false;
+            self.provider_seen.clear();
             self.start_provider(None)
         })
     }
@@ -615,10 +645,7 @@ impl IssuesModel {
             return None;
         };
         let cursor = linked.next.clone()?;
-        let blocked = self.provider_busy
-            || self.provider_failed
-            || self.provider_cancelled
-            || self.cursor_stalled;
+        let blocked = self.provider_busy || self.provider_failed || self.provider_cancelled;
         (self.wants_provider() && !blocked).then(|| self.start_provider(Some(cursor)))
     }
 
@@ -669,20 +696,24 @@ impl IssuesModel {
             self.provider = ProviderListing::Unlinked;
             return true;
         };
-        let incoming: Vec<ProviderEntry> =
+        let repeated = page
+            .next_cursor
+            .as_ref()
+            .is_some_and(|cursor| !self.provider_seen.insert(cursor.clone()));
+        self.cursor_repeated |= repeated;
+        let next = page.next_cursor.filter(|_| !repeated);
+        let mut incoming: Vec<ProviderEntry> =
             page.items.iter().map(|issue| ProviderEntry::new(&repository, issue)).collect();
         if let (ProviderListing::Linked(current), true) = (&mut self.provider, appended) {
-            self.cursor_repeated = page.next_cursor.is_some() && page.next_cursor == current.next;
-            self.cursor_stalled |= self.cursor_repeated;
+            let mut known: BTreeSet<String> =
+                current.entries.iter().map(|entry| entry.preview.issue_id.clone()).collect();
+            incoming.retain(|entry| known.insert(entry.preview.issue_id.clone()));
             current.entries.extend(incoming);
-            current.next = page.next_cursor;
+            current.next = next;
             return true;
         }
-        self.provider = ProviderListing::Linked(ProviderIssues {
-            repository,
-            entries: incoming,
-            next: page.next_cursor,
-        });
+        self.provider =
+            ProviderListing::Linked(ProviderIssues { repository, entries: incoming, next });
         true
     }
 
@@ -702,33 +733,39 @@ impl IssuesModel {
         self.provider_failed = false;
         self.provider_cancelled = false;
         self.tracker_cancelled = false;
+        self.reset_paging_run();
         self.provider_loads.begin();
         self.loads.begin()
     }
 
     pub fn begin_more(&mut self) -> Option<(u64, IssueCursor)> {
-        let cursor = self.listing.as_ref().map(|listing| listing.cursor.clone())?;
         let blocked = self.status != LoadStatus::Idle || self.tracker_cancelled;
+        let cursor: IssueCursor =
+            self.shown_cursor().map(|(source, offset)| (source.clone(), *offset)).collect();
         (self.tracker_shown() && !blocked && !cursor.is_empty()).then(|| {
+            self.tracker_sent = cursor.keys().cloned().collect();
             self.status = LoadStatus::Loading;
             (self.loads.begin(), cursor)
         })
     }
 
+    fn shown_cursor(&self) -> impl Iterator<Item = (&IssueSource, &u32)> {
+        let wanted = self.source;
+        self.listing.iter().flat_map(move |listing| {
+            listing.cursor.iter().filter(move |((connection_id, _), _)| {
+                wanted.is_none_or(|origin| {
+                    source_of(listing, connection_id).map(IssueOrigin::from) == Some(origin)
+                })
+            })
+        })
+    }
+
     fn tracker_more(&self) -> bool {
-        self.listing.as_ref().is_some_and(|listing| !listing.cursor.is_empty())
+        self.shown_cursor().next().is_some()
     }
 
     fn provider_more(&self) -> bool {
         matches!(&self.provider, ProviderListing::Linked(linked) if linked.next.is_some())
-    }
-
-    pub fn has_more(&self) -> bool {
-        self.tracker_more() || self.provider_more()
-    }
-
-    pub fn near_end(total: usize, window_end: usize, viewport_rows: usize) -> bool {
-        window_end + theme::COMMIT_PREFETCH_VIEWPORTS * viewport_rows >= total
     }
 
     pub fn apply_failed(&mut self, generation: u64, cancelled: bool) -> bool {
@@ -745,15 +782,33 @@ impl IssuesModel {
             return false;
         }
         self.status = LoadStatus::Idle;
+        self.drop_repeated_offsets(&mut incoming.cursor);
+        let sent = std::mem::take(&mut self.tracker_sent);
         if let (true, Some(current)) = (appended, self.listing.as_mut()) {
+            let mut known: BTreeSet<(String, String)> = current
+                .issues
+                .iter()
+                .map(|issue| (issue.connection_id.clone(), issue.issue_id.clone()))
+                .collect();
+            incoming.issues.retain(|issue| {
+                known.insert((issue.connection_id.clone(), issue.issue_id.clone()))
+            });
             current.issues.append(&mut incoming.issues);
-            current.cursor = incoming.cursor;
+            current.cursor.retain(|source, _| !sent.contains(source));
+            current.cursor.append(&mut incoming.cursor);
             current.stale = current.stale || incoming.stale;
             current.failures.append(&mut incoming.failures);
         } else {
             self.listing = Some(incoming);
         }
         true
+    }
+
+    fn drop_repeated_offsets(&mut self, cursor: &mut IssueCursor) {
+        let before = cursor.len();
+        let seen = &mut self.tracker_seen;
+        cursor.retain(|source, offset| seen.entry(source.clone()).or_default().insert(*offset));
+        self.cursor_repeated |= cursor.len() < before;
     }
 
     pub fn visible(&self) -> Vec<&TrackerIssuePreview> {

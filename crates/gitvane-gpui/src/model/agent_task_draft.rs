@@ -40,17 +40,12 @@ pub const TASK_KINDS: [TaskKindOption; 3] = [
 pub struct AgentTaskDraft {
     title: String,
     instructions: String,
-    rerun: bool,
     pending: bool,
 }
 
 impl AgentTaskDraft {
     pub fn blank() -> Self {
-        Self { title: String::new(), instructions: String::new(), rerun: false, pending: false }
-    }
-
-    pub fn rerun(title: String) -> Self {
-        Self { title, instructions: String::new(), rerun: true, pending: false }
+        Self { title: String::new(), instructions: String::new(), pending: false }
     }
 
     pub fn set_pending(&mut self, pending: bool) {
@@ -59,10 +54,6 @@ impl AgentTaskDraft {
 
     pub fn can_start(&self) -> bool {
         !self.pending && self.blocker().is_none()
-    }
-
-    pub fn is_rerun(&self) -> bool {
-        self.rerun
     }
 
     pub fn text(&self, field: TaskField) -> &str {

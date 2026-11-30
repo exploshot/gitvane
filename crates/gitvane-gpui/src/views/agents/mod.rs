@@ -431,7 +431,7 @@ impl AgentsView {
                 self.runs_backend.resume(run_id, revision)
             }
             RunControl::Cancel => self.runs_backend.cancel(run_id, revision),
-            RunControl::RunAgain => return self.begin_rerun(run_id),
+            RunControl::RunAgain => return self.rerun(run_id, cx),
         };
         self.runs_job(
             RunsJob::new(

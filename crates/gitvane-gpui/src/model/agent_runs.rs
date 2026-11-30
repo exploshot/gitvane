@@ -771,10 +771,6 @@ impl AgentRunsModel {
         self.folded.contains(&group)
     }
 
-    pub fn title_of(&self, run_id: AgentRunId) -> Option<String> {
-        self.run(run_id).map(run_title)
-    }
-
     pub fn selection(&self) -> Selection {
         match self.selected {
             None => Selection::Nothing,

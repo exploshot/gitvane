@@ -56,7 +56,11 @@ impl PullRequestPanel {
                 self.reload(false, cx);
             }
             SavedAction::ToggleFilters => self.toggle_filters(cx),
-            SavedAction::CloseFilters => self.saved.close_filters(),
+            SavedAction::CloseFilters => {
+                if self.saved.draft().is_none_or(|draft| draft.menu.is_none()) {
+                    self.saved.close_filters();
+                }
+            }
             SavedAction::ApplyFilter => self.apply_draft_filter(cx),
             SavedAction::RemoveChip(target) => match without_chip(&self.inbox_filter, target) {
                 Ok(filter) => {

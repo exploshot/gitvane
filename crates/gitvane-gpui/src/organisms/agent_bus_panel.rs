@@ -5,7 +5,7 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, action_click, badge, button, input_field,
-    meta_text, section_title,
+    meta_text,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -39,9 +39,9 @@ fn message_row(row: BusRow) -> Div {
 fn mailbox_row(row: MailboxRow, on_action: &Handler) -> Div {
     let segments = MAILBOX_MODES
         .into_iter()
-        .map(|(mode, label)| Segment {
+        .map(|mode| Segment {
             id: agent_bus_mode_id(&row.principal.0, &format!("{mode:?}")),
-            label: label.into(),
+            label: copy::bus_mailbox_mode(mode).into(),
             active: row.mode == mode,
             enabled: true,
             focus: None,
@@ -92,10 +92,12 @@ pub fn agent_bus_panel(
             ),
         );
     let question = model.question_row().map(|row| {
-        v_flex()
-            .gap_2()
-            .child(section_title(copy::AGENT_BUS_QUESTION_HEADING))
-            .child(message_row(row))
+        titled_section(
+            copy::AGENT_BUS_QUESTION_HEADING,
+            [],
+            [message_row(row)],
+            copy::AGENT_BUS_EMPTY,
+        )
     });
     v_flex()
         .id(AGENT_BUS_PANEL_SELECTOR)
@@ -108,16 +110,19 @@ pub fn agent_bus_panel(
         .child(steer_row)
         .child(titled_section(
             copy::AGENT_BUS_CONVERSATION,
+            [],
             model.bus_rows().into_iter().map(message_row),
             copy::AGENT_BUS_EMPTY,
         ))
         .child(titled_section(
             copy::AGENT_BUS_MAILBOXES,
+            [],
             model.mailbox_rows().into_iter().map(|row| mailbox_row(row, on_action)),
             copy::AGENT_BUS_EMPTY,
         ))
         .child(titled_section(
             copy::AGENT_BUS_HELD,
+            [],
             model.held_rows().into_iter().map(|row| held_row(row, on_action)),
             copy::AGENT_BUS_HELD_EMPTY,
         ))

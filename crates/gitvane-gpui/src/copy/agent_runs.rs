@@ -1,6 +1,6 @@
 pub const AGENT_RUNS_SEPARATOR: &str = " · ";
 pub const AGENT_RUNS_NOT_REPORTED: &str = "Not reported";
-pub const AGENT_RUNS_MODE_RUNS: &str = "Runs";
+pub const AGENT_RUNS_MODE_RUNS: &str = "Workbench";
 pub const AGENT_RUNS_MODE_FLOWS: &str = "Flows";
 
 pub fn agent_runs_active_count(count: usize) -> String {

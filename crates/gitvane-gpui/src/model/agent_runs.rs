@@ -28,17 +28,25 @@ const SHORT_RUN_ID_CHARS: usize = 8;
 pub enum AgentsMode {
     #[default]
     Runs,
+    Map,
+    Metrics,
     Flows,
 }
 
 impl AgentsMode {
-    pub const EVERY: [Self; 2] = [Self::Runs, Self::Flows];
+    pub const EVERY: [Self; 4] = [Self::Runs, Self::Map, Self::Metrics, Self::Flows];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Runs => copy::AGENT_RUNS_MODE_RUNS,
+            Self::Map => copy::AGENT_SURFACE_MAP,
+            Self::Metrics => copy::AGENT_SURFACE_METRICS,
             Self::Flows => copy::AGENT_RUNS_MODE_FLOWS,
         }
+    }
+
+    pub fn needs_runs(self) -> bool {
+        self != Self::Flows
     }
 }
 
@@ -552,7 +560,7 @@ fn short_id(run_id: AgentRunId) -> String {
     run_id.to_hex().chars().take(SHORT_RUN_ID_CHARS).collect()
 }
 
-fn run_title(run: &AgentRun) -> String {
+pub fn run_title(run: &AgentRun) -> String {
     match &run.display_name {
         Some(name) => escape_control(name),
         None => copy::agent_runs_short_title(run_kind_label(run.kind), &short_id(run.run_id)),
@@ -591,7 +599,7 @@ fn matches_query(run: &AgentRun, needle: &str) -> bool {
         .any(|field| field.to_lowercase().contains(needle))
 }
 
-fn sum_reported(values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
+pub(super) fn sum_reported(values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
     values.flatten().reduce(u64::saturating_add)
 }
 
@@ -924,6 +932,10 @@ impl AgentRunsModel {
 
     pub fn apply_leases(&mut self, leases: Vec<AgentWorktreeLease>) {
         self.leases = leases;
+    }
+
+    pub fn stats(&self) -> Option<&RepositoryAgentRunStatsOutcome> {
+        self.stats.as_ref()
     }
 
     pub fn apply_stats(&mut self, stats: RepositoryAgentRunStatsOutcome) {

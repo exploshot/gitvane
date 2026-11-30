@@ -55,6 +55,7 @@ impl DashboardView {
             .take(theme::ACTIVITY_RUN_LIMIT)
             .enumerate()
             .map(|(index, run)| {
+                let run_id = run.id;
                 let detail = div()
                     .flex()
                     .items_center()
@@ -68,8 +69,8 @@ impl DashboardView {
                     run.title.clone(),
                     detail,
                     copy::QUEUE_ACTION_RUNS,
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.run_queue_target(QueueTarget::Agents, cx)
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.run_queue_target(QueueTarget::Agents(run_id), cx)
                     }),
                 )
             })

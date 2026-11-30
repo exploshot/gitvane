@@ -1,6 +1,7 @@
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
 use gitvane_core::dashboard_pull_requests::{DashboardPullRequestCounts, DashboardPullRequests};
+use shared_types::AgentRunId;
 use shared_types::pull_request_inbox::PrInboxBucket;
 
 use crate::model::{MultiplanChoice, ReviewTarget, RowBody, RowView, RunRow};
@@ -47,7 +48,7 @@ pub enum QueueTarget {
     Inbox,
     PullRequest(ReviewTarget),
     Programme(String),
-    Agents,
+    Agents(AgentRunId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,7 +236,7 @@ pub fn agent_items(state: &SourceState<Vec<RunRow>>) -> Vec<QueueItem> {
             source: copy::ACTIVITY_RUNS.to_owned(),
             age: Some(run.age.clone()),
             action: copy::QUEUE_ACTION_RUNS.to_owned(),
-            target: QueueTarget::Agents,
+            target: QueueTarget::Agents(run.id),
         })
         .collect()
 }

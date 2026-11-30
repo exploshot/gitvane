@@ -1,6 +1,8 @@
 mod account_form;
 mod agent_channels;
 mod agent_environment;
+mod agent_map;
+mod agent_metrics;
 mod agent_runs;
 mod agent_task_draft;
 mod blame;
@@ -132,6 +134,8 @@ pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction,
     EnvironmentReady, EnvironmentView, PoolView,
 };
+pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
+pub use agent_metrics::{DayRow, KindRow, MetricsReady, MetricsView, metrics_view};
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, DETAIL_TAB_CONSOLE,
     DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunFact, RunFlowLink, RunGroup,

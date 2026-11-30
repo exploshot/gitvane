@@ -2570,3 +2570,16 @@ pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedStr
     };
     SharedString::from(format!("{FLOW_DECISION_PREFIX}{slug}-{execution_id}"))
 }
+pub const AGENT_MODE_MAP_ID: &str = "agent-mode-map";
+pub const AGENT_MODE_METRICS_ID: &str = "agent-mode-metrics";
+pub const AGENT_MAP_SELECTOR: &str = "agent-map";
+pub const AGENT_MAP_EMPTY_SELECTOR: &str = "agent-map-empty";
+pub const AGENT_MAP_NODE_PREFIX: &str = "agent-map-node-";
+pub const AGENT_METRICS_SELECTOR: &str = "agent-metrics";
+pub const AGENT_METRICS_RUNS_SELECTOR: &str = "agent-metrics-runs";
+pub const AGENT_METRICS_SUCCESS_SELECTOR: &str = "agent-metrics-success";
+pub const AGENT_METRICS_TOKENS_SELECTOR: &str = "agent-metrics-tokens";
+pub const AGENT_METRICS_COST_SELECTOR: &str = "agent-metrics-cost";
+pub const AGENT_METRICS_KIND_SELECTOR: &str = "agent-metrics-kinds";
+pub const AGENT_METRICS_THROUGHPUT_SELECTOR: &str = "agent-metrics-throughput";
+pub const AGENT_METRICS_UNAVAILABLE_SELECTOR: &str = "agent-metrics-unavailable";

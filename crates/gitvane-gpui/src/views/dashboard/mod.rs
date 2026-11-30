@@ -18,6 +18,7 @@ use gpui::{
     MouseButton, MouseDownEvent, Render, SharedString, Subscription, WeakEntity, Window, div, px,
 };
 use shared_errors::{Error, Result};
+use shared_types::AgentRunId;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneCompletion, CloneDestination, CloneJobUpdate, RemoteCloneRequest,
@@ -745,7 +746,7 @@ impl DashboardView {
             QueueTarget::Inbox => cx.emit(DashboardEvent::ShowPullRequests),
             QueueTarget::PullRequest(target) => cx.emit(DashboardEvent::ShowReview(target)),
             QueueTarget::Programme(id) => cx.emit(DashboardEvent::ShowProgramme(id)),
-            QueueTarget::Agents => cx.emit(DashboardEvent::ShowAgents),
+            QueueTarget::Agents(run) => cx.emit(DashboardEvent::ShowAgents(Some(run))),
         }
     }
 
@@ -1064,7 +1065,7 @@ pub enum DashboardEvent {
     ShowPullRequests,
     ShowProgramme(String),
     ShowReview(ReviewTarget),
-    ShowAgents,
+    ShowAgents(Option<AgentRunId>),
     ReopenFailed { path: String, detail: Option<String> },
 }
 

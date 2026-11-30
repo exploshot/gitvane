@@ -14,7 +14,10 @@ use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::agent_tooling::{GitVaneTool, RunToolGrantPreview, ToolApprovalScope};
 use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
-use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
+use shared_types::{
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease,
+    AgentWorktreeOwnershipSnapshot,
+};
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::author_run_request;
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BUS_RECENT_PAGE_CURSOR, BusService};
@@ -315,6 +318,12 @@ impl AgentRunBackend {
     pub fn stats(&self, repository: String) -> RuntimeFuture<RepositoryAgentRunStatsOutcome> {
         self.with_services(move |services| async move {
             repository_agent_run_stats(&services, repository).await
+        })
+    }
+
+    pub fn ownership(&self, repository: String) -> RuntimeFuture<AgentWorktreeOwnershipSnapshot> {
+        self.with_services(move |services| async move {
+            services.list_worktree_ownership(repository).await
         })
     }
 

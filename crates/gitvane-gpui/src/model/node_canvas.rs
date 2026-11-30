@@ -9,6 +9,7 @@ pub const FIT_PADDING_PX: f32 = 48.0;
 pub const FIT_MIN_SCALE: f32 = 0.4;
 pub const FLOW_FIT_MAX_SCALE: f32 = 1.5;
 pub const MULTIPLAN_FIT_MAX_SCALE: f32 = 1.0;
+pub const AGENT_MAP_FIT_MAX_SCALE: f32 = 1.0;
 pub const ZOOM_MAX_SCALE: f32 = 2.0;
 pub const ZOOM_STEP_FACTOR: f32 = 1.25;
 pub const CLAMP_VISIBLE_PX: f32 = 96.0;

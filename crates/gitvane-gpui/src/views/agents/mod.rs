@@ -26,10 +26,11 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AgentEnvironmentModel, AgentRunAction, AgentRunsModel, AgentTaskDraft, AgentsMode,
-    CanvasBounds, DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession, FlowField,
-    FlowLibraryModel, FlowListing, FlowTab, Rect, ReplayOutcome, RepositoryChoice, RunControl,
-    RunDraft, RunFlowLink, RunRow, Selection, SourceState, SplitSide, canvas_centre, step_target,
+    AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel, AgentTaskDraft,
+    AgentsMode, CanvasBounds, DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession,
+    FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect, ReplayOutcome, RepositoryChoice,
+    RunControl, RunDraft, RunFlowLink, RunRow, Selection, SourceState, SplitSide, canvas_centre,
+    step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
@@ -49,6 +50,7 @@ mod channels;
 mod dispatch;
 mod environment;
 mod reload_state;
+mod surfaces;
 
 pub struct AgentsView {
     backend: FlowBackend,
@@ -74,6 +76,7 @@ pub struct AgentsView {
     run_search: Option<SearchInput>,
     channels: ChannelsState,
     environment: AgentEnvironmentModel,
+    map: AgentMapSession,
 }
 
 impl AgentsView {
@@ -111,6 +114,7 @@ impl AgentsView {
             run_search: None,
             channels: ChannelsState::default(),
             environment: AgentEnvironmentModel::default(),
+            map: AgentMapSession::default(),
         }
     }
 
@@ -360,7 +364,7 @@ impl AgentsView {
             return;
         }
         if (!self.shown && self.runs.active_count() == 0)
-            || (self.shown && self.runs.mode() != AgentsMode::Runs)
+            || (self.shown && !self.runs.mode().needs_runs())
         {
             return;
         }
@@ -473,8 +477,11 @@ impl AgentsView {
         match action {
             AgentRunAction::SetMode(mode) => {
                 self.runs.set_mode(mode);
-                if mode == AgentsMode::Runs && !self.runs.loaded() {
+                if mode.needs_runs() && !self.runs.loaded() {
                     self.reload_runs(cx);
+                }
+                if mode == AgentsMode::Map {
+                    self.reload_map(cx);
                 }
             }
             AgentRunAction::Select(run_id) => {
@@ -490,11 +497,7 @@ impl AgentsView {
             }
             AgentRunAction::OpenFlowRun => {
                 if let Some(link) = self.runs.flow_link().cloned() {
-                    self.flow_action(FlowAction::Open(link.execution.flow_id.clone()), cx);
-                    if self.model.unsaved_name().is_none() {
-                        self.runs.set_mode(AgentsMode::Flows);
-                        self.model.show_started(link.execution);
-                    }
+                    self.open_flow_execution(link.execution, cx);
                 }
             }
             AgentRunAction::Control(run_id, control) => {
@@ -545,8 +548,11 @@ impl AgentsView {
             return;
         }
         self.reload(cx);
-        if self.runs.mode() == AgentsMode::Runs && !self.runs.loaded() {
+        if self.runs.mode().needs_runs() && !self.runs.loaded() {
             self.reload_runs(cx);
+        }
+        if self.runs.mode() == AgentsMode::Map {
+            self.reload_map(cx);
         }
     }
 
@@ -1289,6 +1295,7 @@ impl Render for AgentsView {
                     ))
                     .children(self.environment_confirmation(cx))
             }
+            AgentsMode::Map | AgentsMode::Metrics => self.surface_body(layout, &on_run_action, cx),
             AgentsMode::Flows => {
                 let header = agent_mode_header(&self.runs, &on_run_action);
                 let panel = flow_side_panel(&self.model, now, &on_action);

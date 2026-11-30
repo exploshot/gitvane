@@ -1,68 +1,26 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, Entity, div, px, rgb};
 use gpui_component::input::InputState;
 
+use super::agent_mode_header;
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, SurfaceVariant, action_click, button, caps_title,
-    input_field, meta_text, skeleton_line, surface,
+    ActionHandler, IconName, SurfaceVariant, action_click, input_field, skeleton_line, surface,
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_MODE_FLOWS_ID, AGENT_MODE_RUNS_ID, AGENT_RUN_GROUP_PREFIX, AGENT_RUNS_LIST_ID,
-    AGENT_RUNS_LIST_SELECTOR, AGENT_RUNS_NEW_ID, AGENT_RUNS_NO_MATCHES_SELECTOR,
-    AGENT_RUNS_RAIL_EMPTY_SELECTOR, AGENT_RUNS_SEARCH_ID, agent_run_control_id,
+    AGENT_RUN_GROUP_PREFIX, AGENT_RUNS_LIST_ID, AGENT_RUNS_LIST_SELECTOR,
+    AGENT_RUNS_NO_MATCHES_SELECTOR, AGENT_RUNS_RAIL_EMPTY_SELECTOR, AGENT_RUNS_SEARCH_ID,
+    agent_run_control_id,
 };
-use crate::model::{AgentRunAction, AgentRunsModel, AgentsMode, RunControl, RunGroupView, RunRow};
+use crate::model::{AgentRunAction, AgentRunsModel, RunControl, RunGroupView, RunRow};
 use crate::molecules::{
-    RunRowControl, agent_run_row, empty_state, searched_empty_state, section_header, selectable_tab,
+    RunRowControl, agent_run_row, empty_state, searched_empty_state, section_header,
 };
 use crate::theme;
 use gpui_base::v_flex;
 
 const SKELETON_ROWS: usize = 4;
 const SKELETON_WIDTH: f32 = 0.7;
-
-pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<AgentRunAction>) -> Div {
-    let mode = model.mode();
-    let tab = |id: &'static str, target: AgentsMode| {
-        selectable_tab(
-            SharedString::from(id),
-            target.label(),
-            mode == target,
-            action_click(on_action, AgentRunAction::SetMode(target)),
-        )
-    };
-    v_flex()
-        .flex_none()
-        .gap_2()
-        .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(caps_title(copy::AGENT_RUNS_TITLE))
-                .child(meta_text(copy::agent_runs_active_count(model.active_count())))
-                .child(div().flex_1())
-                .children((mode == AgentsMode::Runs).then(|| {
-                    button(
-                        ButtonKind::Primary,
-                        AGENT_RUNS_NEW_ID,
-                        copy::AGENT_RUNS_NEW,
-                        !model.unavailable(),
-                        action_click(on_action, AgentRunAction::NewTask),
-                    )
-                })),
-        )
-        .children(model.usage_text().map(meta_text))
-        .child(
-            div()
-                .flex()
-                .gap_1()
-                .child(tab(AGENT_MODE_RUNS_ID, AgentsMode::Runs))
-                .child(tab(AGENT_MODE_FLOWS_ID, AgentsMode::Flows)),
-        )
-}
 
 fn control_icon(control: RunControl) -> IconName {
     match control {

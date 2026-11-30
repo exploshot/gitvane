@@ -245,12 +245,12 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
         )
         .into_any_element(),
         None => row
-            .children(check.url.is_some().then(|| {
+            .children(check.url.clone().map(|url| {
                 text_action(
                     review_check_browser_id(index),
                     copy::REPO_PR_OPEN_BROWSER,
                     true,
-                    action_click(on_action, ReviewAction::OpenCheckUrl(index)),
+                    action_click(on_action, ReviewAction::OpenCheckUrl(url)),
                 )
             }))
             .into_any_element(),

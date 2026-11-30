@@ -1198,8 +1198,8 @@ impl ReviewView {
         }
     }
 
-    fn open_check_url(&self, index: usize, cx: &mut Context<Self>) {
-        self.open_url_or_report(self.model.check_url(index), copy::REVIEW_CHECK_OPEN_FAILED, cx);
+    fn open_check_url(&self, url: &str, cx: &mut Context<Self>) {
+        self.open_url_or_report(Some(url), copy::REVIEW_CHECK_OPEN_FAILED, cx);
     }
 
     fn open_provider(&self, cx: &mut Context<Self>) {
@@ -1286,7 +1286,7 @@ impl ReviewView {
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
             ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, cx),
             ReviewAction::CloseCheckLog => self.check_log = None,
-            ReviewAction::OpenCheckUrl(index) => self.open_check_url(index, cx),
+            ReviewAction::OpenCheckUrl(url) => self.open_check_url(&url, cx),
             ReviewAction::RefreshCheckLog => self.refresh_check_log(cx),
             ReviewAction::OpenCheckLogUrl => {
                 let url = self.check_log.as_ref().and_then(CheckLog::url);

@@ -56,7 +56,7 @@ pub enum ReviewAction {
     SelectSideTab(ReviewSideTab),
     RevealThread(usize),
     OpenCheck(String),
-    OpenCheckUrl(usize),
+    OpenCheckUrl(String),
     CloseCheckLog,
     RefreshCheckLog,
     OpenCheckLogUrl,

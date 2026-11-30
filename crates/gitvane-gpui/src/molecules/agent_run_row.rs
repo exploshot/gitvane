@@ -3,7 +3,7 @@ use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb, r
 
 use crate::atoms::{
     BadgeTone, ClickHandler, IconButtonKind, IconName, IconSize, badge, hover_reveal, icon_button,
-    icon_sized, muted_text, pressable, progress_bar_indeterminate,
+    icon_sized, muted_text, pressable, progress_bar,
 };
 use crate::element_ids::agent_run_row_id;
 use crate::model::{RunGroup, RunRow};
@@ -100,7 +100,7 @@ pub fn agent_run_row(
                 .items_end()
                 .gap_1()
                 .child(badge(row.state_label, row.tone))
-                .children(row.progress.then(progress_bar_indeterminate)),
+                .children(row.progress.percent().map(progress_bar)),
         );
     pressable(body, id, true, on_click)
 }

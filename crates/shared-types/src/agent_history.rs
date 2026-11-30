@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::agent_run_metrics::AgentRunMetrics;
 use crate::agent_runtime::{AgentRun, AgentRunId, AgentRunStep};
 use crate::microvm::EgressDenyReason;
 use crate::user_guest_layer::UserLayerAttachment;
@@ -35,6 +36,7 @@ pub struct AgentRunDetail {
     pub user_layer: Option<UserLayerAttachment>,
     pub worktree_availability: AgentHistoryWorktreeAvailability,
     pub steps: Vec<AgentRunStep>,
+    pub metrics: AgentRunMetrics,
     pub artifacts: Vec<AgentArtifact>,
     pub next_step_sequence: Option<u64>,
     pub next_artifact_id: Option<String>,

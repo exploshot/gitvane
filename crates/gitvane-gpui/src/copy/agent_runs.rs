@@ -7,6 +7,10 @@ pub fn agent_runs_active_count(count: usize) -> String {
     format!("{count} active")
 }
 
+pub fn agent_runs_progress_steps(completed: u32, total: u32) -> String {
+    format!("{completed} of {total} steps")
+}
+
 pub fn agent_runs_tokens(tokens: u64) -> String {
     format!("{tokens} tokens")
 }
@@ -104,6 +108,7 @@ pub const AGENT_RUN_FACT_ATTEMPT: &str = "Attempt";
 pub const AGENT_RUN_FACT_STARTED: &str = "Started";
 pub const AGENT_RUN_FACT_FLOW: &str = "Flow";
 pub const AGENT_RUN_FACT_UPDATED: &str = "Updated";
+pub const AGENT_RUN_FACT_PROGRESS: &str = "Progress";
 pub const AGENT_RUN_NO_LEASE: &str = "No lease";
 
 pub fn agent_runs_lease_holder(owner: &str, task: &str) -> String {

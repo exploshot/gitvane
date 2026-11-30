@@ -10,6 +10,7 @@ use shared_types::agent_bus::{
     SendBusMessageRequest,
 };
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
+use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
 use shared_types::agent_tooling::{GitVaneTool, RunToolGrantPreview, ToolApprovalScope};
 use shared_types::flow::FlowExecution;
@@ -85,6 +86,16 @@ impl AgentRunBackend {
         self.with_services(move |services| async move {
             services.list(repository, None, store::AGENT_RUN_PAGE_LIMIT).await
         })
+    }
+
+    pub fn metrics(
+        &self,
+        repository: String,
+        run_ids: Vec<AgentRunId>,
+    ) -> RuntimeFuture<Vec<(AgentRunId, AgentRunMetrics)>> {
+        self.with_services(
+            move |services| async move { services.metrics(repository, run_ids).await },
+        )
     }
 
     pub fn submit(

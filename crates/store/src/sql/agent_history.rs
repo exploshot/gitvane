@@ -36,6 +36,7 @@ use crate::engine::{
     WriteSet,
 };
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
+use crate::sql::agent_run_metrics::run_metrics;
 use crate::sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunRecord, TransitionOutputPolicy, all_runs, encode, get_record,
     is_terminal_state, load_run, run_error, run_key, run_state_of, stage_transition, steps_since,
@@ -405,6 +406,7 @@ fn run_detail(
         repository_conflict_run_id: None,
         user_layer,
         steps,
+        metrics: run_metrics(snapshot, run_id)?,
         artifacts,
         next_step_sequence,
         next_artifact_id,

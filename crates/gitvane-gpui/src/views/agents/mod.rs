@@ -250,15 +250,18 @@ impl AgentsView {
         let backend = self.runs_backend.clone();
         let work: RuntimeFuture<_> = Box::pin(async move {
             let page = backend.list(key.clone()).await?;
+            let run_ids = page.rows().iter().map(|run| run.run_id).collect();
+            let metrics = backend.metrics(key.clone(), run_ids).await?;
             let leases = backend.leases(path).await?;
             let stats = backend.stats(key).await?;
-            Ok((page, leases, stats))
+            Ok((page, metrics, leases, stats))
         });
         self.runs_job(
             RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUNS)).reloading(),
             work,
-            |view, (page, leases, stats), cx| {
+            |view, (page, metrics, leases, stats), cx| {
                 view.runs.apply_page(page);
+                view.runs.apply_metrics(metrics);
                 view.runs.apply_leases(leases);
                 view.runs.apply_stats(stats);
                 view.publish_attention(cx);

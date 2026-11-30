@@ -311,12 +311,12 @@ impl RepositoryView {
     fn apply_issues(
         &mut self,
         generation: u64,
-        listing: IssueListing,
+        mut listing: IssueListing,
         appended: bool,
         cx: &mut Context<Self>,
     ) {
         let stale = listing.stale;
-        let failures = listing.failures.clone();
+        let failures = std::mem::take(&mut listing.failures);
         let connections = listing.connections.clone();
         if !self.issues.apply(generation, listing, appended) {
             return;
@@ -324,12 +324,9 @@ impl RepositoryView {
         if self.issues.report_stale_once(stale) {
             self.warn(copy::ISSUES_STALE, None, cx);
         }
-        let fresh = self.issues.unreported_failures(&failures, &connections);
+        let fresh = self.issues.unreported_failures(failures);
         if let Some(detail) = failure_detail(&fresh, &connections) {
             self.warn(copy::ISSUES_LIST_FAILURE, Some(detail), cx);
-        }
-        if self.issues.take_cursor_repeated() {
-            self.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
         }
     }
 

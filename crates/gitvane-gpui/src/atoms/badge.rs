@@ -116,6 +116,12 @@ pub fn tinted_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     .child(label.into())
 }
 
+pub fn soft_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
+    frame_with(tone.tinted_colors(0, theme::DEPENDENCY_PILL_BACKGROUND_PERCENT))
+        .rounded_full()
+        .child(label.into())
+}
+
 pub fn outline_chip(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     frame_with(tone.tinted_colors(
         theme::DEPENDENCY_CHIP_BORDER_PERCENT,

@@ -1,6 +1,10 @@
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, Pixels, Point, WeakEntity, point, px};
+use gpui::{
+    App, AsyncApp, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, Point, WeakEntity, point,
+    px,
+};
 
 use super::RepositoryView;
 use crate::model::times::epoch_seconds;
@@ -8,6 +12,7 @@ use crate::model::{
     BranchCardView, CardKey, CardMove, CardTimer, CommitCard, CommitCardView, DetailRow,
     GraphRowKey, SelectionGesture, TokenPointer, cursor_target, scroll_into_view,
 };
+use crate::molecules::{HashAction, IssueHover, IssueOpen};
 use crate::theme;
 
 pub(super) type CardOpened = fn(&mut RepositoryView, &str, &mut Context<RepositoryView>);
@@ -161,6 +166,33 @@ impl RepositoryView {
         if self.card.dismiss() || pill || branch {
             cx.notify();
         }
+    }
+
+    pub(super) fn hover_action(
+        entity: &Entity<Self>,
+        hover: fn(&mut Self, &str, bool, Point<Pixels>, &mut Context<Self>),
+    ) -> IssueHover {
+        let entity = entity.clone();
+        Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+            entity.update(cx, |view, cx| hover(view, key, entered, pointer, cx));
+        })
+    }
+
+    pub(super) fn card_actions(
+        &self,
+        entity: &Entity<Self>,
+    ) -> (HashAction, IssueOpen, IssueHover) {
+        let copy_entity = entity.clone();
+        let open_entity = entity.clone();
+        (
+            Rc::new(move |text: &str, cx: &mut App| {
+                copy_entity.update(cx, |view, cx| view.copy_card_text(text, cx));
+            }),
+            Rc::new(move |key: &str, pointer: Point<Pixels>, cx: &mut App| {
+                open_entity.update(cx, |view, cx| view.open_issue_card(key, pointer, cx));
+            }),
+            Self::hover_action(entity, Self::hover_pill_card),
+        )
     }
 
     pub(super) fn copy_card_text(&mut self, text: &str, cx: &mut Context<Self>) {

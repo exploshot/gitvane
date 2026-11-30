@@ -123,7 +123,7 @@ pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, LineBuffer, ReplayOutcome,
     RunControl, RunFact, RunGroup, RunGroupView, RunRow, Selection,
 };
-pub use blame::{BlameCommit, BlameLineRef, BlameModel};
+pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use check_log::{CheckLog, CheckLogPhase};
 pub use ci_insights::{
     CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendPoint, ci_attempts, ci_percent,

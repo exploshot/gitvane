@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -21,9 +22,9 @@ use crate::element_ids::{
     diff_agent_marker_id, diff_line_id, diff_line_selector,
 };
 use crate::model::{
-    AgentSuggestionRow, BlameLineRef, BlameModel, DependencyInsightsModel, DiffLayout,
-    DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths,
-    ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken,
+    AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
+    DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths, ImagePreview,
+    InspectionModel, InspectionStatus, LineAnchor, LineToken,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, blame_cell, context_gap,
@@ -198,16 +199,12 @@ fn active_blame<'a>(props: &DiffViewer<'a>) -> Option<DiffTools<'a>> {
     props.tools.filter(|tools| tools.blame.ready())
 }
 
-fn blame_line(blame: &BlameModel, number: u32) -> Option<BlameLineRef<'_>> {
-    blame.at((number as usize).checked_sub(1)?)
-}
-
-fn line_cell(tools: DiffTools, number: usize, line: BlameLineRef, segment_start: bool) -> Div {
+fn line_cell(tools: DiffTools, line: &BlameLine, segment_start: bool) -> Div {
     blame_cell(BlameCell::Line {
-        commit: line.commit,
+        commit: &line.commit,
         first: line.first || segment_start,
         highlighted: tools.blame_highlight == Some(line.commit.sha.as_str()),
-        line: number,
+        line: line.number as usize,
         hover: tools.on_blame_hover,
     })
 }
@@ -216,14 +213,14 @@ fn blame_gutter(view: &DiffLineView, continues: bool, tools: DiffTools) -> Div {
     let line = view
         .new_lineno
         .filter(|_| view.origin != DiffLineOrigin::Deletion)
-        .and_then(|number| blame_line(tools.blame, number).map(|line| (number, line)));
+        .and_then(|number| tools.blame.line(number));
     match line {
-        Some((_, line))
+        Some(line)
             if view.origin == DiffLineOrigin::Addition && line.commit.sha == tools.revision =>
         {
-            blame_cell(BlameCell::Chip)
+            blame_cell(if line.first || !continues { BlameCell::Chip } else { BlameCell::Blank })
         }
-        Some((number, line)) => line_cell(tools, number as usize, line, !continues),
+        Some(line) => line_cell(tools, line, !continues),
         None => blame_cell(BlameCell::Blank),
     }
 }
@@ -610,6 +607,24 @@ fn click_with<T: Clone + 'static>(action: &ChoiceAction<T>, value: T) -> ClickHa
     Box::new(move |_, _, cx| action(value.clone(), cx))
 }
 
+fn inspection_list(
+    tools: DiffTools,
+    total: usize,
+    window: Range<usize>,
+    rows: Vec<AnyElement>,
+) -> AnyElement {
+    virtual_list(
+        INSPECTION_LIST_ID,
+        tools.inspection_scroll,
+        total,
+        window,
+        theme::DIFF_ROW_HEIGHT_PX,
+        rows,
+    )
+    .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
+    .into_any_element()
+}
+
 fn inspection_body(tools: DiffTools) -> AnyElement {
     let inspection = tools.inspection;
     match inspection.status() {
@@ -638,25 +653,15 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
                     inspection_row(window.start + offset, row, navigate).into_any_element()
                 })
                 .collect();
-            virtual_list(
-                INSPECTION_LIST_ID,
-                tools.inspection_scroll,
-                total,
-                window,
-                theme::DIFF_ROW_HEIGHT_PX,
-                rows,
-            )
-            .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
-            .into_any_element()
+            inspection_list(tools, total, window, rows)
         }
     }
 }
 
-fn blame_file_row(tools: DiffTools, index: usize, line: BlameLineRef) -> AnyElement {
-    let number = u32::try_from(index + 1).ok();
+fn blame_file_row(tools: DiffTools, line: &BlameLine) -> AnyElement {
     gutter_row(
-        line_cell(tools, index + 1, line, false),
-        diff_line(&[number], None, false, line.content.clone(), &Emphasis::default()),
+        line_cell(tools, line, false),
+        diff_line(&[Some(line.number)], None, false, line.content.clone(), &Emphasis::default()),
     )
     .into_any_element()
 }
@@ -670,20 +675,9 @@ fn blame_file_body(tools: DiffTools) -> AnyElement {
     }
     let total = blame.len();
     let window = scrolled_rows(tools.inspection_scroll, total, theme::DIFF_ROW_HEIGHT_PX);
-    let rows = window
-        .clone()
-        .filter_map(|index| blame.at(index).map(|line| blame_file_row(tools, index, line)))
-        .collect();
-    virtual_list(
-        INSPECTION_LIST_ID,
-        tools.inspection_scroll,
-        total,
-        window,
-        theme::DIFF_ROW_HEIGHT_PX,
-        rows,
-    )
-    .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
-    .into_any_element()
+    let rows =
+        blame.visible(window.clone()).iter().map(|line| blame_file_row(tools, line)).collect();
+    inspection_list(tools, total, window, rows)
 }
 
 fn diff_body(props: &DiffViewer) -> AnyElement {

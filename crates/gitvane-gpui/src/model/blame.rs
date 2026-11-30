@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -28,26 +30,19 @@ pub struct BlameCommit {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct BlameLine {
-    commit: usize,
-    first: bool,
-    content: SharedString,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct BlameLineRef<'a> {
-    pub commit: &'a BlameCommit,
+pub struct BlameLine {
+    pub number: u32,
+    pub commit: Rc<BlameCommit>,
     pub first: bool,
-    pub content: &'a SharedString,
+    pub content: SharedString,
 }
 
 #[derive(Debug, Default)]
 pub struct BlameModel {
     gate: LoadGate,
-    enabled: bool,
     target: Option<Before>,
     status: InspectionStatus,
-    commits: Vec<BlameCommit>,
+    commits: Vec<Rc<BlameCommit>>,
     lines: Vec<BlameLine>,
 }
 
@@ -77,37 +72,38 @@ fn commit_of(line: &FileBlameLine, now: i64) -> Result<BlameCommit> {
     })
 }
 
-fn build(blame: FileBlame, now: i64) -> Result<(Vec<BlameCommit>, Vec<BlameLine>)> {
-    let mut commits: Vec<BlameCommit> = Vec::new();
-    let mut indexes: HashMap<String, usize> = HashMap::new();
-    let mut lines = Vec::with_capacity(blame.lines.len());
-    let mut previous: Option<usize> = None;
+fn out_of_order() -> Error {
+    Error::Validation { reason: copy::BLAME_LINES_OUT_OF_ORDER.to_owned() }
+}
+
+fn build(blame: FileBlame, now: i64) -> Result<(Vec<Rc<BlameCommit>>, Vec<BlameLine>)> {
+    let mut commits: HashMap<String, Rc<BlameCommit>> = HashMap::new();
+    let mut lines: Vec<BlameLine> = Vec::with_capacity(blame.lines.len());
     for (position, line) in blame.lines.into_iter().enumerate() {
         if line.number != position + 1 {
-            return Err(Error::Validation { reason: copy::BLAME_LINES_OUT_OF_ORDER.to_owned() });
+            return Err(out_of_order());
         }
-        let commit = match indexes.get(&line.sha).copied() {
-            Some(index) => index,
+        let commit = match commits.get(&line.sha) {
+            Some(commit) => Rc::clone(commit),
             None => {
-                let index = commits.len();
-                commits.push(commit_of(&line, now)?);
-                indexes.insert(line.sha.clone(), index);
-                index
+                let commit = Rc::new(commit_of(&line, now)?);
+                commits.insert(line.sha.clone(), Rc::clone(&commit));
+                commit
             }
         };
+        let first = lines.last().is_none_or(|previous| previous.commit.sha != commit.sha);
         lines.push(BlameLine {
+            number: u32::try_from(line.number).map_err(|_| out_of_order())?,
             commit,
-            first: previous != Some(commit),
+            first,
             content: SharedString::from(line.content),
         });
-        previous = Some(commit);
     }
-    Ok((commits, lines))
+    Ok((commits.into_values().collect(), lines))
 }
 
 impl BlameModel {
     pub fn begin(&mut self, target: Before) -> InspectionRequest {
-        self.enabled = true;
         self.status = InspectionStatus::Loading;
         self.commits.clear();
         self.lines.clear();
@@ -122,7 +118,6 @@ impl BlameModel {
 
     pub fn disable(&mut self) {
         self.gate.begin();
-        self.enabled = false;
         self.target = None;
         self.status = InspectionStatus::Closed;
         self.commits.clear();
@@ -150,7 +145,7 @@ impl BlameModel {
     }
 
     pub fn enabled(&self) -> bool {
-        self.enabled
+        self.status != InspectionStatus::Closed
     }
 
     pub fn status(&self) -> InspectionStatus {
@@ -168,7 +163,7 @@ impl BlameModel {
     }
 
     pub fn commit(&self, sha: &str) -> Option<&BlameCommit> {
-        self.commits.iter().find(|commit| commit.sha == sha)
+        self.commits.iter().map(Rc::as_ref).find(|commit| commit.sha == sha)
     }
 
     pub fn len(&self) -> usize {
@@ -179,12 +174,12 @@ impl BlameModel {
         self.lines.is_empty()
     }
 
-    pub fn at(&self, index: usize) -> Option<BlameLineRef<'_>> {
-        let line = self.lines.get(index)?;
-        Some(BlameLineRef {
-            commit: self.commits.get(line.commit)?,
-            first: line.first,
-            content: &line.content,
-        })
+    pub fn line(&self, number: u32) -> Option<&BlameLine> {
+        self.lines.get(usize::try_from(number).ok()?.checked_sub(1)?)
+    }
+
+    pub fn visible(&self, window: Range<usize>) -> &[BlameLine] {
+        let end = window.end.min(self.lines.len());
+        &self.lines[window.start.min(end)..end]
     }
 }

@@ -45,7 +45,7 @@ fn person(name: &SharedString, email: &SharedString) -> Div {
         .child(div().text_color(rgb(palette.text_muted)).child(email.clone()))
 }
 
-fn copy_target(text: &str, on_copy: &HashAction) -> impl IntoElement {
+pub fn copy_target(text: &str, on_copy: &HashAction) -> impl IntoElement {
     let action = std::rc::Rc::clone(on_copy);
     let target = text.to_owned();
     hash_copy_button(

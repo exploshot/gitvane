@@ -1350,11 +1350,18 @@ fn human_message_seqs(snapshot: &Snapshot, human_id: &str) -> Result<BTreeSet<i6
     Ok(seqs)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HiddenRow {
+    Skip,
+    Fail,
+}
+
 fn conversation_page(
     snapshot: &Snapshot,
     human_id: &str,
     seqs: impl Iterator<Item = i64>,
     limit: u32,
+    hidden: HiddenRow,
 ) -> Result<Vec<StoredBusConversationRow>> {
     let limit = usize::try_from(limit).map_err(|_| bus_storage_error(INVALID_PAGE_LIMIT))?;
     let deleting = deleting_message(snapshot)?;
@@ -1365,9 +1372,14 @@ fn conversation_page(
         }
         if let Some(message) = message_by_seq(snapshot, seq)?
             && is_available(&deleting, &message.id)
-            && let Some(row) = conversation_row(snapshot, human_id, message)?
         {
-            rows.push(row);
+            match conversation_row(snapshot, human_id, message)? {
+                Some(row) => rows.push(row),
+                None if hidden == HiddenRow::Fail => {
+                    return Err(bus_storage_error(DANGLING_INDEX));
+                }
+                None => {}
+            }
         }
     }
     Ok(rows)
@@ -1382,7 +1394,13 @@ pub(crate) fn gui_conversation_page(
     let snapshot = durable.snapshot()?;
     require_human(&snapshot, human_id)?;
     let seqs = human_message_seqs(&snapshot, human_id)?;
-    conversation_page(&snapshot, human_id, seqs.into_iter().filter(|seq| *seq > after_seq), limit)
+    conversation_page(
+        &snapshot,
+        human_id,
+        seqs.into_iter().filter(|seq| *seq > after_seq),
+        limit,
+        HiddenRow::Fail,
+    )
 }
 
 pub(crate) fn gui_recent_conversation_page(
@@ -1393,7 +1411,7 @@ pub(crate) fn gui_recent_conversation_page(
     let snapshot = durable.snapshot()?;
     require_human(&snapshot, human_id)?;
     let seqs = human_message_seqs(&snapshot, human_id)?;
-    conversation_page(&snapshot, human_id, seqs.into_iter().rev(), limit)
+    conversation_page(&snapshot, human_id, seqs.into_iter().rev(), limit, HiddenRow::Fail)
 }
 
 pub(crate) fn gui_run_conversation_page(
@@ -1417,7 +1435,7 @@ pub(crate) fn gui_run_conversation_page(
             seqs.insert(index.value);
         }
     }
-    conversation_page(&snapshot, human_id, seqs.into_iter().rev(), limit)
+    conversation_page(&snapshot, human_id, seqs.into_iter().rev(), limit, HiddenRow::Skip)
 }
 
 fn conversation_row(

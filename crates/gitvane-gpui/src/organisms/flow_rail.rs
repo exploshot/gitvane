@@ -105,7 +105,6 @@ fn section(
 pub fn flow_rail(
     model: &FlowLibraryModel,
     now_seconds: i64,
-    header: Div,
     search: &Entity<InputState>,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
@@ -136,7 +135,6 @@ pub fn flow_rail(
         .flex_none()
         .h_full()
         .w(px(model.panes().rail().rendered_width()))
-        .child(header)
         .child(
             v_flex()
                 .flex_none()

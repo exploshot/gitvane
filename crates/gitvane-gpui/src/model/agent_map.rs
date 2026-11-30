@@ -50,9 +50,21 @@ pub struct AgentMap {
 
 #[derive(Debug, Clone)]
 struct OwnedWorktree {
-    run_id: AgentRunId,
+    run_id: Option<AgentRunId>,
     label: String,
     path: String,
+}
+
+#[derive(Debug, Clone)]
+enum Worktrees {
+    Available(Vec<OwnedWorktree>),
+    Unavailable,
+}
+
+#[derive(Debug, Clone)]
+struct Built {
+    signature: Vec<(AgentRunId, u64)>,
+    map: Rc<AgentMap>,
 }
 
 #[derive(Debug, Clone)]
@@ -60,7 +72,8 @@ pub struct AgentMapSession {
     pub canvas: PanZoom,
     pub bounds: CanvasBounds,
     flows: Vec<FlowExecution>,
-    owned: Vec<OwnedWorktree>,
+    worktrees: Worktrees,
+    built: Option<Built>,
 }
 
 impl Default for AgentMapSession {
@@ -69,7 +82,8 @@ impl Default for AgentMapSession {
             canvas: PanZoom::with_fit_max(MULTIPLAN_FIT_MAX_SCALE),
             bounds: Rc::new(Cell::new(Rect::default())),
             flows: Vec::new(),
-            owned: Vec::new(),
+            worktrees: Worktrees::Available(Vec::new()),
+            built: None,
         }
     }
 }
@@ -127,29 +141,45 @@ fn layout(columns: &[Column], count: usize) -> (Vec<Rect>, Vec<SceneFrame>) {
 impl AgentMapSession {
     pub fn apply(&mut self, flows: Vec<FlowExecution>, ownership: AgentWorktreeOwnershipSnapshot) {
         self.flows = flows;
-        self.owned = match ownership {
-            AgentWorktreeOwnershipSnapshot::Available { rows } => rows
-                .into_iter()
-                .filter_map(|row| {
-                    row.owner.map(|owner| OwnedWorktree {
-                        run_id: owner.run_id,
+        self.worktrees = match ownership {
+            AgentWorktreeOwnershipSnapshot::Available { rows } => Worktrees::Available(
+                rows.into_iter()
+                    .map(|row| OwnedWorktree {
+                        run_id: row.owner.map(|owner| owner.run_id),
                         label: worktree_label(
                             row.worktree.branch_name.as_ref(),
                             &row.worktree.path,
                         ),
                         path: escape_control(&row.worktree.path),
                     })
-                })
-                .collect(),
-            AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { .. } => Vec::new(),
+                    .collect(),
+            ),
+            AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { .. } => Worktrees::Unavailable,
         };
+        self.built = None;
+        self.canvas.refit_unless_adjusted();
     }
 
     pub fn flow(&self, id: &str) -> Option<&FlowExecution> {
         self.flows.iter().find(|execution| execution.id == id)
     }
 
-    pub fn build(&self, runs: &[AgentRun]) -> AgentMap {
+    pub fn current(&mut self, runs: &[AgentRun]) -> Rc<AgentMap> {
+        let current = self.built.as_ref().filter(|built| {
+            built.signature.iter().copied().eq(runs.iter().map(|run| (run.run_id, run.revision)))
+        });
+        if let Some(built) = current {
+            return Rc::clone(&built.map);
+        }
+        let map = Rc::new(self.build(runs));
+        self.built = Some(Built {
+            signature: runs.iter().map(|run| (run.run_id, run.revision)).collect(),
+            map: Rc::clone(&map),
+        });
+        map
+    }
+
+    fn build(&self, runs: &[AgentRun]) -> AgentMap {
         let mut ordered: Vec<&AgentRun> = runs.iter().collect();
         ordered.sort_by_cached_key(|run| {
             (RunGroup::of(run.state), run.created_at_ms, run.run_id.to_hex())
@@ -163,13 +193,6 @@ impl AgentMapSession {
                     .filter(|at| execution.nodes.iter().any(|node| node.has_run(&run_ids[*at])))
                     .collect();
                 (!covered.is_empty()).then_some((execution, covered))
-            })
-            .collect();
-        let owned: Vec<(&OwnedWorktree, usize)> = self
-            .owned
-            .iter()
-            .filter_map(|owned| {
-                ordered.iter().position(|run| run.run_id == owned.run_id).map(|run| (owned, run))
             })
             .collect();
 
@@ -223,14 +246,37 @@ impl AgentMapSession {
         }
         rank += 1;
         let worktree_start = nodes.len();
-        nodes.extend(owned.iter().map(|(owned, _)| MapNode {
-            target: MapTarget::Worktree,
-            kind: copy::AGENT_MAP_WORKTREE_KIND,
-            label: owned.label.clone(),
-            meta: owned.path.clone(),
-            state: None,
-            lit: false,
-        }));
+        let sources: Vec<usize> = match &self.worktrees {
+            Worktrees::Available(rows) => {
+                nodes.extend(rows.iter().map(|owned| MapNode {
+                    target: MapTarget::Worktree,
+                    kind: copy::AGENT_MAP_WORKTREE_KIND,
+                    label: owned.label.clone(),
+                    meta: owned.path.clone(),
+                    state: None,
+                    lit: false,
+                }));
+                rows.iter()
+                    .map(|owned| {
+                        owned
+                            .run_id
+                            .and_then(|id| ordered.iter().position(|run| run.run_id == id))
+                            .map_or(ROOT, |run| run_start + run)
+                    })
+                    .collect()
+            }
+            Worktrees::Unavailable => {
+                nodes.push(MapNode {
+                    target: MapTarget::Worktree,
+                    kind: copy::AGENT_MAP_WORKTREE_KIND,
+                    label: copy::AGENT_MAP_WORKTREES_UNAVAILABLE.to_owned(),
+                    meta: String::new(),
+                    state: None,
+                    lit: false,
+                });
+                Vec::new()
+            }
+        };
         if nodes.len() > worktree_start {
             columns.push(Column {
                 rank,
@@ -247,9 +293,7 @@ impl AgentMapSession {
                 .map_or(ROOT, |flow| 1 + flow);
             (source, run_start + at)
         }));
-        ends.extend(
-            owned.iter().enumerate().map(|(at, (_, run))| (run_start + run, worktree_start + at)),
-        );
+        ends.extend(sources.iter().enumerate().map(|(at, from)| (*from, worktree_start + at)));
 
         let (rects, frames) = layout(&columns, nodes.len());
         let routes = route_edges(&rects, &ends);

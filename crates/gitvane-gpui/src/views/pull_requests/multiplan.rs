@@ -369,7 +369,25 @@ impl PullRequestPanel {
             } else {
                 GraphMove::Left
             }),
-            _ => {}
+            Some(
+                CanvasAction::Wheel { .. }
+                | CanvasAction::Pinch { .. }
+                | CanvasAction::Zoom { .. }
+                | CanvasAction::DragBegin(_)
+                | CanvasAction::DragMove(_)
+                | CanvasAction::Jump(_)
+                | CanvasAction::Fit
+                | CanvasAction::FitWidth
+                | CanvasAction::Analyse
+                | CanvasAction::OpenRepository
+                | CanvasAction::ToggleFold(_)
+                | CanvasAction::ToggleHunk(_)
+                | CanvasAction::ToggleReviewed(_)
+                | CanvasAction::RevealNotes(_)
+                | CanvasAction::Comment { .. }
+                | CanvasAction::Delete,
+            )
+            | None => {}
         }
         cx.notify();
     }

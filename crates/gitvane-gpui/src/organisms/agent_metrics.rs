@@ -9,7 +9,7 @@ use crate::element_ids::{
     AGENT_METRICS_SELECTOR, AGENT_METRICS_SUCCESS_SELECTOR, AGENT_METRICS_THROUGHPUT_SELECTOR,
     AGENT_METRICS_TOKENS_SELECTOR, AGENT_METRICS_UNAVAILABLE_SELECTOR,
 };
-use crate::model::{DayRow, KindRow, MetricsReady, MetricsView, TILE_LABELS};
+use crate::model::{DayRow, KindRow, MetricsReady, MetricsView, Share, TILE_LABELS};
 use crate::molecules::{
     PanelHeader, PanelState, agent_no_repository, dashboard_panel, empty_state, stat_panel,
 };
@@ -68,7 +68,11 @@ fn day_row(day: &DayRow) -> Div {
         .items_center()
         .gap_2()
         .child(cell(theme::AGENT_METRICS_DAY_COLUMN_PX, muted_text(day.label.clone())))
-        .child(div().flex_1().children(day.percent.map(progress_bar)))
+        .child(div().flex_1().child(match day.share {
+            Share::Percent(percent) => progress_bar(percent),
+            Share::Unmeasured => div(),
+            Share::OutOfRange => muted_text(copy::AGENT_METRICS_OUT_OF_RANGE),
+        }))
         .child(cell(theme::AGENT_METRICS_NUMBER_COLUMN_PX, muted_text(day.runs.to_string())))
 }
 
@@ -79,8 +83,13 @@ fn throughput(days: &[DayRow]) -> PanelState {
     PanelState::Ready(v_flex().gap_1().children(days.iter().map(day_row)).into_any_element())
 }
 
-fn panel_of(selector: &'static str, title: &'static str, state: PanelState) -> Div {
-    dashboard_panel(selector, PanelHeader { title, range: None, extras: Vec::new() }, state)
+fn panel_of(
+    selector: &'static str,
+    title: &'static str,
+    range: Option<String>,
+    state: PanelState,
+) -> Div {
+    dashboard_panel(selector, PanelHeader { title, range, extras: Vec::new() }, state)
 }
 
 fn tiles(view: Option<&MetricsReady>) -> Div {
@@ -97,8 +106,13 @@ fn sections(view: Option<&MetricsReady>) -> Vec<Div> {
     let days = view.map_or(PanelState::Loading, |ready| throughput(&ready.days));
     vec![
         tiles(view),
-        panel_of(AGENT_METRICS_KIND_SELECTOR, copy::AGENT_METRICS_KINDS, kinds),
-        panel_of(AGENT_METRICS_THROUGHPUT_SELECTOR, copy::AGENT_METRICS_THROUGHPUT, days),
+        panel_of(AGENT_METRICS_KIND_SELECTOR, copy::AGENT_METRICS_KINDS, None, kinds),
+        panel_of(
+            AGENT_METRICS_THROUGHPUT_SELECTOR,
+            copy::AGENT_METRICS_THROUGHPUT,
+            Some(copy::agent_metrics_throughput_range(theme::AGENT_METRICS_THROUGHPUT_DAYS)),
+            days,
+        ),
     ]
 }
 

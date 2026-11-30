@@ -11,6 +11,7 @@ pub const AGENT_MAP_FLOW_KIND: &str = "Flow run";
 pub const AGENT_MAP_FLOW_FRAME: &str = "Flow runs";
 pub const AGENT_MAP_WORKTREE_KIND: &str = "Worktree";
 pub const AGENT_MAP_WORKTREE_FRAME: &str = "Worktrees";
+pub const AGENT_MAP_WORKTREES_UNAVAILABLE: &str = "Worktree ownership unavailable";
 pub const AGENT_METRICS_RANGE: &str = "This repository";
 pub const AGENT_METRICS_RUNS: &str = "Runs";
 pub const AGENT_METRICS_SUCCESS: &str = "Success";
@@ -25,6 +26,12 @@ pub const AGENT_METRICS_NO_KINDS: &str = "No agent runs recorded";
 pub const AGENT_METRICS_COLUMN_KIND: &str = "Kind";
 pub const AGENT_METRICS_COLUMN_DURATION: &str = "Avg time";
 pub const AGENT_METRICS_DAY_FORMAT: &str = "%b %d";
+pub const AGENT_METRICS_OUT_OF_RANGE: &str = "Out of range";
+pub const AGENT_METRICS_UNDATED: &str = "Date unknown";
+
+pub fn agent_metrics_throughput_range(days: usize) -> String {
+    format!("Last {days} days")
+}
 
 pub fn agent_map_run_count(count: usize) -> String {
     format!("{count} runs")

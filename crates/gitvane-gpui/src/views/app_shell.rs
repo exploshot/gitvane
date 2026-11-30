@@ -292,11 +292,11 @@ impl AppShell {
             }
             DashboardEvent::ShowReview(target) => this.open_review(target.clone(), cx),
             DashboardEvent::ShowAgents(run) => {
-                this.select_page(ShellPage::Agents, cx);
                 if let Some(agents) = &this.agents {
                     let run = *run;
                     agents.update(cx, |view, cx| view.show_run(run, cx));
                 }
+                this.select_page(ShellPage::Agents, cx);
             }
             DashboardEvent::ReopenFailed { path, detail } => {
                 this.set_reopen_failure(path, detail.clone());

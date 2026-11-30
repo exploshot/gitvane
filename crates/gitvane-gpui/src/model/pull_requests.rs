@@ -454,18 +454,17 @@ impl PullRequestCardState {
 
 const RATE_LIMITED_CODE: &str = "rate_limited";
 
-fn sync_failure_reason(code: &str) -> &'static str {
+fn sync_failure_reason(code: &str) -> Option<&'static str> {
     if code == RATE_LIMITED_CODE {
-        return copy::PR_SYNC_REASON_RATE_LIMITED;
+        return Some(copy::PR_SYNC_REASON_RATE_LIMITED);
     }
     match error_class_for_code(code) {
-        Some(ErrorClass::Credential) => copy::PR_SYNC_REASON_CREDENTIAL,
-        Some(ErrorClass::NotFound) => copy::PR_SYNC_REASON_NOT_FOUND,
-        Some(ErrorClass::Transport) => copy::PR_SYNC_REASON_TRANSPORT,
-        Some(ErrorClass::Refused) => copy::PR_SYNC_REASON_REFUSED,
-        Some(ErrorClass::Busy | ErrorClass::Unavailable) => copy::PR_SYNC_REASON_UNAVAILABLE,
-        Some(ErrorClass::InvalidInput) => copy::PR_SYNC_REASON_REJECTED,
-        Some(ErrorClass::Conflict | ErrorClass::Internal) | None => copy::PR_SYNC_REASON_UNEXPECTED,
+        Some(ErrorClass::Credential) => Some(copy::PR_SYNC_REASON_CREDENTIAL),
+        Some(ErrorClass::NotFound) => Some(copy::PR_SYNC_REASON_NOT_FOUND),
+        Some(ErrorClass::Transport) => Some(copy::PR_SYNC_REASON_TRANSPORT),
+        Some(ErrorClass::Refused) => Some(copy::PR_SYNC_REASON_REFUSED),
+        Some(ErrorClass::Busy | ErrorClass::Unavailable) => Some(copy::PR_SYNC_REASON_UNAVAILABLE),
+        Some(ErrorClass::InvalidInput | ErrorClass::Conflict | ErrorClass::Internal) | None => None,
     }
 }
 
@@ -480,11 +479,14 @@ pub fn sync_failure_detail(
             Some(identity) => copy::pr_sync_account(identity.kind.label(), &identity.login),
             None => copy::PR_SYNC_ACCOUNT_UNKNOWN.to_owned(),
         };
-    match code {
-        Some(code) => {
-            copy::pr_sync_failure_detail(&account, sync_failure_reason(code), code, cause)
-        }
-        None => account,
+    let typed = match code {
+        Some(code) => sync_failure_reason(code),
+        None => return account,
+    };
+    match (typed, cause) {
+        (Some(reason), _) => copy::pr_sync_failure_detail(&account, reason),
+        (None, Some(cause)) => copy::pr_sync_failure_detail(&account, cause),
+        (None, None) => copy::pr_sync_failure_detail(&account, copy::PR_SYNC_REASON_UNEXPECTED),
     }
 }
 

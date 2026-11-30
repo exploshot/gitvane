@@ -109,6 +109,7 @@ pub const AGENT_RUN_FACT_STARTED: &str = "Started";
 pub const AGENT_RUN_FACT_FLOW: &str = "Flow";
 pub const AGENT_RUN_FACT_UPDATED: &str = "Updated";
 pub const AGENT_RUN_FACT_PROGRESS: &str = "Progress";
+pub const AGENT_RUN_FACT_TOKENS: &str = "Tokens";
 pub const AGENT_RUN_NO_LEASE: &str = "No lease";
 
 pub fn agent_runs_lease_holder(owner: &str, task: &str) -> String {

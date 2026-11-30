@@ -3,7 +3,7 @@ use shared_types::agent_runtime::{AgentRunId, validate_repository_id};
 use shared_types::repository_insights::AgentRunUsage;
 
 use crate::agent_records::StoredAgentRunUsage;
-use crate::engine::{AGENT_RUN_USAGE, AGENT_RUNS, RecordKey, RecordVersion};
+use crate::engine::{AGENT_RUN_USAGE, AGENT_RUNS, RecordKey, RecordVersion, Snapshot};
 use crate::error::store_failure;
 use crate::sql::subjects::AGENT_RUN_USAGE_TABLE;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
@@ -65,6 +65,13 @@ fn from_row(
         return Err(invalid(operation));
     }
     Ok((run_id, usage))
+}
+
+pub(crate) fn run_usage(snapshot: &Snapshot, run_id: AgentRunId) -> Result<Option<AgentRunUsage>> {
+    snapshot
+        .get(&AGENT_RUN_USAGE, &RecordKey::new().text(&run_id.to_hex()))?
+        .map(|record| from_row(record.value, LIST).map(|(_, usage)| usage))
+        .transpose()
 }
 
 fn add_tokens(left: Option<u64>, right: Option<u64>) -> Result<Option<u64>> {

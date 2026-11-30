@@ -4,7 +4,7 @@ use shared_errors::{Error, Result};
 use shared_types::agent_history::{
     AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
-use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress};
+use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
@@ -847,6 +847,17 @@ impl AgentRunsModel {
         self.metrics.get(&run_id).map_or(RunProgress::Unknown, |metrics| metrics.progress)
     }
 
+    fn tokens_text(&self, run_id: AgentRunId) -> String {
+        let reported = self.metrics.get(&run_id).map(|metrics| metrics.tokens);
+        match reported {
+            Some(RunTokenUsage::Reported { input_tokens, output_tokens, .. }) => sum_reported(
+                [input_tokens, output_tokens].into_iter(),
+            )
+            .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), copy::agent_runs_tokens),
+            Some(RunTokenUsage::NotReported) | None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
+        }
+    }
+
     fn progress_text(&self, run_id: AgentRunId) -> String {
         match self.progress_of(run_id) {
             RunProgress::Steps { completed, total } => {
@@ -1099,6 +1110,10 @@ impl AgentRunsModel {
         facts.insert(
             facts.len() - 1,
             fact(copy::AGENT_RUN_FACT_PROGRESS, self.progress_text(run.run_id)),
+        );
+        facts.insert(
+            facts.len() - 1,
+            fact(copy::AGENT_RUN_FACT_TOKENS, self.tokens_text(run.run_id)),
         );
         if let Some(flow) = flow {
             facts.insert(2, fact(copy::AGENT_RUN_FACT_FLOW, flow));

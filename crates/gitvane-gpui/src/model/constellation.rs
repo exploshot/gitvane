@@ -33,9 +33,10 @@ pub const STACK_PAGE_SIZE: usize = 40;
 pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
+pub const CARD_GUTTERS: usize = 1;
 const CODE_COLUMN_PX: f32 = CARD_NEAR_WIDTH_PX
     - (theme::CANVAS_CARD_PADDING_PX + theme::CANVAS_CARD_BORDER_PX) * 2.0
-    - theme::DIFF_GUTTER_WIDTH_PX
+    - theme::DIFF_GUTTER_WIDTH_PX * CARD_GUTTERS as f32
     - theme::DIFF_MARKER_WIDTH_PX
     - theme::DIFF_BAR_WIDTH_PX;
 pub const NEAR_HEADER_PX: f32 = theme::CANVAS_CARD_PADDING_PX * 2.0

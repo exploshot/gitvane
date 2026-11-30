@@ -11,8 +11,8 @@ use crate::element_ids::{
     constellation_reviewed_id, constellation_title_id,
 };
 use crate::model::{
-    CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, RowedLine,
-    clipped_line, diff_text, syntax_language, visible_rows,
+    CARD_GUTTERS, CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect,
+    RowedLine, clipped_line, diff_text, syntax_language, visible_rows,
 };
 use crate::molecules::{icon_label, review_mark_toggle};
 use crate::theme;
@@ -135,7 +135,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[RowedLine]) -> Div {
                 .child(copy::ELLIPSIS)
         });
         let row = div().relative().flex_none().h(px(height)).flex().child(wrapped_diff_line(
-            &[line.new_lineno.or(line.old_lineno)],
+            &[line.new_lineno.or(line.old_lineno); CARD_GUTTERS],
             Some(line.origin),
             text,
             &emphasis,

@@ -3431,13 +3431,12 @@ async fn live_flow_plan_reads_valid_output_only_after_run_completed() {
         .expect("plan task");
     let result = result.expect("plan result");
     assert_eq!(result.plan, Some(vec![FLOW_PLAN_OUTPUT.trim().to_owned()]));
-    assert!(result.agent_run_ids.is_empty());
     let planner = execution
         .nodes
         .iter()
         .find(|entry| entry.node_id == plan_node_id)
         .expect("plan node entry");
-    assert_eq!(planner.agent_run_ids, vec![run_id.to_hex()]);
+    assert_eq!(planner.run_ids().cloned().collect::<Vec<_>>(), vec![run_id.to_hex()]);
 }
 
 #[tokio::test]
@@ -16215,7 +16214,7 @@ async fn idle_author_without_result_fails_implement_and_routes_to_repair() {
         .iter()
         .find(|entry| entry.node_id == IDLE_IMPLEMENT_NODE)
         .expect("implement node");
-    assert!(implement.local_pull_request_ids.is_empty());
+    assert!(implement.local_pull_request_ids().next().is_none());
 }
 
 #[tokio::test]
@@ -16237,10 +16236,12 @@ async fn idle_author_with_delivery_completes_implement() {
         .iter()
         .find(|entry| entry.node_id == IDLE_IMPLEMENT_NODE)
         .expect("implement node");
-    assert_eq!(implement.agent_run_ids, vec![authors[0].run_id.to_hex()]);
-    assert_eq!(implement.local_pull_request_ids.len(), implement.agent_run_ids.len());
-    let id = LocalPullRequestId::parse(&implement.local_pull_request_ids[0])
-        .expect("local pull request ID");
+    assert_eq!(implement.run_ids().cloned().collect::<Vec<_>>(), vec![authors[0].run_id.to_hex()]);
+    assert_eq!(implement.local_pull_request_ids().count(), implement.run_ids().count());
+    let id = LocalPullRequestId::parse(
+        implement.local_pull_request_ids().next().expect("delivered pull request ID"),
+    )
+    .expect("local pull request ID");
     let OpenLocalPullRequestOutcome::Found(pull_request) =
         open_local_pull_request(&flow.repository_path, &id).expect("open delivered pull request")
     else {

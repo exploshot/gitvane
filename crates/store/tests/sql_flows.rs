@@ -248,8 +248,7 @@ async fn execution_rejects_rewritten_plan_and_node_evidence() {
         attempts: 1,
         started_at_ms: Some(10),
         finished_at_ms: None,
-        agent_run_ids: Vec::new(),
-        local_pull_request_ids: Vec::new(),
+        runs: Vec::new(),
         review_verdicts: vec!["accepted".to_owned()],
         gate_results: vec!["green".to_owned()],
     }];

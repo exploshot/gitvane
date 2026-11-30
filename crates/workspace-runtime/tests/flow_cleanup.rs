@@ -13,7 +13,8 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{
-    FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType,
+    FlowExecution, FlowExecutionState, FlowNode, FlowNodeRun, FlowNodeRunRole, FlowNodeState,
+    FlowNodeType,
 };
 use shared_types::{
     LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid,
@@ -108,8 +109,8 @@ async fn prepare_delivery() -> TestResult<CleanupFlow> {
             .iter_mut()
             .find(|node| node.node_id == node_id)
             .ok_or("flow node missing")?
-            .agent_run_ids
-            .push(idle.run_id.to_hex());
+            .runs
+            .push(FlowNodeRun::new(idle.run_id.to_hex(), FlowNodeRunRole::Author));
     }
     let prior_revision = source.execution.revision;
     source.execution.revision += REVISION_INCREMENT;
@@ -120,10 +121,10 @@ async fn prepare_delivery() -> TestResult<CleanupFlow> {
         .iter()
         .find(|node| node.node_id == IMPLEMENT_NODE)
         .ok_or("author node missing")?;
-    assert!(authors.local_pull_request_ids.len() >= AUTHOR_POPULATION_FLOOR);
-    assert!(authors.agent_run_ids.len() >= AUTHOR_POPULATION_FLOOR);
+    assert!(authors.local_pull_request_ids().count() >= AUTHOR_POPULATION_FLOOR);
+    assert!(authors.run_ids().count() >= AUTHOR_POPULATION_FLOOR);
     let common = git_engine::repository_identity(&source.repository_path)?;
-    for id in &authors.local_pull_request_ids {
+    for id in authors.local_pull_request_ids() {
         let id = git_engine::LocalPullRequestId::parse(id)?;
         let git_engine::OpenLocalPullRequestOutcome::Found(pull_request) =
             git_engine::open_local_pull_request(&source.repository_path, &id)?
@@ -306,8 +307,8 @@ async fn cleanup_names_missing_run_instead_of_assuming_release() -> TestResult {
             .iter_mut()
             .find(|node| node.node_id == PLAN_NODE)
             .ok_or("plan node missing")?
-            .agent_run_ids
-            .push(missing.to_hex());
+            .runs
+            .push(FlowNodeRun::new(missing.to_hex(), FlowNodeRunRole::Planner));
         let live =
             LiveFlowRunner::new(Arc::clone(&source.services), Arc::clone(&source.store), None);
         let error =

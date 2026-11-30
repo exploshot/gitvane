@@ -647,7 +647,10 @@ async fn execution_history_survives_flow_archive_and_rejects_rewritten_events() 
     let run_id = "00000000000000000000000000000001".to_owned();
     let worker =
         changed.nodes.iter_mut().find(|node| node.node_id == "implement").expect("worker node");
-    worker.agent_run_ids.push(run_id.clone());
+    worker.runs.push(shared_types::flow::FlowNodeRun::new(
+        run_id.clone(),
+        shared_types::flow::FlowNodeRunRole::Author,
+    ));
     sql.update_flow_execution(changed.clone(), 0).await.expect("append event");
     let linked = sql
         .get_flow_execution_for_run(run_id)
@@ -1898,7 +1901,7 @@ async fn stop_waits_for_live_driver_cancellation_before_storing_stopped() {
     assert!(!stopped.plan.is_empty());
     let authors =
         stopped.nodes.iter().find(|node| node.node_id == "implement").expect("author node");
-    assert!(authors.local_pull_request_ids.is_empty());
+    assert!(authors.local_pull_request_ids().next().is_none());
     assert_eq!(
         store.get_flow_execution(stopped.id).await.expect("final execution").state,
         FlowExecutionState::Stopped
@@ -2277,6 +2280,13 @@ impl FlowNodeRunner for PartialTaskRunner {
                 }
                 FlowNodeType::AgentsRun => {
                     progress
+                        .record_run(
+                            execution,
+                            self.run_id.clone(),
+                            shared_types::flow::FlowNodeRunRole::Author,
+                        )
+                        .await?;
+                    progress
                         .record_task(execution, self.run_id.clone(), "task-one".to_owned())
                         .await?;
                     Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
@@ -2318,10 +2328,10 @@ async fn completed_task_links_survive_a_later_task_failure() {
     );
     let worker =
         execution.nodes.iter().find(|node| node.node_id == "implement").expect("worker node");
-    assert_eq!(worker.agent_run_ids.len(), 1);
-    assert_eq!(worker.local_pull_request_ids.len(), worker.agent_run_ids.len());
-    assert_eq!(worker.agent_run_ids, std::slice::from_ref(&run_id));
-    assert_eq!(worker.local_pull_request_ids, ["task-one"]);
+    assert_eq!(worker.run_ids().count(), 1);
+    assert_eq!(worker.local_pull_request_ids().count(), worker.run_ids().count());
+    assert_eq!(worker.run_ids().cloned().collect::<Vec<_>>(), std::slice::from_ref(&run_id));
+    assert_eq!(worker.local_pull_request_ids().cloned().collect::<Vec<_>>(), ["task-one"]);
     let linked = store
         .get_flow_execution_for_run(run_id)
         .await

@@ -5,7 +5,8 @@ use std::sync::Arc;
 use git2::{Oid, Repository, Signature};
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{
-    FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType, FlowPackage,
+    FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole, FlowNodeState, FlowNodeType,
+    FlowPackage,
 };
 use shared_types::{
     LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid,
@@ -58,13 +59,14 @@ impl FlowNodeRunner for PreparedFlowRunner {
             match node.kind {
                 FlowNodeType::AgentsPlan => result.plan = Some(vec![LABEL.to_owned()]),
                 FlowNodeType::AgentsRun => {
+                    let run_id = shared_types::agent_runtime::AgentRunId::generate()
+                        .expect("run id")
+                        .to_hex();
+                    progress.record_run(execution, run_id.clone(), FlowNodeRunRole::Author).await?;
                     if self.failed_author.as_deref() == Some(node.id.as_str()) {
                         result.outcome = "failed".to_owned();
-                        result
-                            .local_pull_request_ids
-                            .push("failed-artifact-must-not-open".to_owned());
                     } else {
-                        result.local_pull_request_ids.push(PR_ID.to_owned());
+                        progress.record_task(execution, run_id, PR_ID.to_owned()).await?;
                     }
                 }
                 FlowNodeType::AgentsReview => {
@@ -286,7 +288,7 @@ async fn deliver_with_authors(
             .find(|node| node.node_id == "implement")
             .ok_or("first author missing")?;
         assert_eq!(first.attempts, 1);
-        assert_eq!(first.local_pull_request_ids.len(), 1);
+        assert_eq!(first.local_pull_request_ids().count(), 1);
     }
     flow_execution::approve(&runner, &mut execution, REVIEW_TIME).await?;
     if failed_latest {

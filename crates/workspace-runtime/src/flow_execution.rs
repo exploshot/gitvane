@@ -2,7 +2,7 @@ use shared_errors::{Error, FlowRejection, Result};
 use shared_types::agent_runtime::validate_agent_run_repository_path;
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNode,
-    FlowNodeExecution, FlowNodeState, FlowNodeType, FlowPackage,
+    FlowNodeExecution, FlowNodeRun, FlowNodeRunRole, FlowNodeState, FlowNodeType, FlowPackage,
 };
 use std::future::Future;
 use std::pin::Pin;
@@ -33,8 +33,6 @@ pub(crate) fn now_ms() -> Result<i64> {
 pub struct FlowNodeResult {
     pub outcome: String,
     pub plan: Option<Vec<String>>,
-    pub agent_run_ids: Vec<String>,
-    pub local_pull_request_ids: Vec<String>,
     pub review_verdict: Option<String>,
     pub gate_result: Option<String>,
     pub failure: Option<Error>,
@@ -45,8 +43,6 @@ impl FlowNodeResult {
         Self {
             outcome: outcome.to_owned(),
             plan: None,
-            agent_run_ids: Vec::new(),
-            local_pull_request_ids: Vec::new(),
             review_verdict: None,
             gate_result: None,
             failure: None,
@@ -130,16 +126,17 @@ pub trait FlowProgress: Send + Sync {
         })
     }
 
-    fn record_planner<'a>(
+    fn record_run<'a>(
         &'a self,
         execution: &'a mut FlowExecution,
         run_id: String,
+        role: FlowNodeRunRole,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
             self.ensure_active()?;
             shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
             if execution.state != FlowExecutionState::Running
-                || current_node(execution)?.kind != FlowNodeType::AgentsPlan
+                || current_node(execution)?.kind != node_kind_of(role)
             {
                 return Err(rejected(FlowRejection::Checkpoint));
             }
@@ -148,10 +145,10 @@ pub trait FlowProgress: Send + Sync {
                 .iter_mut()
                 .find(|entry| entry.node_id == execution.current_node_id)
                 .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
-            if entry.state != FlowNodeState::Running || entry.agent_run_ids.contains(&run_id) {
+            if entry.state != FlowNodeState::Running || entry.has_run(&run_id) {
                 return Err(rejected(FlowRejection::ExecutionChanged));
             }
-            entry.agent_run_ids.push(run_id);
+            entry.runs.push(FlowNodeRun::new(run_id, role));
             execution.revision = execution
                 .revision
                 .checked_add(1)
@@ -159,6 +156,14 @@ pub trait FlowProgress: Send + Sync {
             execution.updated_at_ms = now_ms()?;
             self.persist(execution).await
         })
+    }
+}
+
+fn node_kind_of(role: FlowNodeRunRole) -> FlowNodeType {
+    match role {
+        FlowNodeRunRole::Planner => FlowNodeType::AgentsPlan,
+        FlowNodeRunRole::Author => FlowNodeType::AgentsRun,
+        FlowNodeRunRole::Reviewer => FlowNodeType::AgentsReview,
     }
 }
 
@@ -244,9 +249,8 @@ pub fn start(
             state: FlowNodeState::Queued,
             attempts: 0,
             started_at_ms: None,
+            runs: Vec::new(),
             finished_at_ms: None,
-            agent_run_ids: Vec::new(),
-            local_pull_request_ids: Vec::new(),
             review_verdicts: Vec::new(),
             gate_results: Vec::new(),
         })
@@ -443,16 +447,23 @@ fn record_task(
         .map_err(|_| rejected(FlowRejection::SimulationLimit))?
         .checked_mul(execution.plan.len())
         .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
+    let delivered = entry.local_pull_request_ids().count();
     if execution.state != FlowExecutionState::Running
         || entry.state != FlowNodeState::Running
-        || entry.local_pull_request_ids.len() >= attempt_limit
-        || entry.agent_run_ids.len() != entry.local_pull_request_ids.len()
-        || entry.agent_run_ids.contains(&run_id)
+        || delivered >= attempt_limit
     {
         return Err(rejected(FlowRejection::ExecutionChanged));
     }
-    entry.agent_run_ids.push(run_id);
-    entry.local_pull_request_ids.push(local_pull_request_id);
+    let run = entry
+        .runs
+        .iter_mut()
+        .find(|run| {
+            run.run_id == run_id
+                && run.role == FlowNodeRunRole::Author
+                && run.local_pull_request_id.is_none()
+        })
+        .ok_or_else(|| rejected(FlowRejection::ExecutionChanged))?;
+    run.local_pull_request_id = Some(local_pull_request_id);
     let attempt = entry.attempts;
     append_event(
         execution,
@@ -587,19 +598,11 @@ pub async fn drive_with_progress(
                 {
                     return Err(rejected(FlowRejection::Package));
                 }
-                for run_id in &result.agent_run_ids {
-                    shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
-                }
-                for pull_request_id in &result.local_pull_request_ids {
-                    git_engine::LocalPullRequestId::parse(pull_request_id)?;
-                }
                 let entry = execution
                     .nodes
                     .iter_mut()
                     .find(|entry| entry.node_id == node.id)
                     .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
-                entry.agent_run_ids.extend(result.agent_run_ids);
-                entry.local_pull_request_ids.extend(result.local_pull_request_ids);
                 if let Some(plan) = result.plan {
                     execution.plan = plan;
                 }

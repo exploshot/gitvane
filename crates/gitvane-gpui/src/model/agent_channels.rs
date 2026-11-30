@@ -106,13 +106,26 @@ impl<T> Channel<T> {
         Some(self.state.is_none())
     }
 
-    fn fail(&mut self, current: Option<AgentRunId>) {
-        if self.loading.take() == current && !matches!(self.state, Some(Inspection::Ready(_))) {
+    pub fn fail(&mut self, current: Option<AgentRunId>) {
+        if self.loading.take() == current && self.ready().is_none() {
             self.state = Some(Inspection::Failed);
         }
     }
 
-    fn ready(&self) -> Option<&T> {
+    fn apply(&mut self, current: Option<AgentRunId>, run: AgentRunId, value: T) -> bool {
+        self.loading = None;
+        let current = current == Some(run);
+        if current {
+            self.state = Some(Inspection::Ready(value));
+        }
+        current
+    }
+
+    pub fn failed(&self) -> bool {
+        matches!(self.state, Some(Inspection::Failed))
+    }
+
+    pub fn ready(&self) -> Option<&T> {
         match &self.state {
             Some(Inspection::Ready(value)) => Some(value),
             Some(Inspection::Inspecting | Inspection::Failed) | None => None,
@@ -164,35 +177,14 @@ impl AgentChannelsModel {
         }
     }
 
-    pub fn fail_bus(&mut self) {
-        self.bus.fail(self.run);
-    }
-
-    pub fn fail_tooling(&mut self) {
-        self.tooling.fail(self.run);
-    }
-
     pub fn apply_bus(&mut self, run: AgentRunId, snapshot: Option<RunBusSnapshot>) {
-        self.bus.loading = None;
-        if self.run == Some(run) {
-            self.bus.state = Some(Inspection::Ready(snapshot));
-        }
+        self.bus.apply(self.run, run, snapshot);
     }
 
     pub fn apply_tooling(&mut self, run: AgentRunId, live: bool, snapshot: RunToolingSnapshot) {
-        self.tooling.loading = None;
-        if self.run == Some(run) {
+        if self.tooling.apply(self.run, run, snapshot) {
             self.live = live;
-            self.tooling.state = Some(Inspection::Ready(snapshot));
         }
-    }
-
-    pub fn tooling_loaded(&self) -> bool {
-        self.tooling.ready().is_some()
-    }
-
-    pub fn tooling_failed(&self) -> bool {
-        matches!(self.tooling.state, Some(Inspection::Failed))
     }
 
     pub fn live(&self) -> bool {
@@ -204,10 +196,6 @@ impl AgentChannelsModel {
             self.selected_tools.clear();
             self.preview = Some(preview);
         }
-    }
-
-    pub fn bus_unavailable(&self) -> bool {
-        self.bus.ready().is_some_and(Option::is_none)
     }
 
     pub fn set_draft(&mut self, draft: String) {

@@ -82,7 +82,7 @@ impl AgentsView {
         let label = first.then_some(copy::JOB_LOADING_AGENT_BUS);
         let work = self.runs_backend.bus_snapshot(run);
         self.runs_job(
-            load_job(label).failing(|view| view.channels.model.fail_bus()),
+            load_job(label).failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
             work,
             move |view, snapshot, _| view.channels.model.apply_bus(run, snapshot),
             cx,
@@ -101,7 +101,8 @@ impl AgentsView {
         let label = first.then_some(copy::JOB_LOADING_AGENT_TOOLING);
         let work = self.runs_backend.tooling_snapshot(path, run, live);
         self.runs_job(
-            load_job(label).failing(|view| view.channels.model.fail_tooling()),
+            load_job(label)
+                .failing(|view| view.channels.model.tooling.fail(view.selected_run_id())),
             work,
             move |view, snapshot, _| view.channels.model.apply_tooling(run, live, snapshot),
             cx,

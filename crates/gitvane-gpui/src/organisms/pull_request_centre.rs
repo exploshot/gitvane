@@ -3,7 +3,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, MouseDownEvent, ScrollHandle, Window, div, px, rgb};
 use gpui_component::input::InputState;
 
-use crate::atoms::{ButtonKind, ClickHandler, button, count_badge, input_field, muted_text};
+use crate::atoms::{
+    ButtonKind, ClickHandler, button, count_badge, input_field, muted_text, secondary_button,
+};
 use crate::copy;
 use crate::element_ids::{
     PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID,
@@ -15,7 +17,7 @@ use crate::model::{
 use crate::molecules::{DropdownAlign, dropdown_host, empty_state};
 use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 const FILTER_POPOVER_WIDTH_PX: f32 = 520.0;
 
@@ -50,11 +52,9 @@ fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> Click
         .gap_2()
         .children(view.chips.iter().enumerate().map(|(index, chip)| {
             let handler = on_chip(chip.target);
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 pull_request_filter_chip_id(index),
                 copy::pr_filter_chip(&chip.label),
-                true,
                 move |event, window, cx| handler(event, window, cx),
             )
         }))
@@ -89,11 +89,9 @@ fn list(
     }
     if view.filter != DashboardPullRequestFilter::All {
         return empty_state(copy::PR_FILTER_EMPTY, None, PR_EMPTY_SELECTOR)
-            .child(button(
-                ButtonKind::Secondary,
+            .child(secondary_button(
                 PR_SHOW_ALL_ID,
                 copy::PR_SHOW_ALL,
-                true,
                 on_filter(DashboardPullRequestFilter::All),
             ))
             .into_any_element();
@@ -124,17 +122,11 @@ fn filters_control(
     panel: Option<AnyElement>,
     on_dismiss: DismissHandler,
 ) -> Div {
-    let trigger = div()
-        .flex()
-        .items_center()
+    let trigger = h_flex()
         .gap_1()
-        .child(button(
-            ButtonKind::Secondary,
-            PR_FILTERS_ID,
-            copy::PR_FILTERS,
-            true,
-            move |event, window, cx| on_filters(event, window, cx),
-        ))
+        .child(secondary_button(PR_FILTERS_ID, copy::PR_FILTERS, move |event, window, cx| {
+            on_filters(event, window, cx)
+        }))
         .children((active > 0).then(|| count_badge(active.to_string())));
     dropdown_host(
         PR_FILTERS_ID,
@@ -155,9 +147,7 @@ struct Toolbar<'a> {
 
 fn toolbar(inputs: Toolbar<'_>) -> Div {
     let Toolbar { search, syncing, on_sync, filters } = inputs;
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .justify_end()
         .gap_2()
         .child(div().id(PR_SEARCH_ID).w(px(theme::PR_SEARCH_WIDTH_PX)).child(input_field(search)))

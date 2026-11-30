@@ -63,6 +63,14 @@ pub fn button(
     .debug_selector(move || selector.to_string())
 }
 
+pub fn secondary_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    button(ButtonKind::Secondary, id, label, true, on_click)
+}
+
 pub fn text_action(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

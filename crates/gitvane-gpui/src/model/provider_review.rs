@@ -150,10 +150,8 @@ impl ReviewTarget {
     }
 
     pub fn tab_key(&self) -> PathBuf {
-        PathBuf::from(format!(
-            "{REVIEW_TAB_KEY_SCHEME}{}/{}/{}",
-            self.connection_id, self.remote_id, self.number
-        ))
+        let Self { connection_id, remote_id, number, .. } = self;
+        PathBuf::from(format!("{REVIEW_TAB_KEY_SCHEME}{connection_id}/{remote_id}/{number}"))
     }
 
     pub fn footer_label(&self) -> String {

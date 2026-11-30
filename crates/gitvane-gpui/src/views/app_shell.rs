@@ -522,10 +522,16 @@ impl AppShell {
         let label = SharedString::from(target.footer_label());
         let view = cx.new(|cx| ReviewView::new(runtime, target, messages, jobs, cx));
         let key = path.clone();
+        let origin = (self.navigation.page() == ShellPage::Workspace)
+            .then(|| self.shown_repository().map(|open| open.path.clone()))
+            .flatten();
         cx.subscribe(&view, move |this, _, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => {
                 this.close_tab_for(&key, cx);
-                this.travel(ShellHistory::back, cx);
+                match origin.as_ref().and_then(|path| this.tabs.index_of(path)) {
+                    Some(index) => this.select_tab(index, cx),
+                    None => this.travel(ShellHistory::back, cx),
+                }
             }
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
@@ -1812,13 +1818,11 @@ impl AppShell {
             .filter(|_| self.navigation.page() == ShellPage::Workspace)
     }
 
-    fn recovery_body(
-        &self,
-        open: &OpenRepository,
-        unavailable: Option<RepositoryUnavailableReason>,
-        failure: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn recovery_body(&self, open: &OpenRepository, cx: &mut Context<Self>) -> AnyElement {
+        let (unavailable, failure) = match &open.content {
+            TabContent::Unavailable(reason, failure) => (*reason, failure.clone()),
+            _ => (None, None),
+        };
         let path = open.path.clone();
         let shell = cx.entity();
         let reopen = (shell.clone(), path.clone());
@@ -1896,10 +1900,9 @@ impl Render for AppShell {
                         .size_full()
                         .debug_selector(|| TAB_RESTORING_BODY_ID.to_owned())
                         .into_any_element(),
-                    TabContent::Unavailable(reason, failure) => {
-                        self.recovery_body(open, *reason, failure.clone(), cx)
+                    TabContent::Unavailable(..) | TabContent::Deferred => {
+                        self.recovery_body(open, cx)
                     }
-                    TabContent::Deferred => self.recovery_body(open, None, None, cx),
                 },
                 _ => self.dashboard.clone().into_any_element(),
             };

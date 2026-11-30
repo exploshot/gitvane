@@ -206,12 +206,12 @@ fn validate_author_title(title: &str) -> Result<()> {
 pub const MAX_AUTHOR_TITLE_BYTES: usize = 256;
 
 pub fn author_task_ref(target_sha: &str, title: &str) -> Result<String> {
-    let body = format!("{target_sha}:{title}");
-    parse_new_author(None, &body)?;
+    validate_oid(target_sha)?;
     if title.len() > MAX_AUTHOR_TITLE_BYTES {
         return Err(invalid_task_ref());
     }
-    Ok(format!("{NEW_AUTHOR_PREFIX}{body}"))
+    validate_author_title(title)?;
+    Ok(format!("{NEW_AUTHOR_PREFIX}{target_sha}:{title}"))
 }
 
 fn instructions_or_refuse(instructions: &str) -> Result<&str> {

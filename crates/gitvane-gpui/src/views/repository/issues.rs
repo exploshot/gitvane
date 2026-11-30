@@ -4,16 +4,14 @@ use std::time::SystemTime;
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
-use gpui::{
-    App, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div, point, px,
-};
+use gpui::{App, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div};
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind};
 use workspace_runtime::mutations::MutationOperation;
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::{scrolled_rows, viewport_rows};
+use crate::atoms::{reveal_row, scrolled_rows, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
     ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
@@ -21,9 +19,7 @@ use crate::element_ids::{
 };
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
-use crate::model::{
-    CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable, scroll_into_view,
-};
+use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable};
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
     issues_panel,
@@ -51,7 +47,6 @@ impl RepositoryView {
         match action {
             IssuesAction::Refresh => self.refresh_issues(cx),
             IssuesAction::OpenAccounts => cx.emit(RepositoryEvent::OpenAccountSettings),
-            IssuesAction::LoadMore => self.load_more_issues(cx),
             IssuesAction::SetState(state) => self.issues.set_state(state),
             IssuesAction::CycleSort => self.issues.cycle_sort(),
             IssuesAction::CycleSource => {
@@ -168,19 +163,16 @@ impl RepositoryView {
     }
 
     pub(super) fn load_more_issues_when_scrolled(&mut self, cx: &mut Context<Self>) {
-        let total = self.issues.visible().len();
+        let total = self.issues.visible_count();
         let window = scrolled_rows(&self.issues_scroll, total, theme::ISSUE_ROW_HEIGHT_PX);
         let viewport = viewport_rows(&self.issues_scroll, theme::ISSUE_ROW_HEIGHT_PX);
-        if self.issues.wants_more(total, window.end, viewport) {
-            self.load_more_issues(cx);
+        if !IssuesModel::near_end(total, window.end, viewport) {
+            return;
         }
-    }
-
-    fn load_more_issues(&mut self, cx: &mut Context<Self>) {
         if let Some((generation, cursor)) = self.issues.begin_more() {
             self.load_issues(generation, cursor, cx);
         }
-        if let Some((generation, cursor)) = self.issues.begin_provider_more() {
+        if let Some((generation, cursor)) = self.issues.next_provider_page() {
             self.load_provider_issues(generation, cursor, cx);
         }
     }
@@ -255,12 +247,13 @@ impl RepositoryView {
             move |view, outcome, cx| {
                 match outcome {
                     Ok(page) => {
-                        if view.issues.apply_provider(
+                        let applied = view.issues.apply_provider(
                             generation,
                             Some((repository, page)),
                             appended,
-                        ) {
-                            view.continue_provider_issues(cx);
+                        );
+                        if applied && view.issues.take_cursor_repeated() {
+                            view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
                         }
                     }
                     Err(error) => view.provider_read_failed(
@@ -287,14 +280,6 @@ impl RepositoryView {
         }
         if self.issues.apply_provider_failed(generation, is_user_cancelled(error)) {
             self.report_read_error(summary, error, cx);
-        }
-    }
-
-    fn continue_provider_issues(&mut self, cx: &mut Context<Self>) {
-        if self.issues.take_cursor_repeated() {
-            self.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
-        } else if let Some((generation, cursor)) = self.issues.begin_provider_continuation() {
-            self.load_provider_issues(generation, cursor, cx);
         }
     }
 
@@ -491,11 +476,7 @@ impl RepositoryView {
                 self.issue_card.dismiss();
                 self.issues.move_cursor(movement);
                 if let Some(index) = self.issues.cursor_index() {
-                    let viewport = f32::from(self.issues_scroll.bounds().size.height);
-                    let offset = -f32::from(self.issues_scroll.offset().y);
-                    let target =
-                        scroll_into_view(index, theme::ISSUE_ROW_HEIGHT_PX, viewport, offset);
-                    self.issues_scroll.set_offset(point(px(0.0), px(-target)));
+                    reveal_row(&self.issues_scroll, index, theme::ISSUE_ROW_HEIGHT_PX);
                 }
                 cx.notify();
             }

@@ -1,3 +1,4 @@
+use super::{AGENT_RUN_KIND_AUTHOR, AGENT_RUN_KIND_CONFLICT, AGENT_RUN_KIND_REVIEWER};
 use shared_types::agent_bus::{BusMessageKind, DeliveryState, MailboxMode};
 use shared_types::agent_tooling::{AgentRole, GitVaneTool, ToolApprovalScope, ToolDecision};
 

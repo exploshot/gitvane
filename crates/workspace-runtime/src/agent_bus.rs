@@ -6,7 +6,7 @@ use shared_types::agent_bus::{
     BusConversationEntry, BusConversationPage, BusConversationReceipt, BusDelivery, BusDeliveryId,
     BusDeliverySummary, BusMailbox, BusMessage, BusMessageKind, BusPage, BusPageRequest,
     BusPrincipalId, BusPrincipalKind, BusProvenance, BusReceipt, BusReviewBridge, BusSubscription,
-    DeliveryState, MailboxMode, SendBusMessageRequest,
+    BusThreadId, DeliveryState, MailboxMode, SendBusMessageRequest,
 };
 use specta::Type;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -191,7 +191,7 @@ impl BusService {
             self.store.review_bridge(human.0, review_ref.clone()).await?;
         Ok(BusReviewBridge {
             principal_id: BusPrincipalId(principal_id),
-            thread_id: shared_types::BusThreadId(thread_id),
+            thread_id: BusThreadId(thread_id),
             review_ref,
         })
     }
@@ -493,7 +493,7 @@ impl BusService {
         human: BusPrincipalId,
         sender: BusPrincipalId,
         recipient: BusPrincipalId,
-        thread: shared_types::BusThreadId,
+        thread: BusThreadId,
         expires_at_ms: Option<i64>,
     ) -> Result<()> {
         if let Some(expires_at_ms) = expires_at_ms
@@ -1107,7 +1107,7 @@ fn page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Re
             Ok(BusDeliverySummary {
                 id: BusDeliveryId(row.delivery_id),
                 message_id: shared_types::BusMessageId(row.message_id),
-                thread_id: shared_types::BusThreadId(row.thread_id),
+                thread_id: BusThreadId(row.thread_id),
                 sender: BusPrincipalId(row.sender_id),
                 kind: row.kind,
                 state: delivery_state(&row.state)?,
@@ -1139,8 +1139,8 @@ fn run_page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -
     Ok(page)
 }
 
-pub fn steer_thread(run_id: AgentRunId) -> shared_types::BusThreadId {
-    shared_types::BusThreadId(format!("{STEER_THREAD_PREFIX}{}", run_id.to_hex()))
+pub fn steer_thread(run_id: AgentRunId) -> BusThreadId {
+    BusThreadId(format!("{STEER_THREAD_PREFIX}{}", run_id.to_hex()))
 }
 
 fn conversation_page_from_rows(

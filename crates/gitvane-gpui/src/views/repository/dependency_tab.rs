@@ -8,7 +8,9 @@ use gpui::{
     MouseDownEvent, Stateful, div, point, px,
 };
 use shared_errors::{Error, Result};
-use shared_types::{DependencyInsight, DependencyInventoryOutcome, PolicyGroup};
+use shared_types::{
+    DependencyInsight, DependencyInventoryOutcome, DependencyInventoryRead, PolicyGroup,
+};
 
 use super::{DiffSlot, RepositoryState, RepositoryView};
 use crate::atoms::{scrolled_rows, scrolled_top, viewport_rows};
@@ -17,10 +19,10 @@ use crate::element_ids::{
     DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID, DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER,
     KEY_ESCAPE, KEY_UP,
 };
-use crate::messages::{MessageKey, MessageKind, MessageSeverity};
+use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
-    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep, RefSide,
-    RepositorySubview, day_label, epoch_day,
+    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep, Notice,
+    RefSide, RepositorySubview, day_label, epoch_day, read_omission,
 };
 use crate::organisms::{
     DependencyInventoryPanel, DependencySidebar, PolicyHost, PolicyTyped, dependency_delta_pane,
@@ -29,9 +31,24 @@ use crate::organisms::{
 use crate::runtime::{DependencyDetailRequest, PolicyChange, PolicyOutcome};
 use crate::theme;
 
+const DEPENDENCY_NOTICE_GROUP: &str = "repository-dependency-notice";
 const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
-const DEPENDENCY_LOCKFILE_GROUP: &str = "repository-dependency-lockfile";
-const COMPARED_REVISIONS_SEPARATOR: &str = "..";
+
+fn warning(summary: &str, detail: Vec<String>) -> Notice {
+    Notice { severity: MessageSeverity::Warning, summary: summary.to_owned(), detail }
+}
+
+fn read_notices(read: &DependencyInventoryRead) -> Vec<Notice> {
+    let lockfile = (!read.notices.is_empty()).then(|| {
+        warning(
+            copy::DEPENDENCY_LOCKFILE_NOTICE,
+            read.notices.iter().map(copy::dependency_notice_line).collect(),
+        )
+    });
+    let omission = read_omission(read)
+        .map(|text| warning(copy::DEPENDENCY_OMISSION_NOTICE, vec![text.to_owned()]));
+    lockfile.into_iter().chain(omission).collect()
+}
 
 impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {
@@ -49,9 +66,9 @@ impl RepositoryView {
                         outcome: DependencyInventoryOutcome::Ready(read),
                         ..
                     }) if view.history_deps().inventory_admits(generation) => {
-                        read.notices.iter().map(copy::dependency_notice_line).collect()
+                        Some(read_notices(read))
                     }
-                    _ => Vec::new(),
+                    _ => None,
                 };
                 let mut direct = None;
                 view.settle_dependency_load(
@@ -64,7 +81,14 @@ impl RepositoryView {
                     move |model| model.fail_inventory(generation),
                     cx,
                 );
-                view.report_dependency_notices(&notices, cx);
+                if let Some(notices) = notices {
+                    view.sync_notices(
+                        DEPENDENCY_NOTICE_GROUP,
+                        MessageKind::DependencyLockfileNotice,
+                        &notices,
+                        cx,
+                    );
+                }
                 if let Some(direct) = direct {
                     view.load_dependency_releases(generation, direct, cx);
                 }
@@ -72,28 +96,6 @@ impl RepositoryView {
         );
         self.load_dependency_compare(cx);
         self.load_dependency_policies(cx);
-    }
-
-    fn report_dependency_notices(&mut self, lines: &[String], cx: &mut Context<Self>) {
-        if lines.is_empty() {
-            return;
-        }
-        let key = MessageKey {
-            group: self.notice_group(DEPENDENCY_LOCKFILE_GROUP),
-            kind: MessageKind::DependencyLockfileNotice,
-            code: Some(lines.join("\n")),
-        };
-        let repository = Some(self.repository_label.clone());
-        self.messages.update(cx, |messages, cx| {
-            messages.push_keyed_in(
-                key,
-                MessageSeverity::Warning,
-                repository,
-                copy::DEPENDENCY_LOCKFILE_NOTICE,
-                Some(lines.join("\n")),
-                cx,
-            )
-        });
     }
 
     fn load_dependency_policies(&mut self, cx: &mut Context<Self>) {
@@ -169,7 +171,6 @@ impl RepositoryView {
         let Some(load) = self.history_deps_mut().begin_compare() else {
             return;
         };
-        let compared = format!("{}{COMPARED_REVISIONS_SEPARATOR}{}", load.base, load.head);
         let comparing = self.runtime.dependency_compare(self.path.clone(), load.base, load.head);
         let generation = load.generation;
         self.spawn_tracked(
@@ -188,22 +189,16 @@ impl RepositoryView {
                     cx,
                 );
                 if view.history_deps_mut().compare_is_partial() {
-                    let key = MessageKey {
-                        group: view.notice_group(DEPENDENCY_PARTIAL_GROUP),
-                        kind: MessageKind::DependencyComparePartial,
-                        code: Some(compared),
-                    };
-                    let repository = Some(view.repository_label.clone());
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_keyed_in(
-                            key,
-                            MessageSeverity::Warning,
-                            repository,
-                            copy::DEPENDENCY_PARTIAL_TITLE,
-                            Some(copy::DEPENDENCY_PARTIAL.to_owned()),
-                            cx,
-                        )
-                    });
+                    let partial = warning(
+                        copy::DEPENDENCY_PARTIAL_TITLE,
+                        vec![copy::DEPENDENCY_PARTIAL.to_owned()],
+                    );
+                    view.sync_notices(
+                        DEPENDENCY_PARTIAL_GROUP,
+                        MessageKind::DependencyComparePartial,
+                        &[partial],
+                        cx,
+                    );
                 }
             },
         );

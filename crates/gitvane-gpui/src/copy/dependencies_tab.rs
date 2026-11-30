@@ -5,6 +5,7 @@ pub const JOB_COMPARING_DEPENDENCIES: &str = "Comparing dependency lockfiles";
 pub const JOB_LOADING_DEPENDENCY_ORIGIN: &str = "Finding where the dependency entered";
 pub const DEPENDENCY_INVENTORY_FAILED: &str = "Dependency inventory could not be loaded";
 pub const DEPENDENCY_LOCKFILE_NOTICE: &str = "Some dependencies were read without their lockfile";
+pub const DEPENDENCY_OMISSION_NOTICE: &str = "Some dependencies were not read";
 pub const DEPENDENCY_RELEASES_FAILED: &str = "Dependency releases could not be fetched";
 pub const DEPENDENCY_POLICY_FAILED: &str = "Dependency update policy could not be evaluated";
 pub const DEPENDENCY_COMPARE_FAILED: &str = "Lockfile comparison failed";

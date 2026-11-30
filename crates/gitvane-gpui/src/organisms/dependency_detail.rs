@@ -21,6 +21,9 @@ use crate::molecules::{dependency_entry, dependency_status_pills};
 use crate::theme;
 use gpui_base::v_flex;
 
+const DEPENDENCY_DELTA_SCOPE: &str = "delta";
+const DEPENDENCY_PACKAGE_SCOPE: &str = "package";
+
 fn origin_row(origin: &DependencyOriginView, on_action: &ActionHandler<DependencyAction>) -> Div {
     let line = SharedString::from(origin.line.clone());
     let body = if origin.openable {
@@ -63,10 +66,14 @@ fn close_button(on_action: &ActionHandler<DependencyAction>) -> impl IntoElement
     )
 }
 
-fn pane_frame(name: &str, version: &str) -> Stateful<Div> {
+fn pane_frame(scope: &str, name: &str, version: Option<&str>) -> Stateful<Div> {
+    let key = match version {
+        Some(version) => format!("{scope}-{name}-{version}"),
+        None => format!("{scope}-{name}"),
+    };
     div()
         .debug_selector(|| DEPENDENCY_DETAIL_SELECTOR.to_owned())
-        .id(dependencies_part_id(DEPENDENCY_DETAIL_SELECTOR, format!("{name}-{version}")))
+        .id(dependencies_part_id(DEPENDENCY_DETAIL_SELECTOR, key))
         .flex()
         .flex_col()
         .gap_2()
@@ -86,7 +93,7 @@ pub fn dependency_delta_pane(
         .child(div().min_w_0().truncate().child(SharedString::from(view.name.clone())))
         .child(badge(view.kind.label(), view.kind.tone()))
         .child(div().ml_auto().child(close_button(on_action)));
-    pane_frame(&view.name, "")
+    pane_frame(DEPENDENCY_DELTA_SCOPE, &view.name, view.version.as_deref())
         .child(heading)
         .children(view.blocks.iter().map(|(title, entries)| lines(title, entries)))
 }
@@ -119,32 +126,18 @@ pub fn dependency_detail_pane(
                 ))
                 .child(close_button(on_action)),
         );
-    let actions = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(button(
-            ButtonKind::Secondary,
-            DEPENDENCY_REFRESH_ID,
-            copy::DEPENDENCY_REFRESH,
-            true,
-            action_click(on_action, DependencyAction::Refresh),
-        ))
-        .child(button(
-            ButtonKind::Secondary,
-            DEPENDENCY_SCAN_ID,
-            copy::DEPENDENCY_SCAN,
-            view.online,
-            action_click(on_action, DependencyAction::Scan),
-        ))
-        .child(button(
-            ButtonKind::Secondary,
-            DEPENDENCY_SYNC_ID,
-            copy::DEPENDENCY_SYNC,
-            view.online,
-            action_click(on_action, DependencyAction::SyncCorpus),
-        ));
-    pane_frame(&view.name, view.row.as_ref().map_or("", |row| row.version.as_str()))
+    let actions = div().flex().items_center().gap_2().children(
+        [
+            (DEPENDENCY_REFRESH_ID, copy::DEPENDENCY_REFRESH, true, DependencyAction::Refresh),
+            (DEPENDENCY_SCAN_ID, copy::DEPENDENCY_SCAN, view.online, DependencyAction::Scan),
+            (DEPENDENCY_SYNC_ID, copy::DEPENDENCY_SYNC, view.online, DependencyAction::SyncCorpus),
+        ]
+        .map(|(id, label, enabled, action)| {
+            button(ButtonKind::Secondary, id, label, enabled, action_click(on_action, action))
+        }),
+    );
+    let version = view.row.as_ref().map(|row| row.version.as_str());
+    pane_frame(DEPENDENCY_PACKAGE_SCOPE, &view.name, version)
         .child(heading)
         .children(view.row.as_ref().map(chip_row))
         .child(dependency_status_pills(

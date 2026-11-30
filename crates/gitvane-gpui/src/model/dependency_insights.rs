@@ -19,10 +19,10 @@ use shared_types::{
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryOutcome,
-    DependencyNode, DependencyOrigin, DependencyOriginOutcome, DependencyPolicy,
-    DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit, DependencyRelation,
-    DependencyUnavailable, Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability,
-    ReleaseState, waiver_cap,
+    DependencyInventoryRead, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
+    DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit,
+    DependencyRelation, DependencyUnavailable, Ecosystem, PolicyGroup, PolicyKind, PolicyScope,
+    ReleaseAvailability, ReleaseState, waiver_cap,
 };
 
 use super::dependency_compare::{
@@ -951,7 +951,7 @@ impl NodeFacts {
                 self.risk = RiskGroup::EvaluationFailed;
             }
             ReleaseStatus::Evaluated { status: UpdateStatus::UpToDate, .. } => {
-                if self.facet != StatusFacet::Vulnerable {
+                if self.facet != StatusFacet::Vulnerable && (self.unreported || !self.unchecked) {
                     self.facet = StatusFacet::UpToDate;
                     self.status = UP_TO_DATE_STATUS;
                     self.risk = RiskGroup::UpToDate;
@@ -1033,7 +1033,6 @@ struct InventoryData {
     releases_offline: bool,
     advisories_offline: bool,
     releases_checked_millis: Option<i64>,
-    omission: Option<&'static str>,
     advisory_npm_packages: BTreeSet<String>,
 }
 
@@ -1055,7 +1054,6 @@ impl InventoryData {
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
         view.policies = policy_views(&state.policies, state.today, &self.nodes);
         view.manifests = self.manifests.len();
-        view.omission = self.omission;
         view.online = !self.releases_offline;
         view.release_data = self.facts.iter().any(|facts| facts.release.is_some());
         view.advisories_status = if self.advisories_offline {
@@ -1296,7 +1294,6 @@ pub struct DependencyInventoryView {
     pub filtered: bool,
     pub summary: Option<DependencyCompareSummary>,
     pub sort: DependencySort,
-    pub omission: Option<&'static str>,
     pub online: bool,
     pub release_data: bool,
     pub advisories_status: Option<String>,
@@ -1402,6 +1399,14 @@ fn inventory_row_view(
         status_note: facts.note.clone(),
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
         menu_open: state.menu == Some(key),
+    }
+}
+
+pub fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {
+    match read.incomplete {
+        Some(DependencyReadLimit::TreeListing) => Some(copy::DEPENDENCY_OMITTED_TREE_LISTING),
+        Some(DependencyReadLimit::Documents) => Some(copy::DEPENDENCY_OMITTED_DOCUMENTS),
+        None => read.inventory.truncated.then_some(copy::DEPENDENCY_OMITTED_PACKAGES),
     }
 }
 
@@ -1805,16 +1810,6 @@ impl DependencyInsightsModel {
         let MatchedInventory { outcome, transitive } = matched;
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(read) => {
-                let omission = match read.incomplete {
-                    Some(DependencyReadLimit::TreeListing) => {
-                        Some(copy::DEPENDENCY_OMITTED_TREE_LISTING)
-                    }
-                    Some(DependencyReadLimit::Documents) => {
-                        Some(copy::DEPENDENCY_OMITTED_DOCUMENTS)
-                    }
-                    None if read.inventory.truncated => Some(copy::DEPENDENCY_OMITTED_PACKAGES),
-                    None => None,
-                };
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
                 for insight in read.direct.iter().chain(&transitive) {
                     insights.entry(insight.identity.name.as_str()).or_default().push(insight);
@@ -1851,7 +1846,6 @@ impl DependencyInsightsModel {
                     releases_offline: false,
                     advisories_offline,
                     releases_checked_millis: None,
-                    omission,
                 };
                 (InventoryLoad::Ready(data), Some(read.direct))
             }

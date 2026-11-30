@@ -188,14 +188,17 @@ impl ReviewView {
                                 .iter()
                                 .map(|diagnostic| diagnostic.message.clone())
                                 .collect();
-                            match view.model.apply(generation, detail) {
+                            let applied = view.model.apply(generation, detail);
+                            if !matches!(applied, Ok(false)) {
+                                view.report_diagnostics(&diagnostics, cx);
+                            }
+                            match applied {
                                 Ok(true) => {
                                     view.absorb_files(cx);
                                     view.reconcile_constellation_head(cx);
                                     view.load_remaining_files(generation, cx);
                                     view.load_review_marks(false, cx);
                                     view.load_linked_repository(cx);
-                                    view.report_diagnostics(&diagnostics, cx);
                                 }
                                 Ok(false) => {}
                                 Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),

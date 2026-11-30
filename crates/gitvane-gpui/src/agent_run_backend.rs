@@ -109,14 +109,18 @@ impl AgentRunBackend {
                 .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
             let TaskSubmission { title, instructions, review } = submission;
             let request = match review {
-                Some(target) => review_run_request(
-                    &services,
-                    repository,
-                    &head,
-                    &target,
-                    &title,
-                    &instructions,
-                )?,
+                Some(target) => {
+                    review_run_request(
+                        &engine.session(),
+                        &services,
+                        repository,
+                        &head,
+                        &target,
+                        &title,
+                        &instructions,
+                    )
+                    .await?
+                }
                 None => author_run_request(&services, repository, &head, &title, &instructions)?,
             };
             submit_agent_run(&services, request).await

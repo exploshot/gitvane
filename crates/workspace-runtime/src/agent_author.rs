@@ -3,6 +3,8 @@ use git_engine::{
     GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
     MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, OpenLocalPullRequestOutcome,
 };
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, Result};
 use shared_types::agent_runtime::{
@@ -14,7 +16,9 @@ use specta::Type;
 use store::{AgentRunRecord, SqlStore};
 
 use crate::agent_runs::RunServices;
+use crate::dashboard_session::DashboardSession;
 use crate::local_review_quality;
+use crate::reads::ReadOperation;
 
 pub const NEW_AUTHOR_PREFIX: &str = "author:";
 pub const MULTIPLAN_AUTHOR_PREFIX: &str = "multiplan-author:";
@@ -235,27 +239,50 @@ pub fn author_run_request(
     .with_origin(Some(title.to_owned()), None, None)
 }
 
-fn resolve_review_range(
+async fn resolve_review_range(
+    session: &DashboardSession,
     repository: &str,
     current_head: &str,
     target: &ReviewTarget,
 ) -> Result<(String, String)> {
     target.validate()?;
+    let path = PathBuf::from(repository);
+    let resolve = |revision: String| async {
+        session
+            .read(path.clone(), ReadOperation::ResolveRevision { revision })
+            .await?
+            .into_resolve_revision()
+    };
     let (base, head) = match target {
         ReviewTarget::Branch { name } => {
-            let head = git_engine::resolve_revision(repository, &format!("refs/heads/{name}"))?;
-            let base = git_engine::resolve_merge_base(repository, current_head, &head)?;
+            let head = resolve(format!("refs/heads/{name}")).await?;
+            let base = session
+                .read(
+                    path.clone(),
+                    ReadOperation::ResolveMergeBase {
+                        base_sha: current_head.to_owned(),
+                        head_sha: head.clone(),
+                    },
+                )
+                .await?
+                .into_resolve_merge_base()?;
             (base, head)
         }
-        ReviewTarget::CommitRange { base_oid, head_oid } => (
-            git_engine::resolve_revision(repository, base_oid)?,
-            git_engine::resolve_revision(repository, head_oid)?,
-        ),
+        ReviewTarget::CommitRange { base_oid, head_oid } => {
+            (resolve(base_oid.clone()).await?, resolve(head_oid.clone()).await?)
+        }
     };
     if base == head {
         return Err(Error::invalid_agent_run(InvalidRequestSite::ReviewRangeEmpty));
     }
-    if !git_engine::is_ancestor(repository, &base, &head)? {
+    let ancestor = session
+        .read(
+            path,
+            ReadOperation::IsAncestor { ancestor_sha: base.clone(), descendant_sha: head.clone() },
+        )
+        .await?
+        .into_is_ancestor()?;
+    if !ancestor {
         return Err(Error::invalid_agent_run(InvalidRequestSite::AgentRunDtoValidation));
     }
     Ok((base, head))
@@ -288,7 +315,8 @@ pub fn prepare_reviewer_worktree(
     git.position_author_worktree(repo_path, identity, &range.head_oid)
 }
 
-pub fn review_run_request(
+pub async fn review_run_request(
+    session: &DashboardSession,
     services: &RunServices,
     repository: &str,
     current_head: &str,
@@ -301,7 +329,7 @@ pub fn review_run_request(
     if instructions.is_empty() {
         return Err(Error::invalid_agent_run(InvalidRequestSite::RunInputInstructionsInvalid));
     }
-    let (base, head) = resolve_review_range(repository, current_head, target)?;
+    let (base, head) = resolve_review_range(session, repository, current_head, target).await?;
     let task_ref = format!("{REVIEW_TARGET_PREFIX}{base}:{head}");
     let task = format!("{instructions}\n\n{REVIEW_TARGET_INSTRUCTION} {base}..{head}");
     let input = AgentRunInput::new(BoundedText::new(task)?, Vec::new())?;

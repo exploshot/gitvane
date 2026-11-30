@@ -120,7 +120,7 @@ fn state_filter_and_search_narrow_the_rows() {
     let open = population(Some(TrackerStateCategory::Open));
     assert!(open > 0 && open < population(None));
     assert_eq!(rows(&model).len(), open);
-    model.cycle_state();
+    model.set_state(IssueStateFilter::InProgress);
     assert_eq!(model.state(), IssueStateFilter::InProgress);
     assert_eq!(rows(&model), ["NGG-3"]);
     model.set_draft("gam".to_owned());

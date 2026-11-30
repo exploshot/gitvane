@@ -55,7 +55,7 @@ impl RepositoryView {
                     self.load_provider_issues(generation, cursor, cx);
                 }
             }
-            IssuesAction::CycleState => self.issues.cycle_state(),
+            IssuesAction::SetState(state) => self.issues.set_state(state),
             IssuesAction::CycleSort => self.issues.cycle_sort(),
             IssuesAction::CycleSource => {
                 self.issues.cycle_source();
@@ -421,6 +421,7 @@ impl RepositoryView {
             list: self.issues_list(cx),
             scroll: &self.issues_scroll,
             more: self.issues.has_more(),
+            show_source: self.issues.multiple_sources(),
             card: card_view.as_ref().map(|(index, view, issue)| IssueCard {
                 index: *index,
                 view,

@@ -5,18 +5,27 @@ use gpui::{App, Div, Pixels, Point, SharedString, div, px, rgb};
 use shared_types::{TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, action_click, avatar, badge, icon_badge,
-    icon_button, muted_text, pressable,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, avatar, badge,
+    icon_badge, icon_button, muted_text, pressable, status_dot,
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_MENU_SLUG, ISSUES_HEADINGS_SELECTOR, issue_action_id, issue_row_id,
+    ISSUE_ASSIGNEE_SLUG, ISSUE_MENU_SLUG, ISSUE_UPDATED_SLUG, ISSUES_HEADINGS_SELECTOR,
+    issue_action_id, issue_row_id,
 };
-use crate::model::times::relative_short;
-use crate::model::{IssueOrigin, IssuesAction, initials, source_name};
+use crate::model::times::{absolute_label, relative_short};
+use crate::model::{IssueOrigin, IssuesAction, assignee_label, colour_code, initials, source_name};
 use crate::theme;
 
 const MILLIS_PER_SECOND: i64 = 1000;
+const ROW_GROUP: &str = "issue-row";
+
+#[derive(Clone, Copy)]
+pub struct IssueRowStyle {
+    pub now: i64,
+    pub show_source: bool,
+    pub revealed: bool,
+}
 
 pub type IssueMenu = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
 
@@ -36,7 +45,7 @@ fn leading_columns() -> Div {
     columns().flex_1().min_w_0()
 }
 
-pub fn issue_headings() -> Div {
+pub fn issue_headings(show_source: bool) -> Div {
     columns()
         .debug_selector(|| ISSUES_HEADINGS_SELECTOR.to_owned())
         .text_xs()
@@ -48,16 +57,42 @@ pub fn issue_headings() -> Div {
                 .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(copy::ISSUES_COLUMN_STATE))
                 .child(cell(theme::ISSUE_PRIORITY_WIDTH_PX).child(copy::ISSUES_COLUMN_PRIORITY))
                 .child(cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(copy::ISSUES_COLUMN_ASSIGNEE))
-                .child(cell(theme::ISSUE_SOURCE_WIDTH_PX).child(copy::ISSUES_COLUMN_SOURCE))
+                .children(
+                    show_source.then(|| {
+                        cell(theme::ISSUE_SOURCE_WIDTH_PX).child(copy::ISSUES_COLUMN_SOURCE)
+                    }),
+                )
                 .child(cell(theme::ISSUE_UPDATED_WIDTH_PX).child(copy::ISSUES_COLUMN_UPDATED)),
         )
-        .child(cell(theme::ISSUE_ACTIONS_WIDTH_PX).child(copy::ISSUES_COLUMN_ACTIONS))
+        .child(cell(theme::ISSUE_ACTIONS_WIDTH_PX))
 }
 
 fn state_tone(category: TrackerStateCategory) -> BadgeTone {
     match category {
+        TrackerStateCategory::Open => BadgeTone::Info,
         TrackerStateCategory::InProgress => BadgeTone::Accent,
-        TrackerStateCategory::Open | TrackerStateCategory::Closed => BadgeTone::Neutral,
+        TrackerStateCategory::Closed => BadgeTone::Neutral,
+    }
+}
+
+pub fn state_pill(issue: &TrackerIssuePreview) -> Div {
+    match &issue.state {
+        Some(state) => {
+            badge(SharedString::from(state.name.clone()), state_tone(issue.state_category))
+        }
+        None => badge(copy::ISSUE_NO_STATE, BadgeTone::Neutral),
+    }
+}
+
+pub fn priority_pill(issue: &TrackerIssuePreview) -> Div {
+    match &issue.priority {
+        Some(priority) => div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(priority.color.map(|color| status_dot(colour_code(color))))
+            .child(badge(SharedString::from(priority.name.clone()), BadgeTone::Neutral)),
+        None => div().child(muted_text(copy::ISSUE_NO_PRIORITY)),
     }
 }
 
@@ -77,10 +112,15 @@ fn source_cell(source: Option<IssueOrigin>) -> Div {
     cell(theme::ISSUE_SOURCE_WIDTH_PX).child(content)
 }
 
-fn assignee_cell(issue: &TrackerIssuePreview) -> Div {
+fn assignee_cell(index: usize, issue: &TrackerIssuePreview) -> Div {
     let content = match issue.assignees.first() {
         Some(assignee) => {
-            avatar(initials(&assignee.login), theme::ISSUE_AVATAR_PX).into_any_element()
+            let label = assignee_label(assignee);
+            div()
+                .id(SharedString::from(issue_action_id(index, ISSUE_ASSIGNEE_SLUG)))
+                .child(avatar(initials(label), theme::ISSUE_AVATAR_PX))
+                .hint(SharedString::from(label.to_owned()))
+                .into_any_element()
         }
         None => muted_text(copy::ISSUE_UNASSIGNED).into_any_element(),
     };
@@ -91,68 +131,77 @@ pub fn issue_row(
     index: usize,
     issue: &TrackerIssuePreview,
     source: Option<IssueOrigin>,
-    now: i64,
+    style: &IssueRowStyle,
     on_action: &ActionHandler<IssuesAction>,
     on_menu: &IssueMenu,
 ) -> Div {
-    let state = match &issue.state {
-        Some(state) => state.name.as_str(),
-        None => copy::ISSUE_NO_STATE,
-    };
-    let priority = match &issue.priority {
-        Some(priority) => priority.name.as_str(),
-        None => copy::ISSUE_NO_PRIORITY,
-    };
-    let updated = match issue.updated_at_millis {
-        Some(millis) => relative_short(millis / MILLIS_PER_SECOND, now),
+    let updated = issue.updated_at_millis.map(|millis| millis / MILLIS_PER_SECOND);
+    let updated_label = match updated {
+        Some(seconds) => relative_short(seconds, style.now),
         None => copy::ISSUE_NO_UPDATED.to_owned(),
     };
+    let updated_cell = cell(theme::ISSUE_UPDATED_WIDTH_PX)
+        .id(SharedString::from(issue_action_id(index, ISSUE_UPDATED_SLUG)))
+        .child(muted_text(updated_label));
+    let updated_cell = match issue.updated_at_millis.and_then(absolute_label) {
+        Some(absolute) => updated_cell.hint(SharedString::from(absolute)).into_any_element(),
+        None => updated_cell.into_any_element(),
+    };
     let menu = Rc::clone(on_menu);
+    let palette = theme::palette();
     let select = pressable(
         leading_columns()
-            .child(cell(theme::ISSUE_ID_WIDTH_PX).child(SharedString::from(issue.issue_id.clone())))
-            .child(title_cell().child(SharedString::from(issue.summary.clone())))
-            .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(badge(
-                SharedString::from(state.to_owned()),
-                state_tone(issue.state_category),
-            )))
             .child(
-                cell(theme::ISSUE_PRIORITY_WIDTH_PX)
-                    .child(muted_text(SharedString::from(priority.to_owned()))),
+                cell(theme::ISSUE_ID_WIDTH_PX)
+                    .font_family(theme::MONO_FONT_FAMILY)
+                    .child(SharedString::from(issue.issue_id.clone())),
             )
-            .child(assignee_cell(issue))
-            .child(source_cell(source))
-            .child(cell(theme::ISSUE_UPDATED_WIDTH_PX).child(muted_text(updated))),
+            .child(title_cell().child(SharedString::from(issue.summary.clone())))
+            .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(state_pill(issue)))
+            .child(cell(theme::ISSUE_PRIORITY_WIDTH_PX).child(priority_pill(issue)))
+            .child(assignee_cell(index, issue))
+            .children(style.show_source.then(|| source_cell(source)))
+            .child(updated_cell),
         issue_action_id(index, copy::DEPENDENCY_DETAILS),
         true,
         action_click(on_action, IssuesAction::SelectIssue(index)),
     )
     .flex_1()
     .min_w_0();
-    columns().debug_selector(move || issue_row_id(index)).text_sm().child(select).child(
-        cell(theme::ISSUE_ACTIONS_WIDTH_PX)
-            .flex()
-            .items_center()
-            .child(icon_button(
-                issue_action_id(index, copy::ISSUE_OPEN),
-                IconName::ExternalLink,
-                copy::ISSUE_OPEN,
-                IconButtonKind::Compact { enabled: true },
-                action_click(on_action, IssuesAction::OpenIssue(index)),
-            ))
-            .child(icon_button(
-                issue_action_id(index, copy::ISSUE_START_WORK),
-                IconName::GitBranch,
-                copy::ISSUE_START_WORK,
-                IconButtonKind::Compact { enabled: true },
-                action_click(on_action, IssuesAction::StartWork(index)),
-            ))
-            .child(icon_button(
-                issue_action_id(index, ISSUE_MENU_SLUG),
-                IconName::Ellipsis,
-                copy::ISSUE_MORE_ACTIONS,
-                IconButtonKind::Compact { enabled: true },
-                move |event, _, cx| menu(index, event.position(), cx),
-            )),
-    )
+    let revealed = style.revealed;
+    columns()
+        .group(ROW_GROUP)
+        .debug_selector(move || issue_row_id(index))
+        .hover(|hover| hover.bg(rgb(palette.wash_hover)))
+        .text_sm()
+        .child(select)
+        .child(
+            cell(theme::ISSUE_ACTIONS_WIDTH_PX)
+                .flex()
+                .items_center()
+                .opacity(theme::REVEAL_HIDDEN_OPACITY)
+                .group_hover(ROW_GROUP, |shown| shown.opacity(theme::REVEAL_VISIBLE_OPACITY))
+                .when(revealed, |shown| shown.opacity(theme::REVEAL_VISIBLE_OPACITY))
+                .child(icon_button(
+                    issue_action_id(index, copy::ISSUE_OPEN),
+                    IconName::ExternalLink,
+                    copy::ISSUE_OPEN,
+                    IconButtonKind::Compact { enabled: true },
+                    action_click(on_action, IssuesAction::OpenIssue(index)),
+                ))
+                .child(icon_button(
+                    issue_action_id(index, copy::ISSUE_START_WORK),
+                    IconName::GitBranch,
+                    copy::ISSUE_START_WORK,
+                    IconButtonKind::Compact { enabled: true },
+                    action_click(on_action, IssuesAction::StartWork(index)),
+                ))
+                .child(icon_button(
+                    issue_action_id(index, ISSUE_MENU_SLUG),
+                    IconName::Ellipsis,
+                    copy::ISSUE_MORE_ACTIONS,
+                    IconButtonKind::Compact { enabled: true },
+                    move |event, _, cx| menu(index, event.position(), cx),
+                )),
+        )
 }

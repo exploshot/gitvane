@@ -6,6 +6,10 @@ pub const ISSUES_NO_RESULTS: &str = "No issues match the filters";
 pub const ISSUES_NO_ISSUES: &str = "No issues in this repository";
 pub const ISSUES_NO_ISSUES_DETAIL: &str = "No issues were returned for this repository.";
 
+pub fn issues_shown(total: usize) -> String {
+    format!("{total} shown")
+}
+
 pub fn issues_filtered_detail(total: usize) -> String {
     format!("{total} loaded issues are hidden by the state, scope or source filter or the search.")
 }
@@ -14,7 +18,7 @@ pub const ISSUES_LINK_HINT: &str =
 pub const ISSUES_PLACEHOLDER: &str = "Search issues";
 pub const ISSUES_PREFIX_PLACEHOLDER: &str = "Issue key prefix, for example NGG";
 pub const ISSUES_REFRESH: &str = "Refresh";
-pub const ISSUES_LOAD_MORE: &str = "Load more tracker issues";
+pub const ISSUES_LOAD_MORE: &str = "Load more";
 pub const ISSUES_STALE: &str = "Showing cached issues; the tracker could not be reached";
 pub const ISSUE_OPEN: &str = "Open";
 pub const ISSUE_START_WORK: &str = "Start work";
@@ -23,7 +27,7 @@ pub const ISSUE_NO_STATE: &str = "state unavailable";
 pub const ISSUE_NO_UPDATED: &str = "\u{2014}";
 pub const ISSUE_UNASSIGNED: &str = "unassigned";
 
-pub const ISSUES_SCOPE_OPEN: &str = "Open issues";
+pub const ISSUES_SCOPE_OPEN: &str = "All issues";
 pub const ISSUES_SCOPE_ASSIGNED: &str = "Assigned to me";
 pub const ISSUES_SCOPE_MENTIONED: &str = "Mentioned";
 pub const ISSUES_FILTER_OPEN: &str = "Open";
@@ -114,7 +118,6 @@ pub const ISSUES_COLUMN_PRIORITY: &str = "Priority";
 pub const ISSUES_COLUMN_ASSIGNEE: &str = "Assignee";
 pub const ISSUES_COLUMN_SOURCE: &str = "Source";
 pub const ISSUES_COLUMN_UPDATED: &str = "Updated";
-pub const ISSUES_COLUMN_ACTIONS: &str = "Actions";
 pub const ISSUES_SHORTCUT_HINT: &str = "\u{2191}/\u{2193} select \u{b7} Enter details";
 pub const ISSUE_NO_PRIORITY: &str = "No priority";
 pub const ISSUE_MORE_ACTIONS: &str = "Issue actions";

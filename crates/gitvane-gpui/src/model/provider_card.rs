@@ -8,7 +8,7 @@ use shared_types::{
 
 use super::provider_review::{state_label, state_tone};
 use super::stack::{review_label, review_tone};
-use super::{IssueView, is_browsable};
+use super::{IssueView, assignee_label, is_browsable};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -45,7 +45,7 @@ fn chips(labels: impl IntoIterator<Item = String>) -> Vec<CardValue> {
     labels.into_iter().map(|label| CardValue { chip: true, ..CardValue::from(label) }).collect()
 }
 
-fn colour_code(color: TrackerColor) -> u32 {
+pub fn colour_code(color: TrackerColor) -> u32 {
     (u32::from(color.red) << 16) | (u32::from(color.green) << 8) | u32::from(color.blue)
 }
 
@@ -88,8 +88,8 @@ impl CardView {
             users
                 .iter()
                 .map(|user| CardValue {
-                    avatar: Some(user.login.clone()),
-                    ..CardValue::from(user.login.clone())
+                    avatar: Some(assignee_label(user).to_owned()),
+                    ..CardValue::from(assignee_label(user).to_owned())
                 })
                 .collect::<Vec<_>>()
         };

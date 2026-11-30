@@ -263,8 +263,8 @@ pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issue_pill::IssuePill;
 pub use issues::{
     IssueEntry, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssueView,
-    IssuesAction, IssuesBody, IssuesModel, failure_detail, hover_key, lookup_failure_detail,
-    source_name,
+    IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,
+    lookup_failure_detail, source_name,
 };
 pub use lane_geometry::{
     Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,
@@ -326,7 +326,7 @@ pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
     ownership_window_start,
 };
-pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference};
+pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
     ReviewLookup, ReviewRow, ReviewSection, ReviewSideTab, ReviewTarget, ReviewThread,

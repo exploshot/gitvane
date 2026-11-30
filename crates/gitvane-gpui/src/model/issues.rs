@@ -112,17 +112,12 @@ pub enum IssueStateFilter {
 }
 
 impl IssueStateFilter {
+    pub const ORDERED: [Self; 2] = [Self::Open, Self::InProgress];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Open => copy::ISSUES_FILTER_OPEN,
             Self::InProgress => copy::ISSUES_FILTER_IN_PROGRESS,
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::Open => Self::InProgress,
-            Self::InProgress => Self::Open,
         }
     }
 
@@ -163,7 +158,7 @@ impl IssueSort {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssuesAction {
     Refresh,
-    CycleState,
+    SetState(IssueStateFilter),
     CycleSort,
     CycleSource,
     CycleScope,
@@ -190,6 +185,13 @@ impl IssuesAction {
                 | Self::PostComment
                 | Self::LinkPullRequest
         )
+    }
+}
+
+pub fn assignee_label(assignee: &TrackerAssignee) -> &str {
+    match assignee.name.as_deref() {
+        Some(name) if !name.trim().is_empty() => name,
+        _ => &assignee.login,
     }
 }
 
@@ -506,6 +508,19 @@ impl IssuesModel {
         }
     }
 
+    pub fn multiple_sources(&self) -> bool {
+        let tracker = self.listing.iter().flat_map(|listing| {
+            listing
+                .issues
+                .iter()
+                .filter_map(|issue| source_of(listing, &issue.connection_id).map(IssueOrigin::from))
+        });
+        let provider = self.provider_entries().iter().map(|entry| entry.origin);
+        let mut origins = tracker.chain(provider);
+        self.source.is_some()
+            || origins.next().is_some_and(|first| origins.any(|origin| origin != first))
+    }
+
     pub fn scope(&self) -> IssueScope {
         self.filter.tracker_scope()
     }
@@ -672,8 +687,8 @@ impl IssuesModel {
         true
     }
 
-    pub fn cycle_state(&mut self) {
-        self.state = self.state.next();
+    pub fn set_state(&mut self, state: IssueStateFilter) {
+        self.state = state;
     }
 
     pub fn cycle_sort(&mut self) {

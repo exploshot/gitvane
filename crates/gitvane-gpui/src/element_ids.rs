@@ -1204,7 +1204,7 @@ pub const ISSUES_PREFIX_INPUT_ID: &str = "issues-prefix-input";
 pub const ISSUES_REFRESH_ID: &str = "issues-refresh";
 pub const ISSUES_RETRY_ID: &str = "issues-retry";
 pub const ISSUES_CONNECT_ID: &str = "issues-connect";
-pub const ISSUES_STATE_ID: &str = "issues-state";
+const ISSUES_STATE_PREFIX: &str = "issues-state-";
 pub const ISSUES_SORT_ID: &str = "issues-sort";
 pub const ISSUES_MORE_ID: &str = "issues-more";
 pub const ISSUES_SOURCE_ID: &str = "issues-source";
@@ -1218,6 +1218,8 @@ pub const ISSUE_DETAIL_START_ID: &str = "issue-detail-start";
 pub const ISSUES_HEADINGS_SELECTOR: &str = "issues-headings";
 pub const ISSUES_HINT_SELECTOR: &str = "issues-hint";
 pub const ISSUE_MENU_SLUG: &str = "menu";
+pub const ISSUE_ASSIGNEE_SLUG: &str = "assignee";
+pub const ISSUE_UPDATED_SLUG: &str = "updated";
 pub const ISSUE_CARD_SELECTOR: &str = "issue-card";
 pub const ISSUE_CARD_OPEN_ID: &str = "issue-card-open";
 pub const JIRA_COMMENT_INPUT_ID: &str = "jira-comment-input";
@@ -1354,6 +1356,10 @@ pub fn source_target_id(slug: &str) -> SharedString {
 
 pub fn source_field_id(slug: &str) -> SharedString {
     SharedString::from(format!("{SOURCE_FIELD_PREFIX}{slug}"))
+}
+
+pub fn issues_state_id(index: usize) -> SharedString {
+    SharedString::from(format!("{ISSUES_STATE_PREFIX}{index}"))
 }
 
 pub fn repo_pr_state_id(index: usize) -> SharedString {

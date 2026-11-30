@@ -1,4 +1,5 @@
 mod account_form;
+mod agent_channels;
 mod agent_environment;
 mod agent_runs;
 mod agent_task_draft;
@@ -121,6 +122,11 @@ pub use account_form::{
     AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
     IntegrationKind, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
     deployment_text, sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
+};
+pub use agent_channels::{
+    APPROVAL_SCOPES, AgentChannelsModel, BusRow, CallRow, ChannelAction, DETAIL_TAB_BUS,
+    DETAIL_TAB_TOOLING, HeldRow, MAILBOX_MODES, MailboxRow, RunBusSnapshot, RunToolingSnapshot,
+    ServerRow, ToolChoice, scope_label,
 };
 pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction,

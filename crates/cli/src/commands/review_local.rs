@@ -206,6 +206,7 @@ pub(crate) fn services(
         local.scope(),
         GitScheduler::new(Default::default())?,
         resource_directory(resource_dir),
+        None,
     )
 }
 

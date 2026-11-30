@@ -40,10 +40,12 @@ use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT};
 use crate::theme;
+use channels::ChannelsState;
 use reload_state::{ReloadState, RunsJob};
 use shared_types::AgentRunId;
 use shared_types::flow::FlowRecord;
 
+mod channels;
 mod dispatch;
 mod environment;
 mod reload_state;
@@ -70,6 +72,7 @@ pub struct AgentsView {
     canvas_focus: FocusHandle,
     flow_search: Option<SearchInput>,
     run_search: Option<SearchInput>,
+    channels: ChannelsState,
     environment: AgentEnvironmentModel,
 }
 
@@ -106,6 +109,7 @@ impl AgentsView {
             canvas_focus: cx.focus_handle(),
             flow_search: None,
             run_search: None,
+            channels: ChannelsState::default(),
             environment: AgentEnvironmentModel::default(),
         }
     }
@@ -385,6 +389,7 @@ impl AgentsView {
                                     && ids.contains(&run_id)
                                 {
                                     view.load_detail(run_id, false, cx);
+                                    view.channel_tab_opened(cx);
                                 }
                             }
                         }
@@ -475,10 +480,12 @@ impl AgentsView {
             AgentRunAction::Select(run_id) => {
                 self.runs.select(run_id);
                 self.load_detail(run_id, true, cx);
+                self.channel_tab_opened(cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
             AgentRunAction::SetDetailTab(tab) => {
                 self.runs.set_detail_tab(tab);
+                self.channel_tab_opened(cx);
                 self.sync_environment(cx);
             }
             AgentRunAction::OpenFlowRun => {
@@ -1252,7 +1259,7 @@ impl Render for AgentsView {
         match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
-                let mut panels = Vec::new();
+                let mut panels = self.channel_panels(window, cx);
                 panels.extend(self.environment_panels(cx));
                 div()
                     .size_full()

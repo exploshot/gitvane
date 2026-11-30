@@ -2490,6 +2490,42 @@ pub const FLOW_DECISION_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 pub const AGENT_RUNS_SEARCH_ID: &str = "agent-runs-search";
 pub const AGENT_RUNS_NO_MATCHES_SELECTOR: &str = "agent-runs-no-matches";
+pub const AGENT_BUS_PANEL_SELECTOR: &str = "agent-bus-panel";
+pub const AGENT_BUS_UNAVAILABLE_SELECTOR: &str = "agent-bus-unavailable";
+pub const AGENT_BUS_STEER_SEND_ID: &str = "agent-bus-steer-send";
+pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
+pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
+pub const AGENT_TOOLING_APPROVE_ID: &str = "agent-tooling-approve";
+pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "agent-tooling-confirm",
+    cancel_id: "agent-tooling-confirm-cancel",
+    selector: "agent-tooling-confirmation",
+};
+const AGENT_CHANNEL_MODE_PREFIX: &str = "agent-bus-mode-";
+const AGENT_CHANNEL_RELEASE_PREFIX: &str = "agent-bus-release-";
+const AGENT_TOOLING_SCOPE_PREFIX: &str = "agent-tooling-scope-";
+const AGENT_TOOLING_TOOL_PREFIX: &str = "agent-tooling-tool-";
+const AGENT_TOOLING_SERVER_PREFIX: &str = "agent-tooling-server-";
+
+pub fn agent_bus_mode_id(principal: &str, mode: &str) -> SharedString {
+    SharedString::from(format!("{AGENT_CHANNEL_MODE_PREFIX}{mode}-{principal}"))
+}
+
+pub fn agent_bus_release_id(delivery: &str) -> SharedString {
+    SharedString::from(format!("{AGENT_CHANNEL_RELEASE_PREFIX}{delivery}"))
+}
+
+pub fn agent_tooling_scope_id(scope: &str) -> SharedString {
+    SharedString::from(format!("{AGENT_TOOLING_SCOPE_PREFIX}{scope}"))
+}
+
+pub fn agent_tooling_tool_id(tool: &str) -> SharedString {
+    SharedString::from(format!("{AGENT_TOOLING_TOOL_PREFIX}{tool}"))
+}
+
+pub fn agent_tooling_server_id(server: &str) -> SharedString {
+    SharedString::from(format!("{AGENT_TOOLING_SERVER_PREFIX}{server}"))
+}
 pub const AGENT_RUNS_RAIL_EMPTY_SELECTOR: &str = "agent-runs-rail-empty";
 pub const AGENT_RUN_OPEN_FLOW_ID: &str = "agent-run-open-flow";
 const AGENT_RUN_DETAIL_TAB_PREFIX: &str = "agent-run-detail-tab-";

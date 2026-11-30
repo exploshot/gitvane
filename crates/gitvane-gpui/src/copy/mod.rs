@@ -1,4 +1,5 @@
 mod accounts;
+mod agent_channels;
 mod agent_environment;
 mod agent_runs;
 mod agent_task;
@@ -51,6 +52,7 @@ mod summary;
 mod working_tree;
 
 pub use accounts::*;
+pub use agent_channels::*;
 pub use agent_environment::*;
 pub use agent_runs::*;
 pub use agent_task::*;

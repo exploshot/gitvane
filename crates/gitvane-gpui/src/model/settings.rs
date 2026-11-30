@@ -32,13 +32,6 @@ pub enum ShellPage {
     Workspace,
     Agents,
     Settings,
-    Review,
-}
-
-impl ShellPage {
-    fn is_overlay(self) -> bool {
-        matches!(self, Self::Settings | Self::Review)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,14 +50,14 @@ impl ShellNavigation {
     }
 
     pub fn select(&mut self, page: ShellPage) {
-        if page.is_overlay() && self.page != page {
+        if page == ShellPage::Settings && self.page != page {
             self.previous = self.page;
         }
         self.page = page;
     }
 
     pub fn reveal(&mut self, page: ShellPage) {
-        if self.page.is_overlay() {
+        if self.page == ShellPage::Settings {
             self.previous = page;
         } else {
             self.page = page;

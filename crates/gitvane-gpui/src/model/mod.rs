@@ -330,8 +330,8 @@ pub use ownership_gaps::{
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
-    ReviewLookup, ReviewRow, ReviewSection, ReviewSideTab, ReviewTarget, ReviewThread,
-    ReviewThreadComment, ReviewThreadState, patch_download_name,
+    ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread, ReviewThreadComment,
+    ReviewThreadState, patch_download_name,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,

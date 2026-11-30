@@ -49,6 +49,7 @@ pub enum TabStatus {
     Unresolved,
     Restoring,
     Unavailable,
+    Review,
 }
 
 impl TabStatus {

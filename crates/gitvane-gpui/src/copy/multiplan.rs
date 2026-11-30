@@ -243,7 +243,8 @@ pub const MULTIPLAN_STACK_CREATE_FAILED: &str = "Could not create the multiplan 
 pub const MULTIPLAN_WINDOW_ACTION: &str = "Change window";
 pub const JOB_CHANGING_MULTIPLAN_WINDOW: &str = "Changing build window";
 pub const MULTIPLAN_WINDOW_FAILED: &str = "Could not change the build window";
-pub const MULTIPLAN_ADD_ACTION: &str = "Add";
+pub const MULTIPLAN_ADD_SELECTED_ACTION: &str = "Add selected";
+pub const MULTIPLAN_NEEDS_SELECTION: &str = "Select at least one pull request";
 pub const MULTIPLAN_NAME_PLACEHOLDER: &str = "Multiplan name";
 pub const MULTIPLAN_SET_WINDOW: &str = "Set build window";
 pub const MULTIPLAN_GOAL_PLACEHOLDER: &str = "Programme goal";
@@ -251,10 +252,10 @@ pub const MULTIPLAN_GOAL_ACTION: &str = "Save goal";
 pub const JOB_CHANGING_MULTIPLAN_GOAL: &str = "Changing goal";
 pub const MULTIPLAN_GOAL_FAILED: &str = "Could not change the goal";
 pub const JOB_LOADING_MULTIPLAN_NEARBY: &str = "Loading nearby pull requests";
-pub const JOB_ADDING_MULTIPLAN_PR: &str = "Adding pull request to multiplan";
+pub const JOB_ADDING_MULTIPLAN_PR: &str = "Adding pull requests to multiplan";
 pub const JOB_CREATING_MULTIPLAN: &str = "Creating multiplan";
 pub const MULTIPLAN_NEARBY_FAILED: &str = "Could not load nearby pull requests";
-pub const MULTIPLAN_ADD_FAILED: &str = "Could not add the pull request";
+pub const MULTIPLAN_ADD_FAILED: &str = "Could not add the selected pull requests";
 pub const MULTIPLAN_CREATE_FAILED: &str = "Could not create the multiplan";
 
 pub fn multiplan_window(start: &str, end: Option<&str>, days: &[i32], enabled: bool) -> String {

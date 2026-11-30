@@ -48,7 +48,7 @@ pub struct AskDraft {
 #[derive(Debug, Clone, Default)]
 pub struct MultiplanPanelInput {
     choices: HashMap<String, String>,
-    note: String,
+    notes: HashMap<String, String>,
     ask: AskDraft,
     copied: bool,
 }
@@ -69,6 +69,7 @@ pub struct MultiplanQuestionView {
     pub options: Vec<MultiplanOptionView>,
     pub answer: Option<String>,
     pub note: Option<String>,
+    pub draft: String,
     pub choosable: bool,
     pub can_answer: bool,
     pub can_reopen: bool,
@@ -124,7 +125,6 @@ pub struct MultiplanPanelView {
     pub open: Vec<MultiplanQuestionView>,
     pub answered: Vec<MultiplanQuestionView>,
     pub suggested: Vec<MultiplanQuestionView>,
-    pub note: String,
     pub ask: Option<AskDraft>,
     pub can_ask: bool,
     pub can_mark_read: bool,
@@ -258,6 +258,7 @@ fn question_view(
             .collect(),
         answer,
         note,
+        draft: input.notes.get(&question.id).map_or_else(String::new, Clone::clone),
         choosable: state == MultiplanQuestionState::Open,
         can_answer: !busy && state == MultiplanQuestionState::Open && chosen.is_some(),
         can_reopen: !busy && state == MultiplanQuestionState::Answered,
@@ -317,7 +318,6 @@ impl MultiplanTab {
             open,
             answered: group(MultiplanQuestionState::Answered),
             suggested: group(MultiplanQuestionState::Suggested),
-            note: self.panel.note.clone(),
             ask: self.panel.ask.open.then(|| self.panel.ask.clone()),
             can_ask: !locked,
             can_mark_read: !self.busy,
@@ -376,16 +376,26 @@ impl MultiplanTab {
         })
     }
 
-    pub fn note(&self) -> &str {
-        &self.panel.note
-    }
-
-    pub fn set_note(&mut self, note: String) {
-        self.panel.note = note;
+    pub fn set_note(&mut self, question: &str, note: String) {
+        self.panel.notes.insert(question.to_owned(), note);
     }
 
     pub fn mark_hash_copied(&mut self) {
         self.panel.copied = true;
+    }
+
+    pub(super) fn retain_open_drafts(&mut self, snapshot: &MultiplanSnapshot, advanced: bool) {
+        let open = |id: &String| {
+            snapshot.questions.iter().any(|question| {
+                &question.id == id && question.state == MultiplanQuestionState::Open
+            })
+        };
+        let MultiplanPanelInput { mut choices, mut notes, ask, .. } =
+            std::mem::take(&mut self.panel);
+        choices.retain(|id, _| open(id));
+        notes.retain(|id, _| open(id));
+        let ask = if advanced { AskDraft::default() } else { ask };
+        self.panel = MultiplanPanelInput { choices, notes, ask, ..MultiplanPanelInput::default() };
     }
 
     pub(super) fn reset_panel(&mut self) {
@@ -408,8 +418,13 @@ impl MultiplanTab {
                     .get(id)
                     .cloned()
                     .ok_or_else(|| invalid(copy::MULTIPLAN_NEEDS_OPTION))?;
-                let trimmed = self.panel.note.trim();
-                let note = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                let note = self
+                    .panel
+                    .notes
+                    .get(id)
+                    .map(|text| text.trim())
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_owned);
                 (id, QuestionCommand::Answer { option_id, note })
             }
             QuestionAction::Reopen(id) => (id, QuestionCommand::Reopen),

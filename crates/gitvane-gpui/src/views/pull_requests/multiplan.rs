@@ -29,7 +29,8 @@ impl PullRequestPanel {
             MultiplanAction::ApplyGoal => return self.change_multiplan_goal(cx),
             MultiplanAction::ApplyWindow => return self.change_multiplan_window(cx),
             MultiplanAction::Pick(id) => return self.pick_multiplan_pr(&id, cx),
-            MultiplanAction::Add(id) => return self.add_multiplan_pr(&id, cx),
+            MultiplanAction::ToggleNearby(id) => self.multiplan.toggle_nearby(id),
+            MultiplanAction::AddSelected => return self.add_multiplan_prs(cx),
             MultiplanAction::StackRepository(path) => {
                 return self.choose_multiplan_stack_repository(&path, cx);
             }
@@ -159,6 +160,26 @@ impl PullRequestPanel {
         cx.notify();
     }
 
+    fn refresh_multiplan(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.multiplan.current().map(str::to_owned) else {
+            return;
+        };
+        let loading = self.runtime.multiplan_analysis(id);
+        let generation = self.multiplan_generation;
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN,
+            copy::MULTIPLAN_LOAD_FAILED,
+            generation,
+            loading,
+            cx,
+            |panel, analysis, cx| {
+                if let Err(error) = panel.multiplan.set_analysis(&analysis) {
+                    panel.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+                }
+            },
+        );
+    }
+
     fn load_multiplan_nearby(&mut self, generation: u64, cx: &mut Context<Self>) {
         let Some(id) = self.multiplan.current().map(str::to_owned) else {
             return;
@@ -174,14 +195,14 @@ impl PullRequestPanel {
         );
     }
 
-    pub(super) fn add_multiplan_pr(&mut self, pr_id: &str, cx: &mut Context<Self>) {
-        let request = self.multiplan.add_request(pr_id);
+    pub(super) fn add_multiplan_prs(&mut self, cx: &mut Context<Self>) {
+        let request = self.multiplan.add_selected_request();
         self.request_multiplan_action(
             copy::JOB_ADDING_MULTIPLAN_PR,
             copy::MULTIPLAN_ADD_FAILED,
             request,
-            |runtime, (id, identity, revision)| {
-                runtime.add_multiplan_provider(id, identity, revision)
+            |runtime, (id, identities, revision)| {
+                runtime.add_multiplan_providers(id, identities, revision)
             },
             cx,
         );
@@ -574,6 +595,7 @@ impl PullRequestPanel {
                             if let Err(error) = panel.multiplan.set_busy(false) {
                                 panel.report_multiplan(failure, &error, cx);
                             }
+                            panel.refresh_multiplan(cx);
                         }
                     }
                     cx.notify();

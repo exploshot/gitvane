@@ -161,15 +161,25 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move { nearby(environment.store(), &id).await })
     }
 
-    pub fn add_multiplan_provider(
+    pub fn add_multiplan_providers(
         &self,
         id: String,
-        identity: ProviderPrIdentity,
+        identities: Vec<ProviderPrIdentity>,
         revision: i64,
     ) -> RuntimeFuture<MultiplanAnalysis> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            add_provider(environment.store(), &id, identity, revision, now_ms()?).await
+            let mut expected = revision;
+            let mut latest = None;
+            for identity in identities {
+                let analysis =
+                    add_provider(environment.store(), &id, identity, expected, now_ms()?).await?;
+                expected = analysis.snapshot.multiplan.revision;
+                latest = Some(analysis);
+            }
+            latest.ok_or_else(|| Error::Validation {
+                reason: copy::MULTIPLAN_NEEDS_SELECTION.to_owned(),
+            })
         })
     }
 

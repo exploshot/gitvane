@@ -781,8 +781,9 @@ impl Render for PullRequestPanel {
         let on_row = |row: &PullRequestRowView| on_keyed(Self::select_row, &row.key);
         let on_tab = |apply: fn(&mut MultiplanTab)| tap_multiplan(cx.entity(), apply);
         let on_pick = |id: &str| on_keyed(Self::pick_multiplan_pr, id);
-        let on_edit = |apply: fn(&mut MultiplanTab, String)| -> TextEditHandler {
-            edit_multiplan(cx.entity(), apply)
+        let on_note = |question: &str| -> TextEditHandler {
+            let question = question.to_owned();
+            edit_multiplan(cx.entity(), move |tab, text| tab.set_note(&question, text))
         };
         let on_ask_edit = |field: AskField| -> TextEditHandler {
             edit_multiplan(cx.entity(), move |tab, text| tab.set_ask_field(field, text))
@@ -820,7 +821,7 @@ impl Render for PullRequestPanel {
                         on_action: &on_question,
                         on_ask: &on_ask,
                         on_ask_edit: &on_ask_edit,
-                        on_note: on_edit(MultiplanTab::set_note),
+                        on_note: &on_note,
                         on_confirm: on_panel(Self::toggle_multiplan_confirm),
                         on_approve: on_panel(Self::approve_multiplan_pr),
                         on_start: on_panel(Self::start_multiplan_pr_build),

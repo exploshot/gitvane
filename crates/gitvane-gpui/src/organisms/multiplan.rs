@@ -11,11 +11,12 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_CREATE_ID,
-    MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID,
-    MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
-    MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_OPEN_PREFIX,
-    MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_NODE_PREFIX, MULTIPLAN_OPEN_PREFIX, MULTIPLAN_REFRESH_ID,
+    MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_ADD_SELECTED_ID,
+    MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR,
+    MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID,
+    MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_NEARBY_ROW_PREFIX,
+    MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_OPEN_PREFIX, MULTIPLAN_NEXT_SELECTOR,
+    MULTIPLAN_NODE_PREFIX, MULTIPLAN_OPEN_PREFIX, MULTIPLAN_REFRESH_ID,
     MULTIPLAN_REPOSITORY_FILTER_PREFIX, MULTIPLAN_RETRY_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID,
     MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_SHOW_DEPENDENCIES_ID, MULTIPLAN_STACK_CANCEL_ID,
     MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
@@ -605,6 +606,12 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, on: &Act) -> Div {
             .children(rows.iter().map(|(pr, repository)| {
                 inline_row()
                     .id(prefixed_id(MULTIPLAN_NEARBY_ROW_PREFIX, &pr.id))
+                    .child(toggle(
+                        prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),
+                        tab.nearby_checked(&pr.id),
+                        !tab.busy(),
+                        tap(on, MultiplanAction::ToggleNearby(pr.id.clone())),
+                    ))
                     .child(meta_text(pr.key.clone()))
                     .child(
                         div()
@@ -614,15 +621,15 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, on: &Act) -> Div {
                             .child(SharedString::from(pr.title.clone())),
                     )
                     .child(badge(repository.name.clone(), BadgeTone::Neutral).flex_none())
-                    .child(button(
-                        ButtonKind::Secondary,
-                        prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),
-                        copy::MULTIPLAN_ADD_ACTION,
-                        !tab.busy(),
-                        tap(on, MultiplanAction::Add(pr.id.clone())),
-                    ))
                     .when_some(repository.path.clone(), |row, path| row.hint(path))
             }))
+            .child(button(
+                ButtonKind::Secondary,
+                MULTIPLAN_ADD_SELECTED_ID,
+                copy::MULTIPLAN_ADD_SELECTED_ACTION,
+                !tab.busy() && tab.nearby_selected_count() > 0,
+                tap(on, MultiplanAction::AddSelected),
+            ))
             .into_any_element()
     });
     dropdown_host(

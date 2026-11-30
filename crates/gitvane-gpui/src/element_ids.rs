@@ -355,6 +355,7 @@ pub const MULTIPLAN_GRAPH_SELECTOR: &str = "multiplan-graph";
 pub const MULTIPLAN_SECTION_OVERVIEW_ID: &str = "multiplan-section-overview";
 pub const MULTIPLAN_SECTION_DEPENDENCIES_ID: &str = "multiplan-section-dependencies";
 pub const MULTIPLAN_ADD_PREFIX: &str = "multiplan-add-";
+pub const MULTIPLAN_ADD_SELECTED_ID: &str = "multiplan-add-selected";
 pub const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
 pub const MULTIPLAN_STACK_REPOSITORY_PREFIX: &str = "multiplan-stack-repository-";
 pub const MULTIPLAN_STACK_CHOICE_PREFIX: &str = "multiplan-stack-choice-";
@@ -2353,7 +2354,6 @@ pub fn flow_run_row_id(id: &str) -> SharedString {
 pub const IMAGE_SWIPE_SELECTOR: &str = "image-swipe";
 
 pub const MULTIPLAN_PANEL_SELECTOR: &str = "multiplan-panel";
-pub const MULTIPLAN_NOTE_ID: &str = "multiplan-note";
 pub const MULTIPLAN_MARK_READ_ID: &str = "multiplan-mark-read";
 pub const MULTIPLAN_REPOSITORY_ACTION_ID: &str = "multiplan-repository-action";
 pub const MULTIPLAN_ASK_ID: &str = "multiplan-ask";
@@ -2365,6 +2365,8 @@ pub const MULTIPLAN_REOPEN_ID: &str = "reopen";
 pub const MULTIPLAN_ACCEPT_ID: &str = "accept";
 pub const MULTIPLAN_DISMISS_ID: &str = "dismiss";
 const MULTIPLAN_QUESTION_PREFIX: &str = "multiplan-question-";
+
+pub const MULTIPLAN_NOTE_ID: &str = "note";
 
 pub fn multiplan_question_button_id(question: &str, action: &str) -> SharedString {
     SharedString::from(format!("{MULTIPLAN_QUESTION_PREFIX}{question}-{action}"))

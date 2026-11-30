@@ -30,7 +30,7 @@ pub struct PanelHandlers<'a> {
     pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
     pub on_ask: &'a dyn Fn(AskAction) -> ClickHandler,
     pub on_ask_edit: &'a dyn Fn(AskField) -> TextEditHandler,
-    pub on_note: TextEditHandler,
+    pub on_note: &'a dyn Fn(&str) -> TextEditHandler,
     pub on_confirm: ClickHandler,
     pub on_approve: ClickHandler,
     pub on_start: ClickHandler,
@@ -68,6 +68,7 @@ fn verify_check(view: &MultiplanVerifyCheckView) -> Div {
 fn question(
     view: &MultiplanQuestionView,
     on_action: &dyn Fn(QuestionAction) -> ClickHandler,
+    on_note: &dyn Fn(&str) -> TextEditHandler,
 ) -> Div {
     let action = |suffix: &str, label: &'static str, build: QuestionBuild| {
         button(
@@ -106,6 +107,15 @@ fn question(
                     option: option.id.clone(),
                 }),
             )
+        }))
+        .children(view.choosable.then(|| {
+            text_input(
+                multiplan_question_button_id(&view.id, MULTIPLAN_NOTE_ID),
+                &view.draft,
+                copy::MULTIPLAN_NOTE_PLACEHOLDER,
+                on_note(&view.id),
+            )
+            .multiline(theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX)
         }))
         .child(
             div().flex().flex_wrap().items_center().gap_2().children(
@@ -237,15 +247,7 @@ fn state_body(
     let column = v_flex().gap_2();
     let body = match state {
         MultiplanDetailState::Question => {
-            column.children(panel.open.iter().map(|item| question(item, on_action))).child(
-                text_input(
-                    MULTIPLAN_NOTE_ID,
-                    &panel.note,
-                    copy::MULTIPLAN_NOTE_PLACEHOLDER,
-                    on_note,
-                )
-                .multiline(theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX),
-            )
+            column.children(panel.open.iter().map(|item| question(item, on_action, on_note)))
         }
         MultiplanDetailState::Approval => column
             .debug_selector(|| MULTIPLAN_APPROVAL_SELECTOR.to_owned())
@@ -314,11 +316,11 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
     };
     let MultiplanDetailHandlers { on_pick, on_close, on_mark_read, on_repository, panel: actions } =
         handlers;
-    let on_action = actions.on_action;
+    let (on_action, on_note) = (actions.on_action, actions.on_note);
     let nav = |id, icon, label, (target, enabled): (String, bool)| {
         icon_button(id, icon, label, IconButtonKind::Compact { enabled }, on_pick(&target))
     };
-    let render_question = |item: &MultiplanQuestionView| question(item, on_action);
+    let render_question = |item: &MultiplanQuestionView| question(item, on_action, on_note);
     let toolbar = inline_row()
         .child(div().flex_1().min_w_0().child(section_title(panel.heading.clone())))
         .child(badge(panel.read.label.clone(), panel.read.tone))

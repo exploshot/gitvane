@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use shared_errors::{Error, Result};
@@ -130,7 +130,8 @@ pub enum MultiplanAction {
     StackRepository(String),
     StackPick(String),
     Refresh,
-    Add(String),
+    ToggleNearby(String),
+    AddSelected,
     ToggleGoal,
     EditGoal(String),
     ApplyGoal,
@@ -724,6 +725,7 @@ pub struct MultiplanTab {
     pub(super) panel: MultiplanPanelInput,
     nearby: Vec<MultiplanPr>,
     pub(crate) nearby_loaded: bool,
+    nearby_selected: BTreeSet<String>,
     pub(crate) popover: Option<MultiplanPopover>,
     pub(crate) goal_editing: bool,
     repository_filter: Option<String>,
@@ -758,6 +760,7 @@ impl Default for MultiplanTab {
             panel: MultiplanPanelInput::default(),
             nearby: Vec::new(),
             nearby_loaded: false,
+            nearby_selected: BTreeSet::new(),
             popover: None,
             goal_editing: false,
             repository_filter: None,
@@ -1039,18 +1042,38 @@ impl MultiplanTab {
         if let Some(snapshot) = &self.snapshot {
             self.nearby.retain(|pr| !snapshot.prs.iter().any(|included| included.id == pr.id));
         }
+        self.nearby_selected.retain(|id| self.nearby.iter().any(|pr| &pr.id == id));
     }
 
-    pub fn add_request(&self, pr_id: &str) -> Result<(String, ProviderPrIdentity, i64)> {
-        let snapshot = self.loaded_snapshot()?;
-        let candidate =
-            self.nearby.iter().find(|pr| pr.id == pr_id).ok_or_else(|| missing_pr_for(pr_id))?;
-        match &candidate.source {
-            MultiplanPrSource::Provider { identity } => {
-                Ok((snapshot.multiplan.id.clone(), identity.clone(), snapshot.multiplan.revision))
-            }
-            MultiplanPrSource::Local { .. } => Err(missing_pr_for(pr_id)),
+    pub fn nearby_checked(&self, pr_id: &str) -> bool {
+        self.nearby_selected.contains(pr_id)
+    }
+
+    pub fn nearby_selected_count(&self) -> usize {
+        self.nearby_selected.len()
+    }
+
+    pub fn toggle_nearby(&mut self, pr_id: String) {
+        if !self.nearby_selected.remove(&pr_id) {
+            self.nearby_selected.insert(pr_id);
         }
+    }
+
+    pub fn add_selected_request(&self) -> Result<(String, Vec<ProviderPrIdentity>, i64)> {
+        let snapshot = self.loaded_snapshot()?;
+        let identities = self
+            .nearby
+            .iter()
+            .filter(|pr| self.nearby_selected.contains(&pr.id))
+            .map(|pr| match &pr.source {
+                MultiplanPrSource::Provider { identity } => Ok(identity.clone()),
+                MultiplanPrSource::Local { .. } => Err(missing_pr_for(&pr.id)),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if identities.is_empty() {
+            return Err(invalid(copy::MULTIPLAN_NEEDS_SELECTION));
+        }
+        Ok((snapshot.multiplan.id.clone(), identities, snapshot.multiplan.revision))
     }
 
     pub fn window(&self) -> Option<&MultiplanBuildWindow> {
@@ -1240,6 +1263,7 @@ impl MultiplanTab {
         self.approval_pr = None;
         self.confirmed = false;
         self.nearby.clear();
+        self.nearby_selected.clear();
         self.nearby_loaded = false;
         self.repository_filter = None;
         self.goal_editing = false;
@@ -1251,6 +1275,10 @@ impl MultiplanTab {
         let view = MultiplanAnalysisView::build(analysis)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
+        }
+        let incoming = analysis.snapshot.multiplan.revision;
+        if self.snapshot.as_ref().is_some_and(|held| held.multiplan.revision > incoming) {
+            return Ok(());
         }
         self.summaries.insert(view.id.clone(), ProgrammeSummary::of(analysis));
         self.analysis = Some(view);
@@ -1267,11 +1295,12 @@ impl MultiplanTab {
         self.approval_pr.take_if(|id| !current.prs.iter().any(|pr| &pr.id == id));
         let known = self.repository_counts();
         self.repository_filter.take_if(|name| !known.iter().any(|(label, _)| &label.name == name));
-        self.confirmed = false;
+        let advanced = previous.as_ref().is_none_or(|before| before.multiplan.revision != incoming);
+        self.confirmed &= !advanced;
         self.load = MultiplanLoad::Loaded;
         self.summary_load = MultiplanLoad::Loaded;
         self.prune_nearby();
-        self.reset_panel();
+        self.retain_open_drafts(current, advanced);
         self.rebuild_approval()
     }
 }

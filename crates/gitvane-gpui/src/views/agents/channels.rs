@@ -21,8 +21,8 @@ fn act_job(label: &'static str) -> RunsJob {
     RunsJob::new(Some(label), copy::AGENT_CHANNELS_ACT_FAILED, copy::AGENT_CHANNELS_ACT_GROUP)
 }
 
-fn load_job(label: &'static str) -> RunsJob {
-    RunsJob::new(Some(label), copy::AGENT_CHANNELS_LOAD_FAILED, copy::AGENT_CHANNELS_LOAD_GROUP)
+fn load_job(label: Option<&'static str>) -> RunsJob {
+    RunsJob::new(label, copy::AGENT_CHANNELS_LOAD_FAILED, copy::AGENT_CHANNELS_LOAD_GROUP)
 }
 
 impl AgentsView {
@@ -76,11 +76,20 @@ impl AgentsView {
     }
 
     fn load_bus(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
+        let Some(first) = self.channels.model.bus.begin(run) else {
+            return;
+        };
+        let label = first.then_some(copy::JOB_LOADING_AGENT_BUS);
         let work = self.runs_backend.bus_snapshot(run);
         self.runs_job(
-            load_job(copy::JOB_LOADING_AGENT_BUS),
+            load_job(label).failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
             work,
-            move |view, snapshot, _| view.channels.model.apply_bus(run, snapshot),
+            move |view, snapshot, cx| {
+                view.channels.model.apply_bus(run, snapshot);
+                if view.channels.model.bus.take_again() {
+                    view.channel_tab_opened(cx);
+                }
+            },
             cx,
         );
     }
@@ -91,11 +100,21 @@ impl AgentsView {
         };
         let live =
             self.runs.selected_run().is_some_and(|selected| selected.state == RunState::Running);
+        let Some(first) = self.channels.model.tooling.begin(run) else {
+            return;
+        };
+        let label = first.then_some(copy::JOB_LOADING_AGENT_TOOLING);
         let work = self.runs_backend.tooling_snapshot(path, run, live);
         self.runs_job(
-            load_job(copy::JOB_LOADING_AGENT_TOOLING),
+            load_job(label)
+                .failing(|view| view.channels.model.tooling.fail(view.selected_run_id())),
             work,
-            move |view, snapshot, _| view.channels.model.apply_tooling(run, live, snapshot),
+            move |view, snapshot, cx| {
+                view.channels.model.apply_tooling(run, live, snapshot);
+                if view.channels.model.tooling.take_again() {
+                    view.channel_tab_opened(cx);
+                }
+            },
             cx,
         );
     }
@@ -133,22 +152,19 @@ impl AgentsView {
         };
         match action {
             ChannelAction::SendSteer => {
-                if let Some((recipients, body)) = self.channels.model.steer_request() {
-                    let key = format!(
-                        "gui-steer-{}-{}",
-                        run.to_hex(),
-                        chrono::Utc::now().timestamp_micros()
-                    );
+                if let Some((recipients, body, key)) = self.channels.model.begin_steer() {
                     let work = self.runs_backend.steer(run, recipients, body, key);
                     self.runs_job(
-                        act_job(copy::JOB_SENDING_AGENT_STEER),
+                        act_job(copy::JOB_SENDING_AGENT_STEER)
+                            .failing(|view| view.channels.model.steer_failed()),
                         work,
                         |view, (), cx| {
-                            view.channels.model.clear_draft();
+                            view.channels.model.steer_sent(run);
                             view.channel_tab_opened(cx);
                         },
                         cx,
                     );
+                    cx.notify();
                 }
             }
             ChannelAction::SetMode(principal, mode) => {

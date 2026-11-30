@@ -576,6 +576,11 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn shows_path(&self) -> bool {
+        self.remote_host.is_none()
+            && !self.path.to_str().is_some_and(shared_types::endpoint::is_remote_endpoint)
+    }
+
     fn reload(&mut self, cx: &mut Context<Self>) {
         if self.coalesced(LoadKind::Repository) {
             return;
@@ -1217,14 +1222,15 @@ impl RepositoryView {
         let locate = cx.entity();
         let remove = cx.entity();
         let path = self.path.clone();
-        let title = match self.remote_host {
-            Some(_) => self.repository_label.to_string(),
-            None => self.path.display().to_string(),
+        let title = if self.shows_path() {
+            self.path.display().to_string()
+        } else {
+            self.repository_label.to_string()
         };
         repository_recovery(
             title,
             self.remote_host.clone(),
-            self.remote_host.is_none(),
+            self.shows_path(),
             notice,
             selector,
             RecoveryHandlers {
@@ -5254,15 +5260,16 @@ impl RepositoryView {
         };
         let chip = HeadChip::of(data, self.working.change_count());
         let path = self.path.to_string_lossy();
-        let location = match self.remote_host.as_deref() {
-            Some(location) => location,
-            None => path.as_ref(),
+        let location = match (self.remote_host.as_deref(), self.shows_path()) {
+            (Some(location), _) => Some(location),
+            (None, true) => Some(path.as_ref()),
+            (None, false) => None,
         };
         let sidebar = repository_sidebar(
             filter,
             &SidebarFrame {
                 name: Some(self.repository_label.as_ref()),
-                path: Some(location),
+                path: location,
                 chip: chip.as_ref(),
                 sections: &sections,
                 selected: self.selected.as_deref(),

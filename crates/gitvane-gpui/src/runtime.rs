@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::task::Poll;
 
 use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
@@ -170,6 +171,7 @@ const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
 const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
+const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
@@ -3099,18 +3101,39 @@ impl RepositoryRuntime {
                 let store = Arc::clone(&source.store);
                 run_blocking(DEPENDENCY_SYNC_OPERATION, move || configured_settings(&store))
             };
+            let delivery_lost = Arc::new(AtomicBool::new(false));
             let announce = events.clone();
-            let announcer: FirstRequestAnnouncer =
-                Arc::new(move || drop(announce.send(CorpusRefreshEvent::Syncing)));
-            run_corpus_refresh(
+            let announce_lost = Arc::clone(&delivery_lost);
+            let announcer: FirstRequestAnnouncer = Arc::new(move || {
+                if announce.send(CorpusRefreshEvent::Syncing).is_err() {
+                    announce_lost.store(true, Ordering::Release);
+                }
+            });
+            let publish_lost = Arc::clone(&delivery_lost);
+            let publisher = events.clone();
+            let mut refresh = Box::pin(run_corpus_refresh(
                 stop,
                 &sync,
                 source.directory.clone(),
                 load_settings,
                 announcer,
-                |result| drop(events.send(CorpusRefreshEvent::Settled(result))),
-            )
+                move |result| {
+                    if publisher.send(CorpusRefreshEvent::Settled(result)).is_err() {
+                        publish_lost.store(true, Ordering::Release);
+                    }
+                },
+            ));
+            let mut receiver_closed = Box::pin(events.closed());
+            std::future::poll_fn(|cx| {
+                if refresh.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(());
+                }
+                receiver_closed.as_mut().poll(cx)
+            })
             .await;
+            if delivery_lost.load(Ordering::Acquire) || events.is_closed() {
+                return Err(Error::Ipc { detail: CORPUS_EVENTS_CLOSED.to_owned() });
+            }
             Ok(())
         })
     }

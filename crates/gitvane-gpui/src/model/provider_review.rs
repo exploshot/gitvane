@@ -107,6 +107,8 @@ pub struct ReviewTarget {
     pub connection_id: String,
     pub remote_id: String,
     pub full_path: String,
+    pub web_url: Option<String>,
+    pub can_write: Option<bool>,
     pub number: u64,
     pub title: String,
     pub state: Option<PillView>,
@@ -133,20 +135,25 @@ impl ReviewTarget {
             connection_id: row.connection_id.clone(),
             remote_id: row.repository_remote_id.clone(),
             full_path: row.repository.clone(),
+            web_url: row.repository_web_url.clone(),
+            can_write: row.repository_can_write,
             number: row.number,
             title: row.title.clone(),
             state: row.detail.state.as_ref().map(state_pill),
         }
     }
 
-    pub fn repository(&self) -> ProviderRepository {
-        ProviderRepository {
+    pub fn repository(&self) -> Result<ProviderRepository> {
+        let web_url = self.web_url.clone().ok_or_else(|| Error::Validation {
+            reason: copy::REVIEW_REPOSITORY_UNRESOLVED.to_owned(),
+        })?;
+        Ok(ProviderRepository {
             connection_id: self.connection_id.clone(),
             remote_id: self.remote_id.clone(),
             full_path: self.full_path.clone(),
-            web_url: String::new(),
-            can_write: false,
-        }
+            web_url,
+            can_write: self.can_write == Some(true),
+        })
     }
 
     pub fn tab_key(&self) -> PathBuf {
@@ -346,7 +353,7 @@ impl ProviderReviewModel {
         }
     }
 
-    pub fn begin_submit(&mut self) -> Option<ProviderReviewSubmit> {
+    pub fn begin_submit(&mut self, repository: ProviderRepository) -> Option<ProviderReviewSubmit> {
         let verdict = self.form.verdict()?;
         if self.verdict_block(verdict).is_some() {
             return None;
@@ -354,7 +361,7 @@ impl ProviderReviewModel {
         let expected_head = self.request.as_ref()?.head_oid.clone();
         let body = self.form.begin_submit()?;
         Some(ProviderReviewSubmit {
-            repository: self.target.repository(),
+            repository,
             number: self.target.number,
             expected_head,
             action: verdict.action(),

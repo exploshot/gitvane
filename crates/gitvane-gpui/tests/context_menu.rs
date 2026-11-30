@@ -113,6 +113,8 @@ fn tipped_context() -> BranchContext {
             connection_id: "connection".to_owned(),
             remote_id: "remote".to_owned(),
             full_path: "owner/repo".to_owned(),
+            web_url: None,
+            can_write: None,
             number: 7,
             title: "Feature".to_owned(),
             state: None,

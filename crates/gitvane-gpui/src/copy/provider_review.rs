@@ -25,6 +25,8 @@ pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
 pub const REVIEW_DIFF_FAILED: &str = "Could not show the file diff";
+pub const REVIEW_REPOSITORY_UNRESOLVED: &str =
+    "The provider repository of this pull request could not be resolved";
 pub const REVIEW_RUNTIME_UNAVAILABLE: &str = "The review runtime is not available";
 pub const REVIEW_OPEN_FAILED: &str = "Could not open the pull request in the browser";
 pub const REVIEW_UNAVAILABLE: &str = "The pull request review is not available";

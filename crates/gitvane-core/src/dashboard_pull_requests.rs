@@ -12,7 +12,7 @@ use shared_types::pull_request_inbox::{
 use shared_types::{PR_INBOX_LIST_LIMIT, PrTeamMembershipStatus};
 
 use crate::pr_fact_refresh::FactRefreshEmitter;
-use crate::provider_commands::change_request_browser_url;
+use crate::provider_commands::{change_request_browser_url, repository_browser_url};
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_restore::ProviderRestoreOutcome;
 use crate::pull_request_inbox::{
@@ -78,6 +78,7 @@ pub struct DashboardPullRequestRow {
     pub number: u64,
     pub updated_at: Option<i64>,
     pub account: DashboardPullRequestAccount,
+    pub repository_web_url: Option<String>,
     pub inbox_row: PrInboxRow,
 }
 
@@ -466,10 +467,20 @@ fn build_row(
         Some(account) => connected_account(account, &row, number)?,
         None => DashboardPullRequestAccount::Unavailable,
     };
+    let repository_web_url = directory
+        .account(&row.connection_id)
+        .map(|account| {
+            repository_browser_url(
+                &account.instance,
+                &RepositoryLocator::parse(&row.repository_full_path)?,
+            )
+        })
+        .transpose()?;
     Ok(DashboardPullRequestRow {
         number,
         updated_at: row.pull_request.provider_updated_at.filter(|updated| *updated > 0),
         account,
+        repository_web_url,
         inbox_row: row,
     })
 }

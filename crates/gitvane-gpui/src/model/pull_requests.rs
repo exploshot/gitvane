@@ -189,6 +189,8 @@ pub struct PullRequestRowView {
     pub account_unavailable: bool,
     pub updated: Option<String>,
     pub web_url: Option<String>,
+    pub repository_web_url: Option<String>,
+    pub repository_can_write: Option<bool>,
     pub head: Option<PullRequestHead>,
     pub detail: PullRequestRowDetail,
 }
@@ -304,6 +306,8 @@ pub(super) fn row_view(
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url,
+        repository_web_url: row.repository_web_url.clone(),
+        repository_can_write: None,
         head: row_head(&inbox.pull_request),
         detail: row_detail(&inbox.pull_request, now_seconds),
     }

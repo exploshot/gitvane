@@ -239,7 +239,7 @@ fn action_request(
         .as_ref()
         .ok_or_else(|| Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() })?;
     Ok(PullRequestCommand::Action(ProviderPullRequestActionRequest {
-        repository: ReviewTarget::from_row(row).repository(),
+        repository: ReviewTarget::from_row(row).repository()?,
         number: row.number,
         expected_head: head.oid.clone(),
         action,

@@ -61,6 +61,7 @@ fn row(
         number: PULL_REQUEST_NUMBER,
         updated_at: Some(NOW - UPDATED_SECONDS_AGO),
         account,
+        repository_web_url: None,
         inbox_row: PrInboxRow {
             pull_request: NormalizedPullRequest {
                 id: PULL_REQUEST_ID.to_owned(),

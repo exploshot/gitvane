@@ -829,6 +829,19 @@ pub fn validate_change_request_browser_url(
     Ok(origin.accept(&url)?.to_string())
 }
 
+fn repository_segments(locator: &identity::RepositoryLocator) -> Vec<&str> {
+    let mut segments: Vec<&str> = locator.namespace().iter().map(String::as_str).collect();
+    segments.push(locator.name());
+    segments
+}
+
+pub fn repository_browser_url(
+    instance: &identity::ProviderInstance,
+    locator: &identity::RepositoryLocator,
+) -> Result<String, Error> {
+    Ok(instance.web_origin().resolve(&repository_segments(locator), &[])?.to_string())
+}
+
 pub fn change_request_browser_url(
     instance: &identity::ProviderInstance,
     locator: &identity::RepositoryLocator,
@@ -837,8 +850,7 @@ pub fn change_request_browser_url(
     if number < MIN_BROWSER_REVIEW_NUMBER {
         return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
     }
-    let mut segments: Vec<&str> = locator.namespace().iter().map(String::as_str).collect();
-    segments.push(locator.name());
+    let mut segments = repository_segments(locator);
     if instance.kind() == ProviderKind::GitLab {
         segments.extend([GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH]);
     } else {

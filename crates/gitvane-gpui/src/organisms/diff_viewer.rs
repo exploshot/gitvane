@@ -98,9 +98,16 @@ pub struct DiffViewer<'a> {
     pub agent_markers: Option<AgentMarkers<'a>>,
 }
 
-fn agent_marker(view: &DiffLineView, props: &DiffViewer) -> Option<Stateful<Div>> {
+fn agent_marker(
+    view: &DiffLineView,
+    split_old: Option<bool>,
+    props: &DiffViewer,
+) -> Option<Stateful<Div>> {
     let markers = props.agent_markers?;
     let suggestion = markers.suggestions.iter().find(|suggestion| {
+        if split_old.is_some_and(|old| old != suggestion.old_side) {
+            return false;
+        }
         let (path, line) = match suggestion.old_side {
             true => (props.model.old_path(view.file), view.old_lineno),
             false => (props.model.new_path(view.file), view.new_lineno),
@@ -189,6 +196,7 @@ fn body_line(
     numbers: &[Option<u32>],
     origin: Option<DiffLineOrigin>,
     tokens: &[LineToken],
+    split_old: Option<bool>,
     props: &DiffViewer,
 ) -> Div {
     let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor));
@@ -196,7 +204,7 @@ fn body_line(
         Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
     });
     decorated_diff_line(numbers, origin, chosen, view.text.clone(), &view.emphasis, decoration)
-        .children(agent_marker(view, props))
+        .children(agent_marker(view, split_old, props))
 }
 
 fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
@@ -206,7 +214,7 @@ fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
         other => Some(other),
     };
     let tokens = if old { Vec::new() } else { line_tokens(view, props) };
-    selectable(body_line(view, &[number], origin, &tokens, props), view, props)
+    selectable(body_line(view, &[number], origin, &tokens, Some(old), props), view, props)
 }
 
 fn side(view: &Option<DiffLineView>, old: bool, props: &DiffViewer) -> AnyElement {
@@ -231,7 +239,11 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
         DiffRow::Unified(body) => {
             let numbers = [body.old_lineno, body.new_lineno];
             let tokens = line_tokens(body, props);
-            selectable(body_line(body, &numbers, Some(body.origin), &tokens, props), body, props)
+            selectable(
+                body_line(body, &numbers, Some(body.origin), &tokens, None, props),
+                body,
+                props,
+            )
         }
         DiffRow::Split { old, new } => div()
             .flex()

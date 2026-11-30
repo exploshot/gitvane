@@ -581,9 +581,6 @@ impl ProviderReviewModel {
         self.rows = rows;
         self.selected = None;
         self.diff.reset();
-        if !self.files.is_empty() {
-            self.select(0)?;
-        }
         Ok(true)
     }
 

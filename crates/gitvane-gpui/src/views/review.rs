@@ -194,6 +194,7 @@ impl ReviewView {
                             }
                             match applied {
                                 Ok(true) => {
+                                    view.select(0, cx);
                                     view.absorb_files(cx);
                                     view.reconcile_constellation_head(cx);
                                     view.load_remaining_files(generation, cx);

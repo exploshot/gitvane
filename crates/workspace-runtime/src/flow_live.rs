@@ -1456,9 +1456,7 @@ impl LiveFlowRunner {
                 };
                 let undelivered = match node_run.role {
                     FlowNodeRunRole::Author => node_run.local_pull_request_id.is_none(),
-                    FlowNodeRunRole::Reviewer => {
-                        matches!(run.state, RunState::Failed | RunState::Cancelled)
-                    }
+                    FlowNodeRunRole::Reviewer => run.state != RunState::Completed,
                     FlowNodeRunRole::Planner => false,
                 };
                 if undelivered {

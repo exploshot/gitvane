@@ -110,13 +110,6 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
 }
 
 pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> AnyElement {
-    let panel = v_flex()
-        .id(AGENT_TOOLING_PANEL_SELECTOR)
-        .debug_selector(|| AGENT_TOOLING_PANEL_SELECTOR.to_owned())
-        .size_full()
-        .overflow_y_scroll()
-        .p_3()
-        .gap_3();
     if model.tooling_failed() {
         return centred_empty_state(
             IconName::Info,
@@ -126,6 +119,13 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         )
         .into_any_element();
     }
+    let panel = v_flex()
+        .id(AGENT_TOOLING_PANEL_SELECTOR)
+        .debug_selector(|| AGENT_TOOLING_PANEL_SELECTOR.to_owned())
+        .size_full()
+        .overflow_y_scroll()
+        .p_3()
+        .gap_3();
     if !model.tooling_loaded() {
         return panel.child(muted_text(copy::JOB_LOADING_AGENT_TOOLING)).into_any_element();
     }

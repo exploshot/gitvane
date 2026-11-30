@@ -7,9 +7,7 @@ use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::atoms::{ActionHandler, SearchInput};
 use crate::copy;
-use crate::model::{
-    AgentChannelsModel, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING, SteerRequest,
-};
+use crate::model::{AgentChannelsModel, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING};
 use crate::organisms::{DetailPanel, agent_bus_panel, agent_tooling_panel};
 use crate::runtime::RuntimeFuture;
 
@@ -78,8 +76,10 @@ impl AgentsView {
     }
 
     fn load_bus(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
-        let label = (!self.channels.model.bus_loaded()).then_some(copy::JOB_LOADING_AGENT_BUS);
-        self.channels.model.begin_bus();
+        let Some(first) = self.channels.model.bus.begin(run) else {
+            return;
+        };
+        let label = first.then_some(copy::JOB_LOADING_AGENT_BUS);
         let work = self.runs_backend.bus_snapshot(run);
         self.runs_job(
             load_job(label).failing(|view| view.channels.model.fail_bus()),
@@ -95,9 +95,10 @@ impl AgentsView {
         };
         let live =
             self.runs.selected_run().is_some_and(|selected| selected.state == RunState::Running);
-        let label =
-            (!self.channels.model.tooling_loaded()).then_some(copy::JOB_LOADING_AGENT_TOOLING);
-        self.channels.model.begin_tooling();
+        let Some(first) = self.channels.model.tooling.begin(run) else {
+            return;
+        };
+        let label = first.then_some(copy::JOB_LOADING_AGENT_TOOLING);
         let work = self.runs_backend.tooling_snapshot(path, run, live);
         self.runs_job(
             load_job(label).failing(|view| view.channels.model.fail_tooling()),
@@ -140,15 +141,14 @@ impl AgentsView {
         };
         match action {
             ChannelAction::SendSteer => {
-                if let Some(request) = self.channels.model.begin_steer() {
-                    let SteerRequest { recipients, body, idempotency_key } = request;
-                    let work = self.runs_backend.steer(run, recipients, body, idempotency_key);
+                if let Some((recipients, body, key)) = self.channels.model.begin_steer() {
+                    let work = self.runs_backend.steer(run, recipients, body, key);
                     self.runs_job(
                         act_job(copy::JOB_SENDING_AGENT_STEER)
                             .failing(|view| view.channels.model.steer_failed()),
                         work,
                         |view, (), cx| {
-                            view.channels.model.steer_sent();
+                            view.channels.model.steer_sent(run);
                             view.channel_tab_opened(cx);
                         },
                         cx,

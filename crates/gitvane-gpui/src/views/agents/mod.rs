@@ -157,6 +157,7 @@ impl AgentsView {
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());
             self.environment = AgentEnvironmentModel::default();
+            self.channels.model = Default::default();
             self.map = AgentMapSession::default();
             self.reload_runs(cx);
             if self.runs.mode() == AgentsMode::Map {
@@ -430,7 +431,9 @@ impl AgentsView {
                                 }
                             }
                         }
-                        view.channel_tab_opened(cx);
+                        if view.shown {
+                            view.channel_tab_opened(cx);
+                        }
                     }
                     Err(error) => report_to(
                         &view.messages,

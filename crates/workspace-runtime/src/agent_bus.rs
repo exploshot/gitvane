@@ -9,7 +9,7 @@ use shared_types::agent_bus::{
     BusThreadId, DeliveryState, MailboxMode, SendBusMessageRequest,
 };
 use specta::Type;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -561,32 +561,21 @@ impl BusService {
         run_id: AgentRunId,
         run_principals: &[BusPrincipalId],
     ) -> Result<Vec<BusConversationEntry>> {
-        let recipient = self.gui_human()?;
+        let recent = BusPageRequest {
+            recipient: self.gui_human()?,
+            after_seq: BUS_RECENT_PAGE_CURSOR,
+            limit: BUS_MAX_PAGE,
+        };
         let steer = steer_thread(run_id);
-        let mut latest = VecDeque::new();
-        let mut after_seq = 0;
-        loop {
-            let page = self
-                .gui_conversation_page(BusPageRequest {
-                    recipient: recipient.clone(),
-                    after_seq,
-                    limit: BUS_MAX_PAGE,
-                })
-                .await?;
-            let more = page.has_more;
-            after_seq = page.next_seq;
-            for entry in page.rows.into_iter().filter(|entry| {
+        Ok(self
+            .gui_conversation_page(recent)
+            .await?
+            .rows
+            .into_iter()
+            .filter(|entry| {
                 entry.message.thread_id == steer || run_principals.contains(&entry.message.sender)
-            }) {
-                if latest.len() == BUS_MAX_PAGE as usize {
-                    latest.pop_front();
-                }
-                latest.push_back(entry);
-            }
-            if !more {
-                return Ok(latest.into());
-            }
-        }
+            })
+            .collect())
     }
 
     pub async fn held_page_by_human(

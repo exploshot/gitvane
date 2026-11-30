@@ -23,15 +23,13 @@ fn settings_button() -> impl IntoElement {
 pub fn agent_pool_panel(model: &AgentEnvironmentModel) -> AnyElement {
     let body = match model.pool_view() {
         PoolView::Waiting => div(),
-        PoolView::Empty => v_flex()
-            .gap_2()
-            .child(centred_empty_state(
-                IconName::Bot,
-                copy::AGENT_POOL_EMPTY_TITLE,
-                copy::AGENT_POOL_EMPTY,
-                AGENT_POOL_PANEL_SELECTOR,
-            ))
-            .child(settings_button()),
+        PoolView::Empty => centred_empty_state(
+            IconName::Bot,
+            copy::AGENT_POOL_EMPTY_TITLE,
+            copy::AGENT_POOL_EMPTY,
+            AGENT_POOL_PANEL_SELECTOR,
+        )
+        .child(settings_button()),
         PoolView::Ready { concurrency, rows } => v_flex()
             .gap_2()
             .child(inspector_field_row(

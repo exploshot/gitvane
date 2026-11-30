@@ -29,7 +29,6 @@ use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
-use workspace_runtime::jobs::JobLane;
 
 use crate::model::{RunBusSnapshot, RunToolingSnapshot, TaskSubmission};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -356,13 +355,13 @@ impl AgentRunBackend {
         + Send
         + 'static,
     ) -> RuntimeFuture<T> {
-        let status = match &self.engine {
-            Some(engine) => engine.status(path.clone(), JobLane::Interactive),
+        let head = match &self.engine {
+            Some(engine) => engine.head(path.clone()),
             None => return run_on(&self.handle, async { Err(host_unavailable()) }),
         };
         let backend = self.clone();
         Box::pin(async move {
-            let head = status.await?.head_sha;
+            let head = head.await.ok();
             backend
                 .with_blocking(move |store, data_dir| {
                     operation(store, data_dir, &environment_target(&path, head)?)

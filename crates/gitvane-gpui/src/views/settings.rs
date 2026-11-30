@@ -61,6 +61,8 @@ use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_C
 use crate::theme;
 use shared_types::durable::KeyboardSettings;
 
+const SETTINGS_EVENTS_CLOSED: &str = "the settings event receiver closed";
+
 pub(super) fn report_to(
     messages: &Entity<MessageCentre>,
     group: &'static str,
@@ -594,7 +596,11 @@ impl SettingsView {
         let started = SettingsWatch::start(
             Arc::clone(&self.store),
             self.model.common().map(Path::to_path_buf),
-            move |event| drop(sender.send(event)),
+            move |event| {
+                if let Err(error) = sender.send(event) {
+                    tracing::warn!(%error, "{SETTINGS_EVENTS_CLOSED}");
+                }
+            },
         );
         match started {
             Ok(watch) => self.watch = Some(watch),

@@ -349,7 +349,6 @@ fn deleting_a_remote_branch_is_gated_and_confirmed() {
         (remote("origin/", Some("origin"), FEATURE_OID), false),
         (remote("origin/feature", Some("origin"), ""), false),
     ];
-    assert!(cases.len() >= 5);
     for (target, expected) in &cases {
         let listed = items(target, None)
             .into_iter()

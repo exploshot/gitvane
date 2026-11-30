@@ -37,12 +37,14 @@ pub struct BlameLine {
     pub content: SharedString,
 }
 
+type Commits = HashMap<String, Rc<BlameCommit>>;
+
 #[derive(Debug, Default)]
 pub struct BlameModel {
     gate: LoadGate,
     target: Option<Before>,
     status: InspectionStatus,
-    commits: HashMap<String, Rc<BlameCommit>>,
+    commits: Commits,
     lines: Vec<BlameLine>,
 }
 
@@ -72,8 +74,8 @@ fn commit_of(line: &FileBlameLine, now: i64) -> Result<BlameCommit> {
     })
 }
 
-fn build(blame: FileBlame, now: i64) -> Result<(HashMap<String, Rc<BlameCommit>>, Vec<BlameLine>)> {
-    let mut commits: HashMap<String, Rc<BlameCommit>> = HashMap::new();
+fn build(blame: FileBlame, now: i64) -> Result<(Commits, Vec<BlameLine>)> {
+    let mut commits = Commits::new();
     let mut lines: Vec<BlameLine> = Vec::with_capacity(blame.lines.len());
     for (position, line) in blame.lines.into_iter().enumerate() {
         if line.number != position + 1 {

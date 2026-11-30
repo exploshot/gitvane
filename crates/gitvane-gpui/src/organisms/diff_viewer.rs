@@ -216,14 +216,14 @@ fn blame_gutter(view: &DiffLineView, prior: Prior, tools: DiffTools) -> Div {
         .new_lineno
         .filter(|_| view.origin != DiffLineOrigin::Deletion)
         .and_then(|number| tools.blame.line(number));
+    let segment_start = prior != Some(view.origin);
     match line {
         Some(line)
             if view.origin == DiffLineOrigin::Addition && line.commit.sha == tools.revision =>
         {
-            let run_start = line.first || prior != Some(DiffLineOrigin::Addition);
-            blame_cell(if run_start { BlameCell::Chip } else { BlameCell::Blank })
+            blame_cell(if line.first || segment_start { BlameCell::Chip } else { BlameCell::Blank })
         }
-        Some(line) => line_cell(tools, line, prior.is_none()),
+        Some(line) => line_cell(tools, line, segment_start),
         None => blame_cell(BlameCell::Blank),
     }
 }

@@ -120,6 +120,7 @@ pub fn soft_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     let color = tone.color();
     let background = theme::tint(color, theme::SOFT_BADGE_BACKGROUND_PERCENT).rgba();
     frame_with(PillColors { text: color, border: background, background })
+        .border_0()
         .h(px(theme::SOFT_BADGE_HEIGHT_PX))
         .text_size(px(theme::SOFT_BADGE_TEXT_PX))
         .child(label.into())

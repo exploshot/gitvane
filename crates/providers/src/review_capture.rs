@@ -978,6 +978,9 @@ fn coverage_for_file(file: &ChangedFile, collapsed: bool, too_large: bool) -> Re
     if too_large {
         return ReviewPatchCoverage::ProviderTooLarge;
     }
+    if file.binary == Some(true) {
+        return ReviewPatchCoverage::Empty;
+    }
     match file.patch.as_deref() {
         Some("") => ReviewPatchCoverage::Empty,
         Some(_) => ReviewPatchCoverage::Complete,

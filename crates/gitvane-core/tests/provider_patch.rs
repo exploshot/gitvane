@@ -92,8 +92,6 @@ fn only_file_header_rows_may_precede_the_first_hunk() {
     assert_eq!(parse_provider_patch(Some(legal)).unwrap().len(), 1);
     assert!(parse_provider_patch(Some("not a hunk header\n@@ -1,1 +1,1 @@\n-a\n+b\n")).is_err());
     assert!(parse_provider_patch(Some("no hunk at all")).is_err());
-    assert!(parse_provider_patch(Some("Binary files a/x and b/x differ\n")).unwrap().is_empty());
-    assert!(parse_provider_patch(Some("old mode 100644\nnew mode 100755\n")).unwrap().is_empty());
 }
 
 #[test]

@@ -2431,6 +2431,10 @@ fn diff_metadata_does_not_invent_binary_flags_or_missing_line_counts() {
     assert_eq!(gitlab.additions, Some(1));
     assert_eq!(gitlab.deletions, Some(1));
     assert_eq!(gitlab.binary, None);
+    let gitlab_binary=gitlab::parse_changed_file(&json!({"new_path":"x.png","old_path":"x.png","new_file":false,"renamed_file":false,"deleted_file":false,"diff":"Binary files a/x.png and b/x.png differ\n"})).unwrap();
+    assert_eq!(gitlab_binary.binary, Some(true));
+    assert_eq!(gitlab_binary.patch, None);
+    assert_eq!(gitlab_binary.additions, None);
     assert!(
         github::parse_changed_file(
             &json!({"filename":"../../etc/passwd","status":"added","additions":0,"deletions":0})

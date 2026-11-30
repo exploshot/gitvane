@@ -30,8 +30,6 @@ const FILE_HEADER_PREFIXES: [&str; 13] = [
     "copy from",
     "copy to",
 ];
-const BINARY_ROW_PREFIX: &str = "Binary files ";
-const BINARY_ROW_SUFFIX: &str = " differ";
 const COUNT_MISMATCH: &str = "provider patch hunk lines do not match its header counts";
 
 fn invalid(reason: &str) -> Error {
@@ -40,14 +38,6 @@ fn invalid(reason: &str) -> Error {
 
 fn is_header(row: &str) -> bool {
     row.starts_with(HUNK_HEADER_PREFIX)
-}
-
-fn is_file_header(row: &str) -> bool {
-    FILE_HEADER_PREFIXES.iter().any(|prefix| row.starts_with(prefix))
-}
-
-fn is_binary_row(row: &str) -> bool {
-    row.starts_with(BINARY_ROW_PREFIX) && row.ends_with(BINARY_ROW_SUFFIX)
 }
 
 fn valid_range(start: u32, count: u32) -> bool {
@@ -165,12 +155,11 @@ pub fn parse_provider_patch(patch: Option<&str>) -> Result<Vec<DiffHunk>> {
     let rows: Vec<&str> = patch.split(LINE_BREAK).collect();
     let headers: Vec<usize> =
         rows.iter().enumerate().filter(|(_, row)| is_header(row)).map(|(index, _)| index).collect();
-    let Some(&first) = headers.first() else {
-        let hunkless =
-            rows.iter().all(|row| row.is_empty() || is_file_header(row) || is_binary_row(row));
-        return if hunkless { Ok(Vec::new()) } else { Err(invalid(MISSING_HUNK)) };
-    };
-    if !rows[..first].iter().all(|row| is_file_header(row)) {
+    let first = *headers.first().ok_or_else(|| invalid(MISSING_HUNK))?;
+    if !rows[..first]
+        .iter()
+        .all(|row| FILE_HEADER_PREFIXES.iter().any(|prefix| row.starts_with(prefix)))
+    {
         return Err(invalid(UNEXPECTED_PREAMBLE));
     }
     let mut bounds = headers;

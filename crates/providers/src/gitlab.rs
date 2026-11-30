@@ -56,6 +56,9 @@ const GITLAB_INCLUDE_RETRIED: &str = "true";
 const GITLAB_CAPPED_CHANGES_COUNT: &str = "1000+";
 const GITLAB_MERGE_WEB_ROOT: &str = "-";
 const GITLAB_MERGE_WEB_SEGMENT: &str = "merge_requests";
+const GITLAB_BINARY_ROW_PREFIX: &str = "Binary files ";
+const GITLAB_BINARY_ROW_SUFFIX: &str = " differ";
+const GITLAB_HUNK_PREFIX: &str = "@@";
 
 // see NGG-321, NGG-613
 const GITLAB_ORDER_BY_KEY: &str = "order_by";
@@ -1562,8 +1565,6 @@ pub fn parse_change_request(
     })
 }
 
-const GITLAB_BINARY_ROW_PREFIX: &str = "Binary files ";
-
 pub(crate) fn parse_changes_count(value: &Value) -> Result<Option<u64>> {
     let Some(raw) = wire::optional_text(value, "changes_count")? else {
         return Ok(None);
@@ -1595,20 +1596,17 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
     } else {
         supplied_patch
     };
-    let additions = patch.as_ref().map(|patch| {
-        patch
-            .lines()
-            .skip_while(|line| !line.starts_with("@@"))
-            .filter(|line| line.starts_with('+'))
-            .count() as u64
-    });
-    let deletions = patch.as_ref().map(|patch| {
-        patch
-            .lines()
-            .skip_while(|line| !line.starts_with("@@"))
-            .filter(|line| line.starts_with('-'))
-            .count() as u64
-    });
+    let count_changed = |marker: char| {
+        patch.as_ref().map(|patch| {
+            patch
+                .lines()
+                .skip_while(|line| !line.starts_with(GITLAB_HUNK_PREFIX))
+                .filter(|line| line.starts_with(marker))
+                .count() as u64
+        })
+    };
+    let additions = count_changed('+');
+    let deletions = count_changed('-');
     let previous_path = match kind {
         FileChangeKind::Added => None,
         _ => Some(wire::repository_relative_path_field(value, "old_path")?),
@@ -1626,8 +1624,9 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
 
 fn is_binary_diff(diff: &str) -> bool {
     let mut rows = diff.lines().filter(|row| !row.is_empty());
-    rows.next().is_some_and(|row| row.starts_with(GITLAB_BINARY_ROW_PREFIX))
-        && rows.next().is_none()
+    rows.next().is_some_and(|row| {
+        row.starts_with(GITLAB_BINARY_ROW_PREFIX) && row.ends_with(GITLAB_BINARY_ROW_SUFFIX)
+    }) && rows.next().is_none()
 }
 
 fn comment_anchor(value: &Value) -> Result<Option<CommentAnchor>> {

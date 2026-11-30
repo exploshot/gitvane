@@ -4,8 +4,8 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     BranchContext, BranchWorktree, CommandKind, ContextCommand, ContextEffect, ContextMenu,
     ContextTarget, HighlightStep, Inspection, Listing, MenuHighlight, OperationPlan,
-    OperationRefusal, PrimaryRef, RefView, RepositoryData, ReviewLookup, ReviewSection,
-    ReviewTarget, TipCommit, effect, items,
+    OperationRefusal, PrimaryRef, RefView, RepositoryData, ReviewLookup, ReviewTarget, TipCommit,
+    effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -116,7 +116,6 @@ fn tipped_context() -> BranchContext {
             number: 7,
             title: "Feature".to_owned(),
             state: None,
-            section: ReviewSection::Changes,
         }),
         ..context
     }

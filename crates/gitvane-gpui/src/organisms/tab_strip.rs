@@ -114,7 +114,10 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
             Some(index) => props.repositories.get(index).map(|repository| Tab {
                 props: WorkspaceTab {
                     id: tab_repository_id(index),
-                    icon: IconName::Folder,
+                    icon: match repository.status {
+                        TabStatus::Review => IconName::GitPullRequest,
+                        _ => IconName::Folder,
+                    },
                     label: repository.label.clone(),
                     current: entry.selected,
                     repository: Some(TabRepository { index, status: repository.status.clone() }),

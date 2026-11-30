@@ -1,7 +1,7 @@
 use shared_types::ReviewAnalysisManifest;
 use shared_types::stack::{Stack, StackNode};
 
-use super::provider_review::{ReviewSection, ReviewTarget};
+use super::provider_review::ReviewTarget;
 use crate::copy;
 
 const PERCENT_SCALE: f64 = 100.0;
@@ -115,7 +115,6 @@ impl ReviewStackNav {
             number: layer.number?,
             title: layer.branch.clone(),
             state: None,
-            section: ReviewSection::Changes,
             ..target.clone()
         })
     }

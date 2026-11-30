@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -29,19 +30,13 @@ use crate::model::{
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
+const REVIEW_TAB_KEY_SCHEME: &str = "review://";
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
 const KIND_TYPE_CHANGED: &str = "typechanged";
 const KIND_REMOVED: &str = "removed";
 const KIND_RENAMED: &str = "renamed";
 const KIND_COPIED: &str = "copied";
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ReviewSection {
-    #[default]
-    Changes,
-    Overview,
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ReviewSideTab {
@@ -115,7 +110,6 @@ pub struct ReviewTarget {
     pub number: u64,
     pub title: String,
     pub state: Option<PillView>,
-    pub section: ReviewSection,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,12 +136,7 @@ impl ReviewTarget {
             number: row.number,
             title: row.title.clone(),
             state: row.detail.state.as_ref().map(state_pill),
-            section: ReviewSection::Changes,
         }
-    }
-
-    pub fn in_section(self, section: ReviewSection) -> Self {
-        Self { section, ..self }
     }
 
     pub fn repository(&self) -> ProviderRepository {
@@ -158,6 +147,11 @@ impl ReviewTarget {
             web_url: String::new(),
             can_write: false,
         }
+    }
+
+    pub fn tab_key(&self) -> PathBuf {
+        let Self { connection_id, remote_id, number, .. } = self;
+        PathBuf::from(format!("{REVIEW_TAB_KEY_SCHEME}{connection_id}/{remote_id}/{number}"))
     }
 
     pub fn footer_label(&self) -> String {

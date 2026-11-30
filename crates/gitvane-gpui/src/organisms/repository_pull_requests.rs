@@ -2,25 +2,27 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, TooltipExt, action_click, button, edit_action,
-    muted_text, pressable, section_title, status_dot, tab_pill, text_action, text_input,
+    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, muted_text,
+    pressable, scrolled_rows, section_title, status_dot, tab_pill, text_action, text_input,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_LOAD_MORE_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID,
-    REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
-    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
-    REPO_PR_SHOW_ALL_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
-    repo_pr_state_id,
+    PR_BROWSER_ID, REPO_PR_LOAD_MORE_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
+    REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
+    REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SHOW_ALL_ID, REPO_PR_SORT_ID,
+    REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
     PullRequestFilter, PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, SyncIndicator, updated_ago,
 };
-use crate::molecules::{SelectState, empty_state, labeled_input, panel_frame, select_row};
+use crate::molecules::{
+    SelectState, empty_state, labeled_input, panel_frame, pull_request_row, select_row,
+};
 use crate::organisms::pull_request_states::skeleton_rows;
-use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -43,18 +45,22 @@ fn repository_list(
     scroll: &ScrollHandle,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Stateful<Div> {
-    let on_row = |row: &PullRequestRowView| -> ClickHandler {
-        Box::new(action_click(on_action, RepositoryPullRequestsAction::Select(row.number)))
-    };
-    pull_request_browser(
-        &[BrowserGroup { caption: None, rows: rows.to_vec() }],
-        selected,
-        false,
-        scroll,
-        &on_row,
-    )
-    .flex_none()
-    .h(px(theme::REPO_PR_LIST_ROWS as f32 * theme::REPO_PR_ROW_HEIGHT_PX))
+    let window = scrolled_rows(scroll, rows.len(), theme::REPO_PR_ROW_HEIGHT_PX);
+    let shown = rows[window.clone()]
+        .iter()
+        .map(|row| {
+            pull_request_row(
+                row,
+                false,
+                selected == Some(row.key.as_str()),
+                action_click(on_action, RepositoryPullRequestsAction::Select(row.number)),
+            )
+            .into_any_element()
+        })
+        .collect();
+    virtual_list(PR_BROWSER_ID, scroll, rows.len(), window, theme::REPO_PR_ROW_HEIGHT_PX, shown)
+        .flex_none()
+        .h(px(theme::REPO_PR_LIST_ROWS as f32 * theme::REPO_PR_ROW_HEIGHT_PX))
 }
 
 fn local_row(

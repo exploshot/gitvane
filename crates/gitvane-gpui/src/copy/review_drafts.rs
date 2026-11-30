@@ -49,6 +49,5 @@ pub const REVIEW_PENDING_HEAD_MOVED: &str =
 pub const REVIEW_PENDING_RECONCILE: &str = "Check with provider";
 pub const REVIEW_PENDING_CONFIRM: &str = "Mark as submitted";
 pub const REVIEW_PENDING_REOPEN: &str = "Reopen for editing";
-pub const REVIEW_DISCARD: &str = "Discard review";
 pub const REVIEW_PENDING_DISCARD: &str = "Discard pending comments";
 pub const REVIEW_PENDING_DISCARD_CONFIRM: &str = "Confirm discard";

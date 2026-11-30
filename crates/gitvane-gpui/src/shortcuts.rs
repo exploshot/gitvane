@@ -232,6 +232,8 @@ impl Chord {
     }
 }
 
+type ActionFactory = fn() -> Box<dyn Action>;
+
 struct ShortcutSpec {
     id: &'static str,
     group: &'static str,
@@ -239,7 +241,7 @@ struct ShortcutSpec {
     default: Chord,
     aliases: &'static [Chord],
     context: Option<&'static str>,
-    action: fn() -> Box<dyn Action>,
+    action: ActionFactory,
 }
 
 fn action_of<A: Action + Default>() -> Box<dyn Action> {
@@ -253,7 +255,7 @@ const fn spec(
     default: Chord,
     aliases: &'static [Chord],
     context: Option<&'static str>,
-    action: fn() -> Box<dyn Action>,
+    action: ActionFactory,
 ) -> ShortcutSpec {
     ShortcutSpec { id, group, label, default, aliases, context, action }
 }
@@ -262,14 +264,15 @@ const fn review_spec(
     id: &'static str,
     label: &'static str,
     key: &'static str,
-    action: fn() -> Box<dyn Action>,
+    aliases: &'static [Chord],
+    action: ActionFactory,
 ) -> ShortcutSpec {
     spec(
         id,
         copy::SHORTCUT_GROUP_REVIEW,
         label,
         Chord::fixed(false, false, false, key),
-        &NO_ALIASES,
+        aliases,
         Some(OUTSIDE_TEXT_FIELD),
         action,
     )
@@ -294,14 +297,32 @@ static REVIEW_NEXT_FILE_ALIASES: [Chord; 2] =
     [Chord::fixed(false, false, false, "j"), Chord::fixed(false, false, false, "n")];
 static REVIEW_PREVIOUS_FILE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "k")];
 
-const REVIEW_FIXED_KEYSTROKES: [(&str, fn() -> Box<dyn Action>); 6] = [
-    ("}", action_of::<ReviewNextStack>),
-    ("{", action_of::<ReviewPreviousStack>),
-    ("o", action_of::<ReviewToggleNode>),
-    ("0", action_of::<ReviewFit>),
-    ("f", action_of::<ReviewFit>),
-    ("m", action_of::<ReviewMarkRead>),
+struct ReviewFixedKey {
+    keys: &'static [&'static str],
+    label: &'static str,
+    action: ActionFactory,
+}
+
+const fn fixed_key(
+    keys: &'static [&'static str],
+    label: &'static str,
+    action: ActionFactory,
+) -> ReviewFixedKey {
+    ReviewFixedKey { keys, label, action }
+}
+
+static REVIEW_FIXED_KEYS: [ReviewFixedKey; 5] = [
+    fixed_key(&["}"], copy::SHORTCUT_REVIEW_NEXT_STACK_LABEL, action_of::<ReviewNextStack>),
+    fixed_key(&["{"], copy::SHORTCUT_REVIEW_PREVIOUS_STACK_LABEL, action_of::<ReviewPreviousStack>),
+    fixed_key(&["o"], copy::SHORTCUT_REVIEW_TOGGLE_NODE_LABEL, action_of::<ReviewToggleNode>),
+    fixed_key(&["0", "f"], copy::SHORTCUT_REVIEW_FIT_LABEL, action_of::<ReviewFit>),
+    fixed_key(&["m"], copy::SHORTCUT_REVIEW_MARK_READ_LABEL, action_of::<ReviewMarkRead>),
 ];
+
+pub struct ReviewFixedRow {
+    pub label: &'static str,
+    pub tokens: Vec<SharedString>,
+}
 
 static SPECS: [ShortcutSpec; 33] = [
     spec(
@@ -511,40 +532,39 @@ static SPECS: [ShortcutSpec; 33] = [
         None,
         action_of::<RefreshRepositories>,
     ),
-    spec(
+    review_spec(
         REVIEW_NEXT_FILE_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
         copy::SHORTCUT_REVIEW_NEXT_FILE_LABEL,
-        Chord::fixed(false, false, false, "]"),
+        "]",
         &REVIEW_NEXT_FILE_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
         action_of::<ReviewNextFile>,
     ),
-    spec(
+    review_spec(
         REVIEW_PREVIOUS_FILE_ID,
-        copy::SHORTCUT_GROUP_REVIEW,
         copy::SHORTCUT_REVIEW_PREVIOUS_FILE_LABEL,
-        Chord::fixed(false, false, false, "["),
+        "[",
         &REVIEW_PREVIOUS_FILE_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
         action_of::<ReviewPreviousFile>,
     ),
     review_spec(
         REVIEW_SHOW_FILES_ID,
         copy::SHORTCUT_REVIEW_SHOW_FILES_LABEL,
         "1",
+        &NO_ALIASES,
         action_of::<ReviewShowFiles>,
     ),
     review_spec(
         REVIEW_SHOW_CONSTELLATION_ID,
         copy::SHORTCUT_REVIEW_SHOW_CONSTELLATION_LABEL,
         "3",
+        &NO_ALIASES,
         action_of::<ReviewShowConstellation>,
     ),
     review_spec(
         REVIEW_SHORTCUT_SHEET_ID,
         copy::SHORTCUT_REVIEW_HELP_LABEL,
         "?",
+        &NO_ALIASES,
         action_of::<ReviewShortcutHelp>,
     ),
     spec(
@@ -610,7 +630,7 @@ pub struct ShortcutEntry {
     pub changed: bool,
     pub context: Option<&'static str>,
     aliases: &'static [Chord],
-    action: fn() -> Box<dyn Action>,
+    action: ActionFactory,
 }
 
 impl ShortcutEntry {
@@ -701,11 +721,13 @@ impl ShortcutRegistry {
             Rebinding::Clear => None,
         };
         let taken = chord.as_ref().is_some_and(|chord| {
-            self.entries.iter().any(|entry| {
-                entry.id != id
-                    && (entry.chord.as_ref() == Some(chord)
-                        || (!entry.changed && entry.aliases.contains(chord)))
-            })
+            let keystroke = chord.keystroke(self.platform);
+            REVIEW_FIXED_KEYS.iter().any(|fixed| fixed.keys.contains(&keystroke.as_str()))
+                || self.entries.iter().any(|entry| {
+                    entry.id != id
+                        && (entry.chord.as_ref() == Some(chord)
+                            || (!entry.changed && entry.aliases.contains(chord)))
+                })
         });
         if taken {
             return Err(Error::SettingsEdit {
@@ -745,6 +767,24 @@ impl ShortcutRegistry {
             .collect()
     }
 
+    pub fn review_fixed_rows(&self, query: &str) -> Vec<ReviewFixedRow> {
+        let term = query.trim().to_lowercase();
+        let zoom =
+            self.entries.iter().find(|entry| entry.id == ZOOM_IN_ID).map(|entry| ReviewFixedRow {
+                label: copy::SHORTCUT_REVIEW_ZOOM_LABEL,
+                tokens: entry.tokens(self.platform),
+            });
+        REVIEW_FIXED_KEYS
+            .iter()
+            .map(|fixed| ReviewFixedRow {
+                label: fixed.label,
+                tokens: fixed.keys.iter().map(|key| display_key(key)).collect(),
+            })
+            .chain(zoom)
+            .filter(|row| term.is_empty() || row.label.to_lowercase().contains(&term))
+            .collect()
+    }
+
     pub fn commands(&self, query: &str) -> Vec<&ShortcutEntry> {
         let term = query.trim().to_lowercase();
         self.entries
@@ -776,20 +816,19 @@ impl ShortcutRegistry {
                     .map_err(|error| Error::Validation { reason: error.to_string() })
             })
             .collect::<Result<Vec<_>>>()?;
-        for (keystroke, action) in REVIEW_FIXED_KEYSTROKES {
-            let context = parse_context(OUTSIDE_TEXT_FIELD)?;
+        let fixed = REVIEW_FIXED_KEYS
+            .iter()
+            .flat_map(|fixed| fixed.keys.iter().map(|key| (*key, fixed.action)))
+            .map(|(key, action)| (key, action, OUTSIDE_TEXT_FIELD));
+        let focus = [
+            (FOCUS_NEXT_KEYSTROKE, action_of::<FocusNext> as ActionFactory),
+            (FOCUS_PREV_KEYSTROKE, action_of::<FocusPrev> as ActionFactory),
+        ]
+        .into_iter()
+        .map(|(key, action)| (key, action, FOCUS_TRAVERSAL_SCOPE));
+        for (keystroke, action, scope) in fixed.chain(focus) {
             bindings.push(
-                KeyBinding::load(keystroke, action(), Some(context), false, None, cx)
-                    .map_err(|error| Error::Validation { reason: error.to_string() })?,
-            );
-        }
-        for (keystroke, action) in [
-            (FOCUS_NEXT_KEYSTROKE, Box::new(FocusNext) as Box<dyn Action>),
-            (FOCUS_PREV_KEYSTROKE, Box::new(FocusPrev) as Box<dyn Action>),
-        ] {
-            let context = parse_context(FOCUS_TRAVERSAL_SCOPE)?;
-            bindings.push(
-                KeyBinding::load(keystroke, action, Some(context), false, None, cx)
+                KeyBinding::load(keystroke, action(), Some(parse_context(scope)?), false, None, cx)
                     .map_err(|error| Error::Validation { reason: error.to_string() })?,
             );
         }

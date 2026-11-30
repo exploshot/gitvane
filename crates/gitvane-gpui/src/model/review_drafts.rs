@@ -76,6 +76,15 @@ pub struct PendingControls {
     pub discardable: bool,
 }
 
+impl PendingControls {
+    pub fn discard_label(&self) -> &'static str {
+        match self.discard_armed {
+            true => copy::REVIEW_PENDING_DISCARD_CONFIRM,
+            false => copy::REVIEW_PENDING_DISCARD,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DraftRecoveryRequest {
     pub binding: DraftBinding,

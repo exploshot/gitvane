@@ -281,14 +281,10 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             .into_any_element()
     });
     let discard = (!props.side.pending.is_empty()).then(|| {
-        let label = match props.side.pending_controls.discard_armed {
-            true => copy::REVIEW_PENDING_DISCARD_CONFIRM,
-            false => copy::REVIEW_DISCARD,
-        };
         button(
             ButtonKind::Danger,
             REVIEW_DISCARD_ID,
-            label,
+            props.side.pending_controls.discard_label(),
             props.side.pending_controls.discardable,
             action_click(on_action, ReviewAction::RecoverDraft(DraftRecoveryAction::Discard)),
         )

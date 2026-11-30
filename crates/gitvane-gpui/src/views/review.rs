@@ -882,6 +882,9 @@ impl ReviewView {
     }
 
     pub fn accepts(&self, action: &ReviewAction) -> bool {
+        if self.drafts.composer().is_some() || self.model.form().verdict().is_some() {
+            return false;
+        }
         match action {
             ReviewAction::ToggleNode | ReviewAction::Zoom(_) | ReviewAction::Fit => {
                 self.mode == ReviewMode::Constellation
@@ -1380,8 +1383,14 @@ impl ReviewView {
                 _ => self.toggle_reviewed(cx),
             },
             ReviewAction::StackNeighbour(delta) => {
-                if let Some(target) = self.stack.neighbour(delta, self.model.target()) {
-                    cx.emit(ReviewEvent::OpenReview(target));
+                match self.stack.neighbour(delta, self.model.target()) {
+                    Some(target) => cx.emit(ReviewEvent::OpenReview(target)),
+                    None => {
+                        let error = Error::Validation {
+                            reason: copy::REVIEW_STACK_NO_NEIGHBOUR.to_owned(),
+                        };
+                        self.report(copy::REVIEW_STACK_NAVIGATION_FAILED, &error, cx);
+                    }
                 }
             }
             ReviewAction::ToggleGroups => {

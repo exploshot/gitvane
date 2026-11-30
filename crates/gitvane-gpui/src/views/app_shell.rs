@@ -1722,26 +1722,27 @@ impl AppShell {
         cx.listener(move |this, _: &A, _, cx| this.review_shortcut(action.clone(), cx))
     }
 
-    fn review_or_repository(
-        &mut self,
+    fn review_or_repository_listener<A: 'static>(
         review: ReviewAction,
         shortcut: RepositoryShortcut,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        match self.shown_review() {
-            Some(_) => self.review_shortcut(review, cx),
-            None => self.repository_shortcut(shortcut, window, cx),
-        }
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &A, window, cx| match this.shown_review() {
+            Some(_) => this.review_shortcut(review.clone(), cx),
+            None => this.repository_shortcut(shortcut, window, cx),
+        })
     }
 
-    fn diff_hunk_shortcut(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.review_or_repository(
-            ReviewAction::DiffHunk { forward },
-            RepositoryShortcut::DiffHunk { forward },
-            window,
-            cx,
-        )
+    fn review_or_interface_zoom(
+        &mut self,
+        review: ReviewAction,
+        zoom: InterfaceZoom,
+        cx: &mut Context<Self>,
+    ) {
+        match self.shown_review().cloned().filter(|view| view.read(cx).accepts(&review)) {
+            Some(view) => view.update(cx, |view, cx| view.handle(review, cx)),
+            None => self.zoom(zoom, cx),
+        }
     }
 
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2192,22 +2193,8 @@ impl Render for AppShell {
                 cx,
             ))
             .on_action(Self::shortcut_listener::<CommitStaged>(RepositoryShortcut::Commit, cx))
-            .on_action(cx.listener(|this, _: &StageSelected, window, cx| {
-                this.review_or_repository(
-                    ReviewAction::Zoom(1),
-                    RepositoryShortcut::Stage,
-                    window,
-                    cx,
-                )
-            }))
-            .on_action(cx.listener(|this, _: &UnstageSelected, window, cx| {
-                this.review_or_repository(
-                    ReviewAction::Zoom(-1),
-                    RepositoryShortcut::Unstage,
-                    window,
-                    cx,
-                )
-            }))
+            .on_action(Self::shortcut_listener::<StageSelected>(RepositoryShortcut::Stage, cx))
+            .on_action(Self::shortcut_listener::<UnstageSelected>(RepositoryShortcut::Unstage, cx))
             .on_action(Self::shortcut_listener::<MoveCommitUp>(
                 RepositoryShortcut::MoveCommit(CommitMoveDirection::Newer),
                 cx,
@@ -2255,18 +2242,26 @@ impl Render for AppShell {
                     None => cx.propagate(),
                 }
             }))
-            .on_action(cx.listener(|this, _: &DiffPreviousHunk, window, cx| {
-                this.diff_hunk_shortcut(false, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &DiffNextHunk, window, cx| {
-                this.diff_hunk_shortcut(true, window, cx)
-            }))
+            .on_action(Self::review_or_repository_listener::<DiffPreviousHunk>(
+                ReviewAction::DiffHunk { forward: false },
+                RepositoryShortcut::DiffHunk { forward: false },
+                cx,
+            ))
+            .on_action(Self::review_or_repository_listener::<DiffNextHunk>(
+                ReviewAction::DiffHunk { forward: true },
+                RepositoryShortcut::DiffHunk { forward: true },
+                cx,
+            ))
             .on_action(cx.listener(|this, _: &NewTab, _, cx| this.open_repository_picker(cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
             .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(-1, cx)))
             .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_active_tab(1, cx)))
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(InterfaceZoom::In, cx)))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(InterfaceZoom::Out, cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
+                this.review_or_interface_zoom(ReviewAction::Zoom(1), InterfaceZoom::In, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
+                this.review_or_interface_zoom(ReviewAction::Zoom(-1), InterfaceZoom::Out, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(InterfaceZoom::Reset, cx)),
             )

@@ -115,11 +115,9 @@ pub fn dropdown_host(
     };
     let area = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let tracked = Rc::clone(&area);
-    let panel_focus = focus.clone();
     let popover = panel.map(|panel| {
         let panel = div()
             .relative()
-            .when_some(panel_focus, |wrapper, focus| wrapper.track_focus(&focus.panel))
             .child(
                 canvas(move |bounds, _, _| tracked.set(bounds), |_, _, _, _| {})
                     .absolute()
@@ -133,10 +131,9 @@ pub fn dropdown_host(
     let dismiss_on_escape = Rc::clone(&dismiss);
     let (opener_id, escape_id) = (id.clone(), id);
     let trigger = div()
-        .when_some(focus, |wrapper, focus| wrapper.track_focus(&focus.trigger))
+        .when_some(focus, |wrapper, focus| wrapper.track_focus(&focus))
         .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-            let focus = ensure_focus(&opener_id, cx);
-            window.focus(if open { &focus.trigger } else { &focus.panel }, cx);
+            focus_trigger(&opener_id, window, cx);
         })
         .child(trigger);
     div()
@@ -151,7 +148,7 @@ pub fn dropdown_host(
             .on_key_down(move |event, window, cx| {
                 if event.keystroke.key == KEY_ESCAPE {
                     dismiss_on_escape(&MouseDownEvent::default(), window, cx);
-                    window.focus(&ensure_focus(&escape_id, cx).trigger, cx);
+                    focus_trigger(&escape_id, window, cx);
                     cx.stop_propagation();
                 }
             })
@@ -160,32 +157,21 @@ pub fn dropdown_host(
         .children(popover.map(|popover| edge.absolute().child(popover)))
 }
 
-#[derive(Clone)]
-struct DropdownFocus {
-    trigger: FocusHandle,
-    panel: FocusHandle,
-}
-
 thread_local! {
-    static DROPDOWN_FOCUS: RefCell<HashMap<ElementId, DropdownFocus>> =
-        RefCell::new(HashMap::new());
+    static DROPDOWN_FOCUS: RefCell<HashMap<ElementId, FocusHandle>> = RefCell::new(HashMap::new());
 }
 
-fn focus_of(id: &ElementId) -> Option<DropdownFocus> {
+fn focus_of(id: &ElementId) -> Option<FocusHandle> {
     DROPDOWN_FOCUS.with(|registry| registry.borrow().get(id).cloned())
 }
 
-fn ensure_focus(id: &ElementId, cx: &App) -> DropdownFocus {
-    DROPDOWN_FOCUS.with(|registry| {
-        registry
-            .borrow_mut()
-            .entry(id.clone())
-            .or_insert_with(|| DropdownFocus {
-                trigger: cx.focus_handle(),
-                panel: cx.focus_handle(),
-            })
-            .clone()
-    })
+fn focus_trigger(id: &ElementId, window: &mut Window, cx: &mut App) {
+    let handle = DROPDOWN_FOCUS.with(|registry| {
+        registry.borrow_mut().entry(id.clone()).or_insert_with(|| cx.focus_handle()).clone()
+    });
+    if !handle.contains_focused(window, cx) {
+        window.focus(&handle, cx);
+    }
 }
 
 fn floating(

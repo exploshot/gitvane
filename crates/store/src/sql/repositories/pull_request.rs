@@ -217,24 +217,6 @@ pub(crate) fn find_view(
     Ok(snapshot.get_projected(&PULL_REQUESTS, &pull_request_key(id))?.map(|record| record.value))
 }
 
-pub(crate) fn visit_views(
-    snapshot: &Snapshot,
-    mut visit: impl FnMut(PullRequestFilterView) -> Result<()>,
-) -> Result<()> {
-    snapshot.visit_prefix_projected(&PULL_REQUESTS, &RecordKey::new(), |record| visit(record.value))
-}
-
-pub(crate) fn ids_for_provider_repository(
-    snapshot: &Snapshot,
-    provider_repository_id: &RecordId,
-) -> Result<Vec<RecordId>> {
-    Ok(snapshot
-        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
-        .into_iter()
-        .map(|(_, entry)| entry.value)
-        .collect())
-}
-
 pub(crate) fn find_stored_by_remote_id(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,

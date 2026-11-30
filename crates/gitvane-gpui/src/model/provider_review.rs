@@ -269,9 +269,13 @@ impl ProviderReviewModel {
             .filter(|thread| thread.path.as_deref() == Some(path))
             .filter_map(|thread| {
                 let line = i64::try_from(thread.line?).ok().filter(|line| line_in(range, *line))?;
-                let first = thread.comments.first()?;
-                Some(CardNote { line, author: first.author.clone(), body: first.body.clone() })
+                Some(thread.comments.iter().map(move |comment| CardNote {
+                    line,
+                    author: comment.author.clone(),
+                    body: comment.body.clone(),
+                }))
             })
+            .flatten()
             .collect()
     }
 

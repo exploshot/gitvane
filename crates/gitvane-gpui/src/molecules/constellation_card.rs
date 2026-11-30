@@ -35,6 +35,7 @@ pub type LineComment = Rc<dyn Fn(usize, &mut App)>;
 pub struct CardActions {
     pub toggle_hunk: Rc<dyn Fn(&mut App)>,
     pub toggle_reviewed: Rc<dyn Fn(&mut App)>,
+    pub reveal_notes: Rc<dyn Fn(&mut App)>,
     pub comment: Option<LineComment>,
 }
 
@@ -210,9 +211,15 @@ fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
     )
 }
 
-fn notes_mark(notes: usize) -> Option<Div> {
+fn notes_mark(props: &ConstellationCard<'_>) -> Option<Div> {
+    let notes = props.review.notes.len();
+    let reveal = Rc::clone(&props.actions.reveal_notes);
     (notes > 0).then(|| {
-        icon_label(icon(IconName::MessageSquare, theme::palette().text_muted), notes.to_string())
+        icon_label(icon(IconName::MessageSquare, theme::palette().accent), notes.to_string())
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                reveal(cx);
+                cx.stop_propagation();
+            })
     })
 }
 
@@ -264,7 +271,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
             (node.nodes.len() > 1)
                 .then(|| SharedString::from(copy::constellation_linked(node.nodes.len()))),
         )
-        .children(notes_mark(props.review.notes.len()))
+        .children(notes_mark(props))
         .children(props.fold.as_ref().map(fold_chip));
     v_flex()
         .gap(px(theme::CANVAS_CARD_GAP_PX))

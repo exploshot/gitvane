@@ -1080,6 +1080,20 @@ impl ConstellationSession {
         self.clamp();
     }
 
+    pub fn reveal_notes(&mut self, unit: usize) {
+        if let AnalysisState::Ready(constellation) = &mut self.state
+            && !constellation.hunk_open(unit)
+        {
+            constellation.toggle_hunk(unit);
+        }
+        self.zoom = self.zoom.max(ZOOM_MID);
+        self.select(unit);
+        if let Some(rect) = self.scene.as_ref().and_then(|scene| scene.rect_of(unit).copied()) {
+            self.viewport.center_on(rect);
+            self.clamp();
+        }
+    }
+
     pub fn show_more_stacks(&mut self) {
         if let AnalysisState::Ready(constellation) = &mut self.state {
             constellation.show_more_stacks();

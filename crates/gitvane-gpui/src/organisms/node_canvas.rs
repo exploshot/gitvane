@@ -47,6 +47,7 @@ pub enum CanvasAction {
     ToggleFold(usize),
     ToggleHunk(usize),
     ToggleReviewed(usize),
+    RevealNotes(usize),
     Comment { unit: usize, line: usize },
     Delete,
 }
@@ -301,6 +302,10 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                 let handler = on_action.clone();
                 Rc::new(move |cx| handler(CanvasAction::ToggleReviewed(unit), cx))
             };
+            let reveal_notes: Rc<dyn Fn(&mut gpui::App)> = {
+                let handler = on_action.clone();
+                Rc::new(move |cx| handler(CanvasAction::RevealNotes(unit), cx))
+            };
             let comment = props.commenting.then(|| {
                 let handler = on_action.clone();
                 let comment: LineComment =
@@ -322,7 +327,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     fold,
                     lines,
                     hunk_open: constellation?.hunk_open(unit),
-                    actions: CardActions { toggle_hunk, toggle_reviewed, comment },
+                    actions: CardActions { toggle_hunk, toggle_reviewed, reveal_notes, comment },
                 })
                 .into_any_element(),
             )

@@ -903,6 +903,7 @@ impl ReviewView {
             CanvasAction::ToggleFold(unit) => self.constellation.toggle_fold(unit),
             CanvasAction::ToggleHunk(unit) => self.constellation.toggle_hunk(unit),
             CanvasAction::ToggleReviewed(unit) => self.toggle_card_reviewed(unit, cx),
+            CanvasAction::RevealNotes(unit) => self.constellation.reveal_notes(unit),
             CanvasAction::Comment { unit, line } => self.comment_on_card(unit, line, cx),
             CanvasAction::Delete => {}
         }

@@ -15,7 +15,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     AgentRunAction, AgentRunsModel, ArtifactRow, ConsoleTab, DETAIL_TAB_CONSOLE,
-    DETAIL_TAB_OVERVIEW, RunControl, RunRow, Selection,
+    DETAIL_TAB_OVERVIEW, RunControl, RunRow,
 };
 use crate::molecules::{
     LogLine, agent_no_repository, centred_empty_state, inspector_field_row,
@@ -305,8 +305,7 @@ pub fn agent_run_inspector(
         .flex_1()
         .min_w_0()
         .h_full();
-    let (Selection::Run(_), Some(row)) = (model.selection(), model.selected_row(now_seconds))
-    else {
+    let Some(row) = model.selected_row(now_seconds) else {
         return pane.child(idle_state(model).flex_1());
     };
     pane.child(toolbar(&row, on_action)).child(

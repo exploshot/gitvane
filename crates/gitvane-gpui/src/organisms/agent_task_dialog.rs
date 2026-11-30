@@ -31,12 +31,14 @@ fn kind_row(
     let id = agent_task_kind_id(option.slug);
     let detail = SharedString::from(option.detail);
     if option.enabled {
+        let selected = draft.kind().same_row(option.kind);
+        let kind = if selected { draft.kind() } else { option.kind };
         radio_row(
             id,
             option.label,
             Some(detail),
-            draft.kind() == option.kind,
-            Box::new(action_click(on_action, AgentRunAction::SetTaskKind(option.kind))),
+            selected,
+            Box::new(action_click(on_action, AgentRunAction::SetTaskKind(kind))),
         )
     } else {
         disabled_radio_row(id, option.label, detail)
@@ -64,8 +66,12 @@ fn task_field(
     )
 }
 
-fn review_target_picker(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
-    let fields = match draft.review_target_kind() {
+fn review_target_picker(
+    draft: &AgentTaskDraft,
+    target: ReviewTargetKind,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Div {
+    let fields = match target {
         ReviewTargetKind::Branch => v_flex().child(task_field(
             draft,
             AGENT_TASK_BRANCH_ID,
@@ -101,8 +107,11 @@ fn review_target_picker(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentR
                 agent_task_kind_id(option.slug),
                 option.label,
                 None,
-                draft.review_target_kind() == option.mode,
-                Box::new(action_click(on_action, AgentRunAction::SetReviewTargetKind(option.mode))),
+                target == option.mode,
+                Box::new(action_click(
+                    on_action,
+                    AgentRunAction::SetTaskKind(TaskKind::Reviewer(option.mode)),
+                )),
             )
         }))
         .child(fields)
@@ -123,9 +132,10 @@ fn task_panel(
             None,
         ))
         .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
-        .children(
-            (draft.kind() == TaskKind::Reviewer).then(|| review_target_picker(draft, on_action)),
-        )
+        .children(match draft.kind() {
+            TaskKind::Reviewer(target) => Some(review_target_picker(draft, target, on_action)),
+            TaskKind::Feature | TaskKind::Conflict => None,
+        })
         .child(task_field(
             draft,
             AGENT_TASK_TITLE_ID,

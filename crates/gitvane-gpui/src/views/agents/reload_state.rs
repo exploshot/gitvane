@@ -35,6 +35,24 @@ impl RunsJob {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct FlowJob {
+    pub label: &'static str,
+    pub failure: &'static str,
+    pub group: &'static str,
+    pub pending: bool,
+}
+
+impl FlowJob {
+    pub fn pending(label: &'static str, failure: &'static str, group: &'static str) -> Self {
+        Self { label, failure, group, pending: true }
+    }
+
+    pub fn quiet(label: &'static str, failure: &'static str, group: &'static str) -> Self {
+        Self { label, failure, group, pending: false }
+    }
+}
+
 pub(super) struct ReloadState {
     in_flight: bool,
     wait: Duration,

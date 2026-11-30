@@ -765,7 +765,7 @@ pub struct SavedGraphView {
 #[derive(Clone)]
 pub struct RepositoryRuntime {
     handle: Handle,
-    session: Arc<DashboardSession>,
+    pub(crate) session: Arc<DashboardSession>,
     remote: Option<Arc<RemoteRuntime>>,
     issues: Option<Arc<IssueIntake>>,
     providers: Option<RepositoryProviders>,
@@ -1606,10 +1606,6 @@ impl RepositoryRuntime {
                 .await?
                 .into_branches()
         })
-    }
-
-    pub fn session(&self) -> Arc<DashboardSession> {
-        Arc::clone(&self.session)
     }
 
     pub fn head_oid(&self, path: PathBuf) -> RuntimeFuture<String> {

@@ -138,10 +138,9 @@ impl FlowResult {
                     })
                     && executions.iter().all(|execution| execution.flow_id == *flow_id)
             }
-            (Self::ForRun(Some(execution)), FlowOperation::ForRun { run_id }) => execution
-                .nodes
-                .iter()
-                .any(|node| node.agent_run_ids.iter().any(|linked| linked == run_id)),
+            (Self::ForRun(Some(execution)), FlowOperation::ForRun { run_id }) => {
+                execution.nodes.iter().any(|node| node.has_run(run_id))
+            }
             (Self::ForRun(None), FlowOperation::ForRun { .. }) => true,
             _ => false,
         }

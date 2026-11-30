@@ -12,7 +12,6 @@ pub const AGENT_MAP_FLOW_FRAME: &str = "Flow runs";
 pub const AGENT_MAP_WORKTREE_KIND: &str = "Worktree";
 pub const AGENT_MAP_WORKTREE_FRAME: &str = "Worktrees";
 pub const AGENT_MAP_WORKTREE_UNAVAILABLE: &str = "Unavailable";
-pub const AGENT_MAP_WORKTREES_UNAVAILABLE: &str = "Worktree ownership unavailable";
 pub const AGENT_METRICS_RANGE: &str = "This repository";
 pub const AGENT_METRICS_RUNS: &str = "Runs";
 pub const AGENT_METRICS_SUCCESS: &str = "Success";

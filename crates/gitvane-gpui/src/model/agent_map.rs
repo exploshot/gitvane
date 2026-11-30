@@ -275,7 +275,7 @@ impl AgentMapSession {
                 nodes.push(MapNode {
                     target: MapTarget::Worktree,
                     kind: copy::AGENT_MAP_WORKTREE_KIND,
-                    label: copy::AGENT_MAP_WORKTREES_UNAVAILABLE.to_owned(),
+                    label: copy::AGENT_MAP_WORKTREE_UNAVAILABLE.to_owned(),
                     meta: String::new(),
                     state: None,
                     lit: false,

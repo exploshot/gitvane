@@ -488,6 +488,49 @@ pub fn prune_environment(data_dir: &Path) -> Result<usize> {
     store::AgentEnvironmentCache::open(data_dir)?.prune()
 }
 
+pub fn environment_host_approval(
+    target: &EnvironmentTarget,
+    data_dir: &Path,
+    approval_store: &store::SqlStore,
+) -> Result<AgentHostApprovalStatus> {
+    store::AgentEnvironmentCache::open(data_dir)?;
+    agent_host_approval_status(
+        &target.path,
+        &target.revision,
+        &target.repository_id,
+        data_dir,
+        approval_store,
+    )
+}
+
+pub fn approve_environment_hosts(
+    target: &EnvironmentTarget,
+    data_dir: &Path,
+    approval_store: &store::SqlStore,
+    digest: &str,
+) -> Result<AgentHostApprovalStatus> {
+    store::AgentEnvironmentCache::open(data_dir)?;
+    approve_agent_host_set(
+        &target.path,
+        &target.revision,
+        &target.repository_id,
+        data_dir,
+        approval_store,
+        digest,
+    )
+}
+
+pub fn enabled_pool_concurrency(
+    registry: &shared_types::account_registry::AccountRegistry,
+) -> Result<usize> {
+    registry
+        .accounts()
+        .iter()
+        .filter(|profile| profile.enabled)
+        .try_fold(0usize, |total, profile| total.checked_add(profile.concurrency_cap))
+        .ok_or(Error::AgentRun { reason: AgentRunError::Persistence })
+}
+
 pub fn snapshot_key(
     repository_id: &str,
     config: &AgentEnvironmentConfig,

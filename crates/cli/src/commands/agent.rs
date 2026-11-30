@@ -28,6 +28,10 @@ use std::path::Path;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, SqlStore};
 use workspace_runtime::agent_author::{AuthorArtifact, AuthorPublishOutcome, publish_author_run};
+use workspace_runtime::agent_environment::{
+    AgentHostApprovalStatus, approve_environment_hosts, environment_host_approval,
+    environment_status, environment_target, prune_environment, rebuild_environment,
+};
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_ownership::{
     MAX_AGENT_RUN_RESULT_BYTES, ownership_field, ownership_page,
@@ -266,7 +270,7 @@ pub enum AgentEnvCommand {
 
 fn host_approval_output(
     name: &'static str,
-    approval: &workspace_runtime::agent_environment::AgentHostApprovalStatus,
+    approval: &AgentHostApprovalStatus,
 ) -> Result<Output, Failure> {
     Output::new(
         name,
@@ -284,15 +288,17 @@ fn host_approval_output(
 async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Failure> {
     let local = target.local()?;
     let app_data = data_dir::app_data_dir()?;
-    if matches!(command, AgentEnvCommand::Prune) {
-        let removed = workspace_runtime::agent_environment::prune_environment(&app_data)?;
-        return Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"));
-    }
-    let environment = workspace_runtime::agent_environment::environment_target(local.path())?;
-    match command {
-        AgentEnvCommand::Status => {
-            let result =
-                workspace_runtime::agent_environment::environment_status(&environment, &app_data)?;
+    let environment = match command {
+        AgentEnvCommand::Prune => None,
+        _ => Some(environment_target(local.path())?),
+    };
+    match (command, environment) {
+        (AgentEnvCommand::Prune, _) => {
+            let removed = prune_environment(&app_data)?;
+            Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"))
+        }
+        (AgentEnvCommand::Status, Some(environment)) => {
+            let result = environment_status(&environment, &app_data)?;
             Output::new(
                 ENV_STATUS_COMMAND,
                 &result,
@@ -302,37 +308,22 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
                 ),
             )
         }
-        AgentEnvCommand::Rebuild => {
-            let key =
-                workspace_runtime::agent_environment::rebuild_environment(&environment, &app_data)?;
+        (AgentEnvCommand::Rebuild, Some(environment)) => {
+            let key = rebuild_environment(&environment, &app_data)?;
             Output::new(ENV_REBUILD_COMMAND, &key, format!("snapshot {key} invalidated"))
         }
-        AgentEnvCommand::Hosts => {
+        (AgentEnvCommand::Hosts, Some(environment)) => {
             let approval_store = store::open_peer_sql_store(&app_data)?;
-            let approval = workspace_runtime::agent_environment::agent_host_approval_status(
-                &environment.path,
-                &environment.revision,
-                &environment.repository_id,
-                &app_data,
-                &approval_store,
-            )?;
+            let approval = environment_host_approval(&environment, &app_data, &approval_store)?;
             host_approval_output(ENV_HOSTS_COMMAND, &approval)
         }
-        AgentEnvCommand::ApproveHosts { digest } => {
+        (AgentEnvCommand::ApproveHosts { digest }, Some(environment)) => {
             let approval_store = store::open_peer_sql_store(&app_data)?;
-            let approval = workspace_runtime::agent_environment::approve_agent_host_set(
-                &environment.path,
-                &environment.revision,
-                &environment.repository_id,
-                &app_data,
-                &approval_store,
-                &digest,
-            )?;
+            let approval =
+                approve_environment_hosts(&environment, &app_data, &approval_store, &digest)?;
             host_approval_output(ENV_APPROVE_HOSTS_COMMAND, &approval)
         }
-        AgentEnvCommand::Prune => {
-            Err(Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into())
-        }
+        _ => Err(Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into()),
     }
 }
 

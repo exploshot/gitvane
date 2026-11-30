@@ -8,7 +8,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     AGENT_ENV_APPROVAL, AGENT_ENV_APPROVE_ID, AGENT_ENV_PANEL_SELECTOR, AGENT_ENV_PRUNE_ID,
-    AGENT_ENV_REBUILD_ID, AGENT_ENV_REFRESH_ID, AGENT_ENV_STATE_SELECTOR,
+    AGENT_ENV_REBUILD_ID, AGENT_ENV_REFRESH_ID,
 };
 use crate::model::{
     AgentEnvironmentModel, ConsequenceView, EnvironmentAction, EnvironmentReady, EnvironmentView,
@@ -22,48 +22,41 @@ use gpui_base::v_flex;
 type Handler = ActionHandler<EnvironmentAction>;
 
 fn toolbar(model: &AgentEnvironmentModel, on_action: &Handler) -> Div {
-    let enabled = model.repository_available() && !model.busy();
-    div()
-        .flex()
-        .gap_2()
-        .child(button(
+    let enabled = !model.busy();
+    let buttons = [
+        (
             ButtonKind::Secondary,
             AGENT_ENV_REFRESH_ID,
-            copy::AGENT_ENV_REFRESH,
+            copy::REFRESH,
             enabled,
-            action_click(on_action, EnvironmentAction::Refresh),
-        ))
-        .child(button(
+            EnvironmentAction::Refresh,
+        ),
+        (
             ButtonKind::Secondary,
             AGENT_ENV_REBUILD_ID,
             copy::AGENT_ENV_REBUILD,
             enabled && model.configured(),
-            action_click(on_action, EnvironmentAction::Rebuild),
-        ))
-        .child(button(
+            EnvironmentAction::Rebuild,
+        ),
+        (
             ButtonKind::Danger,
             AGENT_ENV_PRUNE_ID,
             copy::AGENT_ENV_PRUNE,
-            !model.busy(),
-            action_click(on_action, EnvironmentAction::Prune),
-        ))
-}
-
-fn host_rows(ready: &EnvironmentReady) -> Vec<Div> {
-    let rows = |label: &'static str, hosts: &[String]| {
-        hosts
-            .iter()
-            .map(|host| inspector_mono_field_row(label, SharedString::from(host.clone())))
-            .collect::<Vec<_>>()
-    };
-    rows(copy::AGENT_ENV_HOST_SETUP, &ready.setup_hosts)
-        .into_iter()
-        .chain(rows(copy::AGENT_ENV_HOST_AGENT, &ready.agent_hosts))
-        .collect()
+            enabled,
+            EnvironmentAction::Prune,
+        ),
+    ];
+    div().flex().gap_2().children(buttons.map(|(kind, id, label, enabled, action)| {
+        button(kind, id, label, enabled, action_click(on_action, action))
+    }))
 }
 
 fn hosts(model: &AgentEnvironmentModel, ready: &EnvironmentReady, on_action: &Handler) -> Div {
-    let rows = host_rows(ready);
+    let rows: Vec<Div> = ready
+        .hosts
+        .iter()
+        .map(|(label, host)| inspector_mono_field_row(label, SharedString::from(host.clone())))
+        .collect();
     let (label, tone) = if ready.approved {
         (copy::AGENT_ENV_APPROVED, BadgeTone::Success)
     } else {
@@ -82,7 +75,7 @@ fn hosts(model: &AgentEnvironmentModel, ready: &EnvironmentReady, on_action: &Ha
                     button(
                         ButtonKind::Primary,
                         AGENT_ENV_APPROVE_ID,
-                        copy::AGENT_ENV_APPROVE,
+                        copy::CONSENT_APPROVE,
                         !model.busy(),
                         action_click(on_action, EnvironmentAction::RequestApproval),
                     )
@@ -95,7 +88,6 @@ fn hosts(model: &AgentEnvironmentModel, ready: &EnvironmentReady, on_action: &Ha
 fn ready_body(model: &AgentEnvironmentModel, ready: &EnvironmentReady, on_action: &Handler) -> Div {
     v_flex()
         .gap_2()
-        .child(section_title(copy::AGENT_ENV_FACTS_TITLE))
         .children(ready.facts.iter().map(|&(label, ref value)| {
             inspector_field_row(label, SharedString::from(value.clone()), None)
         }))
@@ -103,22 +95,12 @@ fn ready_body(model: &AgentEnvironmentModel, ready: &EnvironmentReady, on_action
 }
 
 fn state(icon: IconName, title: &'static str, detail: &'static str) -> Div {
-    centred_empty_state(icon, title, detail, AGENT_ENV_STATE_SELECTOR)
+    centred_empty_state(icon, title, detail, AGENT_ENV_PANEL_SELECTOR)
 }
 
 pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handler) -> AnyElement {
     let body = match model.environment_view() {
-        EnvironmentView::NoRepository => state(
-            IconName::FolderGit2,
-            copy::AGENT_ENV_NO_REPOSITORY_TITLE,
-            copy::AGENT_ENV_NO_REPOSITORY,
-        ),
-        EnvironmentView::Pending => {
-            state(IconName::Info, copy::AGENT_ENV_PENDING_TITLE, copy::AGENT_ENV_PENDING)
-        }
-        EnvironmentView::Unreadable => {
-            state(IconName::Info, copy::AGENT_ENV_UNREADABLE_TITLE, copy::AGENT_ENV_UNREADABLE)
-        }
+        EnvironmentView::Waiting => div(),
         EnvironmentView::NotConfigured => state(
             IconName::Info,
             copy::AGENT_ENV_NOT_CONFIGURED_TITLE,
@@ -138,15 +120,15 @@ pub fn agent_environment_confirmation(
     model: &AgentEnvironmentModel,
     on_action: &Handler,
 ) -> Option<AnyElement> {
-    let request = model.pending_approval()?;
+    let (digest, lines) = model.pending_approval()?;
     let text = ManagementConfirmation {
         title: copy::AGENT_ENV_APPROVE_TITLE,
         warning: copy::AGENT_ENV_APPROVE_WARNING,
-        confirm: copy::AGENT_ENV_APPROVE,
-        subject: request.digest,
+        confirm: copy::CONSENT_APPROVE,
+        subject: digest,
     };
     let consequence = ConsequenceView {
-        lines: request.lines.into_iter().map(SharedString::from).collect(),
+        lines: lines.into_iter().map(SharedString::from).collect(),
         blockers: Vec::new(),
         confirmable: true,
     };

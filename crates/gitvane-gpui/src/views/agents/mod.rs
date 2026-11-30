@@ -137,7 +137,7 @@ impl AgentsView {
             self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());
-            self.reset_environment(cx);
+            self.environment = AgentEnvironmentModel::default();
             self.reload_runs(cx);
         }
         cx.notify();
@@ -199,6 +199,9 @@ impl AgentsView {
                         Err(error) => {
                             if job.reload {
                                 view.reload.failed(Instant::now());
+                            }
+                            if let Some(failed) = job.failed {
+                                failed(view);
                             }
                             report_to(
                                 &view.messages,
@@ -1237,6 +1240,8 @@ impl Render for AgentsView {
         match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
+                let mut panels = Vec::new();
+                panels.extend(self.environment_panels(cx));
                 div()
                     .size_full()
                     .child(
@@ -1254,7 +1259,7 @@ impl Render for AgentsView {
                                 now,
                                 &self.console_scroll,
                                 &on_run_action,
-                                self.environment_panels(cx),
+                                panels,
                             )),
                     )
                     .children(agent_run_confirmation(&self.runs, &on_run_action))

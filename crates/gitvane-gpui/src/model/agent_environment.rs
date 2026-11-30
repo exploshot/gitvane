@@ -1,11 +1,14 @@
 use shared_types::account_registry::AccountRegistry;
 use workspace_runtime::agent_environment::{AgentEnvironmentStatus, AgentHostApprovalStatus};
 
+use super::ManagedRow;
+use super::managed::row;
 use crate::copy;
 use crate::messages::escape_control;
 
 pub const DETAIL_TAB_ENVIRONMENT: &str = "environment";
 pub const DETAIL_TAB_POOL: &str = "pool";
+const AGENT_POOL_ROW_PREFIX: &str = "agent-pool-row-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvironmentAction {
@@ -17,64 +20,36 @@ pub enum EnvironmentAction {
     DismissApproval,
 }
 
-#[derive(Debug)]
-enum Load<T> {
-    Idle,
-    Loading,
-    Failed,
-    Ready(T),
-}
-
-impl<T> Default for Load<T> {
-    fn default() -> Self {
-        Self::Idle
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PoolRow {
-    pub label: String,
-    pub meta: String,
-    pub enabled: bool,
-}
+type HostRows = Vec<(&'static str, String)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvironmentReady {
     pub facts: Vec<(&'static str, String)>,
-    pub setup_hosts: Vec<String>,
-    pub agent_hosts: Vec<String>,
+    pub hosts: HostRows,
     pub approved: bool,
     pub approvable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnvironmentView {
-    NoRepository,
-    Pending,
-    Unreadable,
+    Waiting,
     NotConfigured,
     Ready(EnvironmentReady),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PoolView {
-    Pending,
-    Unreadable,
+    Waiting,
     Empty,
-    Ready { facts: Vec<(&'static str, String)>, rows: Vec<PoolRow> },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApprovalRequest {
-    pub digest: String,
-    pub lines: Vec<String>,
+    Ready { concurrency: String, rows: Vec<ManagedRow> },
 }
 
 #[derive(Debug, Default)]
 pub struct AgentEnvironmentModel {
-    repository_available: bool,
-    environment: Load<(AgentEnvironmentStatus, AgentHostApprovalStatus)>,
-    pool: Load<(Vec<PoolRow>, usize)>,
+    environment: Option<(AgentEnvironmentStatus, AgentHostApprovalStatus)>,
+    pool: Option<(Vec<ManagedRow>, usize)>,
+    environment_loading: bool,
+    pool_loading: bool,
     busy: bool,
     approving: bool,
 }
@@ -83,29 +58,26 @@ fn yes_no(value: bool) -> String {
     (if value { copy::AGENT_ENV_YES } else { copy::AGENT_ENV_NO }).to_owned()
 }
 
-fn displayed(hosts: &[String]) -> Vec<String> {
-    hosts.iter().map(|host| escape_control(host)).collect()
+fn host_rows(approval: &AgentHostApprovalStatus) -> HostRows {
+    let rows = |label, hosts: &[String]| {
+        hosts.iter().map(|host| (label, escape_control(host))).collect::<Vec<_>>()
+    };
+    let mut all = rows(copy::AGENT_ENV_HOST_SETUP, &approval.setup_hosts);
+    all.extend(rows(copy::AGENT_ENV_HOST_AGENT, &approval.hosts));
+    all
 }
 
 impl AgentEnvironmentModel {
-    pub fn reset(&mut self, repository_available: bool) {
-        *self = Self { repository_available, ..Self::default() };
-    }
-
-    pub fn repository_available(&self) -> bool {
-        self.repository_available
-    }
-
     pub fn environment_idle(&self) -> bool {
-        self.repository_available && matches!(self.environment, Load::Idle)
+        self.environment.is_none() && !self.environment_loading
     }
 
     pub fn pool_idle(&self) -> bool {
-        matches!(self.pool, Load::Idle | Load::Failed)
+        !self.pool_loading
     }
 
-    pub fn begin_environment(&mut self) {
-        self.environment = Load::Loading;
+    pub fn begin_environment(&mut self) -> bool {
+        !std::mem::replace(&mut self.environment_loading, true)
     }
 
     pub fn apply_environment(
@@ -113,41 +85,42 @@ impl AgentEnvironmentModel {
         status: AgentEnvironmentStatus,
         approval: AgentHostApprovalStatus,
     ) {
-        self.environment = Load::Ready((status, approval));
+        self.environment_loading = false;
+        self.environment = Some((status, approval));
     }
 
     pub fn fail_environment(&mut self) {
-        self.environment = Load::Failed;
+        self.environment_loading = false;
     }
 
     pub fn begin_pool(&mut self) {
-        self.pool = Load::Loading;
+        self.pool_loading = true;
     }
 
-    pub fn apply_pool(&mut self, registry: &AccountRegistry) {
+    pub fn apply_pool(&mut self, registry: &AccountRegistry, concurrency: usize) {
         let rows = registry
             .accounts()
             .iter()
-            .map(|profile| PoolRow {
-                label: escape_control(&profile.label),
-                meta: copy::agent_pool_row_meta(
-                    copy::tool_name(profile.tool),
-                    profile.concurrency_cap,
-                ),
-                enabled: profile.enabled,
+            .enumerate()
+            .map(|(index, profile)| {
+                row(
+                    format!("{AGENT_POOL_ROW_PREFIX}{index}"),
+                    escape_control(&profile.label),
+                    copy::agent_pool_row_meta(
+                        copy::tool_name(profile.tool),
+                        profile.concurrency_cap,
+                        profile.enabled,
+                    ),
+                    Vec::new(),
+                )
             })
             .collect();
-        let concurrency = registry
-            .accounts()
-            .iter()
-            .filter(|profile| profile.enabled)
-            .map(|profile| profile.concurrency_cap)
-            .sum();
-        self.pool = Load::Ready((rows, concurrency));
+        self.pool_loading = false;
+        self.pool = Some((rows, concurrency));
     }
 
     pub fn fail_pool(&mut self) {
-        self.pool = Load::Failed;
+        self.pool_loading = false;
     }
 
     pub fn busy(&self) -> bool {
@@ -159,7 +132,7 @@ impl AgentEnvironmentModel {
     }
 
     pub fn configured(&self) -> bool {
-        matches!(&self.environment, Load::Ready((status, _)) if status.configured)
+        matches!(&self.environment, Some((status, _)) if status.configured)
     }
 
     pub fn request_approval(&mut self) {
@@ -172,48 +145,40 @@ impl AgentEnvironmentModel {
 
     pub fn approval_digest(&self) -> Option<String> {
         match &self.environment {
-            Load::Ready((_, approval)) if !approval.approved => approval.host_set_digest.clone(),
+            Some((_, approval)) if !approval.approved => approval.host_set_digest.clone(),
             _ => None,
         }
     }
 
-    pub fn pending_approval(&self) -> Option<ApprovalRequest> {
+    pub fn pending_approval(&self) -> Option<(String, Vec<String>)> {
         let digest = self.approval_digest().filter(|_| self.approving)?;
-        let Load::Ready((_, approval)) = &self.environment else {
-            return None;
-        };
-        let lines = displayed(&approval.setup_hosts)
-            .into_iter()
-            .chain(displayed(&approval.hosts))
+        let (_, approval) = self.environment.as_ref()?;
+        let lines = host_rows(approval)
+            .iter()
+            .map(|(label, host)| copy::agent_env_host_line(label, host))
             .collect();
-        Some(ApprovalRequest { digest, lines })
+        Some((digest, lines))
     }
 
     pub fn environment_view(&self) -> EnvironmentView {
-        if !self.repository_available {
-            return EnvironmentView::NoRepository;
-        }
         match &self.environment {
-            Load::Idle | Load::Loading => EnvironmentView::Pending,
-            Load::Failed => EnvironmentView::Unreadable,
-            Load::Ready((status, _)) if !status.configured => EnvironmentView::NotConfigured,
-            Load::Ready((status, approval)) => {
+            None => EnvironmentView::Waiting,
+            Some((status, _)) if !status.configured => EnvironmentView::NotConfigured,
+            Some((status, approval)) => {
                 let mut facts = vec![
-                    (copy::AGENT_ENV_FACT_CONFIGURED, yes_no(status.configured)),
                     (copy::AGENT_ENV_FACT_CACHED, yes_no(status.cached)),
                     (copy::AGENT_ENV_FACT_ENTRIES, status.cache.entries.to_string()),
                     (copy::AGENT_ENV_FACT_SIZE, copy::consent_bytes(status.cache.bytes)),
                 ];
                 if let Some(key) = &status.snapshot_key {
-                    facts.insert(1, (copy::AGENT_ENV_FACT_SNAPSHOT, escape_control(key)));
+                    facts.insert(0, (copy::AGENT_ENV_FACT_SNAPSHOT, escape_control(key)));
                 }
                 if let Some(digest) = &approval.host_set_digest {
                     facts.push((copy::AGENT_ENV_FACT_DIGEST, escape_control(digest)));
                 }
                 EnvironmentView::Ready(EnvironmentReady {
                     facts,
-                    setup_hosts: displayed(&approval.setup_hosts),
-                    agent_hosts: displayed(&approval.hosts),
+                    hosts: host_rows(approval),
                     approved: approval.approved,
                     approvable: self.approval_digest().is_some(),
                 })
@@ -223,16 +188,11 @@ impl AgentEnvironmentModel {
 
     pub fn pool_view(&self) -> PoolView {
         match &self.pool {
-            Load::Idle | Load::Loading => PoolView::Pending,
-            Load::Failed => PoolView::Unreadable,
-            Load::Ready((rows, _)) if rows.is_empty() => PoolView::Empty,
-            Load::Ready((rows, concurrency)) => PoolView::Ready {
-                facts: vec![
-                    (copy::AGENT_POOL_FACT_ACCOUNTS, rows.len().to_string()),
-                    (copy::AGENT_POOL_FACT_CONCURRENCY, concurrency.to_string()),
-                ],
-                rows: rows.clone(),
-            },
+            None => PoolView::Waiting,
+            Some((rows, _)) if rows.is_empty() => PoolView::Empty,
+            Some((rows, concurrency)) => {
+                PoolView::Ready { concurrency: concurrency.to_string(), rows: rows.clone() }
+            }
         }
     }
 }

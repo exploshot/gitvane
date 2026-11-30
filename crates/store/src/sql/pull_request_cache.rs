@@ -1,6 +1,6 @@
 // see NGG-226
 use shared_errors::{Error, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::durable_engine::DurableEngine;
@@ -522,19 +522,20 @@ pub fn list_pull_request_cache_targets(
     let targets = repositories
         .into_iter()
         .map(|repository| {
-            if !accounts.contains_key(&repository.provider_account_id) {
-                let found = provider_account::find(snapshot, &repository.provider_account_id)?
-                    .ok_or_else(|| Error::Validation {
-                        reason: format!("{ACCOUNT_NOT_FOUND}: {}", repository.provider_account_id),
-                    })?;
-                accounts.insert(repository.provider_account_id.clone(), found);
+            let account = match accounts.entry(repository.provider_account_id.clone()) {
+                Entry::Occupied(cached) => cached.into_mut(),
+                Entry::Vacant(slot) => slot.insert(
+                    provider_account::find(snapshot, &repository.provider_account_id)?.ok_or_else(
+                        || Error::Validation {
+                            reason: format!(
+                                "{ACCOUNT_NOT_FOUND}: {}",
+                                repository.provider_account_id
+                            ),
+                        },
+                    )?,
+                ),
             }
-            let account =
-                accounts.get(&repository.provider_account_id).cloned().ok_or_else(|| {
-                    Error::Validation {
-                        reason: format!("{ACCOUNT_NOT_FOUND}: {}", repository.provider_account_id),
-                    }
-                })?;
+            .clone();
             let needs_fact_refresh = repository_needs_fact_refresh(
                 snapshot,
                 &repository.id,

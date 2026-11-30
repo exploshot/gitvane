@@ -975,37 +975,23 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn linked_provider(&self, path: PathBuf) -> RuntimeFuture<Option<ProviderRepository>> {
-        let providers = self.providers.clone();
-        run_on(&self.handle, async move {
-            local_path(&path)?;
-            match providers {
-                Some(providers) => resolve_linked_repository(&providers.environment, path).await,
-                None => Ok(None),
-            }
-        })
-    }
-
-    pub fn linked_issue_provider(
+    pub fn linked_provider(
         &self,
         path: PathBuf,
     ) -> RuntimeFuture<Option<(ProviderRepository, ProviderKind)>> {
         let providers = self.providers.clone();
-        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             local_path(&path)?;
             let Some(providers) = providers else {
                 return Ok(None);
             };
-            match resolve_linked_repository(&providers.environment, path).await? {
-                Some(repository) => {
-                    let kind =
-                        pull_request_checkout::provider_kind(&session, &repository.connection_id)
-                            .await?;
-                    Ok(Some((repository, kind)))
-                }
-                None => Ok(None),
-            }
+            let Some(repository) = resolve_linked_repository(&providers.environment, path).await?
+            else {
+                return Ok(None);
+            };
+            let connection =
+                providers.environment.provider().connection(&repository.connection_id).await?;
+            Ok(Some((repository, connection.account.kind)))
         })
     }
 

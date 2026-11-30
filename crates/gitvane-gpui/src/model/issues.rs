@@ -324,21 +324,6 @@ impl ProviderEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum FailureKind {
-    Read,
-    Tracker(Discriminant<TrackerIssueListFailure>),
-}
-
-impl From<&SourceFailureReason> for FailureKind {
-    fn from(reason: &SourceFailureReason) -> Self {
-        match reason {
-            SourceFailureReason::Tracker(failure) => Self::Tracker(discriminant(failure)),
-            SourceFailureReason::Read(_) => Self::Read,
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct IssuesModel {
     provider_refresh: bool,
@@ -360,7 +345,8 @@ pub struct IssuesModel {
     provider_seen: BTreeSet<String>,
     tracker_sent: BTreeSet<IssueSource>,
     stale_reported: bool,
-    failures_reported: HashSet<(String, FailureKind)>,
+    failures_reported:
+        HashSet<(String, std::result::Result<Discriminant<TrackerIssueListFailure>, String>)>,
     provider_origin: Option<IssueOrigin>,
     tracker_cancelled: bool,
     cursor: Option<IssueTarget>,
@@ -584,14 +570,21 @@ impl IssuesModel {
         failures
             .into_iter()
             .filter(|failure| {
-                self.failures_reported
-                    .insert((failure.connection_id.clone(), FailureKind::from(&failure.reason)))
+                let kind = match &failure.reason {
+                    SourceFailureReason::Tracker(reason) => Ok(discriminant(reason)),
+                    SourceFailureReason::Read(text) => Err(text.clone()),
+                };
+                self.failures_reported.insert((failure.connection_id.clone(), kind))
             })
             .collect()
     }
 
     pub fn set_branches(&mut self, branches: Vec<String>) {
         self.branches = branches;
+    }
+
+    fn provider_shown(&self) -> bool {
+        self.provider_origin.is_none_or(|origin| self.source.is_none_or(|wanted| wanted == origin))
     }
 
     fn wants_provider(&self) -> bool {
@@ -656,10 +649,8 @@ impl IssuesModel {
         };
         let cursor = linked.next.clone()?;
         let blocked = self.provider_busy || self.provider_failed || self.provider_cancelled;
-        let shown = self
-            .provider_origin
-            .is_none_or(|origin| self.source.is_none_or(|wanted| wanted == origin));
-        (self.wants_provider() && shown && !blocked).then(|| self.start_provider(Some(cursor)))
+        (self.wants_provider() && self.provider_shown() && !blocked)
+            .then(|| self.start_provider(Some(cursor)))
     }
 
     fn start_provider(&mut self, cursor: Option<String>) -> (u64, Option<String>) {
@@ -860,7 +851,9 @@ impl IssuesModel {
     fn unsettled(&self) -> bool {
         let tracker = self.tracker_shown()
             && (self.status == LoadStatus::Failed || self.shown_cursor().next().is_some());
-        let provider = self.wants_provider() && (self.provider_failed || self.provider_more());
+        let provider = self.wants_provider()
+            && self.provider_shown()
+            && (self.provider_failed || self.provider_more());
         self.provider_pending() || tracker || provider
     }
 

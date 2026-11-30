@@ -212,7 +212,7 @@ impl RepositoryView {
     fn resolve_provider(&mut self, generation: u64, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let resolving = retry_superseded(move || runtime.linked_issue_provider(path.clone()));
+        let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
         self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(Some((repository, kind))) if view.issues.provider_current(generation) => {

@@ -52,21 +52,6 @@ pub const STACK_MERGE_MATCHED_COLUMNS: &[&str] = &["Branch commit", "Upstream co
 pub const STACK_MERGE_UNMATCHED_COLUMNS: &[&str] = &["Unmatched commits"];
 pub const STACK_UPSTREAM_REVIEW_TITLE: &str = "Upstream merge commits";
 
-pub fn stack_behind_detail(count: usize) -> String {
-    let pronoun = match count {
-        1 => "it",
-        _ => "them",
-    };
-    format!("Restack to rebase {pronoun}. A restore point is saved first.")
-}
-
-pub fn stack_behind(count: usize) -> String {
-    match count {
-        1 => "1 layer is behind its parent".to_owned(),
-        _ => format!("{count} layers are behind their parent"),
-    }
-}
-
 pub const STACK_UPSTREAM_NONE: &str = "No upstream merges found";
 pub const STACK_UPSTREAM_INCOMPLETE: &str = "The upstream merge check could not cover every branch";
 pub const STACK_SUBMIT_REJECTED: &str = "The submission was rejected";

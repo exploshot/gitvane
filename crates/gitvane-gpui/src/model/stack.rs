@@ -341,7 +341,6 @@ pub enum AttentionKind {
     Handoff,
     Upstream(Option<String>),
     Recovery,
-    Restack(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1388,10 +1387,6 @@ fn operation_status(operation: &StackOperation) -> StackChip {
     chip(operation_state_label(&operation.state), operation_tone(&operation.state))
 }
 
-fn needs_restack(outcome: &StackNodeOutcome) -> bool {
-    matches!(outcome, StackNodeOutcome::ParentMoved { .. } | StackNodeOutcome::ParentMerged { .. })
-}
-
 fn merge_grids(check: &StackUpstreamMergeCheck) -> (StackGrid, StackGrid) {
     let detail = check.banner.as_ref().and_then(|banner| merge_detail(&banner.plan.detection));
     let matched = StackGrid {
@@ -2262,22 +2257,7 @@ impl StackModel {
                 )],
             },
         });
-        let behind = data.selected.as_ref().map(|selected| (selected, self.behind_count(data)));
-        let restack = behind
-            .filter(|&(_, count)| count > 0 && self.preview.is_none() && self.submission.is_none())
-            .map(|(selected, count)| StackAttention {
-                kind: AttentionKind::Restack(selected.id.as_str().to_owned()),
-                entry: StackEntry {
-                    label: copy::stack_behind(count),
-                    detail: copy::stack_behind_detail(count),
-                    actions: vec![(StackAction::Preview, copy::STACK_ACTION_PREVIEW)],
-                },
-            });
-        self.import_entries().into_iter().chain(upstream).chain(recovery).chain(restack).collect()
-    }
-
-    fn behind_count(&self, data: &StackPanelData) -> usize {
-        data.reconciliations.iter().filter(|row| needs_restack(&row.outcome)).count()
+        self.import_entries().into_iter().chain(upstream).chain(recovery).collect()
     }
 
     fn import_entries(&self) -> Vec<StackAttention> {

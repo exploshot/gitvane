@@ -10,7 +10,6 @@ use crate::element_ids::{
 use crate::model::{AgentRunAction, AgentRunsModel, AgentsMode};
 use crate::molecules::selectable_tab;
 use crate::theme;
-use gpui_base::v_flex;
 
 fn mode_id(mode: AgentsMode) -> &'static str {
     match mode {
@@ -31,28 +30,24 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
             action_click(on_action, AgentRunAction::SetMode(target)),
         ))
     });
-    v_flex()
+    div()
+        .flex()
         .flex_none()
+        .items_center()
         .gap_2()
         .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(caps_title(copy::AGENT_RUNS_TITLE))
-                .child(meta_text(copy::agent_runs_active_count(model.active_count())))
-                .child(div().flex_1())
-                .children((mode == AgentsMode::Runs).then(|| {
-                    button(
-                        ButtonKind::Primary,
-                        AGENT_RUNS_NEW_ID,
-                        copy::AGENT_RUNS_NEW,
-                        !model.unavailable(),
-                        action_click(on_action, AgentRunAction::NewTask),
-                    )
-                })),
-        )
+        .child(caps_title(copy::AGENT_RUNS_TITLE))
+        .child(meta_text(copy::agent_runs_active_count(model.active_count())))
         .children(model.usage_text().map(meta_text))
+        .child(div().flex_1())
         .child(tabs)
+        .children((mode == AgentsMode::Runs).then(|| {
+            button(
+                ButtonKind::Primary,
+                AGENT_RUNS_NEW_ID,
+                copy::AGENT_RUNS_NEW,
+                !model.unavailable(),
+                action_click(on_action, AgentRunAction::NewTask),
+            )
+        }))
 }

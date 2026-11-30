@@ -9,6 +9,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, Stateful, WeakEntity,
     Window, div,
 };
+use gpui_base::v_flex;
 
 use super::settings::report_to;
 use crate::atoms::{ActionHandler, SearchInput, search_state, split_gutter, split_pane_handle};
@@ -1211,7 +1212,7 @@ impl Render for AgentsView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             );
-        match self.runs.mode() {
+        let body = match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
                 let mut panels = self.channel_panels(window, cx);
@@ -1244,10 +1245,9 @@ impl Render for AgentsView {
                     ))
                     .children(self.environment_confirmation(cx))
             }
-            AgentsMode::Map => self.map_surface(layout, &on_run_action, cx),
-            AgentsMode::Metrics => self.metrics_surface(layout, &on_run_action),
+            AgentsMode::Map => self.map_surface(layout, cx),
+            AgentsMode::Metrics => self.metrics_surface(layout),
             AgentsMode::Flows => {
-                let header = agent_mode_header(&self.runs, &on_run_action);
                 let panel = flow_side_panel(&self.model, now, &on_action);
                 let panel_handle = (panel.is_some()
                     && !self.model.panes().inspector().is_collapsed())
@@ -1256,7 +1256,7 @@ impl Render for AgentsView {
                     .size_full()
                     .child(
                         layout
-                            .child(flow_rail(&self.model, now, header, &flow_search, &on_action))
+                            .child(flow_rail(&self.model, now, &flow_search, &on_action))
                             .child(split_gutter(Some(rail_handle)))
                             .child(flow_workspace(&self.model, now, &designer, &on_action))
                             .children(
@@ -1271,6 +1271,10 @@ impl Render for AgentsView {
                     .children(flow_run_dialog(&self.model, &on_action))
                     .children(flow_decision_confirmation(&self.model, &on_action))
             }
-        }
+        };
+        v_flex()
+            .size_full()
+            .child(agent_mode_header(&self.runs, &on_run_action))
+            .child(div().flex_1().min_h_0().child(body))
     }
 }

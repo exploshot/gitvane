@@ -482,6 +482,7 @@ pub struct PanZoom {
     interaction: CanvasInteraction,
     content: Option<Rect>,
     fitted: Option<String>,
+    adjusted: bool,
     fit_max: f32,
 }
 
@@ -492,6 +493,7 @@ impl PanZoom {
             interaction: CanvasInteraction::default(),
             content: None,
             fitted: None,
+            adjusted: false,
             fit_max,
         }
     }
@@ -511,7 +513,14 @@ impl PanZoom {
         self.clamp();
     }
 
+    pub fn refit_unless_adjusted(&mut self) {
+        if !self.adjusted {
+            self.fitted = None;
+        }
+    }
+
     pub fn fit(&mut self) {
+        self.adjusted = false;
         if let Some(content) = self.content {
             self.viewport.fit_scaled(content, self.fit_max);
         }
@@ -524,11 +533,13 @@ impl PanZoom {
     }
 
     pub fn wheel(&mut self, delta_x: f32, delta_y: f32) {
+        self.adjusted = true;
         self.viewport.pan_by(delta_x, delta_y);
         self.clamp();
     }
 
     pub fn pinch(&mut self, delta: f32, pointer: Point2) {
+        self.adjusted = true;
         self.viewport.zoom_at(1.0 + delta, pointer, (FIT_MIN_SCALE, ZOOM_MAX_SCALE));
         self.clamp();
     }
@@ -545,6 +556,7 @@ impl PanZoom {
     pub fn drag_to(&mut self, point: Point2, pan: bool) -> Option<Point2> {
         let (dx, dy) = self.interaction.drag_to(point)?;
         if pan {
+            self.adjusted = true;
             self.viewport.pan_by(dx, dy);
             self.clamp();
         }
@@ -556,6 +568,7 @@ impl PanZoom {
     }
 
     pub fn jump_to(&mut self, world: Point2) {
+        self.adjusted = true;
         let half = (self.viewport.size.0 * HALF, self.viewport.size.1 * HALF);
         self.viewport.keep_under(half, world);
         self.clamp();

@@ -7,13 +7,10 @@ use shared_types::flow::FlowExecution;
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
-use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::model::{AgentRunAction, AgentsMode, FlowAction, MapTarget, metrics_view};
 use crate::molecules::agent_no_repository;
-use crate::organisms::{
-    CanvasAction, CanvasHandler, agent_map, agent_metrics, agent_mode_header, pan_zoom_action,
-};
+use crate::organisms::{CanvasAction, CanvasHandler, agent_map, agent_metrics, pan_zoom_action};
 use crate::runtime::RuntimeFuture;
 
 impl AgentsView {
@@ -54,7 +51,7 @@ impl AgentsView {
 
     fn map_canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
         if matches!(pan_zoom_action(&mut self.map.canvas, action), Some(CanvasAction::DragEnd)) {
-            let map = self.map.build(self.runs.runs());
+            let map = self.map.current(self.runs.runs());
             let target = self.map.end_drag(&map).cloned();
             self.open_map_target(target, cx);
         }
@@ -73,12 +70,7 @@ impl AgentsView {
         }
     }
 
-    pub(super) fn map_surface(
-        &mut self,
-        layout: Div,
-        on_run_action: &ActionHandler<AgentRunAction>,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn map_surface(&mut self, layout: Div, cx: &mut Context<Self>) -> Div {
         let body = if self.runs.unavailable() {
             agent_no_repository().flex_1()
         } else if !self.runs.loaded() {
@@ -88,29 +80,15 @@ impl AgentsView {
             let on_canvas: CanvasHandler = Rc::new(move |action, cx: &mut App| {
                 entity.update(cx, |view, cx| view.map_canvas_action(action, cx))
             });
-            let map = self.map.build(self.runs.runs());
+            let map = self.map.current(self.runs.runs());
             let area = self.map.bounds.get();
             self.map.settle((area.width, area.height), &map);
             agent_map(&map, &self.map, self.selected_run_id(), &self.canvas_focus, &on_canvas)
         };
-        self.surface(layout, on_run_action, body)
+        div().size_full().child(layout.child(body))
     }
 
-    pub(super) fn metrics_surface(
-        &self,
-        layout: Div,
-        on_run_action: &ActionHandler<AgentRunAction>,
-    ) -> Div {
-        self.surface(layout, on_run_action, agent_metrics(&metrics_view(&self.runs)))
-    }
-
-    fn surface(
-        &self,
-        layout: Div,
-        on_run_action: &ActionHandler<AgentRunAction>,
-        body: impl IntoElement,
-    ) -> Div {
-        let header = agent_mode_header(&self.runs, on_run_action);
-        div().size_full().child(layout.flex_col().child(header).child(body))
+    pub(super) fn metrics_surface(&self, layout: Div) -> Div {
+        div().size_full().child(layout.child(agent_metrics(&metrics_view(&self.runs))))
     }
 }

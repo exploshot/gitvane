@@ -2,7 +2,6 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, Entity, div, px, rgb};
 use gpui_component::input::InputState;
 
-use super::agent_mode_header;
 use crate::atoms::{
     ActionHandler, IconName, SurfaceVariant, action_click, input_field, skeleton_line, surface,
 };
@@ -125,7 +124,6 @@ pub fn agent_run_list(
         .flex_none()
         .h_full()
         .w(px(width_px))
-        .child(agent_mode_header(model, on_action))
         .child(
             div()
                 .px(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))

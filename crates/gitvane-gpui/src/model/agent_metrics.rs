@@ -21,11 +21,18 @@ pub const TILE_LABELS: [&str; 4] = [
 
 pub type KindRow = [String; 6];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Share {
+    Unmeasured,
+    Percent(u8),
+    OutOfRange,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DayRow {
     pub label: String,
     pub runs: u64,
-    pub percent: Option<u8>,
+    pub share: Share,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,22 +50,32 @@ pub enum MetricsView {
     Ready(MetricsReady),
 }
 
-fn percent(part: u64, whole: u64) -> Option<u8> {
-    part.saturating_mul(PERCENT_FULL)
-        .checked_div(whole)
-        .and_then(|value| u8::try_from(value.min(PERCENT_FULL)).ok())
+fn share(part: u64, whole: u64) -> Share {
+    match part.saturating_mul(PERCENT_FULL).checked_div(whole) {
+        None => Share::Unmeasured,
+        Some(value) => match u8::try_from(value.min(PERCENT_FULL)) {
+            Ok(percent) => Share::Percent(percent),
+            Err(_) => Share::OutOfRange,
+        },
+    }
 }
 
 fn success_text(completed: u64, finished: u64) -> String {
-    copy::or_not_reported(percent(completed, finished), copy::percent_label)
+    match share(completed, finished) {
+        Share::Percent(percent) => copy::percent_label(percent),
+        Share::Unmeasured => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
+        Share::OutOfRange => copy::AGENT_METRICS_OUT_OF_RANGE.to_owned(),
+    }
 }
 
 fn duration_text(stats: &AgentTypeRunStats) -> String {
-    let millis = stats
-        .total_duration_ms
-        .checked_div(stats.measured_duration_count)
-        .and_then(|millis| i64::try_from(millis).ok());
-    copy::or_not_reported(millis, |millis| elapsed_label(millis / MILLIS_PER_SECOND))
+    match stats.total_duration_ms.checked_div(stats.measured_duration_count) {
+        None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
+        Some(millis) => match i64::try_from(millis) {
+            Ok(millis) => elapsed_label(millis / MILLIS_PER_SECOND),
+            Err(_) => copy::AGENT_METRICS_OUT_OF_RANGE.to_owned(),
+        },
+    }
 }
 
 fn finished(stats: &AgentTypeRunStats) -> u64 {
@@ -93,28 +110,38 @@ fn day_of(run: &AgentRun) -> Option<NaiveDate> {
         .map(|started| started.with_timezone(&Local).date_naive())
 }
 
-fn days(runs: &[AgentRun]) -> Vec<DayRow> {
-    let mut counts: BTreeMap<NaiveDate, u64> = BTreeMap::new();
-    for day in runs.iter().filter_map(day_of) {
-        *counts.entry(day).or_default() += 1;
+fn days(runs: &[AgentRun], today: NaiveDate) -> Vec<DayRow> {
+    if runs.is_empty() {
+        return Vec::new();
     }
-    let recent: Vec<(NaiveDate, u64)> = counts
-        .into_iter()
-        .rev()
-        .take(theme::AGENT_METRICS_THROUGHPUT_DAYS)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    let peak = recent.iter().map(|(_, runs)| *runs).fold(0, u64::max);
-    recent
-        .into_iter()
-        .map(|(day, runs)| DayRow {
-            label: day.format(copy::AGENT_METRICS_DAY_FORMAT).to_string(),
-            runs,
-            percent: percent(runs, peak),
-        })
-        .collect()
+    let mut counts: BTreeMap<NaiveDate, u64> =
+        std::iter::successors(Some(today), NaiveDate::pred_opt)
+            .take(theme::AGENT_METRICS_THROUGHPUT_DAYS)
+            .map(|day| (day, 0))
+            .collect();
+    let mut undated = 0;
+    for run in runs {
+        match day_of(run) {
+            None => undated += 1,
+            Some(day) => {
+                if let Some(count) = counts.get_mut(&day) {
+                    *count += 1;
+                }
+            }
+        }
+    }
+    let peak = counts.values().copied().fold(0, u64::max);
+    let dated = counts.into_iter().map(|(day, runs)| DayRow {
+        label: day.format(copy::AGENT_METRICS_DAY_FORMAT).to_string(),
+        runs,
+        share: share(runs, peak),
+    });
+    let unknown = (undated > 0).then(|| DayRow {
+        label: copy::AGENT_METRICS_UNDATED.to_owned(),
+        runs: undated,
+        share: Share::Unmeasured,
+    });
+    dated.chain(unknown).collect()
 }
 
 pub fn metrics_view(model: &AgentRunsModel) -> MetricsView {
@@ -143,7 +170,7 @@ pub fn metrics_view(model: &AgentRunsModel) -> MetricsView {
                     .map(|(label, value)| tile(label, value))
                     .collect(),
                 kinds: rows.iter().map(kind_row).collect(),
-                days: days(model.runs()),
+                days: days(model.runs(), Local::now().date_naive()),
             })
         }
     }

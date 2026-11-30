@@ -1632,7 +1632,6 @@ pub fn dependency_status_id(surface: &str, key: &str) -> SharedString {
 pub const DEPENDENCY_REFRESH_ID: &str = "dependency-insights-refresh";
 pub const DEPENDENCY_SCAN_ID: &str = "dependency-insights-scan";
 pub const DEPENDENCY_SYNC_ID: &str = "dependency-insights-sync";
-pub const DEPENDENCY_ONLINE_PILL_ID: &str = "dependency-insights-online-pill";
 pub const DEPENDENCY_SETTINGS_ID: &str = "dependency-insights-settings";
 const DEPENDENCY_ROW_PREFIX: &str = "dependency-insights-row-";
 
@@ -1648,7 +1647,6 @@ pub const DEPENDENCIES_GROUP_SWITCH_ID: &str = "dependencies-group-switch";
 pub const DEPENDENCIES_COMPARE_SWITCH_ID: &str = "dependencies-compare-switch";
 pub const DEPENDENCIES_SCAN_MANIFESTS_ID: &str = "dependencies-scan-manifests";
 pub const DEPENDENCIES_REFRESH_ADVISORIES_ID: &str = "dependencies-refresh-advisories";
-pub const DEPENDENCIES_NOTICE_ACTION_ID: &str = "dependencies-notice-action";
 pub const DEPENDENCIES_CONFIG_OPEN_ID: &str = "dependencies-config-open";
 pub const DEPENDENCIES_CONFIG_SELECTOR: &str = "dependencies-config";
 pub const DEPENDENCIES_CONFIG_BODY_ID: &str = "dependencies-config-body";
@@ -1727,6 +1725,7 @@ pub const DEPENDENCIES_TABLE_ID: &str = "dependencies-table";
 pub const DEPENDENCIES_PART_HEADER: &str = "header";
 pub const DEPENDENCIES_PART_GROUP: &str = "group";
 pub const DEPENDENCIES_PART_MENU: &str = "menu";
+pub const DEPENDENCIES_PART_FACET_LABEL: &str = "facet-label";
 pub const DEPENDENCIES_PART_MENU_OPEN: &str = "menu-open";
 pub const DEPENDENCIES_PART_MENU_COPY: &str = "menu-copy";
 pub const DEPENDENCIES_PART_MENU_POLICY: &str = "menu-policy";

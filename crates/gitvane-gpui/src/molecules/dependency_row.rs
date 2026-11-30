@@ -40,11 +40,28 @@ const INVENTORY_COLUMNS: [DependencyColumn; 10] = [
     DependencyColumn::Current,
     DependencyColumn::Wanted,
     DependencyColumn::Latest,
-    DependencyColumn::Age,
     DependencyColumn::Update,
+    DependencyColumn::Age,
     DependencyColumn::Advisories,
     DependencyColumn::Status,
 ];
+
+const RELEASE_COLUMNS: [DependencyColumn; 4] = [
+    DependencyColumn::Wanted,
+    DependencyColumn::Latest,
+    DependencyColumn::Update,
+    DependencyColumn::Age,
+];
+
+fn inventory_columns(release_data: bool) -> impl Iterator<Item = DependencyColumn> {
+    INVENTORY_COLUMNS
+        .into_iter()
+        .filter(move |column| release_data || !RELEASE_COLUMNS.contains(column))
+}
+
+fn unassessed(row: &DependencyInventoryRowView) -> bool {
+    row.status.label == copy::DEPENDENCY_LABEL_OFFLINE
+}
 
 const DELTA_COLUMNS: [DependencyColumn; 6] = [
     DependencyColumn::Package,
@@ -134,6 +151,7 @@ fn advisory_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
     let severity =
         severity_badge(row.severity, Some(row.advisories)).filter(|_| row.advisories > 0);
     match severity {
+        None if unassessed(row) => frame.child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
         Some(pill) => frame.child(pill),
         None if row.advisories > 0 => frame.child(count_badge(row.advisories.to_string())),
         None => frame.child(mono_text(row.advisories.to_string(), palette.text_faint)),
@@ -155,7 +173,7 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
                 .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
         }
         DependencyColumn::Ecosystem => {
-            frame.child(div().child(outline_chip(row.ecosystem, row.ecosystem_tone)))
+            frame.child(div().flex().child(outline_chip(row.ecosystem, row.ecosystem_tone)))
         }
         DependencyColumn::Manifest => {
             frame.child(mono_text(SharedString::from(row.manifest.clone()), palette.text_muted))
@@ -180,9 +198,12 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
         )),
         DependencyColumn::Update => frame.child(row.update.map_or_else(
             || div().child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
-            |(label, tone)| div().child(tinted_badge(label, tone)),
+            |(label, tone)| div().flex().child(tinted_badge(label, tone)),
         )),
         DependencyColumn::Advisories => advisory_cell(frame.flex().items_center(), row),
+        DependencyColumn::Status if unassessed(row) => {
+            frame.child(meta_text(copy::DEPENDENCY_CELL_EMPTY))
+        }
         DependencyColumn::Status => {
             frame.child(dependency_status_pills(row.status, &row.status_note, None))
         }
@@ -247,6 +268,7 @@ fn menu_trigger(
 
 pub fn dependency_inventory_row(
     row: &DependencyInventoryRowView,
+    release_data: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let key = row.key;
@@ -255,7 +277,7 @@ pub fn dependency_inventory_row(
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             context(DependencyAction::OpenRowMenu(key), cx)
         })
-        .children(INVENTORY_COLUMNS.map(|column| cell(&inventory_spec(column), row)))
+        .children(inventory_columns(release_data).map(|column| cell(&inventory_spec(column), row)))
         .child(menu_trigger(row, on_action));
     let pressed = pressable(
         body,
@@ -276,13 +298,14 @@ pub fn dependency_inventory_row(
 
 pub fn dependency_table_header(
     sort: DependencySort,
+    release_data: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let palette = theme::palette();
     row_frame()
         .border_b_1()
         .border_color(rgb(palette.border))
-        .children(INVENTORY_COLUMNS.map(inventory_spec).map(|spec| {
+        .children(inventory_columns(release_data).map(inventory_spec).map(|spec| {
             let marker = (sort.column == spec.column).then(|| {
                 let name = if sort.ascending { IconName::ChevronUp } else { IconName::ChevronDown };
                 icon_sized(name, IconSize::Chip, palette.text_muted)

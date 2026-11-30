@@ -254,7 +254,7 @@ pub struct DependencyDetailView {
     pub summary: String,
     pub online: bool,
     pub rows: Vec<DependencyDetailRowView>,
-    pub comparison: Vec<String>,
+    pub comparison: Vec<(&'static str, Vec<String>)>,
     pub evidence: Vec<String>,
     pub corpus: Vec<String>,
     pub facts: Option<PackageFactsView>,
@@ -470,32 +470,35 @@ pub(super) fn detail_row(row: &DependencyInsight) -> DependencyDetailRowView {
     }
 }
 
-fn identifiers_line(label: &str, identifiers: &[AdvisoryIdentifier]) -> String {
-    copy::dependency_named_line(label, identifiers.iter().map(|id| id.primary.as_str()))
+fn identifier_items(identifiers: &[AdvisoryIdentifier]) -> Vec<String> {
+    identifiers.iter().map(|id| id.primary.clone()).collect()
 }
 
-fn identities_line(label: &str, identities: &[DependencyIdentity]) -> String {
-    copy::dependency_named_line(
-        label,
-        identities.iter().map(|identity| {
+fn identity_items(identities: &[DependencyIdentity]) -> Vec<String> {
+    identities
+        .iter()
+        .map(|identity| {
             copy::dependency_identity(
                 &identity.name,
                 &identity.manifest_path,
                 identity.source.name(),
             )
-        }),
-    )
+        })
+        .collect()
 }
 
-fn comparison_lines(comparison: &DependencyComparison) -> Vec<String> {
-    vec![
-        identifiers_line(copy::DEPENDENCY_INTRODUCED, &comparison.introduced),
-        identifiers_line(copy::DEPENDENCY_FIXED, &comparison.fixed),
-        identifiers_line(copy::DEPENDENCY_UNCHANGED, &comparison.unchanged),
-        identities_line(copy::DEPENDENCY_ADDED, &comparison.added),
-        identities_line(copy::DEPENDENCY_REMOVED, &comparison.removed),
-        identities_line(copy::DEPENDENCY_INCOMPARABLE, &comparison.incomparable),
+fn comparison_lines(comparison: &DependencyComparison) -> Vec<(&'static str, Vec<String>)> {
+    [
+        (copy::DEPENDENCY_INTRODUCED, identifier_items(&comparison.introduced)),
+        (copy::DEPENDENCY_FIXED, identifier_items(&comparison.fixed)),
+        (copy::DEPENDENCY_UNCHANGED, identifier_items(&comparison.unchanged)),
+        (copy::DEPENDENCY_ADDED, identity_items(&comparison.added)),
+        (copy::DEPENDENCY_REMOVED, identity_items(&comparison.removed)),
+        (copy::DEPENDENCY_INCOMPARABLE, identity_items(&comparison.incomparable)),
     ]
+    .into_iter()
+    .filter(|(_, items)| !items.is_empty())
+    .collect()
 }
 
 fn freshness_label(freshness: AdvisoryFreshness) -> &'static str {
@@ -1052,7 +1055,7 @@ impl InventoryData {
         view.manifests = self.manifests.len();
         view.omission = self.omission;
         view.online = !self.releases_offline;
-        view.advisories_offline = self.advisories_offline;
+        view.release_data = self.facts.iter().any(|facts| facts.release.is_some());
         view.advisories_status = if self.releases_offline {
             Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
         } else {
@@ -1289,7 +1292,7 @@ pub struct DependencyInventoryView {
     pub sort: DependencySort,
     pub omission: Option<&'static str>,
     pub online: bool,
-    pub advisories_offline: bool,
+    pub release_data: bool,
     pub advisories_status: Option<String>,
     pub manifests: usize,
     pub packages: usize,

@@ -1,17 +1,17 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
-use super::dependency_package_facts::{dependency_package_facts, lines};
+use super::dependency_package_facts::{comparison_section, dependency_package_facts, lines};
 use super::dependency_policy_form::PolicyHost;
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click,
-    badge, button, icon_button, mono_text, muted_text, outline_chip, pressable, section_title,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
+    icon_button, mono_text, muted_text, outline_chip, pressable, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_ORIGIN_ID, DEPENDENCY_DETAIL_CLOSE_ID, DEPENDENCY_DETAIL_SELECTOR,
-    DEPENDENCY_ONLINE_PILL_ID, DEPENDENCY_REFRESH_ID, DEPENDENCY_SCAN_ID, DEPENDENCY_SETTINGS_ID,
-    DEPENDENCY_SYNC_ID,
+    DEPENDENCY_REFRESH_ID, DEPENDENCY_SCAN_ID, DEPENDENCY_SETTINGS_ID, DEPENDENCY_SYNC_ID,
+    dependencies_part_id,
 };
 use crate::model::{
     DependencyAction, DependencyDeltaDetailView, DependencyDetailView, DependencyInventoryRowView,
@@ -35,19 +35,6 @@ fn origin_row(origin: &DependencyOriginView, on_action: &ActionHandler<Dependenc
         muted_text(line).into_any_element()
     };
     v_flex().child(section_title(copy::DEPENDENCY_ORIGIN_TITLE)).child(body)
-}
-
-fn online_pill(online: bool) -> impl IntoElement {
-    let (label, tone, tooltip) = if online {
-        (copy::DEPENDENCY_ONLINE_ON, BadgeTone::Success, copy::DEPENDENCY_ONLINE_ENABLED_TOOLTIP)
-    } else {
-        (copy::DEPENDENCY_ONLINE_OFF, BadgeTone::Neutral, copy::DEPENDENCY_ONLINE_DISABLED_TOOLTIP)
-    };
-    div()
-        .id(ElementId::from(DEPENDENCY_ONLINE_PILL_ID))
-        .debug_selector(|| DEPENDENCY_ONLINE_PILL_ID.to_owned())
-        .hint(tooltip)
-        .child(badge(label, tone))
 }
 
 fn chip_row(row: &DependencyInventoryRowView) -> Div {
@@ -76,10 +63,10 @@ fn close_button(on_action: &ActionHandler<DependencyAction>) -> impl IntoElement
     )
 }
 
-fn pane_frame() -> Stateful<Div> {
+fn pane_frame(name: &str) -> Stateful<Div> {
     div()
         .debug_selector(|| DEPENDENCY_DETAIL_SELECTOR.to_owned())
-        .id(DEPENDENCY_DETAIL_SELECTOR)
+        .id(dependencies_part_id(DEPENDENCY_DETAIL_SELECTOR, name))
         .flex()
         .flex_col()
         .gap_2()
@@ -99,7 +86,7 @@ pub fn dependency_delta_pane(
         .child(div().min_w_0().truncate().child(SharedString::from(view.name.clone())))
         .child(badge(view.kind.label(), view.kind.tone()))
         .child(div().ml_auto().child(close_button(on_action)));
-    pane_frame()
+    pane_frame(&view.name)
         .child(heading)
         .children(view.blocks.iter().map(|(title, entries)| lines(title, entries)))
 }
@@ -123,7 +110,6 @@ pub fn dependency_detail_pane(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(online_pill(view.online))
                 .child(icon_button(
                     DEPENDENCY_SETTINGS_ID,
                     IconName::Settings,
@@ -158,7 +144,7 @@ pub fn dependency_detail_pane(
             view.online,
             action_click(on_action, DependencyAction::SyncCorpus),
         ));
-    pane_frame()
+    pane_frame(&view.name)
         .child(heading)
         .children(view.row.as_ref().map(chip_row))
         .child(dependency_status_pills(
@@ -176,7 +162,7 @@ pub fn dependency_detail_pane(
                 .map(|(facts, host)| dependency_package_facts(facts, host, on_action)),
         )
         .children(view.rows.iter().map(dependency_entry))
-        .child(lines(copy::DEPENDENCY_COMPARE_TITLE, &view.comparison))
+        .children(comparison_section(&view.comparison))
         .child(lines(copy::DEPENDENCY_EVIDENCE_TITLE, &view.evidence))
         .child(lines(copy::DEPENDENCY_CORPUS_TITLE, &view.corpus))
 }

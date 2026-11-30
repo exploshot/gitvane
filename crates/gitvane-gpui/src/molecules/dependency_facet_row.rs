@@ -2,9 +2,13 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{
-    ActionHandler, IconName, IconSize, action_click, count_badge, icon_sized, pressable, tab_pill,
+    ActionHandler, IconName, IconSize, TooltipExt, action_click, count_badge, icon_sized,
+    pressable, tab_pill,
 };
-use crate::element_ids::{dependencies_chip_id, dependencies_facet_id};
+use crate::element_ids::{
+    DEPENDENCIES_PART_FACET_LABEL, dependencies_chip_id, dependencies_facet_id,
+    dependencies_part_id,
+};
 use crate::model::{DependencyAction, FacetRowView};
 use crate::theme;
 
@@ -24,7 +28,14 @@ pub fn dependency_facet_row(
         .gap_2()
         .text_sm()
         .child(icon_sized(glyph, IconSize::Tiny, colour))
-        .child(div().min_w_0().truncate().child(SharedString::from(row.label.clone())))
+        .child(
+            div()
+                .id(dependencies_part_id(DEPENDENCIES_PART_FACET_LABEL, row.value.slug()))
+                .min_w_0()
+                .truncate()
+                .hint(SharedString::from(row.label.clone()))
+                .child(SharedString::from(row.label.clone())),
+        )
         .child(div().ml_auto().child(count_badge(row.count.to_string())));
     pressable(
         body,

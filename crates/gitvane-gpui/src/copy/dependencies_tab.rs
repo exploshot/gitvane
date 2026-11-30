@@ -26,10 +26,6 @@ pub const DEPENDENCY_FACET_RELATION: &str = "Direct / transitive";
 pub const DEPENDENCY_FACET_UP_TO_DATE: &str = "Up to date";
 pub const DEPENDENCY_FACET_UNASSESSED: &str = "Not assessed";
 pub const DEPENDENCY_FACET_UNASSESSED_OFFLINE: &str = "Not assessed (offline)";
-pub const DEPENDENCY_CORPUS_ABSENT_NOTICE: &str =
-    "Advisories have not been downloaded yet, so vulnerabilities are not checked.";
-pub const DEPENDENCY_OFFLINE_NOTICE: &str =
-    "Online scanning is off, so advisories and releases are not checked.";
 pub const DEPENDENCY_FACET_UPDATE_TYPE: &str = "Update type";
 pub const DEPENDENCY_FACET_UPDATE_PATCH: &str = "Patch";
 pub const DEPENDENCY_FACET_UPDATE_MINOR: &str = "Minor";

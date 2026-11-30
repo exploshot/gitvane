@@ -8,8 +8,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID,
-    DEPENDENCIES_NOTICE_ACTION_ID, DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID,
-    DEPENDENCY_SURFACE_ROW, dependency_row_selector,
+    DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_SURFACE_ROW,
+    dependency_row_selector,
 };
 use crate::model::{
     DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyLineView,
@@ -102,7 +102,7 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             rows.iter().map(|row| dependency_delta_row(row, on_action).into_any_element()),
         ),
         DependencyInventoryBody::Rows { lines, total, first, .. } => table_body(
-            dependency_table_header(props.view.sort, on_action),
+            dependency_table_header(props.view.sort, props.view.release_data, on_action),
             props,
             *total,
             *first..*first + lines.len(),
@@ -111,7 +111,8 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
                     dependency_group_row(group, on_action).into_any_element()
                 }
                 DependencyLineView::Row(row) => {
-                    dependency_inventory_row(row, on_action).into_any_element()
+                    dependency_inventory_row(row, props.view.release_data, on_action)
+                        .into_any_element()
                 }
             }),
         ),
@@ -147,28 +148,7 @@ fn footer(view: &DependencyInventoryView) -> Div {
         .gap_4()
         .child(muted_text(copy::dependency_footer_count(shown, view.packages)))
         .child(muted_text(copy::DEPENDENCY_KEYBOARD_HINT))
-}
-
-fn assessment_notice(
-    view: &DependencyInventoryView,
-    on_action: &ActionHandler<DependencyAction>,
-) -> Div {
-    let (text, label, action) = if view.online {
-        (
-            copy::DEPENDENCY_CORPUS_ABSENT_NOTICE,
-            copy::DEPENDENCY_DATA_REFRESH_ADVISORIES,
-            DependencyAction::SyncCorpus,
-        )
-    } else {
-        (copy::DEPENDENCY_OFFLINE_NOTICE, copy::DEPENDENCY_SETTINGS, DependencyAction::OpenSettings)
-    };
-    div().flex().items_center().gap_2().child(muted_text(text)).child(button(
-        ButtonKind::Secondary,
-        DEPENDENCIES_NOTICE_ACTION_ID,
-        label,
-        true,
-        action_click(on_action, action),
-    ))
+        .children(view.omission.map(muted_text))
 }
 
 pub fn dependency_inventory_panel(
@@ -189,8 +169,6 @@ pub fn dependency_inventory_panel(
         .p(px(theme::PANEL_PADDING_X_PX))
         .child(toolbar)
         .child(dependency_chips(view, on_action))
-        .children(view.omission.map(muted_text))
-        .children(view.advisories_offline.then(|| assessment_notice(view, on_action)))
         .child(
             div()
                 .flex()

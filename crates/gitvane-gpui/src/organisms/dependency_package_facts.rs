@@ -32,6 +32,20 @@ pub(super) fn lines(title: &'static str, entries: &[String]) -> Div {
     )
 }
 
+pub(super) fn comparison_section(blocks: &[(&'static str, Vec<String>)]) -> Option<Div> {
+    (!blocks.is_empty()).then(|| {
+        v_flex().gap_1().child(caps_title(copy::DEPENDENCY_COMPARE_TITLE)).children(
+            blocks.iter().map(|(label, entries)| {
+                v_flex().gap_1().child(meta_text(*label)).children(
+                    entries.iter().map(|entry| {
+                        div().pl_2().child(muted_text(SharedString::from(entry.clone())))
+                    }),
+                )
+            }),
+        )
+    })
+}
+
 fn version_row(row: &VersionRowView) -> AnyElement {
     div()
         .flex()

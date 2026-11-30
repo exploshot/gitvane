@@ -14,7 +14,7 @@ use shared_types::{
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
 };
 
-use super::agent_task_draft::{ReviewTargetKind, TaskField, TaskKind};
+use super::agent_task_draft::{TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -439,7 +439,6 @@ pub enum AgentRunAction {
     NewTask,
     EditTask(TaskField, String),
     SetTaskKind(TaskKind),
-    SetReviewTargetKind(ReviewTargetKind),
     SubmitTask,
     CloseTask,
 }
@@ -532,7 +531,8 @@ pub struct AgentRunsModel {
     confirm: Option<(AgentRunId, RunControl)>,
     leases: Vec<AgentWorktreeLease>,
     stats: Option<RepositoryAgentRunStatsOutcome>,
-    metrics: HashMap<AgentRunId, AgentRunMetrics>,
+    metrics: HashMap<AgentRunId, (u64, AgentRunMetrics)>,
+    metrics_ticket: u64,
     loaded: bool,
     unavailable: bool,
 }
@@ -555,6 +555,7 @@ impl Default for AgentRunsModel {
             leases: Vec::new(),
             stats: None,
             metrics: HashMap::new(),
+            metrics_ticket: 0,
             loaded: false,
             unavailable: false,
         }
@@ -573,7 +574,7 @@ pub fn run_title(run: &AgentRun) -> String {
 }
 
 fn optional_text(value: Option<&String>) -> String {
-    value.map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), |text| escape_control(text))
+    copy::or_not_reported(value, |text| escape_control(text))
 }
 
 fn state_reason(run: &AgentRun) -> String {
@@ -595,6 +596,25 @@ fn matches_query(run: &AgentRun, needle: &str) -> bool {
 
 pub(super) fn sum_reported(values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
     values.flatten().reduce(u64::saturating_add)
+}
+
+fn progress_label(progress: RunProgress) -> String {
+    match progress {
+        RunProgress::Steps { completed, total } => {
+            copy::agent_runs_progress_steps(completed, total)
+        }
+        RunProgress::Unknown => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
+    }
+}
+
+fn tokens_label(tokens: RunTokenUsage) -> String {
+    let total = match tokens {
+        RunTokenUsage::Reported { input_tokens, output_tokens, .. } => {
+            sum_reported([input_tokens, output_tokens].into_iter())
+        }
+        RunTokenUsage::NotReported => None,
+    };
+    copy::or_not_reported(total, copy::agent_runs_tokens)
 }
 
 pub(super) fn usage_totals(rows: &[AgentTypeRunStats]) -> (Option<u64>, Option<u64>) {
@@ -837,42 +857,31 @@ impl AgentRunsModel {
         self.upsert(run);
     }
 
-    pub fn apply_metrics(&mut self, metrics: Vec<(AgentRunId, AgentRunMetrics)>) {
-        self.metrics = metrics.into_iter().collect();
+    pub fn next_metrics_ticket(&mut self) -> u64 {
+        self.metrics_ticket += 1;
+        self.metrics_ticket
     }
 
-    pub fn merge_metrics(&mut self, metrics: Vec<(AgentRunId, AgentRunMetrics)>) {
-        self.metrics.extend(metrics);
+    pub fn apply_metrics(&mut self, ticket: u64, metrics: Vec<(AgentRunId, AgentRunMetrics)>) {
+        let listed: HashSet<AgentRunId> = metrics.iter().map(|(run_id, _)| *run_id).collect();
+        self.metrics.retain(|run_id, _| listed.contains(run_id));
+        self.merge_metrics(ticket, metrics);
+    }
+
+    pub fn merge_metrics(&mut self, ticket: u64, metrics: Vec<(AgentRunId, AgentRunMetrics)>) {
+        for (run_id, value) in metrics {
+            if self.metrics.get(&run_id).is_none_or(|(held, _)| *held <= ticket) {
+                self.metrics.insert(run_id, (ticket, value));
+            }
+        }
     }
 
     fn progress_of(&self, run_id: AgentRunId) -> RunProgress {
-        self.metrics.get(&run_id).map_or(RunProgress::Unknown, |metrics| metrics.progress)
+        self.metrics.get(&run_id).map_or(RunProgress::Unknown, |(_, metrics)| metrics.progress)
     }
 
-    fn tokens_text(&self, run_id: AgentRunId) -> String {
-        let reported = self.metrics.get(&run_id).map(|metrics| metrics.tokens);
-        match reported {
-            Some(RunTokenUsage::Reported {
-                input_tokens,
-                output_tokens,
-                cached_input_tokens,
-                cache_creation_input_tokens,
-            }) => sum_reported([input_tokens, output_tokens].into_iter())
-                .or_else(|| {
-                    sum_reported([cached_input_tokens, cache_creation_input_tokens].into_iter())
-                })
-                .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), copy::agent_runs_tokens),
-            Some(RunTokenUsage::NotReported) | None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
-        }
-    }
-
-    fn progress_text(&self, run_id: AgentRunId) -> String {
-        match self.progress_of(run_id) {
-            RunProgress::Steps { completed, total } => {
-                copy::agent_runs_progress_steps(completed, total)
-            }
-            RunProgress::Unknown => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
-        }
+    fn tokens_of(&self, run_id: AgentRunId) -> RunTokenUsage {
+        self.metrics.get(&run_id).map_or(RunTokenUsage::NotReported, |(_, metrics)| metrics.tokens)
     }
 
     pub fn selected_progress(&self) -> Option<RunProgress> {
@@ -883,7 +892,7 @@ impl AgentRunsModel {
         if self.selected != Some(detail.run.run_id) {
             return;
         }
-        self.metrics.insert(detail.run.run_id, detail.metrics);
+        self.metrics.insert(detail.run.run_id, (self.metrics_ticket, detail.metrics));
         self.upsert(detail.run.clone());
         self.detail = Some(detail);
     }
@@ -1117,8 +1126,8 @@ impl AgentRunsModel {
                 copy::agent_runs_isolation_pair(isolation_label(run.required_isolation), actual),
             ),
             fact(copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
-            fact(copy::AGENT_RUN_FACT_PROGRESS, self.progress_text(run.run_id)),
-            fact(copy::AGENT_RUN_FACT_TOKENS, self.tokens_text(run.run_id)),
+            fact(copy::AGENT_RUN_FACT_PROGRESS, progress_label(self.progress_of(run.run_id))),
+            fact(copy::AGENT_RUN_FACT_TOKENS, tokens_label(self.tokens_of(run.run_id))),
             fact(copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
         ];
         [kind, repository].into_iter().chain(flow).chain(trailing).collect()

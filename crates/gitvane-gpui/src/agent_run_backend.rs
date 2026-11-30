@@ -99,18 +99,19 @@ impl AgentRunBackend {
 
     pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
         self.with_engine(move |engine| async move {
-            let head = engine.head_oid(path.clone()).await?;
-            let services = engine.agent_run_services()?;
             let repository = path
                 .to_str()
+                .map(str::to_owned)
                 .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            let head = engine.head_oid(path).await?;
+            let services = engine.agent_run_services()?;
             let TaskSubmission { title, instructions, review } = submission;
             let request = match review {
                 Some(target) => {
                     review_run_request(
-                        &engine.session(),
+                        &engine.session,
                         &services,
-                        repository,
+                        &repository,
                         &head,
                         &target,
                         &title,
@@ -118,7 +119,7 @@ impl AgentRunBackend {
                     )
                     .await?
                 }
-                None => author_run_request(&services, repository, &head, &title, &instructions)?,
+                None => author_run_request(&services, &repository, &head, &title, &instructions)?,
             };
             submit_agent_run(&services, request).await
         })

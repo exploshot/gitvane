@@ -7,6 +7,10 @@ pub fn agent_runs_active_count(count: usize) -> String {
     format!("{count} active")
 }
 
+pub fn or_not_reported<T>(value: Option<T>, text: impl FnOnce(T) -> String) -> String {
+    value.map_or_else(|| AGENT_RUNS_NOT_REPORTED.to_owned(), text)
+}
+
 pub fn agent_runs_progress_steps(completed: u32, total: u32) -> String {
     format!("{completed} of {total} steps")
 }

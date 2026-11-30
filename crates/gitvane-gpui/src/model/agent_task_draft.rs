@@ -12,18 +12,24 @@ pub enum TaskField {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TaskKind {
-    #[default]
-    Feature,
-    Reviewer,
-    Conflict,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ReviewTargetKind {
     #[default]
     Branch,
     CommitRange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TaskKind {
+    #[default]
+    Feature,
+    Reviewer(ReviewTargetKind),
+    Conflict,
+}
+
+impl TaskKind {
+    pub fn same_row(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -64,7 +70,7 @@ pub const TASK_KINDS: [TaskKindOption; 3] = [
         enabled: true,
     },
     TaskKindOption {
-        kind: TaskKind::Reviewer,
+        kind: TaskKind::Reviewer(ReviewTargetKind::Branch),
         slug: "reviewer",
         label: copy::AGENT_RUN_KIND_REVIEWER,
         detail: copy::AGENT_TASK_KIND_REVIEWER_DETAIL,
@@ -92,7 +98,6 @@ const TASK_FIELD_COUNT: usize = TaskField::ReviewHead as usize + 1;
 pub struct AgentTaskDraft {
     fields: [String; TASK_FIELD_COUNT],
     kind: TaskKind,
-    review_target_kind: ReviewTargetKind,
     pending: bool,
 }
 
@@ -106,17 +111,9 @@ impl AgentTaskDraft {
     }
 
     pub fn set_kind(&mut self, kind: TaskKind) {
-        if TASK_KINDS.iter().any(|option| option.kind == kind && option.enabled) {
+        if TASK_KINDS.iter().any(|option| option.kind.same_row(kind) && option.enabled) {
             self.kind = kind;
         }
-    }
-
-    pub fn review_target_kind(&self) -> ReviewTargetKind {
-        self.review_target_kind
-    }
-
-    pub fn set_review_target_kind(&mut self, mode: ReviewTargetKind) {
-        self.review_target_kind = mode;
     }
 
     pub fn set_pending(&mut self, pending: bool) {
@@ -146,17 +143,15 @@ impl AgentTaskDraft {
     }
 
     fn review_target(&self) -> Option<ReviewTarget> {
-        match (self.kind, self.review_target_kind) {
-            (TaskKind::Reviewer, ReviewTargetKind::Branch) => {
+        match self.kind {
+            TaskKind::Reviewer(ReviewTargetKind::Branch) => {
                 Some(ReviewTarget::Branch { name: self.trimmed(TaskField::ReviewBranch) })
             }
-            (TaskKind::Reviewer, ReviewTargetKind::CommitRange) => {
-                Some(ReviewTarget::CommitRange {
-                    base_oid: self.trimmed(TaskField::ReviewBase),
-                    head_oid: self.trimmed(TaskField::ReviewHead),
-                })
-            }
-            _ => None,
+            TaskKind::Reviewer(ReviewTargetKind::CommitRange) => Some(ReviewTarget::CommitRange {
+                base_oid: self.trimmed(TaskField::ReviewBase),
+                head_oid: self.trimmed(TaskField::ReviewHead),
+            }),
+            TaskKind::Feature | TaskKind::Conflict => None,
         }
     }
 

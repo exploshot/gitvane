@@ -50,19 +50,15 @@ fn percent(part: u64, whole: u64) -> Option<u8> {
 }
 
 fn success_text(completed: u64, finished: u64) -> String {
-    percent(completed, finished)
-        .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), copy::percent_label)
+    copy::or_not_reported(percent(completed, finished), copy::percent_label)
 }
 
 fn duration_text(stats: &AgentTypeRunStats) -> String {
-    stats
+    let millis = stats
         .total_duration_ms
         .checked_div(stats.measured_duration_count)
-        .and_then(|millis| i64::try_from(millis).ok())
-        .map_or_else(
-            || copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
-            |millis| elapsed_label(millis / MILLIS_PER_SECOND),
-        )
+        .and_then(|millis| i64::try_from(millis).ok());
+    copy::or_not_reported(millis, |millis| elapsed_label(millis / MILLIS_PER_SECOND))
 }
 
 fn finished(stats: &AgentTypeRunStats) -> u64 {
@@ -70,11 +66,11 @@ fn finished(stats: &AgentTypeRunStats) -> u64 {
 }
 
 fn tokens_text(tokens: Option<u64>) -> String {
-    tokens.map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), group_thousands)
+    copy::or_not_reported(tokens, group_thousands)
 }
 
 fn cost_text(micros: Option<u64>) -> String {
-    micros.map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), copy::agent_runs_cost_usd)
+    copy::or_not_reported(micros, copy::agent_runs_cost_usd)
 }
 
 fn kind_row(stats: &AgentTypeRunStats) -> KindRow {

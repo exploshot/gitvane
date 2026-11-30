@@ -264,10 +264,10 @@ fn pills(row: &DashboardPullRequestRow) -> Vec<PillView> {
     let draft = inbox.is_draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
     let decision = inbox.pull_request.review_decision.map(decision_pill);
     let ci = inbox.ci_status.clone().map(ci_pill);
-    let size = if inbox.change_size_too_large {
-        Some(PillView::new(copy::PR_CHANGE_SIZE_TOO_LARGE, BadgeTone::Warning))
-    } else if let Some((additions, deletions)) = inbox.additions.zip(inbox.deletions) {
+    let size = if let Some((additions, deletions)) = inbox.additions.zip(inbox.deletions) {
         Some(PillView::new(copy::pr_change_size(additions, deletions), BadgeTone::Neutral))
+    } else if inbox.change_size_too_large {
+        Some(PillView::new(copy::PR_CHANGE_SIZE_TOO_LARGE, BadgeTone::Warning))
     } else {
         inbox
             .changes_count

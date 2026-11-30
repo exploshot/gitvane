@@ -7,6 +7,10 @@ pub fn agent_runs_active_count(count: usize) -> String {
     format!("{count} active")
 }
 
+pub fn agent_runs_progress_steps(completed: u32, total: u32) -> String {
+    format!("{completed} of {total} steps")
+}
+
 pub fn agent_runs_tokens(tokens: u64) -> String {
     format!("{tokens} tokens")
 }
@@ -104,6 +108,8 @@ pub const AGENT_RUN_FACT_ATTEMPT: &str = "Attempt";
 pub const AGENT_RUN_FACT_STARTED: &str = "Started";
 pub const AGENT_RUN_FACT_FLOW: &str = "Flow";
 pub const AGENT_RUN_FACT_UPDATED: &str = "Updated";
+pub const AGENT_RUN_FACT_PROGRESS: &str = "Progress";
+pub const AGENT_RUN_FACT_TOKENS: &str = "Tokens";
 pub const AGENT_RUN_NO_LEASE: &str = "No lease";
 
 pub fn agent_runs_lease_holder(owner: &str, task: &str) -> String {
@@ -149,6 +155,7 @@ pub const AGENT_RUNS_ARTIFACT_STALE: &str = "Artifact chunk arrived out of order
 pub const AGENT_RUNS_ARTIFACT_NOT_TEXT: &str = "Artifact is not valid text";
 
 pub const AGENT_RUNS_LOAD_GROUP: &str = "agent-runs-load";
+pub const AGENT_RUNS_METRICS_GROUP: &str = "agent-runs-metrics";
 pub const AGENT_RUNS_CONTROL_GROUP: &str = "agent-runs-control";
 pub const AGENT_RUNS_START_GROUP: &str = "agent-runs-start";
 pub const AGENT_RUNS_DECIDE_GROUP: &str = "agent-runs-decide";

@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, ScrollHandle, SharedString, deferred, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, SurfaceVariant, action_click, badge, button, muted_text,
-    pressable, section_title, surface,
+    pressable, progress_bar, section_title, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,7 +19,7 @@ use crate::model::{
 };
 use crate::molecules::{
     LogLine, agent_no_repository, centred_empty_state, inspector_field_row,
-    inspector_mono_field_row, log_box, selectable_tab, timeline_rows,
+    inspector_mono_field_row, labelled_row, log_box, selectable_tab, timeline_rows,
 };
 use crate::organisms::{discard_confirmation, modal_frame};
 use crate::theme;
@@ -103,6 +103,21 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
                     )
                 });
                 inspector_field_row(fact.label, fact.value, open)
+            } else if fact.label == copy::AGENT_RUN_FACT_PROGRESS {
+                labelled_row(
+                    fact.label,
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().min_w_0().truncate().child(SharedString::from(fact.value)))
+                        .children(
+                            model
+                                .selected_progress()
+                                .and_then(|progress| progress.percent())
+                                .map(progress_bar),
+                        ),
+                )
             } else {
                 inspector_field_row(fact.label, fact.value, None)
             }

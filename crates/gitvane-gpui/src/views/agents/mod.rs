@@ -65,6 +65,7 @@ pub struct AgentsView {
     poll_in_flight: bool,
     rerun_pending: bool,
     reload: ReloadState,
+    reload_generation: u64,
     epoch: u64,
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
@@ -104,6 +105,7 @@ impl AgentsView {
             poll_in_flight: false,
             rerun_pending: false,
             reload: ReloadState::default(),
+            reload_generation: 0,
             epoch: 0,
             messages,
             jobs,
@@ -221,7 +223,9 @@ impl AgentsView {
                             if job.reload {
                                 view.reload.failed(Instant::now());
                             }
-                            view.release_task();
+                            if !job.keeps_task {
+                                view.release_task();
+                            }
                             if let Some(failed) = job.failed {
                                 failed(view);
                             }
@@ -250,23 +254,48 @@ impl AgentsView {
         if self.reload.in_flight() {
             return;
         }
+        self.reload_generation += 1;
         let backend = self.runs_backend.clone();
         let work: RuntimeFuture<_> = Box::pin(async move {
             let page = backend.list(key.clone()).await?;
+            let run_ids = page.rows().iter().map(|run| run.run_id).collect();
+            let metrics = backend.metrics(key.clone(), run_ids).await?;
             let leases = backend.leases(path).await?;
             let stats = backend.stats(key).await?;
-            Ok((page, leases, stats))
+            Ok((page, metrics, leases, stats))
         });
         self.runs_job(
             RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUNS)).reloading(),
             work,
-            |view, (page, leases, stats), cx| {
+            |view, (page, metrics, leases, stats), cx| {
                 view.runs.apply_page(page);
+                view.runs.apply_metrics(metrics);
                 view.runs.apply_leases(leases);
                 view.runs.apply_stats(stats);
                 view.publish_attention(cx);
                 if let Some(run_id) = view.selected_run_id() {
                     view.load_detail(run_id, false, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn refresh_metrics(&mut self, run_ids: Vec<AgentRunId>, cx: &mut Context<Self>) {
+        let Some(key) = self.repository_key() else {
+            return;
+        };
+        if run_ids.is_empty() {
+            return;
+        }
+        let work = self.runs_backend.metrics(key, run_ids);
+        let generation = self.reload_generation;
+        self.runs_job(
+            RunsJob::refreshing(None),
+            work,
+            move |view, metrics, _| {
+                if view.reload_generation == generation {
+                    view.runs.merge_metrics(metrics);
                 }
             },
             cx,
@@ -396,9 +425,10 @@ impl AgentsView {
                         match view.runs.apply_replay(&replay) {
                             ReplayOutcome::Reload => view.reload_runs(cx),
                             ReplayOutcome::Refresh(ids) => {
-                                if let Some(run_id) = view.selected_run_id()
-                                    && ids.contains(&run_id)
-                                {
+                                let selected =
+                                    view.selected_run_id().filter(|run_id| ids.contains(run_id));
+                                view.refresh_metrics(ids, cx);
+                                if let Some(run_id) = selected {
                                     view.load_detail(run_id, false, cx);
                                     view.channel_tab_opened(cx);
                                 }
@@ -533,6 +563,8 @@ impl AgentsView {
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
             AgentRunAction::NewTask => self.task = Some(AgentTaskDraft::blank()),
             AgentRunAction::EditTask(field, text) => self.edit_task(field, text),
+            AgentRunAction::SetTaskKind(kind) => self.set_task_kind(kind),
+            AgentRunAction::SetReviewTargetKind(mode) => self.set_review_target_kind(mode),
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::CloseTask => self.task = None,
         }

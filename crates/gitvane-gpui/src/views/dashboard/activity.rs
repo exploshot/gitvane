@@ -2,9 +2,7 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, SharedString, div, px};
 
 use super::DashboardView;
-use crate::atoms::{
-    SurfaceVariant, badge, meta_text, progress_bar, progress_bar_indeterminate, surface,
-};
+use crate::atoms::{SurfaceVariant, badge, meta_text, progress_bar, surface};
 use crate::copy;
 use crate::element_ids::ACTIVITY_PANEL_SELECTOR;
 use crate::model::{MultiplanChoice, QueueTarget, RunRow, SourceState};
@@ -61,7 +59,7 @@ impl DashboardView {
                     .items_center()
                     .gap_2()
                     .child(badge(run.state_label, run.tone))
-                    .when(run.progress, |row| row.child(progress_bar_indeterminate()))
+                    .children(run.progress.percent().map(progress_bar))
                     .child(meta_text(SharedString::from(run.age.clone())));
                 activity_row(
                     RUN_SLUG,

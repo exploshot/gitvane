@@ -11,8 +11,10 @@ pub use account_registry::{
 pub mod agent_bus;
 pub mod agent_history;
 pub mod agent_lease;
+pub mod agent_run_metrics;
 pub mod agent_runtime;
 pub mod conflict_agent;
+pub mod review_target;
 pub use conflict_agent::{
     ConflictAgentBundle, ConflictAgentDraft, ConflictAgentLane, ConflictAgentNodeIdentity,
     ConflictAgentPath, ConflictAgentProposal, ConflictAgentStages,

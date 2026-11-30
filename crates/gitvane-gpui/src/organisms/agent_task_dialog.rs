@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString, deferred};
+use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, SurfaceVariant, action_click, button, dialog_actions, edit_action,
@@ -10,19 +11,33 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_INSTRUCTIONS_ID,
-    AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
+    AGENT_TASK_BASE_ID, AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_SELECTOR,
+    AGENT_TASK_HEAD_ID, AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID,
+    agent_task_kind_id,
 };
-use crate::model::{AgentRunAction, AgentTaskDraft, TASK_KINDS, TaskField, TaskKindOption};
+use crate::model::{
+    AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, TASK_KINDS, TaskField,
+    TaskKind, TaskKindOption,
+};
 use crate::molecules::{disabled_radio_row, inspector_field_row, labeled_input, radio_row};
 use crate::organisms::{FocusTrap, modal_frame_sized};
 use crate::theme;
 
-fn kind_row(option: &TaskKindOption) -> gpui::Stateful<Div> {
+fn kind_row(
+    option: &TaskKindOption,
+    draft: &AgentTaskDraft,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> gpui::Stateful<Div> {
     let id = agent_task_kind_id(option.slug);
     let detail = SharedString::from(option.detail);
     if option.enabled {
-        radio_row(id, option.label, Some(detail), true, Box::new(|_, _, _| {}))
+        radio_row(
+            id,
+            option.label,
+            Some(detail),
+            draft.kind() == option.kind,
+            Box::new(action_click(on_action, AgentRunAction::SetTaskKind(option.kind))),
+        )
     } else {
         disabled_radio_row(id, option.label, detail)
     }
@@ -49,6 +64,69 @@ fn task_field(
     )
 }
 
+fn target_field(
+    draft: &AgentTaskDraft,
+    id: &'static str,
+    label: &'static str,
+    placeholder: &'static str,
+    field: TaskField,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Div {
+    labeled_input(
+        label,
+        text_input(
+            id,
+            draft.text(field),
+            placeholder,
+            edit_action(on_action, move |text| AgentRunAction::EditTask(field, text)),
+        ),
+    )
+}
+
+fn review_target_picker(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
+    let fields = match draft.review_target_kind() {
+        ReviewTargetKind::Branch => v_flex().child(target_field(
+            draft,
+            AGENT_TASK_BRANCH_ID,
+            copy::AGENT_TASK_BRANCH_LABEL,
+            copy::AGENT_TASK_BRANCH_PLACEHOLDER,
+            TaskField::ReviewBranch,
+            on_action,
+        )),
+        ReviewTargetKind::CommitRange => v_flex()
+            .gap_2()
+            .child(target_field(
+                draft,
+                AGENT_TASK_BASE_ID,
+                copy::AGENT_TASK_BASE_LABEL,
+                copy::AGENT_TASK_OID_PLACEHOLDER,
+                TaskField::ReviewBase,
+                on_action,
+            ))
+            .child(target_field(
+                draft,
+                AGENT_TASK_HEAD_ID,
+                copy::AGENT_TASK_HEAD_LABEL,
+                copy::AGENT_TASK_OID_PLACEHOLDER,
+                TaskField::ReviewHead,
+                on_action,
+            )),
+    };
+    v_flex()
+        .gap_2()
+        .child(section_title(copy::AGENT_TASK_TARGET_LABEL))
+        .children(REVIEW_TARGET_KINDS.iter().map(|option| {
+            radio_row(
+                agent_task_kind_id(option.slug),
+                option.label,
+                None,
+                draft.review_target_kind() == option.mode,
+                Box::new(action_click(on_action, AgentRunAction::SetReviewTargetKind(option.mode))),
+            )
+        }))
+        .child(fields)
+}
+
 fn task_panel(
     draft: &AgentTaskDraft,
     repository: &Path,
@@ -63,7 +141,10 @@ fn task_panel(
             repository.display().to_string(),
             None,
         ))
-        .children(TASK_KINDS.iter().map(kind_row))
+        .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
+        .children(
+            (draft.kind() == TaskKind::Reviewer).then(|| review_target_picker(draft, on_action)),
+        )
         .child(task_field(
             draft,
             AGENT_TASK_TITLE_ID,

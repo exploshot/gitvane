@@ -1,9 +1,10 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use shared_errors::{Error, Result};
 use shared_types::agent_history::{
     AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
+use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
@@ -13,7 +14,7 @@ use shared_types::{
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
 };
 
-use super::agent_task_draft::TaskField;
+use super::agent_task_draft::{ReviewTargetKind, TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -437,6 +438,8 @@ pub enum AgentRunAction {
     LoadMoreArtifact,
     NewTask,
     EditTask(TaskField, String),
+    SetTaskKind(TaskKind),
+    SetReviewTargetKind(ReviewTargetKind),
     SubmitTask,
     CloseTask,
 }
@@ -481,7 +484,7 @@ pub struct PendingConfirmation {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRow {
-    pub progress: bool,
+    pub progress: RunProgress,
     pub id: AgentRunId,
     pub title: String,
     pub subtitle: String,
@@ -529,6 +532,7 @@ pub struct AgentRunsModel {
     confirm: Option<(AgentRunId, RunControl)>,
     leases: Vec<AgentWorktreeLease>,
     stats: Option<RepositoryAgentRunStatsOutcome>,
+    metrics: HashMap<AgentRunId, AgentRunMetrics>,
     loaded: bool,
     unavailable: bool,
 }
@@ -550,6 +554,7 @@ impl Default for AgentRunsModel {
             confirm: None,
             leases: Vec::new(),
             stats: None,
+            metrics: HashMap::new(),
             loaded: false,
             unavailable: false,
         }
@@ -573,17 +578,6 @@ fn optional_text(value: Option<&String>) -> String {
 
 fn state_reason(run: &AgentRun) -> String {
     run.failure.as_ref().map_or_else(|| run_state_label(run.state).to_owned(), failure_line)
-}
-
-fn shows_progress(state: RunState) -> bool {
-    matches!(
-        state,
-        RunState::Preparing
-            | RunState::Running
-            | RunState::Pausing
-            | RunState::Cancelling
-            | RunState::Idle
-    )
 }
 
 fn matches_query(run: &AgentRun, needle: &str) -> bool {
@@ -843,10 +837,53 @@ impl AgentRunsModel {
         self.upsert(run);
     }
 
+    pub fn apply_metrics(&mut self, metrics: Vec<(AgentRunId, AgentRunMetrics)>) {
+        self.metrics = metrics.into_iter().collect();
+    }
+
+    pub fn merge_metrics(&mut self, metrics: Vec<(AgentRunId, AgentRunMetrics)>) {
+        self.metrics.extend(metrics);
+    }
+
+    fn progress_of(&self, run_id: AgentRunId) -> RunProgress {
+        self.metrics.get(&run_id).map_or(RunProgress::Unknown, |metrics| metrics.progress)
+    }
+
+    fn tokens_text(&self, run_id: AgentRunId) -> String {
+        let reported = self.metrics.get(&run_id).map(|metrics| metrics.tokens);
+        match reported {
+            Some(RunTokenUsage::Reported {
+                input_tokens,
+                output_tokens,
+                cached_input_tokens,
+                cache_creation_input_tokens,
+            }) => sum_reported([input_tokens, output_tokens].into_iter())
+                .or_else(|| {
+                    sum_reported([cached_input_tokens, cache_creation_input_tokens].into_iter())
+                })
+                .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), copy::agent_runs_tokens),
+            Some(RunTokenUsage::NotReported) | None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
+        }
+    }
+
+    fn progress_text(&self, run_id: AgentRunId) -> String {
+        match self.progress_of(run_id) {
+            RunProgress::Steps { completed, total } => {
+                copy::agent_runs_progress_steps(completed, total)
+            }
+            RunProgress::Unknown => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
+        }
+    }
+
+    pub fn selected_progress(&self) -> Option<RunProgress> {
+        self.selected.map(|run_id| self.progress_of(run_id))
+    }
+
     pub fn apply_detail(&mut self, detail: AgentRunDetail) {
         if self.selected != Some(detail.run.run_id) {
             return;
         }
+        self.metrics.insert(detail.run.run_id, detail.metrics);
         self.upsert(detail.run.clone());
         self.detail = Some(detail);
     }
@@ -985,7 +1022,7 @@ impl AgentRunsModel {
 
     fn row(&self, run: &AgentRun, now_seconds: i64) -> RunRow {
         RunRow {
-            progress: shows_progress(run.state),
+            progress: row_progress(run.state, self.progress_of(run.run_id)),
             id: run.run_id,
             title: run_title(run),
             subtitle: run_kind_label(run.kind).to_owned(),
@@ -1078,6 +1115,14 @@ impl AgentRunsModel {
             fact(copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
             fact(copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
         ];
+        facts.insert(
+            facts.len() - 1,
+            fact(copy::AGENT_RUN_FACT_PROGRESS, self.progress_text(run.run_id)),
+        );
+        facts.insert(
+            facts.len() - 1,
+            fact(copy::AGENT_RUN_FACT_TOKENS, self.tokens_text(run.run_id)),
+        );
         if let Some(flow) = flow {
             facts.insert(2, fact(copy::AGENT_RUN_FACT_FLOW, flow));
         }
@@ -1127,5 +1172,12 @@ impl AgentRunsModel {
             .chain(cost.map(copy::agent_runs_cost_usd))
             .collect();
         (!parts.is_empty()).then(|| parts.join(copy::AGENT_RUNS_SEPARATOR))
+    }
+}
+
+fn row_progress(state: RunState, progress: RunProgress) -> RunProgress {
+    match state {
+        RunState::Completed | RunState::Failed | RunState::Cancelled => RunProgress::Unknown,
+        _ => progress,
     }
 }

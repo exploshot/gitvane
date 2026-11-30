@@ -1608,6 +1608,10 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn session(&self) -> Arc<DashboardSession> {
+        Arc::clone(&self.session)
+    }
+
     pub fn head_oid(&self, path: PathBuf) -> RuntimeFuture<String> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { resolve_head(&session, &path).await })

@@ -3,7 +3,7 @@ use gpui::Context;
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
-use crate::model::TaskField;
+use crate::model::{ReviewTargetKind, TaskField, TaskKind};
 use crate::runtime::RuntimeFuture;
 use shared_types::{AgentRun, AgentRunId};
 
@@ -34,15 +34,27 @@ impl AgentsView {
         }
     }
 
+    pub(super) fn set_task_kind(&mut self, kind: TaskKind) {
+        if let Some(draft) = self.task.as_mut() {
+            draft.set_kind(kind);
+        }
+    }
+
+    pub(super) fn set_review_target_kind(&mut self, mode: ReviewTargetKind) {
+        if let Some(draft) = self.task.as_mut() {
+            draft.set_review_target_kind(mode);
+        }
+    }
+
     pub(super) fn submit_task(&mut self, cx: &mut Context<Self>) {
         let (Some(path), Some(draft)) = (self.repository.clone(), self.task.as_mut()) else {
             return;
         };
-        let Some((title, instructions)) = draft.submission() else {
+        let Some(submission) = draft.submission() else {
             return;
         };
         draft.set_pending(true);
-        let work = self.runs_backend.submit(path, title, instructions);
+        let work = self.runs_backend.submit(path, submission);
         self.begin_agent_run(work, |view| view.task = None, |_| {}, cx);
     }
 

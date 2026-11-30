@@ -1,6 +1,7 @@
 use crate::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome, GitAuthor,
-    author_artifact, parse_author_task, prepare_author_worktree, publish_author_run,
+    author_artifact, parse_author_task, prepare_author_worktree, prepare_reviewer_worktree,
+    publish_author_run,
 };
 use crate::agent_bus::BusService;
 #[cfg(feature = "test-support")]
@@ -49,6 +50,7 @@ use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
 };
 use shared_types::agent_history::{AgentArtifact, AgentArtifactChunk, AgentRunDetail};
+use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunOutputTruncation,
     AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner,
@@ -57,7 +59,7 @@ use shared_types::agent_runtime::{
     RelayExitSignal, RunAttempt, RunFailure, RunGroupId, RunKind, RunState, WorktreeDisposition,
     WorktreeId, validate_agent_run_repository_path,
 };
-use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
+use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, MAX_PAGE_ROWS, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::agent_tooling::{
     CliSessionId, LimitSignal, ModelField, TOOL_TEXT_REDACTION, ToolTextCredentialPrefix,
@@ -5196,6 +5198,9 @@ impl RunServices {
         if needs_position && prepared.run.kind == RunKind::Author {
             prepare_author_worktree(&repository_path, &identity, &prepared.task_ref, &GitAuthor)?;
         }
+        if needs_position && prepared.run.kind == RunKind::Reviewer {
+            prepare_reviewer_worktree(&repository_path, &identity, &prepared.task_ref, &GitAuthor)?;
+        }
         let (_, inspected_directory) = inspect_agent_worktree_pinned(&repository_path, &identity)
             .map_err(|_| {
             run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
@@ -6285,6 +6290,18 @@ impl RunServices {
             reconciled.push(self.reconcile_idle_flow_run(record).await?);
         }
         AgentRunPage::new(reconciled, next)
+    }
+
+    pub async fn metrics(
+        &self,
+        repository_path: String,
+        run_ids: Vec<AgentRunId>,
+    ) -> Result<Vec<(AgentRunId, AgentRunMetrics)>> {
+        self.admit_path(&repository_path)?;
+        if run_ids.len() > MAX_PAGE_ROWS {
+            return Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest });
+        }
+        self.store.list_agent_run_metrics(run_ids).await
     }
 
     pub async fn list_worktree_ownership(

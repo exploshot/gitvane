@@ -226,12 +226,16 @@ impl AgentsView {
                             if let Some(failed) = job.failed {
                                 failed(view);
                             }
+                            let failure = match job.explain.and_then(|explain| explain(&error)) {
+                                Some(explained) => explained,
+                                None => job.failure,
+                            };
                             report_to(
                                 &view.messages,
                                 job.group,
                                 MessageKind::AgentRunFailed,
                                 None,
-                                job.failure,
+                                failure,
                                 error.to_string(),
                                 cx,
                             );

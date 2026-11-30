@@ -5,7 +5,17 @@ use super::reload_state::RunsJob;
 use crate::copy;
 use crate::model::{ReviewTargetKind, TaskField, TaskKind};
 use crate::runtime::RuntimeFuture;
+use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 use shared_types::{AgentRun, AgentRunId};
+
+fn explain_rerun_refusal(error: &Error) -> Option<&'static str> {
+    match error {
+        Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::FlowOwnedRerun },
+        } => Some(copy::AGENT_RUNS_RERUN_FLOW_OWNED),
+        _ => None,
+    }
+}
 
 impl AgentsView {
     pub(super) fn rerun(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
@@ -18,6 +28,7 @@ impl AgentsView {
             work,
             |view| view.rerun_pending = false,
             |view| view.rerun_pending = false,
+            Some(explain_rerun_refusal),
             cx,
         );
     }
@@ -55,7 +66,7 @@ impl AgentsView {
         };
         draft.set_pending(true);
         let work = self.runs_backend.submit(path, submission);
-        self.begin_agent_run(work, |view| view.task = None, Self::release_task, cx);
+        self.begin_agent_run(work, |view| view.task = None, Self::release_task, None, cx);
     }
 
     fn begin_agent_run(
@@ -63,15 +74,20 @@ impl AgentsView {
         work: RuntimeFuture<AgentRun>,
         on_started: fn(&mut Self),
         on_failed: fn(&mut Self),
+        explain: Option<fn(&Error) -> Option<&'static str>>,
         cx: &mut Context<Self>,
     ) {
+        let job = RunsJob::new(
+            Some(copy::JOB_STARTING_AGENT_RUN),
+            copy::AGENT_RUNS_START_FAILED,
+            copy::AGENT_RUNS_START_GROUP,
+        )
+        .failing(on_failed);
         self.runs_job(
-            RunsJob::new(
-                Some(copy::JOB_STARTING_AGENT_RUN),
-                copy::AGENT_RUNS_START_FAILED,
-                copy::AGENT_RUNS_START_GROUP,
-            )
-            .failing(on_failed),
+            match explain {
+                Some(explain) => job.explaining(explain),
+                None => job,
+            },
             work,
             move |view, run, cx| {
                 on_started(view);

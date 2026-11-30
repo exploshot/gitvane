@@ -561,21 +561,19 @@ impl BusService {
         run_id: AgentRunId,
         run_principals: &[BusPrincipalId],
     ) -> Result<Vec<BusConversationEntry>> {
-        let recent = BusPageRequest {
-            recipient: self.gui_human()?,
-            after_seq: BUS_RECENT_PAGE_CURSOR,
-            limit: BUS_MAX_PAGE,
-        };
-        let steer = steer_thread(run_id);
-        Ok(self
-            .gui_conversation_page(recent)
-            .await?
-            .rows
-            .into_iter()
-            .filter(|entry| {
-                entry.message.thread_id == steer || run_principals.contains(&entry.message.sender)
-            })
-            .collect())
+        let human = self.gui_human()?;
+        let senders = run_principals.iter().map(|principal| principal.0.clone()).collect();
+        let mut rows = self
+            .store
+            .gui_run_conversation_page(
+                human.0.clone(),
+                steer_thread(run_id).0,
+                senders,
+                BUS_MAX_PAGE,
+            )
+            .await?;
+        rows.reverse();
+        conversation_page_from_rows(rows, 0, BUS_MAX_PAGE, &human).map(|page| page.rows)
     }
 
     pub async fn held_page_by_human(

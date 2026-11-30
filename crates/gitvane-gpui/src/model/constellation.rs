@@ -184,6 +184,7 @@ pub struct CardNote {
 pub struct CardRows {
     pub rows: Vec<usize>,
     pub notes: usize,
+    pub first_note_row: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -750,6 +751,7 @@ pub struct ConstellationSession {
     streaming: bool,
     drawable: HashSet<String>,
     scene: Option<Scene>,
+    pending_reveal: Option<usize>,
 }
 
 impl Default for ConstellationSession {
@@ -767,6 +769,7 @@ impl Default for ConstellationSession {
             streaming: false,
             drawable: HashSet::new(),
             scene: None,
+            pending_reveal: None,
         }
     }
 }
@@ -852,6 +855,7 @@ impl ConstellationSession {
             self.rebuild();
             self.clamp();
         }
+        self.resolve_reveal();
     }
 
     pub fn finish_load(&mut self) {
@@ -1088,8 +1092,22 @@ impl ConstellationSession {
         }
         self.zoom = self.zoom.max(ZOOM_MID);
         self.select(unit);
+        self.pending_reveal = Some(unit);
+    }
+
+    fn resolve_reveal(&mut self) {
+        let Some(unit) = self.pending_reveal else {
+            return;
+        };
+        let first_note_row = match self.constellation().and_then(|c| c.card_rows.get(&unit)) {
+            Some(rows) => rows.first_note_row,
+            None => return,
+        };
+        self.pending_reveal = None;
         if let Some(rect) = self.scene.as_ref().and_then(|scene| scene.rect_of(unit).copied()) {
-            self.viewport.center_on(rect);
+            let row = theme::DIFF_ROW_HEIGHT_PX;
+            let top = rect.y + NEAR_HEADER_PX + first_note_row as f32 * row;
+            self.viewport.center_on(Rect::new(rect.x, top, rect.width, row));
             self.clamp();
         }
     }

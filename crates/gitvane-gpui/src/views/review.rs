@@ -23,7 +23,7 @@ use crate::model::{
     ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
     ownership_window_start,
 };
-use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines};
+use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines, visible_rows};
 use crate::molecules::{CardReview, GapAction};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
@@ -1471,8 +1471,10 @@ impl Render for ReviewView {
                     .filter_map(|(unit, node)| {
                         let lines = rowed_lines(self.model.hunk_lines(&node.path, node.lines)?);
                         let rows = lines.iter().map(|rowed| rowed.rows).collect();
-                        let notes = self.card_notes(node).len();
-                        Some(((unit, CardRows { rows, notes }), (unit, lines)))
+                        let notes = self.card_notes(node);
+                        let first_note_row = first_note_row(&lines, &notes);
+                        let rows = CardRows { rows, notes: notes.len(), first_note_row };
+                        Some(((unit, rows), (unit, lines)))
                     })
                     .collect::<Vec<_>>()
             })
@@ -1581,4 +1583,17 @@ impl Render for ReviewView {
         )
         .children(dialog)
     }
+}
+
+fn first_note_row(lines: &[RowedLine], notes: &[CardNote]) -> usize {
+    let mut offset = 0;
+    for rowed in lines {
+        let anchored =
+            notes.iter().any(|note| rowed.line.new_lineno.map(i64::from) == Some(note.line));
+        if anchored {
+            return offset;
+        }
+        offset += visible_rows(rowed.rows);
+    }
+    offset
 }

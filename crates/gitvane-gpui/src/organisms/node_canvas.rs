@@ -288,24 +288,10 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
             let unit = *scene.ids.get(*slot)?;
             let node = constellation?.nodes().get(unit)?;
             let rect = scene.nodes.get(*slot)?.translated(pan);
-            let fold = constellation?.fold_of(unit).map(|view| {
-                let handler = on_action.clone();
-                let on_toggle: Rc<dyn Fn(&mut gpui::App)> =
-                    Rc::new(move |cx| handler(CanvasAction::ToggleFold(unit), cx));
-                CardFold { view, on_toggle }
+            let fold = constellation?.fold_of(unit).map(|view| CardFold {
+                view,
+                on_toggle: card_action(on_action, CanvasAction::ToggleFold(unit)),
             });
-            let toggle_hunk: Rc<dyn Fn(&mut gpui::App)> = {
-                let handler = on_action.clone();
-                Rc::new(move |cx| handler(CanvasAction::ToggleHunk(unit), cx))
-            };
-            let toggle_reviewed: Rc<dyn Fn(&mut gpui::App)> = {
-                let handler = on_action.clone();
-                Rc::new(move |cx| handler(CanvasAction::ToggleReviewed(unit), cx))
-            };
-            let reveal_notes: Rc<dyn Fn(&mut gpui::App)> = {
-                let handler = on_action.clone();
-                Rc::new(move |cx| handler(CanvasAction::RevealNotes(unit), cx))
-            };
             let comment = props.commenting.then(|| {
                 let handler = on_action.clone();
                 let comment: LineComment =
@@ -327,7 +313,12 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     fold,
                     lines,
                     hunk_open: constellation?.hunk_open(unit),
-                    actions: CardActions { toggle_hunk, toggle_reviewed, reveal_notes, comment },
+                    actions: CardActions {
+                        toggle_hunk: card_action(on_action, CanvasAction::ToggleHunk(unit)),
+                        toggle_reviewed: card_action(on_action, CanvasAction::ToggleReviewed(unit)),
+                        reveal_notes: card_action(on_action, CanvasAction::RevealNotes(unit)),
+                        comment,
+                    },
                 })
                 .into_any_element(),
             )
@@ -336,6 +327,11 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
     let labels =
         (level != DetailLevel::Far).then_some(EdgeLabels { obstacles: &[], strict: false });
     canvas_layers(viewport, scene, labels, cards, props.bounds, on_action, true)
+}
+
+fn card_action(on_action: &CanvasHandler, action: CanvasAction) -> Rc<dyn Fn(&mut gpui::App)> {
+    let handler = on_action.clone();
+    Rc::new(move |cx| handler(action.clone(), cx))
 }
 
 pub fn canvas_layers(

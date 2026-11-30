@@ -116,7 +116,7 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         .overflow_y_scroll()
         .p_3()
         .gap_3();
-    if !model.tooling_loaded() {
+    if model.tooling.ready().is_none() && !model.tooling.failed() {
         return panel.child(muted_text(copy::JOB_LOADING_AGENT_TOOLING)).into_any_element();
     }
     let confirmation = model.confirmation().map(|(text, consequence)| {

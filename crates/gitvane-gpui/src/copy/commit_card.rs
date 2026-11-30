@@ -1,4 +1,3 @@
-pub const AUTHOR_CARD_EMAIL: &str = "Email";
 pub const COMMIT_CARD_AUTHOR: &str = "Author";
 pub const COMMIT_CARD_COMMITTER: &str = "Committer";
 pub const COMMIT_CARD_DATE: &str = "Date";

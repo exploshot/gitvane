@@ -18,8 +18,8 @@ use workspace_runtime::history_reveal::page_from_range;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
-    AuthorCache, AuthorIdentity, BranchCardView, GraphHover, GraphRefView, LoadGate, PrimaryRef,
-    RefView, WorktreeReadout, WorktreeRowView, pass_through, short_oid, tracker_index,
+    BranchCardView, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout,
+    WorktreeRowView, initials, pass_through, short_oid, tracker_index,
 };
 use crate::theme;
 
@@ -42,7 +42,7 @@ pub struct CommitRowView {
     pub short: String,
     pub summary: String,
     pub author: String,
-    pub identity: Rc<AuthorIdentity>,
+    pub initials: SharedString,
     pub timestamp: i64,
     pub refs: Vec<GraphRefView>,
     pub unlinked_worktrees: Vec<String>,
@@ -186,7 +186,7 @@ pub struct GraphModel {
     rows: GraphRows,
     dates: VecDeque<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
-    authors: AuthorCache,
+    initials: RefCell<HashMap<String, SharedString>>,
     pinned_ref: Option<String>,
     pinned_sha: Option<String>,
     hidden_refs: Vec<String>,
@@ -914,6 +914,16 @@ impl GraphModel {
             .collect()
     }
 
+    fn initials_of(&self, name: &str) -> SharedString {
+        let mut known = self.initials.borrow_mut();
+        if let Some(initials) = known.get(name) {
+            return initials.clone();
+        }
+        let initials = SharedString::from(initials(name));
+        known.insert(name.to_owned(), initials.clone());
+        initials
+    }
+
     fn row_view(&self, index: usize, node: &CommitNode) -> CommitRowView {
         let refs: Vec<GraphRefView> =
             self.refs.get(&node.sha).into_iter().flatten().cloned().collect();
@@ -925,7 +935,7 @@ impl GraphModel {
             short: short_oid(&node.sha),
             summary: node.summary.clone(),
             author: node.author.name.clone(),
-            identity: self.authors.identify(&node.author),
+            initials: self.initials_of(&node.author.name),
             timestamp: node.author.timestamp,
             refs,
         }

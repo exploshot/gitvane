@@ -21,7 +21,7 @@ use shared_types::settings_schema::SettingScope;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::{
     AgentSettingsStatus, RepositoryCommandOptions, RepositoryTrackerBinding, TrackerConnection,
-    TrackerSource, derive_tracker_connection,
+    TrackerProjectLookupFailure, TrackerSource, derive_tracker_connection,
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
@@ -149,7 +149,7 @@ fn settled(persistence: TrackerPersistence) -> SetupFollowUps {
 
 pub struct DetectedTrackerBindings {
     pub bindings: Vec<RepositoryTrackerBinding>,
-    pub lookup_failure: Option<Error>,
+    pub lookup_failures: Vec<TrackerProjectLookupFailure>,
 }
 
 #[derive(Clone)]
@@ -434,21 +434,19 @@ impl ManagedBackend {
             })
             .await?;
             if candidates.is_empty() {
-                return Ok(DetectedTrackerBindings { bindings: candidates, lookup_failure: None });
+                return Ok(DetectedTrackerBindings {
+                    bindings: candidates,
+                    lookup_failures: Vec::new(),
+                });
             }
             if refresh {
                 service.refresh_project_lists(&candidates).await?;
             }
             let outcome = service.verify_detected_bindings(&path, candidates, false).await?;
-            let project_keys = outcome
-                .lookup_failures
-                .iter()
-                .map(|failure| failure.project_key.as_str())
-                .collect::<Vec<_>>()
-                .join(copy::ISSUES_FAILURE_SEPARATOR);
-            let lookup_failure = (!project_keys.is_empty())
-                .then_some(Error::TrackerProjectLookupFailed { project_keys });
-            Ok(DetectedTrackerBindings { bindings: outcome.bindings, lookup_failure })
+            Ok(DetectedTrackerBindings {
+                bindings: outcome.bindings,
+                lookup_failures: outcome.lookup_failures,
+            })
         })
     }
 

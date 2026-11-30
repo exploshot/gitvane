@@ -1,18 +1,20 @@
 use std::rc::Rc;
 
+use gitvane_core::issue_trackers::PROJECT_LIST_INVALIDATED;
 use gpui::prelude::*;
 use gpui::{App, Context, Div, Entity};
 use shared_errors::Error;
-use shared_types::{RepositoryTrackerBinding, TrackerConnection};
+use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerProjectLookupFailure};
 
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::managed::{ManagedBackend, SetupFollowUps};
+use crate::messages::MessageSeverity;
 use crate::model::{
     AccountAction, AccountField, AccountForm, IntegrationKind, RepositorySettingsModel,
-    RepositorySettingsTab,
+    RepositorySettingsTab, lookup_failure_detail,
 };
 use crate::organisms::{account_connect, tracker_connect, tracker_group};
 use crate::runtime::RuntimeFuture;
@@ -93,20 +95,35 @@ impl RepositoryView {
             move |view, outcome, cx| match outcome {
                 Ok(detected) if view.integrations.detection_generation == generation => {
                     view.settings.set_detected_prefixes(detected.bindings);
-                    if let Some(error) = detected.lookup_failure {
-                        view.report_operation_error(
-                            copy::TRACKER_PROJECT_LOOKUP_FAILED,
-                            &error,
-                            cx,
-                        );
-                    }
+                    view.report_lookup_failures(&detected.lookup_failures, cx);
                 }
-                Ok(_) => {}
-                Err(error) => {
+                Err(error)
+                    if view.integrations.detection_generation == generation
+                        && !is_project_list_invalidated(&error) =>
+                {
                     view.report_settings_read_error(copy::TRACKER_BINDINGS_LOAD_FAILED, &error, cx)
                 }
+                Ok(_) | Err(_) => {}
             },
         );
+    }
+
+    fn report_lookup_failures(
+        &mut self,
+        failures: &[TrackerProjectLookupFailure],
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(detail) = lookup_failure_detail(failures) {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_severity(
+                    MessageSeverity::Error,
+                    copy::TRACKER_PROJECT_LOOKUP_FAILED,
+                    Some(detail),
+                    None,
+                    cx,
+                )
+            });
+        }
     }
 
     fn load_tracker_bindings(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
@@ -418,4 +435,8 @@ impl RepositoryView {
             cx.notify();
         });
     }
+}
+
+fn is_project_list_invalidated(error: &Error) -> bool {
+    matches!(error, Error::Validation { reason } if reason == PROJECT_LIST_INVALIDATED)
 }

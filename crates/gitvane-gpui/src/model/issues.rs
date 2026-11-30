@@ -12,8 +12,8 @@ use shared_types::provider::{
 };
 use shared_types::{
     BranchCreateRequest, JiraTransition, TrackerAssignee, TrackerConnection, TrackerField,
-    TrackerIssueListFailure, TrackerIssuePreview, TrackerProject, TrackerSource,
-    TrackerStateCategory,
+    TrackerIssueListFailure, TrackerIssuePreview, TrackerProject, TrackerProjectLookupFailure,
+    TrackerSource, TrackerStateCategory,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -395,6 +395,15 @@ pub fn failure_detail(
 ) -> Option<String> {
     let lines: BTreeSet<String> =
         failures.iter().map(|failure| source_failure_line(failure, connections)).collect();
+    (!lines.is_empty())
+        .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
+}
+
+pub fn lookup_failure_detail(failures: &[TrackerProjectLookupFailure]) -> Option<String> {
+    let lines: BTreeSet<String> = failures
+        .iter()
+        .map(|failure| format!("{}: {}", failure.project_key, failure_line(&failure.reason)))
+        .collect();
     (!lines.is_empty())
         .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
 }

@@ -39,7 +39,7 @@ const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
 const ISSUE_LIST_REQUEST_VERSION_EXHAUSTED: &str =
     "issue tracker list request version is exhausted";
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
-const PROJECT_LIST_INVALIDATED: &str = "issue tracker project list request was invalidated";
+pub const PROJECT_LIST_INVALIDATED: &str = "issue tracker project list request was invalidated";
 pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
 const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
 const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;

@@ -406,8 +406,6 @@ pub enum Error {
     RemotePeerClosed,
     #[error("remote session is unavailable")]
     RemoteSessionUnavailable,
-    #[error("tracker project lookup failed for {project_keys}")]
-    TrackerProjectLookupFailed { project_keys: String },
     #[error("agent lease owner is stale")]
     AgentLeaseOwnerStale,
     #[error("provider sign-in session is unavailable")]

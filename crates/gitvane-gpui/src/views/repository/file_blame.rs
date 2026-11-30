@@ -7,11 +7,11 @@ use shared_types::{FileBlame, FileHistoryEntry};
 
 use super::RepositoryView;
 use super::tracked::LoadKind;
-use crate::atoms::{ClickHandler, HoverHandler};
+use crate::atoms::ClickHandler;
 use crate::copy;
 use crate::model::times::epoch_seconds;
 use crate::model::{Before, DiffMode, InspectionEffect};
-use crate::molecules::{BlameHovercard, blame_hovercard, hovercard_host};
+use crate::molecules::{BlameHovercard, blame_hovercard, hovercard_host, keyed_hover};
 use crate::organisms::DetailIntent;
 use crate::theme;
 
@@ -135,14 +135,7 @@ impl RepositoryView {
         let sha = self.blame_card.open()?.to_owned();
         let commit = self.detail.blame().commit(&sha)?;
         let entity = cx.entity();
-        let on_hover: HoverHandler = {
-            let entity = entity.clone();
-            let sha = sha.clone();
-            Box::new(move |hovered, window, cx| {
-                let pointer = window.mouse_position();
-                entity.update(cx, |this, cx| this.hover_blame_card(&sha, *hovered, pointer, cx))
-            })
-        };
+        let on_hover = keyed_hover(&Self::hover_action(&entity, Self::hover_blame_card), &sha);
         let (on_copy, on_issue, on_issue_hover) = self.card_actions(&entity);
         let on_show: ClickHandler = {
             let entity = entity.clone();

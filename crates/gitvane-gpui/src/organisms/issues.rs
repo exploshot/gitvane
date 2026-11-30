@@ -28,8 +28,8 @@ use crate::model::{
 };
 use crate::molecules::{
     IssueMenu, IssueRowStyle, action_row, card_sections, centred_empty_state, empty_state,
-    filter_tab, hovercard_host, issue_headings, issue_hovercard, issue_row, panel_frame,
-    priority_pill, state_pill,
+    filter_tab, hovercard_host, issue_headings, issue_hovercard, issue_row, keyed_hover,
+    panel_frame, priority_pill, state_pill,
 };
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
@@ -138,22 +138,14 @@ fn issue_table(
                 .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
                     context(index, event.position, cx)
                 })
-                .on_hover({
-                    let hover = Rc::clone(on_hover);
-                    let key = entry.hover_key.clone();
-                    move |hovered, window, cx| hover(&key, *hovered, window.mouse_position(), cx)
-                });
+                .on_hover(keyed_hover(on_hover, &entry.hover_key));
             let panel = card.filter(|card| card.index == index).map(|card| {
-                let hover = Rc::clone(on_hover);
-                let key = entry.hover_key.clone();
                 let content = issue_hovercard(&CardView::tracker(card.view, card.issue));
                 hovercard_host(
                     content.into_any_element(),
                     theme::COMMIT_CARD_WIDTH_PX,
                     card.anchor,
-                    Box::new(move |hovered, window, cx| {
-                        hover(&key, *hovered, window.mouse_position(), cx)
-                    }),
+                    keyed_hover(on_hover, &entry.hover_key),
                     None,
                 )
             });

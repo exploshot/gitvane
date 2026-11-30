@@ -1,17 +1,17 @@
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
-use gpui::{div, px, rgb};
+use gpui::{div, px};
 use gpui_base::v_flex;
 
-use crate::atoms::{ClickHandler, avatar, text_action};
+use crate::atoms::{ClickHandler, text_action};
 use crate::copy;
 use crate::element_ids::{
     BLAME_CARD_BEFORE_ID, BLAME_CARD_COPY_SELECTOR, BLAME_CARD_ID, BLAME_CARD_SHOW_ID,
 };
 use crate::model::BlameCommit;
 use crate::molecules::{
-    HashAction, IssueHover, IssueOpen, copy_target, hovercard_frame, hovercard_header, issue_key,
-    issue_pill,
+    HashAction, IssueHover, IssueOpen, copy_target, hovercard_frame, hovercard_header, identity,
+    issue_key, issue_pill,
 };
 use crate::theme;
 
@@ -39,15 +39,6 @@ pub fn blame_hovercard(props: BlameHovercard) -> impl IntoElement {
         issue_key(&commit.summary, issue_binding)
             .map(|key| issue_pill(key, on_copy, on_issue, on_issue_hover)),
     );
-    let identity =
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::COMMIT_CARD_IDENTITY_ROW_GAP_PX))
-            .child(avatar(commit.initials.clone(), theme::COMMIT_CARD_AVATAR_PX))
-            .child(v_flex().min_w_0().child(div().child(commit.author.clone())).child(
-                div().text_color(rgb(theme::palette().text_muted)).child(commit.when.clone()),
-            ));
     let sha_line = div()
         .flex()
         .items_center()
@@ -67,7 +58,7 @@ pub fn blame_hovercard(props: BlameHovercard) -> impl IntoElement {
         v_flex()
             .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
             .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
-            .child(identity)
+            .child(identity(&commit.initials, &commit.author, &commit.when))
             .child(sha_line)
             .child(actions),
     )

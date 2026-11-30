@@ -6,7 +6,7 @@ use workspace_runtime::preview::PreviewReview;
 use super::RepositoryView;
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind};
-use crate::model::PreviewAction;
+use crate::model::{PreviewAction, PreviewOpenRefusal};
 use crate::runtime::RuntimeFuture;
 
 type SessionRequest = RuntimeFuture<PreviewSessionOutcome>;
@@ -17,8 +17,8 @@ impl RepositoryView {
         let path = self.path.clone();
         let model = self.repository_pull_requests.preview_mut();
         match action {
-            PreviewAction::Open(number) => {
-                if let Some(target) = model.begin_open(number) {
+            PreviewAction::Open(number) => match model.begin_open(number) {
+                Ok(target) => {
                     let sequence = model.sequence();
                     let opening = runtime.preview_open(path, target);
                     self.finish_open(
@@ -28,12 +28,15 @@ impl RepositoryView {
                         opening,
                         cx,
                     );
-                } else {
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push(copy::REVIEW_PREVIEW_TARGET_MISSING, None, cx)
-                    });
                 }
-            }
+                Err(refusal) => {
+                    let summary = match refusal {
+                        PreviewOpenRefusal::Busy => copy::PREVIEW_BUSY,
+                        PreviewOpenRefusal::Missing => copy::REVIEW_PREVIEW_TARGET_MISSING,
+                    };
+                    self.messages.update(cx, |messages, cx| messages.push(summary, None, cx));
+                }
+            },
             PreviewAction::Approve => {
                 if let Some((identity, digest)) = model.begin_approve() {
                     let sequence = model.sequence();

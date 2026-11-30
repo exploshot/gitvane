@@ -21,6 +21,12 @@ pub struct PreviewTarget {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewOpenRefusal {
+    Busy,
+    Missing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewAction {
     Open(u64),
     Approve,
@@ -204,16 +210,16 @@ impl PreviewModel {
         self.sequence
     }
 
-    pub fn begin_open(&mut self, number: u64) -> Option<PreviewTarget> {
+    pub fn begin_open(&mut self, number: u64) -> Result<PreviewTarget, PreviewOpenRefusal> {
         if self.busy {
-            return None;
+            return Err(PreviewOpenRefusal::Busy);
         }
-        let target = self.targets.get(&number)?.clone();
+        let target = self.targets.get(&number).ok_or(PreviewOpenRefusal::Missing)?.clone();
         self.number = Some(number);
         self.body = Some(PreviewBody::Opening);
         self.busy = true;
         self.sequence += 1;
-        Some(target)
+        Ok(target)
     }
 
     pub fn apply_open(&mut self, sequence: u64, opened: PreviewReview) {

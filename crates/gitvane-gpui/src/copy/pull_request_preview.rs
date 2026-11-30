@@ -49,6 +49,7 @@ pub const PREVIEW_UNAVAILABLE_WORKSPACE: &str = "The preview workspace is unavai
 pub const PREVIEW_UNAVAILABLE_GUEST: &str = "The preview guest runtime is not installed.";
 pub const PREVIEW_UNAVAILABLE_STORAGE: &str = "Preview storage is unavailable.";
 pub const PREVIEW_UNAVAILABLE_GROUP: &str = "pull-request-preview";
+pub const PREVIEW_BUSY: &str = "A preview is already in progress";
 pub const PREVIEW_OPEN_FAILED: &str = "Could not open the preview";
 pub const PREVIEW_APPROVE_FAILED: &str = "Could not approve the preview configuration";
 pub const PREVIEW_START_FAILED: &str = "Could not start the preview";

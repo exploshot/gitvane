@@ -408,10 +408,9 @@ pub use repository_pull_requests::{
     sync_outcome,
 };
 pub use repository_settings::{
-    PendingChange, RepositoryAccessBody, RepositoryGrantRow, RepositoryHead,
-    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
+    DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,
+    RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
     RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
-    TrackerBindings,
 };
 pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
 pub use review_drafts::{

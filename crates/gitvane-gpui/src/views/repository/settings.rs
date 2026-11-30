@@ -8,7 +8,7 @@ use super::{RepositoryState, RepositoryView};
 const GRANTS_MESSAGE_GROUP: &str = "repository-grants";
 const INTEGRATIONS_MESSAGE_GROUP: &str = "repository-integrations";
 use crate::copy;
-use crate::jobs::{is_endpoint_unsupported, is_superseded, track};
+use crate::jobs::{is_endpoint_unsupported, track};
 use crate::messages::{
     MessageKey, MessageKind, MessageSeverity, failure_detail, toast_dropped_pin,
 };
@@ -19,20 +19,6 @@ use crate::model::{
 use crate::organisms::{RepositorySettingsHandler, management_page, repository_settings_panel};
 use crate::picker::{directory_options, picked_paths};
 use crate::runtime::RuntimeFuture;
-
-#[derive(Default)]
-pub(super) struct Generation(u64);
-
-impl Generation {
-    pub(super) fn advance(&mut self) -> u64 {
-        self.0 += 1;
-        self.0
-    }
-
-    pub(super) fn is_current(&self, generation: u64) -> bool {
-        self.0 == generation
-    }
-}
 
 pub(super) fn stored<T>(
     store: fn(&mut RepositorySettingsModel, T),
@@ -171,7 +157,6 @@ impl RepositoryView {
                     Err(error) => view.report_operation_error(failure, &error, cx),
                 },
                 Err(error) if is_endpoint_unsupported(&error) => view.settings.mark_unavailable(),
-                Err(error) if is_superseded(&error) => {}
                 Err(error) => view.report_operation_error(failure, &error, cx),
             }
             cx.notify();

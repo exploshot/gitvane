@@ -33,10 +33,10 @@ use crate::copy;
 use crate::flow_backend::FlowBackend;
 use crate::instrumentation::StartupClock;
 use crate::model::{
-    AccountRequest, CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand,
-    ManagedPage, ManagedRow, ModelLogin, TrackerBindings, TrackerRequest, about_rows, consent_rows,
-    fetch_outcome_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
-    push_outcome_rows, repository_engine_rows, tracker_rows,
+    AccountRequest, CommandKind, CommandReport, CommandsModel, DetectedTrackerBindings,
+    EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows,
+    consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows, layer_rows,
+    model_provider_rows, push_outcome_rows, repository_engine_rows, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -402,31 +402,40 @@ impl ManagedBackend {
     pub fn tracker_bindings(
         &self,
         repository: PathBuf,
+    ) -> RuntimeFuture<Vec<RepositoryTrackerBinding>> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            crate::runtime::local_path(&repository)?;
+            blocking(move || store::get_repository_tracker_bindings(&store, &repository)).await
+        })
+    }
+
+    pub fn detected_tracker_bindings(
+        &self,
+        repository: PathBuf,
         refresh: bool,
-    ) -> RuntimeFuture<TrackerBindings> {
+    ) -> RuntimeFuture<DetectedTrackerBindings> {
         let store = Arc::clone(&self.store);
         let service = Arc::clone(&self.trackers);
         run_on(&self.handle, async move {
             crate::runtime::local_path(&repository)?;
             let path = crate::runtime::path_text(&repository)?.to_owned();
             let scanned = path.clone();
-            let (stored, candidates) = blocking(move || {
-                let stored = store::get_repository_tracker_bindings(&store, Path::new(&scanned))?;
+            let candidates = blocking(move || {
                 if store::list_tracker_connections(&store)?.is_empty() {
-                    return Ok((stored, Vec::new()));
+                    return Ok(Vec::new());
                 }
-                Ok((stored, get_bindings_impl(&store, &scanned)?))
+                get_bindings_impl(&store, &scanned)
             })
             .await?;
             if candidates.is_empty() {
-                return Ok(TrackerBindings { stored, ..TrackerBindings::default() });
+                return Ok(DetectedTrackerBindings::default());
             }
             if refresh {
                 service.refresh_project_lists(&candidates).await?;
             }
             let outcome = service.verify_detected_bindings(&path, candidates, false).await?;
-            Ok(TrackerBindings {
-                stored,
+            Ok(DetectedTrackerBindings {
                 detected: outcome.bindings,
                 lookup_failures: outcome.lookup_failures,
             })

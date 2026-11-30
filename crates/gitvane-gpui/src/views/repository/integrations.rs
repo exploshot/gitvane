@@ -5,7 +5,7 @@ use gpui::{App, Context, Div, Entity};
 use shared_errors::Error;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
-use super::settings::{Generation, stored};
+use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::ActionHandler;
 use crate::copy;
@@ -40,7 +40,7 @@ pub(super) struct IntegrationsState {
     form: AccountForm,
     backend: Option<ManagedBackend>,
     pub(super) remaining: Option<TrackerConnection>,
-    bindings: Generation,
+    bindings_generation: u64,
 }
 
 impl IntegrationsState {
@@ -49,7 +49,7 @@ impl IntegrationsState {
             form: AccountForm::default(),
             backend: None,
             remaining: None,
-            bindings: Generation::default(),
+            bindings_generation: 0,
         }
     }
 }
@@ -84,15 +84,26 @@ impl RepositoryView {
         refresh: bool,
         cx: &mut Context<Self>,
     ) {
-        let generation = self.integrations.bindings.advance();
-        let (backend, path) = (backend.clone(), self.path.clone());
-        let bindings = retry_superseded(move || backend.tracker_bindings(path.clone(), refresh));
+        let stored_bindings = backend.tracker_bindings(self.path.clone());
+        self.spawn_settings_read(
+            copy::JOB_LOADING_TRACKER_BINDINGS,
+            copy::TRACKER_BINDINGS_LOAD_FAILED,
+            stored_bindings,
+            stored(RepositorySettingsModel::set_bindings),
+            cx,
+        );
+        self.integrations.bindings_generation += 1;
+        let generation = self.integrations.bindings_generation;
+        let (backend, path, mut refresh) = (backend.clone(), self.path.clone(), refresh);
+        let detecting = retry_superseded(move || {
+            backend.detected_tracker_bindings(path.clone(), std::mem::take(&mut refresh))
+        });
         self.spawn_guarded_settings_read(
             copy::JOB_LOADING_TRACKER_BINDINGS,
             copy::TRACKER_BINDINGS_LOAD_FAILED,
-            bindings,
-            RepositorySettingsModel::set_tracker_bindings,
-            move |view| !view.integrations.bindings.is_current(generation),
+            detecting,
+            stored(RepositorySettingsModel::set_detected),
+            move |view| view.integrations.bindings_generation != generation,
             cx,
         );
         let linking = self.runtime.linked_provider(self.path.clone());

@@ -194,8 +194,7 @@ pub struct RepositorySettingsContext<'a> {
 }
 
 #[derive(Default)]
-pub struct TrackerBindings {
-    pub stored: Vec<RepositoryTrackerBinding>,
+pub struct DetectedTrackerBindings {
     pub detected: Vec<RepositoryTrackerBinding>,
     pub lookup_failures: Vec<TrackerProjectLookupFailure>,
 }
@@ -301,12 +300,19 @@ impl RepositorySettingsModel {
         self.trackers = trackers;
     }
 
-    pub fn set_tracker_bindings(&mut self, loaded: TrackerBindings) -> Result<()> {
+    pub fn set_bindings(&mut self, bindings: Vec<RepositoryTrackerBinding>) {
+        for prefix in bindings.iter().flat_map(|binding| &binding.prefixes) {
+            if !self.issue_prefixes.contains(prefix) {
+                self.issue_prefixes.push(prefix.clone());
+            }
+        }
+        self.bindings = bindings;
+    }
+
+    pub fn set_detected(&mut self, loaded: DetectedTrackerBindings) {
         self.issue_prefixes =
             loaded.detected.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
-        self.bindings = loaded.stored;
         self.lookup_report = lookup_failure_detail(&loaded.lookup_failures);
-        Ok(())
     }
 
     pub fn take_lookup_report(&mut self) -> Option<String> {

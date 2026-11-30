@@ -2201,6 +2201,7 @@ where
     open(url)
 }
 
+#[derive(Clone)]
 pub enum JiraIssueAction {
     Transitions,
     Transition(String),

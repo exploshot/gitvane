@@ -982,12 +982,11 @@ impl LiveFlowRunner {
                 flow_author_prompt(&execution.package.brief, role, task, feedback.as_deref());
             let request =
                 self.run_request(execution, RunKind::Author, task_ref, prompt, provider)?;
-            progress
-                .record_run(execution, request.run_id.to_hex(), FlowNodeRunRole::Author)
-                .await?;
+            let run_id = request.run_id;
+            progress.record_run(execution, run_id.to_hex(), FlowNodeRunRole::Author).await?;
             let (submitted, submission) = watch::channel(false);
-            submissions.push(AuthorSubmission { run_id: request.run_id, submitted: submission });
-            requests.push((request.run_id, request, submitted));
+            submissions.push(AuthorSubmission { run_id, submitted: submission });
+            requests.push((run_id, request, submitted));
         }
         let snapshot = execution.clone();
         let mut work = stream::iter(requests)

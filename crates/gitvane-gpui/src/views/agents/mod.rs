@@ -41,7 +41,7 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT};
 use crate::theme;
 use channels::ChannelsState;
-use reload_state::{ReloadState, RunsJob};
+use reload_state::{FlowJob, ReloadState, RunsJob};
 use shared_types::AgentRunId;
 use shared_types::flow::FlowRecord;
 
@@ -411,51 +411,28 @@ impl AgentsView {
         }
         self.poll_in_flight = true;
         let work = self.runs_backend.replay(key, self.runs.last_sequence());
-        let epoch = self.epoch;
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = work.await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                if view.epoch != epoch {
-                    return;
-                }
+        self.runs_job(
+            RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_POLL_GROUP)
+                .failing(|view| view.poll_in_flight = false),
+            work,
+            |view, replay, cx| {
                 view.poll_in_flight = false;
-                match outcome {
-                    Ok(replay) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(copy::AGENT_RUNS_POLL_GROUP, cx)
-                        });
-                        match view.runs.apply_replay(&replay) {
-                            ReplayOutcome::Reload => view.reload_runs(cx),
-                            ReplayOutcome::Refresh(ids) => {
-                                let selected =
-                                    view.selected_run_id().filter(|run_id| ids.contains(run_id));
-                                view.refresh_metrics(ids, cx);
-                                if let Some(run_id) = selected {
-                                    view.load_detail(run_id, false, cx);
-                                }
-                            }
-                        }
-                        if view.shown {
-                            view.channel_tab_opened(cx);
+                match view.runs.apply_replay(&replay) {
+                    ReplayOutcome::Reload => view.reload_runs(cx),
+                    ReplayOutcome::Refresh(ids) => {
+                        let selected = view.selected_run_id().filter(|run_id| ids.contains(run_id));
+                        view.refresh_metrics(ids, cx);
+                        if let Some(run_id) = selected {
+                            view.load_detail(run_id, false, cx);
                         }
                     }
-                    Err(error) => report_to(
-                        &view.messages,
-                        copy::AGENT_RUNS_POLL_GROUP,
-                        MessageKind::AgentRunFailed,
-                        None,
-                        copy::AGENT_RUNS_LOAD_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                if view.shown {
+                    view.channel_tab_opened(cx);
+                }
+            },
+            cx,
+        );
     }
 
     fn run_control(
@@ -623,37 +600,39 @@ impl AgentsView {
         );
     }
 
-    fn run(
+    fn flow_job<T: 'static>(
         &mut self,
-        label: &'static str,
-        failure: &'static str,
-        group: &'static str,
-        work: RuntimeFuture<FlowListing>,
+        job: FlowJob,
+        work: RuntimeFuture<T>,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        self.model.set_pending(true);
-        cx.notify();
+        if job.pending {
+            self.model.set_pending(true);
+            cx.notify();
+        }
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, label, work, cx).await;
+            let outcome = track(&jobs, &messages, job.label, work, cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
             view.update(cx, |view, cx| {
-                view.model.set_pending(false);
+                if job.pending {
+                    view.model.set_pending(false);
+                }
                 match outcome {
-                    Ok(listing) => {
-                        view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
-                        if let Some(id) = view.model.apply(listing) {
-                            view.open_flow(id, cx);
-                        }
+                    Ok(value) => {
+                        view.messages
+                            .update(cx, |messages, cx| messages.dismiss_group(job.group, cx));
+                        apply(view, value, cx);
                     }
                     Err(error) => report_to(
                         &view.messages,
-                        group,
+                        job.group,
                         MessageKind::FlowLibraryFailed,
                         None,
-                        failure,
+                        job.failure,
                         error.to_string(),
                         cx,
                     ),
@@ -664,36 +643,34 @@ impl AgentsView {
         .detach();
     }
 
+    fn run(
+        &mut self,
+        label: &'static str,
+        failure: &'static str,
+        group: &'static str,
+        work: RuntimeFuture<FlowListing>,
+        cx: &mut Context<Self>,
+    ) {
+        self.flow_job(
+            FlowJob::pending(label, failure, group),
+            work,
+            |view, listing, cx| {
+                if let Some(id) = view.model.apply(listing) {
+                    view.open_flow(id, cx);
+                }
+            },
+            cx,
+        );
+    }
+
     fn load_runs(&mut self, flow_id: String, cx: &mut Context<Self>) {
         let work = self.backend.executions(flow_id.clone());
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_RUNS, work, cx).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                match outcome {
-                    Ok(executions) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(copy::FLOW_RUNS_GROUP, cx)
-                        });
-                        view.model.apply_executions(&flow_id, executions);
-                    }
-                    Err(error) => report_to(
-                        &view.messages,
-                        copy::FLOW_RUNS_GROUP,
-                        MessageKind::FlowLibraryFailed,
-                        None,
-                        copy::FLOW_RUNS_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.flow_job(
+            FlowJob::quiet(copy::JOB_LOADING_RUNS, copy::FLOW_RUNS_FAILED, copy::FLOW_RUNS_GROUP),
+            work,
+            move |view, executions, _| view.model.apply_executions(&flow_id, executions),
+            cx,
+        );
     }
 
     fn open_flow(&mut self, id: String, cx: &mut Context<Self>) {
@@ -709,35 +686,15 @@ impl AgentsView {
 
     fn load_record(&mut self, id: String, cx: &mut Context<Self>) {
         let work = self.backend.record(id);
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_OPENING_FLOW, work, cx).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                match outcome {
-                    Ok(record) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(copy::FLOWS_OPEN_GROUP, cx)
-                        });
-                        let reconciled = view.model.set_record(record);
-                        view.report_edit(reconciled, cx);
-                    }
-                    Err(error) => report_to(
-                        &view.messages,
-                        copy::FLOWS_OPEN_GROUP,
-                        MessageKind::FlowLibraryFailed,
-                        None,
-                        copy::FLOWS_OPEN_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.flow_job(
+            FlowJob::quiet(copy::JOB_OPENING_FLOW, copy::FLOWS_OPEN_FAILED, copy::FLOWS_OPEN_GROUP),
+            work,
+            |view, record, cx| {
+                let reconciled = view.model.set_record(record);
+                view.report_edit(reconciled, cx);
+            },
+            cx,
+        );
     }
 
     fn warn(&self, summary: String, cx: &mut Context<Self>) {
@@ -784,37 +741,12 @@ impl AgentsView {
         work: RuntimeFuture<FlowRecord>,
         cx: &mut Context<Self>,
     ) {
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        self.model.set_pending(true);
-        cx.notify();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, label, work, cx).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                view.model.set_pending(false);
-                match outcome {
-                    Ok(_) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(copy::FLOW_SAVE_GROUP, cx)
-                        });
-                        view.reload(cx);
-                    }
-                    Err(error) => report_to(
-                        &view.messages,
-                        copy::FLOW_SAVE_GROUP,
-                        MessageKind::FlowLibraryFailed,
-                        None,
-                        failure,
-                        error.to_string(),
-                        cx,
-                    ),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.flow_job(
+            FlowJob::pending(label, failure, copy::FLOW_SAVE_GROUP),
+            work,
+            |view, _, cx| view.reload(cx),
+            cx,
+        );
     }
 
     fn save_draft(&mut self, cx: &mut Context<Self>) {
@@ -841,12 +773,11 @@ impl AgentsView {
         if !self.model.can_start() {
             return;
         }
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let work = match self.model.start_request() {
             Ok((flow_id, version, package)) => self.backend.start(flow_id, version, package),
             Err(error) => {
                 report_to(
-                    &messages,
+                    &self.messages,
                     copy::FLOWS_START_GROUP,
                     MessageKind::FlowLibraryFailed,
                     None,
@@ -857,39 +788,21 @@ impl AgentsView {
                 return;
             }
         };
-        self.model.set_pending(true);
-        cx.notify();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_STARTING_FLOW, work, cx).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                view.model.set_pending(false);
-                match outcome {
-                    Ok(execution) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(copy::FLOWS_START_GROUP, cx)
-                        });
-                        view.model.close_run();
-                        let flow_id = execution.flow_id.clone();
-                        view.model.show_started(execution);
-                        view.load_runs(flow_id, cx);
-                    }
-                    Err(error) => report_to(
-                        &view.messages,
-                        copy::FLOWS_START_GROUP,
-                        MessageKind::FlowLibraryFailed,
-                        None,
-                        copy::FLOWS_START_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.flow_job(
+            FlowJob::pending(
+                copy::JOB_STARTING_FLOW,
+                copy::FLOWS_START_FAILED,
+                copy::FLOWS_START_GROUP,
+            ),
+            work,
+            |view, execution, cx| {
+                view.model.close_run();
+                let flow_id = execution.flow_id.clone();
+                view.model.show_started(execution);
+                view.load_runs(flow_id, cx);
+            },
+            cx,
+        );
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {

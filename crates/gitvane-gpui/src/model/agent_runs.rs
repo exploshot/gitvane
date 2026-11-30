@@ -720,9 +720,7 @@ impl AgentRunsModel {
     }
 
     pub fn artifact_rows(&self, now_seconds: i64) -> Vec<ArtifactRow> {
-        let Some(detail) =
-            self.detail.as_ref().filter(|detail| self.selected == Some(detail.run.run_id))
-        else {
+        let Some(detail) = self.selected_detail() else {
             return Vec::new();
         };
         let open = self.console.artifact.as_ref().map(|cursor| cursor.artifact_id.as_str());
@@ -742,9 +740,7 @@ impl AgentRunsModel {
     }
 
     pub fn egress_lines(&self) -> Vec<String> {
-        let Some(detail) =
-            self.detail.as_ref().filter(|detail| self.selected == Some(detail.run.run_id))
-        else {
+        let Some(detail) = self.selected_detail() else {
             return Vec::new();
         };
         let denied = detail.egress_denials.iter().map(|denial| {
@@ -767,6 +763,10 @@ impl AgentRunsModel {
             .filter(|count| *count > 0)
             .map(copy::agent_runs_egress_overflow);
         denied.chain(allowed).chain(overflow).collect()
+    }
+
+    fn selected_detail(&self) -> Option<&AgentRunDetail> {
+        self.detail.as_ref().filter(|detail| self.selected == Some(detail.run.run_id))
     }
 
     pub fn runs(&self) -> &[AgentRun] {
@@ -814,7 +814,7 @@ impl AgentRunsModel {
         });
     }
 
-    fn upsert(&mut self, run: AgentRun) {
+    pub fn apply_run(&mut self, run: AgentRun) {
         if let Some(detail) = self.detail.as_mut().filter(|detail| detail.run.run_id == run.run_id)
             && run.revision >= detail.run.revision
         {
@@ -853,10 +853,6 @@ impl AgentRunsModel {
         }
     }
 
-    pub fn apply_run(&mut self, run: AgentRun) {
-        self.upsert(run);
-    }
-
     pub fn next_metrics_ticket(&mut self) -> u64 {
         self.metrics_ticket += 1;
         self.metrics_ticket
@@ -893,7 +889,7 @@ impl AgentRunsModel {
             return;
         }
         self.metrics.insert(detail.run.run_id, (self.metrics_ticket, detail.metrics));
-        self.upsert(detail.run.clone());
+        self.apply_run(detail.run.clone());
         self.detail = Some(detail);
     }
 
@@ -913,7 +909,7 @@ impl AgentRunsModel {
                 run.state = event.state;
                 run.revision = event.revision;
                 run.failure = event.failure.clone();
-                self.upsert(run);
+                self.apply_run(run);
                 if !changed.contains(&event.run_id) {
                     changed.push(event.run_id);
                 }
@@ -1082,9 +1078,7 @@ impl AgentRunsModel {
             return Vec::new();
         };
         let availability = self
-            .detail
-            .as_ref()
-            .filter(|detail| detail.run.run_id == run.run_id)
+            .selected_detail()
             .map(|detail| worktree_availability_label(detail.worktree_availability));
         let worktree = match (&run.worktree_path, availability) {
             (Some(path), Some(label)) => {
@@ -1134,9 +1128,7 @@ impl AgentRunsModel {
     }
 
     pub fn timeline(&self, now_seconds: i64) -> Vec<TimelineRow> {
-        let Some(detail) =
-            self.detail.as_ref().filter(|detail| self.selected == Some(detail.run.run_id))
-        else {
+        let Some(detail) = self.selected_detail() else {
             return Vec::new();
         };
         detail

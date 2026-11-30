@@ -333,10 +333,7 @@ impl AgentRunBackend {
     }
 
     pub fn leases(&self, path: PathBuf) -> RuntimeFuture<Vec<AgentWorktreeLease>> {
-        match &self.engine {
-            Some(engine) => engine.agent_leases(path),
-            None => run_on(&self.handle, async { Err(host_unavailable()) }),
-        }
+        self.with_engine(move |engine| engine.agent_leases(path))
     }
 
     fn with_blocking<T: Send + 'static>(
@@ -356,13 +353,9 @@ impl AgentRunBackend {
         + Send
         + 'static,
     ) -> RuntimeFuture<T> {
-        let head = match &self.engine {
-            Some(engine) => engine.head_oid(path.clone()),
-            None => return run_on(&self.handle, async { Err(host_unavailable()) }),
-        };
         let backend = self.clone();
-        Box::pin(async move {
-            let head = match head.await {
+        self.with_engine(move |engine| async move {
+            let head = match engine.head_oid(path.clone()).await {
                 Err(Error::RevisionNotFound { .. } | Error::Validation { .. }) => None,
                 head => Some(head?),
             };

@@ -768,6 +768,7 @@ const INSPECTION_SHA_PREFIX: &str = "inspection-sha-";
 const BLAME_CELL_PREFIX: &str = "blame-cell-";
 pub const BLAME_CARD_ID: &str = "blame-card";
 pub const BLAME_CARD_SHOW_ID: &str = "blame-card-show";
+pub const BLAME_CARD_COPY_SELECTOR: &str = "blame-card-copy";
 pub const BLAME_CARD_BEFORE_ID: &str = "blame-card-before";
 
 pub fn inspection_sha_id(index: usize) -> SharedString {

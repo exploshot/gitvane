@@ -42,7 +42,7 @@ pub struct BlameModel {
     gate: LoadGate,
     target: Option<Before>,
     status: InspectionStatus,
-    commits: Vec<Rc<BlameCommit>>,
+    commits: HashMap<String, Rc<BlameCommit>>,
     lines: Vec<BlameLine>,
 }
 
@@ -72,16 +72,12 @@ fn commit_of(line: &FileBlameLine, now: i64) -> Result<BlameCommit> {
     })
 }
 
-fn out_of_order() -> Error {
-    Error::Validation { reason: copy::BLAME_LINES_OUT_OF_ORDER.to_owned() }
-}
-
-fn build(blame: FileBlame, now: i64) -> Result<(Vec<Rc<BlameCommit>>, Vec<BlameLine>)> {
+fn build(blame: FileBlame, now: i64) -> Result<(HashMap<String, Rc<BlameCommit>>, Vec<BlameLine>)> {
     let mut commits: HashMap<String, Rc<BlameCommit>> = HashMap::new();
     let mut lines: Vec<BlameLine> = Vec::with_capacity(blame.lines.len());
     for (position, line) in blame.lines.into_iter().enumerate() {
         if line.number != position + 1 {
-            return Err(out_of_order());
+            return Err(Error::Validation { reason: copy::BLAME_LINES_OUT_OF_ORDER.to_owned() });
         }
         let commit = match commits.get(&line.sha) {
             Some(commit) => Rc::clone(commit),
@@ -93,13 +89,15 @@ fn build(blame: FileBlame, now: i64) -> Result<(Vec<Rc<BlameCommit>>, Vec<BlameL
         };
         let first = lines.last().is_none_or(|previous| previous.commit.sha != commit.sha);
         lines.push(BlameLine {
-            number: u32::try_from(line.number).map_err(|_| out_of_order())?,
+            number: u32::try_from(line.number).map_err(|_| Error::Validation {
+                reason: copy::BLAME_LINE_NUMBER_OVERFLOW.to_owned(),
+            })?,
             commit,
             first,
             content: SharedString::from(line.content),
         });
     }
-    Ok((commits.into_values().collect(), lines))
+    Ok((commits, lines))
 }
 
 impl BlameModel {
@@ -148,10 +146,6 @@ impl BlameModel {
         self.status != InspectionStatus::Closed
     }
 
-    pub fn status(&self) -> InspectionStatus {
-        self.status
-    }
-
     pub fn targets(&self, path: &str, revision: &str) -> bool {
         self.target
             .as_ref()
@@ -163,7 +157,7 @@ impl BlameModel {
     }
 
     pub fn commit(&self, sha: &str) -> Option<&BlameCommit> {
-        self.commits.iter().map(Rc::as_ref).find(|commit| commit.sha == sha)
+        self.commits.get(sha).map(Rc::as_ref)
     }
 
     pub fn len(&self) -> usize {
@@ -175,7 +169,7 @@ impl BlameModel {
     }
 
     pub fn line(&self, number: u32) -> Option<&BlameLine> {
-        self.lines.get(usize::try_from(number).ok()?.checked_sub(1)?)
+        self.lines.get((number as usize).checked_sub(1)?)
     }
 
     pub fn visible(&self, window: Range<usize>) -> &[BlameLine] {

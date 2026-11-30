@@ -117,8 +117,11 @@ pub fn tinted_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
 }
 
 pub fn soft_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
-    frame_with(tone.tinted_colors(0, theme::DEPENDENCY_PILL_BACKGROUND_PERCENT))
-        .rounded_full()
+    let color = tone.color();
+    let background = theme::tint(color, theme::SOFT_BADGE_BACKGROUND_PERCENT).rgba();
+    frame_with(PillColors { text: color, border: background, background })
+        .h(px(theme::SOFT_BADGE_HEIGHT_PX))
+        .text_size(px(theme::SOFT_BADGE_TEXT_PX))
         .child(label.into())
 }
 

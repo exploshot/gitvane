@@ -109,9 +109,9 @@ impl RepositoryView {
     }
 
     fn blame_before(&mut self, before: Before, cx: &mut Context<Self>) {
-        self.dismiss_blame_card();
+        let was_file = self.diff.mode() == DiffMode::File;
         self.diff.set_mode(DiffMode::File);
-        if let Some((path, revision)) = self.revision_file() {
+        if let Some((path, revision)) = self.revision_file().filter(|_| !was_file) {
             self.load_file_view(path, revision, cx);
         }
         self.load_blame(before, cx);

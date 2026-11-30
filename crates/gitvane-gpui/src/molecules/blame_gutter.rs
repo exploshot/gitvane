@@ -46,17 +46,10 @@ fn annotation(commit: &BlameCommit) -> Div {
             div()
                 .flex_none()
                 .whitespace_nowrap()
+                .font_features(theme::tabular_figures())
                 .text_color(rgb(palette.text_muted))
                 .child(commit.age.clone()),
         )
-}
-
-fn heat_bar(heat: f32) -> Div {
-    div()
-        .flex_none()
-        .h_full()
-        .w(px(theme::BLAME_HEAT_WIDTH_PX))
-        .bg(Hsla::from(rgb(theme::palette().accent)).opacity(heat))
 }
 
 fn shell(chip: Option<&'static str>) -> Div {
@@ -70,7 +63,9 @@ fn shell(chip: Option<&'static str>) -> Div {
         .gap(px(theme::BLAME_GAP_PX))
         .child(
             div()
+                .flex()
                 .flex_1()
+                .items_center()
                 .pl(px(theme::BLAME_HEAT_WIDTH_PX))
                 .children(chip.map(|label| soft_badge(label, BadgeTone::Accent))),
         )
@@ -97,7 +92,13 @@ pub fn blame_cell(cell: BlameCell) -> Div {
                 .on_hover(move |entered, window, cx| {
                     hover(&sha, *entered, window.mouse_position(), cx)
                 })
-                .child(heat_bar(commit.heat))
+                .child(
+                    div()
+                        .flex_none()
+                        .h_full()
+                        .w(px(theme::BLAME_HEAT_WIDTH_PX))
+                        .bg(Hsla::from(rgb(theme::palette().accent)).opacity(commit.heat)),
+                )
                 .when(first, |cell| cell.child(annotation(commit)));
             div().flex_none().h_full().w(px(theme::BLAME_GUTTER_WIDTH_PX)).child(body)
         }

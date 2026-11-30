@@ -5,7 +5,9 @@ use gpui_base::v_flex;
 
 use crate::atoms::{ClickHandler, avatar, text_action};
 use crate::copy;
-use crate::element_ids::{BLAME_CARD_BEFORE_ID, BLAME_CARD_ID, BLAME_CARD_SHOW_ID};
+use crate::element_ids::{
+    BLAME_CARD_BEFORE_ID, BLAME_CARD_COPY_SELECTOR, BLAME_CARD_ID, BLAME_CARD_SHOW_ID,
+};
 use crate::model::BlameCommit;
 use crate::molecules::{
     HashAction, IssueHover, IssueOpen, copy_target, hovercard_frame, hovercard_header, issue_key,
@@ -52,7 +54,7 @@ pub fn blame_hovercard(props: BlameHovercard) -> impl IntoElement {
         .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .child(commit.short.clone())
-        .child(copy_target(&commit.sha, on_copy));
+        .child(copy_target(BLAME_CARD_COPY_SELECTOR.to_owned(), &commit.sha, on_copy));
     let actions = div()
         .flex()
         .items_center()

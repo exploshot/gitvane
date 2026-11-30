@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use gpui::{App, BoxShadow, Rgba, WindowAppearance, point, px, rgb, rgba};
+use gpui::{App, BoxShadow, FontFeatures, Rgba, WindowAppearance, point, px, rgb, rgba};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX, SurfaceDensity,
 };
@@ -32,6 +32,10 @@ impl Tint {
     pub fn rgba(self) -> Rgba {
         rgba(self.0)
     }
+}
+
+pub fn tabular_figures() -> FontFeatures {
+    FontFeatures(std::sync::Arc::new(vec![(TABULAR_FIGURES_TAG.to_owned(), 1)]))
 }
 
 pub const fn tint(rgb: u32, percent: u32) -> Tint {
@@ -539,6 +543,9 @@ pub const STATUS_PILL_HEIGHT_PX: f32 = 19.0;
 pub const STATUS_PILL_PADDING_X_PX: f32 = 7.0;
 pub const STATUS_PILL_TEXT_PX: f32 = TYPE_BADGE_PX;
 pub const STATUS_PILL_RADIUS_PX: f32 = RADIUS_FULL_PX;
+pub const SOFT_BADGE_HEIGHT_PX: f32 = 16.0;
+pub const SOFT_BADGE_TEXT_PX: f32 = 10.5;
+pub const SOFT_BADGE_BACKGROUND_PERCENT: u32 = 14;
 pub const DISABLED_OPACITY: f32 = 0.4;
 pub const COLUMN_MIN_WIDTH_PX: f32 = PANE_CENTRE_MIN_PX;
 pub const STATUS_DOT_PX: f32 = 8.0;
@@ -952,6 +959,7 @@ pub const BLAME_HEAT_WIDTH_PX: f32 = 3.0;
 pub const BLAME_GAP_PX: f32 = 6.0;
 pub const BLAME_PADDING_RIGHT_PX: f32 = 6.0;
 pub const BLAME_TEXT_PX: f32 = 11.0;
+const TABULAR_FIGURES_TAG: &str = "tnum";
 pub const BLAME_SHA_WIDTH_PX: f32 = 52.0;
 pub const BLAME_AVATAR_PX: f32 = 14.0;
 pub const BLAME_DIMMED_OPACITY: f32 = 0.5;

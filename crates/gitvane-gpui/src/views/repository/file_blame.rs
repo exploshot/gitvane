@@ -48,9 +48,12 @@ impl RepositoryView {
         outcome: Result<Vec<FileHistoryEntry>>,
         cx: &mut Context<Self>,
     ) {
-        if let InspectionEffect::Failed(detail) =
-            self.detail.inspection_mut().apply(generation, outcome)
-        {
+        let effect = self.detail.inspection_mut().apply(generation, outcome);
+        self.report_inspection(effect, cx);
+    }
+
+    fn report_inspection(&mut self, effect: InspectionEffect, cx: &mut Context<Self>) {
+        if let InspectionEffect::Failed(detail) = effect {
             self.messages.update(cx, |messages, cx| {
                 messages.push(copy::INSPECTION_FAILED, Some(detail), cx)
             });
@@ -77,6 +80,7 @@ impl RepositoryView {
             return;
         }
         match self.revision_file() {
+            Some((path, revision)) if self.detail.blame().targets(&path, &revision) => {}
             Some((path, revision)) => self.load_blame(Before { revision, path }, cx),
             None => {
                 self.detail.blame_mut().disable();
@@ -103,14 +107,8 @@ impl RepositoryView {
 
     fn apply_blame(&mut self, generation: u64, outcome: Result<FileBlame>, cx: &mut Context<Self>) {
         let now = epoch_seconds(SystemTime::now());
-        if let InspectionEffect::Failed(detail) =
-            self.detail.blame_mut().apply(generation, outcome, now)
-        {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::INSPECTION_FAILED, Some(detail), cx)
-            });
-        }
-        cx.notify();
+        let effect = self.detail.blame_mut().apply(generation, outcome, now);
+        self.report_inspection(effect, cx);
     }
 
     fn blame_before(&mut self, before: Before, cx: &mut Context<Self>) {

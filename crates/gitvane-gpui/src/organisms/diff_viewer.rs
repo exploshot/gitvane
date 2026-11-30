@@ -26,7 +26,7 @@ use crate::model::{
     ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken,
 };
 use crate::molecules::{
-    BlameCell, BlameHover, GapAction, HunkStep, HunkStepper, Segment, blame_cell, context_gap,
+    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, blame_cell, context_gap,
     empty_state, hunk_header, hunk_stepper, image_compare, inspection_row, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
@@ -74,7 +74,7 @@ pub struct DiffTools<'a> {
     pub revision: &'a str,
     pub on_history: &'a FocusAction,
     pub on_blame: &'a FocusAction,
-    pub on_blame_hover: &'a BlameHover,
+    pub on_blame_hover: &'a IssueHover,
     pub blame_highlight: Option<&'a str>,
     pub blame: &'a BlameModel,
     pub inspection: &'a InspectionModel,
@@ -202,26 +202,34 @@ fn blame_line(blame: &BlameModel, number: u32) -> Option<BlameLineRef<'_>> {
     blame.at((number as usize).checked_sub(1)?)
 }
 
-fn line_cell(tools: DiffTools, index: usize, line: BlameLineRef) -> Div {
+fn line_cell(tools: DiffTools, number: usize, line: BlameLineRef, segment_start: bool) -> Div {
     blame_cell(BlameCell::Line {
         commit: line.commit,
-        first: line.first,
+        first: line.first || segment_start,
         highlighted: tools.blame_highlight == Some(line.commit.sha.as_str()),
-        line: index,
+        line: number,
         hover: tools.on_blame_hover,
     })
 }
 
-fn blame_gutter(view: &DiffLineView, split_old: Option<bool>, tools: DiffTools) -> Div {
-    let cell = match (view.origin, split_old) {
-        (DiffLineOrigin::Deletion, _) | (_, Some(true)) => None,
-        (DiffLineOrigin::Addition, _) => return blame_cell(BlameCell::Chip),
-        (DiffLineOrigin::Context, _) => view.new_lineno,
-    };
-    match cell.and_then(|number| blame_line(tools.blame, number).map(|line| (number, line))) {
-        Some((number, line)) => line_cell(tools, number as usize, line),
+fn blame_gutter(view: &DiffLineView, continues: bool, tools: DiffTools) -> Div {
+    let line = view
+        .new_lineno
+        .filter(|_| view.origin != DiffLineOrigin::Deletion)
+        .and_then(|number| blame_line(tools.blame, number).map(|line| (number, line)));
+    match line {
+        Some((_, line))
+            if view.origin == DiffLineOrigin::Addition && line.commit.sha == tools.revision =>
+        {
+            blame_cell(BlameCell::Chip)
+        }
+        Some((number, line)) => line_cell(tools, number as usize, line, !continues),
         None => blame_cell(BlameCell::Blank),
     }
+}
+
+fn gutter_row(gutter: Div, content: Div) -> Div {
+    div().flex().flex_1().h_full().child(gutter).child(content.flex_1().min_w_0())
 }
 
 fn body_line(
@@ -230,6 +238,7 @@ fn body_line(
     origin: Option<DiffLineOrigin>,
     tokens: &[LineToken],
     split_old: Option<bool>,
+    continues: bool,
     props: &DiffViewer,
 ) -> Div {
     let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor));
@@ -239,51 +248,44 @@ fn body_line(
     let content =
         decorated_diff_line(numbers, origin, chosen, view.text.clone(), &view.emphasis, decoration)
             .children(agent_marker(view, split_old, props));
-    match active_blame(props) {
-        Some(tools) => div()
-            .flex()
-            .flex_1()
-            .h_full()
+    match active_blame(props).filter(|_| split_old != Some(true)) {
+        Some(tools) => gutter_row(blame_gutter(view, continues, tools), content)
             .when(view.origin == DiffLineOrigin::Deletion, |row| {
                 row.opacity(theme::BLAME_DIMMED_OPACITY)
-            })
-            .child(blame_gutter(view, split_old, tools))
-            .child(content.flex_1().min_w_0()),
+            }),
         None => content,
     }
 }
 
-fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
+fn line(view: &DiffLineView, old: bool, continues: bool, props: &DiffViewer) -> AnyElement {
     let number = if old { view.old_lineno } else { view.new_lineno };
     let origin = match view.origin {
         DiffLineOrigin::Context => None,
         other => Some(other),
     };
     let tokens = if old { Vec::new() } else { line_tokens(view, props) };
-    selectable(body_line(view, &[number], origin, &tokens, Some(old), props), view, props)
+    selectable(
+        body_line(view, &[number], origin, &tokens, Some(old), continues, props),
+        view,
+        props,
+    )
 }
 
-fn side(view: &Option<DiffLineView>, old: bool, props: &DiffViewer) -> AnyElement {
+fn side(view: &Option<DiffLineView>, old: bool, continues: bool, props: &DiffViewer) -> AnyElement {
     match view {
-        Some(view) => line(view, old, props),
+        Some(view) => line(view, old, continues, props),
         None => {
             let blank =
                 diff_line(&[None], None, false, SharedString::default(), &Emphasis::default());
-            match active_blame(props) {
-                Some(_) => div()
-                    .flex()
-                    .flex_1()
-                    .h_full()
-                    .child(blame_cell(BlameCell::Blank))
-                    .child(blank.flex_1().min_w_0())
-                    .into_any_element(),
+            match active_blame(props).filter(|_| !old) {
+                Some(_) => gutter_row(blame_cell(BlameCell::Blank), blank).into_any_element(),
                 None => blank.into_any_element(),
             }
         }
     }
 }
 
-fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
+fn row(model: &DiffModel, view: &DiffRow, continues: bool, props: &DiffViewer) -> AnyElement {
     match view {
         DiffRow::File(file) => file_row(file).into_any_element(),
         DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
@@ -298,7 +300,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
             let numbers = [body.old_lineno, body.new_lineno];
             let tokens = line_tokens(body, props);
             selectable(
-                body_line(body, &numbers, Some(body.origin), &tokens, None, props),
+                body_line(body, &numbers, Some(body.origin), &tokens, None, continues, props),
                 body,
                 props,
             )
@@ -307,8 +309,8 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
             .flex()
             .flex_1()
             .h_full()
-            .child(side(old, true, props))
-            .child(side(new, false, props))
+            .child(side(old, true, continues, props))
+            .child(side(new, false, continues, props))
             .into_any_element(),
         DiffRow::Binary => div()
             .px(px(theme::PANEL_PADDING_X_PX))
@@ -652,51 +654,36 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
 
 fn blame_file_row(tools: DiffTools, index: usize, line: BlameLineRef) -> AnyElement {
     let number = u32::try_from(index + 1).ok();
-    div()
-        .flex()
-        .size_full()
-        .child(line_cell(tools, index, line))
-        .child(
-            diff_line(&[number], None, false, line.content.clone(), &Emphasis::default())
-                .flex_1()
-                .min_w_0(),
-        )
-        .into_any_element()
+    gutter_row(
+        line_cell(tools, index + 1, line, false),
+        diff_line(&[number], None, false, line.content.clone(), &Emphasis::default()),
+    )
+    .into_any_element()
 }
 
 fn blame_file_body(tools: DiffTools) -> AnyElement {
     let blame = tools.blame;
-    match blame.status() {
-        InspectionStatus::Unavailable(reason) => {
-            empty_state(reason.line(), Some(reason.detail()), DIFF_EMPTY_SELECTOR)
-                .p_3()
-                .into_any_element()
-        }
-        InspectionStatus::Ready => {
-            if blame.is_empty() {
-                return empty_state(copy::INSPECTION_NO_LINES, None, DIFF_EMPTY_SELECTOR)
-                    .p_3()
-                    .into_any_element();
-            }
-            let total = blame.len();
-            let window = scrolled_rows(tools.inspection_scroll, total, theme::DIFF_ROW_HEIGHT_PX);
-            let rows = window
-                .clone()
-                .filter_map(|index| blame.at(index).map(|line| blame_file_row(tools, index, line)))
-                .collect();
-            virtual_list(
-                INSPECTION_LIST_ID,
-                tools.inspection_scroll,
-                total,
-                window,
-                theme::DIFF_ROW_HEIGHT_PX,
-                rows,
-            )
-            .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
-            .into_any_element()
-        }
-        _ => file_body(tools.file),
+    if blame.is_empty() {
+        return empty_state(copy::INSPECTION_NO_LINES, None, DIFF_EMPTY_SELECTOR)
+            .p_3()
+            .into_any_element();
     }
+    let total = blame.len();
+    let window = scrolled_rows(tools.inspection_scroll, total, theme::DIFF_ROW_HEIGHT_PX);
+    let rows = window
+        .clone()
+        .filter_map(|index| blame.at(index).map(|line| blame_file_row(tools, index, line)))
+        .collect();
+    virtual_list(
+        INSPECTION_LIST_ID,
+        tools.inspection_scroll,
+        total,
+        window,
+        theme::DIFF_ROW_HEIGHT_PX,
+        rows,
+    )
+    .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
+    .into_any_element()
 }
 
 fn diff_body(props: &DiffViewer) -> AnyElement {
@@ -715,8 +702,23 @@ fn diff_body(props: &DiffViewer) -> AnyElement {
         None => {
             let total = model.len();
             let window = scrolled_rows(props.scroll, total, theme::DIFF_ROW_HEIGHT_PX);
-            let rows =
-                model.visible(window.clone()).iter().map(|view| row(model, view, props)).collect();
+            let from = window.start.saturating_sub(1);
+            let shown = model.visible(from..window.end);
+            let lead = shown.len().min(window.start - from);
+            let rows = shown
+                .iter()
+                .enumerate()
+                .skip(lead)
+                .map(|(position, view)| {
+                    let continues = position
+                        .checked_sub(1)
+                        .and_then(|previous| shown.get(previous))
+                        .is_some_and(|previous| {
+                            matches!(previous, DiffRow::Unified(_) | DiffRow::Split { .. })
+                        });
+                    row(model, view, continues, props)
+                })
+                .collect();
             let pinned = model.pinned_header(scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX));
             div()
                 .relative()
@@ -744,7 +746,10 @@ fn diff_body(props: &DiffViewer) -> AnyElement {
 pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let body = match props.tools {
         Some(tools) if tools.inspection.is_open() => inspection_body(tools),
-        Some(tools) if props.model.mode() == DiffMode::File && tools.blame.enabled() => {
+        Some(tools)
+            if props.model.mode() == DiffMode::File
+                && tools.blame.serves(tools.file.path, tools.revision) =>
+        {
             blame_file_body(tools)
         }
         Some(tools) if props.model.mode() == DiffMode::File => file_body(tools.file),

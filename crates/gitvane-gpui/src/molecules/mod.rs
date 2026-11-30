@@ -95,7 +95,7 @@ pub use activity_row::activity_row;
 pub use agent_run_row::{RunRowControl, agent_run_row};
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
-pub use blame_gutter::{BlameCell, BlameHover, blame_cell};
+pub use blame_gutter::{BlameCell, blame_cell};
 pub use blame_hovercard::{BlameHovercard, blame_hovercard};
 pub use branch_chip::{branch_chip, identified_branch_chip};
 pub use branch_hovercard::branch_hovercard;

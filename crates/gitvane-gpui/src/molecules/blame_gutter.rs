@@ -1,15 +1,14 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, Hsla, Pixels, Point, SharedString, div, px, rgb};
+use gpui::{Div, Hsla, SharedString, div, px, rgb};
 
 use crate::atoms::{BadgeTone, avatar, badge};
 use crate::copy;
 use crate::element_ids::blame_cell_id;
 use crate::model::BlameCommit;
+use crate::molecules::IssueHover;
 use crate::theme;
-
-pub type BlameHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
 
 pub enum BlameCell<'a> {
     Blank,
@@ -19,7 +18,7 @@ pub enum BlameCell<'a> {
         first: bool,
         highlighted: bool,
         line: usize,
-        hover: &'a BlameHover,
+        hover: &'a IssueHover,
     },
 }
 

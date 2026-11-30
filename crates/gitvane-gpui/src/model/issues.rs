@@ -560,11 +560,11 @@ impl IssuesModel {
     }
 
     pub fn begin_provider(&mut self) -> Option<(u64, Option<String>)> {
-        let refreshing = std::mem::take(&mut self.provider_refresh);
         (self.wants_provider()
             && !self.provider_busy
-            && (refreshing || matches!(self.provider, ProviderListing::Unloaded)))
+            && (self.provider_refresh || matches!(self.provider, ProviderListing::Unloaded)))
         .then(|| {
+            self.provider_refresh = false;
             self.continuation_pages = 0;
             self.start_provider(None)
         })
@@ -806,7 +806,7 @@ impl IssuesModel {
         if self.status == LoadStatus::Loading && self.listing.is_none() && !provider_rows {
             return IssuesBody::Loading;
         }
-        if !provider_rows && self.provider_pending() {
+        if !provider_rows && self.listing.is_none() && self.provider_pending() {
             return IssuesBody::Loading;
         }
         match &self.listing {

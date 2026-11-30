@@ -4356,8 +4356,9 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.context_intent(file, gap, intent, cx));
             })
         };
-        let (file_path, revision) = self.revision_file().unzip();
-        let revision_tools = history && !self.comparing() && self.revision_file().is_some();
+        let revision_file = self.revision_file();
+        let revision_tools = history && !self.comparing() && revision_file.is_some();
+        let (file_path, revision) = revision_file.unzip();
         let on_mode: ModeAction = {
             let entity = entity.clone();
             Rc::new(move |mode: DiffMode, cx: &mut App| {

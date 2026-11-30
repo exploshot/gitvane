@@ -22,6 +22,10 @@ pub enum BlameCell<'a> {
     },
 }
 
+fn accent(opacity: f32) -> Hsla {
+    Hsla::from(rgb(theme::palette().accent)).opacity(opacity)
+}
+
 fn annotation(commit: &BlameCommit) -> Div {
     let palette = theme::palette();
     div()
@@ -85,10 +89,7 @@ pub fn blame_cell(cell: BlameCell) -> Div {
                 .items_center()
                 .h_full()
                 .gap(px(theme::BLAME_GAP_PX))
-                .when(highlighted, |cell| {
-                    cell.bg(Hsla::from(rgb(theme::palette().accent))
-                        .opacity(theme::BLAME_HIGHLIGHT_OPACITY))
-                })
+                .when(highlighted, |cell| cell.bg(accent(theme::BLAME_HIGHLIGHT_OPACITY)))
                 .on_hover(move |entered, window, cx| {
                     hover(&sha, *entered, window.mouse_position(), cx)
                 })
@@ -97,7 +98,7 @@ pub fn blame_cell(cell: BlameCell) -> Div {
                         .flex_none()
                         .h_full()
                         .w(px(theme::BLAME_HEAT_WIDTH_PX))
-                        .bg(Hsla::from(rgb(theme::palette().accent)).opacity(commit.heat)),
+                        .bg(accent(commit.heat)),
                 )
                 .when(first, |cell| cell.child(annotation(commit)));
             div().flex_none().h_full().w(px(theme::BLAME_GUTTER_WIDTH_PX)).child(body)

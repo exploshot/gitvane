@@ -11,8 +11,7 @@ use gpui::{
 };
 
 use super::settings::report_to;
-use crate::atoms::{ActionHandler, SearchInput, split_gutter, split_pane_handle};
-use gpui_component::input::InputState;
+use crate::atoms::{ActionHandler, SearchInput, search_state, split_gutter, split_pane_handle};
 use workspace_runtime::flows;
 
 use crate::agent_run_backend::AgentRunBackend;
@@ -26,11 +25,11 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel, AgentTaskDraft,
-    AgentsMode, CanvasBounds, DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession,
-    FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect, ReplayOutcome, RepositoryChoice,
-    RunControl, RunDraft, RunFlowLink, RunRow, Selection, SourceState, SplitSide, canvas_centre,
-    step_target,
+    AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
+    AgentTaskDraft, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome, FlowAction,
+    FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect, ReplayOutcome,
+    RepositoryChoice, RunControl, RunDraft, RunFlowLink, RunRow, Selection, SourceState, SplitSide,
+    canvas_centre, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
@@ -159,6 +158,7 @@ impl AgentsView {
             self.runs.reset();
             self.runs.set_unavailable(self.repository_key().is_none());
             self.environment = AgentEnvironmentModel::default();
+            self.channels.model = AgentChannelsModel::default();
             self.map = AgentMapSession::default();
             self.reload_runs(cx);
             if self.runs.mode() == AgentsMode::Map {
@@ -434,9 +434,11 @@ impl AgentsView {
                                 view.refresh_metrics(ids, cx);
                                 if let Some(run_id) = selected {
                                     view.load_detail(run_id, false, cx);
-                                    view.channel_tab_opened(cx);
                                 }
                             }
+                        }
+                        if view.shown {
+                            view.channel_tab_opened(cx);
                         }
                     }
                     Err(error) => report_to(
@@ -1229,23 +1231,6 @@ impl AgentsView {
             cx.notify();
         }
     }
-}
-
-fn search_state(
-    slot: &mut Option<SearchInput>,
-    placeholder: &'static str,
-    window: &mut Window,
-    cx: &mut Context<AgentsView>,
-    apply: fn(&mut AgentsView, String),
-) -> Entity<InputState> {
-    slot.get_or_insert_with(|| {
-        SearchInput::new(placeholder, window, cx, move |view, query, _, cx| {
-            apply(view, query);
-            cx.notify();
-        })
-    })
-    .state()
-    .clone()
 }
 
 impl Render for AgentsView {

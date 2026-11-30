@@ -1099,10 +1099,14 @@ impl AgentRunsModel {
             );
         let actual = run.actual_isolation.map_or(copy::AGENT_RUNS_NOT_REPORTED, isolation_label);
         let fact = |label: &'static str, value: String| RunFact { label, value };
-        let flow = self.flow_link().map(|link| escape_control(&link.execution.definition.name));
-        let mut facts = vec![
+        let flow = self.flow_link().map(|link| {
+            fact(copy::AGENT_RUN_FACT_FLOW, escape_control(&link.execution.definition.name))
+        });
+        let (kind, repository) = (
             fact(copy::AGENT_RUN_FACT_KIND, run_kind_label(run.kind).to_owned()),
             fact(copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id)),
+        );
+        let trailing = [
             fact(copy::AGENT_RUN_FACT_WORKTREE, worktree),
             fact(copy::AGENT_RUN_FACT_STARTED, run_started_label(run.created_at_ms, now_seconds)),
             fact(copy::AGENT_RUN_FACT_PROVIDER, optional_text(run.provider.as_ref())),
@@ -1113,20 +1117,11 @@ impl AgentRunsModel {
                 copy::agent_runs_isolation_pair(isolation_label(run.required_isolation), actual),
             ),
             fact(copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
+            fact(copy::AGENT_RUN_FACT_PROGRESS, self.progress_text(run.run_id)),
+            fact(copy::AGENT_RUN_FACT_TOKENS, self.tokens_text(run.run_id)),
             fact(copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
         ];
-        facts.insert(
-            facts.len() - 1,
-            fact(copy::AGENT_RUN_FACT_PROGRESS, self.progress_text(run.run_id)),
-        );
-        facts.insert(
-            facts.len() - 1,
-            fact(copy::AGENT_RUN_FACT_TOKENS, self.tokens_text(run.run_id)),
-        );
-        if let Some(flow) = flow {
-            facts.insert(2, fact(copy::AGENT_RUN_FACT_FLOW, flow));
-        }
-        facts
+        [kind, repository].into_iter().chain(flow).chain(trailing).collect()
     }
 
     pub fn timeline(&self, now_seconds: i64) -> Vec<TimelineRow> {

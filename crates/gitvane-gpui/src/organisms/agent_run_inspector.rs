@@ -89,10 +89,9 @@ fn toolbar(row: &RunRow, on_action: &Handler) -> Div {
 
 fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
     v_flex().gap_2().child(section_title(copy::AGENT_RUNS_FACTS_TITLE)).children(
-        model.facts(now_seconds).into_iter().map(|fact| {
-            if fact.label == copy::AGENT_RUN_FACT_WORKTREE {
-                inspector_mono_field_row(fact.label, fact.value)
-            } else if fact.label == copy::AGENT_RUN_FACT_FLOW {
+        model.facts(now_seconds).into_iter().map(|fact| match fact.label {
+            copy::AGENT_RUN_FACT_WORKTREE => inspector_mono_field_row(fact.label, fact.value),
+            copy::AGENT_RUN_FACT_FLOW => {
                 let open = model.flow_link().map(|_| {
                     button(
                         ButtonKind::Secondary,
@@ -103,24 +102,22 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
                     )
                 });
                 inspector_field_row(fact.label, fact.value, open)
-            } else if fact.label == copy::AGENT_RUN_FACT_PROGRESS {
-                labelled_row(
-                    fact.label,
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().min_w_0().truncate().child(SharedString::from(fact.value)))
-                        .children(
-                            model
-                                .selected_progress()
-                                .and_then(|progress| progress.percent())
-                                .map(progress_bar),
-                        ),
-                )
-            } else {
-                inspector_field_row(fact.label, fact.value, None)
             }
+            copy::AGENT_RUN_FACT_PROGRESS => labelled_row(
+                fact.label,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().min_w_0().truncate().child(SharedString::from(fact.value)))
+                    .children(
+                        model
+                            .selected_progress()
+                            .and_then(|progress| progress.percent())
+                            .map(progress_bar),
+                    ),
+            ),
+            _ => inspector_field_row(fact.label, fact.value, None),
         }),
     )
 }

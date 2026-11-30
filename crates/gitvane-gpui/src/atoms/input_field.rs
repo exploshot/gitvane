@@ -132,6 +132,23 @@ impl SearchInput {
     }
 }
 
+pub fn search_state<V: 'static>(
+    slot: &mut Option<SearchInput>,
+    placeholder: &'static str,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    apply: fn(&mut V, String),
+) -> Entity<InputState> {
+    slot.get_or_insert_with(|| {
+        SearchInput::new(placeholder, window, cx, move |view, query, _, cx| {
+            apply(view, query);
+            cx.notify();
+        })
+    })
+    .state()
+    .clone()
+}
+
 const SPACES_2: TabSize = TabSize { tab_size: 2, hard_tabs: false };
 const SPACES_4: TabSize = TabSize { tab_size: 4, hard_tabs: false };
 const HARD_TAB: TabSize = TabSize { tab_size: 4, hard_tabs: true };

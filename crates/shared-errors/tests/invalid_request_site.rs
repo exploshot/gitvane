@@ -1,7 +1,7 @@
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 use std::collections::HashSet;
 
-const EXPECTED_SITES: usize = 60;
+const EXPECTED_SITES: usize = 61;
 
 #[test]
 fn every_invalid_request_site_has_a_distinct_nonempty_name() {

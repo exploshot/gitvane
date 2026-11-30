@@ -14,7 +14,7 @@ use shared_types::{
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
 };
 
-use super::agent_task_draft::TaskField;
+use super::agent_task_draft::{ReviewMode, TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -438,6 +438,8 @@ pub enum AgentRunAction {
     LoadMoreArtifact,
     NewTask,
     EditTask(TaskField, String),
+    SetTaskKind(TaskKind),
+    SetReviewMode(ReviewMode),
     SubmitTask,
     CloseTask,
 }

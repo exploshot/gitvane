@@ -17,7 +17,7 @@ use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
 use tokio::runtime::Handle;
-use workspace_runtime::agent_author::author_run_request;
+use workspace_runtime::agent_author::{author_run_request, review_run_request};
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BUS_RECENT_PAGE_CURSOR, BusService};
 use workspace_runtime::agent_environment::{
     AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, approve_environment_hosts,
@@ -31,7 +31,7 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
 use workspace_runtime::jobs::JobLane;
 
-use crate::model::{RunBusSnapshot, RunToolingSnapshot};
+use crate::model::{RunBusSnapshot, RunToolingSnapshot, TaskSubmission};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 #[derive(Clone)]
@@ -98,12 +98,7 @@ impl AgentRunBackend {
         )
     }
 
-    pub fn submit(
-        &self,
-        path: PathBuf,
-        title: String,
-        instructions: String,
-    ) -> RuntimeFuture<AgentRun> {
+    pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
         let engine = self.engine.clone();
         run_on(&self.handle, async move {
             let engine = engine.ok_or_else(host_unavailable)?;
@@ -112,7 +107,18 @@ impl AgentRunBackend {
             let repository = path
                 .to_str()
                 .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-            let request = author_run_request(&services, repository, &head, &title, &instructions)?;
+            let TaskSubmission { title, instructions, review } = submission;
+            let request = match review {
+                Some(target) => review_run_request(
+                    &services,
+                    repository,
+                    &head,
+                    &target,
+                    &title,
+                    &instructions,
+                )?,
+                None => author_run_request(&services, repository, &head, &title, &instructions)?,
+            };
             submit_agent_run(&services, request).await
         })
     }

@@ -533,6 +533,8 @@ impl AgentsView {
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
             AgentRunAction::NewTask => self.task = Some(AgentTaskDraft::blank()),
             AgentRunAction::EditTask(field, text) => self.edit_task(field, text),
+            AgentRunAction::SetTaskKind(kind) => self.set_task_kind(kind),
+            AgentRunAction::SetReviewMode(mode) => self.set_review_mode(mode),
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::CloseTask => self.task = None,
         }

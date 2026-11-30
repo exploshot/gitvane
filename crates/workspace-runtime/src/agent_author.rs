@@ -8,6 +8,7 @@ use shared_errors::{AgentRunError, AgentRunRequestField, Error, InvalidRequestSi
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState, WorktreeDisposition,
 };
+use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use specta::Type;
 use store::{AgentRunRecord, SqlStore};
@@ -18,6 +19,8 @@ use crate::local_review_quality;
 pub const NEW_AUTHOR_PREFIX: &str = "author:";
 pub const MULTIPLAN_AUTHOR_PREFIX: &str = "multiplan-author:";
 pub const REVISION_AUTHOR_PREFIX: &str = "local-pr:";
+pub const REVIEW_TARGET_PREFIX: &str = "review-target:";
+pub const REVIEW_TARGET_INSTRUCTION: &str = "Review the commits in this range:";
 pub const AUTHOR_COMMIT_INSTRUCTION: &str =
     "Commit the completed change in this isolated worktree.";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
@@ -225,6 +228,59 @@ pub fn author_run_request(
         AgentRunId::generate()?,
         repository.to_owned(),
         RunKind::Author,
+        task_ref,
+        isolation,
+        input,
+    )?
+    .with_origin(Some(title.to_owned()), None, None)
+}
+
+fn resolve_review_range(
+    repository: &str,
+    current_head: &str,
+    target: &ReviewTarget,
+) -> Result<(String, String)> {
+    target.validate()?;
+    let (base, head) = match target {
+        ReviewTarget::Branch { name } => {
+            let head = git_engine::resolve_revision(repository, &format!("refs/heads/{name}"))?;
+            let base = git_engine::resolve_merge_base(repository, current_head, &head)?;
+            (base, head)
+        }
+        ReviewTarget::CommitRange { base_oid, head_oid } => (
+            git_engine::resolve_revision(repository, base_oid)?,
+            git_engine::resolve_revision(repository, head_oid)?,
+        ),
+    };
+    if !git_engine::is_ancestor(repository, &base, &head)? {
+        return Err(Error::invalid_agent_run(InvalidRequestSite::AgentRunDtoValidation));
+    }
+    Ok((base, head))
+}
+
+pub fn review_run_request(
+    services: &RunServices,
+    repository: &str,
+    current_head: &str,
+    target: &ReviewTarget,
+    title: &str,
+    instructions: &str,
+) -> Result<AgentRunRequest> {
+    let title = title.trim();
+    let instructions = instructions.trim();
+    if instructions.is_empty() {
+        return Err(Error::invalid_agent_run(InvalidRequestSite::RunInputInstructionsInvalid));
+    }
+    let (base, head) = resolve_review_range(repository, current_head, target)?;
+    let task_ref = format!("{REVIEW_TARGET_PREFIX}{base}:{head}");
+    let task = format!("{instructions}\n\n{REVIEW_TARGET_INSTRUCTION} {base}..{head}");
+    let input = AgentRunInput::new(BoundedText::new(task)?, Vec::new())?;
+    let input = services.pin_run_cli(RunKind::Reviewer, input)?;
+    let isolation = services.effective_isolation_for(RunKind::Reviewer, Some(&input))?;
+    AgentRunRequest::new(
+        AgentRunId::generate()?,
+        repository.to_owned(),
+        RunKind::Reviewer,
         task_ref,
         isolation,
         input,

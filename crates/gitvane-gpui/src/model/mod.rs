@@ -141,7 +141,10 @@ pub use agent_runs::{
     DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunFact, RunFlowLink, RunGroup,
     RunGroupView, RunRow, Selection,
 };
-pub use agent_task_draft::{AgentTaskDraft, TASK_KINDS, TaskField, TaskKindOption};
+pub use agent_task_draft::{
+    AgentTaskDraft, REVIEW_MODES, ReviewMode, ReviewModeOption, TASK_KINDS, TaskField, TaskKind,
+    TaskKindOption, TaskSubmission,
+};
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use check_log::{CheckLog, CheckLogPhase};
 pub use ci_insights::{

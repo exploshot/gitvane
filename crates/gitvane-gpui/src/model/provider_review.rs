@@ -39,13 +39,6 @@ const KIND_RENAMED: &str = "renamed";
 const KIND_COPIED: &str = "copied";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ReviewSection {
-    #[default]
-    Changes,
-    Overview,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ReviewSideTab {
     #[default]
     Overview,
@@ -117,7 +110,6 @@ pub struct ReviewTarget {
     pub number: u64,
     pub title: String,
     pub state: Option<PillView>,
-    pub section: ReviewSection,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,12 +136,7 @@ impl ReviewTarget {
             number: row.number,
             title: row.title.clone(),
             state: row.detail.state.as_ref().map(state_pill),
-            section: ReviewSection::Changes,
         }
-    }
-
-    pub fn in_section(self, section: ReviewSection) -> Self {
-        Self { section, ..self }
     }
 
     pub fn repository(&self) -> ProviderRepository {

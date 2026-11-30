@@ -132,10 +132,6 @@ impl ReviewView {
         view
     }
 
-    pub fn target(&self) -> &ReviewTarget {
-        self.model.target()
-    }
-
     fn report(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
     }

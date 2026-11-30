@@ -12,7 +12,7 @@ use super::management::{
 };
 use super::menu_highlight::{HighlightStep, MenuHighlight};
 use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
-use super::provider_review::{ReviewLookup, ReviewSection, ReviewTarget};
+use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::rebase::short_oid;
 use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
@@ -1385,10 +1385,7 @@ fn effect_on_mainline(
             };
             Ok(match command {
                 C::OpenPullRequestInBrowser => ContextEffect::OpenReviewInBrowser(review.clone()),
-                C::ViewPullRequestChanges => {
-                    ContextEffect::OpenReview(review.clone().in_section(ReviewSection::Changes))
-                }
-                _ => ContextEffect::OpenReview(review.clone().in_section(ReviewSection::Overview)),
+                _ => ContextEffect::OpenReview(review.clone()),
             })
         }
         (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => {

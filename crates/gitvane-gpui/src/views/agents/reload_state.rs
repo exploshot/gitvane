@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use super::AgentsView;
 use crate::copy;
 use crate::pull_requests::PollBackoff;
 
@@ -9,15 +10,20 @@ pub(super) struct RunsJob {
     pub failure: &'static str,
     pub group: &'static str,
     pub reload: bool,
+    pub failed: Option<fn(&mut AgentsView)>,
 }
 
 impl RunsJob {
     pub fn new(label: Option<&'static str>, failure: &'static str, group: &'static str) -> Self {
-        Self { label, failure, group, reload: false }
+        Self { label, failure, group, reload: false, failed: None }
     }
 
     pub fn load(label: Option<&'static str>) -> Self {
         Self::new(label, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_LOAD_GROUP)
+    }
+
+    pub fn failing(self, failed: fn(&mut AgentsView)) -> Self {
+        Self { failed: Some(failed), ..self }
     }
 
     pub fn reloading(self) -> Self {

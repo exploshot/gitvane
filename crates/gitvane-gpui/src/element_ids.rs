@@ -2468,6 +2468,18 @@ pub const AGENT_RUN_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: AGENT_RUN_CONFIRM_CANCEL_ID,
     selector: AGENT_RUN_CONFIRM_SELECTOR,
 };
+pub const AGENT_ENV_PANEL_SELECTOR: &str = "agent-environment-panel";
+pub const AGENT_ENV_REFRESH_ID: &str = "agent-environment-refresh";
+pub const AGENT_ENV_REBUILD_ID: &str = "agent-environment-rebuild";
+pub const AGENT_ENV_PRUNE_ID: &str = "agent-environment-prune";
+pub const AGENT_ENV_APPROVE_ID: &str = "agent-environment-approve";
+pub const AGENT_ENV_APPROVAL: ConfirmationIds = ConfirmationIds {
+    confirm_id: "agent-environment-approve-confirm",
+    cancel_id: "agent-environment-approve-cancel",
+    selector: "agent-environment-approval",
+};
+pub const AGENT_POOL_PANEL_SELECTOR: &str = "agent-pool-panel";
+pub const AGENT_POOL_SETTINGS_ID: &str = "agent-pool-settings";
 pub const FLOW_DECISION_CONFIRM_ID: &str = "flow-decision-confirm";
 pub const FLOW_DECISION_CONFIRM_CANCEL_ID: &str = "flow-decision-confirm-cancel";
 pub const FLOW_DECISION_CONFIRM_SELECTOR: &str = "flow-decision-confirmation";

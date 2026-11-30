@@ -46,17 +46,17 @@ const INVENTORY_COLUMNS: [DependencyColumn; 10] = [
     DependencyColumn::Status,
 ];
 
-const RELEASE_COLUMNS: [DependencyColumn; 4] = [
-    DependencyColumn::Wanted,
-    DependencyColumn::Latest,
-    DependencyColumn::Update,
-    DependencyColumn::Age,
-];
-
 fn inventory_columns(release_data: bool) -> impl Iterator<Item = DependencyColumn> {
-    INVENTORY_COLUMNS
-        .into_iter()
-        .filter(move |column| release_data || !RELEASE_COLUMNS.contains(column))
+    INVENTORY_COLUMNS.into_iter().filter(move |column| {
+        release_data
+            || !matches!(
+                column,
+                DependencyColumn::Wanted
+                    | DependencyColumn::Latest
+                    | DependencyColumn::Update
+                    | DependencyColumn::Age
+            )
+    })
 }
 
 const DELTA_COLUMNS: [DependencyColumn; 6] = [
@@ -69,35 +69,29 @@ const DELTA_COLUMNS: [DependencyColumn; 6] = [
 ];
 
 fn inventory_spec(column: DependencyColumn) -> ColumnSpec {
-    let (label, width) = match column {
-        DependencyColumn::Package => (copy::DEPENDENCY_COLUMN_PACKAGE, None),
-        DependencyColumn::Ecosystem => {
-            (copy::DEPENDENCY_COLUMN_ECOSYSTEM, Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX))
+    let label = match column {
+        DependencyColumn::Package => copy::DEPENDENCY_COLUMN_PACKAGE,
+        DependencyColumn::Ecosystem => copy::DEPENDENCY_COLUMN_ECOSYSTEM,
+        DependencyColumn::Manifest => copy::DEPENDENCY_COLUMN_MANIFEST,
+        DependencyColumn::Current => copy::DEPENDENCY_COLUMN_CURRENT,
+        DependencyColumn::Wanted => copy::DEPENDENCY_COLUMN_WANTED,
+        DependencyColumn::Latest => copy::DEPENDENCY_COLUMN_LATEST,
+        DependencyColumn::Age => copy::DEPENDENCY_COLUMN_AGE,
+        DependencyColumn::Update => copy::DEPENDENCY_COLUMN_UPDATE,
+        DependencyColumn::Advisories => copy::DEPENDENCY_COLUMN_ADVISORIES,
+        DependencyColumn::Status => copy::DEPENDENCY_COLUMN_STATUS,
+    };
+    let width = match column {
+        DependencyColumn::Package => None,
+        DependencyColumn::Ecosystem => Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX),
+        DependencyColumn::Manifest => Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
+        DependencyColumn::Current | DependencyColumn::Wanted | DependencyColumn::Latest => {
+            Some(theme::DEPENDENCY_COLUMN_VERSION_PX)
         }
-        DependencyColumn::Manifest => {
-            (copy::DEPENDENCY_COLUMN_MANIFEST, Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX))
-        }
-        DependencyColumn::Current => {
-            (copy::DEPENDENCY_COLUMN_CURRENT, Some(theme::DEPENDENCY_COLUMN_VERSION_PX))
-        }
-        DependencyColumn::Wanted => {
-            (copy::DEPENDENCY_COLUMN_WANTED, Some(theme::DEPENDENCY_COLUMN_VERSION_PX))
-        }
-        DependencyColumn::Latest => {
-            (copy::DEPENDENCY_COLUMN_LATEST, Some(theme::DEPENDENCY_COLUMN_VERSION_PX))
-        }
-        DependencyColumn::Age => {
-            (copy::DEPENDENCY_COLUMN_AGE, Some(theme::DEPENDENCY_COLUMN_AGE_PX))
-        }
-        DependencyColumn::Update => {
-            (copy::DEPENDENCY_COLUMN_UPDATE, Some(theme::DEPENDENCY_COLUMN_UPDATE_PX))
-        }
-        DependencyColumn::Advisories => {
-            (copy::DEPENDENCY_COLUMN_ADVISORIES, Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX))
-        }
-        DependencyColumn::Status => {
-            (copy::DEPENDENCY_COLUMN_STATUS, Some(theme::DEPENDENCY_COLUMN_STATUS_PX))
-        }
+        DependencyColumn::Age => Some(theme::DEPENDENCY_COLUMN_AGE_PX),
+        DependencyColumn::Update => Some(theme::DEPENDENCY_COLUMN_UPDATE_PX),
+        DependencyColumn::Advisories => Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX),
+        DependencyColumn::Status => Some(theme::DEPENDENCY_COLUMN_STATUS_PX),
     };
     ColumnSpec { column, label, width }
 }

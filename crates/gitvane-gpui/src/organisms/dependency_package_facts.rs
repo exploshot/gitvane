@@ -130,15 +130,6 @@ pub fn dependency_package_facts(
     host: PolicyHost<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    let cards = if facts.cards.is_empty() {
-        vec![muted_text(copy::DEPENDENCY_POLICY_CARDS_NONE).into_any_element()]
-    } else {
-        facts
-            .cards
-            .iter()
-            .map(|card| dependency_policy_card(card, on_action).into_any_element())
-            .collect()
-    };
     v_flex()
         .gap_2()
         .child(section(
@@ -163,10 +154,15 @@ pub fn dependency_package_facts(
         ))
         .child(lines(copy::DEPENDENCY_WHY_TITLE, &facts.why))
         .child(
-            v_flex()
-                .gap_1()
-                .child(caps_title(copy::DEPENDENCY_POLICY_CARDS_TITLE))
-                .children(cards)
-                .child(policy_editor(facts, host, on_action)),
+            section(
+                copy::DEPENDENCY_POLICY_CARDS_TITLE,
+                facts
+                    .cards
+                    .iter()
+                    .map(|card| dependency_policy_card(card, on_action).into_any_element())
+                    .collect(),
+                Some(copy::DEPENDENCY_POLICY_CARDS_NONE),
+            )
+            .child(policy_editor(facts, host, on_action)),
         )
 }

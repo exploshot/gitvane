@@ -148,7 +148,6 @@ fn footer(view: &DependencyInventoryView) -> Div {
         .gap_4()
         .child(muted_text(copy::dependency_footer_count(shown, view.packages)))
         .child(muted_text(copy::DEPENDENCY_KEYBOARD_HINT))
-        .children(view.omission.map(muted_text))
 }
 
 pub fn dependency_inventory_panel(

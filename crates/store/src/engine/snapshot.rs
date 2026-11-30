@@ -50,37 +50,14 @@ impl Snapshot {
         stored_version(&self.records()?, &keyspace.physical_key(key))
     }
 
-    pub fn scan_prefix<V: DeserializeOwned>(
+    fn walk_prefix<V>(
         &self,
         keyspace: &Keyspace<V>,
         prefix: &RecordKey,
-    ) -> Result<Vec<(RecordKey, Record<V>)>, Error> {
-        let start = keyspace.physical_key(prefix);
-        let mut records = Vec::new();
-        for entry in self
-            .records()?
-            .range(start.as_slice()..)
-            .map_err(store_err("range", keyspace.name()))?
-        {
-            let (key, value) = entry.map_err(store_err("range", keyspace.name()))?;
-            match key.value().strip_prefix(keyspace.prefix().bytes) {
-                Some(record_key) if record_key.starts_with(prefix.as_bytes()) => records.push((
-                    RecordKey::from_encoded(record_key),
-                    keyspace.decode_record(value.value())?,
-                )),
-                Some(_) | None => break,
-            }
-        }
-        Ok(records)
-    }
-
-    pub fn visit_prefix_projected<V, P: DeserializeOwned>(
-        &self,
-        keyspace: &Keyspace<V>,
-        prefix: &RecordKey,
-        mut visit: impl FnMut(Record<P>) -> Result<(), Error>,
+        from: &RecordKey,
+        mut visit: impl FnMut(&[u8], &[u8]) -> Result<bool, Error>,
     ) -> Result<(), Error> {
-        let start = keyspace.physical_key(prefix);
+        let start = keyspace.physical_key(from);
         for entry in self
             .records()?
             .range(start.as_slice()..)
@@ -89,12 +66,22 @@ impl Snapshot {
             let (key, value) = entry.map_err(store_err("range", keyspace.name()))?;
             match key.value().strip_prefix(keyspace.prefix().bytes) {
                 Some(record_key) if record_key.starts_with(prefix.as_bytes()) => {
-                    visit(keyspace.decode_projection(value.value())?)?;
+                    if !visit(record_key, value.value())? {
+                        break;
+                    }
                 }
                 Some(_) | None => break,
             }
         }
         Ok(())
+    }
+
+    pub fn scan_prefix<V: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+    ) -> Result<Vec<(RecordKey, Record<V>)>, Error> {
+        self.scan_prefix_from(keyspace, prefix, prefix, usize::MAX)
     }
 
     pub fn any_in_prefix<V: DeserializeOwned>(
@@ -103,23 +90,12 @@ impl Snapshot {
         prefix: &RecordKey,
         mut predicate: impl FnMut(&V) -> bool,
     ) -> Result<bool, Error> {
-        let start = keyspace.physical_key(prefix);
-        for entry in self
-            .records()?
-            .range(start.as_slice()..)
-            .map_err(store_err("range", keyspace.name()))?
-        {
-            let (key, value) = entry.map_err(store_err("range", keyspace.name()))?;
-            match key.value().strip_prefix(keyspace.prefix().bytes) {
-                Some(record_key) if record_key.starts_with(prefix.as_bytes()) => {
-                    if predicate(&keyspace.decode_record(value.value())?.value) {
-                        return Ok(true);
-                    }
-                }
-                Some(_) | None => break,
-            }
-        }
-        Ok(false)
+        let mut found = false;
+        self.walk_prefix(keyspace, prefix, prefix, |_, value| {
+            found = predicate(&keyspace.decode_record(value)?.value);
+            Ok(!found)
+        })?;
+        Ok(found)
     }
 
     pub fn scan_prefix_from<V: DeserializeOwned>(
@@ -129,25 +105,14 @@ impl Snapshot {
         from: &RecordKey,
         limit: usize,
     ) -> Result<Vec<(RecordKey, Record<V>)>, Error> {
-        let start = keyspace.physical_key(from);
         let mut records = Vec::new();
-        for entry in self
-            .records()?
-            .range(start.as_slice()..)
-            .map_err(store_err("range", keyspace.name()))?
-        {
-            if records.len() >= limit {
-                break;
-            }
-            let (key, value) = entry.map_err(store_err("range", keyspace.name()))?;
-            match key.value().strip_prefix(keyspace.prefix().bytes) {
-                Some(record_key) if record_key.starts_with(prefix.as_bytes()) => records.push((
-                    RecordKey::from_encoded(record_key),
-                    keyspace.decode_record(value.value())?,
-                )),
-                Some(_) | None => break,
-            }
+        if limit == 0 {
+            return Ok(records);
         }
+        self.walk_prefix(keyspace, prefix, from, |record_key, value| {
+            records.push((RecordKey::from_encoded(record_key), keyspace.decode_record(value)?));
+            Ok(records.len() < limit)
+        })?;
         Ok(records)
     }
 

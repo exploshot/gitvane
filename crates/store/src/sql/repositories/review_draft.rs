@@ -275,10 +275,10 @@ pub(crate) fn stage_rebind_for_provider_repository(
     local_repository_id: &RecordId,
 ) -> Result<usize> {
     let mut rebound = 0usize;
-    for pull_request_id in
-        pull_request_store::ids_for_provider_repository(snapshot, provider_repository_id)?
+    for pull_request in
+        pull_request_store::filter_views_for_provider_repository(snapshot, provider_repository_id)?
     {
-        for stored in stored_for_pull_request(snapshot, &pull_request_id)? {
+        for stored in stored_for_pull_request(snapshot, &pull_request.id)? {
             if stored.record.local_repository_id == *local_repository_id {
                 continue;
             }

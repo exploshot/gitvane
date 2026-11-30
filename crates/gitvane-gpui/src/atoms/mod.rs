@@ -48,7 +48,7 @@ pub use icon::{
 pub use icon_button::{IconButtonKind, icon_button};
 pub use input_field::{
     CodeEditor, SearchInput, SearchKey, counted_input_field, input_field, search_counter,
-    search_key,
+    search_key, search_state,
 };
 pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
 pub use lane_canvas::{Stroke, edge_layer, lane_canvas};

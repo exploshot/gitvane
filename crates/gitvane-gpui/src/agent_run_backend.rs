@@ -62,17 +62,23 @@ impl AgentRunBackend {
         })
     }
 
+    fn with_engine<T, Operation, Pending>(&self, operation: Operation) -> RuntimeFuture<T>
+    where
+        T: Send + 'static,
+        Operation: FnOnce(RepositoryRuntime) -> Pending + Send + 'static,
+        Pending: Future<Output = Result<T>> + Send + 'static,
+    {
+        let engine = self.engine.clone();
+        run_on(&self.handle, async move { operation(engine.ok_or_else(host_unavailable)?).await })
+    }
+
     fn with_services<T, Operation, Pending>(&self, operation: Operation) -> RuntimeFuture<T>
     where
         T: Send + 'static,
         Operation: FnOnce(Arc<RunServices>) -> Pending + Send + 'static,
         Pending: Future<Output = Result<T>> + Send + 'static,
     {
-        let engine = self.engine.clone();
-        run_on(&self.handle, async move {
-            let engine = engine.ok_or_else(host_unavailable)?;
-            operation(engine.agent_run_services()?).await
-        })
+        self.with_engine(move |engine| async move { operation(engine.agent_run_services()?).await })
     }
 
     pub fn list(&self, repository: String) -> RuntimeFuture<AgentRunPage> {
@@ -92,9 +98,7 @@ impl AgentRunBackend {
     }
 
     pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
-        let engine = self.engine.clone();
-        run_on(&self.handle, async move {
-            let engine = engine.ok_or_else(host_unavailable)?;
+        self.with_engine(move |engine| async move {
             let head = engine.head_oid(path.clone()).await?;
             let services = engine.agent_run_services()?;
             let repository = path
@@ -218,11 +222,7 @@ impl AgentRunBackend {
             FnOnce(gitvane_core::agent_tooling::SharedToolingService) -> Pending + Send + 'static,
         Pending: Future<Output = Result<T>> + Send + 'static,
     {
-        let engine = self.engine.clone();
-        run_on(&self.handle, async move {
-            let engine = engine.ok_or_else(host_unavailable)?;
-            operation(engine.agent_tooling()).await
-        })
+        self.with_engine(move |engine| async move { operation(engine.agent_tooling()).await })
     }
 
     pub fn tooling_snapshot(
@@ -332,10 +332,7 @@ impl AgentRunBackend {
     }
 
     pub fn leases(&self, path: PathBuf) -> RuntimeFuture<Vec<AgentWorktreeLease>> {
-        match &self.engine {
-            Some(engine) => engine.agent_leases(path),
-            None => run_on(&self.handle, async { Err(host_unavailable()) }),
-        }
+        self.with_engine(move |engine| engine.agent_leases(path))
     }
 
     fn with_blocking<T: Send + 'static>(

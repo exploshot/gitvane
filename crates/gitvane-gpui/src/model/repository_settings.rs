@@ -7,13 +7,16 @@ use gitvane_core::remote_integrations::{
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
-use shared_types::{RemoteEntry, RepositoryTrackerBinding, TrackerConnection};
+use shared_types::{
+    RemoteEntry, RepositoryTrackerBinding, TrackerConnection, TrackerProjectLookupFailure,
+};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 use crate::copy;
 use crate::element_ids;
 
 use super::ManagementConfirmation;
+use super::issues::lookup_failure_detail;
 use super::managed::tracker_detail;
 use super::times::grant_time_label;
 
@@ -191,6 +194,12 @@ pub struct RepositorySettingsContext<'a> {
 }
 
 #[derive(Default)]
+pub struct DetectedTrackerBindings {
+    pub detected: Vec<RepositoryTrackerBinding>,
+    pub lookup_failures: Vec<TrackerProjectLookupFailure>,
+}
+
+#[derive(Default)]
 pub struct RepositorySettingsModel {
     tab: Option<RepositorySettingsTab>,
     settings: Option<RepositorySettings>,
@@ -198,6 +207,7 @@ pub struct RepositorySettingsModel {
     trackers: Vec<TrackerConnection>,
     bindings: Vec<RepositoryTrackerBinding>,
     issue_prefixes: Vec<String>,
+    lookup_report: Option<String>,
     provider: Option<ProviderRepository>,
     grants: Option<Rc<[RepositoryGrantRow]>>,
     unreadable: usize,
@@ -299,9 +309,14 @@ impl RepositorySettingsModel {
         self.bindings = bindings;
     }
 
-    pub fn set_detected_prefixes(&mut self, bindings: Vec<RepositoryTrackerBinding>) {
+    pub fn set_detected(&mut self, loaded: DetectedTrackerBindings) {
         self.issue_prefixes =
-            bindings.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
+            loaded.detected.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
+        self.lookup_report = lookup_failure_detail(&loaded.lookup_failures);
+    }
+
+    pub fn take_lookup_report(&mut self) -> Option<String> {
+        self.lookup_report.take()
     }
 
     pub fn set_provider(&mut self, provider: Option<ProviderRepository>) {

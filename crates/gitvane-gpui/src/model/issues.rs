@@ -406,7 +406,7 @@ pub fn failure_detail(
         .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
 }
 
-pub fn lookup_failure_detail(failures: &[TrackerProjectLookupFailure]) -> Option<String> {
+pub(super) fn lookup_failure_detail(failures: &[TrackerProjectLookupFailure]) -> Option<String> {
     let lines: BTreeSet<String> = failures
         .iter()
         .map(|failure| format!("{}: {}", failure.project_key, failure_line(&failure.reason)))

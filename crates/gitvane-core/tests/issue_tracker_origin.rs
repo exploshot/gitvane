@@ -16,7 +16,7 @@ use gitvane_core::issue_trackers::{
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
 use providers::issue_tracker::{TrackerClient, ValidatedTrackerConnection};
-use shared_errors::{CredentialStoreUnavailableReason, Error};
+use shared_errors::{CredentialStoreUnavailableReason, Error, JobCancellationCause};
 use shared_types::{
     BranchRef, RefKind, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
     TrackerSource,
@@ -619,8 +619,7 @@ async fn invalidated_project_list_fetch_does_not_return_stale_projects() {
     release_sender.send(()).unwrap();
     assert!(matches!(
         request.await.unwrap(),
-        Err(Error::Validation { reason })
-            if reason == "issue tracker project list request was invalidated"
+        Err(Error::JobCancelled { cause: JobCancellationCause::SupersededByNewerRequest, .. })
     ));
 }
 
@@ -663,8 +662,14 @@ async fn invalidated_project_list_waiter_does_not_refetch() {
     cache.invalidate("work").await;
     release_sender.send(()).unwrap();
 
-    assert!(matches!(request.await.unwrap(), Err(Error::Validation { .. })));
-    assert!(matches!(waiter.await.unwrap(), Err(Error::Validation { .. })));
+    assert!(matches!(
+        request.await.unwrap(),
+        Err(Error::JobCancelled { cause: JobCancellationCause::SupersededByNewerRequest, .. })
+    ));
+    assert!(matches!(
+        waiter.await.unwrap(),
+        Err(Error::JobCancelled { cause: JobCancellationCause::SupersededByNewerRequest, .. })
+    ));
     assert_eq!(waiter_calls.load(Ordering::SeqCst), 0);
 }
 

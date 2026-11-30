@@ -21,7 +21,7 @@ use shared_types::settings_schema::SettingScope;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::{
     AgentSettingsStatus, RepositoryCommandOptions, RepositoryTrackerBinding, TrackerConnection,
-    TrackerProjectLookupFailure, TrackerSource, derive_tracker_connection,
+    TrackerSource, derive_tracker_connection,
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
@@ -33,10 +33,10 @@ use crate::copy;
 use crate::flow_backend::FlowBackend;
 use crate::instrumentation::StartupClock;
 use crate::model::{
-    AccountRequest, CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand,
-    ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows, consent_rows,
-    fetch_outcome_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
-    push_outcome_rows, repository_engine_rows, tracker_rows,
+    AccountRequest, CommandKind, CommandReport, CommandsModel, DetectedTrackerBindings,
+    EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows,
+    consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows, layer_rows,
+    model_provider_rows, push_outcome_rows, repository_engine_rows, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -145,11 +145,6 @@ fn settled(persistence: TrackerPersistence) -> SetupFollowUps {
             partial: (!previously_configured).then_some(connection),
         },
     }
-}
-
-pub struct DetectedTrackerBindings {
-    pub bindings: Vec<RepositoryTrackerBinding>,
-    pub lookup_failures: Vec<TrackerProjectLookupFailure>,
 }
 
 #[derive(Clone)]
@@ -434,17 +429,14 @@ impl ManagedBackend {
             })
             .await?;
             if candidates.is_empty() {
-                return Ok(DetectedTrackerBindings {
-                    bindings: candidates,
-                    lookup_failures: Vec::new(),
-                });
+                return Ok(DetectedTrackerBindings::default());
             }
             if refresh {
                 service.refresh_project_lists(&candidates).await?;
             }
             let outcome = service.verify_detected_bindings(&path, candidates, false).await?;
             Ok(DetectedTrackerBindings {
-                bindings: outcome.bindings,
+                detected: outcome.bindings,
                 lookup_failures: outcome.lookup_failures,
             })
         })

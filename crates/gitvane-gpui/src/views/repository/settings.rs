@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{App, AsyncApp, Context, Div, SharedString, WeakEntity};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 
 use super::{RepositoryState, RepositoryView};
 
@@ -131,31 +131,43 @@ impl RepositoryView {
         apply: impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.spawn_guarded_settings_read(job, failure, reading, apply, |_| false, cx);
+    }
+
+    pub(super) fn spawn_guarded_settings_read<T: 'static>(
+        &mut self,
+        job: &'static str,
+        failure: &'static str,
+        reading: impl Future<Output = Result<T>> + 'static,
+        apply: impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> + 'static,
+        stale: impl FnOnce(&Self) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.spawn_tracked(job, reading, cx, move |view, outcome, cx| {
+            if stale(view) {
+                return;
+            }
             match outcome {
                 Ok(value) => match apply(&mut view.settings, value) {
                     Ok(()) => {
                         view.report_unreadable_grants(cx);
+                        view.report_lookup_failures(cx);
                         view.report_identity_changes(cx);
                     }
                     Err(error) => view.report_operation_error(failure, &error, cx),
                 },
-                Err(error) => view.report_settings_read_error(failure, &error, cx),
+                Err(error) if is_endpoint_unsupported(&error) => view.settings.mark_unavailable(),
+                Err(error) => view.report_operation_error(failure, &error, cx),
             }
             cx.notify();
         });
     }
 
-    pub(super) fn report_settings_read_error(
-        &mut self,
-        failure: &'static str,
-        error: &Error,
-        cx: &mut Context<Self>,
-    ) {
-        if is_endpoint_unsupported(error) {
-            self.settings.mark_unavailable();
-        } else {
-            self.report_operation_error(failure, error, cx)
+    fn report_lookup_failures(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.settings.take_lookup_report() {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::TRACKER_PROJECT_LOOKUP_FAILED, Some(detail), cx)
+            });
         }
     }
 

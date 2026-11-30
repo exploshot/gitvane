@@ -4,20 +4,21 @@ use gpui_base::v_flex;
 
 use super::consequence_confirmation;
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, meta_text, muted_text,
-    toggle,
+    ActionHandler, BadgeTone, ButtonKind, IconName, action_click, badge, button, meta_text,
+    muted_text, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_TOOLING_APPROVE_ID, AGENT_TOOLING_CONFIRMATION, AGENT_TOOLING_PANEL_SELECTOR,
-    AGENT_TOOLING_PREVIEW_ID, agent_tooling_scope_id, agent_tooling_server_id,
-    agent_tooling_tool_id,
+    AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_UNAVAILABLE_SELECTOR, agent_tooling_scope_id,
+    agent_tooling_server_id, agent_tooling_tool_id,
 };
 use crate::model::{
     APPROVAL_SCOPES, AgentChannelsModel, CallRow, ChannelAction, ServerRow, ToolChoice,
 };
 use crate::molecules::{
-    Segment, inspector_field_row, option_row, segmented_control, selectable_tab, titled_section,
+    Segment, centred_empty_state, inspector_field_row, option_row, segmented_control,
+    selectable_tab, titled_section,
 };
 
 type Handler = ActionHandler<ChannelAction>;
@@ -116,6 +117,15 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         .overflow_y_scroll()
         .p_3()
         .gap_3();
+    if model.tooling_failed() {
+        return centred_empty_state(
+            IconName::Info,
+            copy::AGENT_TOOLING_UNAVAILABLE_TITLE,
+            copy::AGENT_TOOLING_UNAVAILABLE,
+            AGENT_TOOLING_UNAVAILABLE_SELECTOR,
+        )
+        .into_any_element();
+    }
     if !model.tooling_loaded() {
         return panel.child(muted_text(copy::JOB_LOADING_AGENT_TOOLING)).into_any_element();
     }

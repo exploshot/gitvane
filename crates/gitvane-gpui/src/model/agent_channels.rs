@@ -24,6 +24,12 @@ pub struct RunBusSnapshot {
     pub held: Vec<(BusPrincipalId, Vec<BusDeliverySummary>)>,
 }
 
+pub struct SteerRequest {
+    pub recipients: Vec<BusPrincipalId>,
+    pub body: String,
+    pub idempotency_key: String,
+}
+
 pub struct RunToolingSnapshot {
     pub status: ToolingConfigurationStatus,
     pub calls: Vec<ToolCallRecord>,
@@ -86,24 +92,56 @@ pub struct CallRow {
     pub detail: String,
 }
 
-#[derive(Default)]
-enum BusState {
-    #[default]
+enum LoadState<T> {
     Unloaded,
-    Unavailable,
-    Loaded(RunBusSnapshot),
+    Loading,
+    Failed,
+    Loaded(T),
+}
+
+impl<T> Default for LoadState<T> {
+    fn default() -> Self {
+        Self::Unloaded
+    }
+}
+
+impl<T> LoadState<T> {
+    fn loaded(&self) -> Option<&T> {
+        match self {
+            Self::Loaded(value) => Some(value),
+            Self::Unloaded | Self::Loading | Self::Failed => None,
+        }
+    }
+
+    fn begin(&mut self) {
+        if self.loaded().is_none() {
+            *self = Self::Loading;
+        }
+    }
+
+    fn fail(&mut self) {
+        if self.loaded().is_none() {
+            *self = Self::Failed;
+        }
+    }
+
+    fn failed(&self) -> bool {
+        matches!(self, Self::Failed)
+    }
 }
 
 #[derive(Default)]
 pub struct AgentChannelsModel {
     run: Option<AgentRunId>,
-    bus: BusState,
-    tooling: Option<RunToolingSnapshot>,
+    bus: LoadState<RunBusSnapshot>,
+    tooling: LoadState<RunToolingSnapshot>,
     live: bool,
     pending: Option<ChannelAction>,
     preview: Option<RunToolGrantPreview>,
     selected_tools: Vec<GitVaneTool>,
     draft: String,
+    draft_key: String,
+    sending: bool,
 }
 
 pub const MAILBOX_MODES: [MailboxMode; 3] =
@@ -111,6 +149,12 @@ pub const MAILBOX_MODES: [MailboxMode; 3] =
 
 pub const APPROVAL_SCOPES: [ToolApprovalScope; 3] =
     [ToolApprovalScope::PerRun, ToolApprovalScope::PerRepository, ToolApprovalScope::Global];
+
+const STEER_KEY_PREFIX: &str = "gui-steer";
+
+fn steer_key(run: AgentRunId, minted_micros: i64) -> String {
+    format!("{STEER_KEY_PREFIX}-{}-{minted_micros}", run.to_hex())
+}
 
 fn labelled(label: &str, value: &str) -> SharedString {
     format!("{label}{}{value}", copy::AGENT_CHANNELS_LABEL_SEPARATOR).into()
@@ -125,19 +169,39 @@ impl AgentChannelsModel {
 
     pub fn apply_bus(&mut self, run: AgentRunId, snapshot: Option<RunBusSnapshot>) {
         if self.run == Some(run) {
-            self.bus = snapshot.map_or(BusState::Unavailable, BusState::Loaded);
+            self.bus = snapshot.map_or(LoadState::Failed, LoadState::Loaded);
         }
+    }
+
+    pub fn begin_bus(&mut self) {
+        self.bus.begin();
+    }
+
+    pub fn fail_bus(&mut self) {
+        self.bus.fail();
+    }
+
+    pub fn begin_tooling(&mut self) {
+        self.tooling.begin();
+    }
+
+    pub fn fail_tooling(&mut self) {
+        self.tooling.fail();
     }
 
     pub fn apply_tooling(&mut self, run: AgentRunId, live: bool, snapshot: RunToolingSnapshot) {
         if self.run == Some(run) {
             self.live = live;
-            self.tooling = Some(snapshot);
+            self.tooling = LoadState::Loaded(snapshot);
         }
     }
 
     pub fn tooling_loaded(&self) -> bool {
-        self.tooling.is_some()
+        self.tooling.loaded().is_some()
+    }
+
+    pub fn tooling_failed(&self) -> bool {
+        self.tooling.failed()
     }
 
     pub fn live(&self) -> bool {
@@ -151,12 +215,19 @@ impl AgentChannelsModel {
         }
     }
 
-    pub fn bus_unavailable(&self) -> bool {
-        matches!(self.bus, BusState::Unavailable)
+    pub fn bus_loaded(&self) -> bool {
+        self.bus.loaded().is_some()
+    }
+
+    pub fn bus_failed(&self) -> bool {
+        self.bus.failed()
     }
 
     pub fn set_draft(&mut self, draft: String) {
-        self.draft = draft;
+        if let (Some(run), true) = (self.run, draft != self.draft) {
+            self.draft_key = steer_key(run, chrono::Utc::now().timestamp_micros());
+            self.draft = draft;
+        }
     }
 
     pub fn draft(&self) -> &str {
@@ -164,14 +235,15 @@ impl AgentChannelsModel {
     }
 
     pub fn draft_ready(&self) -> bool {
-        !self.draft.trim().is_empty() && !self.agent_principals().is_empty()
+        !self.sending && !self.draft.trim().is_empty() && !self.agent_principals().is_empty()
     }
 
     fn snapshot(&self) -> Option<&RunBusSnapshot> {
-        match &self.bus {
-            BusState::Loaded(snapshot) => Some(snapshot),
-            BusState::Unloaded | BusState::Unavailable => None,
-        }
+        self.bus.loaded()
+    }
+
+    fn tooling(&self) -> Option<&RunToolingSnapshot> {
+        self.tooling.loaded()
     }
 
     fn agent_principals(&self) -> Vec<BusPrincipalId> {
@@ -183,14 +255,23 @@ impl AgentChannelsModel {
             .collect()
     }
 
-    pub fn steer_request(&self) -> Option<(Vec<BusPrincipalId>, String)> {
+    pub fn begin_steer(&mut self) -> Option<SteerRequest> {
         let recipients = self.agent_principals();
         let body = self.draft.trim().to_owned();
-        (!recipients.is_empty() && !body.is_empty()).then_some((recipients, body))
+        if self.sending || recipients.is_empty() || body.is_empty() {
+            return None;
+        }
+        self.sending = true;
+        Some(SteerRequest { recipients, body, idempotency_key: self.draft_key.clone() })
     }
 
-    pub fn clear_draft(&mut self) {
+    pub fn steer_sent(&mut self) {
+        self.sending = false;
         self.draft.clear();
+    }
+
+    pub fn steer_failed(&mut self) {
+        self.sending = false;
     }
 
     pub fn request(&mut self, action: ChannelAction) -> Option<ChannelAction> {
@@ -242,8 +323,8 @@ impl AgentChannelsModel {
             ),
             ChannelAction::SetActivation { server_id, .. } => {
                 let server = self
-                    .tooling
-                    .iter()
+                    .tooling()
+                    .into_iter()
                     .flat_map(|snapshot| &snapshot.status.servers)
                     .find(|server| &server.server_id == server_id)?;
                 let definition = server.definition.as_ref()?;
@@ -340,7 +421,7 @@ impl AgentChannelsModel {
     }
 
     pub fn scope(&self) -> Option<ToolApprovalScope> {
-        self.tooling.as_ref().map(|snapshot| snapshot.status.approval_scope)
+        self.tooling().map(|snapshot| snapshot.status.approval_scope)
     }
 
     pub fn grant_facts(&self) -> Vec<RunFact> {
@@ -396,8 +477,8 @@ impl AgentChannelsModel {
     }
 
     pub fn server_rows(&self) -> Vec<ServerRow> {
-        self.tooling
-            .iter()
+        self.tooling()
+            .into_iter()
             .flat_map(|snapshot| &snapshot.status.servers)
             .map(|server| {
                 let activation = server.activation.as_ref();
@@ -433,8 +514,8 @@ impl AgentChannelsModel {
     }
 
     pub fn call_rows(&self) -> Vec<CallRow> {
-        self.tooling
-            .iter()
+        self.tooling()
+            .into_iter()
             .flat_map(|snapshot| &snapshot.calls)
             .map(|call| CallRow {
                 headline: format!(

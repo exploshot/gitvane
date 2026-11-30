@@ -2497,6 +2497,7 @@ pub const AGENT_BUS_PANEL_SELECTOR: &str = "agent-bus-panel";
 pub const AGENT_BUS_UNAVAILABLE_SELECTOR: &str = "agent-bus-unavailable";
 pub const AGENT_BUS_STEER_SEND_ID: &str = "agent-bus-steer-send";
 pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
+pub const AGENT_TOOLING_UNAVAILABLE_SELECTOR: &str = "agent-tooling-unavailable";
 pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
 pub const AGENT_TOOLING_APPROVE_ID: &str = "agent-tooling-approve";
 pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {

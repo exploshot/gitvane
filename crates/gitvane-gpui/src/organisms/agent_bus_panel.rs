@@ -72,7 +72,7 @@ pub fn agent_bus_panel(
     steer: &Entity<InputState>,
     on_action: &Handler,
 ) -> AnyElement {
-    if model.bus_unavailable() {
+    if model.bus_failed() {
         return centred_empty_state(
             IconName::Info,
             copy::AGENT_BUS_UNAVAILABLE_TITLE,

@@ -427,10 +427,10 @@ impl AgentsView {
                                 view.refresh_metrics(ids, cx);
                                 if let Some(run_id) = selected {
                                     view.load_detail(run_id, false, cx);
-                                    view.channel_tab_opened(cx);
                                 }
                             }
                         }
+                        view.channel_tab_opened(cx);
                     }
                     Err(error) => report_to(
                         &view.messages,

@@ -1562,6 +1562,8 @@ pub fn parse_change_request(
     })
 }
 
+const GITLAB_BINARY_ROW_PREFIX: &str = "Binary files ";
+
 pub(crate) fn parse_changes_count(value: &Value) -> Result<Option<u64>> {
     let Some(raw) = wire::optional_text(value, "changes_count")? else {
         return Ok(None);
@@ -1584,7 +1586,9 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         FileChangeKind::Modified
     };
     let supplied_patch = wire::optional_patch(value, "diff")?;
-    let patch = if wire::optional_flag(value, "collapsed")? == Some(true)
+    let binary = supplied_patch.as_deref().is_some_and(is_binary_diff);
+    let patch = if binary
+        || wire::optional_flag(value, "collapsed")? == Some(true)
         || wire::optional_flag(value, "too_large")? == Some(true)
     {
         None
@@ -1615,9 +1619,15 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         kind,
         additions,
         deletions,
-        binary: None,
+        binary: binary.then_some(true),
         patch,
     })
+}
+
+fn is_binary_diff(diff: &str) -> bool {
+    let mut rows = diff.lines().filter(|row| !row.is_empty());
+    rows.next().is_some_and(|row| row.starts_with(GITLAB_BINARY_ROW_PREFIX))
+        && rows.next().is_none()
 }
 
 fn comment_anchor(value: &Value) -> Result<Option<CommentAnchor>> {

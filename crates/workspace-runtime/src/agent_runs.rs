@@ -5399,6 +5399,9 @@ impl RunServices {
         {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
+        if self.store.get_flow_execution_for_run(run_id.to_hex()).await?.is_some() {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::FlowOwnedRerun));
+        }
         let (Some(input), Some(repository_path)) = (record.input, record.source_worktree_path)
         else {
             return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));

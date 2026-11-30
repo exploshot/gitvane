@@ -115,7 +115,7 @@ pub struct LocalRowView {
     pub revision: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum PullRequestStateFilter {
     #[default]
     Open,
@@ -333,6 +333,7 @@ pub struct RepositoryPullRequestsModel {
     local_form: LocalPullRequestForm,
     preview: PreviewModel,
     filter: PullRequestFilter,
+    state_views: HashMap<PullRequestStateFilter, LinkedView>,
 }
 
 impl RepositoryPullRequestsModel {
@@ -356,14 +357,27 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
-        let changed = self.filter.state != state;
+        let previous_state = self.filter.state;
+        let changed = previous_state != state;
         self.filter.state = state;
         if let (true, Some(RepositoryPullRequestsBody::Linked(view))) = (changed, &mut self.body) {
-            view.truncated = false;
-            view.loading = true;
-            view.page = 0;
-            view.has_more = false;
-            view.paging = false;
+            let mut next = match self.state_views.remove(&state) {
+                Some(cached) => cached,
+                None => LinkedView {
+                    rows: Vec::new(),
+                    freshness: view.freshness.clone(),
+                    stale_remote: view.stale_remote.clone(),
+                    truncated: false,
+                    loading: true,
+                    page: 0,
+                    has_more: false,
+                    paging: false,
+                },
+            };
+            next.loading = true;
+            next.paging = false;
+            let previous = std::mem::replace(view, next);
+            self.state_views.insert(previous_state, previous);
             self.selected = None;
             self.ci = None;
         }
@@ -507,6 +521,7 @@ impl RepositoryPullRequestsModel {
         self.resync = false;
         self.deselect();
         self.filter = PullRequestFilter::default();
+        self.state_views.clear();
         self.preview.set_targets(HashMap::new());
     }
 

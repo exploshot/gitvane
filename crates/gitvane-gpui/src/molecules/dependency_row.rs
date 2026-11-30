@@ -147,7 +147,7 @@ fn advisory_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
     let severity =
         severity_badge(row.severity, Some(row.advisories)).filter(|_| row.advisories > 0);
     match severity {
-        None if row.unassessed => frame.child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
+        None if row.advisories_unchecked => frame.child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
         Some(pill) => frame.child(pill),
         None if row.advisories > 0 => frame.child(count_badge(row.advisories.to_string())),
         None => frame.child(mono_text(row.advisories.to_string(), palette.text_faint)),
@@ -197,7 +197,7 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
             |(label, tone)| div().flex().child(tinted_badge(label, tone)),
         )),
         DependencyColumn::Advisories => advisory_cell(frame.flex().items_center(), row),
-        DependencyColumn::Status if row.unassessed => {
+        DependencyColumn::Status if row.status_unreported => {
             frame.child(meta_text(copy::DEPENDENCY_CELL_EMPTY))
         }
         DependencyColumn::Status => {

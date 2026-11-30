@@ -806,6 +806,7 @@ pub(super) struct NodeFacts {
     facet: StatusFacet,
     status: DependencyStatus,
     unchecked: bool,
+    unreported: bool,
     note: StatusNote,
     risk: RiskGroup,
     severity: Option<SeverityBand>,
@@ -1242,7 +1243,8 @@ pub struct DependencyInventoryRowView {
     pub severity: Option<SeverityBand>,
     pub stay_allowed: bool,
     pub status: DependencyStatus,
-    pub unassessed: bool,
+    pub advisories_unchecked: bool,
+    pub status_unreported: bool,
     pub ecosystem_tone: BadgeTone,
     pub status_note: StatusNote,
     pub selected: bool,
@@ -1324,7 +1326,11 @@ fn node_facts(
     NodeFacts {
         facet,
         status: shown,
-        unchecked: matches!(
+        unchecked: !matches!(
+            status,
+            DependencyInsightStatus::Clear | DependencyInsightStatus::Vulnerable
+        ),
+        unreported: matches!(
             status,
             DependencyInsightStatus::Unknown | DependencyInsightStatus::Offline
         ),
@@ -1390,7 +1396,9 @@ fn inventory_row_view(
         severity: facts.severity,
         stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
         status: facts.status,
-        unassessed: facts.unchecked && facts.facet == StatusFacet::Unassessed,
+        advisories_unchecked: facts.unchecked,
+        status_unreported: facts.unreported
+            && matches!(facts.risk, RiskGroup::Unassessed | RiskGroup::UpToDate),
         status_note: facts.note.clone(),
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
         menu_open: state.menu == Some(key),

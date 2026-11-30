@@ -1048,7 +1048,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 225] = [
     ("../crates/workspace-runtime/src/agent_stats.rs", "scope_refusal_or_missing_repository"),
     ("../crates/workspace-runtime/src/flow_execution.rs", "record_task"),
     // see NGG-1726: parses an agent result ID without repository I/O.
-    ("../crates/workspace-runtime/src/flow_execution.rs", "drive_with_progress"),
     ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::gate"),
     ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::integrate_pull_requests"),
     ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::open_pull_requests"),

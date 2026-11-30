@@ -559,10 +559,7 @@ impl IssuesModel {
     }
 
     pub fn begin_provider(&mut self) -> Option<(u64, Option<String>)> {
-        (self.wants_provider()
-            && !self.provider_busy
-            && matches!(self.provider, ProviderListing::Unloaded))
-        .then(|| {
+        (self.wants_provider() && !self.provider_busy).then(|| {
             self.continuation_pages = 0;
             self.start_provider(None)
         })
@@ -671,7 +668,6 @@ impl IssuesModel {
 
     pub fn begin_refresh(&mut self) -> u64 {
         self.status = LoadStatus::Loading;
-        self.provider = ProviderListing::Unloaded;
         self.provider_busy = false;
         self.provider_failed = false;
         self.provider_cancelled = false;
@@ -800,10 +796,10 @@ impl IssuesModel {
         if self.unavailable {
             return IssuesBody::Unavailable;
         }
-        if self.status == LoadStatus::Loading {
+        let provider_rows = !self.provider_entries().is_empty();
+        if self.status == LoadStatus::Loading && self.listing.is_none() && !provider_rows {
             return IssuesBody::Loading;
         }
-        let provider_rows = !self.provider_entries().is_empty();
         if !provider_rows && self.provider_pending() {
             return IssuesBody::Loading;
         }

@@ -223,9 +223,6 @@ impl AgentsView {
                             if job.reload {
                                 view.reload.failed(Instant::now());
                             }
-                            if !job.keeps_task {
-                                view.release_task();
-                            }
                             if let Some(failed) = job.failed {
                                 failed(view);
                             }

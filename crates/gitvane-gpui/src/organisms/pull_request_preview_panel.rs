@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, SharedString, Stateful, div, rgb};
+use gpui::{Div, ElementId, SharedString, div, rgb};
 
 use crate::atoms::{ButtonKind, action_click, button, muted_text, section_title};
 use crate::copy;
@@ -14,15 +14,6 @@ use crate::theme;
 
 pub(super) fn lines(rows: &[String]) -> impl Iterator<Item = Div> {
     rows.iter().map(|row| div().child(muted_text(SharedString::from(row.clone()))))
-}
-
-pub(super) fn control(
-    id: impl Into<ElementId>,
-    label: &'static str,
-    action: RepositoryPullRequestsAction,
-    on_action: &RepositoryPullRequestsHandler,
-) -> Stateful<Div> {
-    button(ButtonKind::Secondary, id, label, true, action_click(on_action, action))
 }
 
 pub fn pr_preview_panel(
@@ -41,7 +32,8 @@ pub fn pr_preview_panel(
             PreviewSide::Head => ElementId::from(id),
             PreviewSide::Base => ElementId::from((ElementId::from(id), PR_PREVIEW_BASE_SUFFIX)),
         };
-        control(id, label, RepositoryPullRequestsAction::Preview(side, action), on_action)
+        let action = RepositoryPullRequestsAction::Preview(side, action);
+        button(ButtonKind::Secondary, id, label, true, action_click(on_action, action))
     };
     let dropped = (view.dropped_log_bytes > 0)
         .then(|| format!("{}{}", copy::PREVIEW_DROPPED_LOG_PREFIX, view.dropped_log_bytes));

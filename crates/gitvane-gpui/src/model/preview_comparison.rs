@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use shared_types::DiffFileSummary;
 
+use super::diff::path_title;
 use super::pull_request_preview::{
     PreviewModel, PreviewOpenRefusal, PreviewPanelView, PreviewTarget,
 };
@@ -28,23 +29,12 @@ pub struct ComparisonView {
     pub number: u64,
     pub notice: Option<&'static str>,
     pub stale: bool,
-    pub can_compare: bool,
-    pub can_refresh: bool,
+    pub can_pin: bool,
     pub can_close: bool,
     pub revisions: Vec<String>,
     pub changed: Vec<String>,
     pub hidden: usize,
     pub base_panel: Option<PreviewPanelView>,
-}
-
-fn changed_row(file: &DiffFileSummary) -> Option<String> {
-    match (file.old_path.as_deref(), file.new_path.as_deref()) {
-        (Some(old), Some(new)) if old != new => {
-            Some(format!("{old}{}{new}", copy::PREVIEW_COMPARE_RENAMED))
-        }
-        (Some(path), _) | (None, Some(path)) => Some(path.to_owned()),
-        (None, None) => None,
-    }
 }
 
 #[derive(Default)]
@@ -100,7 +90,13 @@ impl PreviewComparison {
 
     pub fn apply_changed(&mut self, sequence: u64, files: &[DiffFileSummary]) {
         if self.sequence == sequence {
-            self.changed = Some(files.iter().filter_map(changed_row).collect());
+            self.changed = Some(
+                files
+                    .iter()
+                    .map(|file| path_title(&file.old_path, &file.new_path))
+                    .filter(|row| !row.is_empty())
+                    .collect(),
+            );
         }
     }
 
@@ -114,14 +110,13 @@ impl PreviewComparison {
 
     pub fn view(&self, number: u64, head: &PreviewTarget) -> Option<ComparisonView> {
         let base = self.bases.get(&number);
-        if base.is_some_and(|base| *base == head.revision) {
+        let pair = self.pair.as_ref().filter(|pair| pair.number == number);
+        if pair.is_none() && base.is_some_and(|base| *base == head.revision) {
             return None;
         }
-        let pair = self.pair.as_ref().filter(|pair| pair.number == number);
         let mut view = ComparisonView {
             number,
-            can_compare: base.is_some() && pair.is_none(),
-            can_refresh: base.is_some() && pair.is_some(),
+            can_pin: base.is_some(),
             can_close: pair.is_some(),
             notice: base.is_none().then_some(copy::PREVIEW_COMPARE_BASE_ABSENT),
             ..ComparisonView::default()

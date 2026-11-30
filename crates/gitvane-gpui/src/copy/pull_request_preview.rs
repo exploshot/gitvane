@@ -71,7 +71,6 @@ pub const PREVIEW_COMPARE_STALE: &str =
 pub const PREVIEW_COMPARE_BASE_ABSENT: &str = "This pull request has no base revision to compare.";
 pub const PREVIEW_COMPARE_BASE_PREFIX: &str = "Base: ";
 pub const PREVIEW_COMPARE_HEAD_PREFIX: &str = "Head: ";
-pub const PREVIEW_COMPARE_RENAMED: &str = " -> ";
 pub const JOB_LOADING_PREVIEW_COMPARISON: &str = "Loading preview comparison";
 pub const PREVIEW_COMPARISON_FAILED: &str = "Could not load the preview comparison";
 

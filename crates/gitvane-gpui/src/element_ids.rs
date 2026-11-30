@@ -2083,7 +2083,6 @@ pub const PR_PREVIEW_BASE_PANEL_SELECTOR: &str = "pr-preview-base-panel";
 pub const PR_PREVIEW_BASE_SUFFIX: &str = "base";
 pub const PR_PREVIEW_COMPARISON_SELECTOR: &str = "pr-preview-comparison";
 pub const PR_PREVIEW_COMPARE_ID: &str = "pr-preview-compare";
-pub const PR_PREVIEW_COMPARE_REFRESH_ID: &str = "pr-preview-compare-refresh";
 pub const PR_PREVIEW_COMPARE_CLOSE_ID: &str = "pr-preview-compare-close";
 pub const CI_PANEL_SELECTOR: &str = "ci-insights";
 pub const CI_REFRESH_ID: &str = "ci-insights-refresh";

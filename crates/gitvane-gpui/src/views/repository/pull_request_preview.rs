@@ -15,6 +15,7 @@ type SessionRequest = RuntimeFuture<PreviewSessionOutcome>;
 struct PreviewRun {
     side: PreviewSide,
     sequence: u64,
+    stopping: bool,
 }
 
 impl RepositoryView {
@@ -30,7 +31,7 @@ impl RepositoryView {
         match action {
             PreviewAction::Open(number) => match model.begin_open(number) {
                 Ok(target) => {
-                    let run = PreviewRun { side, sequence: model.sequence() };
+                    let run = PreviewRun { side, sequence: model.sequence(), stopping: false };
                     let opening = runtime.preview_open(path, target);
                     self.finish_open(
                         run,
@@ -47,7 +48,7 @@ impl RepositoryView {
             },
             PreviewAction::Approve => {
                 if let Some((identity, digest)) = model.begin_approve() {
-                    let run = PreviewRun { side, sequence: model.sequence() };
+                    let run = PreviewRun { side, sequence: model.sequence(), stopping: false };
                     let approving = runtime.preview_approve(path, identity, digest);
                     self.finish_open(
                         run,
@@ -60,7 +61,7 @@ impl RepositoryView {
             }
             PreviewAction::Start => {
                 if let Some(identity) = model.begin_start() {
-                    let run = PreviewRun { side, sequence: model.sequence() };
+                    let run = PreviewRun { side, sequence: model.sequence(), stopping: false };
                     let starting = runtime.preview_start(path, identity);
                     self.finish_session(
                         run,
@@ -73,7 +74,7 @@ impl RepositoryView {
             }
             PreviewAction::Stop => {
                 if let Some((identity, generation)) = model.begin_stop() {
-                    let run = PreviewRun { side, sequence: model.sequence() };
+                    let run = PreviewRun { side, sequence: model.sequence(), stopping: true };
                     let stopping = runtime.preview_stop(path, identity, generation);
                     self.finish_session(
                         run,
@@ -86,7 +87,7 @@ impl RepositoryView {
             }
             PreviewAction::Refresh => {
                 if let Some(identity) = model.begin_refresh() {
-                    let run = PreviewRun { side, sequence: model.sequence() };
+                    let run = PreviewRun { side, sequence: model.sequence(), stopping: false };
                     let refreshing = runtime.preview_session(path, identity);
                     self.finish_session(
                         run,
@@ -248,6 +249,8 @@ impl RepositoryView {
                     model.fail(run.sequence);
                     if current {
                         view.sync_preview_message(run.side, cx);
+                    }
+                    if current || run.stopping {
                         view.report_operation_error(failure, &error, cx);
                     }
                 }

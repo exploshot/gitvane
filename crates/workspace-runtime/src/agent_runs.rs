@@ -5380,7 +5380,6 @@ impl RunServices {
         if original == current {
             return Ok(input);
         }
-        let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
         let mut rebuilt =
             AgentRunInput::new(input.instructions().clone(), input.context_refs().to_vec())?
                 .with_selected_cli(current);
@@ -5389,9 +5388,6 @@ impl RunServices {
         }
         if let Some(pin) = input.account_pin() {
             rebuilt = rebuilt.with_account_pin(pin.clone());
-        }
-        if let Some(model) = crate::operational_settings::model_for_cli(&settings, current) {
-            rebuilt = rebuilt.with_provider_model(model);
         }
         Ok(rebuilt)
     }

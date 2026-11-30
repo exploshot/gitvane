@@ -27,10 +27,6 @@ impl RunsJob {
         Self { failed: Some(failed), ..self }
     }
 
-    pub fn keeping_task(self, keeps_task: bool) -> Self {
-        Self { keeps_task, ..self }
-    }
-
     pub fn refreshing(label: Option<&'static str>) -> Self {
         Self {
             keeps_task: true,

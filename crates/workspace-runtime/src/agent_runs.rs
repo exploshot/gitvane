@@ -2709,8 +2709,7 @@ impl RunServices {
                         InvalidRequestSite::AccountLaneModelUnresolved,
                     ));
                 } else {
-                    let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                    crate::operational_settings::cli_for_role(&settings, run.kind)?
+                    self.cli_for_run(run.kind, None)?
                 };
                 match cli {
                     AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
@@ -3022,6 +3021,12 @@ impl RunServices {
         crate::operational_settings::cli_for_role(&settings, kind)
     }
 
+    fn model_for(&self, cli: AgentCli) -> Result<ModelField> {
+        let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+        crate::operational_settings::model_for_cli(&settings, cli)
+            .ok_or_else(|| run_error(AgentRunError::ModelRequired))
+    }
+
     pub fn pin_run_cli(&self, kind: RunKind, input: AgentRunInput) -> Result<AgentRunInput> {
         let cli = self.cli_for_run(kind, None)?;
         let input = match input.selected_cli() {
@@ -3202,8 +3207,7 @@ impl RunServices {
             if let Some(cli) = input.selected_cli() {
                 request.input = request.input.with_selected_cli(cli);
             } else if automatic_author_isolation {
-                let cli = self.cli_for_run(request.kind, None)?;
-                request.input = request.input.with_selected_cli(cli);
+                request.input = self.pin_run_cli(request.kind, request.input)?;
             }
         } else {
             if let Some(selected) = request.input.selected_cli() {
@@ -3219,10 +3223,7 @@ impl RunServices {
             {
                 let cli = self.cli_for_run(request.kind, Some(&request.input))?;
                 if account_lanes_active && request.input.provider_model().is_none() {
-                    let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                    let model = crate::operational_settings::model_for_cli(&settings, cli)
-                        .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
-                    request.input = request.input.with_provider_model(model);
+                    request.input = request.input.with_provider_model(self.model_for(cli)?);
                 }
                 request.input = request.input.with_selected_cli(cli);
             }
@@ -3236,11 +3237,8 @@ impl RunServices {
             && self.micro_vm_runner_attached()
             && request.input.provider_model().is_none()
         {
-            let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
             let cli = self.cli_for_run(request.kind, Some(&request.input))?;
-            let model = crate::operational_settings::model_for_cli(&settings, cli)
-                .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
-            request.input = request.input.with_provider_model(model);
+            request.input = request.input.with_provider_model(self.model_for(cli)?);
         }
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;

@@ -6,7 +6,7 @@ use gitvane_core::agent_run_setup::submit_agent_run;
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::AccountRegistry;
 use shared_types::agent_bus::{
-    BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
+    BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, MailboxMode,
     SendBusMessageRequest,
 };
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
@@ -18,7 +18,7 @@ use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{author_run_request, review_run_request};
-use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BUS_RECENT_PAGE_CURSOR, BusService};
+use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService, steer_thread};
 use workspace_runtime::agent_environment::{
     AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, approve_environment_hosts,
     enabled_pool_concurrency, environment_host_approval, environment_status, environment_target,
@@ -40,12 +40,6 @@ pub struct AgentRunBackend {
     store: Arc<store::SqlStore>,
     engine: Option<RepositoryRuntime>,
 }
-
-fn steer_thread(run_id: AgentRunId) -> BusThreadId {
-    BusThreadId(format!("{STEER_THREAD_PREFIX}{}", run_id.to_hex()))
-}
-
-const STEER_THREAD_PREFIX: &str = "steer-";
 
 const ENVIRONMENT_OPERATION: &str = "agent environment";
 
@@ -157,23 +151,9 @@ impl AgentRunBackend {
                 return Ok(None);
             };
             let mailboxes = services.get_run_bus_mailboxes(bus.clone(), run_id).await?;
-            let recent = BusPageRequest {
-                recipient: bus.gui_human()?,
-                after_seq: BUS_RECENT_PAGE_CURSOR,
-                limit: BUS_MAX_PAGE,
-            };
-            let thread = steer_thread(run_id);
             let principals: Vec<_> =
                 mailboxes.iter().map(|mailbox| mailbox.principal_id.clone()).collect();
-            let conversation = bus
-                .gui_conversation_page(recent)
-                .await?
-                .rows
-                .into_iter()
-                .filter(|entry| {
-                    entry.message.thread_id == thread || principals.contains(&entry.message.sender)
-                })
-                .collect();
+            let conversation = bus.gui_run_conversation(run_id, &principals).await?;
             let mut held = Vec::new();
             for mailbox in mailboxes.iter().filter(|mailbox| mailbox.mode == MailboxMode::Hold) {
                 let request = BusPageRequest {

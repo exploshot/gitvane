@@ -14,7 +14,7 @@ use crate::element_ids::{
     agent_tooling_tool_id,
 };
 use crate::model::{
-    APPROVAL_SCOPES, AgentChannelsModel, CallRow, ChannelAction, ServerRow, ToolChoice, scope_label,
+    APPROVAL_SCOPES, AgentChannelsModel, CallRow, ChannelAction, ServerRow, ToolChoice,
 };
 use crate::molecules::{
     Segment, inspector_field_row, option_row, segmented_control, selectable_tab, titled_section,
@@ -27,7 +27,7 @@ fn scope_row(model: &AgentChannelsModel, on_action: &Handler) -> Div {
         .into_iter()
         .map(|scope| Segment {
             id: agent_tooling_scope_id(&format!("{scope:?}")),
-            label: scope_label(scope).into(),
+            label: copy::tooling_scope(scope).into(),
             active: model.scope() == Some(scope),
             enabled: true,
             focus: None,
@@ -85,7 +85,7 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
         .collect();
     let empty =
         if model.live() { copy::AGENT_TOOLING_NO_PREVIEW } else { copy::AGENT_TOOLING_NOT_LIVE };
-    titled_section(copy::AGENT_TOOLING_GRANT, body, empty)
+    titled_section(copy::AGENT_TOOLING_GRANT, [], body, empty)
         .child(muted_text(copy::AGENT_TOOLING_NEXT_LAUNCH))
         .child(
             div()
@@ -134,11 +134,13 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         .child(grant_section(model, on_action))
         .child(titled_section(
             copy::AGENT_TOOLING_SERVERS,
+            [],
             model.server_rows().into_iter().map(|row| server_row(row, on_action)),
             copy::AGENT_TOOLING_SERVERS_EMPTY,
         ))
         .child(titled_section(
             copy::AGENT_TOOLING_CALLS,
+            [],
             model.call_rows().into_iter().map(call_row),
             copy::AGENT_TOOLING_CALLS_EMPTY,
         ))

@@ -6,7 +6,7 @@ use shared_types::agent_bus::{
     BusConversationEntry, BusConversationPage, BusConversationReceipt, BusDelivery, BusDeliveryId,
     BusDeliverySummary, BusMailbox, BusMessage, BusMessageKind, BusPage, BusPageRequest,
     BusPrincipalId, BusPrincipalKind, BusProvenance, BusReceipt, BusReviewBridge, BusSubscription,
-    DeliveryState, MailboxMode, SendBusMessageRequest,
+    BusThreadId, DeliveryState, MailboxMode, SendBusMessageRequest,
 };
 use specta::Type;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -44,6 +44,7 @@ pub const BUS_RECONCILE_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(
 pub const BUS_RECONCILE_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(8);
 const BUS_RECONCILE_RETRY_GROWTH: u32 = 2;
 const BUS_ID_BYTES: usize = 16;
+const STEER_THREAD_PREFIX: &str = "steer-";
 const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const INITIAL_REVISION: u64 = 0;
 const INITIAL_SUBSCRIPTION_ID: u64 = 0;
@@ -190,7 +191,7 @@ impl BusService {
             self.store.review_bridge(human.0, review_ref.clone()).await?;
         Ok(BusReviewBridge {
             principal_id: BusPrincipalId(principal_id),
-            thread_id: shared_types::BusThreadId(thread_id),
+            thread_id: BusThreadId(thread_id),
             review_ref,
         })
     }
@@ -492,7 +493,7 @@ impl BusService {
         human: BusPrincipalId,
         sender: BusPrincipalId,
         recipient: BusPrincipalId,
-        thread: shared_types::BusThreadId,
+        thread: BusThreadId,
         expires_at_ms: Option<i64>,
     ) -> Result<()> {
         if let Some(expires_at_ms) = expires_at_ms
@@ -553,6 +554,28 @@ impl BusService {
         let mut page = conversation_page_from_rows(rows, 0, limit, &recipient)?;
         page.has_more = has_more;
         Ok(page)
+    }
+
+    pub async fn gui_run_conversation(
+        &self,
+        run_id: AgentRunId,
+        run_principals: &[BusPrincipalId],
+    ) -> Result<Vec<BusConversationEntry>> {
+        let recent = BusPageRequest {
+            recipient: self.gui_human()?,
+            after_seq: BUS_RECENT_PAGE_CURSOR,
+            limit: BUS_MAX_PAGE,
+        };
+        let steer = steer_thread(run_id);
+        Ok(self
+            .gui_conversation_page(recent)
+            .await?
+            .rows
+            .into_iter()
+            .filter(|entry| {
+                entry.message.thread_id == steer || run_principals.contains(&entry.message.sender)
+            })
+            .collect())
     }
 
     pub async fn held_page_by_human(
@@ -1084,7 +1107,7 @@ fn page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Re
             Ok(BusDeliverySummary {
                 id: BusDeliveryId(row.delivery_id),
                 message_id: shared_types::BusMessageId(row.message_id),
-                thread_id: shared_types::BusThreadId(row.thread_id),
+                thread_id: BusThreadId(row.thread_id),
                 sender: BusPrincipalId(row.sender_id),
                 kind: row.kind,
                 state: delivery_state(&row.state)?,
@@ -1114,6 +1137,10 @@ fn run_page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -
     let mut page = page_from_rows(rows, after_seq, page_limit)?;
     page.has_more = has_more;
     Ok(page)
+}
+
+pub fn steer_thread(run_id: AgentRunId) -> BusThreadId {
+    BusThreadId(format!("{STEER_THREAD_PREFIX}{}", run_id.to_hex()))
 }
 
 fn conversation_page_from_rows(

@@ -2,10 +2,10 @@ use gpui::SharedString;
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
     BusConversationEntry, BusDeliveryId, BusDeliverySummary, BusMailbox, BusMessageKind,
-    BusPrincipalId, BusPrincipalKind, BusProvenance, DeliveryState, MailboxMode,
+    BusPrincipalId, BusPrincipalKind, BusProvenance, MailboxMode,
 };
 use shared_types::agent_tooling::{
-    AgentRole, GitVaneTool, RunToolGrantPreview, ToolApprovalScope, ToolCallRecord, ToolDecision,
+    GitVaneTool, RunToolGrantPreview, ToolApprovalScope, ToolCallRecord, ToolDecision,
     ToolingConfigurationStatus,
 };
 
@@ -106,71 +106,11 @@ pub struct AgentChannelsModel {
     draft: String,
 }
 
-fn kind_label(kind: BusMessageKind) -> &'static str {
-    match kind {
-        BusMessageKind::Note => copy::AGENT_BUS_KIND_NOTE,
-        BusMessageKind::Question => copy::AGENT_BUS_KIND_QUESTION,
-        BusMessageKind::Answer => copy::AGENT_BUS_KIND_ANSWER,
-        BusMessageKind::Handoff => copy::AGENT_BUS_KIND_HANDOFF,
-        BusMessageKind::ReviewRequest => copy::AGENT_BUS_KIND_REVIEW_REQUEST,
-        BusMessageKind::ReviewReply => copy::AGENT_BUS_KIND_REVIEW_REPLY,
-    }
-}
-
-fn delivery_label(state: DeliveryState) -> &'static str {
-    match state {
-        DeliveryState::Pending => copy::AGENT_BUS_STATE_PENDING,
-        DeliveryState::Held => copy::AGENT_BUS_STATE_HELD,
-        DeliveryState::Leased => copy::AGENT_BUS_STATE_LEASED,
-        DeliveryState::Acked => copy::AGENT_BUS_STATE_ACKED,
-        DeliveryState::Dead => copy::AGENT_BUS_STATE_DEAD,
-        DeliveryState::Refused => copy::AGENT_BUS_STATE_REFUSED,
-    }
-}
-
-pub const MAILBOX_MODES: [(MailboxMode, &str); 3] = [
-    (MailboxMode::Accept, copy::AGENT_BUS_MODE_ACCEPT),
-    (MailboxMode::Hold, copy::AGENT_BUS_MODE_HOLD),
-    (MailboxMode::Refuse, copy::AGENT_BUS_MODE_REFUSE),
-];
+pub const MAILBOX_MODES: [MailboxMode; 3] =
+    [MailboxMode::Accept, MailboxMode::Hold, MailboxMode::Refuse];
 
 pub const APPROVAL_SCOPES: [ToolApprovalScope; 3] =
     [ToolApprovalScope::PerRun, ToolApprovalScope::PerRepository, ToolApprovalScope::Global];
-
-pub fn scope_label(scope: ToolApprovalScope) -> &'static str {
-    match scope {
-        ToolApprovalScope::PerRun => copy::AGENT_TOOLING_SCOPE_RUN,
-        ToolApprovalScope::PerRepository => copy::AGENT_TOOLING_SCOPE_REPOSITORY,
-        ToolApprovalScope::Global => copy::AGENT_TOOLING_SCOPE_GLOBAL,
-    }
-}
-
-fn tool_label(tool: GitVaneTool) -> &'static str {
-    match tool {
-        GitVaneTool::RepositoryStatus => copy::AGENT_TOOLING_TOOL_STATUS,
-        GitVaneTool::CommitDiff => copy::AGENT_TOOLING_TOOL_DIFF,
-        GitVaneTool::ReviewSuggestionDraft => copy::AGENT_TOOLING_TOOL_SUGGESTION,
-        GitVaneTool::CommitProposal => copy::AGENT_TOOLING_TOOL_COMMIT,
-        GitVaneTool::ConflictProposal => copy::AGENT_TOOLING_TOOL_CONFLICT,
-    }
-}
-
-fn role_label(role: AgentRole) -> &'static str {
-    match role {
-        AgentRole::Author => copy::AGENT_RUN_KIND_AUTHOR,
-        AgentRole::Reviewer => copy::AGENT_RUN_KIND_REVIEWER,
-        AgentRole::Conflict => copy::AGENT_RUN_KIND_CONFLICT,
-    }
-}
-
-fn decision_label(decision: ToolDecision) -> &'static str {
-    match decision {
-        ToolDecision::Allowed => copy::AGENT_TOOLING_ALLOWED,
-        ToolDecision::Denied { .. } => copy::AGENT_TOOLING_DENIED,
-        ToolDecision::Attempted => copy::AGENT_TOOLING_ATTEMPTED,
-        ToolDecision::AuthorizationFailed => copy::AGENT_TOOLING_AUTH_FAILED,
-    }
-}
 
 fn labelled(label: &str, value: &str) -> SharedString {
     format!("{label}{}{value}", copy::AGENT_CHANNELS_LABEL_SEPARATOR).into()
@@ -277,56 +217,58 @@ impl AgentChannelsModel {
     }
 
     pub fn confirmation(&self) -> Option<(ManagementConfirmation, ConsequenceView)> {
-        let (warning, confirm, subject, lines): (_, _, String, Vec<SharedString>) =
-            match self.pending.as_ref()? {
-                ChannelAction::ApproveGrant => (
-                    copy::AGENT_TOOLING_CONFIRM_APPROVE_WARNING,
-                    copy::AGENT_TOOLING_APPROVE_CONFIRM,
-                    self.selected_tools
-                        .iter()
-                        .map(|tool| tool_label(*tool))
-                        .collect::<Vec<_>>()
-                        .join(copy::AGENT_CHANNELS_LIST_SEPARATOR),
-                    self.scope()
-                        .map(|scope| labelled(copy::AGENT_TOOLING_SCOPE, scope_label(scope)))
-                        .into_iter()
-                        .collect(),
-                ),
-                ChannelAction::SetScope(scope) => (
-                    copy::AGENT_TOOLING_CONFIRM_SCOPE_WARNING,
-                    copy::AGENT_TOOLING_SCOPE_CONFIRM,
-                    scope_label(*scope).to_owned(),
-                    Vec::new(),
-                ),
-                ChannelAction::SetActivation { server_id, .. } => {
-                    let server = self
-                        .tooling
-                        .iter()
-                        .flat_map(|snapshot| &snapshot.status.servers)
-                        .find(|server| &server.server_id == server_id)?;
-                    let definition = server.definition.as_ref()?;
-                    let lines = [
-                        Some(labelled(
-                            copy::AGENT_TOOLING_EXECUTABLE,
-                            &escape_control(&definition.executable),
-                        )),
-                        definition.workdir.as_ref().map(|workdir| {
-                            labelled(copy::AGENT_TOOLING_WORKDIR, &escape_control(workdir))
-                        }),
-                        Some(labelled(
-                            copy::AGENT_TOOLING_DIGEST,
-                            &escape_control(&server.effective_digest),
-                        )),
-                    ];
-                    (
-                        copy::AGENT_TOOLING_CONFIRM_ACTIVATE_WARNING,
-                        copy::AGENT_TOOLING_ACTIVATE_CONFIRM,
-                        escape_control(server_id),
-                        lines.into_iter().flatten().collect(),
-                    )
-                }
-                _ => return None,
-            };
+        let (warning, confirm, subject, lines): (_, _, String, Vec<SharedString>) = match self
+            .pending
+            .as_ref()?
+        {
+            ChannelAction::ApproveGrant => (
+                copy::AGENT_TOOLING_CONFIRM_APPROVE_WARNING,
+                copy::AGENT_TOOLING_APPROVE_CONFIRM,
+                self.selected_tools
+                    .iter()
+                    .map(|tool| copy::tooling_tool(*tool))
+                    .collect::<Vec<_>>()
+                    .join(copy::AGENT_CHANNELS_LIST_SEPARATOR),
+                self.scope()
+                    .map(|scope| labelled(copy::AGENT_TOOLING_SCOPE, copy::tooling_scope(scope)))
+                    .into_iter()
+                    .collect(),
+            ),
+            ChannelAction::SetScope(scope) => (
+                copy::AGENT_TOOLING_CONFIRM_SCOPE_WARNING,
+                copy::AGENT_TOOLING_SCOPE_CONFIRM,
+                copy::tooling_scope(*scope).to_owned(),
+                Vec::new(),
+            ),
+            ChannelAction::SetActivation { server_id, .. } => {
+                let server = self
+                    .tooling
+                    .iter()
+                    .flat_map(|snapshot| &snapshot.status.servers)
+                    .find(|server| &server.server_id == server_id)?;
+                let definition = server.definition.as_ref()?;
+                let lines = [
+                    Some(labelled(
+                        copy::AGENT_TOOLING_EXECUTABLE,
+                        &escape_control(&definition.executable),
+                    )),
+                    definition.workdir.as_ref().map(|workdir| {
+                        labelled(copy::AGENT_TOOLING_WORKDIR, &escape_control(workdir))
+                    }),
+                    Some(labelled(
+                        copy::AGENT_TOOLING_DIGEST,
+                        &escape_control(&server.effective_digest),
+                    )),
+                ];
+                (
+                    copy::AGENT_TOOLING_CONFIRM_ACTIVATE_WARNING,
+                    copy::AGENT_TOOLING_ACTIVATE_CONFIRM,
+                    escape_control(server_id),
+                    lines.into_iter().flatten().collect(),
+                )
+            }
+            _ => return None,
+        };
         let text = ManagementConfirmation {
             title: copy::AGENT_TOOLING_CONFIRM_TITLE,
             warning,
@@ -339,9 +281,9 @@ impl AgentChannelsModel {
     fn row_of(entry: &BusConversationEntry) -> BusRow {
         BusRow {
             sender: escape_control(&entry.message.sender.0),
-            kind: kind_label(entry.message.kind),
+            kind: copy::bus_kind(entry.message.kind),
             body: escape_control(&entry.message.body),
-            state: entry.delivery.as_ref().map(|receipt| delivery_label(receipt.state)),
+            state: entry.delivery.as_ref().map(|receipt| copy::bus_delivery_state(receipt.state)),
             from_you: entry.message.provenance == BusProvenance::Human,
         }
     }
@@ -388,7 +330,7 @@ impl AgentChannelsModel {
                     delivery: row.id.clone(),
                     label: format!(
                         "{}{}{}",
-                        kind_label(row.kind),
+                        copy::bus_kind(row.kind),
                         copy::AGENT_CHANNELS_SEPARATOR,
                         escape_control(&row.sender.0)
                     ),
@@ -408,7 +350,7 @@ impl AgentChannelsModel {
                 [
                     (
                         copy::AGENT_TOOLING_ROLE,
-                        role_label(preview.role_template().role()).to_owned(),
+                        copy::tooling_role(preview.role_template().role()).to_owned(),
                     ),
                     (copy::AGENT_TOOLING_SERVER, escape_control(preview.server())),
                     (copy::AGENT_TOOLING_FENCE, preview.fence().to_string()),
@@ -425,8 +367,8 @@ impl AgentChannelsModel {
             .flat_map(|preview| preview.policy_decisions())
             .map(|row| ToolChoice {
                 tool: row.tool,
-                label: tool_label(row.tool),
-                decision: decision_label(row.decision),
+                label: copy::tooling_tool(row.tool),
+                decision: copy::tooling_decision(row.decision),
                 allowed: row.decision == ToolDecision::Allowed,
                 selected: self.selected_tools.contains(&row.tool),
             })
@@ -458,22 +400,22 @@ impl AgentChannelsModel {
             .iter()
             .flat_map(|snapshot| &snapshot.status.servers)
             .map(|server| {
-                let (state, tone, active) = match (&server.definition, &server.activation) {
-                    (_, None) => (copy::AGENT_TOOLING_UNKNOWN, BadgeTone::Neutral, false),
-                    (None, Some(activation)) => {
-                        (copy::AGENT_TOOLING_ORPHANED, BadgeTone::Warning, activation.active())
-                    }
+                let activation = server.activation.as_ref();
+                let active = activation.is_some_and(|activation| activation.active());
+                let (state, tone) = match (&server.definition, activation) {
+                    (_, None) => (copy::AGENT_TOOLING_UNKNOWN, BadgeTone::Neutral),
+                    (None, Some(_)) => (copy::AGENT_TOOLING_ORPHANED, BadgeTone::Warning),
                     (Some(_), Some(activation))
                         if activation.definition_digest() != server.effective_digest =>
                     {
-                        (copy::AGENT_TOOLING_STALE, BadgeTone::Warning, activation.active())
+                        (copy::AGENT_TOOLING_STALE, BadgeTone::Warning)
                     }
-                    (Some(_), Some(activation)) if activation.active() => {
-                        (copy::AGENT_TOOLING_ACTIVE, BadgeTone::Success, true)
+                    (Some(_), Some(_)) if active => {
+                        (copy::AGENT_TOOLING_ACTIVE, BadgeTone::Success)
                     }
-                    (Some(_), Some(_)) => (copy::AGENT_TOOLING_INACTIVE, BadgeTone::Neutral, false),
+                    (Some(_), Some(_)) => (copy::AGENT_TOOLING_INACTIVE, BadgeTone::Neutral),
                 };
-                let digest = server.activation.as_ref().filter(|_| active).map_or_else(
+                let digest = activation.filter(|_| active).map_or_else(
                     || server.effective_digest.clone(),
                     |activation| activation.definition_digest().to_owned(),
                 );
@@ -500,7 +442,7 @@ impl AgentChannelsModel {
                     call.sequence(),
                     escape_control(call.server()),
                     escape_control(call.tool()),
-                    decision_label(call.decision()),
+                    copy::tooling_decision(call.decision()),
                     sep = copy::AGENT_CHANNELS_SEPARATOR
                 ),
                 detail: format!(

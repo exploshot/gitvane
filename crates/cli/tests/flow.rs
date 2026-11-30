@@ -289,7 +289,10 @@ fn flow_remote_result_must_match_requested_operation() {
     )
     .expect("flow execution");
     assert!(!execution.nodes.is_empty());
-    execution.nodes[0].agent_run_ids.push(LINKED_RUN_ID.to_owned());
+    execution.nodes[0].runs.push(shared_types::flow::FlowNodeRun::new(
+        LINKED_RUN_ID.to_owned(),
+        shared_types::flow::FlowNodeRunRole::Author,
+    ));
 
     let get = FlowOperation::Get { id: EXECUTION_ID.to_owned() };
     let start = FlowOperation::Start {
@@ -657,7 +660,10 @@ async fn seed_flow_execution(directory: &std::path::Path) -> (String, String) {
     )
     .expect("execution fixture");
     sql.create_flow_execution(execution.clone()).await.expect("save execution");
-    execution.nodes[0].agent_run_ids.push(run_id.clone());
+    execution.nodes[0].runs.push(shared_types::flow::FlowNodeRun::new(
+        run_id.clone(),
+        shared_types::flow::FlowNodeRunRole::Author,
+    ));
     execution.revision = 1;
     sql.update_flow_execution(execution, 0).await.expect("associate run");
     close_flow_store(&sql, directory).await;

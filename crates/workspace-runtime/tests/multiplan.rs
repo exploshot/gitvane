@@ -624,10 +624,10 @@ async fn recorded_build(fixture: &BuildFixture) -> FlowExecution {
     .expect("execution");
     let id = multiplan_build_local_pr_id(&execution).expect("binding");
     assert!(!execution.nodes.is_empty());
-    execution.nodes[0].local_pull_request_ids.push(id);
-    execution.nodes[0]
-        .agent_run_ids
-        .push(shared_types::agent_runtime::AgentRunId::from_bytes([3; 16]).to_hex());
+    execution.nodes[0].runs.push(shared_types::flow::FlowNodeRun::delivered(
+        shared_types::agent_runtime::AgentRunId::from_bytes([3; 16]).to_hex(),
+        id,
+    ));
     let snapshot =
         store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("snapshot").expect("multiplan");
     fixture
@@ -642,8 +642,8 @@ async fn alternate_author_publication_cannot_bypass_current_or_stale_multiplan_a
     let fixture = build_fixture().await;
     let execution = recorded_build(&fixture).await;
     assert!(!execution.nodes.is_empty());
-    assert_eq!(execution.nodes[0].agent_run_ids.len(), 1);
-    let alternate = format!("local-{}", execution.nodes[0].agent_run_ids[0]);
+    assert_eq!(execution.nodes[0].run_ids().count(), 1);
+    let alternate = format!("local-{}", execution.nodes[0].run_ids().next().expect("author run"));
     assert!(matches!(
         merge_guard(&fixture.store, &fixture.path, &alternate, &execution.package.target_branch)
             .await,

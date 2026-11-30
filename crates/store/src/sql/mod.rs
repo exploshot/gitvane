@@ -10,6 +10,7 @@ mod db_models;
 mod dropped_entity_change;
 pub(crate) mod error;
 mod filter;
+mod flow_execution_legacy;
 pub mod flow_executions;
 pub mod flows;
 mod job_budget;

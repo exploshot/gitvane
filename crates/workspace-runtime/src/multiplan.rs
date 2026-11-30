@@ -508,7 +508,7 @@ fn merged_delivery_recovery(execution: &FlowExecution) -> Result<bool> {
     let id = multiplan_build_local_pr_id(execution)?;
     let mut recorded = false;
     for entry in &execution.nodes {
-        for artifact_id in &entry.local_pull_request_ids {
+        for artifact_id in entry.local_pull_request_ids() {
             if *artifact_id != id {
                 return Err(rejected(MultiplanRejection::ApprovalRequired));
             }
@@ -573,7 +573,7 @@ pub async fn merge_guard(
             .enumerate()
         {
             for node in &execution.nodes {
-                for run_id in &node.agent_run_ids {
+                for run_id in node.run_ids() {
                     let run_id = shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
                     if crate::agent_author::local_pr_id_for_run(run_id) == local_pr_id {
                         return Err(rejected(MultiplanRejection::ApprovalRequired));
@@ -589,7 +589,7 @@ pub async fn merge_guard(
                 || !execution
                     .nodes
                     .iter()
-                    .any(|node| node.local_pull_request_ids.iter().any(|id| id == local_pr_id))
+                    .any(|node| node.local_pull_request_ids().any(|id| id == local_pr_id))
             {
                 return Err(rejected(MultiplanRejection::ApprovalRequired));
             }
@@ -692,7 +692,8 @@ pub(crate) async fn reconcile_merged_artifact(
     execution: &FlowExecution,
 ) -> Result<bool> {
     let id = multiplan_build_local_pr_id(execution)?;
-    if !execution.nodes.iter().any(|node| node.local_pull_request_ids.contains(&id)) {
+    if !execution.nodes.iter().any(|node| node.local_pull_request_ids().any(|linked| *linked == id))
+    {
         return Ok(false);
     }
     let id = git_engine::LocalPullRequestId::parse(&id)?;

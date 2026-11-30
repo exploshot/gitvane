@@ -173,6 +173,36 @@ pub enum FlowNodeState {
     NeedsAttention,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowNodeRunRole {
+    Planner,
+    Author,
+    Reviewer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlowNodeRun {
+    pub run_id: String,
+    pub role: FlowNodeRunRole,
+    pub local_pull_request_id: Option<String>,
+}
+
+impl FlowNodeRun {
+    pub fn new(run_id: String, role: FlowNodeRunRole) -> Self {
+        Self { run_id, role, local_pull_request_id: None }
+    }
+
+    pub fn delivered(run_id: String, local_pull_request_id: String) -> Self {
+        Self {
+            run_id,
+            role: FlowNodeRunRole::Author,
+            local_pull_request_id: Some(local_pull_request_id),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FlowNodeExecution {
@@ -181,10 +211,23 @@ pub struct FlowNodeExecution {
     pub attempts: u32,
     pub started_at_ms: Option<i64>,
     pub finished_at_ms: Option<i64>,
-    pub agent_run_ids: Vec<String>,
-    pub local_pull_request_ids: Vec<String>,
+    pub runs: Vec<FlowNodeRun>,
     pub review_verdicts: Vec<String>,
     pub gate_results: Vec<String>,
+}
+
+impl FlowNodeExecution {
+    pub fn run_ids(&self) -> impl Iterator<Item = &String> {
+        self.runs.iter().map(|run| &run.run_id)
+    }
+
+    pub fn local_pull_request_ids(&self) -> impl Iterator<Item = &String> {
+        self.runs.iter().filter_map(|run| run.local_pull_request_id.as_ref())
+    }
+
+    pub fn has_run(&self, run_id: &str) -> bool {
+        self.run_ids().any(|linked| linked == run_id)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

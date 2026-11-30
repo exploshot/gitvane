@@ -2043,7 +2043,10 @@ async fn failing_flow_gate(
         .clone();
     let author =
         execution.nodes.iter_mut().find(|node| node.node_id == author_id).expect("author state");
-    author.local_pull_request_ids.push(PR_ID.to_owned());
+    author.runs.push(shared_types::flow::FlowNodeRun::delivered(
+        shared_types::agent_runtime::AgentRunId::generate().expect("author run ID").to_hex(),
+        PR_ID.to_owned(),
+    ));
     author.state = shared_types::flow::FlowNodeState::Completed;
     author.attempts = FLOW_GATE_AUTHOR_ATTEMPT;
     execution.events.push(shared_types::flow::FlowExecutionEvent {

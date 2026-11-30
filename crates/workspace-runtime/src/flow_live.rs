@@ -15,7 +15,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
 use shared_types::flow::{
-    FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType,
+    FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole, FlowNodeState, FlowNodeType,
 };
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
@@ -153,21 +153,20 @@ fn author_round(execution: &FlowExecution, node_id: &str) -> Result<AuthorRound>
         })
         .map(|event| event.attempt)
         .collect::<Vec<_>>();
-    if task_attempts.len() != entry.local_pull_request_ids.len()
-        || entry.agent_run_ids.len() != entry.local_pull_request_ids.len()
-    {
+    let delivered = entry.local_pull_request_ids().collect::<Vec<_>>();
+    if task_attempts.len() != delivered.len() {
         return Err(unavailable());
     }
     let mut latest = vec![None; count];
     if execution.package.multiplan_approval.is_some() {
-        for id in execution.nodes.iter().flat_map(|entry| &entry.local_pull_request_ids) {
+        for id in execution.nodes.iter().flat_map(|entry| entry.local_pull_request_ids()) {
             crate::multiplan::require_flow_merge_identity(execution, id)?;
             *latest.first_mut().ok_or_else(unavailable)? = Some(id.clone());
         }
     }
     let mut cursor = 0;
     let mut group = None;
-    for (attempt, id) in task_attempts.into_iter().zip(&entry.local_pull_request_ids) {
+    for (attempt, id) in task_attempts.into_iter().zip(delivered) {
         if group != Some(attempt) {
             group = Some(attempt);
             if cursor == count {
@@ -799,7 +798,7 @@ impl LiveFlowRunner {
             DEFAULT_PROVIDER,
         )?;
         let run_id = request.run_id;
-        progress.record_planner(execution, run_id.to_hex()).await?;
+        progress.record_run(execution, run_id.to_hex(), FlowNodeRunRole::Planner).await?;
         let review_deadline = tokio::time::Instant::now() + RUN_WAIT;
         let reviewed = self
             .await_live(
@@ -882,13 +881,11 @@ impl LiveFlowRunner {
             return Err(unavailable());
         }
         let count = execution.plan.len();
-        if count == 0 || entry.local_pull_request_ids.len() < count {
+        let delivered = entry.local_pull_request_ids().cloned().collect::<Vec<_>>();
+        if count == 0 || delivered.len() < count {
             return Err(unavailable());
         }
-        self.open_pull_requests(
-            execution,
-            &entry.local_pull_request_ids[entry.local_pull_request_ids.len() - count..],
-        )
+        self.open_pull_requests(execution, &delivered[delivered.len() - count..])
     }
 
     fn open_pull_requests(
@@ -984,6 +981,9 @@ impl LiveFlowRunner {
                 flow_author_prompt(&execution.package.brief, role, task, feedback.as_deref());
             let request =
                 self.run_request(execution, RunKind::Author, task_ref, prompt, provider)?;
+            progress
+                .record_run(execution, request.run_id.to_hex(), FlowNodeRunRole::Author)
+                .await?;
             let (submitted, submission) = watch::channel(false);
             submissions.push(AuthorSubmission { run_id: request.run_id, submitted: submission });
             requests.push((request.run_id, request, submitted));
@@ -1149,7 +1149,7 @@ impl LiveFlowRunner {
 
     async fn review(
         &self,
-        execution: &FlowExecution,
+        execution: &mut FlowExecution,
         progress: &dyn FlowProgress,
     ) -> Result<FlowNodeResult> {
         let mut result = FlowNodeResult::new(OUTCOME_ACCEPTED);
@@ -1166,6 +1166,7 @@ impl LiveFlowRunner {
                 .map_err(|_| unavailable())?;
             let run_request = prepared.run_request();
             let run_id = run_request.run_id;
+            progress.record_run(execution, run_id.to_hex(), FlowNodeRunRole::Reviewer).await?;
             let reviewed = self
                 .await_live(
                     progress,
@@ -1208,7 +1209,6 @@ impl LiveFlowRunner {
                 .await?
             {
                 LocalAgentReviewOutcome::Available(report) => {
-                    result.agent_run_ids.push(report.run_id.to_hex());
                     if !report.suggestions.is_empty() {
                         result.outcome = OUTCOME_CHANGES_NEEDED.to_owned();
                     }
@@ -1434,21 +1434,18 @@ impl LiveFlowRunner {
             && execution.state != FlowExecutionState::Completed
             && current.kind != FlowNodeType::DeliveryCleanup;
         for entry in &execution.nodes {
-            for id in &entry.agent_run_ids {
+            for id in entry.run_ids() {
                 let mut run = match self.runs.get(AgentRunId::try_from(id.clone())?).await {
                     Ok(run) => run,
-                    Err(error @ Error::AgentRun { reason: AgentRunError::NotFound { .. } })
-                        if execution.definition.nodes.iter().any(|node| {
-                            node.id == entry.node_id && node.kind == FlowNodeType::AgentsPlan
-                        }) =>
-                    {
+                    Err(error @ Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {
                         let owner = self.store.get_flow_execution_for_run(id.clone()).await?;
                         if !owner.is_some_and(|owner| {
                             owner.id == execution.id
                                 && owner.definition == execution.definition
-                                && owner.nodes.iter().any(|node| {
-                                    node.node_id == entry.node_id && node.agent_run_ids.contains(id)
-                                })
+                                && owner
+                                    .nodes
+                                    .iter()
+                                    .any(|node| node.node_id == entry.node_id && node.has_run(id))
                         }) {
                             return Err(error);
                         }

@@ -21,8 +21,8 @@ use shared_types::agent_runtime::{
     RunFailure, RunKind, RunState, WorktreeDisposition,
 };
 use shared_types::flow::{
-    FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeState,
-    FlowNodeType, FlowPackage, MultiplanFlowApproval,
+    FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeRun,
+    FlowNodeState, FlowNodeType, FlowPackage, MultiplanFlowApproval,
 };
 use shared_types::local_agent_review::{
     LocalAgentReviewListOutcome, LocalAgentReviewOutcome, LocalAgentReviewReport,
@@ -846,8 +846,10 @@ impl FlowNodeRunner for PhaseLiveRunner {
                 result.plan = execution.package.plan.clone();
             }
             if node.kind == FlowNodeType::AgentsRun {
-                result.agent_run_ids.push(self.author_run_id.clone());
-                result.local_pull_request_ids.push(self.pull_request_id.clone());
+                result.runs.push(FlowNodeRun::delivered(
+                    self.author_run_id.clone(),
+                    self.pull_request_id.clone(),
+                ));
             }
             Ok(result)
         })
@@ -1610,8 +1612,7 @@ async fn stopping_flow_removes_its_completed_author_worktree_inner() {
     .expect("running flow");
     let author_node =
         execution.nodes.iter_mut().find(|entry| entry.node_id == "implement").expect("author node");
-    author_node.agent_run_ids.push(run_id.to_hex());
-    author_node.local_pull_request_ids.push(staged.id.as_str().to_owned());
+    author_node.runs.push(FlowNodeRun::delivered(run_id.to_hex(), staged.id.as_str().to_owned()));
     store.create_flow_execution(execution).await.expect("store running flow");
     let services = Arc::new(services);
     let runner = Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&store), None));
@@ -1816,12 +1817,15 @@ async fn live_multiplan_flow_uses_supplied_plan_and_binds_standalone_publication
     assert_eq!(execution.plan, supplied_plan);
     let authored =
         execution.nodes.iter().find(|node| node.node_id == implement).expect("author node");
-    assert_eq!(authored.agent_run_ids.len(), MULTIPLAN_PLAN_TASK_COUNT);
-    assert_eq!(authored.local_pull_request_ids.len(), authored.agent_run_ids.len());
+    assert_eq!(authored.run_ids().count(), MULTIPLAN_PLAN_TASK_COUNT);
+    assert_eq!(authored.local_pull_request_ids().count(), authored.run_ids().count());
     let canonical_id = multiplan::multiplan_build_local_pr_id(&execution).expect("bound ID");
-    assert_eq!(authored.local_pull_request_ids[0], canonical_id);
-    let run_id =
-        AgentRunId::try_from(authored.agent_run_ids[0].clone()).expect("multiplan author run ID");
+    assert_eq!(
+        authored.local_pull_request_ids().nth(0).cloned().expect("pull request ID"),
+        canonical_id
+    );
+    let run_id = AgentRunId::try_from(authored.run_ids().next().cloned().expect("run ID"))
+        .expect("multiplan author run ID");
     let record = store.get_agent_run(run_id).await.expect("multiplan author record");
     assert_eq!(record.run.kind, RunKind::Author);
     assert_eq!(record.run.state, RunState::Completed);
@@ -1986,10 +1990,14 @@ fn live_multiplan_successive_authors_revise_one_artifact_and_deliver_both_change
         for author in &authors {
             assert_eq!(author.state, FlowNodeState::Completed);
             assert_eq!(author.attempts, FLOW_AUTHOR_ATTEMPT);
-            assert_eq!(author.agent_run_ids.len(), MULTIPLAN_PLAN_TASK_COUNT);
-            assert_eq!(author.local_pull_request_ids.len(), author.agent_run_ids.len());
-            assert_eq!(author.local_pull_request_ids[0], canonical_id);
-            let id = AgentRunId::try_from(author.agent_run_ids[0].clone()).expect("author run ID");
+            assert_eq!(author.run_ids().count(), MULTIPLAN_PLAN_TASK_COUNT);
+            assert_eq!(author.local_pull_request_ids().count(), author.run_ids().count());
+            assert_eq!(
+                author.local_pull_request_ids().nth(0).cloned().expect("pull request ID"),
+                canonical_id
+            );
+            let id = AgentRunId::try_from(author.run_ids().next().cloned().expect("run ID"))
+                .expect("author run ID");
             let run = services.get(id).await.expect("completed author");
             assert_eq!(run.state, RunState::Completed);
             runs.push(run);
@@ -2121,8 +2129,10 @@ async fn refuse_inherited_multiplan_artifact(foreign: bool) {
         execution.nodes.iter_mut().find(|entry| entry.node_id == implement).expect("first author");
     first.state = FlowNodeState::Completed;
     first.attempts = FLOW_AUTHOR_ATTEMPT;
-    first.agent_run_ids.push(author_run_ids.last().expect("prior author").to_hex());
-    first.local_pull_request_ids.push(expected);
+    first.runs.push(FlowNodeRun::delivered(
+        author_run_ids.last().expect("prior author").to_hex(),
+        expected,
+    ));
     execution.current_node_id = second.id.clone();
     let current = execution
         .nodes
@@ -2388,14 +2398,15 @@ async fn interrupted_multiplan(
     assert_waiting_review(&review, &store).await;
     assert!(review.nodes.len() >= MULTIPLAN_RECOVERY_NODE_FLOOR);
     let author_node = review.nodes.iter().find(|node| node.node_id == implement).expect("author");
-    assert_eq!(author_node.agent_run_ids.len(), MULTIPLAN_PLAN_TASK_COUNT);
-    assert_eq!(author_node.local_pull_request_ids.len(), MULTIPLAN_PLAN_TASK_COUNT);
-    let author = AgentRunId::try_from(author_node.agent_run_ids[0].clone()).expect("author ID");
+    assert_eq!(author_node.run_ids().count(), MULTIPLAN_PLAN_TASK_COUNT);
+    assert_eq!(author_node.local_pull_request_ids().count(), MULTIPLAN_PLAN_TASK_COUNT);
+    let author = AgentRunId::try_from(author_node.run_ids().next().cloned().expect("run ID"))
+        .expect("author ID");
     let record = store.get_agent_run(author).await.expect("author record");
     let author_path = record.run.worktree_path.expect("author worktree path");
     assert!(Path::new(&author_path).is_dir());
     let id = multiplan::multiplan_build_local_pr_id(&review).expect("canonical artifact ID");
-    assert_eq!(author_node.local_pull_request_ids[0], id);
+    assert_eq!(author_node.local_pull_request_ids().nth(0).cloned().expect("pull request ID"), id);
     let id = LocalPullRequestId::parse(&id).expect("artifact ID");
     let OpenLocalPullRequestOutcome::Found(open) =
         open_local_pull_request(&repository_path, &id).expect("open artifact")
@@ -3038,9 +3049,12 @@ async fn retry_review_feedback_and_deliver() {
     assert_eq!(reviews.load(Ordering::SeqCst), FLOW_RETRY_REVIEW_COUNT);
     let authors = review.nodes.iter().find(|entry| entry.node_id == "implement").expect("authors");
     assert_eq!(authors.attempts as usize, FLOW_RETRY_AUTHOR_COUNT);
-    assert_eq!(authors.agent_run_ids.len(), FLOW_RETRY_AUTHOR_COUNT);
-    assert_eq!(authors.local_pull_request_ids.len(), FLOW_RETRY_AUTHOR_COUNT);
-    assert_eq!(authors.local_pull_request_ids[0], authors.local_pull_request_ids[1]);
+    assert_eq!(authors.run_ids().count(), FLOW_RETRY_AUTHOR_COUNT);
+    assert_eq!(authors.local_pull_request_ids().count(), FLOW_RETRY_AUTHOR_COUNT);
+    assert_eq!(
+        authors.local_pull_request_ids().nth(0).cloned().expect("pull request ID"),
+        authors.local_pull_request_ids().nth(1).cloned().expect("pull request ID")
+    );
     let review_node =
         review.nodes.iter().find(|entry| entry.node_id == "review").expect("review node");
     assert_eq!(review_node.review_verdicts.len(), FLOW_RETRY_REVIEW_COUNT);
@@ -3057,8 +3071,10 @@ async fn retry_review_feedback_and_deliver() {
             .expect("review approval deadline")
             .expect("approve review");
     let gate = delivery.nodes.iter().find(|entry| entry.node_id == "integrate").expect("gate");
-    let check_id =
-        LocalPullRequestId::parse(&authors.local_pull_request_ids[1]).expect("pull request ID");
+    let check_id = LocalPullRequestId::parse(
+        &authors.local_pull_request_ids().nth(1).cloned().expect("pull request ID"),
+    )
+    .expect("pull request ID");
     let OpenLocalPullRequestOutcome::Found(check_pull_request) =
         open_local_pull_request(&repository_path, &check_id).expect("check pull request")
     else {
@@ -3100,8 +3116,10 @@ async fn retry_review_feedback_and_deliver() {
         completed.nodes.iter().find(|entry| entry.node_id == "cleanup").expect("cleanup").state,
         shared_types::flow::FlowNodeState::Completed
     );
-    let id =
-        LocalPullRequestId::parse(&authors.local_pull_request_ids[1]).expect("pull request ID");
+    let id = LocalPullRequestId::parse(
+        &authors.local_pull_request_ids().nth(1).cloned().expect("pull request ID"),
+    )
+    .expect("pull request ID");
     let OpenLocalPullRequestOutcome::Found(pull_request) =
         open_local_pull_request(&repository_path, &id).expect("delivered pull request")
     else {
@@ -3114,7 +3132,7 @@ async fn retry_review_feedback_and_deliver() {
     let blob = target_tree.get_name(FILE).expect("delivered file");
     let content = repository.find_blob(blob.id()).expect("delivered blob");
     assert_eq!(content.content(), REVISION_CONTENT.as_bytes());
-    for run_id in &authors.agent_run_ids {
+    for run_id in authors.run_ids() {
         let run_id = AgentRunId::try_from(run_id.clone()).expect("author ID");
         let run = services.get(run_id).await.expect("cleaned author");
         assert_eq!(run.disposition, WorktreeDisposition::Removed);
@@ -3683,14 +3701,14 @@ async fn deliver_three_independent_author_pull_requests() {
         review.nodes.iter().find(|entry| entry.node_id == "implement").expect("author node");
     assert_eq!(review.plan.len(), FLOW_TASKS.len());
     assert!(!review.plan.is_empty());
-    assert_eq!(authors.agent_run_ids.len(), review.plan.len());
-    assert_eq!(authors.local_pull_request_ids.len(), review.plan.len());
+    assert_eq!(authors.run_ids().count(), review.plan.len());
+    assert_eq!(authors.local_pull_request_ids().count(), review.plan.len());
     assert_eq!(peak.load(Ordering::SeqCst), FLOW_TASKS.len());
-    let unique = authors.local_pull_request_ids.iter().collect::<BTreeSet<_>>();
-    assert_eq!(unique.len(), authors.local_pull_request_ids.len());
+    let unique = authors.local_pull_request_ids().collect::<BTreeSet<_>>();
+    assert_eq!(unique.len(), authors.local_pull_request_ids().count());
     let common = git_engine::repository_identity(&repository_path).expect("repository identity");
     let common = common.to_str().expect("identity path").to_owned();
-    for id in &authors.local_pull_request_ids {
+    for id in authors.local_pull_request_ids() {
         let id = LocalPullRequestId::parse(id).expect("local pull request ID");
         let OpenLocalPullRequestOutcome::Found(pull_request) =
             open_local_pull_request(&repository_path, &id).expect("open authored pull request")
@@ -3741,15 +3759,15 @@ async fn deliver_three_independent_author_pull_requests() {
         .find(|entry| entry.node_id == "implement")
         .expect("delivered author node");
     assert_eq!(completed.plan.len(), review.plan.len());
-    assert_eq!(delivered.local_pull_request_ids.len(), completed.plan.len());
-    assert_eq!(delivered.agent_run_ids.len(), delivered.local_pull_request_ids.len());
+    assert_eq!(delivered.local_pull_request_ids().count(), completed.plan.len());
+    assert_eq!(delivered.run_ids().count(), delivered.local_pull_request_ids().count());
     let target = Repository::open(&path).expect("delivered repository");
     let target_tree = target
         .find_reference("refs/heads/main")
         .expect("delivered target")
         .peel_to_tree()
         .expect("delivered tree");
-    for (run_id, id) in delivered.agent_run_ids.iter().zip(&delivered.local_pull_request_ids) {
+    for (run_id, id) in delivered.run_ids().zip(delivered.local_pull_request_ids()) {
         let file_name = format!("task-{run_id}.txt");
         assert!(target_tree.get_name(&file_name).is_some());
         let id = LocalPullRequestId::parse(id).expect("delivered pull request ID");

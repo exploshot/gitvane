@@ -1831,7 +1831,7 @@ async fn live_multiplan_flow_uses_supplied_plan_and_binds_standalone_publication
     assert_eq!(authored.local_pull_request_ids().count(), authored.run_ids().count());
     let canonical_id = multiplan::multiplan_build_local_pr_id(&execution).expect("bound ID");
     assert_eq!(
-        authored.local_pull_request_ids().nth(0).cloned().expect("pull request ID"),
+        authored.local_pull_request_ids().next().cloned().expect("pull request ID"),
         canonical_id
     );
     let run_id = AgentRunId::try_from(authored.run_ids().next().cloned().expect("run ID"))
@@ -2003,7 +2003,7 @@ fn live_multiplan_successive_authors_revise_one_artifact_and_deliver_both_change
             assert_eq!(author.run_ids().count(), MULTIPLAN_PLAN_TASK_COUNT);
             assert_eq!(author.local_pull_request_ids().count(), author.run_ids().count());
             assert_eq!(
-                author.local_pull_request_ids().nth(0).cloned().expect("pull request ID"),
+                author.local_pull_request_ids().next().cloned().expect("pull request ID"),
                 canonical_id
             );
             let id = AgentRunId::try_from(author.run_ids().next().cloned().expect("run ID"))
@@ -2417,7 +2417,7 @@ async fn interrupted_multiplan(
     let author_path = record.run.worktree_path.expect("author worktree path");
     assert!(Path::new(&author_path).is_dir());
     let id = multiplan::multiplan_build_local_pr_id(&review).expect("canonical artifact ID");
-    assert_eq!(author_node.local_pull_request_ids().nth(0).cloned().expect("pull request ID"), id);
+    assert_eq!(author_node.local_pull_request_ids().next().cloned().expect("pull request ID"), id);
     let id = LocalPullRequestId::parse(&id).expect("artifact ID");
     let OpenLocalPullRequestOutcome::Found(open) =
         open_local_pull_request(&repository_path, &id).expect("open artifact")
@@ -3063,7 +3063,7 @@ async fn retry_review_feedback_and_deliver() {
     assert_eq!(authors.run_ids().count(), FLOW_RETRY_AUTHOR_COUNT);
     assert_eq!(authors.local_pull_request_ids().count(), FLOW_RETRY_AUTHOR_COUNT);
     assert_eq!(
-        authors.local_pull_request_ids().nth(0).cloned().expect("pull request ID"),
+        authors.local_pull_request_ids().next().cloned().expect("pull request ID"),
         authors.local_pull_request_ids().nth(1).cloned().expect("pull request ID")
     );
     let review_node =

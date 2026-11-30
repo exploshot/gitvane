@@ -26,10 +26,10 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
-    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
-    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunFlowLink, RunRow, Selection,
-    SourceState, SplitSide, canvas_centre, step_target,
+    AgentEnvironmentModel, AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds,
+    DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
+    FlowListing, FlowTab, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunFlowLink,
+    RunRow, Selection, SourceState, SplitSide, canvas_centre, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
@@ -46,6 +46,7 @@ use shared_types::AgentRunId;
 use shared_types::flow::FlowRecord;
 
 mod channels;
+mod environment;
 mod reload_state;
 
 pub struct AgentsView {
@@ -69,6 +70,7 @@ pub struct AgentsView {
     flow_search: Option<SearchInput>,
     run_search: Option<SearchInput>,
     channels: ChannelsState,
+    environment: AgentEnvironmentModel,
 }
 
 impl AgentsView {
@@ -103,6 +105,7 @@ impl AgentsView {
             flow_search: None,
             run_search: None,
             channels: ChannelsState::default(),
+            environment: AgentEnvironmentModel::default(),
         }
     }
 
@@ -138,6 +141,7 @@ impl AgentsView {
             self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());
+            self.environment = AgentEnvironmentModel::default();
             self.reload_runs(cx);
         }
         cx.notify();
@@ -199,6 +203,9 @@ impl AgentsView {
                         Err(error) => {
                             if job.reload {
                                 view.reload.failed(Instant::now());
+                            }
+                            if let Some(failed) = job.failed {
+                                failed(view);
                             }
                             report_to(
                                 &view.messages,
@@ -471,6 +478,7 @@ impl AgentsView {
             AgentRunAction::SetDetailTab(tab) => {
                 self.runs.set_detail_tab(tab);
                 self.channel_tab_opened(cx);
+                self.sync_environment(cx);
             }
             AgentRunAction::OpenFlowRun => {
                 if let Some(link) = self.runs.flow_link().cloned() {
@@ -1239,7 +1247,8 @@ impl Render for AgentsView {
         match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
-                let panels = self.channel_panels(window, cx);
+                let mut panels = self.channel_panels(window, cx);
+                panels.extend(self.environment_panels(cx));
                 div()
                     .size_full()
                     .child(
@@ -1261,6 +1270,7 @@ impl Render for AgentsView {
                             )),
                     )
                     .children(agent_run_confirmation(&self.runs, &on_run_action))
+                    .children(self.environment_confirmation(cx))
             }
             AgentsMode::Flows => {
                 let header = agent_mode_header(&self.runs, &on_run_action);

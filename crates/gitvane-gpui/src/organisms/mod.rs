@@ -1,5 +1,7 @@
 mod account_connect;
 mod agent_bus_panel;
+mod agent_environment_panel;
+mod agent_pool_panel;
 mod agent_run_inspector;
 mod agent_run_list;
 mod agent_tooling_panel;
@@ -83,6 +85,8 @@ mod working_tree;
 
 pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
 pub use agent_bus_panel::agent_bus_panel;
+pub use agent_environment_panel::{agent_environment_confirmation, agent_environment_panel};
+pub use agent_pool_panel::agent_pool_panel;
 pub use agent_run_inspector::{DetailPanel, agent_run_confirmation, agent_run_inspector};
 pub use agent_run_list::{agent_mode_header, agent_run_list};
 pub use agent_tooling_panel::agent_tooling_panel;

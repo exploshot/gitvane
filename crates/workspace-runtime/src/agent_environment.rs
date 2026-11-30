@@ -427,6 +427,110 @@ pub fn approve_agent_host_set(
     Ok(AgentHostApprovalStatus { approved: true, ..proposal })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentTarget {
+    pub path: String,
+    pub revision: String,
+    pub repository_id: String,
+}
+
+pub fn environment_target(repository: &Path, head: Option<String>) -> Result<EnvironmentTarget> {
+    let unavailable =
+        || Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable };
+    let path = repository.to_str().ok_or_else(unavailable)?;
+    let revision = head.ok_or_else(unavailable)?;
+    let repository_id = crate::repository_scope::repository_identity_from_directory(repository)?;
+    Ok(EnvironmentTarget {
+        path: path.to_owned(),
+        revision,
+        repository_id: repository_id.as_str().to_owned(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentEnvironmentStatus {
+    pub configured: bool,
+    pub snapshot_key: Option<String>,
+    pub cached: bool,
+    pub cache: store::AgentEnvironmentCacheStatus,
+}
+
+pub fn environment_status(
+    target: &EnvironmentTarget,
+    data_dir: &Path,
+) -> Result<AgentEnvironmentStatus> {
+    let cache = store::AgentEnvironmentCache::open(data_dir)?;
+    let plan =
+        runtime_environment_plan(&target.path, &target.revision, &target.repository_id, data_dir)?;
+    let cached = match plan.as_ref() {
+        Some(plan) => cache.contains(&plan.snapshot_key)?,
+        None => false,
+    };
+    Ok(AgentEnvironmentStatus {
+        configured: plan.is_some(),
+        snapshot_key: plan.map(|plan| plan.snapshot_key),
+        cached,
+        cache: cache.status()?,
+    })
+}
+
+pub fn rebuild_environment(target: &EnvironmentTarget, data_dir: &Path) -> Result<String> {
+    let cache = store::AgentEnvironmentCache::open(data_dir)?;
+    let plan =
+        runtime_environment_plan(&target.path, &target.revision, &target.repository_id, data_dir)?
+            .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid })?;
+    cache.rebuild(&plan.snapshot_key)?;
+    Ok(plan.snapshot_key)
+}
+
+pub fn prune_environment(data_dir: &Path) -> Result<usize> {
+    store::AgentEnvironmentCache::open(data_dir)?.prune()
+}
+
+pub fn environment_host_approval(
+    target: &EnvironmentTarget,
+    data_dir: &Path,
+    approval_store: &store::SqlStore,
+) -> Result<AgentHostApprovalStatus> {
+    store::AgentEnvironmentCache::open(data_dir)?;
+    agent_host_approval_status(
+        &target.path,
+        &target.revision,
+        &target.repository_id,
+        data_dir,
+        approval_store,
+    )
+}
+
+pub fn approve_environment_hosts(
+    target: &EnvironmentTarget,
+    data_dir: &Path,
+    approval_store: &store::SqlStore,
+    digest: &str,
+) -> Result<AgentHostApprovalStatus> {
+    store::AgentEnvironmentCache::open(data_dir)?;
+    approve_agent_host_set(
+        &target.path,
+        &target.revision,
+        &target.repository_id,
+        data_dir,
+        approval_store,
+        digest,
+    )
+}
+
+pub fn enabled_pool_concurrency(
+    registry: &shared_types::account_registry::AccountRegistry,
+) -> Result<usize> {
+    registry
+        .accounts()
+        .iter()
+        .filter(|profile| profile.enabled)
+        .try_fold(0usize, |total, profile| total.checked_add(profile.concurrency_cap))
+        .ok_or(Error::AgentRun { reason: AgentRunError::Persistence })
+}
+
 pub fn snapshot_key(
     repository_id: &str,
     config: &AgentEnvironmentConfig,

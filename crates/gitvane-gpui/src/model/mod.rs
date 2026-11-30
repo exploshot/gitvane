@@ -1,5 +1,6 @@
 mod account_form;
 mod agent_channels;
+mod agent_environment;
 mod agent_runs;
 mod blame;
 mod check_log;
@@ -125,6 +126,10 @@ pub use agent_channels::{
     APPROVAL_SCOPES, AgentChannelsModel, BusRow, CallRow, ChannelAction, DETAIL_TAB_BUS,
     DETAIL_TAB_TOOLING, HeldRow, MAILBOX_MODES, MailboxRow, RunBusSnapshot, RunToolingSnapshot,
     ServerRow, ToolChoice, scope_label,
+};
+pub use agent_environment::{
+    AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction,
+    EnvironmentReady, EnvironmentView, PoolView,
 };
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, DETAIL_TAB_CONSOLE,

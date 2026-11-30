@@ -11,15 +11,15 @@ use super::commit_graph::CardHover;
 use super::pull_request_states::skeleton_rows;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    icon_button, muted_text, section_title, tab_pill, text_action,
+    icon_button, muted_text, scrolled_rows, section_title, tab_pill, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
-    ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR,
-    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_RETRY_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID,
-    ISSUES_SORT_ID, ISSUES_SOURCE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID,
-    JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, issues_state_id, jira_transition_id,
+    ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
+    ISSUES_REFRESH_ID, ISSUES_RETRY_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID, ISSUES_SORT_ID,
+    ISSUES_SOURCE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID,
+    issue_action_id, issue_row_id, issues_state_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction,
@@ -74,7 +74,6 @@ pub struct IssuesPanel<'a> {
     pub input: Div,
     pub list: Stateful<Div>,
     pub scroll: &'a ScrollHandle,
-    pub more: bool,
     pub show_source: bool,
     pub card: Option<IssueCard<'a>>,
     pub detail: Option<IssueDetail<'a>>,
@@ -120,48 +119,50 @@ fn issue_table(
     scroll: &ScrollHandle,
 ) -> Div {
     let IssueTable { rows, previews, style, selected, card } = table;
-    v_flex().gap_1().child(issue_headings(style.show_source)).child(
-        div()
-            .id(ISSUES_ROWS_ID)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .max_h(px(theme::ISSUES_LIST_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
-            .track_scroll(scroll)
-            .children(rows.iter().zip(previews).enumerate().map(|(index, (entry, issue))| {
-                let context = Rc::clone(on_context);
-                let row_style =
-                    IssueRowStyle { revealed: entry.cursor || selected == Some(index), ..style };
-                let row = issue_row(index, issue, entry.source, &row_style, on_action, on_context)
-                    .id(SharedString::from(issue_row_id(index)))
-                    .when(entry.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
-                    .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
-                        context(index, event.position, cx)
-                    })
-                    .on_hover({
-                        let hover = Rc::clone(on_hover);
-                        let key = entry.hover_key.clone();
-                        move |hovered, window, cx| {
-                            hover(&key, *hovered, window.mouse_position(), cx)
-                        }
-                    });
-                let panel = card.filter(|card| card.index == index).map(|card| {
+    let total = rows.len().min(previews.len());
+    let window = scrolled_rows(scroll, total, theme::ISSUE_ROW_HEIGHT_PX);
+    let start = window.start;
+    let shown = rows[window.clone()]
+        .iter()
+        .zip(&previews[window.clone()])
+        .enumerate()
+        .map(|(offset, (entry, issue))| {
+            let index = start + offset;
+            let context = Rc::clone(on_context);
+            let row_style =
+                IssueRowStyle { revealed: entry.cursor || selected == Some(index), ..style };
+            let row = issue_row(index, issue, entry.source, &row_style, on_action, on_context)
+                .id(SharedString::from(issue_row_id(index)))
+                .when(entry.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
+                .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+                    context(index, event.position, cx)
+                })
+                .on_hover({
                     let hover = Rc::clone(on_hover);
                     let key = entry.hover_key.clone();
-                    let content = issue_hovercard(&CardView::tracker(card.view, card.issue));
-                    hovercard_host(
-                        content.into_any_element(),
-                        theme::COMMIT_CARD_WIDTH_PX,
-                        card.anchor,
-                        Box::new(move |hovered, window, cx| {
-                            hover(&key, *hovered, window.mouse_position(), cx)
-                        }),
-                        None,
-                    )
+                    move |hovered, window, cx| hover(&key, *hovered, window.mouse_position(), cx)
                 });
-                div().child(row).children(panel)
-            })),
+            let panel = card.filter(|card| card.index == index).map(|card| {
+                let hover = Rc::clone(on_hover);
+                let key = entry.hover_key.clone();
+                let content = issue_hovercard(&CardView::tracker(card.view, card.issue));
+                hovercard_host(
+                    content.into_any_element(),
+                    theme::COMMIT_CARD_WIDTH_PX,
+                    card.anchor,
+                    Box::new(move |hovered, window, cx| {
+                        hover(&key, *hovered, window.mouse_position(), cx)
+                    }),
+                    None,
+                )
+            });
+            div().child(row).children(panel).into_any_element()
+        })
+        .collect();
+    v_flex().gap_1().child(issue_headings(style.show_source)).child(
+        virtual_list(ISSUES_ROWS_ID, scroll, total, window, theme::ISSUE_ROW_HEIGHT_PX, shown)
+            .flex_none()
+            .max_h(px(theme::ISSUES_LIST_MAX_HEIGHT_PX)),
     )
 }
 
@@ -378,7 +379,6 @@ pub fn issues_panel(
         input,
         list: list_shell,
         scroll,
-        more,
         show_source,
         card,
         detail,
@@ -460,25 +460,9 @@ pub fn issues_panel(
                 .child(div().flex_1().min_w_0().child(list_shell.child(list)))
                 .children(detail.map(|detail| issue_detail(detail, on_action))),
         )
-        .children((rows_shown || more).then(|| {
+        .children(rows_shown.then(|| {
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .debug_selector(|| ISSUES_HINT_SELECTOR.to_owned())
-                        .children(rows_shown.then(|| muted_text(copy::ISSUES_SHORTCUT_HINT))),
-                )
-                .children(more.then(|| {
-                    button(
-                        ButtonKind::Secondary,
-                        ISSUES_MORE_ID,
-                        copy::ISSUES_LOAD_MORE,
-                        true,
-                        action_click(on_action, IssuesAction::LoadMore),
-                    )
-                }))
+                .debug_selector(|| ISSUES_HINT_SELECTOR.to_owned())
+                .child(muted_text(copy::ISSUES_SHORTCUT_HINT))
         }))
 }

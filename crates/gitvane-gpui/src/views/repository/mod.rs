@@ -5448,6 +5448,9 @@ impl Render for RepositoryView {
             if !self.graph.in_flight() && self.revealing.is_none() {
                 self.sync_history_job(cx);
             }
+            if self.subview == RepositorySubview::Issues {
+                self.load_more_issues_when_scrolled(cx);
+            }
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
         self.views_menu_open &= compact;

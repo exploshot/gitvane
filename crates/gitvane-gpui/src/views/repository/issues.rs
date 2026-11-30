@@ -4,13 +4,16 @@ use std::time::SystemTime;
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
-use gpui::{App, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div};
+use gpui::{
+    App, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div, point, px,
+};
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind};
 use workspace_runtime::mutations::MutationOperation;
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
+use crate::atoms::{scrolled_rows, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
     ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
@@ -18,13 +21,16 @@ use crate::element_ids::{
 };
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
-use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable};
+use crate::model::{
+    CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable, scroll_into_view,
+};
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
     issues_panel,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
+use crate::theme;
 
 type JiraWritten = (&'static str, fn(&mut IssuesModel));
 
@@ -45,14 +51,7 @@ impl RepositoryView {
         match action {
             IssuesAction::Refresh => self.refresh_issues(cx),
             IssuesAction::OpenAccounts => cx.emit(RepositoryEvent::OpenAccountSettings),
-            IssuesAction::LoadMore => {
-                if let Some((generation, cursor)) = self.issues.begin_more() {
-                    self.load_issues(generation, cursor, cx);
-                }
-                if let Some((generation, cursor)) = self.issues.begin_provider_more() {
-                    self.load_provider_issues(generation, cursor, cx);
-                }
-            }
+            IssuesAction::LoadMore => self.load_more_issues(cx),
             IssuesAction::SetState(state) => self.issues.set_state(state),
             IssuesAction::CycleSort => self.issues.cycle_sort(),
             IssuesAction::CycleSource => {
@@ -166,6 +165,24 @@ impl RepositoryView {
             },
         }
         cx.notify();
+    }
+
+    pub(super) fn load_more_issues_when_scrolled(&mut self, cx: &mut Context<Self>) {
+        let total = self.issues.visible().len();
+        let window = scrolled_rows(&self.issues_scroll, total, theme::ISSUE_ROW_HEIGHT_PX);
+        let viewport = viewport_rows(&self.issues_scroll, theme::ISSUE_ROW_HEIGHT_PX);
+        if self.issues.wants_more(total, window.end, viewport) {
+            self.load_more_issues(cx);
+        }
+    }
+
+    fn load_more_issues(&mut self, cx: &mut Context<Self>) {
+        if let Some((generation, cursor)) = self.issues.begin_more() {
+            self.load_issues(generation, cursor, cx);
+        }
+        if let Some((generation, cursor)) = self.issues.begin_provider_more() {
+            self.load_provider_issues(generation, cursor, cx);
+        }
     }
 
     pub(super) fn refresh_issues(&mut self, cx: &mut Context<Self>) {
@@ -418,7 +435,6 @@ impl RepositoryView {
             input,
             list: self.issues_list(cx),
             scroll: &self.issues_scroll,
-            more: self.issues.has_more(),
             show_source: self.issues.multiple_sources(),
             card: card_view.as_ref().map(|(index, view, issue)| IssueCard {
                 index: *index,
@@ -475,7 +491,11 @@ impl RepositoryView {
                 self.issue_card.dismiss();
                 self.issues.move_cursor(movement);
                 if let Some(index) = self.issues.cursor_index() {
-                    self.issues_scroll.scroll_to_item(index);
+                    let viewport = f32::from(self.issues_scroll.bounds().size.height);
+                    let offset = -f32::from(self.issues_scroll.offset().y);
+                    let target =
+                        scroll_into_view(index, theme::ISSUE_ROW_HEIGHT_PX, viewport, offset);
+                    self.issues_scroll.set_offset(point(px(0.0), px(-target)));
                 }
                 cx.notify();
             }

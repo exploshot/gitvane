@@ -1215,7 +1215,6 @@ pub const ISSUES_RETRY_ID: &str = "issues-retry";
 pub const ISSUES_CONNECT_ID: &str = "issues-connect";
 const ISSUES_STATE_PREFIX: &str = "issues-state-";
 pub const ISSUES_SORT_ID: &str = "issues-sort";
-pub const ISSUES_MORE_ID: &str = "issues-more";
 pub const ISSUES_SOURCE_ID: &str = "issues-source";
 pub const ISSUES_SCOPE_ID: &str = "issues-scope";
 pub const ISSUES_LIST_ID: &str = "issues-list";

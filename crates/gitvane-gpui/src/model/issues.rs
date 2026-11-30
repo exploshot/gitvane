@@ -20,6 +20,7 @@ use workspace_runtime::mutations::MutationOperation;
 use super::flow_workspace::RunDraft;
 use super::{CardMove, LoadGate, cursor_target};
 use crate::copy;
+use crate::theme;
 
 const BRANCH_START_POINT: &str = "HEAD";
 const HOVER_KEY_SEPARATOR: char = '\u{1f}';
@@ -343,6 +344,7 @@ pub struct IssuesModel {
     provider_failure_reported: bool,
     unavailable: bool,
     cursor_repeated: bool,
+    cursor_stalled: bool,
     continuation_pages: usize,
     cursor: Option<IssueTarget>,
     selected: Option<IssueTarget>,
@@ -465,6 +467,7 @@ impl IssuesModel {
         self.provider_busy = false;
         self.provider_failed = false;
         self.provider_cancelled = false;
+        self.cursor_stalled = false;
         self.loads.begin();
         self.provider_loads.begin();
     }
@@ -594,6 +597,7 @@ impl IssuesModel {
         .then(|| {
             self.provider_refresh = false;
             self.continuation_pages = 0;
+            self.cursor_stalled = false;
             self.start_provider(None)
         })
     }
@@ -679,6 +683,7 @@ impl IssuesModel {
             page.items.iter().map(|issue| ProviderEntry::new(&repository, issue)).collect();
         if let (ProviderListing::Linked(current), true) = (&mut self.provider, appended) {
             self.cursor_repeated = page.next_cursor.is_some() && page.next_cursor == current.next;
+            self.cursor_stalled |= self.cursor_repeated;
             current.entries.extend(incoming);
             current.next = page.next_cursor;
             return true;
@@ -725,6 +730,14 @@ impl IssuesModel {
 
     pub fn has_more(&self) -> bool {
         self.tracker_more() || self.provider_more()
+    }
+
+    pub fn wants_more(&self, total: usize, window_end: usize, viewport_rows: usize) -> bool {
+        let near_end = window_end + theme::COMMIT_PREFETCH_VIEWPORTS * viewport_rows >= total;
+        let pending = self.status == LoadStatus::Loading || self.provider_busy;
+        let failed = self.status == LoadStatus::Failed
+            || self.wants_provider() && (self.provider_failed || self.provider_cancelled);
+        near_end && self.has_more() && !pending && !failed && !self.cursor_stalled
     }
 
     pub fn apply_failed(&mut self, generation: u64, cancelled: bool) -> bool {

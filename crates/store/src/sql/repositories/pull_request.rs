@@ -210,6 +210,31 @@ pub(crate) fn find_stored(snapshot: &Snapshot, id: &RecordId) -> Result<Option<S
     Ok(snapshot.get(&PULL_REQUESTS, &pull_request_key(id))?.map(|record| record.value))
 }
 
+pub(crate) fn find_view(
+    snapshot: &Snapshot,
+    id: &RecordId,
+) -> Result<Option<PullRequestFilterView>> {
+    Ok(snapshot.get_projected(&PULL_REQUESTS, &pull_request_key(id))?.map(|record| record.value))
+}
+
+pub(crate) fn visit_views(
+    snapshot: &Snapshot,
+    mut visit: impl FnMut(PullRequestFilterView) -> Result<()>,
+) -> Result<()> {
+    snapshot.visit_prefix_projected(&PULL_REQUESTS, &RecordKey::new(), |record| visit(record.value))
+}
+
+pub(crate) fn ids_for_provider_repository(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+) -> Result<Vec<RecordId>> {
+    Ok(snapshot
+        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
+        .into_iter()
+        .map(|(_, entry)| entry.value)
+        .collect())
+}
+
 pub(crate) fn find_stored_by_remote_id(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
@@ -233,6 +258,18 @@ pub(crate) fn refresh_facts_for_provider_repository(
         .into_iter()
         .map(|(_, entry)| entry.value)
         .collect())
+}
+
+pub(crate) fn any_refresh_facts_for_provider_repository(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+    predicate: impl FnMut(&PullRequestRefreshFacts) -> bool,
+) -> Result<bool> {
+    snapshot.any_in_prefix(
+        &PULL_REQUEST_REFRESH_FACTS,
+        &PullRequestRefreshFacts::repository_prefix(provider_repository_id),
+        predicate,
+    )
 }
 
 pub(crate) fn filter_views_for_provider_repository(

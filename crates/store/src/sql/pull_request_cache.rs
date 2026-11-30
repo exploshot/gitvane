@@ -1,5 +1,6 @@
 // see NGG-226
 use shared_errors::{Error, Result};
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::durable_engine::DurableEngine;
@@ -192,34 +193,31 @@ pub struct PullRequestCacheTargets {
     pub next_cursor: Option<PullRequestCacheTargetCursor>,
 }
 
-fn stored_needs_fact_refresh(
-    rows: &[PullRequestRefreshFacts],
+fn row_needs_fact_refresh(
+    row: &PullRequestRefreshFacts,
     provider_kind: StoredProviderKind,
     now: i64,
 ) -> bool {
-    rows.iter().any(|row| {
-        let open = row.state == PullRequestState::Open;
-        let conflict_unknown = row.has_conflict.is_none();
-        let attempt_stale = row.conflict_attempt_head_oid.as_ref() != Some(&row.head_oid)
-            || row.conflict_retry_after.is_none_or(|retry| retry <= now);
-        match provider_kind {
-            StoredProviderKind::GitHub => {
-                row.facts_refreshed_at.is_none()
-                    || (open
-                        && conflict_unknown
-                        && row.conflict_attempt_head_oid.is_some()
-                        && attempt_stale)
-            }
-            StoredProviderKind::GitLab => {
-                open && (row.facts_refreshed_at.is_none()
-                    || row.change_size_status.is_none()
-                    || row.change_size_head_oid.as_ref() != Some(&row.head_oid)
-                    || row.change_size_base_oid != row.base_oid
-                    || (conflict_unknown
-                        && (row.conflict_attempt_head_oid.is_none() || attempt_stale)))
-            }
+    let open = row.state == PullRequestState::Open;
+    let conflict_unknown = row.has_conflict.is_none();
+    let attempt_stale = row.conflict_attempt_head_oid.as_ref() != Some(&row.head_oid)
+        || row.conflict_retry_after.is_none_or(|retry| retry <= now);
+    match provider_kind {
+        StoredProviderKind::GitHub => {
+            row.facts_refreshed_at.is_none()
+                || (open
+                    && conflict_unknown
+                    && row.conflict_attempt_head_oid.is_some()
+                    && attempt_stale)
         }
-    })
+        StoredProviderKind::GitLab => {
+            open && (row.facts_refreshed_at.is_none()
+                || row.change_size_status.is_none()
+                || row.change_size_head_oid.as_ref() != Some(&row.head_oid)
+                || row.change_size_base_oid != row.base_oid
+                || (conflict_unknown && (row.conflict_attempt_head_oid.is_none() || attempt_stale)))
+        }
+    }
 }
 
 fn repository_needs_fact_refresh(
@@ -233,8 +231,9 @@ fn repository_needs_fact_refresh(
     if refresh_pending {
         return Ok(true);
     }
-    let rows = pull_request::refresh_facts_for_provider_repository(snapshot, repository_id)?;
-    Ok(stored_needs_fact_refresh(&rows, provider_kind, now))
+    pull_request::any_refresh_facts_for_provider_repository(snapshot, repository_id, |row| {
+        row_needs_fact_refresh(row, provider_kind, now)
+    })
 }
 
 pub fn next_conflict_retry_after(
@@ -519,12 +518,22 @@ pub fn list_pull_request_cache_targets(
     } else {
         None
     };
+    let mut accounts: BTreeMap<RecordId, ProviderAccountRecord> = BTreeMap::new();
     let targets = repositories
         .into_iter()
         .map(|repository| {
-            let account = provider_account::find(snapshot, &repository.provider_account_id)?
-                .ok_or_else(|| Error::Validation {
-                    reason: format!("{ACCOUNT_NOT_FOUND}: {}", repository.provider_account_id),
+            if !accounts.contains_key(&repository.provider_account_id) {
+                let found = provider_account::find(snapshot, &repository.provider_account_id)?
+                    .ok_or_else(|| Error::Validation {
+                        reason: format!("{ACCOUNT_NOT_FOUND}: {}", repository.provider_account_id),
+                    })?;
+                accounts.insert(repository.provider_account_id.clone(), found);
+            }
+            let account =
+                accounts.get(&repository.provider_account_id).cloned().ok_or_else(|| {
+                    Error::Validation {
+                        reason: format!("{ACCOUNT_NOT_FOUND}: {}", repository.provider_account_id),
+                    }
                 })?;
             let needs_fact_refresh = repository_needs_fact_refresh(
                 snapshot,

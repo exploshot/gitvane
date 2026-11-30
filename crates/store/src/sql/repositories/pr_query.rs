@@ -364,16 +364,20 @@ fn visit_matching(
     mut visit: impl FnMut(&PullRequestFilterView, &ProviderRepositoryRecord) -> Result<()>,
 ) -> Result<()> {
     let evaluator = QueryEvaluator::new(snapshot)?;
-    for repository in provider_repository::list_active(snapshot)? {
-        if scope.is_some_and(|accounts| !accounts.contains(&repository.provider_account_id)) {
-            continue;
-        }
-        for stored in pull_request::filter_views_for_provider_repository(snapshot, &repository.id)?
-        {
-            if evaluator.matches(&repository, &stored, filter)? {
-                visit(&stored, &repository)?;
+    let repositories: BTreeMap<RecordId, ProviderRepositoryRecord> =
+        provider_repository::list_active(snapshot)?
+            .into_iter()
+            .filter(|repository| {
+                scope.is_none_or(|accounts| accounts.contains(&repository.provider_account_id))
+            })
+            .map(|repository| (repository.id.clone(), repository))
+            .collect();
+    pull_request::visit_views(snapshot, |stored| {
+        match repositories.get(&stored.provider_repository_id) {
+            Some(repository) if evaluator.matches(repository, &stored, filter)? => {
+                visit(&stored, repository)
             }
+            Some(_) | None => Ok(()),
         }
-    }
-    Ok(())
+    })
 }

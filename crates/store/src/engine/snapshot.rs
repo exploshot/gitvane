@@ -74,6 +74,54 @@ impl Snapshot {
         Ok(records)
     }
 
+    pub fn visit_prefix_projected<V, P: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+        mut visit: impl FnMut(Record<P>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let start = keyspace.physical_key(prefix);
+        for entry in self
+            .records()?
+            .range(start.as_slice()..)
+            .map_err(store_err("range", keyspace.name()))?
+        {
+            let (key, value) = entry.map_err(store_err("range", keyspace.name()))?;
+            match key.value().strip_prefix(keyspace.prefix().bytes) {
+                Some(record_key) if record_key.starts_with(prefix.as_bytes()) => {
+                    visit(keyspace.decode_projection(value.value())?)?;
+                }
+                Some(_) | None => break,
+            }
+        }
+        Ok(())
+    }
+
+    pub fn any_in_prefix<V: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+        mut predicate: impl FnMut(&V) -> bool,
+    ) -> Result<bool, Error> {
+        let start = keyspace.physical_key(prefix);
+        for entry in self
+            .records()?
+            .range(start.as_slice()..)
+            .map_err(store_err("range", keyspace.name()))?
+        {
+            let (key, value) = entry.map_err(store_err("range", keyspace.name()))?;
+            match key.value().strip_prefix(keyspace.prefix().bytes) {
+                Some(record_key) if record_key.starts_with(prefix.as_bytes()) => {
+                    if predicate(&keyspace.decode_record(value.value())?.value) {
+                        return Ok(true);
+                    }
+                }
+                Some(_) | None => break,
+            }
+        }
+        Ok(false)
+    }
+
     pub fn scan_prefix_from<V: DeserializeOwned>(
         &self,
         keyspace: &Keyspace<V>,

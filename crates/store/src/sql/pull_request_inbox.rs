@@ -8,7 +8,7 @@ use crate::durable_engine::DurableEngine;
 use crate::engine::{
     PULL_REQUEST_INBOX_ENTRIES, PULL_REQUEST_INBOX_STATES, RecordKey, Snapshot, WriteSet,
 };
-use crate::sql::db_models::{StoredPullRequest, StoredPullRequestInboxEntry};
+use crate::sql::db_models::{PullRequestFilterView, StoredPullRequestInboxEntry};
 use crate::sql::error::bounded_value;
 use crate::sql::limits::{MAX_PR_INBOX_ACCOUNTS, MAX_PULL_REQUEST_PAGE_SIZE};
 use crate::sql::pull_request_sync::{PullRequestObservation, ReviewAnalysisEffect};
@@ -533,7 +533,7 @@ pub(crate) fn finish_pull_request_inbox_sweep(
                     continue;
                 }
                 if let Some(stored) =
-                    pull_request::find_stored(snapshot, &entry.value.pull_request_id)?
+                    pull_request::find_view(snapshot, &entry.value.pull_request_id)?
                     && let Some(repository) =
                         provider_repository::find(snapshot, &stored.provider_repository_id)?
                 {
@@ -565,7 +565,7 @@ pub(crate) fn finish_pull_request_inbox_sweep(
 }
 
 struct InboxMatch {
-    stored: StoredPullRequest,
+    stored: PullRequestFilterView,
     repository: ProviderRepositoryRecord,
     buckets: BTreeSet<PullRequestInboxBucket>,
 }
@@ -590,7 +590,7 @@ fn matching_members(
     }
     let mut matched = Vec::new();
     for (pull_request_id, buckets) in memberships {
-        let Some(stored) = pull_request::find_stored(snapshot, &pull_request_id)? else {
+        let Some(stored) = pull_request::find_view(snapshot, &pull_request_id)? else {
             continue;
         };
         if stored.state != PullRequestState::Open {
@@ -721,7 +721,7 @@ pub fn list_pull_request_inbox(
             is_draft: entry.value.is_draft,
             repository_remote_id: member.repository.remote_repository_id,
             repository_full_path: member.repository.full_path,
-            pull_request: member.stored.into_record()?,
+            pull_request: pull_request::indexed(snapshot, &member.stored.id)?.into_record()?,
         });
     }
 

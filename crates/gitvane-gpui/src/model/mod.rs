@@ -60,6 +60,7 @@ mod issues;
 mod lane_geometry;
 mod layer_form;
 mod live_effect;
+mod load_gate;
 mod local_pull_request_form;
 mod local_review;
 mod managed;
@@ -132,7 +133,7 @@ pub use agent_channels::{
 };
 pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction,
-    EnvironmentReady, EnvironmentView, PoolView,
+    EnvironmentReady, EnvironmentView,
 };
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
 pub use agent_metrics::{DayRow, KindRow, MetricsReady, MetricsView, TILE_LABELS, metrics_view};
@@ -294,6 +295,7 @@ pub use lane_geometry::{
 };
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, SavedSession, live_effect};
+pub use load_gate::Begin;
 pub use local_pull_request_form::{
     LocalPullRequestDraft, LocalPullRequestField, LocalPullRequestForm,
 };

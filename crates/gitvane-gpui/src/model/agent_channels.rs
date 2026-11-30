@@ -13,7 +13,8 @@ use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::escape_control;
 
-use super::{ConsequenceView, Inspection, ManagementConfirmation, RunFact};
+use super::load_gate::PanelGate;
+use super::{ConsequenceView, ManagementConfirmation, RunFact};
 
 pub const DETAIL_TAB_BUS: &str = "bus";
 pub const DETAIL_TAB_TOOLING: &str = "tooling";
@@ -25,6 +26,7 @@ pub struct RunBusSnapshot {
 }
 
 pub struct RunToolingSnapshot {
+    pub live: bool,
     pub status: ToolingConfigurationStatus,
     pub calls: Vec<ToolCallRecord>,
 }
@@ -86,65 +88,11 @@ pub struct CallRow {
     pub detail: String,
 }
 
-pub struct Channel<T> {
-    state: Option<Inspection<T>>,
-    loading: Option<AgentRunId>,
-    again: bool,
-}
-
-impl<T> Default for Channel<T> {
-    fn default() -> Self {
-        Self { state: None, loading: None, again: false }
-    }
-}
-
-impl<T> Channel<T> {
-    pub fn begin(&mut self, run: AgentRunId) -> Option<bool> {
-        if self.loading.is_some() {
-            self.again = true;
-            return None;
-        }
-        self.loading = Some(run);
-        Some(self.state.is_none())
-    }
-
-    pub fn fail(&mut self, current: Option<AgentRunId>) {
-        if self.loading.take() == current && self.ready().is_none() {
-            self.state = Some(Inspection::Failed);
-        }
-    }
-
-    fn apply(&mut self, current: Option<AgentRunId>, run: AgentRunId, value: T) -> bool {
-        self.loading = None;
-        let current = current == Some(run);
-        if current {
-            self.state = Some(Inspection::Ready(value));
-        }
-        current
-    }
-
-    pub fn take_again(&mut self) -> bool {
-        std::mem::take(&mut self.again)
-    }
-
-    pub fn failed(&self) -> bool {
-        matches!(self.state, Some(Inspection::Failed))
-    }
-
-    pub fn ready(&self) -> Option<&T> {
-        match &self.state {
-            Some(Inspection::Ready(value)) => Some(value),
-            Some(Inspection::Inspecting | Inspection::Failed) | None => None,
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct AgentChannelsModel {
     run: Option<AgentRunId>,
-    pub bus: Channel<Option<RunBusSnapshot>>,
-    pub tooling: Channel<RunToolingSnapshot>,
-    live: bool,
+    pub bus: PanelGate<Option<RunBusSnapshot>>,
+    pub tooling: PanelGate<RunToolingSnapshot>,
     pending: Option<ChannelAction>,
     preview: Option<RunToolGrantPreview>,
     selected_tools: Vec<GitVaneTool>,
@@ -171,9 +119,8 @@ impl AgentChannelsModel {
         if previous == Some(run) {
             return;
         }
-        self.bus.state = None;
-        self.tooling.state = None;
-        self.live = false;
+        self.bus.reset();
+        self.tooling.reset();
         self.pending = None;
         self.preview = None;
         self.selected_tools.clear();
@@ -183,18 +130,16 @@ impl AgentChannelsModel {
         }
     }
 
-    pub fn apply_bus(&mut self, run: AgentRunId, snapshot: Option<RunBusSnapshot>) {
-        self.bus.apply(self.run, run, snapshot);
+    pub fn apply_bus(&mut self, run: AgentRunId, snapshot: Option<RunBusSnapshot>) -> bool {
+        self.bus.apply(self.run, run, snapshot)
     }
 
-    pub fn apply_tooling(&mut self, run: AgentRunId, live: bool, snapshot: RunToolingSnapshot) {
-        if self.tooling.apply(self.run, run, snapshot) {
-            self.live = live;
-        }
+    pub fn apply_tooling(&mut self, run: AgentRunId, snapshot: RunToolingSnapshot) -> bool {
+        self.tooling.apply(self.run, run, snapshot)
     }
 
     pub fn live(&self) -> bool {
-        self.live
+        self.tooling.ready().is_some_and(|snapshot| snapshot.live)
     }
 
     pub fn apply_preview(&mut self, run: AgentRunId, preview: RunToolGrantPreview) {

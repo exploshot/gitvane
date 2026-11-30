@@ -43,7 +43,7 @@ impl AgentsView {
         if tab == DETAIL_TAB_ENVIRONMENT && self.environment.environment_idle() {
             self.load_environment(cx);
         }
-        if tab == DETAIL_TAB_POOL && self.environment.pool_idle() {
+        if tab == DETAIL_TAB_POOL {
             self.load_pool(cx);
         }
     }
@@ -71,7 +71,9 @@ impl AgentsView {
     }
 
     fn load_pool(&mut self, cx: &mut Context<Self>) {
-        self.environment.begin_pool();
+        if !self.environment.begin_pool() {
+            return;
+        }
         let work = self.runs_backend.pool();
         let job = RunsJob::new(
             Some(copy::JOB_LOADING_AGENT_POOL),

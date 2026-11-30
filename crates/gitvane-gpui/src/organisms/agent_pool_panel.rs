@@ -4,7 +4,7 @@ use gpui::{AnyElement, SharedString, div};
 use crate::atoms::{ButtonKind, IconName, button, muted_text};
 use crate::copy;
 use crate::element_ids::{AGENT_POOL_PANEL_SELECTOR, AGENT_POOL_SETTINGS_ID};
-use crate::model::{AgentEnvironmentModel, PoolView};
+use crate::model::AgentEnvironmentModel;
 use crate::molecules::{centred_empty_state, inspector_field_row, titled_section, value_row};
 use crate::shortcuts::OpenSettings;
 use crate::theme;
@@ -21,26 +21,26 @@ fn settings_button() -> impl IntoElement {
 }
 
 pub fn agent_pool_panel(model: &AgentEnvironmentModel) -> AnyElement {
-    let body = match model.pool_view() {
-        PoolView::Waiting => div(),
-        PoolView::Empty => centred_empty_state(
+    let body = match model.pool.ready() {
+        None => div(),
+        Some(pool) if pool.rows.is_empty() => centred_empty_state(
             IconName::Bot,
             copy::AGENT_POOL_EMPTY_TITLE,
             copy::AGENT_POOL_EMPTY,
             AGENT_POOL_PANEL_SELECTOR,
         )
         .child(settings_button()),
-        PoolView::Ready { concurrency, rows } => v_flex()
+        Some(pool) => v_flex()
             .gap_2()
             .child(inspector_field_row(
                 copy::AGENT_POOL_FACT_CONCURRENCY,
-                SharedString::from(concurrency),
+                SharedString::from(pool.concurrency.to_string()),
                 None,
             ))
             .child(titled_section(
                 copy::AGENT_POOL_ACCOUNTS_TITLE,
                 [],
-                rows.iter().map(value_row),
+                pool.rows.iter().map(value_row),
                 copy::AGENT_POOL_EMPTY,
             ))
             .child(muted_text(copy::AGENT_POOL_READ_ONLY))

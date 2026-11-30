@@ -29,7 +29,7 @@ fn scope_row(model: &AgentChannelsModel, on_action: &Handler) -> Div {
             id: agent_tooling_scope_id(&format!("{scope:?}")),
             label: copy::tooling_scope(scope).into(),
             active: model.scope() == Some(scope),
-            enabled: true,
+            enabled: model.scope().is_some(),
             focus: None,
             on_click: Box::new(action_click(on_action, ChannelAction::SetScope(scope))),
         })

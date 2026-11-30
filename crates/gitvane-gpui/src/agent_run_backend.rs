@@ -235,7 +235,7 @@ impl AgentRunBackend {
             let status =
                 tooling.get_tooling_configuration_status(&path, live.then_some(run_id)).await?;
             let calls = tooling.list_run_tool_calls(&path, run_id).await?;
-            Ok(RunToolingSnapshot { status, calls })
+            Ok(RunToolingSnapshot { live, status, calls })
         })
     }
 

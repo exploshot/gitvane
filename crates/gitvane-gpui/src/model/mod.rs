@@ -135,7 +135,7 @@ pub use agent_environment::{
     EnvironmentReady, EnvironmentView, PoolView,
 };
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
-pub use agent_metrics::{DayRow, KindRow, MetricsReady, MetricsView, metrics_view};
+pub use agent_metrics::{DayRow, KindRow, MetricsReady, MetricsView, TILE_LABELS, metrics_view};
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, DETAIL_TAB_CONSOLE,
     DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunFact, RunFlowLink, RunGroup,

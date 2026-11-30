@@ -746,7 +746,7 @@ impl DashboardView {
             QueueTarget::Inbox => cx.emit(DashboardEvent::ShowPullRequests),
             QueueTarget::PullRequest(target) => cx.emit(DashboardEvent::ShowReview(target)),
             QueueTarget::Programme(id) => cx.emit(DashboardEvent::ShowProgramme(id)),
-            QueueTarget::Agents(run) => cx.emit(DashboardEvent::ShowAgents(Some(run))),
+            QueueTarget::Agents(run) => cx.emit(DashboardEvent::ShowAgents(run)),
         }
     }
 
@@ -1065,7 +1065,7 @@ pub enum DashboardEvent {
     ShowPullRequests,
     ShowProgramme(String),
     ShowReview(ReviewTarget),
-    ShowAgents(Option<AgentRunId>),
+    ShowAgents(AgentRunId),
     ReopenFailed { path: String, detail: Option<String> },
 }
 

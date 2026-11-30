@@ -133,7 +133,8 @@ pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{
-    centred_empty_state, centred_notice_state, empty_state, icon_empty_state, searched_empty_state,
+    agent_no_repository, centred_empty_state, centred_notice_state, empty_state, icon_empty_state,
+    searched_empty_state,
 };
 pub use file_selector::{RowContext, file_selector};
 pub use find_bar::{FindBarHandlers, FindKey, find_bar, find_key};

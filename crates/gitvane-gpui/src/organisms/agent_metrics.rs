@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, div, px};
+use gpui::{Div, Stateful, div, px};
 use gpui_base::v_flex;
 
 use crate::atoms::{meta_text, muted_text, progress_bar};
@@ -9,8 +9,10 @@ use crate::element_ids::{
     AGENT_METRICS_SELECTOR, AGENT_METRICS_SUCCESS_SELECTOR, AGENT_METRICS_THROUGHPUT_SELECTOR,
     AGENT_METRICS_TOKENS_SELECTOR, AGENT_METRICS_UNAVAILABLE_SELECTOR,
 };
-use crate::model::{DayRow, KindRow, MetricsReady, MetricsView};
-use crate::molecules::{PanelHeader, PanelState, dashboard_panel, empty_state, stat_panel};
+use crate::model::{DayRow, KindRow, MetricsReady, MetricsView, TILE_LABELS};
+use crate::molecules::{
+    PanelHeader, PanelState, agent_no_repository, dashboard_panel, empty_state, stat_panel,
+};
 use crate::theme;
 
 const TILE_SELECTORS: [&str; 4] = [
@@ -19,12 +21,22 @@ const TILE_SELECTORS: [&str; 4] = [
     AGENT_METRICS_TOKENS_SELECTOR,
     AGENT_METRICS_COST_SELECTOR,
 ];
-const TILE_LABELS: [&str; 4] = [
-    copy::AGENT_METRICS_RUNS,
-    copy::AGENT_METRICS_SUCCESS,
-    copy::AGENT_METRICS_TOKENS,
-    copy::AGENT_METRICS_COST,
+const KIND_HEADERS: [&str; 6] = [
+    copy::AGENT_METRICS_COLUMN_KIND,
+    copy::AGENT_METRICS_COLUMN_RUNS,
+    copy::AGENT_METRICS_COLUMN_SUCCESS,
+    copy::AGENT_METRICS_COLUMN_DURATION,
+    copy::AGENT_METRICS_COLUMN_TOKENS,
+    copy::AGENT_METRICS_COLUMN_COST,
 ];
+
+fn column_width(index: usize) -> f32 {
+    if index == 0 {
+        theme::AGENT_METRICS_KIND_COLUMN_PX
+    } else {
+        theme::AGENT_METRICS_NUMBER_COLUMN_PX
+    }
+}
 
 fn cell(text: String, width: f32) -> Div {
     div().w(px(width)).flex_none().child(muted_text(text))
@@ -38,24 +50,13 @@ fn kind_table(kinds: &[KindRow]) -> PanelState {
     if kinds.is_empty() {
         return PanelState::Empty(copy::AGENT_METRICS_NO_KINDS);
     }
-    let number = theme::AGENT_METRICS_NUMBER_COLUMN_PX;
-    let header = div()
-        .flex()
-        .child(head(copy::AGENT_METRICS_COLUMN_KIND, theme::AGENT_METRICS_KIND_COLUMN_PX))
-        .child(head(copy::AGENT_METRICS_COLUMN_RUNS, number))
-        .child(head(copy::AGENT_METRICS_COLUMN_SUCCESS, number))
-        .child(head(copy::AGENT_METRICS_COLUMN_DURATION, number))
-        .child(head(copy::AGENT_METRICS_COLUMN_TOKENS, number))
-        .child(head(copy::AGENT_METRICS_COLUMN_COST, number));
+    let header = div().flex().children(
+        KIND_HEADERS.into_iter().enumerate().map(|(index, label)| head(label, column_width(index))),
+    );
     let rows = kinds.iter().map(|row| {
-        div()
-            .flex()
-            .child(cell(row.kind.to_owned(), theme::AGENT_METRICS_KIND_COLUMN_PX))
-            .child(cell(row.runs.clone(), number))
-            .child(cell(row.success.clone(), number))
-            .child(cell(row.duration.clone(), number))
-            .child(cell(row.tokens.clone(), number))
-            .child(cell(row.cost.clone(), number))
+        div().flex().children(
+            row.iter().enumerate().map(|(index, text)| cell(text.clone(), column_width(index))),
+        )
     });
     PanelState::Ready(v_flex().gap_1().child(header).children(rows).into_any_element())
 }
@@ -81,42 +82,30 @@ fn panel_of(selector: &'static str, title: &'static str, state: PanelState) -> D
     dashboard_panel(selector, PanelHeader { title, range: None, extras: Vec::new() }, state)
 }
 
-fn ready(view: &MetricsReady) -> Vec<Div> {
-    let tiles = div().flex().gap_3().children(
-        TILE_SELECTORS.iter().zip(TILE_LABELS).zip(&view.tiles).map(|((selector, label), tile)| {
-            stat_panel(selector, label, Some(tile), copy::AGENT_METRICS_RANGE).flex_1()
-        }),
-    );
+fn tiles(view: Option<&MetricsReady>) -> Div {
+    div().flex().gap_3().children(TILE_SELECTORS.into_iter().zip(TILE_LABELS).enumerate().map(
+        |(index, (selector, label))| {
+            let tile = view.and_then(|ready| ready.tiles.get(index));
+            stat_panel(selector, label, tile, copy::AGENT_METRICS_RANGE).flex_1()
+        },
+    ))
+}
+
+fn sections(view: Option<&MetricsReady>) -> Vec<Div> {
+    let kinds = view.map_or(PanelState::Loading, |ready| kind_table(&ready.kinds));
+    let days = view.map_or(PanelState::Loading, |ready| throughput(&ready.days));
     vec![
-        tiles,
-        panel_of(AGENT_METRICS_KIND_SELECTOR, copy::AGENT_METRICS_KINDS, kind_table(&view.kinds)),
-        panel_of(
-            AGENT_METRICS_THROUGHPUT_SELECTOR,
-            copy::AGENT_METRICS_THROUGHPUT,
-            throughput(&view.days),
-        ),
+        tiles(view),
+        panel_of(AGENT_METRICS_KIND_SELECTOR, copy::AGENT_METRICS_KINDS, kinds),
+        panel_of(AGENT_METRICS_THROUGHPUT_SELECTOR, copy::AGENT_METRICS_THROUGHPUT, days),
     ]
 }
 
-fn loading() -> Vec<Div> {
-    let tiles = div().flex().gap_3().children(TILE_SELECTORS.iter().zip(TILE_LABELS).map(
-        |(selector, label)| stat_panel(selector, label, None, copy::AGENT_METRICS_RANGE).flex_1(),
-    ));
-    vec![
-        tiles,
-        panel_of(AGENT_METRICS_KIND_SELECTOR, copy::AGENT_METRICS_KINDS, PanelState::Loading),
-        panel_of(
-            AGENT_METRICS_THROUGHPUT_SELECTOR,
-            copy::AGENT_METRICS_THROUGHPUT,
-            PanelState::Loading,
-        ),
-    ]
-}
-
-pub fn agent_metrics(view: &MetricsView) -> Div {
+pub fn agent_metrics(view: &MetricsView) -> Stateful<Div> {
     let sections = match view {
-        MetricsView::Ready(ready_view) => ready(ready_view),
-        MetricsView::Loading => loading(),
+        MetricsView::Ready(ready) => sections(Some(ready)),
+        MetricsView::Loading => sections(None),
+        MetricsView::NoRepository => vec![agent_no_repository()],
         MetricsView::Unavailable => vec![empty_state(
             copy::AGENT_METRICS_UNAVAILABLE,
             Some(copy::AGENT_METRICS_UNAVAILABLE_DETAIL),

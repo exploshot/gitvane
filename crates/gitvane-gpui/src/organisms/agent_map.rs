@@ -2,7 +2,6 @@ use gpui::prelude::*;
 use gpui::{Div, FocusHandle, div, px};
 use shared_types::AgentRunId;
 
-use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::{
     AGENT_MAP_EMPTY_SELECTOR, AGENT_MAP_NODE_PREFIX, AGENT_MAP_SELECTOR, prefixed_id,
@@ -12,33 +11,19 @@ use crate::molecules::{FlowNodeCard, empty_state, flow_node_card};
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
 
-fn tone_accent(tone: Option<BadgeTone>) -> u32 {
-    let palette = theme::palette();
-    match tone {
-        Some(BadgeTone::Accent) => palette.accent,
-        Some(BadgeTone::Success) => palette.success,
-        Some(BadgeTone::Danger) => palette.danger,
-        Some(BadgeTone::Warning) => palette.warning,
-        Some(BadgeTone::Info) => palette.blue,
-        Some(BadgeTone::Teal) => palette.teal,
-        Some(BadgeTone::Pink) => palette.pink,
-        Some(BadgeTone::Neutral) | None => palette.text_muted,
-    }
-}
-
 fn card(slot: usize, node: &MapNode, selected: bool, rect: Rect, scale: f32) -> Div {
     flow_node_card(&FlowNodeCard {
         selector: prefixed_id(AGENT_MAP_NODE_PREFIX, &slot.to_string()),
         kind: node.kind,
         label: &node.label,
         meta: node.meta.clone(),
-        accent: tone_accent(node.state.map(|(tone, _)| tone)),
+        accent: node.state.map_or(theme::palette().text_muted, |(tone, _)| tone.color()),
         bar: node.lit,
         rect,
         selected,
         state: node.state,
         scale,
-        label_lines: theme::AGENT_MAP_LABEL_LINES,
+        label_lines: theme::MULTIPLAN_LABEL_LINES,
     })
 }
 

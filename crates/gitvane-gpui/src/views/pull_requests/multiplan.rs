@@ -12,7 +12,7 @@ use crate::model::{
     AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
     MultiplanSection, QuestionAction, available_stacks, ensure_build_started,
 };
-use crate::organisms::CanvasAction;
+use crate::organisms::{CanvasAction, pan_zoom_action};
 use crate::pull_requests::{
     PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
 };
@@ -358,36 +358,18 @@ impl PullRequestPanel {
     }
 
     pub(super) fn multiplan_canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
-        let canvas = &mut self.multiplan.canvas;
-        match action {
-            CanvasAction::Wheel { delta_x, delta_y, .. } => canvas.wheel(delta_x, delta_y),
-            CanvasAction::Pinch { delta, at } => canvas.pinch(delta, at),
-            CanvasAction::Zoom { direction, at } => canvas.zoom_step(direction, at),
-            CanvasAction::DragBegin(point) => canvas.begin_drag(point),
-            CanvasAction::DragMove(point) => {
-                canvas.drag_to(point, true);
-            }
-            CanvasAction::DragEnd => {
+        match pan_zoom_action(&mut self.multiplan.canvas, action) {
+            Some(CanvasAction::DragEnd) => {
                 if let Some(id) = self.multiplan.end_graph_drag() {
                     self.pick_multiplan_pr(&id, cx);
                 }
             }
-            CanvasAction::Jump(world) => canvas.jump_to(world),
-            CanvasAction::Fit => canvas.fit(),
-            CanvasAction::Step(delta) => self.multiplan.move_graph_focus(if delta > 0 {
+            Some(CanvasAction::Step(delta)) => self.multiplan.move_graph_focus(if delta > 0 {
                 GraphMove::Right
             } else {
                 GraphMove::Left
             }),
-            CanvasAction::Analyse
-            | CanvasAction::OpenRepository
-            | CanvasAction::FitWidth
-            | CanvasAction::ToggleFold(_)
-            | CanvasAction::ToggleHunk(_)
-            | CanvasAction::ToggleReviewed(_)
-            | CanvasAction::RevealNotes(_)
-            | CanvasAction::Comment { .. }
-            | CanvasAction::Delete => {}
+            _ => {}
         }
         cx.notify();
     }

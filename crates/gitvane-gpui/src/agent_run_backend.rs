@@ -10,14 +10,11 @@ use shared_types::agent_bus::{
     SendBusMessageRequest,
 };
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
-use shared_types::agent_runtime::AgentRunReplay;
+use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
 use shared_types::agent_tooling::{GitVaneTool, RunToolGrantPreview, ToolApprovalScope};
 use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
-use shared_types::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease,
-    AgentWorktreeOwnershipSnapshot,
-};
+use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::author_run_request;
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BUS_RECENT_PAGE_CURSOR, BusService};

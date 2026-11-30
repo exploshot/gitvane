@@ -5,9 +5,6 @@ pub const AGENT_MAP_LOAD_FAILED: &str = "Could not load the agent map";
 pub const AGENT_MAP_LOAD_GROUP: &str = "agent-map-load";
 pub const AGENT_MAP_EMPTY: &str = "No agent runs to map";
 pub const AGENT_MAP_EMPTY_DETAIL: &str = "Start a task or a flow and its runs appear here.";
-pub const AGENT_MAP_GROUP_RUNNING: &str = "Running";
-pub const AGENT_MAP_GROUP_REVIEW: &str = "Awaiting review";
-pub const AGENT_MAP_GROUP_QUEUED: &str = "Queued";
 pub const AGENT_MAP_ORCHESTRATOR_KIND: &str = "Orchestrator";
 pub const AGENT_MAP_ORCHESTRATOR_LABEL: &str = "Agent orchestrator";
 pub const AGENT_MAP_ORCHESTRATOR_FRAME: &str = "Orchestrator";
@@ -36,12 +33,4 @@ pub const AGENT_METRICS_DAY_FORMAT: &str = "%b %d";
 
 pub fn agent_map_run_count(count: usize) -> String {
     format!("{count} runs")
-}
-
-pub fn agent_metrics_percent(percent: u64) -> String {
-    format!("{percent}%")
-}
-
-pub fn agent_metrics_seconds(seconds: u64) -> String {
-    format!("{seconds}s")
 }

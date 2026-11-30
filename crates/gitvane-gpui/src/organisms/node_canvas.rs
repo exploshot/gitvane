@@ -19,9 +19,9 @@ use crate::element_ids::{
 };
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
-    DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect,
-    RowedLine, Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame, place_labels,
-    rounded_polyline, route_bounds, visible_indices,
+    DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom, Point2,
+    Rect, RowedLine, Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame,
+    place_labels, rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{
     CardActions, CardFold, CardReview, ConstellationCard, LineComment, constellation_card,
@@ -53,6 +53,22 @@ pub enum CanvasAction {
 }
 
 pub type CanvasHandler = ActionHandler<CanvasAction>;
+
+pub fn pan_zoom_action(canvas: &mut PanZoom, action: CanvasAction) -> Option<CanvasAction> {
+    match action {
+        CanvasAction::Wheel { delta_x, delta_y, .. } => canvas.wheel(delta_x, delta_y),
+        CanvasAction::Pinch { delta, at } => canvas.pinch(delta, at),
+        CanvasAction::Zoom { direction, at } => canvas.zoom_step(direction, at),
+        CanvasAction::DragBegin(point) => canvas.begin_drag(point),
+        CanvasAction::DragMove(point) => {
+            canvas.drag_to(point, true);
+        }
+        CanvasAction::Jump(world) => canvas.jump_to(world),
+        CanvasAction::Fit => canvas.fit(),
+        other => return Some(other),
+    }
+    None
+}
 
 pub type HunkSource<'a> = &'a dyn Fn(usize) -> Option<&'a [RowedLine]>;
 

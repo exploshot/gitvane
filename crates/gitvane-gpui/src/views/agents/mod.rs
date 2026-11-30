@@ -152,7 +152,11 @@ impl AgentsView {
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());
             self.environment = AgentEnvironmentModel::default();
+            self.map = AgentMapSession::default();
             self.reload_runs(cx);
+            if self.runs.mode() == AgentsMode::Map {
+                self.reload_map(cx);
+            }
         }
         cx.notify();
     }
@@ -1295,7 +1299,8 @@ impl Render for AgentsView {
                     ))
                     .children(self.environment_confirmation(cx))
             }
-            AgentsMode::Map | AgentsMode::Metrics => self.surface_body(layout, &on_run_action, cx),
+            AgentsMode::Map => self.map_surface(layout, &on_run_action, cx),
+            AgentsMode::Metrics => self.metrics_surface(layout, &on_run_action),
             AgentsMode::Flows => {
                 let header = agent_mode_header(&self.runs, &on_run_action);
                 let panel = flow_side_panel(&self.model, now, &on_action);

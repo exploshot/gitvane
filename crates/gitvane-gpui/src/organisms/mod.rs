@@ -160,7 +160,7 @@ pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
 pub use node_canvas::{
     CanvasAction, CanvasHandler, HunkSource, NodeCanvas, canvas_layers, framed_canvas, node_canvas,
-    visible_cards, wire_layer,
+    pan_zoom_action, visible_cards, wire_layer,
 };
 pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,

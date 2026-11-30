@@ -18,8 +18,8 @@ use crate::model::{
     DETAIL_TAB_OVERVIEW, RunControl, RunRow, Selection,
 };
 use crate::molecules::{
-    LogLine, centred_empty_state, inspector_field_row, inspector_mono_field_row, log_box,
-    selectable_tab, timeline_rows,
+    LogLine, agent_no_repository, centred_empty_state, inspector_field_row,
+    inspector_mono_field_row, log_box, selectable_tab, timeline_rows,
 };
 use crate::organisms::{discard_confirmation, modal_frame};
 use crate::theme;
@@ -35,12 +35,7 @@ pub struct DetailPanel {
 
 fn idle_state(model: &AgentRunsModel) -> Div {
     if model.unavailable() {
-        return centred_empty_state(
-            IconName::FolderGit2,
-            copy::AGENT_RUNS_NO_REPOSITORY_TITLE,
-            copy::AGENT_RUNS_NO_REPOSITORY,
-            AGENT_RUNS_EMPTY_SELECTOR,
-        );
+        return agent_no_repository();
     }
     if !model.loaded() {
         return div();

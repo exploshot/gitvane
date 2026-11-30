@@ -7,7 +7,7 @@ use shared_types::agent_history::{
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
-use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
 use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, IsolationClass,
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
@@ -38,7 +38,7 @@ impl AgentsMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Runs => copy::AGENT_RUNS_MODE_RUNS,
+            Self::Runs => copy::AGENT_RUNS_MODE_WORKBENCH,
             Self::Map => copy::AGENT_SURFACE_MAP,
             Self::Metrics => copy::AGENT_SURFACE_METRICS,
             Self::Flows => copy::AGENT_RUNS_MODE_FLOWS,
@@ -50,7 +50,7 @@ impl AgentsMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RunGroup {
     NeedsYou,
     Active,
@@ -603,6 +603,13 @@ pub(super) fn sum_reported(values: impl Iterator<Item = Option<u64>>) -> Option<
     values.flatten().reduce(u64::saturating_add)
 }
 
+pub(super) fn usage_totals(rows: &[AgentTypeRunStats]) -> (Option<u64>, Option<u64>) {
+    (
+        sum_reported(rows.iter().flat_map(|kind| [kind.input_tokens, kind.output_tokens])),
+        sum_reported(rows.iter().map(|kind| kind.cost_micros_usd)),
+    )
+}
+
 impl AgentRunsModel {
     pub fn mode(&self) -> AgentsMode {
         self.mode
@@ -1117,13 +1124,12 @@ impl AgentRunsModel {
         let Some(RepositoryAgentRunStatsOutcome::Ready(stats)) = &self.stats else {
             return None;
         };
-        let tokens = sum_reported(
-            stats.by_agent_type.iter().flat_map(|kind| [kind.input_tokens, kind.output_tokens]),
-        )
-        .map(copy::agent_runs_tokens);
-        let cost = sum_reported(stats.by_agent_type.iter().map(|kind| kind.cost_micros_usd))
-            .map(copy::agent_runs_cost_usd);
-        let parts: Vec<String> = tokens.into_iter().chain(cost).collect();
+        let (tokens, cost) = usage_totals(&stats.by_agent_type);
+        let parts: Vec<String> = tokens
+            .map(copy::agent_runs_tokens)
+            .into_iter()
+            .chain(cost.map(copy::agent_runs_cost_usd))
+            .collect();
         (!parts.is_empty()).then(|| parts.join(copy::AGENT_RUNS_SEPARATOR))
     }
 }

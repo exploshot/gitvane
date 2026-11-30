@@ -2,6 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::atoms::{IconName, IconSize, icon, icon_sized, muted_text};
+use crate::copy;
+use crate::element_ids::AGENT_RUNS_EMPTY_SELECTOR;
 use crate::theme;
 
 pub fn empty_state(
@@ -72,4 +74,13 @@ pub fn icon_empty_state(name: IconName, line: &'static str, selector: &'static s
         .text_color(rgb(palette.text_secondary))
         .child(icon_sized(name, IconSize::Row, palette.text_muted))
         .child(div().flex_1().min_w_0().child(SharedString::from(line)))
+}
+
+pub fn agent_no_repository() -> Div {
+    centred_empty_state(
+        IconName::FolderGit2,
+        copy::AGENT_RUNS_NO_REPOSITORY_TITLE,
+        copy::AGENT_RUNS_NO_REPOSITORY,
+        AGENT_RUNS_EMPTY_SELECTOR,
+    )
 }

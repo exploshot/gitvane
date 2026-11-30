@@ -1,56 +1,27 @@
+use std::cell::Cell;
 use std::ffi::OsStr;
 use std::path::Path;
+use std::rc::Rc;
 
+use shared_types::agent_runtime::AgentWorktreeOwnershipSnapshot;
 use shared_types::flow::FlowExecution;
-use shared_types::{AgentRun, AgentRunId, AgentWorktreeOwnershipSnapshot, RunState};
+use shared_types::{AgentRun, AgentRunId, RunState};
 
-use super::agent_runs::{run_kind_label, run_state_label, run_state_tone, run_title};
+use super::agent_runs::{RunGroup, run_kind_label, run_state_label, run_state_tone, run_title};
 use super::edge_router::route_edges;
 use super::flow_canvas::flow_card_height;
 use super::flow_runs::{execution_state_label, execution_tone};
 use super::node_canvas::{
-    AGENT_MAP_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame, hit_test,
+    CanvasBounds, MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame,
+    hit_test,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::element_ids::AGENT_MAP_SELECTOR;
 use crate::messages::escape_control;
 use crate::theme;
 
 const ROOT: usize = 0;
-const MAP_CANVAS_ID: &str = "agent-map";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum MapGroup {
-    Running,
-    Review,
-    Queued,
-}
-
-impl MapGroup {
-    const EVERY: [Self; 3] = [Self::Running, Self::Review, Self::Queued];
-
-    fn of(state: RunState) -> Self {
-        match state {
-            RunState::Preparing | RunState::Running | RunState::Pausing => Self::Running,
-            RunState::Queued | RunState::Idle => Self::Queued,
-            RunState::WaitingForAccount
-            | RunState::Paused
-            | RunState::Cancelling
-            | RunState::Completed
-            | RunState::Failed
-            | RunState::Cancelled
-            | RunState::RecoveryBlocked => Self::Review,
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::Running => copy::AGENT_MAP_GROUP_RUNNING,
-            Self::Review => copy::AGENT_MAP_GROUP_REVIEW,
-            Self::Queued => copy::AGENT_MAP_GROUP_QUEUED,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MapTarget {
@@ -86,6 +57,7 @@ struct OwnedWorktree {
 #[derive(Debug, Clone)]
 pub struct AgentMapSession {
     pub canvas: PanZoom,
+    pub bounds: CanvasBounds,
     flows: Vec<FlowExecution>,
     owned: Vec<OwnedWorktree>,
 }
@@ -93,7 +65,8 @@ pub struct AgentMapSession {
 impl Default for AgentMapSession {
     fn default() -> Self {
         Self {
-            canvas: PanZoom::with_fit_max(AGENT_MAP_FIT_MAX_SCALE),
+            canvas: PanZoom::with_fit_max(MULTIPLAN_FIT_MAX_SCALE),
+            bounds: Rc::new(Cell::new(Rect::default())),
             flows: Vec::new(),
             owned: Vec::new(),
         }
@@ -132,7 +105,7 @@ fn flow_covers(execution: &FlowExecution, run: &AgentRun) -> bool {
 }
 
 fn card_height() -> f32 {
-    flow_card_height(true, theme::AGENT_MAP_LABEL_LINES)
+    flow_card_height(true, theme::MULTIPLAN_LABEL_LINES)
 }
 
 fn layout(columns: &[Column], count: usize) -> (Vec<Rect>, Vec<SceneFrame>) {
@@ -141,21 +114,21 @@ fn layout(columns: &[Column], count: usize) -> (Vec<Rect>, Vec<SceneFrame>) {
     let mut tops = std::collections::BTreeMap::new();
     for column in columns {
         let x = column.rank as f32
-            * (theme::AGENT_MAP_COLUMN_WIDTH_PX + theme::AGENT_MAP_COLUMN_GAP_PX);
+            * (theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX + theme::MULTIPLAN_COLUMN_GAP_PX);
         let top = tops.entry(column.rank).or_insert(0.0_f32);
-        let height = theme::AGENT_MAP_FRAME_HEADER_PX
-            + column.nodes.len() as f32 * (card_height() + theme::AGENT_MAP_NODE_GAP_PX);
+        let height = theme::MULTIPLAN_COLUMN_HEADER_PX
+            + column.nodes.len() as f32 * (card_height() + theme::MULTIPLAN_NODE_GAP_PX);
         for (offset, index) in column.nodes.clone().enumerate() {
             rects[index] = Rect::new(
                 x,
-                *top + theme::AGENT_MAP_FRAME_HEADER_PX
-                    + offset as f32 * (card_height() + theme::AGENT_MAP_NODE_GAP_PX),
-                theme::AGENT_MAP_COLUMN_WIDTH_PX,
+                *top + theme::MULTIPLAN_COLUMN_HEADER_PX
+                    + offset as f32 * (card_height() + theme::MULTIPLAN_NODE_GAP_PX),
+                theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX,
                 card_height(),
             );
         }
         frames.push(SceneFrame {
-            rect: Rect::new(x, *top, theme::AGENT_MAP_COLUMN_WIDTH_PX, height),
+            rect: Rect::new(x, *top, theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX, height),
             title: column.title.to_owned(),
         });
         *top += height + theme::AGENT_MAP_FRAME_GAP_PX;
@@ -191,7 +164,7 @@ impl AgentMapSession {
     pub fn build(&self, runs: &[AgentRun]) -> AgentMap {
         let mut ordered: Vec<&AgentRun> = runs.iter().collect();
         ordered
-            .sort_by_key(|run| (MapGroup::of(run.state), run.created_at_ms, run.run_id.to_hex()));
+            .sort_by_key(|run| (RunGroup::of(run.state), run.created_at_ms, run.run_id.to_hex()));
         let flows: Vec<&FlowExecution> = self
             .flows
             .iter()
@@ -243,11 +216,11 @@ impl AgentMapSession {
             label: run_title(run),
             meta: run_meta(run),
             state: Some((run_state_tone(run.state), run_state_label(run.state))),
-            lit: MapGroup::of(run.state) == MapGroup::Running,
+            lit: RunGroup::of(run.state) == RunGroup::Active,
         }));
         let mut cursor = run_start;
-        for group in MapGroup::EVERY {
-            let size = ordered.iter().filter(|run| MapGroup::of(run.state) == group).count();
+        for group in RunGroup::EVERY {
+            let size = ordered.iter().filter(|run| RunGroup::of(run.state) == group).count();
             if size > 0 {
                 columns.push(Column { rank, title: group.title(), nodes: cursor..cursor + size });
                 cursor += size;
@@ -306,7 +279,7 @@ impl AgentMapSession {
     }
 
     pub fn settle(&mut self, size: Point2, map: &AgentMap) {
-        self.canvas.settle(MAP_CANVAS_ID, size, map.scene.bounds);
+        self.canvas.settle(AGENT_MAP_SELECTOR, size, map.scene.bounds);
     }
 
     pub fn end_drag<'a>(&mut self, map: &'a AgentMap) -> Option<&'a MapTarget> {

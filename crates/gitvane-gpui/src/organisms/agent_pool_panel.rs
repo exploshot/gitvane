@@ -10,6 +10,16 @@ use crate::shortcuts::OpenSettings;
 use crate::theme;
 use gpui_base::v_flex;
 
+fn settings_button() -> impl IntoElement {
+    button(
+        ButtonKind::Secondary,
+        AGENT_POOL_SETTINGS_ID,
+        copy::PALETTE_ACTION_SETTINGS,
+        true,
+        |_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx),
+    )
+}
+
 pub fn agent_pool_panel(model: &AgentEnvironmentModel) -> AnyElement {
     let body = match model.pool_view() {
         PoolView::Waiting => div(),
@@ -18,7 +28,8 @@ pub fn agent_pool_panel(model: &AgentEnvironmentModel) -> AnyElement {
             copy::AGENT_POOL_EMPTY_TITLE,
             copy::AGENT_POOL_EMPTY,
             AGENT_POOL_PANEL_SELECTOR,
-        ),
+        )
+        .child(settings_button()),
         PoolView::Ready { concurrency, rows } => v_flex()
             .gap_2()
             .child(inspector_field_row(
@@ -33,13 +44,7 @@ pub fn agent_pool_panel(model: &AgentEnvironmentModel) -> AnyElement {
                 copy::AGENT_POOL_EMPTY,
             ))
             .child(muted_text(copy::AGENT_POOL_READ_ONLY))
-            .child(button(
-                ButtonKind::Secondary,
-                AGENT_POOL_SETTINGS_ID,
-                copy::PALETTE_ACTION_SETTINGS,
-                true,
-                |_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx),
-            )),
+            .child(settings_button()),
     };
     v_flex()
         .debug_selector(|| AGENT_POOL_PANEL_SELECTOR.to_owned())

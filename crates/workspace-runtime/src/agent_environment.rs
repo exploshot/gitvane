@@ -435,8 +435,6 @@ pub struct EnvironmentTarget {
 }
 
 pub fn environment_target(repository: &Path, head: Option<String>) -> Result<EnvironmentTarget> {
-    let unavailable =
-        || Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable };
     let path = repository.to_str().ok_or_else(unavailable)?;
     let revision = head.ok_or_else(unavailable)?;
     let repository_id = crate::repository_scope::repository_identity_from_directory(repository)?;
@@ -460,9 +458,9 @@ pub fn environment_status(
     target: &EnvironmentTarget,
     data_dir: &Path,
 ) -> Result<AgentEnvironmentStatus> {
-    let cache = store::AgentEnvironmentCache::open(data_dir)?;
     let plan =
         runtime_environment_plan(&target.path, &target.revision, &target.repository_id, data_dir)?;
+    let cache = store::AgentEnvironmentCache::open(data_dir)?;
     let cached = match plan.as_ref() {
         Some(plan) => cache.contains(&plan.snapshot_key)?,
         None => false,
@@ -476,10 +474,10 @@ pub fn environment_status(
 }
 
 pub fn rebuild_environment(target: &EnvironmentTarget, data_dir: &Path) -> Result<String> {
-    let cache = store::AgentEnvironmentCache::open(data_dir)?;
     let plan =
         runtime_environment_plan(&target.path, &target.revision, &target.repository_id, data_dir)?
             .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid })?;
+    let cache = store::AgentEnvironmentCache::open(data_dir)?;
     cache.rebuild(&plan.snapshot_key)?;
     Ok(plan.snapshot_key)
 }
@@ -493,14 +491,15 @@ pub fn environment_host_approval(
     data_dir: &Path,
     approval_store: &store::SqlStore,
 ) -> Result<AgentHostApprovalStatus> {
-    store::AgentEnvironmentCache::open(data_dir)?;
-    agent_host_approval_status(
+    let status = agent_host_approval_status(
         &target.path,
         &target.revision,
         &target.repository_id,
         data_dir,
         approval_store,
-    )
+    )?;
+    store::AgentEnvironmentCache::open(data_dir)?;
+    Ok(status)
 }
 
 pub fn approve_environment_hosts(

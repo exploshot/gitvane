@@ -364,8 +364,9 @@ pub use repository::{
     RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData,
     RepositorySubview, RepositorySurface, RepositorySurfaces, SectionStates, StashDropStep,
     StashRowAction, StickySection, WatchStartEffect, local_branch_row_id,
-    mutation_unavailable_reason, remote_branch_row_id, sidebar_sections, stash_index,
-    sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
+    mutation_unavailable_reason, remote_branch_row_id, saved_view_id, sidebar_sections,
+    stash_index, sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
+    with_saved_views,
 };
 pub use repository::{TrackerIndex, tracker_index};
 pub use repository_commands::{

@@ -14,6 +14,7 @@ pub fn ref_glyph(kind: RefRowKind) -> IconName {
         RefRowKind::Stash => IconName::Archive,
         RefRowKind::Worktree => IconName::FolderTree,
         RefRowKind::Submodule | RefRowKind::Subtree => IconName::Folder,
+        RefRowKind::SavedPullRequestView => IconName::GitPullRequest,
         RefRowKind::HostNote => IconName::File,
     }
 }

@@ -69,19 +69,19 @@ use crate::model::{
     IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
     LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
     MenuChoice, MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD,
-    PageEffect, PageRequest, PaletteStep, PurgeAction, RebaseDraft, RefRowView, RefSectionKind,
-    ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    PageEffect, PageRequest, PaletteStep, PurgeAction, RebaseDraft, RefRowView, RefSection,
+    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
     RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
     RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
-    SECTION_COUNT, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
+    SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
     SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
     StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
     ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
     WorktreeRowView, commit_prefix, message_notices, next_hit, reorder_block, row_scroll_offset_px,
-    scroll_into_view, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
-    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    saved_view_id, scroll_into_view, short_oid, sidebar_sections, sidebar_stops, stash_label,
+    tracker_index, unavailable_line, watch_start_effect, with_saved_views, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab, Unavailable};
 use crate::molecules::{
@@ -194,6 +194,7 @@ pub enum RepositoryEvent {
     OpenAccountSettings,
     PrepareAgentFlow(RunDraft),
     OpenReview(ReviewTarget),
+    OpenSavedPullRequestView(String),
     WorkingTreeChanged,
 }
 
@@ -351,6 +352,7 @@ pub struct RepositoryView {
     issues_list_focus: FocusHandle,
     issues_scroll: ScrollHandle,
     pull_requests_scroll: ScrollHandle,
+    saved_views: Vec<SavedRow>,
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
     repository_pull_requests: RepositoryPullRequestsModel,
@@ -538,6 +540,7 @@ impl RepositoryView {
             issues_list_focus: cx.focus_handle(),
             issues_scroll: ScrollHandle::new(),
             pull_requests_scroll: ScrollHandle::new(),
+            saved_views: Vec::new(),
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
@@ -1314,6 +1317,10 @@ impl RepositoryView {
     }
 
     pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(view) = saved_view_id(id) {
+            cx.emit(RepositoryEvent::OpenSavedPullRequestView(view.to_owned()));
+            return;
+        }
         match &self.state {
             RepositoryState::Ready(data) if data.names_stash(id) => {
                 let stash = data.stash_entry(id).cloned();
@@ -1705,9 +1712,13 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub(super) fn sidebar_sections(&self, data: &RepositoryData) -> Vec<RefSection> {
+        with_saved_views(sidebar_sections(data, &self.filter), &self.saved_views, &self.filter)
+    }
+
     pub(super) fn toggle_section(&mut self, kind: RefSectionKind, cx: &mut Context<Self>) {
         if let RepositoryState::Ready(data) = &self.state {
-            let sections = sidebar_sections(data, &self.filter);
+            let sections = self.sidebar_sections(data);
             if let Some(section) = sections.iter().find(|section| section.kind == kind) {
                 let expanded = section.expanded(&self.section_states);
                 self.section_states.insert(kind, !expanded);
@@ -1722,7 +1733,7 @@ impl RepositoryView {
             self.sidebar.toggle();
         }
         if let RepositoryState::Ready(data) = &self.state {
-            let sections = sidebar_sections(data, &self.filter);
+            let sections = self.sidebar_sections(data);
             let stops = sidebar_stops(&sections, &self.section_states, &self.collapsed_folders);
             let header = stops.iter().find(|stop| stop.target == SidebarTarget::Section(kind));
             if let Some(header) = header {
@@ -5232,7 +5243,7 @@ impl RepositoryView {
         };
         let body =
             history.min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX));
-        let sections = sidebar_sections(data, &self.filter);
+        let sections = self.sidebar_sections(data);
         let new_branch_entity = entity.clone();
         let section_entity = entity.clone();
         let handlers = self.sidebar_handlers(cx);

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div};
+use gpui::{App, Context, Div, Entity};
 use shared_errors::Error;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
@@ -16,6 +16,7 @@ use crate::model::{
 };
 use crate::organisms::{account_connect, tracker_connect, tracker_group};
 use crate::runtime::RuntimeFuture;
+use crate::views::PullRequestPanel;
 use gpui_base::v_flex;
 
 trait FollowUps {
@@ -47,6 +48,18 @@ impl IntegrationsState {
 }
 
 impl RepositoryView {
+    pub fn attach_saved_views(&mut self, panel: Entity<PullRequestPanel>, cx: &mut Context<Self>) {
+        self.saved_views = panel.read(cx).saved_view_rows();
+        cx.observe(&panel, |view, panel, cx| {
+            let rows = panel.read(cx).saved_view_rows();
+            if rows != view.saved_views {
+                view.saved_views = rows;
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+
     pub fn attach_managed(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
         self.load_tracker_bindings(&backend, cx);
         self.integrations.backend = Some(backend);

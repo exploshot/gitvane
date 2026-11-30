@@ -9,7 +9,9 @@ use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::MessageSeverity;
-use crate::model::{SavedAction, SavedField, SavedKind, ViewEditor, ViewMove, without_chip};
+use crate::model::{
+    SavedAction, SavedField, SavedKind, SavedRow, ViewEditor, ViewMove, without_chip,
+};
 
 impl PullRequestPanel {
     pub fn with_jobs(&mut self, jobs: Entity<BackgroundJobs>) {
@@ -44,7 +46,7 @@ impl PullRequestPanel {
         );
     }
 
-    pub(super) fn saved_action(&mut self, action: SavedAction, cx: &mut Context<Self>) {
+    pub fn saved_action(&mut self, action: SavedAction, cx: &mut Context<Self>) {
         match action {
             SavedAction::ToggleDrafts => self.saved.toggle_draft_drafts(),
             SavedAction::ClearFilter => {
@@ -213,6 +215,10 @@ impl PullRequestPanel {
             }
             Err(error) => self.report_saved(copy::SAVED_REORDER_FAILED, &error, cx),
         }
+    }
+
+    pub fn saved_view_rows(&self) -> Vec<SavedRow> {
+        self.saved.rows(SavedKind::View)
     }
 
     fn apply_saved(&mut self, kind: SavedKind, id: &str, cx: &mut Context<Self>) {

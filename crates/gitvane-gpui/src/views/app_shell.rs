@@ -25,10 +25,10 @@ use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
     RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
-    RepositoryShortcut, RepositorySurface, RepositoryTarget, ReviewTarget, RunDraft,
-    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
-    SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus, palette_entries,
-    repository_display, shell_entries, unavailable_line, unavailable_reason,
+    RepositoryShortcut, RepositorySurface, RepositoryTarget, ReviewTarget, RunDraft, SavedAction,
+    SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction,
+    SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus,
+    palette_entries, repository_display, shell_entries, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -51,9 +51,9 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentsView, DashboardEvent, DashboardView,
-    FeedbackView, ProviderAccountsChanged, RepositoryActionRequested, RepositoryEvent,
-    RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
-    SettingsClosed, SettingsView, StatusFooter,
+    FeedbackView, ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested,
+    RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
+    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
@@ -268,10 +268,7 @@ impl AppShell {
             }
             DashboardEvent::ShowPullRequests => this.select_page(ShellPage::PullRequests, cx),
             DashboardEvent::ShowProgramme(id) => {
-                this.select_page(ShellPage::PullRequests, cx);
-                if let Some(panel) = this.dashboard.read(cx).pull_request_panel().cloned() {
-                    panel.update(cx, |panel, cx| panel.open_programme(id, cx));
-                }
+                this.update_pull_requests(cx, |panel, cx| panel.open_programme(id, cx))
             }
             DashboardEvent::ShowReview(target) => this.open_review(target.clone(), cx),
             DashboardEvent::ShowAgents => this.select_page(ShellPage::Agents, cx),
@@ -532,6 +529,17 @@ impl AppShell {
             agents.update(cx, |view, cx| view.prepare_run(draft, cx));
         }
         self.select_page(ShellPage::Agents, cx);
+    }
+
+    fn update_pull_requests(
+        &mut self,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut PullRequestPanel, &mut Context<PullRequestPanel>),
+    ) {
+        self.select_page(ShellPage::PullRequests, cx);
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            panel.update(cx, apply);
+        }
     }
 
     fn select_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
@@ -1377,6 +1385,9 @@ impl AppShell {
         if let Some(backend) = self.backend.clone() {
             view.update(cx, |view, cx| view.attach_managed(backend, cx));
         }
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            view.update(cx, |view, cx| view.attach_saved_views(panel, cx));
+        }
         cx.subscribe(&view, |this, view, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => this.close_view(view.entity_id(), cx),
             RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),
@@ -1394,6 +1405,10 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            RepositoryEvent::OpenSavedPullRequestView(id) => this
+                .update_pull_requests(cx, |panel, cx| {
+                    panel.saved_action(SavedAction::Apply(SavedKind::View, id.clone()), cx)
+                }),
             RepositoryEvent::OpenDependencySettings => {
                 this.open_settings(SettingsDestination::Category(SettingCategory::Dependencies), cx)
             }

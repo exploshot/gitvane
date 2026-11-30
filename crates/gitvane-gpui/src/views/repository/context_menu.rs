@@ -25,7 +25,7 @@ use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
     Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
     TipCommit, apply_patch_plan, is_browsable, items as context_items, names_folder,
-    push_warning_lines, short_oid, sidebar_sections,
+    push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -44,8 +44,9 @@ impl RepositoryView {
     ) {
         let target = match &self.state {
             RepositoryState::Ready(data) if names_folder(id) => {
-                data.folder_target(&sidebar_sections(data, &self.filter), id)
+                data.folder_target(&self.sidebar_sections(data), id)
             }
+            RepositoryState::Ready(_) if saved_view_id(id).is_some() => return,
             RepositoryState::Ready(data) if data.names_registered_only(id) => return,
             RepositoryState::Ready(data) if data.names_worktree(id) => {
                 match data.worktree_entry(id) {

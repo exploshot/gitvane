@@ -8,7 +8,7 @@ use gpui::AssetSource;
 const VUE_ICON_COUNT: usize = 59;
 const FIRST_SIZE_PX: f32 = 10.0;
 
-const REF_KINDS: [RefRowKind; 8] = [
+const REF_KINDS: [RefRowKind; 9] = [
     RefRowKind::LocalBranch,
     RefRowKind::RemoteBranch,
     RefRowKind::Tag,
@@ -16,6 +16,7 @@ const REF_KINDS: [RefRowKind; 8] = [
     RefRowKind::Worktree,
     RefRowKind::Submodule,
     RefRowKind::Subtree,
+    RefRowKind::SavedPullRequestView,
     RefRowKind::HostNote,
 ];
 

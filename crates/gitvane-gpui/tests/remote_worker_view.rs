@@ -1328,6 +1328,9 @@ fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
                 RepositoryEvent::PrepareAgentFlow(draft) => format!("flow:{}", draft.title),
                 RepositoryEvent::RemoveRecent(path) => format!("remove:{path}"),
                 RepositoryEvent::OpenReview(target) => format!("review:{}", target.number),
+                RepositoryEvent::OpenSavedPullRequestView(id) => {
+                    format!("saved-pull-request-view:{id}")
+                }
                 RepositoryEvent::WorkingTreeChanged => return,
             };
             seen.borrow_mut().push(entry);

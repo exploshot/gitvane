@@ -231,6 +231,7 @@ fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, 
             ManagementAction::Open(ManagementTab::Subtrees),
         )),
         RefSectionKind::RemoteHost
+        | RefSectionKind::PullRequests
         | RefSectionKind::Branches
         | RefSectionKind::Remotes
         | RefSectionKind::Tags => None,

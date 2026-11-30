@@ -16,8 +16,8 @@ use crate::jobs::{is_endpoint_unsupported, is_superseded};
 use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
-    ManagementAction, ManagementModel, OperationsModel, RefView, TooltipCard, describe_worktree,
-    worktree_tooltip,
+    ManagementAction, ManagementModel, OperationsModel, RefView, SavedRow, TooltipCard,
+    describe_worktree, worktree_tooltip,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -29,6 +29,7 @@ const STASH_ID_PREFIX: &str = "stash:";
 const WORKTREE_ID_PREFIX: &str = "worktree:";
 const SUBMODULE_ID_PREFIX: &str = "submodule:";
 const SUBTREE_ID_PREFIX: &str = "subtree:";
+const SAVED_VIEW_ID_PREFIX: &str = "saved-pr-view:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchDrag {
@@ -58,6 +59,7 @@ pub enum RefRowKind {
     Worktree,
     Submodule,
     Subtree,
+    SavedPullRequestView,
     HostNote,
 }
 
@@ -89,6 +91,7 @@ pub enum RefSectionKind {
     Worktrees,
     Submodules,
     Subtrees,
+    PullRequests,
 }
 
 impl RefSectionKind {
@@ -102,6 +105,7 @@ impl RefSectionKind {
             Self::Worktrees => copy::SECTION_WORKTREES,
             Self::Submodules => copy::SECTION_SUBMODULES,
             Self::Subtrees => copy::SECTION_SUBTREES,
+            Self::PullRequests => copy::SECTION_PULL_REQUESTS,
         }
     }
 }
@@ -1101,6 +1105,38 @@ pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
         .into_iter()
         .filter(|section| query.is_empty() || section.row_count() > 0 || section.unavailable)
         .collect()
+}
+
+pub fn with_saved_views(
+    mut sections: Vec<RefSection>,
+    views: &[SavedRow],
+    query: &str,
+) -> Vec<RefSection> {
+    let rows: Vec<RefRowView> = views
+        .iter()
+        .filter(|view| !view.rejected && matches_query(&view.name, query.trim()))
+        .map(|view| {
+            let row = plain_row(
+                format!("{SAVED_VIEW_ID_PREFIX}{}", view.id),
+                RefRowKind::SavedPullRequestView,
+                view.name.clone(),
+            );
+            RefRowView { meta: view.count.clone(), ..row }
+        })
+        .collect();
+    if !rows.is_empty() {
+        sections.push(RefSection {
+            kind: RefSectionKind::PullRequests,
+            groups: vec![RefGroup { heading: None, rows }],
+            unavailable: false,
+            loading: false,
+        });
+    }
+    sections
+}
+
+pub fn saved_view_id(id: &str) -> Option<&str> {
+    id.strip_prefix(SAVED_VIEW_ID_PREFIX)
 }
 
 pub fn mutation_unavailable_reason(error: &Error) -> Option<RepositoryUnavailableReason> {

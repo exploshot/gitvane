@@ -6,8 +6,8 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
     DropPlan, ManagementAction, ManagementModel, ManagementRefusal, RepositorySettingsTab,
-    SidebarKey, SidebarStep, SidebarStop, SidebarTarget, StashDropStep, SubtreeMode,
-    sidebar_sections, sidebar_stops, stash_index,
+    SidebarKey, SidebarStep, SidebarStop, SidebarTarget, StashDropStep, SubtreeMode, sidebar_stops,
+    stash_index,
 };
 use crate::molecules::BranchDropWiring;
 use crate::organisms::{
@@ -200,7 +200,7 @@ impl RepositoryView {
         else {
             return;
         };
-        let sections = sidebar_sections(data, &self.filter);
+        let sections = self.sidebar_sections(data);
         let stops = sidebar_stops(&sections, &self.section_states, &self.collapsed_folders);
         match self.sidebar_focus.press(key, &stops) {
             Some(SidebarStep::Moved(stop)) => self.reveal_sidebar_stop(&stop),

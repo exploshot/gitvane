@@ -464,18 +464,12 @@ impl AgentsView {
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
             AgentRunAction::SetDetailTab(tab) => self.runs.set_detail_tab(tab),
             AgentRunAction::OpenFlowRun => {
-                if let Some(name) = self.model.unsaved_name() {
-                    let summary = copy::flow_unsaved_blocks(name);
-                    self.warn(summary, cx);
-                    cx.notify();
-                    return;
-                }
                 if let Some(link) = self.runs.flow_link().cloned() {
-                    let flow_id = link.execution.flow_id.clone();
-                    self.runs.set_mode(AgentsMode::Flows);
-                    self.model.select(flow_id.clone());
-                    self.open_flow(flow_id, cx);
-                    self.model.show_started(link.execution);
+                    self.flow_action(FlowAction::Open(link.execution.flow_id.clone()), cx);
+                    if self.model.unsaved_name().is_none() {
+                        self.runs.set_mode(AgentsMode::Flows);
+                        self.model.show_started(link.execution);
+                    }
                 }
             }
             AgentRunAction::Control(run_id, control) => {

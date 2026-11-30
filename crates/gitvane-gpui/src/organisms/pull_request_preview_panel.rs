@@ -88,6 +88,7 @@ pub fn pr_preview_panel(view: &PreviewPanelView, on_action: &RepositoryPullReque
                     )
                 })),
         )
+        .children(lines(&view.comparison))
         .children(view.notice.map(muted_text))
         .children(view.phase.map(muted_text))
         .children(view.endpoint.clone().map(|endpoint| {

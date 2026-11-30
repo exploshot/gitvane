@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AsyncApp, Context, Entity, SharedString};
 use shared_errors::{Error, JobCancellationCause, Result};
+use shared_types::CiInsights;
 
 use crate::copy;
 use crate::messages::{MessageCentre, deliver_from_task};
+use crate::model::ci_unavailable_line;
 use crate::runtime::RuntimeFuture;
 use crate::theme;
 
@@ -291,6 +293,13 @@ pub fn discard(
 fn report_untracked(messages: &Entity<MessageCentre>, outcome: Result<()>, cx: &mut AsyncApp) {
     if let Err(error) = outcome {
         deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+    }
+}
+
+pub fn ci_job_outcome(insights: &CiInsights) -> JobOutcome {
+    match insights {
+        CiInsights::Ready(_) => JobOutcome::Finished,
+        CiInsights::Unavailable { reason } => JobOutcome::Unavailable(ci_unavailable_line(*reason)),
     }
 }
 

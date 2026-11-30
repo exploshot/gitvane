@@ -1376,7 +1376,7 @@ impl RepositoryRuntime {
         target: PreviewTarget,
     ) -> RuntimeFuture<PreviewReview> {
         self.preview_operation(PreviewReview::Unavailable, move |service, dashboard| {
-            let PreviewTarget { pull_request_id, revision } = target;
+            let PreviewTarget { pull_request_id, revision, .. } = target;
             preview_host::open(service, dashboard, path, pull_request_id, revision)
         })
     }

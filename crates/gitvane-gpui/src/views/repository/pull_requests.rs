@@ -6,19 +6,19 @@ use gpui::{
     MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_types::provider::ProviderRepository;
-use shared_types::{BranchRef, CiInsights, RefKind};
+use shared_types::{BranchRef, RefKind};
 
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{SearchKey, search_key, typing_in_field};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REPO_PR_SEARCH_ID};
-use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
+use crate::jobs::{ci_job_outcome, retry_superseded, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CardMove, EscapeStep, PreviewAction, PullRequestBarAction, PullRequestBarEffect,
     PullRequestCommand, PullRequestKey, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositorySettingsTab, RepositorySubview, ci_unavailable_line, escape_step, sync_outcome,
+    RepositorySettingsTab, RepositorySubview, escape_step, sync_outcome,
 };
 use crate::organisms::{
     PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
@@ -27,13 +27,6 @@ use crate::organisms::{
 };
 use crate::pull_requests::now_seconds;
 use crate::views::{pull_request_command_work, spawn_pull_request_command};
-
-fn ci_job_outcome(insights: &CiInsights) -> JobOutcome {
-    match insights {
-        CiInsights::Ready(_) => JobOutcome::Finished,
-        CiInsights::Unavailable { reason } => JobOutcome::Unavailable(ci_unavailable_line(*reason)),
-    }
-}
 
 impl RepositoryView {
     pub(super) fn pull_requests_action(

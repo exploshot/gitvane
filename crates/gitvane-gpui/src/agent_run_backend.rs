@@ -332,7 +332,10 @@ impl AgentRunBackend {
     }
 
     pub fn leases(&self, path: PathBuf) -> RuntimeFuture<Vec<AgentWorktreeLease>> {
-        self.with_engine(move |engine| engine.agent_leases(path))
+        match &self.engine {
+            Some(engine) => engine.agent_leases(path),
+            None => run_on(&self.handle, async { Err(host_unavailable()) }),
+        }
     }
 
     fn with_blocking<T: Send + 'static>(

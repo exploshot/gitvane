@@ -18,7 +18,7 @@ pub fn reveal_spring<E: IntoElement + 'static>(
     element.with_spring(id, SpringAnimation::new(config).to(target), apply).into_any_element()
 }
 
-pub fn hover_reveal<E: Styled + InteractiveElement>(
+pub fn hover_reveal<E: Styled + InteractiveElement + IntoElement>(
     element: E,
     group: &'static str,
     revealed: bool,

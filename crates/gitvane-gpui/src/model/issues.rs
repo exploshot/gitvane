@@ -509,10 +509,20 @@ impl IssuesModel {
     }
 
     pub fn multiple_sources(&self) -> bool {
-        let tagged = self.tagged();
-        let mut origins = tagged.iter().filter_map(|(_, origin)| *origin);
+        let mut origins = self.origins().filter_map(|(_, origin)| origin);
         self.source.is_some()
             || origins.next().is_some_and(|first| origins.any(|origin| origin != first))
+    }
+
+    fn origins(&self) -> impl Iterator<Item = (&TrackerIssuePreview, Option<IssueOrigin>)> {
+        let tracker = self.listing.iter().flat_map(|listing| {
+            listing.issues.iter().map(move |issue| {
+                (issue, source_of(listing, &issue.connection_id).map(IssueOrigin::from))
+            })
+        });
+        let provider =
+            self.provider_entries().iter().map(|entry| (&entry.preview, Some(entry.origin)));
+        tracker.chain(provider)
     }
 
     pub fn scope(&self) -> IssueScope {
@@ -747,15 +757,8 @@ impl IssuesModel {
 
     fn tagged(&self) -> Vec<(&TrackerIssuePreview, Option<IssueOrigin>)> {
         let needle = self.draft.trim().to_lowercase();
-        let tracker = self.listing.iter().flat_map(|listing| {
-            listing.issues.iter().map(move |issue| {
-                (issue, source_of(listing, &issue.connection_id).map(IssueOrigin::from))
-            })
-        });
-        let provider =
-            self.provider_entries().iter().map(|entry| (&entry.preview, Some(entry.origin)));
-        let mut shown: Vec<(&TrackerIssuePreview, Option<IssueOrigin>)> = tracker
-            .chain(provider)
+        let mut shown: Vec<(&TrackerIssuePreview, Option<IssueOrigin>)> = self
+            .origins()
             .filter(|(issue, _)| self.state.admits(issue.state_category))
             .filter(|(_, origin)| self.source.is_none_or(|wanted| *origin == Some(wanted)))
             .filter(|(issue, _)| self.filter != IssueFilter::Mentioned || self.is_mentioned(issue))

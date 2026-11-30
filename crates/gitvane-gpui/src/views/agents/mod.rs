@@ -273,6 +273,22 @@ impl AgentsView {
         );
     }
 
+    fn refresh_metrics(&mut self, run_ids: Vec<AgentRunId>, cx: &mut Context<Self>) {
+        let Some(key) = self.repository_key() else {
+            return;
+        };
+        if run_ids.is_empty() {
+            return;
+        }
+        let work = self.runs_backend.metrics(key, run_ids);
+        self.runs_job(
+            RunsJob::load(None),
+            work,
+            |view, metrics, _| view.runs.merge_metrics(metrics),
+            cx,
+        );
+    }
+
     fn publish_attention(&mut self, cx: &mut Context<Self>) {
         let attention = self.runs.attention();
         if attention == self.published_attention {
@@ -396,6 +412,7 @@ impl AgentsView {
                         match view.runs.apply_replay(&replay) {
                             ReplayOutcome::Reload => view.reload_runs(cx),
                             ReplayOutcome::Refresh(ids) => {
+                                view.refresh_metrics(ids.clone(), cx);
                                 if let Some(run_id) = view.selected_run_id()
                                     && ids.contains(&run_id)
                                 {
@@ -534,7 +551,7 @@ impl AgentsView {
             AgentRunAction::NewTask => self.task = Some(AgentTaskDraft::blank()),
             AgentRunAction::EditTask(field, text) => self.edit_task(field, text),
             AgentRunAction::SetTaskKind(kind) => self.set_task_kind(kind),
-            AgentRunAction::SetReviewMode(mode) => self.set_review_mode(mode),
+            AgentRunAction::SetReviewTargetKind(mode) => self.set_review_target_kind(mode),
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::CloseTask => self.task = None,
         }

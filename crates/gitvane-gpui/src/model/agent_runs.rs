@@ -14,7 +14,7 @@ use shared_types::{
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
 };
 
-use super::agent_task_draft::{ReviewMode, TaskField, TaskKind};
+use super::agent_task_draft::{ReviewTargetKind, TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -439,7 +439,7 @@ pub enum AgentRunAction {
     NewTask,
     EditTask(TaskField, String),
     SetTaskKind(TaskKind),
-    SetReviewMode(ReviewMode),
+    SetReviewTargetKind(ReviewTargetKind),
     SubmitTask,
     CloseTask,
 }
@@ -845,6 +845,10 @@ impl AgentRunsModel {
         self.metrics = metrics.into_iter().collect();
     }
 
+    pub fn merge_metrics(&mut self, metrics: Vec<(AgentRunId, AgentRunMetrics)>) {
+        self.metrics.extend(metrics);
+    }
+
     fn progress_of(&self, run_id: AgentRunId) -> RunProgress {
         self.metrics.get(&run_id).map_or(RunProgress::Unknown, |metrics| metrics.progress)
     }
@@ -852,8 +856,14 @@ impl AgentRunsModel {
     fn tokens_text(&self, run_id: AgentRunId) -> String {
         let reported = self.metrics.get(&run_id).map(|metrics| metrics.tokens);
         match reported {
-            Some(RunTokenUsage::Reported { input_tokens, output_tokens, .. }) => sum_reported(
-                [input_tokens, output_tokens].into_iter(),
+            Some(RunTokenUsage::Reported {
+                input_tokens,
+                output_tokens,
+                cached_input_tokens,
+                cache_creation_input_tokens,
+            }) => sum_reported(
+                [input_tokens, output_tokens, cached_input_tokens, cache_creation_input_tokens]
+                    .into_iter(),
             )
             .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), copy::agent_runs_tokens),
             Some(RunTokenUsage::NotReported) | None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
@@ -1016,7 +1026,7 @@ impl AgentRunsModel {
 
     fn row(&self, run: &AgentRun, now_seconds: i64) -> RunRow {
         RunRow {
-            progress: self.progress_of(run.run_id),
+            progress: row_progress(run.state, self.progress_of(run.run_id)),
             id: run.run_id,
             title: run_title(run),
             subtitle: run_kind_label(run.kind).to_owned(),
@@ -1166,5 +1176,12 @@ impl AgentRunsModel {
             .chain(cost.map(copy::agent_runs_cost_usd))
             .collect();
         (!parts.is_empty()).then(|| parts.join(copy::AGENT_RUNS_SEPARATOR))
+    }
+}
+
+fn row_progress(state: RunState, progress: RunProgress) -> RunProgress {
+    match state {
+        RunState::Completed | RunState::Failed | RunState::Cancelled => RunProgress::Unknown,
+        _ => progress,
     }
 }

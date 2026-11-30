@@ -142,8 +142,8 @@ pub use agent_runs::{
     RunGroupView, RunRow, Selection,
 };
 pub use agent_task_draft::{
-    AgentTaskDraft, REVIEW_MODES, ReviewMode, ReviewModeOption, TASK_KINDS, TaskField, TaskKind,
-    TaskKindOption, TaskSubmission,
+    AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_KINDS,
+    TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use check_log::{CheckLog, CheckLogPhase};

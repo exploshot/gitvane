@@ -19,26 +19,26 @@ pub enum TaskKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewMode {
+pub enum ReviewTargetKind {
     Branch,
     CommitRange,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct ReviewModeOption {
-    pub mode: ReviewMode,
+pub struct ReviewTargetOption {
+    pub mode: ReviewTargetKind,
     pub slug: &'static str,
     pub label: &'static str,
 }
 
-pub const REVIEW_MODES: [ReviewModeOption; 2] = [
-    ReviewModeOption {
-        mode: ReviewMode::Branch,
+pub const REVIEW_TARGET_KINDS: [ReviewTargetOption; 2] = [
+    ReviewTargetOption {
+        mode: ReviewTargetKind::Branch,
         slug: "target-branch",
         label: copy::AGENT_TASK_TARGET_BRANCH,
     },
-    ReviewModeOption {
-        mode: ReviewMode::CommitRange,
+    ReviewTargetOption {
+        mode: ReviewTargetKind::CommitRange,
         slug: "target-range",
         label: copy::AGENT_TASK_TARGET_RANGE,
     },
@@ -89,7 +89,7 @@ pub struct AgentTaskDraft {
     title: String,
     instructions: String,
     kind: TaskKind,
-    review_mode: ReviewMode,
+    review_target_kind: ReviewTargetKind,
     branch: String,
     base: String,
     head: String,
@@ -111,7 +111,7 @@ impl AgentTaskDraft {
             title,
             instructions: String::new(),
             kind: TaskKind::Feature,
-            review_mode: ReviewMode::Branch,
+            review_target_kind: ReviewTargetKind::Branch,
             branch: String::new(),
             base: String::new(),
             head: String::new(),
@@ -130,12 +130,12 @@ impl AgentTaskDraft {
         }
     }
 
-    pub fn review_mode(&self) -> ReviewMode {
-        self.review_mode
+    pub fn review_target_kind(&self) -> ReviewTargetKind {
+        self.review_target_kind
     }
 
-    pub fn set_review_mode(&mut self, mode: ReviewMode) {
-        self.review_mode = mode;
+    pub fn set_review_target_kind(&mut self, mode: ReviewTargetKind) {
+        self.review_target_kind = mode;
     }
 
     pub fn set_pending(&mut self, pending: bool) {
@@ -172,14 +172,16 @@ impl AgentTaskDraft {
     }
 
     fn review_target(&self) -> Option<ReviewTarget> {
-        match (self.kind, self.review_mode) {
-            (TaskKind::Reviewer, ReviewMode::Branch) => {
+        match (self.kind, self.review_target_kind) {
+            (TaskKind::Reviewer, ReviewTargetKind::Branch) => {
                 Some(ReviewTarget::Branch { name: self.branch.trim().to_owned() })
             }
-            (TaskKind::Reviewer, ReviewMode::CommitRange) => Some(ReviewTarget::CommitRange {
-                base_oid: self.base.trim().to_owned(),
-                head_oid: self.head.trim().to_owned(),
-            }),
+            (TaskKind::Reviewer, ReviewTargetKind::CommitRange) => {
+                Some(ReviewTarget::CommitRange {
+                    base_oid: self.base.trim().to_owned(),
+                    head_oid: self.head.trim().to_owned(),
+                })
+            }
             _ => None,
         }
     }

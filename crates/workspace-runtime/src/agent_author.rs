@@ -252,10 +252,40 @@ fn resolve_review_range(
             git_engine::resolve_revision(repository, head_oid)?,
         ),
     };
+    if base == head {
+        return Err(Error::invalid_agent_run(InvalidRequestSite::ReviewRangeEmpty));
+    }
     if !git_engine::is_ancestor(repository, &base, &head)? {
         return Err(Error::invalid_agent_run(InvalidRequestSite::AgentRunDtoValidation));
     }
     Ok((base, head))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewRange {
+    pub base_oid: String,
+    pub head_oid: String,
+}
+
+pub fn parse_review_task(value: &str) -> Result<Option<ReviewRange>> {
+    let Some(range) = value.strip_prefix(REVIEW_TARGET_PREFIX) else { return Ok(None) };
+    let (base_oid, head_oid) = range.split_once(':').ok_or_else(invalid_task_ref)?;
+    validate_oid(base_oid)?;
+    validate_oid(head_oid)?;
+    if base_oid == head_oid {
+        return Err(invalid_task_ref());
+    }
+    Ok(Some(ReviewRange { base_oid: base_oid.to_owned(), head_oid: head_oid.to_owned() }))
+}
+
+pub fn prepare_reviewer_worktree(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
+    task_ref: &str,
+    git: &impl AuthorGit,
+) -> Result<()> {
+    let Some(range) = parse_review_task(task_ref)? else { return Ok(()) };
+    git.position_author_worktree(repo_path, identity, &range.head_oid)
 }
 
 pub fn review_run_request(

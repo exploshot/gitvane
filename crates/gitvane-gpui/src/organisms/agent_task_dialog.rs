@@ -16,8 +16,8 @@ use crate::element_ids::{
     agent_task_kind_id,
 };
 use crate::model::{
-    AgentRunAction, AgentTaskDraft, REVIEW_MODES, ReviewMode, TASK_KINDS, TaskField, TaskKind,
-    TaskKindOption,
+    AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, TASK_KINDS, TaskField,
+    TaskKind, TaskKindOption,
 };
 use crate::molecules::{disabled_radio_row, inspector_field_row, labeled_input, radio_row};
 use crate::organisms::{FocusTrap, modal_frame_sized};
@@ -84,8 +84,8 @@ fn target_field(
 }
 
 fn review_target_picker(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
-    let fields = match draft.review_mode() {
-        ReviewMode::Branch => v_flex().child(target_field(
+    let fields = match draft.review_target_kind() {
+        ReviewTargetKind::Branch => v_flex().child(target_field(
             draft,
             AGENT_TASK_BRANCH_ID,
             copy::AGENT_TASK_BRANCH_LABEL,
@@ -93,7 +93,7 @@ fn review_target_picker(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentR
             TaskField::ReviewBranch,
             on_action,
         )),
-        ReviewMode::CommitRange => v_flex()
+        ReviewTargetKind::CommitRange => v_flex()
             .gap_2()
             .child(target_field(
                 draft,
@@ -115,13 +115,13 @@ fn review_target_picker(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentR
     v_flex()
         .gap_2()
         .child(section_title(copy::AGENT_TASK_TARGET_LABEL))
-        .children(REVIEW_MODES.iter().map(|option| {
+        .children(REVIEW_TARGET_KINDS.iter().map(|option| {
             radio_row(
                 agent_task_kind_id(option.slug),
                 option.label,
                 None,
-                draft.review_mode() == option.mode,
-                Box::new(action_click(on_action, AgentRunAction::SetReviewMode(option.mode))),
+                draft.review_target_kind() == option.mode,
+                Box::new(action_click(on_action, AgentRunAction::SetReviewTargetKind(option.mode))),
             )
         }))
         .child(fields)

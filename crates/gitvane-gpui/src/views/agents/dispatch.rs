@@ -3,7 +3,7 @@ use gpui::Context;
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
-use crate::model::{AgentTaskDraft, ReviewMode, TaskField, TaskKind};
+use crate::model::{AgentTaskDraft, ReviewTargetKind, TaskField, TaskKind};
 use shared_types::AgentRunId;
 
 impl AgentsView {
@@ -31,9 +31,9 @@ impl AgentsView {
         }
     }
 
-    pub(super) fn set_review_mode(&mut self, mode: ReviewMode) {
+    pub(super) fn set_review_target_kind(&mut self, mode: ReviewTargetKind) {
         if let Some(draft) = self.task.as_mut() {
-            draft.set_review_mode(mode);
+            draft.set_review_target_kind(mode);
         }
     }
 

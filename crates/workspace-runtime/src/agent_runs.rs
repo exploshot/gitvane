@@ -1,6 +1,7 @@
 use crate::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome, GitAuthor,
-    author_artifact, parse_author_task, prepare_author_worktree, publish_author_run,
+    author_artifact, parse_author_task, prepare_author_worktree, prepare_reviewer_worktree,
+    publish_author_run,
 };
 use crate::agent_bus::BusService;
 #[cfg(feature = "test-support")]
@@ -5196,6 +5197,9 @@ impl RunServices {
         };
         if needs_position && prepared.run.kind == RunKind::Author {
             prepare_author_worktree(&repository_path, &identity, &prepared.task_ref, &GitAuthor)?;
+        }
+        if needs_position && prepared.run.kind == RunKind::Reviewer {
+            prepare_reviewer_worktree(&repository_path, &identity, &prepared.task_ref, &GitAuthor)?;
         }
         let (_, inspected_directory) = inspect_agent_worktree_pinned(&repository_path, &identity)
             .map_err(|_| {

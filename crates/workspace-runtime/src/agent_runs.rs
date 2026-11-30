@@ -5427,18 +5427,11 @@ impl RunServices {
             return Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged });
         }
         for node in &current.nodes {
-            for id in &node.agent_run_ids {
+            for id in node.run_ids() {
                 let run_id = AgentRunId::try_from(id.clone())?;
                 let record = match self.store.get_agent_run(run_id).await {
                     Ok(record) => record,
-                    Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
-                        if current.definition.nodes.iter().any(|definition| {
-                            definition.id == node.node_id
-                                && definition.kind == shared_types::flow::FlowNodeType::AgentsPlan
-                        }) =>
-                    {
-                        continue;
-                    }
+                    Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => continue,
                     Err(error) => return Err(error),
                 };
                 self.settle_idle_flow_run(record, &current).await?;

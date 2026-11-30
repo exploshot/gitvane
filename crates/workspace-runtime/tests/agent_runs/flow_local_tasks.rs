@@ -1,6 +1,6 @@
 use super::*;
 use shared_errors::FlowRejection;
-use shared_types::flow::{FlowExecution, FlowNode, FlowNodeType};
+use shared_types::flow::{FlowExecution, FlowNode, FlowNodeRun, FlowNodeRunRole, FlowNodeType};
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 
 const FLOW_TEST_TITLE: &str = "Flow local task lifecycle";
@@ -29,7 +29,9 @@ impl FlowNodeRunner for LinkedPlannerRunner {
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async move {
             if node.kind == FlowNodeType::AgentsPlan {
-                progress.record_planner(execution, self.run_id.to_hex()).await?;
+                progress
+                    .record_run(execution, self.run_id.to_hex(), FlowNodeRunRole::Planner)
+                    .await?;
                 if self.fail_plan {
                     return Err(Error::Flow { reason: FlowRejection::Package });
                 }
@@ -116,7 +118,9 @@ impl FlowNodeRunner for PendingPlannerRunner {
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async move {
             if node.kind == FlowNodeType::AgentsPlan {
-                progress.record_planner(execution, self.run_id.to_hex()).await?;
+                progress
+                    .record_run(execution, self.run_id.to_hex(), FlowNodeRunRole::Planner)
+                    .await?;
                 self.registered.notify_one();
                 progress.cancelled().await;
                 return Err(Error::Flow { reason: FlowRejection::ExecutionChanged });
@@ -213,15 +217,15 @@ async fn seed_idle(fixture: &Fixture) -> AgentRun {
     seed_run(fixture, request(&fixture.path), false).await
 }
 
-fn planner_ids(execution: &FlowExecution) -> &[String] {
+fn planner_ids(execution: &FlowExecution) -> Vec<String> {
     assert!(!execution.nodes.is_empty());
     let planner = execution
         .nodes
         .iter()
         .find(|node| node.node_id == FLOW_TEST_PLAN_NODE)
         .expect("planner node");
-    assert!(!planner.agent_run_ids.is_empty());
-    &planner.agent_run_ids
+    assert!(!planner.run_ids().next().is_none());
+    planner.run_ids().cloned().collect()
 }
 
 async fn interrupted_planner(fixture: &Fixture) -> (FlowExecution, AgentRunId) {
@@ -455,7 +459,7 @@ async fn cleanup_accepts_only_durably_owned_planner_registrations() {
         .iter_mut()
         .find(|node| node.node_id == FLOW_TEST_PLAN_NODE)
         .expect("planner node")
-        .agent_run_ids = vec![unregistered.to_hex()];
+        .runs = vec![FlowNodeRun::new(unregistered.to_hex(), FlowNodeRunRole::Planner)];
     assert_missing_cleanup(&live, &unowned, unregistered).await;
     let foreign = AgentRunId::generate().expect("foreign planner ID");
     let foreign_review = linked_review(&fixture, foreign).await;
@@ -465,7 +469,7 @@ async fn cleanup_accepts_only_durably_owned_planner_registrations() {
         .iter_mut()
         .find(|node| node.node_id == FLOW_TEST_PLAN_NODE)
         .expect("planner node")
-        .agent_run_ids = vec![missing.to_hex()];
+        .runs = vec![FlowNodeRun::new(missing.to_hex(), FlowNodeRunRole::Planner)];
     assert_missing_cleanup(&live, &unowned, missing).await;
     let nonplanner = AgentRunId::generate().expect("nonplanner run ID");
     assert!(!review.definition.nodes.is_empty());
@@ -482,8 +486,8 @@ async fn cleanup_accepts_only_durably_owned_planner_registrations() {
         .iter_mut()
         .find(|node| node.node_id == author_node)
         .expect("author node")
-        .agent_run_ids
-        .push(nonplanner.to_hex());
+        .runs
+        .push(FlowNodeRun::new(nonplanner.to_hex(), FlowNodeRunRole::Author));
     let revision = review.revision;
     review.revision += FLOW_TEST_REVISION_INCREMENT;
     let review = fixture.store.update_flow_execution(review, revision).await.expect("author link");
@@ -494,7 +498,7 @@ async fn cleanup_accepts_only_durably_owned_planner_registrations() {
         .iter_mut()
         .find(|node| node.node_id == FLOW_TEST_PLAN_NODE)
         .expect("planner node")
-        .agent_run_ids = vec![nonplanner.to_hex()];
+        .runs = vec![FlowNodeRun::new(nonplanner.to_hex(), FlowNodeRunRole::Planner)];
     assert_missing_cleanup(&live, &moved, nonplanner).await;
     assert_eq!(
         fixture.store.get_flow_execution(review.id.clone()).await.expect("stable flow"),
@@ -514,8 +518,8 @@ async fn linked_review(fixture: &Fixture, run_id: AgentRunId) -> FlowExecution {
     assert_eq!(review.state, FlowExecutionState::WaitingReview);
     assert!(!review.nodes.is_empty());
     let planner = review.nodes.iter().find(|node| node.node_id == "plan").expect("planner node");
-    assert!(!planner.agent_run_ids.is_empty());
-    assert_eq!(planner.agent_run_ids, [run_id.to_hex()]);
+    assert!(!planner.run_ids().next().is_none());
+    assert_eq!(planner.run_ids().cloned().collect::<Vec<_>>(), [run_id.to_hex()]);
     let owner = fixture
         .store
         .get_flow_execution_for_run(run_id.to_hex())
@@ -566,8 +570,8 @@ async fn failed_planner_retains_durable_ownership_and_settles_idle_task_before_r
     assert!(!failed.nodes.is_empty());
     let planner = failed.nodes.iter().find(|node| node.node_id == "plan").expect("planner node");
     assert_eq!(planner.state, FlowNodeState::Failed);
-    assert!(!planner.agent_run_ids.is_empty());
-    assert_eq!(planner.agent_run_ids, [idle.run_id.to_hex()]);
+    assert!(!planner.run_ids().next().is_none());
+    assert_eq!(planner.run_ids().cloned().collect::<Vec<_>>(), [idle.run_id.to_hex()]);
     let owner = fixture
         .store
         .get_flow_execution_for_run(idle.run_id.to_hex())
@@ -610,9 +614,10 @@ async fn live_planner_submission_failure_keeps_its_run_link() {
     assert!(!failed.nodes.is_empty());
     let planner = failed.nodes.iter().find(|node| node.node_id == "plan").expect("planner node");
     assert_eq!(planner.state, FlowNodeState::Failed);
-    assert!(!planner.agent_run_ids.is_empty());
-    assert_eq!(planner.agent_run_ids.len(), 1);
-    let run_id = AgentRunId::try_from(planner.agent_run_ids[0].clone()).expect("planner run ID");
+    assert!(!planner.run_ids().next().is_none());
+    assert_eq!(planner.run_ids().count(), 1);
+    let run_id = AgentRunId::try_from(planner.run_ids().next().cloned().expect("planner run"))
+        .expect("planner run ID");
     let owner = fixture
         .store
         .get_flow_execution_for_run(run_id.to_hex())

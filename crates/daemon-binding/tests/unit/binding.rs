@@ -808,7 +808,10 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
     )
     .unwrap();
     let worker = execution.nodes.iter_mut().find(|node| node.node_id == "implement").unwrap();
-    worker.agent_run_ids.push(run_id.clone());
+    worker.runs.push(shared_types::flow::FlowNodeRun::new(
+        run_id.clone(),
+        shared_types::flow::FlowNodeRunRole::Author,
+    ));
     store.create_flow_execution(execution).await.unwrap();
     for index in 0..store::FLOW_EXECUTION_PAGE_SIZE {
         let created_at_ms = i64::try_from(index).unwrap() + 2;

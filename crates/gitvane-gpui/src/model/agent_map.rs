@@ -101,7 +101,7 @@ fn worktree_label(branch: Option<&String>, path: &str) -> String {
 
 fn flow_covers(execution: &FlowExecution, run: &AgentRun) -> bool {
     let id = run.run_id.to_hex();
-    execution.nodes.iter().any(|node| node.agent_run_ids.contains(&id))
+    execution.nodes.iter().any(|node| node.has_run(&id))
 }
 
 fn card_height() -> f32 {

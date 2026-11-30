@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, FlowRejection, Result};
-use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, FlowVersion};
+use shared_types::flow::{
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeRun, FlowNodeRunRole, FlowVersion,
+};
 
 use crate::engine::{
     FLOW_EXECUTION_RUNS, FLOW_EXECUTIONS, FLOW_EXECUTIONS_BY_FLOW, FLOW_EXECUTIONS_BY_MULTIPLAN_PR,
@@ -18,7 +20,7 @@ pub struct StoredFlowExecution {
     flow_id: String,
     created_at_ms: i64,
     revision: u64,
-    execution_json: String,
+    pub(crate) execution_json: String,
 }
 
 pub(crate) struct LoadedExecution {
@@ -74,6 +76,17 @@ fn decode_execution(stored: &StoredFlowExecution) -> Result<FlowExecution> {
         return Err(rejected(FlowRejection::Identity));
     }
     Ok(execution)
+}
+
+fn runs_extend(before: &[FlowNodeRun], after: &[FlowNodeRun]) -> bool {
+    after.len() >= before.len()
+        && before.iter().zip(after).all(|(prior, next)| {
+            prior.run_id == next.run_id
+                && prior.role == next.role
+                && (prior.local_pull_request_id == next.local_pull_request_id
+                    || (prior.local_pull_request_id.is_none()
+                        && prior.role == FlowNodeRunRole::Author))
+        })
 }
 
 fn newest_first(entries: &mut [(i64, String)]) {
@@ -229,8 +242,7 @@ pub(crate) fn stage_update_execution(
         || prior.nodes.len() != execution.nodes.len()
         || prior.nodes.iter().zip(&execution.nodes).any(|(before, after)| {
             before.node_id != after.node_id
-                || !after.agent_run_ids.starts_with(&before.agent_run_ids)
-                || !after.local_pull_request_ids.starts_with(&before.local_pull_request_ids)
+                || !runs_extend(&before.runs, &after.runs)
                 || !after.review_verdicts.starts_with(&before.review_verdicts)
                 || !after.gate_results.starts_with(&before.gate_results)
         })
@@ -245,9 +257,9 @@ pub(crate) fn stage_update_execution(
     )?;
     stage_indexes(writes, execution)?;
     for (before, after) in prior.nodes.iter().zip(&execution.nodes) {
-        for run_id in &after.agent_run_ids[before.agent_run_ids.len()..] {
-            shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
-            let key = RecordKey::new().text(run_id);
+        for run in &after.runs[before.runs.len()..] {
+            shared_types::agent_runtime::AgentRunId::try_from(run.run_id.clone())?;
+            let key = RecordKey::new().text(&run.run_id);
             if snapshot.version(&FLOW_EXECUTION_RUNS, &key)? != RecordVersion::ABSENT {
                 return Err(rejected(FlowRejection::ExecutionChanged));
             }

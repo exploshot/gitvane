@@ -656,7 +656,7 @@ pub enum ContextEffect {
     SetFolders { keys: Vec<String>, collapsed: bool },
     CompareWithWorkdir(String),
     CompareWithHead(String),
-    PreviewStash(StashEntry),
+    PreviewStash(String),
     ApplyPatch,
     StartPullRequest { remote_ref_name: String, expected_oid: String },
     OpenReview(ReviewTarget),
@@ -1293,7 +1293,7 @@ fn effect_on_mainline(
             Ok(ContextEffect::CompareWithHead(sha.clone()))
         }
         (ContextTarget::Stash(entry), C::PreviewStash) => {
-            Ok(ContextEffect::PreviewStash(entry.clone()))
+            Ok(ContextEffect::PreviewStash(entry.oid.clone()))
         }
         (_, C::CompareWorkdir) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;

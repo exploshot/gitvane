@@ -21,7 +21,7 @@ const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
 const EXPECTED_BRANCH_ITEMS: usize = 30;
 const EXPECTED_REMOTE_ITEMS: usize = 22;
-const EXPECTED_COMMIT_ITEMS: usize = 25;
+const EXPECTED_COMMIT_ITEMS: usize = 26;
 const MERGE_PARENTS: usize = 2;
 const SINGLE_PARENT: usize = 1;
 const NO_PARENTS: usize = 0;
@@ -521,7 +521,7 @@ fn stash_menu_pops_the_selected_entry() {
     let data = data();
     let target = data.context_target("stash:0", |_| RefView::default()).expect("stash target");
     let rows = items(&target, data.head_branch());
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     let applied = effect(&target, ContextCommand::ApplyStash, data.head_branch()).expect("apply");
     assert!(matches!(
         plan_operation(applied),

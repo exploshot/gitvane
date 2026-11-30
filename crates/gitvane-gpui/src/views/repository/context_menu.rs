@@ -11,7 +11,7 @@ use gpui::{
 use workspace_runtime::workdir_files::WorkdirFileAction;
 
 use shared_errors::Error;
-use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget, StashEntry};
+use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -244,29 +244,18 @@ impl RepositoryView {
     }
 
     fn compare_commit_with_head(&mut self, sha: String, cx: &mut Context<Self>) {
-        match self.working.head_sha().map(str::to_owned) {
-            Some(head) => {
-                self.load_short_compare(head, sha, cx);
-                self.open_diff(cx);
-            }
-            None => self
-                .messages
-                .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_COMMIT, None, cx)),
-        }
-        cx.notify();
+        self.graph_selected = Some(sha);
+        self.compare_with_current(cx);
+        self.open_diff(cx);
     }
 
-    fn preview_stash(&mut self, entry: StashEntry, cx: &mut Context<Self>) {
-        let (id, stash) = match &self.state {
-            RepositoryState::Ready(data) => {
-                let id = data.stash_id_for_oid(&entry.oid);
-                let stash = id.as_deref().and_then(|id| data.stash_entry(id)).cloned();
-                (id, stash)
-            }
-            _ => (None, None),
+    fn preview_stash(&mut self, oid: String, cx: &mut Context<Self>) {
+        let id = match &self.state {
+            RepositoryState::Ready(data) => data.stash_id_for_oid(&oid),
+            _ => None,
         };
         match id {
-            Some(id) => self.show_stash(&id, stash, cx),
+            Some(id) => self.select(&id, cx),
             None => self.refuse_management(copy::REFUSAL_STASH_GONE, cx),
         }
     }
@@ -788,7 +777,7 @@ impl RepositoryView {
             ContextEffect::ToggleSoloRef(name) => self.toggle_solo_ref(&name, cx),
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
             ContextEffect::CompareWithHead(sha) => self.compare_commit_with_head(sha, cx),
-            ContextEffect::PreviewStash(entry) => self.preview_stash(entry, cx),
+            ContextEffect::PreviewStash(oid) => self.preview_stash(oid, cx),
             ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
             ContextEffect::CompareWorktree { path, target } => {
                 self.compare_worktree_with_ref(path, target, cx)

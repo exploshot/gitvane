@@ -202,6 +202,8 @@ pub fn author_task_ref(target_sha: &str, title: &str) -> Result<String> {
     Ok(format!("{NEW_AUTHOR_PREFIX}{target_sha}:{title}"))
 }
 
+pub const MAX_AUTHOR_TITLE_BYTES: usize = 256;
+
 pub fn author_run_request(
     services: &RunServices,
     repository: &str,

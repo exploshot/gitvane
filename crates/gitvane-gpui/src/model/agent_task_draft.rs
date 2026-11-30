@@ -1,4 +1,5 @@
 use crate::copy;
+use workspace_runtime::agent_author::MAX_AUTHOR_TITLE_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskField {
@@ -11,7 +12,7 @@ pub struct TaskKindOption {
     pub slug: &'static str,
     pub label: &'static str,
     pub detail: &'static str,
-    pub unavailable: Option<&'static str>,
+    pub enabled: bool,
 }
 
 pub const TASK_KINDS: [TaskKindOption; 3] = [
@@ -19,42 +20,45 @@ pub const TASK_KINDS: [TaskKindOption; 3] = [
         slug: "feature",
         label: copy::AGENT_TASK_KIND_FEATURE,
         detail: copy::AGENT_TASK_KIND_FEATURE_DETAIL,
-        unavailable: None,
+        enabled: true,
     },
     TaskKindOption {
         slug: "reviewer",
-        label: copy::AGENT_TASK_KIND_REVIEWER,
+        label: copy::AGENT_RUN_KIND_REVIEWER,
         detail: copy::AGENT_TASK_KIND_REVIEWER_UNAVAILABLE,
-        unavailable: Some(copy::AGENT_TASK_KIND_REVIEWER_UNAVAILABLE),
+        enabled: false,
     },
     TaskKindOption {
         slug: "conflict",
-        label: copy::AGENT_TASK_KIND_CONFLICT,
+        label: copy::AGENT_RUN_KIND_CONFLICT,
         detail: copy::AGENT_TASK_KIND_CONFLICT_UNAVAILABLE,
-        unavailable: Some(copy::AGENT_TASK_KIND_CONFLICT_UNAVAILABLE),
+        enabled: false,
     },
 ];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentTaskSubmission {
-    pub title: String,
-    pub instructions: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentTaskDraft {
     title: String,
     instructions: String,
     rerun: bool,
+    pending: bool,
 }
 
 impl AgentTaskDraft {
     pub fn blank() -> Self {
-        Self { title: String::new(), instructions: String::new(), rerun: false }
+        Self { title: String::new(), instructions: String::new(), rerun: false, pending: false }
     }
 
     pub fn rerun(title: String) -> Self {
-        Self { title, instructions: String::new(), rerun: true }
+        Self { title, instructions: String::new(), rerun: true, pending: false }
+    }
+
+    pub fn set_pending(&mut self, pending: bool) {
+        self.pending = pending;
+    }
+
+    pub fn can_start(&self) -> bool {
+        !self.pending && self.blocker().is_none()
     }
 
     pub fn is_rerun(&self) -> bool {
@@ -70,7 +74,8 @@ impl AgentTaskDraft {
 
     pub fn set(&mut self, field: TaskField, text: String) {
         match field {
-            TaskField::Title => self.title = text,
+            TaskField::Title if text.len() <= MAX_AUTHOR_TITLE_BYTES => self.title = text,
+            TaskField::Title => {}
             TaskField::Instructions => self.instructions = text,
         }
     }
@@ -85,10 +90,8 @@ impl AgentTaskDraft {
         }
     }
 
-    pub fn submission(&self) -> Option<AgentTaskSubmission> {
-        self.blocker().is_none().then(|| AgentTaskSubmission {
-            title: self.title.trim().to_owned(),
-            instructions: self.instructions.trim().to_owned(),
-        })
+    pub fn submission(&self) -> Option<(String, String)> {
+        self.can_start()
+            .then(|| (self.title.trim().to_owned(), self.instructions.trim().to_owned()))
     }
 }

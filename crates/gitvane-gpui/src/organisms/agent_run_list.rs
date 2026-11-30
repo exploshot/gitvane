@@ -45,7 +45,7 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
                         ButtonKind::Primary,
                         AGENT_RUNS_NEW_ID,
                         copy::AGENT_RUNS_NEW,
-                        true,
+                        !model.unavailable(),
                         action_click(on_action, AgentRunAction::NewTask),
                     )
                 })),

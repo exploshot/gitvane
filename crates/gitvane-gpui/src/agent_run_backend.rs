@@ -60,8 +60,10 @@ impl AgentRunBackend {
             let engine = engine.ok_or_else(host_unavailable)?;
             let head = engine.head_oid(path.clone()).await?;
             let services = engine.agent_run_services()?;
-            let repository = path.to_string_lossy().into_owned();
-            let request = author_run_request(&services, &repository, &head, &title, &instructions)?;
+            let repository = path
+                .to_str()
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            let request = author_run_request(&services, repository, &head, &title, &instructions)?;
             submit_agent_run(&services, request).await
         })
     }

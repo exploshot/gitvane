@@ -51,6 +51,7 @@ pub struct AgentsView {
     runs_backend: AgentRunBackend,
     runs: AgentRunsModel,
     task: Option<AgentTaskDraft>,
+    task_focus: FocusHandle,
     published_attention: Option<String>,
     console_scroll: ScrollHandle,
     repository: Option<PathBuf>,
@@ -84,6 +85,7 @@ impl AgentsView {
             runs_backend,
             runs,
             task: None,
+            task_focus: cx.focus_handle(),
             published_attention: None,
             console_scroll: ScrollHandle::new(),
             repository: None,
@@ -129,6 +131,7 @@ impl AgentsView {
         self.model.set_repositories(choices, active);
         if self.repository.as_deref() != active {
             self.repository = active.map(Path::to_path_buf);
+            self.task = None;
             self.epoch += 1;
             self.poll_in_flight = false;
             self.reload = ReloadState::default();
@@ -152,7 +155,7 @@ impl AgentsView {
     }
 
     fn repository_key(&self) -> Option<String> {
-        self.repository.as_ref().map(|path| path.to_string_lossy().into_owned())
+        self.repository.as_deref().and_then(Path::to_str).map(str::to_owned)
     }
 
     fn selected_run_id(&self) -> Option<AgentRunId> {
@@ -196,6 +199,7 @@ impl AgentsView {
                             if job.reload {
                                 view.reload.failed(Instant::now());
                             }
+                            view.release_task();
                             report_to(
                                 &view.messages,
                                 job.group,
@@ -403,7 +407,7 @@ impl AgentsView {
                 self.runs_backend.resume(run_id, revision)
             }
             RunControl::Cancel => self.runs_backend.cancel(run_id, revision),
-            RunControl::RunAgain => return self.begin_rerun(run_id, cx),
+            RunControl::RunAgain => return self.begin_rerun(run_id),
         };
         self.runs_job(
             RunsJob::new(
@@ -450,7 +454,6 @@ impl AgentsView {
                 self.load_detail(run_id, true, cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
-            AgentRunAction::Control(run_id, RunControl::RunAgain) => self.begin_rerun(run_id, cx),
             AgentRunAction::Control(run_id, control) => {
                 if let Some(request) = self.runs.request(run_id, control) {
                     self.run_control(request.run_id, request.revision, request.control, cx);
@@ -475,7 +478,7 @@ impl AgentsView {
                 self.load_artifact_chunk(cx);
             }
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
-            AgentRunAction::NewTask => self.begin_task(cx),
+            AgentRunAction::NewTask => self.task = Some(AgentTaskDraft::blank()),
             AgentRunAction::EditTask(field, text) => self.edit_task(field, text),
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::CloseTask => self.task = None,
@@ -1211,7 +1214,11 @@ impl Render for AgentsView {
                             )),
                     )
                     .children(agent_run_confirmation(&self.runs, &on_run_action))
-                    .children(agent_task_dialog(self.task.as_ref(), &on_run_action))
+                    .children(agent_task_dialog(
+                        self.task.as_ref().zip(self.repository.as_deref()),
+                        &self.task_focus,
+                        &on_run_action,
+                    ))
             }
             AgentsMode::Flows => {
                 let header = agent_mode_header(&self.runs, &on_run_action);

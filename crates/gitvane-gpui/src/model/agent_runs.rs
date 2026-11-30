@@ -120,7 +120,7 @@ impl RunControl {
     }
 }
 
-pub fn run_controls(state: RunState) -> Vec<RunControl> {
+pub fn run_controls(state: RunState, kind: RunKind) -> Vec<RunControl> {
     match state {
         RunState::Running => vec![RunControl::Pause, RunControl::Cancel],
         RunState::Paused => vec![RunControl::Resume, RunControl::Cancel],
@@ -130,8 +130,12 @@ pub fn run_controls(state: RunState) -> Vec<RunControl> {
         | RunState::Preparing
         | RunState::Pausing
         | RunState::RecoveryBlocked => vec![RunControl::Cancel],
-        RunState::Completed | RunState::Failed | RunState::Cancelled => vec![RunControl::RunAgain],
-        RunState::Cancelling => Vec::new(),
+        RunState::Completed | RunState::Failed | RunState::Cancelled if kind == RunKind::Author => {
+            vec![RunControl::RunAgain]
+        }
+        RunState::Cancelling | RunState::Completed | RunState::Failed | RunState::Cancelled => {
+            Vec::new()
+        }
     }
 }
 
@@ -787,7 +791,7 @@ impl AgentRunsModel {
 
     fn control_request(&self, run_id: AgentRunId, control: RunControl) -> Option<ControlRequest> {
         let run = self.run(run_id)?;
-        run_controls(run.state).contains(&control).then_some(ControlRequest {
+        run_controls(run.state, run.kind).contains(&control).then_some(ControlRequest {
             run_id,
             revision: run.revision,
             control,
@@ -890,7 +894,7 @@ impl AgentRunsModel {
             group: RunGroup::of(run.state),
             completed: run.state == RunState::Completed,
             selected: self.selected == Some(run.run_id),
-            controls: run_controls(run.state),
+            controls: run_controls(run.state, run.kind),
             age: run_started_label(run.updated_at_ms, now_seconds),
         }
     }

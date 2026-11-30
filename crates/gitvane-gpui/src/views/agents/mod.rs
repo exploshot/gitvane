@@ -149,14 +149,15 @@ impl AgentsView {
         self.model.set_repositories(choices, active);
         if self.repository.as_deref() != active {
             self.repository = active.map(Path::to_path_buf);
-            self.report_unreadable_repository(cx);
             self.task = None;
+            self.messages
+                .update(cx, |messages, cx| messages.dismiss_group(copy::AGENT_RUNS_LOAD_GROUP, cx));
             self.epoch += 1;
             self.poll_in_flight = false;
             self.rerun_pending = false;
             self.reload = ReloadState::default();
             self.runs.reset();
-            self.runs.set_unavailable(self.repository.is_none());
+            self.runs.set_unavailable(self.repository_key().is_none());
             self.environment = AgentEnvironmentModel::default();
             self.map = AgentMapSession::default();
             self.reload_runs(cx);
@@ -177,23 +178,6 @@ impl AgentsView {
             }
         })
         .detach();
-    }
-
-    fn report_unreadable_repository(&self, cx: &mut Context<Self>) {
-        if self.repository.is_some() && self.repository_key().is_none() {
-            let error = shared_errors::Error::invalid_agent_run(
-                shared_errors::InvalidRequestSite::PathNotUtf8,
-            );
-            report_to(
-                &self.messages,
-                copy::AGENT_RUNS_LOAD_GROUP,
-                MessageKind::AgentRunFailed,
-                None,
-                copy::AGENT_RUNS_LOAD_FAILED,
-                error.to_string(),
-                cx,
-            );
-        }
     }
 
     fn repository_key(&self) -> Option<String> {
@@ -263,7 +247,7 @@ impl AgentsView {
     }
 
     fn reload_runs(&mut self, cx: &mut Context<Self>) {
-        let (Some(key), Some(path)) = (self.repository_key(), self.repository.clone()) else {
+        let Some(path) = self.repository.clone() else {
             return;
         };
         if self.reload.in_flight() {
@@ -272,6 +256,11 @@ impl AgentsView {
         self.reload_generation += 1;
         let backend = self.runs_backend.clone();
         let work: RuntimeFuture<_> = Box::pin(async move {
+            let key = path.to_str().map(str::to_owned).ok_or_else(|| {
+                shared_errors::Error::invalid_agent_run(
+                    shared_errors::InvalidRequestSite::PathNotUtf8,
+                )
+            })?;
             let page = backend.list(key.clone()).await?;
             let run_ids = page.rows().iter().map(|run| run.run_id).collect();
             let metrics = backend.metrics(key.clone(), run_ids).await?;
@@ -576,12 +565,20 @@ impl AgentsView {
                 self.load_artifact_chunk(cx);
             }
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
-            AgentRunAction::NewTask => self.task = Some(AgentTaskDraft::blank()),
+            AgentRunAction::NewTask => {
+                if !self.task_pending() {
+                    self.task = Some(AgentTaskDraft::blank());
+                }
+            }
             AgentRunAction::EditTask(field, text) => self.edit_task(field, text),
             AgentRunAction::SetTaskKind(kind) => self.set_task_kind(kind),
             AgentRunAction::SetReviewTargetKind(mode) => self.set_review_target_kind(mode),
             AgentRunAction::SubmitTask => self.submit_task(cx),
-            AgentRunAction::CloseTask => self.task = None,
+            AgentRunAction::CloseTask => {
+                if !self.task_pending() {
+                    self.task = None;
+                }
+            }
         }
         cx.notify();
     }

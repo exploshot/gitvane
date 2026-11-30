@@ -22,15 +22,13 @@ impl AgentsView {
         );
     }
 
+    pub(super) fn task_pending(&self) -> bool {
+        self.task.as_ref().is_some_and(AgentTaskDraft::is_pending)
+    }
+
     pub(super) fn release_task(&mut self) {
         if let Some(draft) = self.task.as_mut() {
             draft.set_pending(false);
-        }
-    }
-
-    fn close_submitted_task(&mut self) {
-        if self.task.as_ref().is_some_and(AgentTaskDraft::is_pending) {
-            self.task = None;
         }
     }
 
@@ -61,7 +59,7 @@ impl AgentsView {
         };
         draft.set_pending(true);
         let work = self.runs_backend.submit(path, submission);
-        self.begin_agent_run(work, Self::close_submitted_task, Self::release_task, cx);
+        self.begin_agent_run(work, |view| view.task = None, Self::release_task, cx);
     }
 
     fn begin_agent_run(

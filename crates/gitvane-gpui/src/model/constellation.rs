@@ -794,6 +794,7 @@ impl ConstellationSession {
         self.state = AnalysisState::Loading;
         self.streaming = true;
         self.scene = None;
+        self.pending_reveal = None;
     }
 
     pub fn receive(&mut self, pages: &[ReviewAnalysisPage]) {
@@ -869,12 +870,14 @@ impl ConstellationSession {
         self.streaming = false;
         self.state = AnalysisState::Failed;
         self.scene = None;
+        self.pending_reveal = None;
     }
 
     pub fn unlink_load(&mut self) {
         self.streaming = false;
         self.state = AnalysisState::Unlinked;
         self.scene = None;
+        self.pending_reveal = None;
     }
 
     pub fn constellation(&self) -> Option<&Constellation> {
@@ -1042,6 +1045,9 @@ impl ConstellationSession {
     }
 
     fn select(&mut self, unit: usize) -> bool {
+        if self.selected != Some(unit) {
+            self.pending_reveal = None;
+        }
         self.selected = Some(unit);
         let entered = self.enter(unit);
         if let AnalysisState::Ready(constellation) = &mut self.state {

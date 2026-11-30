@@ -27,7 +27,7 @@ use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::Path;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, SqlStore};
-use workspace_runtime::agent_author::{AuthorArtifact, AuthorPublishOutcome, publish_author_run};
+use workspace_runtime::agent_author::publish_author_run;
 use workspace_runtime::agent_environment::{
     AgentHostApprovalStatus, approve_environment_hosts, environment_host_approval,
     environment_status, environment_target, prune_environment, rebuild_environment,
@@ -107,10 +107,10 @@ const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
 const LIST_ABOUT: &str = "List agent runs for this repository";
 const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
-const AUTHOR_ABOUT: &str =
-    "Show the author artifact for a run, or start a Feature author run with --title and --task";
 const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
 const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
+const AUTHOR_ABOUT: &str =
+    "Show the author artifact for a run, or start a Feature author run with --title and --task";
 const UNBORN_HEAD: &str = "the repository has no commits to author against";
 const PUBLISH_ABOUT: &str = "Publish a completed Author run as a local pull request";
 const SESSION_ABOUT: &str = "Show the recorded microVM session";
@@ -332,7 +332,7 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
                 approve_environment_hosts(&environment, &app_data, &approval_store, &digest)?;
             host_approval_output(ENV_APPROVE_HOSTS_COMMAND, &approval)
         }
-        _ => Err(Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into()),
+        _ => Err(command_unsupported()),
     }
 }
 
@@ -393,12 +393,7 @@ pub enum RunCommand {
     },
     #[command(about = AUTHOR_ABOUT)]
     Author {
-        #[arg(
-            value_parser = crate::parse_text,
-            required_unless_present = "title",
-            conflicts_with = "title",
-            help = "Agent run to inspect or control"
-        )]
+        #[arg(value_parser = crate::parse_text, required_unless_present = "title", conflicts_with = "title", help = "Agent run to inspect or control")]
         run_id: Option<String>,
         #[arg(long, value_parser = crate::parse_text, requires = "task", help = AUTHOR_TITLE_HELP)]
         title: Option<String>,
@@ -590,11 +585,11 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
     let store = Arc::new(store::open_peer_sql_store(&root)?);
     let queued_cancel = match &command {
         RunCommand::Resume { run_id, .. } => {
-            admit_run(local, store.as_ref(), run_id_value(run_id.clone())?).await?;
+            admit_run(local, store.as_ref(), run_id.clone()).await?;
             return Err(host_unavailable());
         }
         RunCommand::Cancel { run_id, revision } | RunCommand::Pause { run_id, revision } => {
-            let record = admit_run(local, store.as_ref(), run_id_value(run_id.clone())?).await?;
+            let (_, record) = admit_run(local, store.as_ref(), run_id.clone()).await?;
             let needs_live_handle = record.run.revision == *revision
                 && matches!(
                     (&command, record.run.state),
@@ -722,9 +717,7 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
                 AgentRunOperation::StartAuthor { head, title, instructions: task },
             )
         }
-        RunCommand::Author { run_id: None, .. } => {
-            return Err(Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into());
-        }
+        RunCommand::Author { run_id: None, .. } => return Err(command_unsupported()),
         RunCommand::Publish { run_id } => {
             (PUBLISH_COMMAND, AgentRunOperation::Publish { run_id: run_id_value(run_id)? })
         }
@@ -802,8 +795,8 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
             };
             artifact_output(&chunk, continuation.as_ref())
         }
-        AgentRunResult::Author(artifact) => author_output(&artifact),
-        AgentRunResult::Publish(outcome) => publish_output(&outcome),
+        AgentRunResult::Author(artifact) => debug_output(AUTHOR_COMMAND, &artifact),
+        AgentRunResult::Publish(outcome) => debug_output(PUBLISH_COMMAND, &outcome),
         AgentRunResult::Session(session) => session_output(&session),
         AgentRunResult::Owners(page) => ownership_page_output(page),
         AgentRunResult::OwnerField(result) => owner_field_result_output(result),
@@ -947,20 +940,17 @@ async fn run_with_services_mode(
             run_output(START_COMMAND, &run)
         }
         RunCommand::Show { run_id } => {
-            let run_id = run_id_value(run_id)?;
-            admit_run(local, store.as_ref(), run_id).await?;
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
             let detail = services.detail(run_id, None, None, SHOW_DETAIL_LIMIT).await?;
             bounded_output(SHOW_COMMAND, &detail.run, run_detail_line(&detail))
         }
         RunCommand::Output { run_id } => {
-            let run_id = run_id_value(run_id)?;
-            admit_run(local, store.as_ref(), run_id).await?;
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
             let output = services.read_validated_output(run_id).await?;
             validated_output(&output)
         }
         RunCommand::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
-            let run_id = run_id_value(run_id)?;
-            admit_run(local, store.as_ref(), run_id).await?;
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
             let detail =
                 services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
             bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
@@ -980,8 +970,7 @@ async fn run_with_services_mode(
             replay_output(&replay)
         }
         RunCommand::Artifact { run_id, artifact_id, offset, max_bytes } => {
-            let run_id = run_id_value(run_id)?;
-            admit_run(local, store.as_ref(), run_id).await?;
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
             let chunk =
                 services.read_artifact_chunk(run_id, artifact_id, offset, max_bytes).await?;
             if json {
@@ -1003,21 +992,15 @@ async fn run_with_services_mode(
             };
             artifact_output(&chunk, continuation.as_ref())
         }
-        RunCommand::Author { run_id: None, .. } => {
-            Err(Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into())
-        }
+        RunCommand::Author { run_id: None, .. } => Err(command_unsupported()),
         RunCommand::Author { run_id: Some(run_id), .. } => {
-            let run_id = run_id_value(run_id)?;
-            let record = store.get_agent_run(run_id).await?;
-            if Path::new(&record.run.repository_id) != local.common_directory() {
-                return Err(Error::RepositoryNotInSession { path: None }.into());
-            }
+            let (run_id, _) =
+                admit_run_in(local.common_directory(), store.as_ref(), run_id).await?;
             let artifact = services.get_author_artifact(run_id).await?;
-            author_output(&artifact)
+            debug_output(AUTHOR_COMMAND, &artifact)
         }
         RunCommand::Publish { run_id } => {
-            let run_id = run_id_value(run_id)?;
-            let record = admit_run(local, store.as_ref(), run_id).await?;
+            let (_, record) = admit_run(local, store.as_ref(), run_id).await?;
             let sql = Arc::clone(&store);
             let outcome = local
                 .stack_mutation(
@@ -1036,11 +1019,10 @@ async fn run_with_services_mode(
                     },
                 )
                 .await?;
-            publish_output(&outcome)
+            debug_output(PUBLISH_COMMAND, &outcome)
         }
         RunCommand::Session { run_id } => {
-            let run_id = run_id_value(run_id)?;
-            admit_run(local, store.as_ref(), run_id).await?;
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
             let session = services.get_session_description(run_id).await?;
             session_output(&session)
         }
@@ -1053,22 +1035,16 @@ async fn run_with_services_mode(
             owner_field_output(owners, cursor, field, offset, revision)
         }
         RunCommand::Cancel { run_id, revision } => {
-            let run_id = run_id_value(run_id)?;
-            admit_run(local, store.as_ref(), run_id).await?;
-            let run = services.cancel(run_id, revision).await?;
-            run_output(CANCEL_COMMAND, &run)
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            run_output(CANCEL_COMMAND, &services.cancel(run_id, revision).await?)
         }
         RunCommand::Pause { run_id, revision } => {
-            let run_id = run_id_value(run_id)?;
-            admit_run(local, store.as_ref(), run_id).await?;
-            let run = services.pause(run_id, revision).await?;
-            run_output(PAUSE_COMMAND, &run)
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            run_output(PAUSE_COMMAND, &services.pause(run_id, revision).await?)
         }
         RunCommand::Resume { run_id, revision } => {
-            let run_id = run_id_value(run_id)?;
-            admit_run(local, store.as_ref(), run_id).await?;
-            let run = services.resume(run_id, revision).await?;
-            run_output(RESUME_COMMAND, &run)
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            run_output(RESUME_COMMAND, &services.resume(run_id, revision).await?)
         }
     }
 }
@@ -1105,14 +1081,26 @@ pub(crate) fn host_unavailable() -> Failure {
 async fn admit_run(
     local: &Local,
     store: &SqlStore,
-    run_id: AgentRunId,
-) -> Result<store::AgentRunRecord, Failure> {
+    run_id: String,
+) -> Result<(AgentRunId, store::AgentRunRecord), Failure> {
+    admit_run_in(local.admission()?.common(), store, run_id).await
+}
+
+async fn admit_run_in(
+    common: &Path,
+    store: &SqlStore,
+    run_id: String,
+) -> Result<(AgentRunId, store::AgentRunRecord), Failure> {
+    let run_id = run_id_value(run_id)?;
     let record = store.get_agent_run(run_id).await?;
-    let admission = local.admission()?;
-    if Path::new(&record.run.repository_id) != admission.common() {
+    if Path::new(&record.run.repository_id) != common {
         return Err(Error::RepositoryNotInSession { path: None }.into());
     }
-    Ok(record)
+    Ok((run_id, record))
+}
+
+fn command_unsupported() -> Failure {
+    Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into()
 }
 
 fn remote_unavailable() -> Failure {
@@ -1139,7 +1127,7 @@ pub async fn model_with_store(
         ModelCommand::Pool { run_id } => {
             let run_id = run_id_value(run_id)?;
             let local = local.ok_or_else(host_unavailable)?;
-            admit_run(local, store.as_ref(), run_id).await?;
+            admit_run(local, store.as_ref(), run_id.to_hex()).await?;
             let pool = model_providers::pool_observability(store, run_id).await?;
             let text = pool_text(&pool);
             return bounded_output(POOL_COMMAND, &pool, text);
@@ -1368,12 +1356,11 @@ fn artifact_output(
     bounded_output(ARTIFACT_COMMAND, chunk, text)
 }
 
-fn author_output(artifact: &AuthorArtifact) -> Result<Output, Failure> {
-    bounded_output(AUTHOR_COMMAND, artifact, field(&format!("{artifact:?}")))
-}
-
-fn publish_output(outcome: &AuthorPublishOutcome) -> Result<Output, Failure> {
-    bounded_output(PUBLISH_COMMAND, outcome, field(&format!("{outcome:?}")))
+fn debug_output<T: Serialize + std::fmt::Debug>(
+    name: &'static str,
+    value: &T,
+) -> Result<Output, Failure> {
+    bounded_output(name, value, field(&format!("{value:?}")))
 }
 
 fn session_output(session: &SessionDescription) -> Result<Output, Failure> {

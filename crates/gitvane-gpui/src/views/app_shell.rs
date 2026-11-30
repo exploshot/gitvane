@@ -511,10 +511,27 @@ impl AppShell {
             ReviewEvent::Closed => this.close_review(cx),
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            ReviewEvent::OpenPreview { path, number } => this.preview_review(path, *number, cx),
         })
         .detach();
         self.review = Some(view);
         self.select_page(ShellPage::Review, cx);
+    }
+
+    fn preview_review(&mut self, path: &Path, number: u64, cx: &mut Context<Self>) {
+        let opened =
+            self.tabs.index_of(path).and_then(|index| match &self.tabs.get(index)?.content {
+                TabContent::Open(view) => Some((index, view.clone())),
+                _ => None,
+            });
+        let Some((index, view)) = opened else {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::REVIEW_PREVIEW_REPOSITORY_CLOSED, None, cx)
+            });
+            return;
+        };
+        self.select_tab(index, cx);
+        view.update(cx, |view, cx| view.open_preview(number, cx));
     }
 
     fn close_review(&mut self, cx: &mut Context<Self>) {

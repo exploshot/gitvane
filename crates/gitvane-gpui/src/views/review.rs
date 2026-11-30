@@ -9,7 +9,7 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle,
     SharedString, WeakEntity, Window, point, px,
 };
-use shared_errors::{Error, ReviewCaptureRejection};
+use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
 use crate::atoms::{SearchInput, split_pane_handle};
 use crate::copy;
@@ -21,7 +21,7 @@ use crate::model::{
     DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel, ProviderReviewModel,
     Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
     ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
-    ownership_window_start,
+    ownership_window_start, patch_download_name,
 };
 use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines, visible_rows};
 use crate::molecules::{CardReview, GapAction};
@@ -31,6 +31,7 @@ use crate::organisms::{
     ReviewSubmitDialog, ReviewWorkspace, VerdictControl, diff_viewer, node_canvas,
     review_submit_dialog, review_workspace, step_hunk,
 };
+use crate::picker::picked_save_path;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
@@ -42,7 +43,10 @@ pub enum ReviewEvent {
     Closed,
     OpenRepository,
     OpenReview(ReviewTarget),
+    OpenPreview { path: PathBuf, number: u64 },
 }
+
+const PATCH_EXPORT_OPERATION: &str = "export_patch";
 
 fn requires_linked_repository(error: &Error) -> bool {
     matches!(
@@ -67,6 +71,8 @@ pub struct ReviewView {
     side: SplitLayout,
     drag: Option<SplitDrag>,
     loading: bool,
+    linked_path: Option<PathBuf>,
+    credential_pending: bool,
     overflow_open: bool,
     mode: ReviewMode,
     constellation: ConstellationSession,
@@ -110,6 +116,8 @@ impl ReviewView {
             side: SplitLayout::new(SplitSide::ReviewSide),
             drag: None,
             loading: false,
+            linked_path: None,
+            credential_pending: false,
             overflow_open: false,
             mode: ReviewMode::Files,
             constellation: ConstellationSession::default(),
@@ -181,6 +189,12 @@ impl ReviewView {
                     if view.model.admits(generation) {
                         view.loading = false;
                     }
+                    view.credential_pending = matches!(
+                        &outcome,
+                        Err(Error::CredentialStoreUnavailable {
+                            reason: CredentialStoreUnavailableReason::PromptPending
+                        })
+                    );
                     match outcome {
                         Ok(detail) => {
                             let diagnostics: Vec<String> = detail
@@ -518,15 +532,18 @@ impl ReviewView {
                     if view.model.admits(generation) {
                         match outcome {
                             Ok(Some(path)) => {
+                                view.linked_path = Some(path.clone());
                                 view.load_review_hotspots(path.clone(), cx);
                                 view.load_review_stack(path.clone(), cx);
                                 view.load_ownership_gaps(path, cx);
                             }
                             Ok(None) => {
+                                view.linked_path = None;
                                 view.stack = ReviewStackNav::Unlinked;
                                 view.ownership.reset();
                             }
                             Err(error) => {
+                                view.linked_path = None;
                                 view.stack = ReviewStackNav::Failed;
                                 view.ownership.reset();
                                 view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
@@ -1206,6 +1223,53 @@ impl ReviewView {
         self.open_url_or_report(Some(url), copy::REVIEW_CHECK_OPEN_FAILED, cx);
     }
 
+    fn preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.linked_path.clone() {
+            cx.emit(ReviewEvent::OpenPreview { path, number: self.model.target().number });
+        }
+    }
+
+    fn download_patch(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.model.selected_file() else {
+            return;
+        };
+        let Some(patch) = file.patch.clone() else {
+            return;
+        };
+        let name = patch_download_name(&file.path);
+        let directory = match &self.linked_path {
+            Some(path) => path.clone(),
+            None => match std::env::current_dir() {
+                Ok(directory) => directory,
+                Err(error) => {
+                    let error = Error::Repo {
+                        operation: PATCH_EXPORT_OPERATION,
+                        path: None,
+                        detail: error.to_string(),
+                    };
+                    return self.report(copy::REVIEW_PATCH_EXPORT_FAILED, &error, cx);
+                }
+            },
+        };
+        let picked = cx.prompt_for_new_path(&directory, Some(&name));
+        let runtime = self.runtime.clone();
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Some(destination) = picked_save_path(picked, &messages, cx).await else {
+                return;
+            };
+            let writing = runtime.export_text(destination, patch);
+            let outcome = track(&jobs, &messages, copy::JOB_EXPORTING_PATCH, writing, cx).await;
+            if let (Err(error), Some(view)) = (outcome, this.upgrade()) {
+                view.update(cx, |view, cx| {
+                    view.report(copy::REVIEW_PATCH_EXPORT_FAILED, &error, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
     fn open_provider(&self, cx: &mut Context<Self>) {
         let url = self.model.request().map(|request| request.web_url.as_str());
         self.open_url_or_report(url, copy::REVIEW_OPEN_FAILED, cx);
@@ -1266,6 +1330,8 @@ impl ReviewView {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.web_url.clone()));
                 }
             }
+            ReviewAction::Preview => self.preview(cx),
+            ReviewAction::DownloadPatch => self.download_patch(cx),
             ReviewAction::SetOverflow(open) => self.overflow_open = open,
             ReviewAction::SelectFile(index) => self.select(index, cx),
             ReviewAction::ToggleDirectory(path) => {
@@ -1552,6 +1618,9 @@ impl Render for ReviewView {
                 marks_saving: self.saving_marks,
                 reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(),
+                preview_block: self.linked_path.is_none().then_some(copy::REVIEW_PREVIEW_UNLINKED),
+                patch_block: self.model.patch_block(),
+                credential_pending: self.credential_pending,
                 diff_focused: self.diff_focused,
                 verdicts: &verdicts,
                 side: ReviewSide {

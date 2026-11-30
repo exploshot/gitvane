@@ -167,6 +167,7 @@ pub struct PreviewModel {
     body: Option<PreviewBody>,
     busy: bool,
     sequence: u64,
+    requested: Option<u64>,
 }
 
 impl PreviewModel {
@@ -189,6 +190,18 @@ impl PreviewModel {
         self.body = None;
         self.busy = false;
         self.sequence += 1;
+    }
+
+    pub fn request(&mut self, number: u64) {
+        self.requested = Some(number);
+    }
+
+    pub fn take_requested(&mut self) -> Option<u64> {
+        self.requested.take()
+    }
+
+    pub fn has_target(&self, number: u64) -> bool {
+        self.targets.contains_key(&number)
     }
 
     pub fn sequence(&self) -> u64 {

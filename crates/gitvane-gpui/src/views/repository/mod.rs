@@ -4433,9 +4433,9 @@ impl RepositoryView {
             .children(blame_card);
         match self.source.path() {
             Some(path) if history && self.source.open_editor() => {
-                let on_save = Self::view_action(&cx.entity(), Self::save_source);
-                let on_cancel = Self::view_action(&cx.entity(), Self::cancel_source);
-                let on_reload = Self::view_action(&cx.entity(), Self::open_source);
+                let on_save = Self::view_action(&entity, Self::save_source);
+                let on_cancel = Self::view_action(&entity, Self::cancel_source);
+                let on_reload = Self::view_action(&entity, Self::open_source);
                 source_editor(SourceEditor {
                     path,
                     input: self.source_input(),
@@ -4932,10 +4932,7 @@ impl RepositoryView {
                     });
                 })
             },
-            run: {
-                let entity = entity.clone();
-                Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.run_code_search(cx)))
-            },
+            run: Self::view_action(&entity, Self::run_code_search),
             reveal: {
                 let entity = entity.clone();
                 Rc::new(move |sha: &str, cx: &mut App| {
@@ -4953,10 +4950,7 @@ impl RepositoryView {
                 &code_handlers,
             )
         });
-        let compare_run: CompareRun = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.run_compare_form(cx)))
-        };
+        let compare_run: CompareRun = Self::view_action(&entity, Self::run_compare_form);
         let compare_panel = self.compare_form.is_open().then(|| {
             compare_form_panel(
                 self.compare_input(CompareField::Old, cx),
@@ -5000,20 +4994,15 @@ impl RepositoryView {
         };
         let branch_edit = self.draft_edit_handler(cx);
         let branch_action = self.management_handler(cx);
-        let on_insights_toggle: InsightsToggleAction = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_insights(cx)))
-        };
+        let on_insights_toggle: InsightsToggleAction =
+            Self::view_action(&entity, Self::toggle_insights);
         let on_insight_pick: BinPick = {
             let entity = entity.clone();
             Rc::new(move |bin: usize, cx: &mut App| {
                 entity.update(cx, |view, cx| view.pick_insight_bin(bin, cx))
             })
         };
-        let on_insight_clear: InsightsClear = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.clear_insights(cx)))
-        };
+        let on_insight_clear: InsightsClear = Self::view_action(&entity, Self::clear_insights);
         let insights = Some(GraphInsightsProps {
             state: &self.graph_insights,
             on_toggle: &on_insights_toggle,

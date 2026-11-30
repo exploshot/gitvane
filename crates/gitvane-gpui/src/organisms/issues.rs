@@ -138,10 +138,7 @@ fn issue_table(
                 .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
                     context(index, event.position, cx)
                 })
-                .on_hover({
-                    let hover = keyed_hover(on_hover, &entry.hover_key);
-                    move |hovered, window, cx| hover(hovered, window, cx)
-                });
+                .on_hover(keyed_hover(on_hover, &entry.hover_key));
             let panel = card.filter(|card| card.index == index).map(|card| {
                 let content = issue_hovercard(&CardView::tracker(card.view, card.issue));
                 hovercard_host(

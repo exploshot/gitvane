@@ -87,7 +87,7 @@ pub fn blame_cell(cell: BlameCell) -> Div {
                 .h_full()
                 .gap(px(theme::BLAME_GAP_PX))
                 .when(highlighted, |cell| cell.bg(accent(theme::BLAME_HIGHLIGHT_OPACITY)))
-                .on_hover(move |entered, window, cx| hover(entered, window, cx))
+                .on_hover(hover)
                 .child(
                     div()
                         .flex_none()

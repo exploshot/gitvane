@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
-use crate::element_ids::{DROPDOWN_TRIGGER_ID, HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ESCAPE, KEY_UP};
+use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ESCAPE, KEY_UP};
 use crate::theme;
 
 pub type DismissHandler = Rc<dyn Fn(&mut App)>;

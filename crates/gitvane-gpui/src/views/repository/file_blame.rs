@@ -1,4 +1,3 @@
-use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::prelude::*;
@@ -12,9 +11,7 @@ use crate::atoms::{ClickHandler, HoverHandler};
 use crate::copy;
 use crate::model::times::epoch_seconds;
 use crate::model::{Before, DiffMode, InspectionEffect};
-use crate::molecules::{
-    BlameHovercard, HashAction, IssueHover, IssueOpen, blame_hovercard, hovercard_host,
-};
+use crate::molecules::{BlameHovercard, blame_hovercard, hovercard_host};
 use crate::organisms::DetailIntent;
 use crate::theme;
 
@@ -112,8 +109,11 @@ impl RepositoryView {
     }
 
     fn blame_before(&mut self, before: Before, cx: &mut Context<Self>) {
-        self.dismiss_blame_card();
+        let was_file = self.diff.mode() == DiffMode::File;
         self.diff.set_mode(DiffMode::File);
+        if let Some((path, revision)) = self.revision_file().filter(|_| !was_file) {
+            self.load_file_view(path, revision, cx);
+        }
         self.load_blame(before, cx);
     }
 
@@ -143,24 +143,7 @@ impl RepositoryView {
                 entity.update(cx, |this, cx| this.hover_blame_card(&sha, *hovered, pointer, cx))
             })
         };
-        let on_copy: HashAction = {
-            let entity = entity.clone();
-            Rc::new(move |text: &str, cx: &mut App| {
-                entity.update(cx, |this, cx| this.copy_card_text(text, cx))
-            })
-        };
-        let on_issue: IssueOpen = {
-            let entity = entity.clone();
-            Rc::new(move |key: &str, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |this, cx| this.open_issue_card(key, pointer, cx))
-            })
-        };
-        let on_issue_hover: IssueHover = {
-            let entity = entity.clone();
-            Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |this, cx| this.hover_pill_card(key, entered, pointer, cx))
-            })
-        };
+        let (on_copy, on_issue, on_issue_hover) = self.card_actions(&entity);
         let on_show: ClickHandler = {
             let entity = entity.clone();
             Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -170,13 +153,11 @@ impl RepositoryView {
                 })
             })
         };
-        let on_before: Option<ClickHandler> = commit.before.clone().map(|before| {
+        let on_before = commit.before.clone().map(|before| -> ClickHandler {
             let entity = entity.clone();
-            let handler: ClickHandler =
-                Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    entity.update(cx, |this, cx| this.blame_before(before.clone(), cx))
-                });
-            handler
+            Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                entity.update(cx, |this, cx| this.blame_before(before.clone(), cx))
+            })
         });
         let panel = blame_hovercard(BlameHovercard {
             commit,

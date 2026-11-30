@@ -106,7 +106,7 @@ pub use ci_tables::{ci_check_rows, ci_check_table, ci_slow_rows, ci_slow_table};
 pub use code_search_hit::code_search_hit;
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
-pub use commit_hovercard::{CommitHovercard, commit_hovercard, issue_key, issue_pill};
+pub use commit_hovercard::{CommitHovercard, commit_hovercard, copy_target, issue_key, issue_pill};
 pub use commit_row::{
     BranchNameDraft, CommitRowHandlers, CommitRowState, author_text, branch_name_field, commit_row,
     sha_text, subject_text, when_text,

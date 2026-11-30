@@ -86,11 +86,11 @@ use crate::model::{
 use crate::model::{ComposerAction, ComposerTab, Unavailable};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
-    DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction, HashAction,
-    InsightsToggleAction, IssueHover, IssueOpen, OverflowItem, OverflowMenu, RowContext, Segment,
-    Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
-    file_selector, find_bar, find_key, hunk_actions, labelled_action, menu_row, overflow_menu,
-    segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
+    DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction, InsightsToggleAction,
+    OverflowItem, OverflowMenu, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel,
+    centre_bar, centre_tab, choice_row, dropdown_host, file_selector, find_bar, find_key,
+    hunk_actions, labelled_action, menu_row, overflow_menu, segmented_control, switcher_button,
+    switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, ChoiceAction, CloseAction, CodeSearchHandlers,
@@ -4375,12 +4375,7 @@ impl RepositoryView {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_blame(cx)))
         };
-        let on_blame_hover: IssueHover = {
-            let entity = entity.clone();
-            Rc::new(move |sha: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_blame_card(sha, entered, pointer, cx))
-            })
-        };
+        let on_blame_hover = Self::hover_action(&entity, Self::hover_blame_card);
         let blame_card = self.blame_card_host(cx);
         let on_navigate: ChoiceAction<String> = {
             let entity = entity.clone();
@@ -4896,12 +4891,7 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.toggle_menu(sha, cx));
             })
         };
-        let on_branch_hover: CardHover = {
-            let entity = entity.clone();
-            Rc::new(move |id: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_branch_card(id, entered, pointer, cx));
-            })
-        };
+        let on_branch_hover: CardHover = Self::hover_action(&entity, Self::hover_branch_card);
         let on_commit_focus: CommitFocus = {
             let entity = entity.clone();
             Rc::new(move |sha: &str, entered: bool, cx: &mut App| {
@@ -5026,34 +5016,12 @@ impl RepositoryView {
         let card = self.commit_card_view();
         let branch = self.branch_card_view();
         let pill = self.issue_pill_card();
-        let on_issue: IssueOpen = {
-            let entity = entity.clone();
-            Rc::new(move |key: &str, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.open_issue_card(key, pointer, cx));
-            })
-        };
-        let on_issue_hover: IssueHover = {
-            let entity = entity.clone();
-            Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_pill_card(key, entered, pointer, cx));
-            })
-        };
-        let on_card_hover: CardHover = {
-            let entity = entity.clone();
-            Rc::new(move |sha: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_commit_card(sha, entered, pointer, cx));
-            })
-        };
+        let (on_card_copy, on_issue, on_issue_hover) = self.card_actions(&entity);
+        let on_card_hover: CardHover = Self::hover_action(&entity, Self::hover_commit_card);
         let on_card_dismiss: DismissHandler = {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| {
                 entity.update(cx, |view, cx| view.dismiss_commit_card(cx));
-            })
-        };
-        let on_card_copy: HashAction = {
-            let entity = entity.clone();
-            Rc::new(move |text: &str, cx: &mut App| {
-                entity.update(cx, |view, cx| view.copy_card_text(text, cx));
             })
         };
         let branch_edit = self.draft_edit_handler(cx);

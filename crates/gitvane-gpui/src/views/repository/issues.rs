@@ -4,9 +4,7 @@ use std::time::SystemTime;
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
-use gpui::{
-    App, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Stateful, div,
-};
+use gpui::{App, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div};
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind};
@@ -437,13 +435,9 @@ impl RepositoryView {
             }),
         };
         let entity = cx.entity();
-        let context_entity = entity.clone();
-        let on_hover: CardHover =
-            Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_issue_card(key, entered, pointer, cx))
-            });
+        let on_hover: CardHover = Self::hover_action(&entity, Self::hover_issue_card);
         let on_context: IssueContext = Rc::new(move |index, position, cx| {
-            context_entity.update(cx, |view, cx| view.open_issue_menu(index, position, cx))
+            entity.update(cx, |view, cx| view.open_issue_menu(index, position, cx))
         });
         issues_panel(props, &self.issues_handler(cx), &on_hover, &on_context)
     }

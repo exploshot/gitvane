@@ -45,15 +45,10 @@ fn person(name: &SharedString, email: &SharedString) -> Div {
         .child(div().text_color(rgb(palette.text_muted)).child(email.clone()))
 }
 
-fn copy_target(text: &str, on_copy: &HashAction) -> impl IntoElement {
+pub fn copy_target(selector: String, text: &str, on_copy: &HashAction) -> impl IntoElement {
     let action = std::rc::Rc::clone(on_copy);
     let target = text.to_owned();
-    hash_copy_button(
-        SharedString::from(commit_card_copy_selector(text)),
-        text,
-        IconName::Copy,
-        move |_, _, cx| action(&target, cx),
-    )
+    hash_copy_button(selector.into(), text, IconName::Copy, move |_, _, cx| action(&target, cx))
 }
 
 pub fn issue_key(summary: &str, binding: ReferenceBinding) -> Option<SharedString> {
@@ -106,7 +101,7 @@ fn oid_line(sha: &str, on_copy: &HashAction) -> Div {
         .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .child(div().min_w_0().child(SharedString::from(sha.to_owned())))
-        .child(copy_target(sha, on_copy))
+        .child(copy_target(commit_card_copy_selector(sha), sha, on_copy))
 }
 
 fn parents(card: &CommitCardView, on_copy: &HashAction) -> Div {

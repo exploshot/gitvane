@@ -416,6 +416,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn close(&mut self) {
         self.gate.begin();
+        self.loading = false;
     }
 
     pub fn body(&self) -> Option<&RepositoryPullRequestsBody> {

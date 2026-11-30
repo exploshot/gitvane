@@ -24,10 +24,12 @@ use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::{AccountRegistryMutation, SqlStore};
-use workspace_runtime::agent_author::{AuthorArtifact, AuthorPublishOutcome, publish_author_run};
+use workspace_runtime::agent_author::{
+    AuthorArtifact, AuthorPublishOutcome, author_run_request, publish_author_run,
+};
 use workspace_runtime::agent_environment::{
     AgentHostApprovalStatus, approve_environment_hosts, environment_host_approval,
     environment_status, environment_target, prune_environment, rebuild_environment,
@@ -107,7 +109,11 @@ const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
 const LIST_ABOUT: &str = "List agent runs for this repository";
 const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
-const AUTHOR_ABOUT: &str = "Show the author artifact for a run";
+const AUTHOR_ABOUT: &str =
+    "Show the author artifact for a run, or start a Feature author run with --title and --task";
+const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
+const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
+const UNBORN_HEAD: &str = "the repository has no commits to author against";
 const PUBLISH_ABOUT: &str = "Publish a completed Author run as a local pull request";
 const SESSION_ABOUT: &str = "Show the recorded microVM session";
 const OWNERS_ABOUT: &str = "List agent worktree ownership";
@@ -388,8 +394,17 @@ pub enum RunCommand {
     },
     #[command(about = AUTHOR_ABOUT)]
     Author {
-        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
-        run_id: String,
+        #[arg(
+            value_parser = crate::parse_text,
+            required_unless_present = "title",
+            conflicts_with = "title",
+            help = "Agent run to inspect or control"
+        )]
+        run_id: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "task", help = AUTHOR_TITLE_HELP)]
+        title: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "title", help = AUTHOR_TASK_HELP)]
+        task: Option<String>,
     },
     #[command(about = PUBLISH_ABOUT)]
     Publish {
@@ -523,6 +538,12 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
     let Target::Local(local) = target else {
         return run_remote(command, target, json).await;
     };
+    let command = match command {
+        RunCommand::Author { run_id: None, title: Some(title), task: Some(task) } => {
+            author_start(local, &title, &task).await?
+        }
+        command => command,
+    };
     if matches!(
         &command,
         RunCommand::Start { .. }
@@ -610,6 +631,19 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         }
         _ => None,
     };
+    let services = headless_services(local, &store, root)?;
+    if let (Some(record), RunCommand::Cancel { revision, .. }) = (queued_cancel, &command) {
+        let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
+        return run_output(CANCEL_COMMAND, &run);
+    }
+    run_with_services_mode(command, local, store, &services, json).await
+}
+
+fn headless_services(
+    local: &Local,
+    store: &Arc<SqlStore>,
+    root: PathBuf,
+) -> Result<RunServices, Failure> {
     let registry = store.load_configured_account_registry()?;
     let leases =
         agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
@@ -618,7 +652,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
     let services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(
             local.scope(),
-            Arc::clone(&store),
+            Arc::clone(store),
             GitScheduler::new(Default::default())?,
             Arc::new(leases),
             DEFAULT_RUN_CAPACITY,
@@ -627,7 +661,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
     } else {
         RunServices::new_isolated(
             local.scope(),
-            Arc::clone(&store),
+            Arc::clone(store),
             GitScheduler::new(Default::default())?,
             Arc::new(leases),
             DEFAULT_RUN_CAPACITY,
@@ -635,11 +669,23 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         )?
     }
     .with_history_root(root);
-    if let (Some(record), RunCommand::Cancel { revision, .. }) = (queued_cancel, &command) {
-        let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
-        return run_output(CANCEL_COMMAND, &run);
-    }
-    run_with_services_mode(command, local, store, &services, json).await
+    Ok(services)
+}
+
+async fn author_start(local: &Local, title: &str, task: &str) -> Result<RunCommand, Failure> {
+    let root = data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&root)?);
+    let services = headless_services(local, &store, root)?;
+    let head = local
+        .read(ReadOperation::Status {})
+        .await?
+        .into_status()?
+        .head_sha
+        .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD.to_owned() })?;
+    let request = author_run_request(&services, &repository_path(local)?, &head, title, task)?;
+    let request = serde_json::to_string(&request)
+        .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    Ok(RunCommand::Start { request, model: None })
 }
 
 fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
@@ -692,8 +738,11 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
                 max_bytes,
             },
         ),
-        RunCommand::Author { run_id } => {
+        RunCommand::Author { run_id: Some(run_id), .. } => {
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
+        }
+        RunCommand::Author { run_id: None, .. } => {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into());
         }
         RunCommand::Publish { run_id } => {
             (PUBLISH_COMMAND, AgentRunOperation::Publish { run_id: run_id_value(run_id)? })
@@ -973,7 +1022,10 @@ async fn run_with_services_mode(
             };
             artifact_output(&chunk, continuation.as_ref())
         }
-        RunCommand::Author { run_id } => {
+        RunCommand::Author { run_id: None, .. } => {
+            Err(Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into())
+        }
+        RunCommand::Author { run_id: Some(run_id), .. } => {
             let run_id = run_id_value(run_id)?;
             let record = store.get_agent_run(run_id).await?;
             if Path::new(&record.run.repository_id) != local.common_directory() {

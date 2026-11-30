@@ -28,7 +28,7 @@ pub(crate) struct LoadedExecution {
     pub(crate) version: RecordVersion,
 }
 
-pub(crate) fn rejected(reason: FlowRejection) -> Error {
+fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
 }
 

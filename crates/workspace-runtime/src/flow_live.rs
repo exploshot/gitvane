@@ -1434,7 +1434,8 @@ impl LiveFlowRunner {
             && execution.state != FlowExecutionState::Completed
             && current.kind != FlowNodeType::DeliveryCleanup;
         for entry in &execution.nodes {
-            for id in entry.run_ids() {
+            for node_run in &entry.runs {
+                let id = &node_run.run_id;
                 let mut run = match self.runs.get(AgentRunId::try_from(id.clone())?).await {
                     Ok(run) => run,
                     Err(error @ Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {
@@ -1453,6 +1454,16 @@ impl LiveFlowRunner {
                     }
                     Err(error) => return Err(error),
                 };
+                let undelivered = match node_run.role {
+                    FlowNodeRunRole::Author => node_run.local_pull_request_id.is_none(),
+                    FlowNodeRunRole::Reviewer => {
+                        matches!(run.state, RunState::Failed | RunState::Cancelled)
+                    }
+                    FlowNodeRunRole::Planner => false,
+                };
+                if undelivered {
+                    continue;
+                }
                 if retain_local_tasks && run.kind == RunKind::LocalTask {
                     match (run.state, run.disposition) {
                         (RunState::Idle, _)

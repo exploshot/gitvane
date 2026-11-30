@@ -18,7 +18,6 @@ pub const FLOWS_IMPORT_TEXT_PLACEHOLDER: &str = "Paste flow YAML";
 pub const FLOWS_IMPORT_FILE: &str = "Choose file";
 pub const FLOW_CREATE: &str = "Create";
 pub const FLOWS_IMPORT_PROMPT: &str = "Import flow";
-pub const FLOWS_PICK_FAILED: &str = "File picker unavailable";
 pub const FLOW_DIALOG_CANCEL: &str = "Cancel";
 pub const FLOW_DUPLICATE: &str = "Duplicate";
 pub const FLOW_ARCHIVE: &str = "Archive";

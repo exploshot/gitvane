@@ -100,7 +100,7 @@ fn local_row(record: &LocalPullRequest) -> LocalRowView {
         LocalPullRequestState::Merged => copy::REPO_PR_LOCAL_MERGED,
     };
     LocalRowView {
-        key: format!("{REPO_PR_ROW_PREFIX}{}", record.id.as_str()),
+        id: record.id.as_str().to_owned(),
         title: record.title.clone(),
         reference: format!("{}{}{}", record.id.as_str(), copy::REPO_PR_LOCAL_SEPARATOR, state),
         revision: record.revision,
@@ -109,7 +109,7 @@ fn local_row(record: &LocalPullRequest) -> LocalRowView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalRowView {
-    pub key: String,
+    pub id: String,
     pub title: String,
     pub reference: String,
     pub revision: u64,

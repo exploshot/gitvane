@@ -11,8 +11,7 @@ use super::{DiffSlot, RepositoryState, RepositoryView};
 use crate::atoms::split_gutter;
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_DETAIL_SPLIT_HANDLE_ID, REPO_PR_ROW_PREFIX, REVIEW_SIDE_HANDLE_ID,
-    REVIEW_TREE_HANDLE_ID,
+    REPO_PR_DETAIL_SPLIT_HANDLE_ID, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID,
 };
 use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
 use crate::messages::MessageSeverity;
@@ -50,12 +49,7 @@ impl RepositoryView {
         self.local_review.record().map(|record| SharedString::from(record.title.clone()))
     }
 
-    pub(super) fn open_local_review(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(id) = key.strip_prefix(REPO_PR_ROW_PREFIX).map(str::to_owned) else {
-            let error = Error::Validation { reason: copy::LOCAL_REVIEW_MISSING.to_owned() };
-            self.report_operation_error(copy::LOCAL_REVIEW_LOAD_FAILED, &error, cx);
-            return;
-        };
+    pub(super) fn open_local_review(&mut self, id: String, cx: &mut Context<Self>) {
         self.review_diff.reset();
         self.local_review.open(id);
         self.reload_local_review(cx);

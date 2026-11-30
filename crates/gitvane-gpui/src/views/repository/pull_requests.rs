@@ -82,7 +82,7 @@ impl RepositoryView {
                 self.repository_pull_requests.local_form_mut().pick(field, branch);
             }
             RepositoryPullRequestsAction::Bar(action) => self.pull_request_bar_action(action, cx),
-            RepositoryPullRequestsAction::OpenLocal(key) => self.open_local_review(&key, cx),
+            RepositoryPullRequestsAction::OpenLocal(id) => self.open_local_review(id, cx),
         }
         cx.notify();
     }

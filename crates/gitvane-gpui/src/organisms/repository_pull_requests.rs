@@ -68,7 +68,7 @@ fn local_row(
         local_row_body(row),
         id,
         true,
-        action_click(on_action, RepositoryPullRequestsAction::OpenLocal(row.key.clone())),
+        action_click(on_action, RepositoryPullRequestsAction::OpenLocal(row.id.clone())),
     )
     .debug_selector(move || selector.to_string())
 }

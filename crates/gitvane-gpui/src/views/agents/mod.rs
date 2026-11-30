@@ -6,8 +6,8 @@ use std::time::{Instant, SystemTime};
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Render, ScrollHandle,
-    Stateful, WeakEntity, Window, div,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, Stateful, WeakEntity,
+    Window, div,
 };
 
 use super::settings::report_to;
@@ -35,6 +35,7 @@ use crate::organisms::{
     agent_run_inspector, agent_run_list, flow_decision_confirmation, flow_rail, flow_run_dialog,
     flow_side_panel, flow_workspace,
 };
+use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT};
 use crate::theme;
@@ -807,40 +808,35 @@ impl AgentsView {
 
     fn pick_import(&mut self, cx: &mut Context<Self>) {
         self.model.set_pending(true);
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(copy::FLOWS_IMPORT_PROMPT.into()),
-        });
+        let picked = cx.prompt_for_paths(file_options(copy::FLOWS_IMPORT_PROMPT, false));
         let (backend, jobs, messages) =
             (self.backend.clone(), self.jobs.clone(), self.messages.clone());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome: Result<Option<String>, (&'static str, String)> = async {
-                let paths = picked
+            let outcome = match picked_paths(picked, &messages, cx).await.into_iter().next() {
+                Some(path) => Some(
+                    track(
+                        &jobs,
+                        &messages,
+                        copy::JOB_READING_FLOW_FILE,
+                        backend.read_file(path),
+                        cx,
+                    )
                     .await
-                    .map_err(|error| (copy::FLOWS_PICK_FAILED, error.to_string()))?
-                    .map_err(|error| (copy::FLOWS_PICK_FAILED, error.to_string()))?;
-                let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else {
-                    return Ok(None);
-                };
-                track(&jobs, &messages, copy::JOB_READING_FLOW_FILE, backend.read_file(path), cx)
-                    .await
-                    .map(Some)
-                    .map_err(|error| (copy::FLOWS_IMPORT_FAILED, error.to_string()))
-            }
-            .await;
+                    .map_err(|error| (copy::FLOWS_IMPORT_FAILED, error.to_string())),
+                ),
+                None => None,
+            };
             let Some(view) = this.upgrade() else {
                 return;
             };
             view.update(cx, |view, cx| {
                 view.model.set_pending(false);
                 match outcome {
-                    Ok(Some(text)) if view.model.importing() => {
+                    Some(Ok(text)) if view.model.importing() => {
                         view.model.set_text(FlowField::ImportText, text);
                     }
-                    Ok(Some(_) | None) => {}
-                    Err((failure, reason)) => report_to(
+                    Some(Ok(_)) | None => {}
+                    Some(Err((failure, reason))) => report_to(
                         &view.messages,
                         copy::FLOWS_ACTION_GROUP,
                         MessageKind::FlowLibraryFailed,

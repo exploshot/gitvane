@@ -1092,7 +1092,7 @@ async fn previous_connection_at_origin(
     Ok(previous)
 }
 
-fn issue_prefix(issue_id: &str) -> Result<&str, Error> {
+pub fn issue_prefix(issue_id: &str) -> Result<&str, Error> {
     issue_tracker::validate_issue_id(issue_id)?;
     let (prefix, _) = issue_id.split_once('-').ok_or_else(|| invalid(INVALID_ISSUE_KEY))?;
     Ok(prefix)

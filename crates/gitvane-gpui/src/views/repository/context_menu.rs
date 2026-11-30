@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent,
-    PathPromptOptions, Pixels, Point, SharedString, Size, WeakEntity, Window, px,
+    AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, Point,
+    SharedString, Size, WeakEntity, Window, px,
 };
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
@@ -30,7 +30,7 @@ use crate::model::{
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
 };
-use crate::picker::picked_paths;
+use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
@@ -358,12 +358,7 @@ impl RepositoryView {
     }
 
     fn apply_patch_file(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(copy::MENU_APPLY_PATCH.into()),
-        });
+        let picked = cx.prompt_for_paths(file_options(copy::MENU_APPLY_PATCH, false));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

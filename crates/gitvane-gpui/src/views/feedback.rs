@@ -164,7 +164,7 @@ impl FeedbackView {
         if self.form.pending() != FeedbackPending::Idle || self.form.attachment_slots() == 0 {
             return;
         }
-        let picked = cx.prompt_for_paths(file_options(copy::FEEDBACK_IMAGE_PROMPT));
+        let picked = cx.prompt_for_paths(file_options(copy::FEEDBACK_IMAGE_PROMPT, true));
         let slots = self.form.attachment_slots();
         let (messages, jobs, handle) =
             (self.messages.clone(), self.jobs.clone(), self.handle.clone());

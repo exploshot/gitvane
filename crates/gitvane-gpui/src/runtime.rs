@@ -185,7 +185,6 @@ const GRAPH_POSITION_UNRESOLVED: &str =
     "the selected date range has no commit at its first position";
 const ISSUE_PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
-const ISSUE_KEY_SEPARATOR: char = '-';
 const EXPORT_OPERATION: &str = "export_text";
 const READ_PATCH_OPERATION: &str = "read_patch_file";
 const PATCH_FILE_NOT_REGULAR: &str = "the patch source is not a regular file";
@@ -231,9 +230,7 @@ async fn open_tracked_issue(
 }
 
 fn key_connection(bindings: &[RepositoryTrackerBinding], issue_id: &str) -> Result<String> {
-    let (prefix, _) = issue_id
-        .split_once(ISSUE_KEY_SEPARATOR)
-        .ok_or_else(|| Error::Validation { reason: ISSUE_PREFIX_UNBOUND.to_owned() })?;
+    let prefix = gitvane_core::issue_trackers::issue_prefix(issue_id)?;
     let mut linked =
         bindings.iter().filter(|binding| binding.prefixes.iter().any(|known| known == prefix));
     match (linked.next(), linked.next()) {

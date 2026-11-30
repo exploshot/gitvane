@@ -16,13 +16,8 @@ pub fn directory_options(prompt: &'static str) -> PathPromptOptions {
     }
 }
 
-pub fn file_options(prompt: &'static str) -> PathPromptOptions {
-    PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: true,
-        prompt: Some(prompt.into()),
-    }
+pub fn file_options(prompt: &'static str, multiple: bool) -> PathPromptOptions {
+    PathPromptOptions { files: true, directories: false, multiple, prompt: Some(prompt.into()) }
 }
 
 async fn settled<Value, Inner: Display, Outer: Display>(

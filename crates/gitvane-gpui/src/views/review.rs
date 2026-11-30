@@ -194,6 +194,7 @@ impl ReviewView {
         self.loading = true;
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             self.loading = false;
+            self.model.fail(generation);
             return;
         };
         let loading = self.runtime.provider_review(repository, self.model.target().number);

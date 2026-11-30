@@ -1,7 +1,7 @@
 use git_engine::{
     AdvanceLocalPullRequestHeadOutcome, AgentWorktreeIdentity, CreateLocalPullRequestOutcome,
     GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
-    OpenLocalPullRequestOutcome,
+    MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, OpenLocalPullRequestOutcome,
 };
 use std::path::PathBuf;
 
@@ -195,7 +195,7 @@ impl AuthorPublishGit for GitAuthor {
 
 fn validate_author_title(title: &str) -> Result<()> {
     if title.trim().is_empty()
-        || title.len() > MAX_AUTHOR_TITLE_BYTES
+        || title.len() > MAX_LOCAL_PULL_REQUEST_TITLE_BYTES
         || title.chars().any(char::is_control)
     {
         return Err(invalid_task_ref());
@@ -205,6 +205,9 @@ fn validate_author_title(title: &str) -> Result<()> {
 
 pub fn author_task_ref(target_sha: &str, title: &str) -> Result<String> {
     validate_oid(target_sha)?;
+    if title.len() > MAX_AUTHOR_TITLE_BYTES {
+        return Err(invalid_task_ref());
+    }
     validate_author_title(title)?;
     Ok(format!("{NEW_AUTHOR_PREFIX}{target_sha}:{title}"))
 }

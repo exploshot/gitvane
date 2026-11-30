@@ -177,7 +177,7 @@ pub const AGENT_RUNS_LOAD_FAILED: &str = "Agent runs could not be loaded";
 pub const AGENT_RUNS_CONTROL_FAILED: &str = "Run control failed";
 pub const AGENT_RUNS_START_FAILED: &str = "Agent could not be started";
 pub const AGENT_RUNS_RERUN_FLOW_OWNED: &str =
-    "This run belongs to a flow and cannot be run again here. Rerun it from the flow.";
+    "This run belongs to a flow and cannot be run again here. Use Open flow, then Run flow.";
 pub const AGENT_RUNS_FLOW_DECISION_FAILED: &str = "Flow decision failed";
 
 pub const FLOW_DECISION_APPROVE: &str = "Approve";

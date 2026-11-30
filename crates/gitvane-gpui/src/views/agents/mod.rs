@@ -23,7 +23,7 @@ use crate::element_ids::{
 };
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel, AgentTaskDraft,
@@ -226,17 +226,13 @@ impl AgentsView {
                             if let Some(failed) = job.failed {
                                 failed(view);
                             }
-                            let failure = match job.explain.and_then(|explain| explain(&error)) {
-                                Some(explained) => explained,
-                                None => job.failure,
-                            };
                             report_to(
                                 &view.messages,
                                 job.group,
                                 MessageKind::AgentRunFailed,
                                 None,
-                                failure,
-                                error.to_string(),
+                                job.failure,
+                                failure_detail(&error),
                                 cx,
                             );
                         }

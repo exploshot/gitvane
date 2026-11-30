@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 use super::AgentsView;
 use crate::copy;
 use crate::pull_requests::PollBackoff;
-use shared_errors::Error;
 
 #[derive(Clone, Copy)]
 pub(super) struct RunsJob {
@@ -12,12 +11,11 @@ pub(super) struct RunsJob {
     pub group: &'static str,
     pub reload: bool,
     pub failed: Option<fn(&mut AgentsView)>,
-    pub explain: Option<fn(&Error) -> Option<&'static str>>,
 }
 
 impl RunsJob {
     pub fn new(label: Option<&'static str>, failure: &'static str, group: &'static str) -> Self {
-        Self { label, failure, group, reload: false, failed: None, explain: None }
+        Self { label, failure, group, reload: false, failed: None }
     }
 
     pub fn load(label: Option<&'static str>) -> Self {
@@ -26,10 +24,6 @@ impl RunsJob {
 
     pub fn failing(self, failed: fn(&mut AgentsView)) -> Self {
         Self { failed: Some(failed), ..self }
-    }
-
-    pub fn explaining(self, explain: fn(&Error) -> Option<&'static str>) -> Self {
-        Self { explain: Some(explain), ..self }
     }
 
     pub fn refreshing(label: Option<&'static str>) -> Self {

@@ -63,10 +63,10 @@ fn close_button(on_action: &ActionHandler<DependencyAction>) -> impl IntoElement
     )
 }
 
-fn pane_frame(name: &str) -> Stateful<Div> {
+fn pane_frame(name: &str, version: &str) -> Stateful<Div> {
     div()
         .debug_selector(|| DEPENDENCY_DETAIL_SELECTOR.to_owned())
-        .id(dependencies_part_id(DEPENDENCY_DETAIL_SELECTOR, name))
+        .id(dependencies_part_id(DEPENDENCY_DETAIL_SELECTOR, format!("{name}-{version}")))
         .flex()
         .flex_col()
         .gap_2()
@@ -86,7 +86,7 @@ pub fn dependency_delta_pane(
         .child(div().min_w_0().truncate().child(SharedString::from(view.name.clone())))
         .child(badge(view.kind.label(), view.kind.tone()))
         .child(div().ml_auto().child(close_button(on_action)));
-    pane_frame(&view.name)
+    pane_frame(&view.name, "")
         .child(heading)
         .children(view.blocks.iter().map(|(title, entries)| lines(title, entries)))
 }
@@ -144,7 +144,7 @@ pub fn dependency_detail_pane(
             view.online,
             action_click(on_action, DependencyAction::SyncCorpus),
         ));
-    pane_frame(&view.name)
+    pane_frame(&view.name, view.row.as_ref().map_or("", |row| row.version.as_str()))
         .child(heading)
         .children(view.row.as_ref().map(chip_row))
         .child(dependency_status_pills(

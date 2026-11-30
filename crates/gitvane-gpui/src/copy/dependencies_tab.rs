@@ -47,6 +47,7 @@ pub const DEPENDENCY_GROUP_BY_RISK: &str = "Group by risk";
 pub const DEPENDENCY_COMPARE_REFS: &str = "Compare refs";
 pub const DEPENDENCY_DATA_SCANNING: &str = "scanning";
 pub const DEPENDENCY_DATA_OFFLINE: &str = "offline";
+pub const DEPENDENCY_DATA_NOT_CHECKED: &str = "not checked";
 pub const DEPENDENCY_DATA_MANIFESTS: &str = "Manifests";
 pub const DEPENDENCY_DATA_ADVISORIES: &str = "Advisories";
 pub const DEPENDENCY_DATA_SCAN_MANIFESTS: &str = "Scan manifests";

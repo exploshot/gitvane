@@ -805,6 +805,7 @@ struct ReleaseFacts {
 pub(super) struct NodeFacts {
     facet: StatusFacet,
     status: DependencyStatus,
+    unchecked: bool,
     note: StatusNote,
     risk: RiskGroup,
     severity: Option<SeverityBand>,
@@ -1056,7 +1057,9 @@ impl InventoryData {
         view.omission = self.omission;
         view.online = !self.releases_offline;
         view.release_data = self.facts.iter().any(|facts| facts.release.is_some());
-        view.advisories_status = if self.releases_offline {
+        view.advisories_status = if self.advisories_offline {
+            Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
+        } else if self.releases_offline {
             Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
         } else {
             self.releases_checked_millis.map(|millis| {
@@ -1239,6 +1242,7 @@ pub struct DependencyInventoryRowView {
     pub severity: Option<SeverityBand>,
     pub stay_allowed: bool,
     pub status: DependencyStatus,
+    pub unassessed: bool,
     pub ecosystem_tone: BadgeTone,
     pub status_note: StatusNote,
     pub selected: bool,
@@ -1320,6 +1324,10 @@ fn node_facts(
     NodeFacts {
         facet,
         status: shown,
+        unchecked: matches!(
+            status,
+            DependencyInsightStatus::Unknown | DependencyInsightStatus::Offline
+        ),
         note: StatusNote::None,
         risk,
         severity: insight.and_then(top_severity),
@@ -1382,6 +1390,7 @@ fn inventory_row_view(
         severity: facts.severity,
         stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
         status: facts.status,
+        unassessed: facts.unchecked && facts.facet == StatusFacet::Unassessed,
         status_note: facts.note.clone(),
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
         menu_open: state.menu == Some(key),

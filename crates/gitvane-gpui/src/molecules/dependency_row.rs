@@ -59,10 +59,6 @@ fn inventory_columns(release_data: bool) -> impl Iterator<Item = DependencyColum
         .filter(move |column| release_data || !RELEASE_COLUMNS.contains(column))
 }
 
-fn unassessed(row: &DependencyInventoryRowView) -> bool {
-    row.status.label == copy::DEPENDENCY_LABEL_OFFLINE
-}
-
 const DELTA_COLUMNS: [DependencyColumn; 6] = [
     DependencyColumn::Package,
     DependencyColumn::Ecosystem,
@@ -151,7 +147,7 @@ fn advisory_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
     let severity =
         severity_badge(row.severity, Some(row.advisories)).filter(|_| row.advisories > 0);
     match severity {
-        None if unassessed(row) => frame.child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
+        None if row.unassessed => frame.child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
         Some(pill) => frame.child(pill),
         None if row.advisories > 0 => frame.child(count_badge(row.advisories.to_string())),
         None => frame.child(mono_text(row.advisories.to_string(), palette.text_faint)),
@@ -201,7 +197,7 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
             |(label, tone)| div().flex().child(tinted_badge(label, tone)),
         )),
         DependencyColumn::Advisories => advisory_cell(frame.flex().items_center(), row),
-        DependencyColumn::Status if unassessed(row) => {
+        DependencyColumn::Status if row.unassessed => {
             frame.child(meta_text(copy::DEPENDENCY_CELL_EMPTY))
         }
         DependencyColumn::Status => {

@@ -11,8 +11,7 @@ use gpui::{
 };
 
 use super::settings::report_to;
-use crate::atoms::{ActionHandler, SearchInput, split_gutter, split_pane_handle};
-use gpui_component::input::InputState;
+use crate::atoms::{ActionHandler, SearchInput, search_state, split_gutter, split_pane_handle};
 use workspace_runtime::flows;
 
 use crate::agent_run_backend::AgentRunBackend;
@@ -1232,23 +1231,6 @@ impl AgentsView {
             cx.notify();
         }
     }
-}
-
-fn search_state(
-    slot: &mut Option<SearchInput>,
-    placeholder: &'static str,
-    window: &mut Window,
-    cx: &mut Context<AgentsView>,
-    apply: fn(&mut AgentsView, String),
-) -> Entity<InputState> {
-    slot.get_or_insert_with(|| {
-        SearchInput::new(placeholder, window, cx, move |view, query, _, cx| {
-            apply(view, query);
-            cx.notify();
-        })
-    })
-    .state()
-    .clone()
 }
 
 impl Render for AgentsView {

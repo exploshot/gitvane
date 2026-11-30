@@ -18,8 +18,8 @@ use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, SearchInput, SearchKey, TextEditHandler, search_key, split_gutter,
-    split_pane_handle, typing_in_field,
+    ActionHandler, ClickHandler, SearchInput, SearchKey, TextEditHandler, search_key, search_state,
+    split_gutter, split_pane_handle, typing_in_field,
 };
 use crate::copy;
 use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
@@ -726,31 +726,20 @@ impl EventEmitter<AccountsSettingsRequested> for PullRequestPanel {}
 
 impl Render for PullRequestPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let search_state = self
-            .search
-            .get_or_insert_with(|| {
-                SearchInput::new(copy::PR_SEARCH_PLACEHOLDER, window, cx, |view, query, _, cx| {
-                    view.query = query;
-                    cx.notify()
-                })
-            })
-            .state()
-            .clone();
-        let multiplan_search = self
-            .multiplan_search
-            .get_or_insert_with(|| {
-                SearchInput::new(
-                    copy::MULTIPLAN_SEARCH_PLACEHOLDER,
-                    window,
-                    cx,
-                    |view, query, _, cx| {
-                        view.multiplan.set_query(query);
-                        cx.notify()
-                    },
-                )
-            })
-            .state()
-            .clone();
+        let pr_search = search_state(
+            &mut self.search,
+            copy::PR_SEARCH_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.query = query,
+        );
+        let multiplan_search = search_state(
+            &mut self.multiplan_search,
+            copy::MULTIPLAN_SEARCH_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.multiplan.set_query(query),
+        );
         let on_filter =
             |filter: DashboardPullRequestFilter| on_value(cx.entity(), filter, Self::set_filter);
         let on_chip = |target: FilterChipTarget| {
@@ -832,7 +821,7 @@ impl Render for PullRequestPanel {
             ),
             on_row: &on_row,
             query: &self.query,
-            search: &search_state,
+            search: &pr_search,
             selected: self.selected.as_deref(),
             scroll: &self.scroll,
             multiplan_body: multiplan,

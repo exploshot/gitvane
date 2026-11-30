@@ -71,7 +71,6 @@ fn day_row(day: &DayRow) -> Div {
         .child(div().flex_1().child(match day.share {
             Share::Percent(percent) => progress_bar(percent),
             Share::Unmeasured => div(),
-            Share::OutOfRange => muted_text(copy::AGENT_METRICS_OUT_OF_RANGE),
         }))
         .child(cell(theme::AGENT_METRICS_NUMBER_COLUMN_PX, muted_text(day.runs.to_string())))
 }

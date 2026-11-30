@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::rc::Rc;
 
-use shared_types::agent_runtime::AgentWorktreeOwnershipSnapshot;
+use shared_types::agent_runtime::{AgentWorktreeAvailability, AgentWorktreeOwnershipSnapshot};
 use shared_types::flow::FlowExecution;
 use shared_types::{AgentRun, AgentRunId, RunState};
 
@@ -49,15 +49,16 @@ pub struct AgentMap {
 }
 
 #[derive(Debug, Clone)]
-struct OwnedWorktree {
+struct MapWorktree {
     run_id: Option<AgentRunId>,
     label: String,
     path: String,
+    unavailable: bool,
 }
 
 #[derive(Debug, Clone)]
 enum Worktrees {
-    Available(Vec<OwnedWorktree>),
+    Available(Vec<MapWorktree>),
     Unavailable,
 }
 
@@ -92,6 +93,10 @@ struct Column {
     rank: usize,
     title: &'static str,
     nodes: std::ops::Range<usize>,
+}
+
+fn signature(runs: &[AgentRun]) -> impl Iterator<Item = (AgentRunId, u64)> + '_ {
+    runs.iter().map(|run| (run.run_id, run.revision))
 }
 
 fn run_meta(run: &AgentRun) -> String {
@@ -144,8 +149,9 @@ impl AgentMapSession {
         self.worktrees = match ownership {
             AgentWorktreeOwnershipSnapshot::Available { rows } => Worktrees::Available(
                 rows.into_iter()
-                    .map(|row| OwnedWorktree {
+                    .map(|row| MapWorktree {
                         run_id: row.owner.map(|owner| owner.run_id),
+                        unavailable: row.availability == AgentWorktreeAvailability::Unavailable,
                         label: worktree_label(
                             row.worktree.branch_name.as_ref(),
                             &row.worktree.path,
@@ -165,17 +171,13 @@ impl AgentMapSession {
     }
 
     pub fn current(&mut self, runs: &[AgentRun]) -> Rc<AgentMap> {
-        let current = self.built.as_ref().filter(|built| {
-            built.signature.iter().copied().eq(runs.iter().map(|run| (run.run_id, run.revision)))
-        });
+        let current =
+            self.built.as_ref().filter(|built| built.signature.iter().copied().eq(signature(runs)));
         if let Some(built) = current {
             return Rc::clone(&built.map);
         }
         let map = Rc::new(self.build(runs));
-        self.built = Some(Built {
-            signature: runs.iter().map(|run| (run.run_id, run.revision)).collect(),
-            map: Rc::clone(&map),
-        });
+        self.built = Some(Built { signature: signature(runs).collect(), map: Rc::clone(&map) });
         map
     }
 
@@ -248,13 +250,17 @@ impl AgentMapSession {
         let worktree_start = nodes.len();
         let sources: Vec<usize> = match &self.worktrees {
             Worktrees::Available(rows) => {
-                nodes.extend(rows.iter().map(|owned| MapNode {
-                    target: MapTarget::Worktree,
-                    kind: copy::AGENT_MAP_WORKTREE_KIND,
-                    label: owned.label.clone(),
-                    meta: owned.path.clone(),
-                    state: None,
-                    lit: false,
+                nodes.extend(rows.iter().map(|owned| {
+                    MapNode {
+                        target: MapTarget::Worktree,
+                        kind: copy::AGENT_MAP_WORKTREE_KIND,
+                        label: owned.label.clone(),
+                        meta: owned.path.clone(),
+                        state: owned
+                            .unavailable
+                            .then_some((BadgeTone::Warning, copy::AGENT_MAP_WORKTREE_UNAVAILABLE)),
+                        lit: false,
+                    }
                 }));
                 rows.iter()
                     .map(|owned| {
@@ -269,7 +275,7 @@ impl AgentMapSession {
                 nodes.push(MapNode {
                     target: MapTarget::Worktree,
                     kind: copy::AGENT_MAP_WORKTREE_KIND,
-                    label: copy::AGENT_MAP_WORKTREES_UNAVAILABLE.to_owned(),
+                    label: copy::AGENT_MAP_WORKTREE_UNAVAILABLE.to_owned(),
                     meta: String::new(),
                     state: None,
                     lit: false,

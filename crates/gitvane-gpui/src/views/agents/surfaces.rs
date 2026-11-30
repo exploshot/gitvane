@@ -8,9 +8,9 @@ use shared_types::flow::FlowExecution;
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
-use crate::model::{AgentRunAction, AgentsMode, FlowAction, MapTarget, metrics_view};
+use crate::model::{AgentRunAction, AgentsMode, FlowAction, MapTarget};
 use crate::molecules::agent_no_repository;
-use crate::organisms::{CanvasAction, CanvasHandler, agent_map, agent_metrics, pan_zoom_action};
+use crate::organisms::{CanvasAction, CanvasHandler, agent_map, pan_zoom_action};
 use crate::runtime::RuntimeFuture;
 
 impl AgentsView {
@@ -70,8 +70,8 @@ impl AgentsView {
         }
     }
 
-    pub(super) fn map_surface(&mut self, layout: Div, cx: &mut Context<Self>) -> Div {
-        let body = if self.runs.unavailable() {
+    pub(super) fn map_surface(&mut self, cx: &mut Context<Self>) -> Div {
+        if self.runs.unavailable() {
             agent_no_repository().flex_1()
         } else if !self.runs.loaded() {
             div().flex_1()
@@ -84,11 +84,6 @@ impl AgentsView {
             let area = self.map.bounds.get();
             self.map.settle((area.width, area.height), &map);
             agent_map(&map, &self.map, self.selected_run_id(), &self.canvas_focus, &on_canvas)
-        };
-        div().size_full().child(layout.child(body))
-    }
-
-    pub(super) fn metrics_surface(&self, layout: Div) -> Div {
-        div().size_full().child(layout.child(agent_metrics(&metrics_view(&self.runs))))
+        }
     }
 }

@@ -25,7 +25,6 @@ pub type KindRow = [String; 6];
 pub enum Share {
     Unmeasured,
     Percent(u8),
-    OutOfRange,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,10 +52,7 @@ pub enum MetricsView {
 fn share(part: u64, whole: u64) -> Share {
     match part.saturating_mul(PERCENT_FULL).checked_div(whole) {
         None => Share::Unmeasured,
-        Some(value) => match u8::try_from(value.min(PERCENT_FULL)) {
-            Ok(percent) => Share::Percent(percent),
-            Err(_) => Share::OutOfRange,
-        },
+        Some(value) => Share::Percent(value.min(PERCENT_FULL) as u8),
     }
 }
 
@@ -64,7 +60,6 @@ fn success_text(completed: u64, finished: u64) -> String {
     match share(completed, finished) {
         Share::Percent(percent) => copy::percent_label(percent),
         Share::Unmeasured => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
-        Share::OutOfRange => copy::AGENT_METRICS_OUT_OF_RANGE.to_owned(),
     }
 }
 

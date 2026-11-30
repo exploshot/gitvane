@@ -5,17 +5,20 @@ use std::sync::Arc;
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::AgentRunReplay;
+use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
 use tokio::runtime::Handle;
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
+use workspace_runtime::flow_service;
 
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 #[derive(Clone)]
 pub struct AgentRunBackend {
     handle: Handle,
+    store: Arc<store::SqlStore>,
     engine: Option<RepositoryRuntime>,
 }
 
@@ -24,8 +27,19 @@ fn host_unavailable() -> Error {
 }
 
 impl AgentRunBackend {
-    pub fn new(handle: Handle, engine: Option<RepositoryRuntime>) -> Self {
-        Self { handle, engine }
+    pub fn new(
+        handle: Handle,
+        store: Arc<store::SqlStore>,
+        engine: Option<RepositoryRuntime>,
+    ) -> Self {
+        Self { handle, store, engine }
+    }
+
+    pub fn flow_of(&self, run_id: AgentRunId) -> RuntimeFuture<Option<FlowExecution>> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            flow_service::get_flow_execution_for_run(&store, run_id.to_hex()).await
+        })
     }
 
     fn with_services<T, Operation, Pending>(&self, operation: Operation) -> RuntimeFuture<T>

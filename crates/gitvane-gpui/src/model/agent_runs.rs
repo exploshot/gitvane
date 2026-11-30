@@ -493,17 +493,11 @@ pub struct RunFlowLink {
     pub execution_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunTail {
-    pub text: String,
-    pub tone: BadgeTone,
-}
-
 #[derive(Debug, Clone)]
 pub struct AgentRunsModel {
     query: String,
     detail_tab: &'static str,
-    flow_link: Option<RunFlowLink>,
+    flow: Option<(AgentRunId, Option<RunFlowLink>)>,
     mode: AgentsMode,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
@@ -524,7 +518,7 @@ impl Default for AgentRunsModel {
         Self {
             query: String::new(),
             detail_tab: DETAIL_TAB_OVERVIEW,
-            flow_link: None,
+            flow: None,
             mode: AgentsMode::default(),
             runs: Vec::new(),
             selected: None,
@@ -557,6 +551,10 @@ fn optional_text(value: Option<&String>) -> String {
     value.map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), |text| escape_control(text))
 }
 
+fn state_reason(run: &AgentRun) -> String {
+    run.failure.as_ref().map_or_else(|| run_state_label(run.state).to_owned(), failure_line)
+}
+
 fn shows_progress(state: RunState) -> bool {
     matches!(
         state,
@@ -566,7 +564,6 @@ fn shows_progress(state: RunState) -> bool {
             | RunState::Cancelling
             | RunState::Idle
             | RunState::Paused
-            | RunState::WaitingForAccount
     )
 }
 
@@ -632,29 +629,40 @@ impl AgentRunsModel {
         self.detail_tab = tab;
     }
 
-    pub fn set_flow_link(&mut self, link: Option<RunFlowLink>) {
-        self.flow_link = link;
+    pub fn apply_flow(&mut self, run_id: AgentRunId, link: Option<RunFlowLink>) {
+        if self.selected == Some(run_id) {
+            self.flow = Some((run_id, link));
+        }
+    }
+
+    pub fn flow_known(&self, run_id: AgentRunId) -> bool {
+        self.flow.as_ref().is_some_and(|(known, _)| *known == run_id)
     }
 
     pub fn flow_link(&self) -> Option<&RunFlowLink> {
-        self.flow_link.as_ref()
+        self.selected_flow().and_then(|link| link.as_ref())
     }
 
-    pub fn state_tail(&self) -> Option<RunTail> {
+    fn selected_flow(&self) -> Option<&Option<RunFlowLink>> {
+        self.flow
+            .as_ref()
+            .filter(|(run_id, _)| self.selected == Some(*run_id))
+            .map(|(_, link)| link)
+    }
+
+    pub fn state_tail(&self) -> Option<(String, BadgeTone)> {
         let run = self.selected_run()?;
-        let tail = |text: String, tone: BadgeTone| Some(RunTail { text, tone });
-        let reason = || {
-            run.failure.as_ref().map_or_else(|| run_state_label(run.state).to_owned(), failure_line)
-        };
         match run.state {
             RunState::Cancelled => {
-                tail(copy::AGENT_RUN_TAIL_STOPPED.to_owned(), BadgeTone::Neutral)
+                Some((copy::AGENT_RUN_TAIL_STOPPED.to_owned(), BadgeTone::Neutral))
             }
             RunState::Queued | RunState::WaitingForAccount => {
-                tail(copy::AGENT_RUN_TAIL_WAITING.to_owned(), BadgeTone::Neutral)
+                Some((copy::AGENT_RUN_TAIL_WAITING.to_owned(), BadgeTone::Neutral))
             }
-            RunState::Failed | RunState::RecoveryBlocked => tail(reason(), BadgeTone::Danger),
-            RunState::Idle | RunState::Paused => tail(reason(), BadgeTone::Warning),
+            RunState::Failed | RunState::RecoveryBlocked => {
+                Some((state_reason(run), BadgeTone::Danger))
+            }
+            RunState::Idle | RunState::Paused => Some((state_reason(run), BadgeTone::Warning)),
             _ => None,
         }
     }
@@ -662,9 +670,7 @@ impl AgentRunsModel {
     pub fn attention(&self) -> Option<String> {
         let run = self.selected_run()?;
         let flagged = run.failure.is_some() || RunGroup::of(run.state) == RunGroup::NeedsYou;
-        flagged.then(|| {
-            run.failure.as_ref().map_or_else(|| run_state_label(run.state).to_owned(), failure_line)
-        })
+        flagged.then(|| state_reason(run))
     }
 
     pub fn output_wanted(&self) -> Option<AgentRunId> {
@@ -795,9 +801,10 @@ impl AgentRunsModel {
         self.unavailable = false;
         let listed = self.selected.is_some_and(|run_id| self.run(run_id).is_some());
         if !listed
-            && let Some(first) = RunGroup::EVERY.iter().find_map(|group| {
-                self.runs.iter().find(|run| RunGroup::of(run.state) == *group).map(|run| run.run_id)
-            })
+            && let Some(first) = self
+                .visible_groups(0)
+                .into_iter()
+                .find_map(|view| view.rows.first().map(|row| row.id))
         {
             self.select(first);
         }
@@ -1022,14 +1029,15 @@ impl AgentRunsModel {
             );
         let actual = run.actual_isolation.map_or(copy::AGENT_RUNS_NOT_REPORTED, isolation_label);
         let fact = |label: &'static str, value: String| RunFact { label, value };
-        let flow = self.flow_link.as_ref().map_or_else(
-            || copy::AGENT_RUN_FLOW_NONE.to_owned(),
-            |link| escape_control(&link.name),
-        );
-        vec![
+        let flow = self.selected_flow().map(|link| {
+            link.as_ref().map_or_else(
+                || copy::AGENT_RUN_FLOW_NONE.to_owned(),
+                |link| escape_control(&link.name),
+            )
+        });
+        let mut facts = vec![
             fact(copy::AGENT_RUN_FACT_KIND, run_kind_label(run.kind).to_owned()),
             fact(copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id)),
-            fact(copy::AGENT_RUN_FACT_FLOW, flow),
             fact(copy::AGENT_RUN_FACT_WORKTREE, worktree),
             fact(copy::AGENT_RUN_FACT_STARTED, run_started_label(run.created_at_ms, now_seconds)),
             fact(copy::AGENT_RUN_FACT_PROVIDER, optional_text(run.provider.as_ref())),
@@ -1041,7 +1049,11 @@ impl AgentRunsModel {
             ),
             fact(copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
             fact(copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
-        ]
+        ];
+        if let Some(flow) = flow {
+            facts.insert(2, fact(copy::AGENT_RUN_FACT_FLOW, flow));
+        }
+        facts
     }
 
     pub fn timeline(&self, now_seconds: i64) -> Vec<TimelineRow> {

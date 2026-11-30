@@ -12,6 +12,7 @@ use gpui::{
 
 use super::settings::report_to;
 use crate::atoms::{ActionHandler, SearchInput, split_gutter, split_pane_handle};
+use gpui_component::input::InputState;
 use workspace_runtime::flows;
 
 use crate::agent_run_backend::AgentRunBackend;
@@ -263,6 +264,7 @@ impl AgentsView {
     }
 
     fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
+        self.load_flow_link(run_id, cx);
         let work = self.runs_backend.detail(run_id);
         let label = tracked.then_some(copy::JOB_LOADING_AGENT_RUN_DETAIL);
         self.runs_job(
@@ -435,14 +437,25 @@ impl AgentsView {
         );
     }
 
-    fn sync_flow_link(&mut self) {
-        let link = self.runs.selected_run().map(|run| run.run_id).and_then(|id| {
-            self.model.runs().execution_of_agent_run(&id.to_hex()).map(|execution| RunFlowLink {
-                name: execution.definition.name.clone(),
-                execution_id: execution.id.clone(),
-            })
-        });
-        self.runs.set_flow_link(link);
+    fn load_flow_link(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        if self.runs.flow_known(run_id) {
+            return;
+        }
+        let work = self.runs_backend.flow_of(run_id);
+        self.runs_job(
+            RunsJob::load(None),
+            work,
+            move |view, execution, _| {
+                view.runs.apply_flow(
+                    run_id,
+                    execution.map(|execution| RunFlowLink {
+                        name: execution.definition.name,
+                        execution_id: execution.id,
+                    }),
+                )
+            },
+            cx,
+        );
     }
 
     fn run_action(&mut self, action: AgentRunAction, cx: &mut Context<Self>) {
@@ -1136,42 +1149,42 @@ impl AgentsView {
     }
 }
 
+fn search_state(
+    slot: &mut Option<SearchInput>,
+    placeholder: &'static str,
+    window: &mut Window,
+    cx: &mut Context<AgentsView>,
+    apply: fn(&mut AgentsView, String),
+) -> Entity<InputState> {
+    slot.get_or_insert_with(|| {
+        SearchInput::new(placeholder, window, cx, move |view, query, _, cx| {
+            apply(view, query);
+            cx.notify();
+        })
+    })
+    .state()
+    .clone()
+}
+
 impl Render for AgentsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let flow_search = self
-            .flow_search
-            .get_or_insert_with(|| {
-                SearchInput::new(
-                    copy::FLOWS_SEARCH_PLACEHOLDER,
-                    window,
-                    cx,
-                    |view, query, _, cx| {
-                        view.model.set_text(FlowField::Search, query);
-                        cx.notify();
-                    },
-                )
-            })
-            .state()
-            .clone();
+        let flow_search = search_state(
+            &mut self.flow_search,
+            copy::FLOWS_SEARCH_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.model.set_text(FlowField::Search, query),
+        );
         if let Some(search) = &self.flow_search {
             search.sync(self.model.query(), window, cx);
         }
-        let run_search = self
-            .run_search
-            .get_or_insert_with(|| {
-                SearchInput::new(
-                    copy::AGENT_RUNS_SEARCH_PLACEHOLDER,
-                    window,
-                    cx,
-                    |view, query, _, cx| {
-                        view.runs.set_query(query);
-                        cx.notify();
-                    },
-                )
-            })
-            .state()
-            .clone();
-        self.sync_flow_link();
+        let run_search = search_state(
+            &mut self.run_search,
+            copy::AGENT_RUNS_SEARCH_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.runs.set_query(query),
+        );
         if let (Some(record), Some(definition)) = (self.model.record(), self.model.working()) {
             let area = self.canvas_bounds.get();
             self.canvas.settle(&record.summary.id, (area.width, area.height), definition);

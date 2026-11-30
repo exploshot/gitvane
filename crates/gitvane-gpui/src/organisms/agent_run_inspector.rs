@@ -147,7 +147,7 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
         }
         ConsoleTab::Output => buffered(&console.output)
             .into_iter()
-            .chain(model.state_tail().map(|tail| plain(&tail.text, tail.tone.color())))
+            .chain(model.state_tail().map(|(text, tone)| plain(&text, tone.color())))
             .collect(),
         ConsoleTab::Artifacts if console.artifact.is_some() => buffered(&console.artifact_text),
         ConsoleTab::Artifacts => vec![plain(copy::AGENT_RUNS_ARTIFACT_PICK, palette.text_muted)],
@@ -243,12 +243,12 @@ fn console(
         )
 }
 
-fn detail_tabs(model: &AgentRunsModel, panels: &[DetailPanel], on_action: &Handler) -> Div {
+fn detail_tabs(selected: &str, panels: &[DetailPanel], on_action: &Handler) -> Div {
     let tab = |id: &'static str, label: &'static str| {
         selectable_tab(
             agent_run_detail_tab_id(id),
             label,
-            model.detail_tab() == id,
+            selected == id,
             action_click(on_action, AgentRunAction::SetDetailTab(id)),
         )
     };
@@ -267,8 +267,14 @@ fn run_body(
     on_action: &Handler,
     panels: Vec<DetailPanel>,
 ) -> Div {
-    let tabs = detail_tabs(model, &panels, on_action);
-    let selected = model.detail_tab();
+    let requested = model.detail_tab();
+    let selected =
+        if requested == DETAIL_TAB_CONSOLE || panels.iter().any(|panel| panel.id == requested) {
+            requested
+        } else {
+            DETAIL_TAB_OVERVIEW
+        };
+    let tabs = detail_tabs(selected, &panels, on_action);
     let body = if selected == DETAIL_TAB_CONSOLE {
         console(model, now_seconds, scroll, on_action).into_any_element()
     } else if let Some(panel) = panels.into_iter().find(|panel| panel.id == selected) {

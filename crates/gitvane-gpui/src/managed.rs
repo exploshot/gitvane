@@ -240,7 +240,7 @@ impl ManagedBackend {
     }
 
     pub fn agent_run_backend(&self) -> AgentRunBackend {
-        AgentRunBackend::new(self.handle.clone(), self.engine.clone())
+        AgentRunBackend::new(self.handle.clone(), Arc::clone(&self.store), self.engine.clone())
     }
 
     pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {

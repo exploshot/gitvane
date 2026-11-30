@@ -123,7 +123,7 @@ pub use account_form::{
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, DETAIL_TAB_CONSOLE,
     DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunFact, RunFlowLink, RunGroup,
-    RunGroupView, RunRow, RunTail, Selection,
+    RunGroupView, RunRow, Selection,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use check_log::{CheckLog, CheckLogPhase};

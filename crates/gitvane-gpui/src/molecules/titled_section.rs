@@ -1,4 +1,5 @@
 use gpui::Div;
+use gpui::prelude::*;
 use gpui_base::v_flex;
 
 use crate::atoms::{muted_text, section_title};

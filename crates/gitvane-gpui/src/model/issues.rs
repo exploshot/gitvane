@@ -802,13 +802,12 @@ impl IssuesModel {
         if self.unavailable {
             return IssuesBody::Unavailable;
         }
+        let first_load = self.listing.is_none() && self.status == LoadStatus::Loading
+            || self.provider_pending() && matches!(self.provider, ProviderListing::Unloaded);
+        if first_load && self.tagged().is_empty() {
+            return IssuesBody::Loading;
+        }
         let provider_rows = !self.provider_entries().is_empty();
-        if self.status == LoadStatus::Loading && self.listing.is_none() && !provider_rows {
-            return IssuesBody::Loading;
-        }
-        if !provider_rows && self.listing.is_none() && self.provider_pending() {
-            return IssuesBody::Loading;
-        }
         match &self.listing {
             None if !provider_rows => return self.withheld(),
             Some(listing) if listing.connections.is_empty() && !provider_rows => {

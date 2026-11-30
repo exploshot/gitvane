@@ -1,3 +1,4 @@
+use gpui::prelude::*;
 use gpui::{AnimationExt, AnyElement, ElementId, IntoElement, SpringAnimation, SpringConfig};
 
 use crate::theme;
@@ -15,4 +16,15 @@ pub fn reveal_spring<E: IntoElement + 'static>(
         theme::REVEAL_SPRING_MASS,
     );
     element.with_spring(id, SpringAnimation::new(config).to(target), apply).into_any_element()
+}
+
+pub fn hover_reveal<E: Styled + InteractiveElement>(
+    element: E,
+    group: &'static str,
+    revealed: bool,
+) -> E {
+    element
+        .opacity(theme::REVEAL_HIDDEN_OPACITY)
+        .group_hover(group, |shown| shown.opacity(theme::REVEAL_VISIBLE_OPACITY))
+        .when(revealed, |shown| shown.opacity(theme::REVEAL_VISIBLE_OPACITY))
 }

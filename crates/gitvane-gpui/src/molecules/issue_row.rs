@@ -6,7 +6,7 @@ use shared_types::{TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, avatar, badge,
-    icon_badge, icon_button, muted_text, pressable, status_dot,
+    hover_reveal, icon_badge, icon_button, muted_text, pressable, status_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -117,9 +117,9 @@ fn assignee_cell(index: usize, issue: &TrackerIssuePreview) -> Div {
         Some(assignee) => {
             let label = assignee_label(assignee);
             div()
-                .id(SharedString::from(issue_action_id(index, ISSUE_ASSIGNEE_SLUG)))
+                .id(issue_action_id(index, ISSUE_ASSIGNEE_SLUG))
                 .child(avatar(initials(label), theme::ISSUE_AVATAR_PX))
-                .hint(SharedString::from(label.to_owned()))
+                .hint(label.to_owned())
                 .into_any_element()
         }
         None => muted_text(copy::ISSUE_UNASSIGNED).into_any_element(),
@@ -141,10 +141,10 @@ pub fn issue_row(
         None => copy::ISSUE_NO_UPDATED.to_owned(),
     };
     let updated_cell = cell(theme::ISSUE_UPDATED_WIDTH_PX)
-        .id(SharedString::from(issue_action_id(index, ISSUE_UPDATED_SLUG)))
+        .id(issue_action_id(index, ISSUE_UPDATED_SLUG))
         .child(muted_text(updated_label));
     let updated_cell = match issue.updated_at_millis.and_then(absolute_label) {
-        Some(absolute) => updated_cell.hint(SharedString::from(absolute)).into_any_element(),
+        Some(absolute) => updated_cell.hint(absolute).into_any_element(),
         None => updated_cell.into_any_element(),
     };
     let menu = Rc::clone(on_menu);
@@ -176,32 +176,31 @@ pub fn issue_row(
         .text_sm()
         .child(select)
         .child(
-            cell(theme::ISSUE_ACTIONS_WIDTH_PX)
-                .flex()
-                .items_center()
-                .opacity(theme::REVEAL_HIDDEN_OPACITY)
-                .group_hover(ROW_GROUP, |shown| shown.opacity(theme::REVEAL_VISIBLE_OPACITY))
-                .when(revealed, |shown| shown.opacity(theme::REVEAL_VISIBLE_OPACITY))
-                .child(icon_button(
-                    issue_action_id(index, copy::ISSUE_OPEN),
-                    IconName::ExternalLink,
-                    copy::ISSUE_OPEN,
-                    IconButtonKind::Compact { enabled: true },
-                    action_click(on_action, IssuesAction::OpenIssue(index)),
-                ))
-                .child(icon_button(
-                    issue_action_id(index, copy::ISSUE_START_WORK),
-                    IconName::GitBranch,
-                    copy::ISSUE_START_WORK,
-                    IconButtonKind::Compact { enabled: true },
-                    action_click(on_action, IssuesAction::StartWork(index)),
-                ))
-                .child(icon_button(
-                    issue_action_id(index, ISSUE_MENU_SLUG),
-                    IconName::Ellipsis,
-                    copy::ISSUE_MORE_ACTIONS,
-                    IconButtonKind::Compact { enabled: true },
-                    move |event, _, cx| menu(index, event.position(), cx),
-                )),
+            hover_reveal(
+                cell(theme::ISSUE_ACTIONS_WIDTH_PX).flex().items_center(),
+                ROW_GROUP,
+                revealed,
+            )
+            .child(icon_button(
+                issue_action_id(index, copy::ISSUE_OPEN),
+                IconName::ExternalLink,
+                copy::ISSUE_OPEN,
+                IconButtonKind::Compact { enabled: true },
+                action_click(on_action, IssuesAction::OpenIssue(index)),
+            ))
+            .child(icon_button(
+                issue_action_id(index, copy::ISSUE_START_WORK),
+                IconName::GitBranch,
+                copy::ISSUE_START_WORK,
+                IconButtonKind::Compact { enabled: true },
+                action_click(on_action, IssuesAction::StartWork(index)),
+            ))
+            .child(icon_button(
+                issue_action_id(index, ISSUE_MENU_SLUG),
+                IconName::Ellipsis,
+                copy::ISSUE_MORE_ACTIONS,
+                IconButtonKind::Compact { enabled: true },
+                move |event, _, cx| menu(index, event.position(), cx),
+            )),
         )
 }

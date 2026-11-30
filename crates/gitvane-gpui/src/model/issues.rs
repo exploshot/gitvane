@@ -509,14 +509,8 @@ impl IssuesModel {
     }
 
     pub fn multiple_sources(&self) -> bool {
-        let tracker = self.listing.iter().flat_map(|listing| {
-            listing
-                .issues
-                .iter()
-                .filter_map(|issue| source_of(listing, &issue.connection_id).map(IssueOrigin::from))
-        });
-        let provider = self.provider_entries().iter().map(|entry| entry.origin);
-        let mut origins = tracker.chain(provider);
+        let tagged = self.tagged();
+        let mut origins = tagged.iter().filter_map(|(_, origin)| *origin);
         self.source.is_some()
             || origins.next().is_some_and(|first| origins.any(|origin| origin != first))
     }

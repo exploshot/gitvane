@@ -27,7 +27,7 @@ pub const ISSUE_NO_STATE: &str = "state unavailable";
 pub const ISSUE_NO_UPDATED: &str = "\u{2014}";
 pub const ISSUE_UNASSIGNED: &str = "unassigned";
 
-pub const ISSUES_SCOPE_OPEN: &str = "All issues";
+pub const ISSUES_SCOPE_OPEN: &str = "All open";
 pub const ISSUES_SCOPE_ASSIGNED: &str = "Assigned to me";
 pub const ISSUES_SCOPE_MENTIONED: &str = "Mentioned";
 pub const ISSUES_FILTER_OPEN: &str = "Open";

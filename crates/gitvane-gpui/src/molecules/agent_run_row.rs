@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb, rgba};
 
 use crate::atoms::{
-    BadgeTone, ClickHandler, IconButtonKind, IconName, IconSize, badge, icon_button, icon_sized,
-    muted_text, pressable,
+    BadgeTone, ClickHandler, IconButtonKind, IconName, IconSize, badge, hover_reveal, icon_button,
+    icon_sized, muted_text, pressable,
 };
 use crate::copy;
 use crate::element_ids::agent_run_row_id;
@@ -96,14 +96,7 @@ pub fn agent_run_row(
                     .text_size(px(theme::TYPE_META_PX)),
                 ),
         )
-        .child(
-            div()
-                .flex_none()
-                .opacity(theme::REVEAL_HIDDEN_OPACITY)
-                .group_hover(ROW_GROUP, |shown| shown.opacity(theme::REVEAL_VISIBLE_OPACITY))
-                .when(revealed, |shown| shown.opacity(theme::REVEAL_VISIBLE_OPACITY))
-                .child(trailing),
-        )
+        .child(hover_reveal(div().flex_none(), ROW_GROUP, revealed).child(trailing))
         .child(div().flex_none().child(badge(row.state_label, row.tone)));
     pressable(body, id, true, on_click)
 }

@@ -331,9 +331,9 @@ pub use multiplan_panel::{
     QuestionAction, RepositoryAction,
 };
 pub use node_canvas::{
-    Anchor, CULL_MARGIN_PX, CanvasBounds, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,
-    SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test, minimap_frame, route_bounds,
-    step_target, visible_indices,
+    Anchor, CULL_MARGIN_PX, CanvasBounds, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom, Point2,
+    Rect, Scene, SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test, minimap_frame,
+    route_bounds, step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

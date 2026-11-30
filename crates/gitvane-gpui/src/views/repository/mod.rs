@@ -576,7 +576,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn shows_path(&self) -> bool {
+    pub(super) fn shows_path(&self) -> bool {
         self.remote_host.is_none()
             && !self.path.to_str().is_some_and(shared_types::endpoint::is_remote_endpoint)
     }
@@ -4778,10 +4778,16 @@ impl RepositoryView {
                 id: REPOSITORY_SWITCHER_ID.into(),
                 glyph: None,
                 label: Some(self.repository_label.clone()),
-                tooltip: copy::repository_switcher_tooltip(
-                    &self.repository_label,
-                    &self.path.to_string_lossy(),
-                )
+                tooltip: match (self.remote_host.as_deref(), self.shows_path()) {
+                    (Some(location), _) => {
+                        copy::repository_switcher_tooltip(&self.repository_label, location)
+                    }
+                    (None, true) => copy::repository_switcher_tooltip(
+                        &self.repository_label,
+                        &self.path.to_string_lossy(),
+                    ),
+                    (None, false) => self.repository_label.to_string(),
+                }
                 .into(),
                 accent: false,
                 enabled: true,

@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::task::Poll;
 
 use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
@@ -3101,17 +3100,14 @@ impl RepositoryRuntime {
                 let store = Arc::clone(&source.store);
                 run_blocking(DEPENDENCY_SYNC_OPERATION, move || configured_settings(&store))
             };
-            let delivery_lost = Arc::new(AtomicBool::new(false));
             let announce = events.clone();
-            let announce_lost = Arc::clone(&delivery_lost);
             let announcer: FirstRequestAnnouncer = Arc::new(move || {
                 if announce.send(CorpusRefreshEvent::Syncing).is_err() {
-                    announce_lost.store(true, Ordering::Release);
+                    tracing::warn!("{CORPUS_EVENTS_CLOSED}");
                 }
             });
-            let publish_lost = Arc::clone(&delivery_lost);
             let publisher = events.clone();
-            let mut refresh = Box::pin(run_corpus_refresh(
+            let refresh = run_corpus_refresh(
                 stop,
                 &sync,
                 source.directory.clone(),
@@ -3119,22 +3115,14 @@ impl RepositoryRuntime {
                 announcer,
                 move |result| {
                     if publisher.send(CorpusRefreshEvent::Settled(result)).is_err() {
-                        publish_lost.store(true, Ordering::Release);
+                        tracing::warn!("{CORPUS_EVENTS_CLOSED}");
                     }
                 },
-            ));
-            let mut receiver_closed = Box::pin(events.closed());
-            std::future::poll_fn(|cx| {
-                if refresh.as_mut().poll(cx).is_ready() {
-                    return Poll::Ready(());
-                }
-                receiver_closed.as_mut().poll(cx)
-            })
-            .await;
-            if delivery_lost.load(Ordering::Acquire) || events.is_closed() {
-                return Err(Error::Ipc { detail: CORPUS_EVENTS_CLOSED.to_owned() });
+            );
+            tokio::select! {
+                () = refresh => Ok(()),
+                () = events.closed() => Err(Error::Ipc { detail: CORPUS_EVENTS_CLOSED.to_owned() }),
             }
-            Ok(())
         })
     }
 

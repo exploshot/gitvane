@@ -29,11 +29,12 @@ use gpui_base::v_flex;
 
 impl RepositoryView {
     pub fn footer_label(&self) -> SharedString {
-        match self.remote_host.as_deref() {
-            Some(location) => {
+        match (self.remote_host.as_deref(), self.shows_path()) {
+            (Some(location), _) => {
                 SharedString::from(copy::footer_remote_repository(&self.repository_label, location))
             }
-            None => SharedString::from(self.path.to_string_lossy().into_owned()),
+            (None, true) => SharedString::from(self.path.to_string_lossy().into_owned()),
+            (None, false) => self.repository_label.clone(),
         }
     }
 

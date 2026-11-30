@@ -5374,12 +5374,13 @@ impl RunServices {
         {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
-        let input = record.input.ok_or_else(|| {
-            run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() })
-        })?;
+        let (Some(input), Some(repository_path)) = (record.input, record.source_worktree_path)
+        else {
+            return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
+        };
         AgentRunRequest::new(
             AgentRunId::generate()?,
-            record.run.repository_id,
+            repository_path,
             record.run.kind,
             record.task_ref,
             record.run.required_isolation,

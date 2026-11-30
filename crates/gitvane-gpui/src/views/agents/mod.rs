@@ -63,6 +63,7 @@ pub struct AgentsView {
     repository: Option<PathBuf>,
     shown: bool,
     poll_in_flight: bool,
+    rerun_pending: bool,
     reload: ReloadState,
     epoch: u64,
     messages: Entity<MessageCentre>,
@@ -101,6 +102,7 @@ impl AgentsView {
             repository: None,
             shown: false,
             poll_in_flight: false,
+            rerun_pending: false,
             reload: ReloadState::default(),
             epoch: 0,
             messages,
@@ -148,6 +150,7 @@ impl AgentsView {
             self.task = None;
             self.epoch += 1;
             self.poll_in_flight = false;
+            self.rerun_pending = false;
             self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());

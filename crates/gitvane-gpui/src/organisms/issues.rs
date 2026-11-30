@@ -11,7 +11,8 @@ use super::commit_graph::CardHover;
 use super::pull_request_states::skeleton_rows;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    icon_button, muted_text, scrolled_rows, section_title, text_action, virtual_list,
+    icon_button, muted_text, scrolled_rows, secondary_button, section_title, text_action,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -27,11 +28,11 @@ use crate::model::{
 };
 use crate::molecules::{
     IssueMenu, IssueRowStyle, action_row, card_sections, centred_empty_state, empty_state,
-    filter_row, filter_tab, hovercard_host, issue_headings, issue_hovercard, issue_row,
-    panel_frame, priority_pill, secondary_button, state_pill,
+    filter_tab, hovercard_host, issue_headings, issue_hovercard, issue_row, panel_frame,
+    priority_pill, state_pill,
 };
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
 pub type IssueContext = IssueMenu;
@@ -296,14 +297,10 @@ fn toolbar(props: &ToolbarProps, on_action: &IssuesHandler) -> Div {
     v_flex()
         .gap_2()
         .child(
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .justify_between()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
+                    h_flex()
                         .gap_2()
                         .child(section_title(copy::ISSUES_HEADING))
                         .children(count.map(|total| muted_text(copy::issues_shown(total)))),
@@ -317,7 +314,8 @@ fn toolbar(props: &ToolbarProps, on_action: &IssuesHandler) -> Div {
                 )),
         )
         .child(
-            filter_row()
+            h_flex()
+                .gap_2()
                 .children(IssueStateFilter::ORDERED.into_iter().enumerate().map(
                     |(index, filter)| {
                         filter_tab(

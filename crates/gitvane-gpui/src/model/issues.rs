@@ -469,9 +469,7 @@ impl IssuesModel {
         self.status = LoadStatus::Idle;
         self.provider_busy = false;
         self.provider_failed = false;
-        self.provider_cancelled = false;
-        self.reset_paging_run();
-        self.tracker_cancelled = false;
+        self.clear_cancelled();
         self.loads.begin();
         self.provider_loads.begin();
     }

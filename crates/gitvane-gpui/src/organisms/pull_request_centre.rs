@@ -3,7 +3,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, MouseDownEvent, ScrollHandle, Window, div, px, rgb};
 use gpui_component::input::InputState;
 
-use crate::atoms::{ButtonKind, ClickHandler, button, count_badge, input_field, muted_text};
+use crate::atoms::{
+    ButtonKind, ClickHandler, button, count_badge, input_field, muted_text, secondary_button,
+};
 use crate::copy;
 use crate::element_ids::{
     PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID,
@@ -12,10 +14,10 @@ use crate::element_ids::{
 use crate::model::{
     FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestRowView,
 };
-use crate::molecules::{DropdownAlign, dropdown_host, empty_state, secondary_button};
+use crate::molecules::{DropdownAlign, dropdown_host, empty_state};
 use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 const FILTER_POPOVER_WIDTH_PX: f32 = 520.0;
 
@@ -120,9 +122,7 @@ fn filters_control(
     panel: Option<AnyElement>,
     on_dismiss: DismissHandler,
 ) -> Div {
-    let trigger = div()
-        .flex()
-        .items_center()
+    let trigger = h_flex()
         .gap_1()
         .child(secondary_button(PR_FILTERS_ID, copy::PR_FILTERS, move |event, window, cx| {
             on_filters(event, window, cx)
@@ -147,9 +147,7 @@ struct Toolbar<'a> {
 
 fn toolbar(inputs: Toolbar<'_>) -> Div {
     let Toolbar { search, syncing, on_sync, filters } = inputs;
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .justify_end()
         .gap_2()
         .child(div().id(PR_SEARCH_ID).w(px(theme::PR_SEARCH_WIDTH_PX)).child(input_field(search)))

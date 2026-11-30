@@ -3,7 +3,8 @@ use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, muted_text,
-    pressable, scrolled_rows, section_title, status_dot, text_action, text_input, virtual_list,
+    pressable, scrolled_rows, secondary_button, section_title, status_dot, text_action, text_input,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,12 +20,11 @@ use crate::model::{
     RepositoryPullRequestsBody, SyncIndicator, updated_ago,
 };
 use crate::molecules::{
-    SelectState, empty_state, filter_row, filter_tab, labeled_input, panel_frame, pull_request_row,
-    secondary_button, select_row,
+    SelectState, empty_state, filter_tab, labeled_input, panel_frame, pull_request_row, select_row,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 pub type RepositoryPullRequestsHandler = ActionHandler<RepositoryPullRequestsAction>;
 
@@ -167,9 +167,7 @@ fn local_form(
             .on_enter_action(on_action, RepositoryPullRequestsAction::CreateLocal),
         ))
         .child(
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .gap_3()
                 .child(text_action(
                     REPO_PR_LOCAL_CREATE_ID,
@@ -214,7 +212,8 @@ fn filter_toolbar(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     v_flex().gap_2().child(search).child(
-        filter_row()
+        h_flex()
+            .gap_2()
             .children(PullRequestStateFilter::ORDERED.into_iter().enumerate().map(
                 |(index, state)| {
                     filter_tab(
@@ -337,7 +336,7 @@ fn sync_control(
         Some(fetched) => copy::repo_pr_synced(&updated_ago(now_seconds, fetched)),
         None => copy::REPO_PR_NEVER_SYNCED.to_owned(),
     };
-    div().flex().items_center().gap_1().children(dot).child(
+    h_flex().gap_1().children(dot).child(
         button(
             ButtonKind::Secondary,
             REPO_PR_SYNC_ID,
@@ -361,31 +360,24 @@ pub fn repository_pull_requests_panel(
     let sync_label = if view.syncing { copy::PR_SYNCING } else { copy::REPO_PR_SYNC };
     panel_frame(REPO_PR_PANEL_SELECTOR)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(section_title(copy::REPO_PR_OPEN))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(secondary_button(
-                            REPO_PR_REFRESH_ID,
-                            copy::REPO_PR_REFRESH,
-                            action_click(on_action, RepositoryPullRequestsAction::Refresh),
-                        ))
-                        .children(freshness.map(|freshness| {
-                            sync_control(
-                                freshness,
-                                view.now_seconds,
-                                sync_label,
-                                view.syncing,
-                                on_action,
-                            )
-                        })),
-                ),
+            h_flex().justify_between().child(section_title(copy::REPO_PR_OPEN)).child(
+                h_flex()
+                    .gap_2()
+                    .child(secondary_button(
+                        REPO_PR_REFRESH_ID,
+                        copy::REPO_PR_REFRESH,
+                        action_click(on_action, RepositoryPullRequestsAction::Refresh),
+                    ))
+                    .children(freshness.map(|freshness| {
+                        sync_control(
+                            freshness,
+                            view.now_seconds,
+                            sync_label,
+                            view.syncing,
+                            on_action,
+                        )
+                    })),
+            ),
         )
         .child(match view.body {
             Some(body) => body_content(body, view, search, on_action),

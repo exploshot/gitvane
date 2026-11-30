@@ -1,13 +1,15 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div, px, rgb};
 
-use crate::atoms::{ClickHandler, progress_bar_indeterminate, section_title, skeleton_line};
+use crate::atoms::{
+    ClickHandler, progress_bar_indeterminate, secondary_button, section_title, skeleton_line,
+};
 use crate::copy;
 use crate::element_ids::{
     PR_LOADING_SELECTOR, PR_NO_ACCOUNT_SELECTOR, PR_OPEN_ACCOUNTS_ID,
     REPO_PR_DETAIL_LOADING_SELECTOR, REPOSITORY_LOADING_SELECTOR,
 };
-use crate::molecules::{empty_state, secondary_button};
+use crate::molecules::empty_state;
 use crate::theme;
 use gpui_base::v_flex;
 

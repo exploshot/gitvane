@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, div, rgb};
 
-use crate::atoms::{action_click, muted_text, section_title};
+use crate::atoms::{action_click, muted_text, secondary_button, section_title};
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR, PR_PREVIEW_BASE_SUFFIX,
@@ -9,9 +9,9 @@ use crate::element_ids::{
     PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
 };
 use crate::model::{PreviewAction, PreviewPanelView, PreviewSide, RepositoryPullRequestsAction};
-use crate::molecules::secondary_button;
 use crate::organisms::RepositoryPullRequestsHandler;
 use crate::theme;
+use gpui_base::h_flex;
 
 pub(super) fn lines(rows: &[String]) -> impl Iterator<Item = Div> {
     rows.iter().map(|row| div().child(muted_text(SharedString::from(row.clone()))))
@@ -48,9 +48,7 @@ pub fn pr_preview_panel(
         .border_color(rgb(theme::palette().border))
         .child(section_title(title))
         .child(
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .gap_2()
                 .children(view.can_open.then(|| {
                     control(

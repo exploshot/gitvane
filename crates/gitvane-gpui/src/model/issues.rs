@@ -325,6 +325,7 @@ impl ProviderEntry {
 
 #[derive(Debug, Default)]
 pub struct IssuesModel {
+    provider_refresh: bool,
     draft: String,
     prefix: String,
     state: IssueStateFilter,
@@ -559,7 +560,11 @@ impl IssuesModel {
     }
 
     pub fn begin_provider(&mut self) -> Option<(u64, Option<String>)> {
-        (self.wants_provider() && !self.provider_busy).then(|| {
+        let refreshing = std::mem::take(&mut self.provider_refresh);
+        (self.wants_provider()
+            && !self.provider_busy
+            && (refreshing || matches!(self.provider, ProviderListing::Unloaded)))
+        .then(|| {
             self.continuation_pages = 0;
             self.start_provider(None)
         })
@@ -668,6 +673,7 @@ impl IssuesModel {
 
     pub fn begin_refresh(&mut self) -> u64 {
         self.status = LoadStatus::Loading;
+        self.provider_refresh = true;
         self.provider_busy = false;
         self.provider_failed = false;
         self.provider_cancelled = false;

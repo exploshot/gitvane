@@ -26,10 +26,10 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
-    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
-    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunFlowLink, RunRow, Selection,
-    SourceState, SplitSide, canvas_centre, step_target,
+    AgentEnvironmentModel, AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds,
+    DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
+    FlowListing, FlowTab, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunFlowLink,
+    RunRow, Selection, SourceState, SplitSide, canvas_centre, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
@@ -44,6 +44,7 @@ use reload_state::{ReloadState, RunsJob};
 use shared_types::AgentRunId;
 use shared_types::flow::FlowRecord;
 
+mod environment;
 mod reload_state;
 
 pub struct AgentsView {
@@ -66,6 +67,7 @@ pub struct AgentsView {
     canvas_focus: FocusHandle,
     flow_search: Option<SearchInput>,
     run_search: Option<SearchInput>,
+    environment: AgentEnvironmentModel,
 }
 
 impl AgentsView {
@@ -99,6 +101,7 @@ impl AgentsView {
             canvas_focus: cx.focus_handle(),
             flow_search: None,
             run_search: None,
+            environment: AgentEnvironmentModel::default(),
         }
     }
 
@@ -134,6 +137,7 @@ impl AgentsView {
             self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());
+            self.reset_environment(cx);
             self.reload_runs(cx);
         }
         cx.notify();
@@ -462,7 +466,10 @@ impl AgentsView {
                 self.load_detail(run_id, true, cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
-            AgentRunAction::SetDetailTab(tab) => self.runs.set_detail_tab(tab),
+            AgentRunAction::SetDetailTab(tab) => {
+                self.runs.set_detail_tab(tab);
+                self.sync_environment(cx);
+            }
             AgentRunAction::OpenFlowRun => {
                 if let Some(link) = self.runs.flow_link().cloned() {
                     self.flow_action(FlowAction::Open(link.execution.flow_id.clone()), cx);
@@ -1247,10 +1254,11 @@ impl Render for AgentsView {
                                 now,
                                 &self.console_scroll,
                                 &on_run_action,
-                                Vec::new(),
+                                self.environment_panels(cx),
                             )),
                     )
                     .children(agent_run_confirmation(&self.runs, &on_run_action))
+                    .children(self.environment_confirmation(cx))
             }
             AgentsMode::Flows => {
                 let header = agent_mode_header(&self.runs, &on_run_action);

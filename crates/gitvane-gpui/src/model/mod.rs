@@ -1,4 +1,5 @@
 mod account_form;
+mod agent_environment;
 mod agent_runs;
 mod blame;
 mod check_log;
@@ -119,6 +120,10 @@ pub use account_form::{
     AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
     IntegrationKind, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
     deployment_text, sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
+};
+pub use agent_environment::{
+    AgentEnvironmentModel, ApprovalRequest, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL,
+    EnvironmentAction, EnvironmentReady, EnvironmentView, PoolRow, PoolView,
 };
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, DETAIL_TAB_CONSOLE,

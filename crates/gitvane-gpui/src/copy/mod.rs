@@ -1,4 +1,5 @@
 mod accounts;
+mod agent_environment;
 mod agent_runs;
 mod commit_card;
 mod consent;
@@ -49,6 +50,7 @@ mod summary;
 mod working_tree;
 
 pub use accounts::*;
+pub use agent_environment::*;
 pub use agent_runs::*;
 pub use commit_card::*;
 pub use consent::*;

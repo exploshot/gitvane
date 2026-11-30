@@ -3,14 +3,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use shared_errors::{Error, Result, RunHostUnavailableReason};
+use shared_types::account_registry::AccountRegistry;
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
 use tokio::runtime::Handle;
+use workspace_runtime::agent_environment::{
+    AgentEnvironmentStatus, AgentHostApprovalStatus, agent_host_approval_status,
+    approve_agent_host_set, environment_status, environment_target, prune_environment,
+    rebuild_environment,
+};
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
+use workspace_runtime::app_data::app_data_dir;
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
 
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -21,6 +29,8 @@ pub struct AgentRunBackend {
     store: Arc<store::SqlStore>,
     engine: Option<RepositoryRuntime>,
 }
+
+const ENVIRONMENT_OPERATION: &str = "agent environment";
 
 fn host_unavailable() -> Error {
     Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::InitializationFailed }
@@ -115,5 +125,75 @@ impl AgentRunBackend {
             Some(engine) => engine.agent_leases(path),
             None => run_on(&self.handle, async { Err(host_unavailable()) }),
         }
+    }
+
+    pub fn environment(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<(AgentEnvironmentStatus, AgentHostApprovalStatus)> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            run_blocking(ENVIRONMENT_OPERATION, move || {
+                let data_dir = app_data_dir()?;
+                let target = environment_target(&path)?;
+                let status = environment_status(&target, &data_dir)?;
+                let approval = agent_host_approval_status(
+                    &target.path,
+                    &target.revision,
+                    &target.repository_id,
+                    &data_dir,
+                    &store,
+                )?;
+                Ok((status, approval))
+            })
+            .await
+        })
+    }
+
+    pub fn rebuild_environment(&self, path: PathBuf) -> RuntimeFuture<String> {
+        run_on(&self.handle, async move {
+            run_blocking(ENVIRONMENT_OPERATION, move || {
+                rebuild_environment(&environment_target(&path)?, &app_data_dir()?)
+            })
+            .await
+        })
+    }
+
+    pub fn prune_environment(&self) -> RuntimeFuture<usize> {
+        run_on(&self.handle, async move {
+            run_blocking(ENVIRONMENT_OPERATION, move || prune_environment(&app_data_dir()?)).await
+        })
+    }
+
+    pub fn approve_hosts(
+        &self,
+        path: PathBuf,
+        digest: String,
+    ) -> RuntimeFuture<AgentHostApprovalStatus> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            run_blocking(ENVIRONMENT_OPERATION, move || {
+                let target = environment_target(&path)?;
+                approve_agent_host_set(
+                    &target.path,
+                    &target.revision,
+                    &target.repository_id,
+                    &app_data_dir()?,
+                    &store,
+                    &digest,
+                )
+            })
+            .await
+        })
+    }
+
+    pub fn pool(&self) -> RuntimeFuture<AccountRegistry> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            run_blocking(ENVIRONMENT_OPERATION, move || {
+                Ok(store.load_configured_account_registry_revision()?.0)
+            })
+            .await
+        })
     }
 }

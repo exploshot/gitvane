@@ -26,11 +26,11 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel, AgentTaskDraft,
-    AgentsMode, CanvasBounds, DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession,
-    FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect, ReplayOutcome, RepositoryChoice,
-    RunControl, RunDraft, RunFlowLink, RunRow, Selection, SourceState, SplitSide, canvas_centre,
-    step_target,
+    AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
+    AgentTaskDraft, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome, FlowAction,
+    FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect, ReplayOutcome,
+    RepositoryChoice, RunControl, RunDraft, RunFlowLink, RunRow, Selection, SourceState, SplitSide,
+    canvas_centre, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
@@ -157,7 +157,7 @@ impl AgentsView {
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());
             self.environment = AgentEnvironmentModel::default();
-            self.channels.model = Default::default();
+            self.channels.model = AgentChannelsModel::default();
             self.map = AgentMapSession::default();
             self.reload_runs(cx);
             if self.runs.mode() == AgentsMode::Map {

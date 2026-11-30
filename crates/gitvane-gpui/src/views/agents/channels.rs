@@ -84,7 +84,12 @@ impl AgentsView {
         self.runs_job(
             load_job(label).failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
             work,
-            move |view, snapshot, _| view.channels.model.apply_bus(run, snapshot),
+            move |view, snapshot, cx| {
+                view.channels.model.apply_bus(run, snapshot);
+                if view.channels.model.bus.take_again() {
+                    view.channel_tab_opened(cx);
+                }
+            },
             cx,
         );
     }
@@ -104,7 +109,12 @@ impl AgentsView {
             load_job(label)
                 .failing(|view| view.channels.model.tooling.fail(view.selected_run_id())),
             work,
-            move |view, snapshot, _| view.channels.model.apply_tooling(run, live, snapshot),
+            move |view, snapshot, cx| {
+                view.channels.model.apply_tooling(run, live, snapshot);
+                if view.channels.model.tooling.take_again() {
+                    view.channel_tab_opened(cx);
+                }
+            },
             cx,
         );
     }

@@ -89,17 +89,19 @@ pub struct CallRow {
 pub struct Channel<T> {
     state: Option<Inspection<T>>,
     loading: Option<AgentRunId>,
+    again: bool,
 }
 
 impl<T> Default for Channel<T> {
     fn default() -> Self {
-        Self { state: None, loading: None }
+        Self { state: None, loading: None, again: false }
     }
 }
 
 impl<T> Channel<T> {
     pub fn begin(&mut self, run: AgentRunId) -> Option<bool> {
         if self.loading.is_some() {
+            self.again = true;
             return None;
         }
         self.loading = Some(run);
@@ -119,6 +121,10 @@ impl<T> Channel<T> {
             self.state = Some(Inspection::Ready(value));
         }
         current
+    }
+
+    pub fn take_again(&mut self) -> bool {
+        std::mem::take(&mut self.again)
     }
 
     pub fn failed(&self) -> bool {

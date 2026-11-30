@@ -8,9 +8,6 @@ pub const AGENT_CHANNEL_TAB_TOOLING: &str = "Tooling";
 pub const AGENT_BUS_UNAVAILABLE_TITLE: &str = "Message bus not running";
 pub const AGENT_BUS_UNAVAILABLE: &str =
     "The message bus is not started in this session, so run messages cannot be shown or sent.";
-pub const AGENT_TOOLING_UNAVAILABLE_TITLE: &str = "Run tooling unavailable";
-pub const AGENT_TOOLING_UNAVAILABLE: &str =
-    "Tooling for this run could not be read, so grants and activations cannot be shown.";
 pub const AGENT_BUS_EMPTY: &str = "No messages involve this run yet.";
 pub const AGENT_BUS_CONVERSATION: &str = "Conversation";
 pub const AGENT_BUS_MAILBOXES: &str = "Mailboxes";

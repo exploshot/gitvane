@@ -4,21 +4,20 @@ use gpui_base::v_flex;
 
 use super::consequence_confirmation;
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconName, action_click, badge, button, meta_text,
-    muted_text, toggle,
+    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, meta_text, muted_text,
+    toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_TOOLING_APPROVE_ID, AGENT_TOOLING_CONFIRMATION, AGENT_TOOLING_PANEL_SELECTOR,
-    AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_UNAVAILABLE_SELECTOR, agent_tooling_scope_id,
-    agent_tooling_server_id, agent_tooling_tool_id,
+    AGENT_TOOLING_PREVIEW_ID, agent_tooling_scope_id, agent_tooling_server_id,
+    agent_tooling_tool_id,
 };
 use crate::model::{
     APPROVAL_SCOPES, AgentChannelsModel, CallRow, ChannelAction, ServerRow, ToolChoice,
 };
 use crate::molecules::{
-    Segment, centred_empty_state, inspector_field_row, option_row, segmented_control,
-    selectable_tab, titled_section,
+    Segment, inspector_field_row, option_row, segmented_control, selectable_tab, titled_section,
 };
 
 type Handler = ActionHandler<ChannelAction>;
@@ -110,15 +109,6 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
 }
 
 pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> AnyElement {
-    if model.tooling.failed() {
-        return centred_empty_state(
-            IconName::Info,
-            copy::AGENT_TOOLING_UNAVAILABLE_TITLE,
-            copy::AGENT_TOOLING_UNAVAILABLE,
-            AGENT_TOOLING_UNAVAILABLE_SELECTOR,
-        )
-        .into_any_element();
-    }
     let panel = v_flex()
         .id(AGENT_TOOLING_PANEL_SELECTOR)
         .debug_selector(|| AGENT_TOOLING_PANEL_SELECTOR.to_owned())
@@ -126,7 +116,7 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         .overflow_y_scroll()
         .p_3()
         .gap_3();
-    if model.tooling.ready().is_none() {
+    if model.tooling.ready().is_none() && !model.tooling.failed() {
         return panel.child(muted_text(copy::JOB_LOADING_AGENT_TOOLING)).into_any_element();
     }
     let confirmation = model.confirmation().map(|(text, consequence)| {

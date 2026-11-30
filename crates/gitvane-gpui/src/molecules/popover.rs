@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
-use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ESCAPE, KEY_UP};
+use crate::element_ids::{DROPDOWN_TRIGGER_ID, HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ESCAPE, KEY_UP};
 use crate::theme;
 
 pub type DismissHandler = Rc<dyn Fn(&mut App)>;
@@ -63,7 +63,6 @@ pub fn open_on_arrows(
         let key = event.keystroke.key.as_str();
         let next = match (open, key) {
             (false, KEY_DOWN | KEY_UP) => true,
-            (true, KEY_ESCAPE) => false,
             _ => return,
         };
         on_change(next, cx);
@@ -128,13 +127,35 @@ pub fn dropdown_host(
             .into_any_element();
         floating(panel, Placement::snap(anchor, gap_px), width_px, SurfaceVariant::Menu)
     });
+    let dismiss = Rc::new(on_dismiss);
+    let dismiss_from_trigger = Rc::clone(&dismiss);
+    let dismiss_from_panel = Rc::clone(&dismiss);
+    let trigger = div()
+        .id(DROPDOWN_TRIGGER_ID)
+        .focusable()
+        .when(open, |anchor| {
+            anchor.on_key_down(move |event, window, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    dismiss_from_trigger(&MouseDownEvent::default(), window, cx);
+                    cx.stop_propagation();
+                }
+            })
+        })
+        .child(trigger);
     div()
         .relative()
         .flex_none()
         .when(open, |host| {
             host.on_mouse_down_out(move |event, window, cx| {
                 if !area.get().contains(&event.position) {
-                    on_dismiss(event, window, cx);
+                    dismiss(event, window, cx);
+                }
+            })
+            .on_key_down(move |event, window, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    dismiss_from_panel(&MouseDownEvent::default(), window, cx);
+                    window.focus_prev(cx);
+                    cx.stop_propagation();
                 }
             })
         })

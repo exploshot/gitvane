@@ -27,10 +27,6 @@ pub const AGENT_ENV_FACT_SIZE: &str = "Cache size";
 pub const AGENT_ENV_FACT_DIGEST: &str = "Host digest";
 pub const AGENT_ENV_HOST_SETUP: &str = "Setup";
 pub const AGENT_ENV_HOST_AGENT: &str = "Agent";
-pub const AGENT_ENV_YES: &str = "Yes";
-pub const AGENT_ENV_NO: &str = "No";
-pub const AGENT_ENV_APPROVED: &str = "Approved";
-pub const AGENT_ENV_NOT_APPROVED: &str = "Not approved";
 pub const AGENT_ENV_NO_HOSTS: &str = "No egress hosts are requested.";
 
 pub const AGENT_ENV_NOT_CONFIGURED_TITLE: &str = "No environment file";
@@ -52,4 +48,12 @@ pub fn agent_pool_row_meta(tool: &str, cap: usize, enabled: bool) -> String {
 
 pub fn agent_env_host_line(label: &str, host: &str) -> String {
     format!("{label}: {host}")
+}
+
+pub fn agent_env_yes_no(value: bool) -> &'static str {
+    if value { "Yes" } else { "No" }
+}
+
+pub fn agent_env_approval(approved: bool) -> &'static str {
+    if approved { "Approved" } else { "Not approved" }
 }

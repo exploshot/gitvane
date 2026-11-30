@@ -44,6 +44,7 @@ pub const BUS_RECONCILE_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(
 pub const BUS_RECONCILE_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(8);
 const BUS_RECONCILE_RETRY_GROWTH: u32 = 2;
 const BUS_ID_BYTES: usize = 16;
+const STEER_THREAD_PREFIX: &str = "steer-";
 const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const INITIAL_REVISION: u64 = 0;
 const INITIAL_SUBSCRIPTION_ID: u64 = 0;
@@ -553,6 +554,28 @@ impl BusService {
         let mut page = conversation_page_from_rows(rows, 0, limit, &recipient)?;
         page.has_more = has_more;
         Ok(page)
+    }
+
+    pub async fn gui_run_conversation(
+        &self,
+        run_id: AgentRunId,
+        run_principals: &[BusPrincipalId],
+    ) -> Result<Vec<BusConversationEntry>> {
+        let recent = BusPageRequest {
+            recipient: self.gui_human()?,
+            after_seq: BUS_RECENT_PAGE_CURSOR,
+            limit: BUS_MAX_PAGE,
+        };
+        let steer = steer_thread(run_id);
+        Ok(self
+            .gui_conversation_page(recent)
+            .await?
+            .rows
+            .into_iter()
+            .filter(|entry| {
+                entry.message.thread_id == steer || run_principals.contains(&entry.message.sender)
+            })
+            .collect())
     }
 
     pub async fn held_page_by_human(
@@ -1114,6 +1137,10 @@ fn run_page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -
     let mut page = page_from_rows(rows, after_seq, page_limit)?;
     page.has_more = has_more;
     Ok(page)
+}
+
+pub fn steer_thread(run_id: AgentRunId) -> shared_types::BusThreadId {
+    shared_types::BusThreadId(format!("{STEER_THREAD_PREFIX}{}", run_id.to_hex()))
 }
 
 fn conversation_page_from_rows(

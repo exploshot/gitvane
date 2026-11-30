@@ -54,10 +54,6 @@ pub struct AgentEnvironmentModel {
     approving: bool,
 }
 
-fn yes_no(value: bool) -> String {
-    (if value { copy::AGENT_ENV_YES } else { copy::AGENT_ENV_NO }).to_owned()
-}
-
 fn host_rows(approval: &AgentHostApprovalStatus) -> HostRows {
     let rows = |label, hosts: &[String]| {
         hosts.iter().map(|host| (label, escape_control(host))).collect::<Vec<_>>()
@@ -166,7 +162,7 @@ impl AgentEnvironmentModel {
             Some((status, _)) if !status.configured => EnvironmentView::NotConfigured,
             Some((status, approval)) => {
                 let mut facts = vec![
-                    (copy::AGENT_ENV_FACT_CACHED, yes_no(status.cached)),
+                    (copy::AGENT_ENV_FACT_CACHED, copy::agent_env_yes_no(status.cached).to_owned()),
                     (copy::AGENT_ENV_FACT_ENTRIES, status.cache.entries.to_string()),
                     (copy::AGENT_ENV_FACT_SIZE, copy::consent_bytes(status.cache.bytes)),
                 ];

@@ -1,15 +1,13 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div, px, rgb};
 
-use crate::atoms::{
-    ButtonKind, ClickHandler, button, progress_bar_indeterminate, section_title, skeleton_line,
-};
+use crate::atoms::{ClickHandler, progress_bar_indeterminate, section_title, skeleton_line};
 use crate::copy;
 use crate::element_ids::{
     PR_LOADING_SELECTOR, PR_NO_ACCOUNT_SELECTOR, PR_OPEN_ACCOUNTS_ID,
     REPO_PR_DETAIL_LOADING_SELECTOR, REPOSITORY_LOADING_SELECTOR,
 };
-use crate::molecules::empty_state;
+use crate::molecules::{empty_state, secondary_button};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -83,11 +81,9 @@ pub fn pull_request_no_account(on_open: ClickHandler) -> Div {
             Some(copy::PR_NO_ACCOUNT_DETAIL),
             PR_NO_ACCOUNT_SELECTOR,
         ))
-        .child(div().flex().child(button(
-            ButtonKind::Secondary,
+        .child(div().flex().child(secondary_button(
             PR_OPEN_ACCOUNTS_ID,
             copy::PR_OPEN_ACCOUNTS,
-            true,
             move |event, window, cx| on_open(event, window, cx),
         )))
 }

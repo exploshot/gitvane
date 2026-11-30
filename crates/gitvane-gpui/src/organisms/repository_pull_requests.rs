@@ -3,8 +3,7 @@ use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, muted_text,
-    pressable, scrolled_rows, section_title, status_dot, tab_pill, text_action, text_input,
-    virtual_list,
+    pressable, scrolled_rows, section_title, status_dot, text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,7 +19,8 @@ use crate::model::{
     RepositoryPullRequestsBody, SyncIndicator, updated_ago,
 };
 use crate::molecules::{
-    SelectState, empty_state, labeled_input, panel_frame, pull_request_row, select_row,
+    SelectState, empty_state, filter_row, filter_tab, labeled_input, panel_frame, pull_request_row,
+    secondary_button, select_row,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
@@ -214,31 +214,23 @@ fn filter_toolbar(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     v_flex().gap_2().child(search).child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
+        filter_row()
             .children(PullRequestStateFilter::ORDERED.into_iter().enumerate().map(
                 |(index, state)| {
-                    tab_pill(
-                        div().child(text_action(
-                            repo_pr_state_id(index),
-                            state.label(),
-                            true,
-                            action_click(
-                                on_action,
-                                RepositoryPullRequestsAction::SetStateFilter(state),
-                            ),
-                        )),
+                    filter_tab(
+                        repo_pr_state_id(index),
+                        state.label(),
                         filter.state == state,
+                        action_click(
+                            on_action,
+                            RepositoryPullRequestsAction::SetStateFilter(state),
+                        ),
                     )
                 },
             ))
-            .child(button(
-                ButtonKind::Secondary,
+            .child(secondary_button(
                 REPO_PR_SORT_ID,
                 filter.sort.label(),
-                true,
                 action_click(on_action, RepositoryPullRequestsAction::CycleSort),
             )),
     )
@@ -379,11 +371,9 @@ pub fn repository_pull_requests_panel(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(button(
-                            ButtonKind::Secondary,
+                        .child(secondary_button(
                             REPO_PR_REFRESH_ID,
                             copy::REPO_PR_REFRESH,
-                            true,
                             action_click(on_action, RepositoryPullRequestsAction::Refresh),
                         ))
                         .children(freshness.map(|freshness| {

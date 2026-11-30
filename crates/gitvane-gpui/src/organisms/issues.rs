@@ -11,7 +11,7 @@ use super::commit_graph::CardHover;
 use super::pull_request_states::skeleton_rows;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    icon_button, muted_text, scrolled_rows, section_title, tab_pill, text_action, virtual_list,
+    icon_button, muted_text, scrolled_rows, section_title, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -27,8 +27,8 @@ use crate::model::{
 };
 use crate::molecules::{
     IssueMenu, IssueRowStyle, action_row, card_sections, centred_empty_state, empty_state,
-    hovercard_host, issue_headings, issue_hovercard, issue_row, panel_frame, priority_pill,
-    state_pill,
+    filter_row, filter_tab, hovercard_host, issue_headings, issue_hovercard, issue_row,
+    panel_frame, priority_pill, secondary_button, state_pill,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -259,11 +259,9 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
             div()
                 .flex()
                 .gap_2()
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     ISSUE_DETAIL_OPEN_ID,
                     copy::ISSUE_OPEN,
-                    true,
                     action_click(on_action, IssuesAction::OpenIssue(index)),
                 ))
                 .child(button(
@@ -319,44 +317,32 @@ fn toolbar(props: &ToolbarProps, on_action: &IssuesHandler) -> Div {
                 )),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            filter_row()
                 .children(IssueStateFilter::ORDERED.into_iter().enumerate().map(
                     |(index, filter)| {
-                        tab_pill(
-                            div().child(text_action(
-                                issues_state_id(index),
-                                filter.label(),
-                                true,
-                                action_click(on_action, IssuesAction::SetState(filter)),
-                            )),
+                        filter_tab(
+                            issues_state_id(index),
+                            filter.label(),
                             state == filter,
+                            action_click(on_action, IssuesAction::SetState(filter)),
                         )
                     },
                 ))
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     ISSUES_SCOPE_ID,
                     scope,
-                    true,
                     action_click(on_action, IssuesAction::CycleScope),
                 ))
                 .children(show_source.then(|| {
-                    button(
-                        ButtonKind::Secondary,
+                    secondary_button(
                         ISSUES_SOURCE_ID,
                         source,
-                        true,
                         action_click(on_action, IssuesAction::CycleSource),
                     )
                 }))
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     ISSUES_SORT_ID,
                     sort.label(),
-                    true,
                     action_click(on_action, IssuesAction::CycleSort),
                 )),
         )

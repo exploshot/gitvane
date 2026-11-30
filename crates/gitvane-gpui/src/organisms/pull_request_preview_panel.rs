@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, div, rgb};
 
-use crate::atoms::{ButtonKind, action_click, button, muted_text, section_title};
+use crate::atoms::{action_click, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR, PR_PREVIEW_BASE_SUFFIX,
@@ -9,6 +9,7 @@ use crate::element_ids::{
     PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
 };
 use crate::model::{PreviewAction, PreviewPanelView, PreviewSide, RepositoryPullRequestsAction};
+use crate::molecules::secondary_button;
 use crate::organisms::RepositoryPullRequestsHandler;
 use crate::theme;
 
@@ -33,7 +34,7 @@ pub fn pr_preview_panel(
             PreviewSide::Base => ElementId::from((ElementId::from(id), PR_PREVIEW_BASE_SUFFIX)),
         };
         let action = RepositoryPullRequestsAction::Preview(side, action);
-        button(ButtonKind::Secondary, id, label, true, action_click(on_action, action))
+        secondary_button(id, label, action_click(on_action, action))
     };
     let dropped = (view.dropped_log_bytes > 0)
         .then(|| format!("{}{}", copy::PREVIEW_DROPPED_LOG_PREFIX, view.dropped_log_bytes));

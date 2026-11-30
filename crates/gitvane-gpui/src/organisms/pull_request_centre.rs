@@ -12,7 +12,7 @@ use crate::element_ids::{
 use crate::model::{
     FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestRowView,
 };
-use crate::molecules::{DropdownAlign, dropdown_host, empty_state};
+use crate::molecules::{DropdownAlign, dropdown_host, empty_state, secondary_button};
 use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
 use gpui_base::v_flex;
@@ -50,11 +50,9 @@ fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> Click
         .gap_2()
         .children(view.chips.iter().enumerate().map(|(index, chip)| {
             let handler = on_chip(chip.target);
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 pull_request_filter_chip_id(index),
                 copy::pr_filter_chip(&chip.label),
-                true,
                 move |event, window, cx| handler(event, window, cx),
             )
         }))
@@ -89,11 +87,9 @@ fn list(
     }
     if view.filter != DashboardPullRequestFilter::All {
         return empty_state(copy::PR_FILTER_EMPTY, None, PR_EMPTY_SELECTOR)
-            .child(button(
-                ButtonKind::Secondary,
+            .child(secondary_button(
                 PR_SHOW_ALL_ID,
                 copy::PR_SHOW_ALL,
-                true,
                 on_filter(DashboardPullRequestFilter::All),
             ))
             .into_any_element();
@@ -128,13 +124,9 @@ fn filters_control(
         .flex()
         .items_center()
         .gap_1()
-        .child(button(
-            ButtonKind::Secondary,
-            PR_FILTERS_ID,
-            copy::PR_FILTERS,
-            true,
-            move |event, window, cx| on_filters(event, window, cx),
-        ))
+        .child(secondary_button(PR_FILTERS_ID, copy::PR_FILTERS, move |event, window, cx| {
+            on_filters(event, window, cx)
+        }))
         .children((active > 0).then(|| count_badge(active.to_string())));
     dropdown_host(
         PR_FILTERS_ID,

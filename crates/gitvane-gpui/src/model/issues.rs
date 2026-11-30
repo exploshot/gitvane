@@ -743,9 +743,7 @@ impl IssuesModel {
         self.provider_refresh = true;
         self.provider_busy = false;
         self.provider_failed = false;
-        self.provider_cancelled = false;
-        self.tracker_cancelled = false;
-        self.reset_paging_run();
+        self.clear_cancelled();
         self.provider_loads.begin();
         self.loads.begin()
     }

@@ -2475,11 +2475,6 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn head(&self, path: PathBuf) -> RuntimeFuture<String> {
-        let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move { resolve_head(&session, &path).await })
-    }
-
     pub fn status(&self, path: PathBuf, lane: JobLane) -> RuntimeFuture<RepositoryStatus> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {

@@ -356,12 +356,15 @@ impl AgentRunBackend {
         + 'static,
     ) -> RuntimeFuture<T> {
         let head = match &self.engine {
-            Some(engine) => engine.head(path.clone()),
+            Some(engine) => engine.head_oid(path.clone()),
             None => return run_on(&self.handle, async { Err(host_unavailable()) }),
         };
         let backend = self.clone();
         Box::pin(async move {
-            let head = head.await.ok();
+            let head = match head.await {
+                Err(Error::RevisionNotFound { .. } | Error::Validation { .. }) => None,
+                head => Some(head?),
+            };
             backend
                 .with_blocking(move |store, data_dir| {
                     operation(store, data_dir, &environment_target(&path, head)?)

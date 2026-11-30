@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeRun, FlowVersion,
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeRun, FlowNodeRunRole, FlowVersion,
 };
 
 use crate::engine::{
@@ -20,7 +20,7 @@ pub struct StoredFlowExecution {
     flow_id: String,
     created_at_ms: i64,
     revision: u64,
-    execution_json: String,
+    pub(crate) execution_json: String,
 }
 
 pub(crate) struct LoadedExecution {
@@ -66,11 +66,8 @@ fn decode_execution(stored: &StoredFlowExecution) -> Result<FlowExecution> {
     if stored.execution_json.len() > MAX_EXECUTION_JSON_BYTES {
         return Err(rejected(FlowRejection::Size));
     }
-    let mut value: serde_json::Value =
-        serde_json::from_str(&stored.execution_json).map_err(|_| rejected(FlowRejection::Yaml))?;
-    crate::sql::flow_execution_legacy::upgrade(&mut value)?;
     let execution: FlowExecution =
-        serde_json::from_value(value).map_err(|_| rejected(FlowRejection::Yaml))?;
+        serde_json::from_str(&stored.execution_json).map_err(|_| rejected(FlowRejection::Yaml))?;
     if execution.id != stored.id
         || execution.flow_id != stored.flow_id
         || execution.created_at_ms != stored.created_at_ms
@@ -86,8 +83,9 @@ fn runs_extend(before: &[FlowNodeRun], after: &[FlowNodeRun]) -> bool {
         && before.iter().zip(after).all(|(prior, next)| {
             prior.run_id == next.run_id
                 && prior.role == next.role
-                && (prior.local_pull_request_id.is_none()
-                    || prior.local_pull_request_id == next.local_pull_request_id)
+                && (prior.local_pull_request_id == next.local_pull_request_id
+                    || (prior.local_pull_request_id.is_none()
+                        && prior.role == FlowNodeRunRole::Author))
         })
 }
 

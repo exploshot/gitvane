@@ -33,7 +33,6 @@ pub(crate) fn now_ms() -> Result<i64> {
 pub struct FlowNodeResult {
     pub outcome: String,
     pub plan: Option<Vec<String>>,
-    pub runs: Vec<FlowNodeRun>,
     pub review_verdict: Option<String>,
     pub gate_result: Option<String>,
     pub failure: Option<Error>,
@@ -44,7 +43,6 @@ impl FlowNodeResult {
         Self {
             outcome: outcome.to_owned(),
             plan: None,
-            runs: Vec::new(),
             review_verdict: None,
             gate_result: None,
             failure: None,
@@ -252,7 +250,6 @@ pub fn start(
             attempts: 0,
             started_at_ms: None,
             finished_at_ms: None,
-            runs: Vec::new(),
             review_verdicts: Vec::new(),
             gate_results: Vec::new(),
         })
@@ -600,18 +597,11 @@ pub async fn drive_with_progress(
                 {
                     return Err(rejected(FlowRejection::Package));
                 }
-                for run in &result.runs {
-                    shared_types::agent_runtime::AgentRunId::try_from(run.run_id.clone())?;
-                    if let Some(pull_request_id) = &run.local_pull_request_id {
-                        git_engine::LocalPullRequestId::parse(pull_request_id)?;
-                    }
-                }
                 let entry = execution
                     .nodes
                     .iter_mut()
                     .find(|entry| entry.node_id == node.id)
                     .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
-                entry.runs.extend(result.runs);
                 if let Some(plan) = result.plan {
                     execution.plan = plan;
                 }

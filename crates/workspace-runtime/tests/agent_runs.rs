@@ -3431,7 +3431,6 @@ async fn live_flow_plan_reads_valid_output_only_after_run_completed() {
         .expect("plan task");
     let result = result.expect("plan result");
     assert_eq!(result.plan, Some(vec![FLOW_PLAN_OUTPUT.trim().to_owned()]));
-    assert!(result.runs.is_empty());
     let planner = execution
         .nodes
         .iter()

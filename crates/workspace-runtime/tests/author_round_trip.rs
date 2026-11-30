@@ -22,7 +22,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeRun,
-    FlowNodeState, FlowNodeType, FlowPackage, MultiplanFlowApproval,
+    FlowNodeRunRole, FlowNodeState, FlowNodeType, FlowPackage, MultiplanFlowApproval,
 };
 use shared_types::local_agent_review::{
     LocalAgentReviewListOutcome, LocalAgentReviewOutcome, LocalAgentReviewReport,
@@ -846,10 +846,16 @@ impl FlowNodeRunner for PhaseLiveRunner {
                 result.plan = execution.package.plan.clone();
             }
             if node.kind == FlowNodeType::AgentsRun {
-                result.runs.push(FlowNodeRun::delivered(
-                    self.author_run_id.clone(),
-                    self.pull_request_id.clone(),
-                ));
+                progress
+                    .record_run(execution, self.author_run_id.clone(), FlowNodeRunRole::Author)
+                    .await?;
+                progress
+                    .record_task(
+                        execution,
+                        self.author_run_id.clone(),
+                        self.pull_request_id.clone(),
+                    )
+                    .await?;
             }
             Ok(result)
         })

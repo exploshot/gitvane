@@ -16,8 +16,8 @@ use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardMove, EscapeStep, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
-    PullRequestKey, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    CardMove, EscapeStep, PreviewAction, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestCommand, PullRequestKey, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
     RepositorySettingsTab, RepositorySubview, ci_unavailable_line, escape_step, sync_outcome,
 };
 use crate::organisms::{
@@ -147,12 +147,14 @@ impl RepositoryView {
                     });
                     match applied {
                         Err(error) => {
+                            view.repository_pull_requests.preview_mut().take_requested();
                             if view.repository_pull_requests.fail_load(generation) {
                                 view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                             }
                         }
                         Ok(()) => {
                             view.sync_context_review(cx);
+                            view.start_requested_preview(cx);
                             if auto_sync
                                 && view.subview == RepositorySubview::PullRequests
                                 && let Some(repository) =
@@ -168,6 +170,29 @@ impl RepositoryView {
             }
         })
         .detach();
+    }
+
+    pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
+        let loaded = self.subview == RepositorySubview::PullRequests;
+        self.repository_pull_requests.preview_mut().request(number);
+        self.show_subview(RepositorySubview::PullRequests, cx);
+        if loaded {
+            self.start_requested_preview(cx);
+        }
+    }
+
+    fn start_requested_preview(&mut self, cx: &mut Context<Self>) {
+        let model = self.repository_pull_requests.preview_mut();
+        let Some(number) = model.take_requested() else {
+            return;
+        };
+        if model.has_target(number) {
+            self.preview_action(PreviewAction::Open(number), cx);
+        } else {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::REVIEW_PREVIEW_TARGET_MISSING, None, cx)
+            });
+        }
     }
 
     pub fn refresh_pull_requests_on_focus(&mut self, cx: &mut Context<Self>) {

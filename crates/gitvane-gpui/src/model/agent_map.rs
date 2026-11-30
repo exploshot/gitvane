@@ -165,10 +165,12 @@ impl AgentMapSession {
                 (!covered.is_empty()).then_some((execution, covered))
             })
             .collect();
-        let owned: Vec<&OwnedWorktree> = self
+        let owned: Vec<(&OwnedWorktree, usize)> = self
             .owned
             .iter()
-            .filter(|owned| ordered.iter().any(|run| run.run_id == owned.run_id))
+            .filter_map(|owned| {
+                ordered.iter().position(|run| run.run_id == owned.run_id).map(|run| (owned, run))
+            })
             .collect();
 
         let mut nodes = vec![MapNode {
@@ -221,7 +223,7 @@ impl AgentMapSession {
         }
         rank += 1;
         let worktree_start = nodes.len();
-        nodes.extend(owned.iter().map(|owned| MapNode {
+        nodes.extend(owned.iter().map(|(owned, _)| MapNode {
             target: MapTarget::Worktree,
             kind: copy::AGENT_MAP_WORKTREE_KIND,
             label: owned.label.clone(),
@@ -245,12 +247,9 @@ impl AgentMapSession {
                 .map_or(ROOT, |flow| 1 + flow);
             (source, run_start + at)
         }));
-        ends.extend(owned.iter().enumerate().filter_map(|(at, owned)| {
-            ordered
-                .iter()
-                .position(|run| run.run_id == owned.run_id)
-                .map(|run| (run_start + run, worktree_start + at))
-        }));
+        ends.extend(
+            owned.iter().enumerate().map(|(at, (_, run))| (run_start + run, worktree_start + at)),
+        );
 
         let (rects, frames) = layout(&columns, nodes.len());
         let routes = route_edges(&rects, &ends);

@@ -113,6 +113,7 @@ struct Subscription {
     stop: Arc<AtomicBool>,
     worker: Option<WatchWorker>,
     _ref_changes: Option<RefChanges>,
+    exited: Arc<AtomicBool>,
 }
 
 // see NGG-302
@@ -435,7 +436,12 @@ impl RepositoryWatchService {
             watched_paths,
             coverage,
         )?;
-        let started = Subscription { stop, worker: Some(worker), _ref_changes: ref_changes };
+        let started = Subscription {
+            stop,
+            worker: Some(worker),
+            _ref_changes: ref_changes,
+            exited: Arc::clone(&exited),
+        };
         let mut state = lock(&self.state)?;
         if exited.load(Ordering::Acquire) {
             return Err(invalid("repository watcher stopped before registration"));
@@ -703,6 +709,19 @@ impl RepositoryWatchService {
                 .ok_or_else(|| invalid("repository watcher subscription has no worker"))?
         };
         worker.join().map_err(|_| invalid("repository watcher worker did not complete"))?
+    }
+
+    pub fn attach_if_running(
+        &self,
+        subscription: u32,
+        attach: impl FnOnce() -> Result<bool, Error>,
+    ) -> Result<bool, Error> {
+        let state = lock(&self.state)?;
+        let running = state
+            .subscriptions
+            .get(&subscription)
+            .is_some_and(|started| !started.exited.load(Ordering::Acquire));
+        if running { attach() } else { Ok(false) }
     }
 
     pub fn active_subscription_count(&self) -> Result<usize, Error> {

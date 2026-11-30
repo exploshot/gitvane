@@ -12,6 +12,7 @@ use workspace_runtime::dashboard::{
 };
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use workspace_runtime::operational_repository::RepositoryGrantList;
+use workspace_runtime::repository_watch_hub::RepositoryWatchHub;
 
 struct EmptySource;
 
@@ -87,5 +88,6 @@ pub fn idle_runtime(tokio: &Runtime) -> DashboardRuntime {
         Arc::new(IdleReopener) as Arc<dyn RemoteReopener>,
         RetryPolicy::STANDARD,
     ));
-    DashboardRuntime::new(tokio.handle().clone(), service, reopen, Arc::new(IdleActions))
+    let hub = RepositoryWatchHub::new(tokio.handle().clone());
+    DashboardRuntime::new(tokio.handle().clone(), service, reopen, Arc::new(IdleActions), hub)
 }

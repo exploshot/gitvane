@@ -86,6 +86,7 @@ pub mod repository_registry;
 pub mod repository_scope;
 pub mod repository_settings;
 pub mod repository_watch;
+pub mod repository_watch_hub;
 mod result_accessors;
 pub mod settings_document;
 pub mod settings_watch;

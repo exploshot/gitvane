@@ -24,6 +24,7 @@ use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
+use workspace_runtime::repository_watch_hub::HubSubscription;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName,
@@ -109,15 +110,13 @@ use crate::organisms::{
     source_editor, step_hunk, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
-use crate::runtime::{
-    DeferredListings, RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop,
-};
+use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture};
 use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
 };
 use crate::theme;
 use gpui_base::v_flex;
-use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
+use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
 const WORKTREE_STATUS_BATCH_PATHS: usize = 4;
@@ -360,7 +359,7 @@ pub struct RepositoryView {
     pull_requests_focus: FocusHandle,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
-    stop: Option<WatchStop>,
+    _watching: Option<Task<()>>,
 }
 
 impl EventEmitter<RepositoryEvent> for RepositoryView {}
@@ -368,9 +367,6 @@ impl EventEmitter<RepositoryEvent> for RepositoryView {}
 impl Drop for RepositoryView {
     fn drop(&mut self) {
         self.drafts.borrow_mut().keep(self.path.clone(), &self.composer);
-        if let Some(stop) = &self.stop {
-            end_watch(stop);
-        }
         self.close_inspection();
     }
 }
@@ -548,7 +544,7 @@ impl RepositoryView {
             pull_requests_focus: cx.focus_handle(),
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(),
-            stop: None,
+            _watching: None,
         };
         view.dismiss_notices_on_release(cx);
         view.finish_operation_job_on_release(cx);
@@ -563,13 +559,11 @@ impl RepositoryView {
         if remote {
             return view;
         }
-        let (stop, watching) = view.runtime.watch(view.path.clone());
-        view.stop = Some(stop);
+        let watching = view.runtime.watch(view.path.clone());
         let generation = view.loads.current();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+        view._watching = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             follow(&this, &followed, watching, generation, cx).await;
-        })
-        .detach();
+        }));
         view
     }
 
@@ -5445,7 +5439,7 @@ fn finish_orphaned_history_job(
 async fn follow(
     view: &WeakEntity<RepositoryView>,
     messages: &Entity<MessageCentre>,
-    watching: RuntimeFuture<RepositoryWatch>,
+    watching: RuntimeFuture<HubSubscription>,
     generation: u64,
     cx: &mut AsyncApp,
 ) {
@@ -5463,14 +5457,11 @@ async fn follow(
             return;
         }
     };
-    while let Some(WatchMessage::Event(event)) = watch.next().await {
+    while let Some(event) = watch.events.recv().await {
         let Some(entity) = view.upgrade() else {
             break;
         };
         entity.update(cx, |view, cx| view.apply_watch(event, cx));
-    }
-    if let Err(error) = watch.close().await {
-        deliver_from_task(messages, copy::REPOSITORY_WATCH_FAILED, Some(error.to_string()), cx);
     }
 }
 

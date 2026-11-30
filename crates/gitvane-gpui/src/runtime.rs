@@ -133,9 +133,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
-use workspace_runtime::repository_watch::{
-    RepositoryWatchEvent, RepositoryWatchService, WATCH_OWNER_MISSING,
-};
+use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 use workspace_runtime::workdir_files::{
     WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
@@ -158,7 +156,6 @@ mod review_hotspots;
 const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
 const HEAD_REVISION: &str = "HEAD";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
-const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
@@ -172,7 +169,6 @@ const LOCAL_PR_ID_PREFIX: &str = "local-";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
-const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 const REVIEW_PAGE_SECTION_MISMATCH: &str = "the provider answered a different review section";
@@ -601,8 +597,9 @@ impl DashboardRuntime {
         service: DashboardService,
         reopen: Arc<RemoteReopen>,
         actions: Arc<dyn RepositoryActions>,
+        hub: RepositoryWatchHub,
     ) -> Self {
-        let watches = DashboardWatches::new(handle.clone(), service.clone());
+        let watches = DashboardWatches::new(handle.clone(), service.clone(), hub);
         Self { handle, service, reopen, actions, clones: None, suspended: Arc::default(), watches }
     }
 
@@ -647,11 +644,13 @@ impl DashboardRuntime {
     pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
         let clones =
             LocalClones::new(LocalCloneRegistry::new(session.repository_scope()), session.store());
+        let hub = session.watch_hub(&handle);
         Self::new(
             handle,
             session.service().clone(),
             session.reopen(),
             Arc::new(SessionActions(Arc::clone(&session))),
+            hub,
         )
         .with_clones(clones)
     }
@@ -685,10 +684,6 @@ impl DashboardRuntime {
         if !self.suspended.load(Ordering::Acquire) {
             spawn_refresh(&self.handle, self.service.clone());
         }
-    }
-
-    pub fn watch_rows(&self, open: Vec<PathBuf>) {
-        self.watches.set_open(open);
     }
 
     pub fn follow_snapshot(&self) {
@@ -771,6 +766,7 @@ pub struct RepositoryRuntime {
     dependencies: Option<Arc<DependencySource>>,
     preview: Option<Arc<PreviewHost>>,
     run_services: Arc<OnceLock<Arc<RunServices>>>,
+    watches: RepositoryWatchHub,
 }
 
 pub enum CorpusRefreshEvent {
@@ -812,59 +808,10 @@ pub enum PolicyOutcome {
     Extended(i64),
 }
 
-pub enum WatchMessage {
-    Event(RepositoryWatchEvent),
-    Stop,
-}
-
-#[derive(Clone)]
-pub struct WatchStop(mpsc::UnboundedSender<WatchMessage>);
-
-#[must_use]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopOutcome {
-    Requested,
-    AlreadyEnded,
-}
-
-impl WatchStop {
-    pub fn stop(&self) -> StopOutcome {
-        match self.0.send(WatchMessage::Stop) {
-            Ok(()) => StopOutcome::Requested,
-            Err(_) => StopOutcome::AlreadyEnded,
-        }
-    }
-}
-
-pub struct RepositoryWatch {
-    service: Arc<RepositoryWatchService>,
-    subscription: u32,
-    messages: mpsc::UnboundedReceiver<WatchMessage>,
-    handle: Handle,
-}
-
-impl RepositoryWatch {
-    pub async fn next(&mut self) -> Option<WatchMessage> {
-        self.messages.recv().await
-    }
-
-    pub async fn close(self) -> Result<()> {
-        let Self { service, subscription, messages, handle } = self;
-        drop(messages);
-        run_on(&handle, async move {
-            run_blocking(WATCH_OPERATION, move || {
-                service.unsubscribe(WATCH_OWNER, WATCH_OWNER, subscription)?;
-                service.shutdown()
-            })
-            .await
-        })
-        .await
-    }
-}
-
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
         Self {
+            watches: session.watch_hub(&handle),
             handle,
             session,
             remote: None,
@@ -3332,32 +3279,11 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn watch(&self, path: PathBuf) -> (WatchStop, RuntimeFuture<RepositoryWatch>) {
-        let (sender, messages) = mpsc::unbounded_channel();
-        let stop = WatchStop(sender.clone());
-        let subscribing = run_on(&self.handle, async move {
+    pub fn watch(&self, path: PathBuf) -> RuntimeFuture<HubSubscription> {
+        let hub = self.watches.clone();
+        run_on(&self.handle, async move {
             local_path(&path)?;
-            run_blocking(WATCH_OPERATION, move || {
-                let repository = path
-                    .to_str()
-                    .ok_or_else(|| Error::Validation { reason: WATCH_PATH_NOT_UTF8.to_owned() })?
-                    .to_owned();
-                let service = Arc::new(RepositoryWatchService::new(move |event| {
-                    sender
-                        .send(WatchMessage::Event(event))
-                        .map_err(|_| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })
-                }));
-                let subscription =
-                    service.subscribe_exclusive(WATCH_OWNER, WATCH_OWNER, &repository)?;
-                Ok((service, subscription))
-            })
-            .await
-        });
-        let handle = self.handle.clone();
-        let watching: RuntimeFuture<RepositoryWatch> = Box::pin(async move {
-            let (service, subscription) = subscribing.await?;
-            Ok(RepositoryWatch { service, subscription, messages, handle })
-        });
-        (stop, watching)
+            run_blocking(WATCH_OPERATION, move || hub.subscribe(&path)).await
+        })
     }
 }

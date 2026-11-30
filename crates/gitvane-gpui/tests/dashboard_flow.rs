@@ -79,6 +79,7 @@ use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReo
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 use workspace_runtime::operational_settings::update_app_settings;
+use workspace_runtime::repository_watch_hub::RepositoryWatchHub;
 
 const CONSENT_HOST: &str = "builder.test";
 const CONSENT_USER: &str = "deploy";
@@ -352,6 +353,7 @@ fn fixture_with(recent: Vec<RecentRepositoryEntry>, head: HeadShape) -> Fixture 
         service,
         reopen,
         Arc::new(SharedActions(Arc::clone(&actions))),
+        RepositoryWatchHub::new(tokio.handle().clone()),
     );
     Fixture { _tokio: tokio, reopener, actions, recent_reads, hold_recent, runtime }
 }

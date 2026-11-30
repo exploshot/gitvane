@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
@@ -43,6 +43,7 @@ use crate::repository_command_options;
 use crate::repository_scope::RepositoryScope;
 use crate::repository_scope::RestoredGrant;
 use crate::repository_settings;
+use crate::repository_watch_hub::RepositoryWatchHub;
 use crate::stack_mutation::execute_guarded_stack_mutation;
 use crate::status_coalescer::StatusCoalescer;
 use crate::transport::{
@@ -91,6 +92,7 @@ pub struct DashboardSession {
     restoration: watch::Sender<GrantRestoration>,
     restore_timeout: Duration,
     statuses: StatusCoalescer,
+    watches: OnceLock<RepositoryWatchHub>,
 }
 
 fn remote_endpoint(path: &Path) -> Option<String> {
@@ -225,6 +227,7 @@ impl DashboardSession {
             restoration,
             restore_timeout,
             statuses: StatusCoalescer::default(),
+            watches: OnceLock::new(),
         })
     }
 
@@ -537,6 +540,10 @@ impl DashboardSession {
 
     pub fn service(&self) -> &DashboardService {
         &self.service
+    }
+
+    pub fn watch_hub(&self, handle: &tokio::runtime::Handle) -> RepositoryWatchHub {
+        self.watches.get_or_init(|| RepositoryWatchHub::new(handle.clone())).clone()
     }
 
     pub fn reopen(&self) -> Arc<RemoteReopen> {

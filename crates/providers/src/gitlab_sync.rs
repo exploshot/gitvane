@@ -24,7 +24,9 @@ use crate::contract::{
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
 use crate::github::{borrow_path, page_query};
-use crate::gitlab::{GITLAB_QUERY_STATE_ALL, GitlabAdapter, gitlab_merge_requests_query};
+use crate::gitlab::{
+    GITLAB_QUERY_STATE_ALL, GitlabAdapter, count_hunk_lines, gitlab_merge_requests_query,
+};
 use crate::transport::pagination::PageCursor;
 use crate::wire;
 
@@ -511,19 +513,16 @@ fn parse_gitlab_base_oids(
 }
 
 fn count_gitlab_diff_lines(diff: &str, additions: &mut i64, deletions: &mut i64) -> Result<()> {
-    let mut in_hunk = false;
-    for line in diff.lines() {
-        if line.starts_with("@@") {
-            in_hunk = true;
-        } else if in_hunk && line.starts_with('+') {
-            *additions =
-                additions.checked_add(1).ok_or_else(|| wire::rejected("diff.additions"))?;
-        } else if in_hunk && line.starts_with('-') {
-            *deletions =
-                deletions.checked_add(1).ok_or_else(|| wire::rejected("diff.deletions"))?;
-        }
-    }
+    *additions = add_counted(*additions, count_hunk_lines(diff, '+'), "diff.additions")?;
+    *deletions = add_counted(*deletions, count_hunk_lines(diff, '-'), "diff.deletions")?;
     Ok(())
+}
+
+fn add_counted(total: i64, counted: u64, field: &str) -> Result<i64> {
+    i64::try_from(counted)
+        .ok()
+        .and_then(|counted| total.checked_add(counted))
+        .ok_or_else(|| wire::rejected(field))
 }
 
 fn parse_gitlab_cursor_url(instance: &ProviderInstance, raw: &str) -> Result<Url> {

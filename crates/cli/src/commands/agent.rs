@@ -294,19 +294,14 @@ fn host_approval_output(
 async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Failure> {
     let local = target.local()?;
     let app_data = data_dir::app_data_dir()?;
-    let environment = match command {
-        AgentEnvCommand::Prune => None,
-        _ => {
-            let head = target.read(ReadOperation::Status {}).await?.into_status()?.head_sha;
-            Some(environment_target(local.path(), head)?)
-        }
-    };
-    match (command, environment) {
-        (AgentEnvCommand::Prune, _) => {
-            let removed = prune_environment(&app_data)?;
-            Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"))
-        }
-        (AgentEnvCommand::Status, Some(environment)) => {
+    if command == AgentEnvCommand::Prune {
+        let removed = prune_environment(&app_data)?;
+        return Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"));
+    }
+    let head = target.read(ReadOperation::Status {}).await?.into_status()?.head_sha;
+    let environment = environment_target(local.path(), head)?;
+    match command {
+        AgentEnvCommand::Status => {
             let result = environment_status(&environment, &app_data)?;
             Output::new(
                 ENV_STATUS_COMMAND,
@@ -317,22 +312,22 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
                 ),
             )
         }
-        (AgentEnvCommand::Rebuild, Some(environment)) => {
+        AgentEnvCommand::Rebuild => {
             let key = rebuild_environment(&environment, &app_data)?;
             Output::new(ENV_REBUILD_COMMAND, &key, format!("snapshot {key} invalidated"))
         }
-        (AgentEnvCommand::Hosts, Some(environment)) => {
+        AgentEnvCommand::Hosts => {
             let approval_store = store::open_peer_sql_store(&app_data)?;
             let approval = environment_host_approval(&environment, &app_data, &approval_store)?;
             host_approval_output(ENV_HOSTS_COMMAND, &approval)
         }
-        (AgentEnvCommand::ApproveHosts { digest }, Some(environment)) => {
+        AgentEnvCommand::ApproveHosts { digest } => {
             let approval_store = store::open_peer_sql_store(&app_data)?;
             let approval =
                 approve_environment_hosts(&environment, &app_data, &approval_store, &digest)?;
             host_approval_output(ENV_APPROVE_HOSTS_COMMAND, &approval)
         }
-        _ => Err(command_unsupported()),
+        AgentEnvCommand::Prune => Err(command_unsupported()),
     }
 }
 
@@ -994,8 +989,9 @@ async fn run_with_services_mode(
         }
         RunCommand::Author { run_id: None, .. } => Err(command_unsupported()),
         RunCommand::Author { run_id: Some(run_id), .. } => {
-            let (run_id, _) =
-                admit_run_in(local.common_directory(), store.as_ref(), run_id).await?;
+            let run_id = run_id_value(run_id)?;
+            let record = store.get_agent_run(run_id).await?;
+            require_run_in(&record, local.common_directory())?;
             let artifact = services.get_author_artifact(run_id).await?;
             debug_output(AUTHOR_COMMAND, &artifact)
         }
@@ -1083,20 +1079,24 @@ async fn admit_run(
     store: &SqlStore,
     run_id: String,
 ) -> Result<(AgentRunId, store::AgentRunRecord), Failure> {
-    admit_run_in(local.admission()?.common(), store, run_id).await
+    admit_parsed_run(local, store, run_id_value(run_id)?).await
 }
 
-async fn admit_run_in(
-    common: &Path,
+async fn admit_parsed_run(
+    local: &Local,
     store: &SqlStore,
-    run_id: String,
+    run_id: AgentRunId,
 ) -> Result<(AgentRunId, store::AgentRunRecord), Failure> {
-    let run_id = run_id_value(run_id)?;
     let record = store.get_agent_run(run_id).await?;
+    require_run_in(&record, local.admission()?.common())?;
+    Ok((run_id, record))
+}
+
+fn require_run_in(record: &store::AgentRunRecord, common: &Path) -> Result<(), Failure> {
     if Path::new(&record.run.repository_id) != common {
         return Err(Error::RepositoryNotInSession { path: None }.into());
     }
-    Ok((run_id, record))
+    Ok(())
 }
 
 fn command_unsupported() -> Failure {
@@ -1127,7 +1127,7 @@ pub async fn model_with_store(
         ModelCommand::Pool { run_id } => {
             let run_id = run_id_value(run_id)?;
             let local = local.ok_or_else(host_unavailable)?;
-            admit_run(local, store.as_ref(), run_id.to_hex()).await?;
+            admit_parsed_run(local, store.as_ref(), run_id).await?;
             let pool = model_providers::pool_observability(store, run_id).await?;
             let text = pool_text(&pool);
             return bounded_output(POOL_COMMAND, &pool, text);

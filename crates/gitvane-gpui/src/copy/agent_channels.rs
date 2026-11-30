@@ -1,3 +1,7 @@
+use super::{AGENT_RUN_KIND_AUTHOR, AGENT_RUN_KIND_CONFLICT, AGENT_RUN_KIND_REVIEWER};
+use shared_types::agent_bus::{BusMessageKind, DeliveryState, MailboxMode};
+use shared_types::agent_tooling::{AgentRole, GitVaneTool, ToolApprovalScope, ToolDecision};
+
 pub const AGENT_CHANNEL_TAB_BUS: &str = "Bus";
 pub const AGENT_CHANNEL_TAB_TOOLING: &str = "Tooling";
 
@@ -12,27 +16,9 @@ pub const AGENT_BUS_HELD_EMPTY: &str = "No deliveries are held.";
 pub const AGENT_BUS_STEER_PLACEHOLDER: &str = "Steer this run";
 pub const AGENT_BUS_STEER_SEND: &str = "Send";
 pub const AGENT_BUS_RELEASE: &str = "Release";
-pub const AGENT_BUS_MODE_ACCEPT: &str = "Accept";
-pub const AGENT_BUS_MODE_HOLD: &str = "Hold";
-pub const AGENT_BUS_MODE_REFUSE: &str = "Refuse";
 pub const AGENT_BUS_FROM_YOU: &str = "You";
-pub const AGENT_BUS_KIND_NOTE: &str = "Note";
-pub const AGENT_BUS_KIND_QUESTION: &str = "Question";
-pub const AGENT_BUS_KIND_ANSWER: &str = "Answer";
-pub const AGENT_BUS_KIND_HANDOFF: &str = "Handoff";
-pub const AGENT_BUS_KIND_REVIEW_REQUEST: &str = "Review request";
-pub const AGENT_BUS_KIND_REVIEW_REPLY: &str = "Review reply";
-pub const AGENT_BUS_STATE_PENDING: &str = "Pending";
-pub const AGENT_BUS_STATE_HELD: &str = "Held";
-pub const AGENT_BUS_STATE_LEASED: &str = "Leased";
-pub const AGENT_BUS_STATE_ACKED: &str = "Acked";
-pub const AGENT_BUS_STATE_DEAD: &str = "Dead";
-pub const AGENT_BUS_STATE_REFUSED: &str = "Refused";
 
 pub const AGENT_TOOLING_SCOPE: &str = "Approval scope";
-pub const AGENT_TOOLING_SCOPE_RUN: &str = "This run";
-pub const AGENT_TOOLING_SCOPE_REPOSITORY: &str = "Repository";
-pub const AGENT_TOOLING_SCOPE_GLOBAL: &str = "Global";
 pub const AGENT_TOOLING_GRANT: &str = "Tool grant";
 pub const AGENT_TOOLING_PREVIEW: &str = "Preview grant";
 pub const AGENT_TOOLING_APPROVE: &str = "Approve selected";
@@ -50,16 +36,7 @@ pub const AGENT_TOOLING_UNKNOWN: &str = "Not activated";
 pub const AGENT_TOOLING_ORPHANED: &str = "Orphaned";
 pub const AGENT_TOOLING_CALLS: &str = "Tool calls";
 pub const AGENT_TOOLING_CALLS_EMPTY: &str = "This run has made no tool calls.";
-pub const AGENT_TOOLING_ALLOWED: &str = "Allowed";
-pub const AGENT_TOOLING_DENIED: &str = "Denied";
-pub const AGENT_TOOLING_ATTEMPTED: &str = "Attempted";
-pub const AGENT_TOOLING_AUTH_FAILED: &str = "Authorization failed";
 pub const AGENT_TOOLING_NO_RESULT: &str = "No result";
-pub const AGENT_TOOLING_TOOL_STATUS: &str = "Repository status";
-pub const AGENT_TOOLING_TOOL_DIFF: &str = "Commit diff";
-pub const AGENT_TOOLING_TOOL_SUGGESTION: &str = "Review suggestion draft";
-pub const AGENT_TOOLING_TOOL_COMMIT: &str = "Commit proposal";
-pub const AGENT_TOOLING_TOOL_CONFLICT: &str = "Conflict proposal";
 
 pub const AGENT_CHANNELS_LOAD_GROUP: &str = "agent-channels-load";
 pub const AGENT_CHANNELS_ACT_GROUP: &str = "agent-channels-act";
@@ -95,3 +72,68 @@ pub const AGENT_CHANNELS_DETAIL_SEPARATOR: &str = " / ";
 pub const AGENT_CHANNELS_LABEL_SEPARATOR: &str = ": ";
 pub const AGENT_CHANNELS_LIST_SEPARATOR: &str = ", ";
 pub const AGENT_TOOLING_MS_UNIT: &str = " ms";
+
+pub fn bus_kind(kind: BusMessageKind) -> &'static str {
+    match kind {
+        BusMessageKind::Note => "Note",
+        BusMessageKind::Question => "Question",
+        BusMessageKind::Answer => "Answer",
+        BusMessageKind::Handoff => "Handoff",
+        BusMessageKind::ReviewRequest => "Review request",
+        BusMessageKind::ReviewReply => "Review reply",
+    }
+}
+
+pub fn bus_delivery_state(state: DeliveryState) -> &'static str {
+    match state {
+        DeliveryState::Pending => "Pending",
+        DeliveryState::Held => "Held",
+        DeliveryState::Leased => "Leased",
+        DeliveryState::Acked => "Acked",
+        DeliveryState::Dead => "Dead",
+        DeliveryState::Refused => "Refused",
+    }
+}
+
+pub fn bus_mailbox_mode(mode: MailboxMode) -> &'static str {
+    match mode {
+        MailboxMode::Accept => "Accept",
+        MailboxMode::Hold => "Hold",
+        MailboxMode::Refuse => "Refuse",
+    }
+}
+
+pub fn tooling_scope(scope: ToolApprovalScope) -> &'static str {
+    match scope {
+        ToolApprovalScope::PerRun => "This run",
+        ToolApprovalScope::PerRepository => "Repository",
+        ToolApprovalScope::Global => "Global",
+    }
+}
+
+pub fn tooling_tool(tool: GitVaneTool) -> &'static str {
+    match tool {
+        GitVaneTool::RepositoryStatus => "Repository status",
+        GitVaneTool::CommitDiff => "Commit diff",
+        GitVaneTool::ReviewSuggestionDraft => "Review suggestion draft",
+        GitVaneTool::CommitProposal => "Commit proposal",
+        GitVaneTool::ConflictProposal => "Conflict proposal",
+    }
+}
+
+pub fn tooling_decision(decision: ToolDecision) -> &'static str {
+    match decision {
+        ToolDecision::Allowed => "Allowed",
+        ToolDecision::Denied { .. } => "Denied",
+        ToolDecision::Attempted => "Attempted",
+        ToolDecision::AuthorizationFailed => "Authorization failed",
+    }
+}
+
+pub fn tooling_role(role: AgentRole) -> &'static str {
+    match role {
+        AgentRole::Author => AGENT_RUN_KIND_AUTHOR,
+        AgentRole::Reviewer => AGENT_RUN_KIND_REVIEWER,
+        AgentRole::Conflict => AGENT_RUN_KIND_CONFLICT,
+    }
+}

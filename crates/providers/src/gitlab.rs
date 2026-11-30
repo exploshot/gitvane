@@ -1588,25 +1588,12 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
     };
     let supplied_patch = wire::optional_patch(value, "diff")?;
     let binary = supplied_patch.as_deref().is_some_and(is_binary_diff);
-    let patch = if binary
+    let withheld = binary
         || wire::optional_flag(value, "collapsed")? == Some(true)
-        || wire::optional_flag(value, "too_large")? == Some(true)
-    {
-        None
-    } else {
-        supplied_patch
-    };
-    let count_changed = |marker: char| {
-        patch.as_ref().map(|patch| {
-            patch
-                .lines()
-                .skip_while(|line| !line.starts_with(GITLAB_HUNK_PREFIX))
-                .filter(|line| line.starts_with(marker))
-                .count() as u64
-        })
-    };
-    let additions = count_changed('+');
-    let deletions = count_changed('-');
+        || wire::optional_flag(value, "too_large")? == Some(true);
+    let patch = supplied_patch.filter(|_| !withheld);
+    let additions = patch.as_deref().map(|patch| count_hunk_lines(patch, '+'));
+    let deletions = patch.as_deref().map(|patch| count_hunk_lines(patch, '-'));
     let previous_path = match kind {
         FileChangeKind::Added => None,
         _ => Some(wire::repository_relative_path_field(value, "old_path")?),
@@ -1622,11 +1609,18 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
     })
 }
 
+pub(crate) fn count_hunk_lines(patch: &str, marker: char) -> u64 {
+    patch
+        .lines()
+        .skip_while(|line| !line.starts_with(GITLAB_HUNK_PREFIX))
+        .filter(|line| line.starts_with(marker))
+        .count() as u64
+}
+
 fn is_binary_diff(diff: &str) -> bool {
     let mut rows = diff.lines().filter(|row| !row.is_empty());
-    rows.next().is_some_and(|row| {
-        row.starts_with(GITLAB_BINARY_ROW_PREFIX) && row.ends_with(GITLAB_BINARY_ROW_SUFFIX)
-    }) && rows.next().is_none()
+    matches!((rows.next(), rows.next()), (Some(row), None)
+        if row.starts_with(GITLAB_BINARY_ROW_PREFIX) && row.ends_with(GITLAB_BINARY_ROW_SUFFIX))
 }
 
 fn comment_anchor(value: &Value) -> Result<Option<CommentAnchor>> {

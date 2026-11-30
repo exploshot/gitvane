@@ -1621,7 +1621,7 @@ async fn run_show_exposes_persisted_validation_reason() {
 
 async fn assert_injected_run_access(fixture: &RunFixture, run: &AgentRun) {
     let author = run_with_services(
-        RunCommand::Author { run_id: run.run_id.to_hex() },
+        RunCommand::Author { run_id: Some(run.run_id.to_hex()), title: None, task: None },
         &fixture.local,
         Arc::clone(&fixture.store),
         &fixture.services,
@@ -1904,7 +1904,7 @@ async fn run_scoped_commands_refuse_another_repository_before_read_or_control() 
             offset: 0,
             max_bytes: ARTIFACT_CHUNK_BYTES + 1,
         },
-        RunCommand::Author { run_id: run_id.to_hex() },
+        RunCommand::Author { run_id: Some(run_id.to_hex()), title: None, task: None },
         RunCommand::Publish { run_id: run_id.to_hex() },
         RunCommand::Session { run_id: run_id.to_hex() },
         RunCommand::Cancel { run_id: run_id.to_hex(), revision: queued.revision },
@@ -1965,7 +1965,11 @@ async fn author_returns_repository_unavailable_after_selected_repository_disappe
         fixture.repository.temp.path().join(MOVED_REPOSITORY),
     )
     .unwrap();
-    let output = run_command(&fixture, RunCommand::Author { run_id: run_id.to_hex() }).await;
+    let output = run_command(
+        &fixture,
+        RunCommand::Author { run_id: Some(run_id.to_hex()), title: None, task: None },
+    )
+    .await;
     let artifact: AuthorArtifact = serde_json::from_value(output.result).unwrap();
     assert_eq!(
         artifact,

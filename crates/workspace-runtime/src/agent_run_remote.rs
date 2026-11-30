@@ -1,4 +1,4 @@
-use crate::agent_author::{AuthorArtifact, AuthorPublishOutcome};
+use crate::agent_author::{AuthorArtifact, AuthorPublishOutcome, author_run_request};
 use crate::agent_run_ownership::{
     MAX_AGENT_RUN_RESULT_BYTES, OwnershipField, OwnershipFieldResult, OwnershipPage,
     ownership_field, ownership_page,
@@ -23,6 +23,11 @@ const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AgentRunOperation {
     Start(Box<AgentRunRequest>),
+    StartAuthor {
+        head: String,
+        title: String,
+        instructions: String,
+    },
     Show {
         run_id: AgentRunId,
     },
@@ -112,6 +117,7 @@ impl AgentRunResult {
         matches!(
             (self, operation),
             (Self::Run(_), AgentRunOperation::Start(_))
+                | (Self::Run(_), AgentRunOperation::StartAuthor { .. })
                 | (Self::Run(_), AgentRunOperation::Show { .. })
                 | (Self::Run(_), AgentRunOperation::Pause { .. })
                 | (Self::Run(_), AgentRunOperation::Resume { .. })
@@ -175,6 +181,16 @@ pub async fn execute(
                 return Err(refused());
             }
             services.submit_external_admitted(*request).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::StartAuthor { head, title, instructions } => {
+            let request = author_run_request(
+                services,
+                &repository_path(admission)?,
+                &head,
+                &title,
+                &instructions,
+            )?;
+            services.submit_external_admitted(request).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Show { run_id } => {
             admitted_run(services, admission, run_id).await.map(AgentRunResult::Run)

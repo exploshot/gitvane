@@ -107,7 +107,11 @@ const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
 const LIST_ABOUT: &str = "List agent runs for this repository";
 const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
-const AUTHOR_ABOUT: &str = "Show the author artifact for a run";
+const AUTHOR_ABOUT: &str =
+    "Show the author artifact for a run, or start a Feature author run with --title and --task";
+const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
+const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
+const UNBORN_HEAD: &str = "the repository has no commits to author against";
 const PUBLISH_ABOUT: &str = "Publish a completed Author run as a local pull request";
 const SESSION_ABOUT: &str = "Show the recorded microVM session";
 const OWNERS_ABOUT: &str = "List agent worktree ownership";
@@ -149,6 +153,7 @@ const STATS_USD_MICRO_DIGITS: usize = 6;
 const REPLAY_COMMAND: &str = "agent.run.replay";
 const ARTIFACT_COMMAND: &str = "agent.run.artifact";
 const AUTHOR_COMMAND: &str = "agent.run.author";
+const AUTHOR_START_COMMAND: &str = "agent.run.author.start";
 const PUBLISH_COMMAND: &str = "agent.run.publish";
 const SESSION_COMMAND: &str = "agent.run.session";
 pub(crate) const OWNERS_COMMAND: &str = "agent.run.owners";
@@ -388,8 +393,17 @@ pub enum RunCommand {
     },
     #[command(about = AUTHOR_ABOUT)]
     Author {
-        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
-        run_id: String,
+        #[arg(
+            value_parser = crate::parse_text,
+            required_unless_present = "title",
+            conflicts_with = "title",
+            help = "Agent run to inspect or control"
+        )]
+        run_id: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "task", help = AUTHOR_TITLE_HELP)]
+        title: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "title", help = AUTHOR_TASK_HELP)]
+        task: Option<String>,
     },
     #[command(about = PUBLISH_ABOUT)]
     Publish {
@@ -560,6 +574,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
             None if matches!(
                 &command,
                 RunCommand::Start { .. }
+                    | RunCommand::Author { run_id: None, .. }
                     | RunCommand::Show { .. }
                     | RunCommand::Output { .. }
                     | RunCommand::List { .. }
@@ -692,8 +707,23 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
                 max_bytes,
             },
         ),
-        RunCommand::Author { run_id } => {
+        RunCommand::Author { run_id: Some(run_id), .. } => {
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
+        }
+        RunCommand::Author { run_id: None, title: Some(title), task: Some(task) } => {
+            let head = target
+                .read(ReadOperation::Status {})
+                .await?
+                .into_status()?
+                .head_sha
+                .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD.to_owned() })?;
+            (
+                AUTHOR_START_COMMAND,
+                AgentRunOperation::StartAuthor { head, title, instructions: task },
+            )
+        }
+        RunCommand::Author { run_id: None, .. } => {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into());
         }
         RunCommand::Publish { run_id } => {
             (PUBLISH_COMMAND, AgentRunOperation::Publish { run_id: run_id_value(run_id)? })
@@ -973,7 +1003,10 @@ async fn run_with_services_mode(
             };
             artifact_output(&chunk, continuation.as_ref())
         }
-        RunCommand::Author { run_id } => {
+        RunCommand::Author { run_id: None, .. } => {
+            Err(Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into())
+        }
+        RunCommand::Author { run_id: Some(run_id), .. } => {
             let run_id = run_id_value(run_id)?;
             let record = store.get_agent_run(run_id).await?;
             if Path::new(&record.run.repository_id) != local.common_directory() {

@@ -26,28 +26,26 @@ impl AgentsView {
         self.task.as_ref().is_some_and(AgentTaskDraft::is_pending)
     }
 
-    pub(super) fn release_task(&mut self) {
+    fn update_task(&mut self, update: impl FnOnce(&mut AgentTaskDraft)) {
         if let Some(draft) = self.task.as_mut() {
-            draft.set_pending(false);
+            update(draft);
         }
+    }
+
+    pub(super) fn release_task(&mut self) {
+        self.update_task(|draft| draft.set_pending(false));
     }
 
     pub(super) fn edit_task(&mut self, field: TaskField, text: String) {
-        if let Some(draft) = self.task.as_mut() {
-            draft.set(field, text);
-        }
+        self.update_task(|draft| draft.set(field, text));
     }
 
     pub(super) fn set_task_kind(&mut self, kind: TaskKind) {
-        if let Some(draft) = self.task.as_mut() {
-            draft.set_kind(kind);
-        }
+        self.update_task(|draft| draft.set_kind(kind));
     }
 
     pub(super) fn set_review_target_kind(&mut self, mode: ReviewTargetKind) {
-        if let Some(draft) = self.task.as_mut() {
-            draft.set_review_target_kind(mode);
-        }
+        self.update_task(|draft| draft.set_review_target_kind(mode));
     }
 
     pub(super) fn submit_task(&mut self, cx: &mut Context<Self>) {

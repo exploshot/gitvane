@@ -203,6 +203,8 @@ fn validate_author_title(title: &str) -> Result<()> {
     Ok(())
 }
 
+pub const MAX_AUTHOR_TITLE_BYTES: usize = 256;
+
 pub fn author_task_ref(target_sha: &str, title: &str) -> Result<String> {
     validate_oid(target_sha)?;
     if title.len() > MAX_AUTHOR_TITLE_BYTES {
@@ -212,7 +214,35 @@ pub fn author_task_ref(target_sha: &str, title: &str) -> Result<String> {
     Ok(format!("{NEW_AUTHOR_PREFIX}{target_sha}:{title}"))
 }
 
-pub const MAX_AUTHOR_TITLE_BYTES: usize = 256;
+fn instructions_or_refuse(instructions: &str) -> Result<&str> {
+    let instructions = instructions.trim();
+    if instructions.is_empty() {
+        return Err(Error::invalid_agent_run(InvalidRequestSite::RunInputInstructionsInvalid));
+    }
+    Ok(instructions)
+}
+
+fn run_request(
+    services: &RunServices,
+    repository: &str,
+    kind: RunKind,
+    task_ref: String,
+    task: String,
+    title: &str,
+) -> Result<AgentRunRequest> {
+    let input = AgentRunInput::new(BoundedText::new(task)?, Vec::new())?;
+    let input = services.pin_run_cli(kind, input)?;
+    let isolation = services.effective_isolation_for(kind, Some(&input))?;
+    AgentRunRequest::new(
+        AgentRunId::generate()?,
+        repository.to_owned(),
+        kind,
+        task_ref,
+        isolation,
+        input,
+    )?
+    .with_origin(Some(title.to_owned()), None, None)
+}
 
 pub fn author_run_request(
     services: &RunServices,
@@ -222,24 +252,10 @@ pub fn author_run_request(
     instructions: &str,
 ) -> Result<AgentRunRequest> {
     let title = title.trim();
-    let instructions = instructions.trim();
-    if instructions.is_empty() {
-        return Err(Error::invalid_agent_run(InvalidRequestSite::RunInputInstructionsInvalid));
-    }
+    let instructions = instructions_or_refuse(instructions)?;
     let task_ref = author_task_ref(head, title)?;
     let task = format!("{instructions}\n\n{AUTHOR_COMMIT_INSTRUCTION}");
-    let input = AgentRunInput::new(BoundedText::new(task)?, Vec::new())?;
-    let input = services.pin_run_cli(RunKind::Author, input)?;
-    let isolation = services.effective_isolation_for(RunKind::Author, Some(&input))?;
-    AgentRunRequest::new(
-        AgentRunId::generate()?,
-        repository.to_owned(),
-        RunKind::Author,
-        task_ref,
-        isolation,
-        input,
-    )?
-    .with_origin(Some(title.to_owned()), None, None)
+    run_request(services, repository, RunKind::Author, task_ref, task, title)
 }
 
 async fn resolve_review_range(
@@ -328,44 +344,31 @@ pub async fn review_run_request(
     instructions: &str,
 ) -> Result<AgentRunRequest> {
     let title = title.trim();
-    let instructions = instructions.trim();
-    if instructions.is_empty() {
-        return Err(Error::invalid_agent_run(InvalidRequestSite::RunInputInstructionsInvalid));
-    }
+    let instructions = instructions_or_refuse(instructions)?;
     let (base, head) = resolve_review_range(session, repository, current_head, target).await?;
     let task_ref = format!("{REVIEW_TARGET_PREFIX}{base}:{head}");
     let task = format!("{instructions}\n\n{REVIEW_TARGET_INSTRUCTION} {base}..{head}");
-    let input = AgentRunInput::new(BoundedText::new(task)?, Vec::new())?;
-    let input = services.pin_run_cli(RunKind::Reviewer, input)?;
-    let isolation = services.effective_isolation_for(RunKind::Reviewer, Some(&input))?;
-    AgentRunRequest::new(
-        AgentRunId::generate()?,
-        repository.to_owned(),
-        RunKind::Reviewer,
-        task_ref,
-        isolation,
-        input,
-    )?
-    .with_origin(Some(title.to_owned()), None, None)
+    run_request(services, repository, RunKind::Reviewer, task_ref, task, title)
+}
+
+fn parse_new_author(id: Option<LocalPullRequestId>, body: &str) -> Result<AuthorTask> {
+    let (base_oid, title) = body.split_once(':').ok_or_else(invalid_task_ref)?;
+    validate_oid(base_oid)?;
+    validate_author_title(title)?;
+    Ok(AuthorTask::New { id, base_oid: base_oid.to_owned(), title: title.to_owned() })
+}
+
+fn parse_pull_request_id(id: &str) -> Result<LocalPullRequestId> {
+    LocalPullRequestId::parse(id).map_err(|_| invalid_task_ref())
 }
 
 pub fn parse_author_task(value: &str) -> Result<Option<AuthorTask>> {
-    let new_task = if let Some(bound) = value.strip_prefix(MULTIPLAN_AUTHOR_PREFIX) {
-        let (id, task) = bound.split_once(':').ok_or_else(invalid_task_ref)?;
-        let id = LocalPullRequestId::parse(id).map_err(|_| invalid_task_ref())?;
-        Some((Some(id), task))
-    } else {
-        value.strip_prefix(NEW_AUTHOR_PREFIX).map(|task| (None, task))
-    };
-    if let Some((id, new_task)) = new_task {
-        let (base_oid, title) = new_task.split_once(':').ok_or_else(invalid_task_ref)?;
-        validate_oid(base_oid)?;
-        validate_author_title(title)?;
-        return Ok(Some(AuthorTask::New {
-            id,
-            base_oid: base_oid.to_owned(),
-            title: title.to_owned(),
-        }));
+    if let Some(bound) = value.strip_prefix(MULTIPLAN_AUTHOR_PREFIX) {
+        let (id, body) = bound.split_once(':').ok_or_else(invalid_task_ref)?;
+        return parse_new_author(Some(parse_pull_request_id(id)?), body).map(Some);
+    }
+    if let Some(body) = value.strip_prefix(NEW_AUTHOR_PREFIX) {
+        return parse_new_author(None, body).map(Some);
     }
     if let Some(revision) = value.strip_prefix(REVISION_AUTHOR_PREFIX) {
         let (id, revision) = revision.split_once(':').ok_or_else(invalid_task_ref)?;
@@ -374,7 +377,7 @@ pub fn parse_author_task(value: &str) -> Result<Option<AuthorTask>> {
         validate_oid(expected_revision_oid)?;
         validate_oid(base_oid)?;
         return Ok(Some(AuthorTask::Revision {
-            id: LocalPullRequestId::parse(id).map_err(|_| invalid_task_ref())?,
+            id: parse_pull_request_id(id)?,
             expected_revision_oid: expected_revision_oid.to_owned(),
             base_oid: base_oid.to_owned(),
         }));

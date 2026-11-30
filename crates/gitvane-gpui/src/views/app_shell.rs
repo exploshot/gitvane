@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -71,6 +72,11 @@ const DASHBOARD_TABS: usize = 1;
 const WORKSPACE_TAB_SURFACE: &str = "graph";
 const LOCAL_REVIEW_SURFACE_PREFIX: &str = "localReview:";
 const TAB_ID_PREFIX: &str = "tab-";
+
+enum ReviewOrigin {
+    Tab(PathBuf),
+    Page(ShellPage),
+}
 
 enum TabContent {
     Open(Entity<RepositoryView>),
@@ -175,6 +181,7 @@ pub struct AppShell {
     foreign: Vec<(usize, WorkspaceTab)>,
     foreign_active: Option<String>,
     last_repository: Option<PathBuf>,
+    review_origins: HashMap<PathBuf, ReviewOrigin>,
     session_save_failed: bool,
     window_observers: Option<(Subscription, Subscription, Subscription)>,
     drafts: Rc<RefCell<CommitDrafts>>,
@@ -244,6 +251,7 @@ impl AppShell {
             foreign: Vec::new(),
             foreign_active: None,
             last_repository: None,
+            review_origins: HashMap::new(),
             session_save_failed: false,
             window_observers: None,
             drafts: Rc::default(),
@@ -510,7 +518,11 @@ impl AppShell {
 
     fn open_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
         let path = target.tab_key();
+        let origin = self.review_origin(&path);
         if let Some(index) = self.tabs.index_of(&path) {
+            if let Some(origin) = origin {
+                self.review_origins.insert(path, origin);
+            }
             return self.select_tab(index, cx);
         }
         let Some(runtime) = self.repository_runtime.clone() else {
@@ -522,14 +534,18 @@ impl AppShell {
         let label = SharedString::from(target.footer_label());
         let view = cx.new(|cx| ReviewView::new(runtime, target, messages, jobs, cx));
         let key = path.clone();
-        let origin = (self.navigation.page() == ShellPage::Workspace)
-            .then(|| self.shown_repository().map(|open| open.path.clone()))
-            .flatten();
+        if let Some(origin) = origin {
+            self.review_origins.insert(path.clone(), origin);
+        }
         cx.subscribe(&view, move |this, _, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => {
                 this.close_tab_for(&key, cx);
-                match origin.as_ref().and_then(|path| this.tabs.index_of(path)) {
-                    Some(index) => this.select_tab(index, cx),
+                match this.review_origins.remove(&key) {
+                    Some(ReviewOrigin::Tab(origin)) => match this.tabs.index_of(&origin) {
+                        Some(index) => this.select_tab(index, cx),
+                        None => this.travel(ShellHistory::back, cx),
+                    },
+                    Some(ReviewOrigin::Page(page)) => this.select_page(page, cx),
                     None => this.travel(ShellHistory::back, cx),
                 }
             }
@@ -704,6 +720,14 @@ impl AppShell {
         self.build_active_view(cx);
         self.refresh_settings_target(cx);
         self.show_page(cx);
+    }
+
+    fn review_origin(&self, key: &Path) -> Option<ReviewOrigin> {
+        if self.navigation.page() != ShellPage::Workspace {
+            return Some(ReviewOrigin::Page(self.navigation.page()));
+        }
+        let active = self.tabs.active().filter(|open| open.path != key)?;
+        Some(ReviewOrigin::Tab(active.path.clone()))
     }
 
     fn repository_tabs(&self) -> impl Iterator<Item = &OpenRepository> {

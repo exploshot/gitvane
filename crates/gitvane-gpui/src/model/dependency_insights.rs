@@ -19,10 +19,10 @@ use shared_types::{
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryOutcome,
-    DependencyNode, DependencyOrigin, DependencyOriginOutcome, DependencyPolicy,
-    DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit, DependencyRelation,
-    DependencyUnavailable, Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability,
-    ReleaseState, waiver_cap,
+    DependencyInventoryRead, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
+    DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit,
+    DependencyRelation, DependencyUnavailable, Ecosystem, PolicyGroup, PolicyKind, PolicyScope,
+    ReleaseAvailability, ReleaseState, waiver_cap,
 };
 
 use super::dependency_compare::{
@@ -1033,7 +1033,6 @@ struct InventoryData {
     releases_offline: bool,
     advisories_offline: bool,
     releases_checked_millis: Option<i64>,
-    omission: Option<&'static str>,
     advisory_npm_packages: BTreeSet<String>,
 }
 
@@ -1055,7 +1054,6 @@ impl InventoryData {
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
         view.policies = policy_views(&state.policies, state.today, &self.nodes);
         view.manifests = self.manifests.len();
-        view.omission = self.omission;
         view.online = !self.releases_offline;
         view.release_data = self.facts.iter().any(|facts| facts.release.is_some());
         view.advisories_status = if self.advisories_offline {
@@ -1296,7 +1294,6 @@ pub struct DependencyInventoryView {
     pub filtered: bool,
     pub summary: Option<DependencyCompareSummary>,
     pub sort: DependencySort,
-    pub omission: Option<&'static str>,
     pub online: bool,
     pub release_data: bool,
     pub advisories_status: Option<String>,
@@ -1402,6 +1399,14 @@ fn inventory_row_view(
         status_note: facts.note.clone(),
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
         menu_open: state.menu == Some(key),
+    }
+}
+
+pub fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {
+    match read.incomplete {
+        Some(DependencyReadLimit::TreeListing) => Some(copy::DEPENDENCY_OMITTED_TREE_LISTING),
+        Some(DependencyReadLimit::Documents) => Some(copy::DEPENDENCY_OMITTED_DOCUMENTS),
+        None => read.inventory.truncated.then_some(copy::DEPENDENCY_OMITTED_PACKAGES),
     }
 }
 
@@ -1805,15 +1810,6 @@ impl DependencyInsightsModel {
         let MatchedInventory { outcome, transitive } = matched;
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(read) => {
-                let omission = match read.incomplete {
-                    Some(DependencyReadLimit::TreeListing) => {
-                        Some(copy::DEPENDENCY_OMITTED_TREE_LISTING)
-                    }
-                    Some(DependencyReadLimit::Documents) => {
-                        Some(copy::DEPENDENCY_OMITTED_DOCUMENTS)
-                    }
-                    None => read.inventory.truncated.then_some(copy::DEPENDENCY_OMITTED_PACKAGES),
-                };
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
                 for insight in read.direct.iter().chain(&transitive) {
                     insights.entry(insight.identity.name.as_str()).or_default().push(insight);
@@ -1833,14 +1829,10 @@ impl DependencyInsightsModel {
                         .any(|node| node.identity.ecosystem == *ecosystem),
                     _ => true,
                 });
-                let manifests: Vec<String> = read
-                    .inventory
-                    .nodes
-                    .iter()
-                    .map(|node| node.manifest.clone())
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
+                let mut manifests: Vec<String> =
+                    read.inventory.nodes.iter().map(|node| node.manifest.clone()).collect();
+                manifests.sort();
+                manifests.dedup();
                 let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
                 for (key, node) in read.inventory.nodes.iter().enumerate() {
                     by_name.entry(node.identity.name.clone()).or_default().push(key);
@@ -1854,7 +1846,6 @@ impl DependencyInsightsModel {
                     releases_offline: false,
                     advisories_offline,
                     releases_checked_millis: None,
-                    omission,
                 };
                 (InventoryLoad::Ready(data), Some(read.direct))
             }

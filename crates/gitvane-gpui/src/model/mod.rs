@@ -200,7 +200,7 @@ pub use dependency_insights::{
     DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
     DependencyOriginView, DependencyRowView, DependencySelection, DependencySort, DependencyStatus,
     DependencyStep, RiskGroup, SeverityBand, StatusNote, ecosystem_label, ecosystem_tone,
-    severity_style,
+    read_omission, severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,

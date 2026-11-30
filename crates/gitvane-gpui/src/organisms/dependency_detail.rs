@@ -21,6 +21,9 @@ use crate::molecules::{dependency_entry, dependency_status_pills};
 use crate::theme;
 use gpui_base::v_flex;
 
+const DEPENDENCY_DELTA_SCOPE: &str = "delta";
+const DEPENDENCY_PACKAGE_SCOPE: &str = "package";
+
 fn origin_row(origin: &DependencyOriginView, on_action: &ActionHandler<DependencyAction>) -> Div {
     let line = SharedString::from(origin.line.clone());
     let body = if origin.openable {
@@ -63,10 +66,11 @@ fn close_button(on_action: &ActionHandler<DependencyAction>) -> impl IntoElement
     )
 }
 
-fn pane_frame(name: &str, version: &str) -> Stateful<Div> {
+fn pane_frame(scope: &str, name: &str, version: Option<&str>) -> Stateful<Div> {
+    let versioned: String = version.map(|version| format!("-{version}")).into_iter().collect();
     div()
         .debug_selector(|| DEPENDENCY_DETAIL_SELECTOR.to_owned())
-        .id(dependencies_part_id(DEPENDENCY_DETAIL_SELECTOR, format!("{name}-{version}")))
+        .id(dependencies_part_id(DEPENDENCY_DETAIL_SELECTOR, format!("{scope}-{name}{versioned}")))
         .flex()
         .flex_col()
         .gap_2()
@@ -86,7 +90,7 @@ pub fn dependency_delta_pane(
         .child(div().min_w_0().truncate().child(SharedString::from(view.name.clone())))
         .child(badge(view.kind.label(), view.kind.tone()))
         .child(div().ml_auto().child(close_button(on_action)));
-    pane_frame(&view.name, view.version.as_deref().map_or("", |version| version))
+    pane_frame(DEPENDENCY_DELTA_SCOPE, &view.name, view.version.as_deref())
         .child(heading)
         .children(view.blocks.iter().map(|(title, entries)| lines(title, entries)))
 }
@@ -129,25 +133,29 @@ pub fn dependency_detail_pane(
             button(ButtonKind::Secondary, id, label, enabled, action_click(on_action, action))
         }),
     );
-    pane_frame(&view.name, view.row.as_ref().map_or("", |row| row.version.as_str()))
-        .child(heading)
-        .children(view.row.as_ref().map(chip_row))
-        .child(dependency_status_pills(
-            view.status,
-            view.row.as_ref().map_or(&StatusNote::None, |row| &row.status_note),
-            view.row.as_ref().and_then(|row| row.update),
-        ))
-        .child(muted_text(SharedString::from(view.summary.clone())))
-        .child(actions)
-        .children(view.origin.as_ref().map(|origin| origin_row(origin, on_action)))
-        .children(
-            view.facts
-                .as_ref()
-                .zip(host)
-                .map(|(facts, host)| dependency_package_facts(facts, host, on_action)),
-        )
-        .children(view.rows.iter().map(dependency_entry))
-        .children(comparison_section(&view.comparison))
-        .child(lines(copy::DEPENDENCY_EVIDENCE_TITLE, &view.evidence))
-        .child(lines(copy::DEPENDENCY_CORPUS_TITLE, &view.corpus))
+    pane_frame(
+        DEPENDENCY_PACKAGE_SCOPE,
+        &view.name,
+        view.row.as_ref().map(|row| row.version.as_str()),
+    )
+    .child(heading)
+    .children(view.row.as_ref().map(chip_row))
+    .child(dependency_status_pills(
+        view.status,
+        view.row.as_ref().map_or(&StatusNote::None, |row| &row.status_note),
+        view.row.as_ref().and_then(|row| row.update),
+    ))
+    .child(muted_text(SharedString::from(view.summary.clone())))
+    .child(actions)
+    .children(view.origin.as_ref().map(|origin| origin_row(origin, on_action)))
+    .children(
+        view.facts
+            .as_ref()
+            .zip(host)
+            .map(|(facts, host)| dependency_package_facts(facts, host, on_action)),
+    )
+    .children(view.rows.iter().map(dependency_entry))
+    .children(comparison_section(&view.comparison))
+    .child(lines(copy::DEPENDENCY_EVIDENCE_TITLE, &view.evidence))
+    .child(lines(copy::DEPENDENCY_CORPUS_TITLE, &view.corpus))
 }

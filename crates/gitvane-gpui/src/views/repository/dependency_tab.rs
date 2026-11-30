@@ -20,7 +20,7 @@ use crate::element_ids::{
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep, RefSide,
-    RepositorySubview, day_label, epoch_day,
+    RepositorySubview, day_label, epoch_day, read_omission,
 };
 use crate::organisms::{
     DependencyInventoryPanel, DependencySidebar, PolicyHost, PolicyTyped, dependency_delta_pane,
@@ -48,9 +48,12 @@ impl RepositoryView {
                     Ok(MatchedInventory {
                         outcome: DependencyInventoryOutcome::Ready(read),
                         ..
-                    }) if view.history_deps().inventory_admits(generation) => {
-                        read.notices.iter().map(copy::dependency_notice_line).collect()
-                    }
+                    }) if view.history_deps().inventory_admits(generation) => read
+                        .notices
+                        .iter()
+                        .map(copy::dependency_notice_line)
+                        .chain(read_omission(read).map(str::to_owned))
+                        .collect(),
                     _ => Vec::new(),
                 };
                 let mut direct = None;
@@ -78,16 +81,19 @@ impl RepositoryView {
         if lines.is_empty() {
             return;
         }
+        let code = lines.join("\n");
         let (group, kind) = (DEPENDENCY_LOCKFILE_GROUP, MessageKind::DependencyLockfileNotice);
-        let title = copy::DEPENDENCY_LOCKFILE_NOTICE;
-        self.warn_dependency((group, kind), lines.join("\n"), (title, lines.join("\n")), cx);
+        let detail = code.clone();
+        self.warn_dependency(group, kind, code, copy::DEPENDENCY_LOCKFILE_NOTICE, detail, cx);
     }
 
     fn warn_dependency(
         &mut self,
-        (group, kind): (&str, MessageKind),
+        group: &str,
+        kind: MessageKind,
         code: String,
-        (title, detail): (&'static str, String),
+        title: &'static str,
+        detail: String,
         cx: &mut Context<Self>,
     ) {
         let key = MessageKey { group: self.notice_group(group), kind, code: Some(code) };
@@ -196,10 +202,14 @@ impl RepositoryView {
                     cx,
                 );
                 if view.history_deps_mut().compare_is_partial() {
-                    let kind = (DEPENDENCY_PARTIAL_GROUP, MessageKind::DependencyComparePartial);
-                    let text =
-                        (copy::DEPENDENCY_PARTIAL_TITLE, copy::DEPENDENCY_PARTIAL.to_owned());
-                    view.warn_dependency(kind, compared, text, cx);
+                    view.warn_dependency(
+                        DEPENDENCY_PARTIAL_GROUP,
+                        MessageKind::DependencyComparePartial,
+                        compared,
+                        copy::DEPENDENCY_PARTIAL_TITLE,
+                        copy::DEPENDENCY_PARTIAL.to_owned(),
+                        cx,
+                    );
                 }
             },
         );

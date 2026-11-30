@@ -825,6 +825,13 @@ impl RepositoryRuntime {
         resolve_run_services(&self.run_services, &self.session)
     }
 
+    pub fn agent_tooling(&self) -> gitvane_core::agent_tooling::SharedToolingService {
+        gitvane_core::agent_tooling::tooling_service(
+            self.session.repository_scope(),
+            self.session.store(),
+        )
+    }
+
     pub fn start_flow(
         &self,
         flow_id: String,

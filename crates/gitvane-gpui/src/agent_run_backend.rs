@@ -3,12 +3,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use shared_errors::{Error, Result, RunHostUnavailableReason};
+use shared_types::agent_bus::{
+    BusConversationEntry, BusDeliveryId, BusDeliverySummary, BusMailbox, BusMessageKind,
+    BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode, SendBusMessageRequest,
+};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::AgentRunReplay;
+use shared_types::agent_tooling::{
+    GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
+    ToolCallRecord, ToolingConfigurationStatus,
+};
 use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
 use tokio::runtime::Handle;
+use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BUS_RECENT_PAGE_CURSOR};
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::flow_service;
@@ -20,6 +29,17 @@ pub struct AgentRunBackend {
     handle: Handle,
     store: Arc<store::SqlStore>,
     engine: Option<RepositoryRuntime>,
+}
+
+pub struct RunBusSnapshot {
+    pub mailboxes: Vec<BusMailbox>,
+    pub conversation: Vec<BusConversationEntry>,
+    pub held: Vec<(BusPrincipalId, Vec<BusDeliverySummary>)>,
+}
+
+pub struct RunToolingSnapshot {
+    pub status: ToolingConfigurationStatus,
+    pub calls: Vec<ToolCallRecord>,
 }
 
 fn host_unavailable() -> Error {
@@ -70,6 +90,143 @@ impl AgentRunBackend {
     pub fn replay(&self, repository: String, sequence: u64) -> RuntimeFuture<AgentRunReplay> {
         self.with_services(move |services| async move {
             services.replay_events_since(repository, sequence).await
+        })
+    }
+
+    pub fn bus_snapshot(&self, run_id: AgentRunId) -> RuntimeFuture<Option<RunBusSnapshot>> {
+        self.with_services(move |services| async move {
+            let Some(bus) = services.bus().cloned() else {
+                return Ok(None);
+            };
+            let mailboxes = services.get_run_bus_mailboxes(bus.clone(), run_id).await?;
+            let recent = BusPageRequest {
+                recipient: bus.gui_human()?,
+                after_seq: BUS_RECENT_PAGE_CURSOR,
+                limit: BUS_MAX_PAGE,
+            };
+            let conversation = bus.gui_conversation_page(recent).await?.rows;
+            let mut held = Vec::new();
+            for mailbox in mailboxes.iter().filter(|mailbox| mailbox.mode == MailboxMode::Hold) {
+                let request = BusPageRequest {
+                    recipient: mailbox.principal_id.clone(),
+                    after_seq: 0,
+                    limit: BUS_MAX_PAGE,
+                };
+                let page = services.held_run_bus_page(&bus, run_id, request).await?;
+                held.push((mailbox.principal_id.clone(), page.rows));
+            }
+            Ok(Some(RunBusSnapshot { mailboxes, conversation, held }))
+        })
+    }
+
+    pub fn steer(
+        &self,
+        run_id: AgentRunId,
+        recipients: Vec<BusPrincipalId>,
+        body: String,
+        idempotency_key: String,
+    ) -> RuntimeFuture<()> {
+        self.with_services(move |services| async move {
+            let bus = services.bus().cloned().ok_or_else(host_unavailable)?;
+            bus.send_gui(SendBusMessageRequest {
+                thread_id: BusThreadId(format!("steer-{}", run_id.to_hex())),
+                recipients,
+                kind: BusMessageKind::Note,
+                body,
+                idempotency_key,
+                parent_message_id: None,
+            })
+            .await?;
+            Ok(())
+        })
+    }
+
+    pub fn set_mailbox_mode(
+        &self,
+        run_id: AgentRunId,
+        principal: BusPrincipalId,
+        mode: MailboxMode,
+    ) -> RuntimeFuture<()> {
+        self.with_services(move |services| async move {
+            let bus = services.bus().cloned().ok_or_else(host_unavailable)?;
+            services.set_run_bus_mailbox_mode(bus, run_id, principal, mode).await
+        })
+    }
+
+    pub fn release_held(
+        &self,
+        run_id: AgentRunId,
+        principal: BusPrincipalId,
+        delivery_id: BusDeliveryId,
+    ) -> RuntimeFuture<bool> {
+        self.with_services(move |services| async move {
+            let bus = services.bus().cloned().ok_or_else(host_unavailable)?;
+            services.release_held_run_bus_delivery(bus, run_id, principal, delivery_id).await
+        })
+    }
+
+    fn with_tooling<T, Operation, Pending>(&self, operation: Operation) -> RuntimeFuture<T>
+    where
+        T: Send + 'static,
+        Operation:
+            FnOnce(gitvane_core::agent_tooling::SharedToolingService) -> Pending + Send + 'static,
+        Pending: Future<Output = Result<T>> + Send + 'static,
+    {
+        let engine = self.engine.clone();
+        run_on(&self.handle, async move {
+            let engine = engine.ok_or_else(host_unavailable)?;
+            operation(engine.agent_tooling()).await
+        })
+    }
+
+    pub fn tooling_snapshot(
+        &self,
+        path: String,
+        run_id: AgentRunId,
+    ) -> RuntimeFuture<RunToolingSnapshot> {
+        self.with_tooling(move |tooling| async move {
+            let status = tooling.get_tooling_configuration_status(&path, Some(run_id)).await?;
+            let calls = tooling.list_run_tool_calls(&path, run_id).await?;
+            Ok(RunToolingSnapshot { status, calls })
+        })
+    }
+
+    pub fn tool_preview(
+        &self,
+        path: String,
+        run_id: AgentRunId,
+    ) -> RuntimeFuture<RunToolGrantPreview> {
+        self.with_tooling(move |tooling| async move {
+            tooling.preview_run_tool_grant(&path, run_id).await
+        })
+    }
+
+    pub fn tool_approve(
+        &self,
+        path: String,
+        run_id: AgentRunId,
+        tools: Vec<GitVaneTool>,
+    ) -> RuntimeFuture<RunToolGrant> {
+        self.with_tooling(move |tooling| async move {
+            tooling.approve_run_tool_grant(&path, run_id, &tools).await
+        })
+    }
+
+    pub fn tool_scope(&self, scope: ToolApprovalScope) -> RuntimeFuture<ToolApprovalScope> {
+        self.with_tooling(
+            move |tooling| async move { tooling.set_tool_approval_scope(scope).await },
+        )
+    }
+
+    pub fn tool_activation(
+        &self,
+        path: String,
+        server_id: String,
+        definition_digest: String,
+        active: bool,
+    ) -> RuntimeFuture<McpServerActivation> {
+        self.with_tooling(move |tooling| async move {
+            tooling.set_mcp_server_activation(&path, server_id, definition_digest, active).await
         })
     }
 

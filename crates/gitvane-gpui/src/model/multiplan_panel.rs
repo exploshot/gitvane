@@ -300,7 +300,7 @@ impl MultiplanTab {
                 MultiplanPrSource::Local { branch_ref } => branch_ref
                     .strip_prefix(copy::GIT_LOCAL_BRANCH_PREFIX)
                     .filter(|branch| *branch != pr.title && *branch != pr.key)
-                    .map(copy::multiplan_wants_merge),
+                    .map(str::to_owned),
                 MultiplanPrSource::Provider { .. } => None,
             },
             read: read_pill(snapshot, pr),

@@ -7,7 +7,7 @@ use gpui_base::v_flex;
 
 fn radio(selected: bool) -> Div {
     let palette = theme::palette();
-    let edge = if selected { palette.accent } else { palette.text_muted };
+    let edge = if selected { palette.accent } else { palette.control_border };
     div()
         .flex()
         .flex_none()

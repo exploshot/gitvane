@@ -330,6 +330,7 @@ pub const MULTIPLAN_START_ID: &str = "multiplan-start";
 pub const MULTIPLAN_REFRESH_ID: &str = "multiplan-refresh";
 pub const MULTIPLAN_NEARBY_SELECTOR: &str = "multiplan-nearby";
 pub const MULTIPLAN_TITLE_ID: &str = "multiplan-title";
+pub const MULTIPLAN_PANEL_BRANCH_SELECTOR: &str = "multiplan-panel-branch";
 pub const MULTIPLAN_GOAL_SELECTOR: &str = "multiplan-goal";
 pub const MULTIPLAN_GOAL_ID: &str = "multiplan-goal-input";
 pub const MULTIPLAN_GOAL_APPLY_ID: &str = "multiplan-goal-apply";

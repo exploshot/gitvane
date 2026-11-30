@@ -97,9 +97,7 @@ pub fn multiplan_why_window(start: &str) -> String {
     format!("Approved. Builds when the window opens at {start}.")
 }
 
-pub fn multiplan_wants_merge(branch: &str) -> String {
-    format!("Wants to merge {branch}")
-}
+pub const MULTIPLAN_WANTS_MERGE: &str = "Wants to merge";
 
 pub fn multiplan_matching(matching: usize, total: usize) -> String {
     format!("{matching} of {}", plural(total, "PR", "PRs"))

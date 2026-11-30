@@ -11,17 +11,17 @@ use crate::element_ids::{
     MULTIPLAN_ASK_ID, MULTIPLAN_ASK_OPTIONS_ID, MULTIPLAN_ASK_PROMPT_ID, MULTIPLAN_ASK_SUBMIT_ID,
     MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_DEPENDS_LINK_PREFIX, MULTIPLAN_DISMISS_ID,
     MULTIPLAN_HINT_SELECTOR, MULTIPLAN_MARK_READ_ID, MULTIPLAN_NEXT_ID, MULTIPLAN_NOTE_ID,
-    MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_PREVIOUS_ID, MULTIPLAN_REOPEN_ID,
-    MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
-    MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector, multiplan_question_button_id,
-    prefixed_id,
+    MULTIPLAN_PANEL_BRANCH_SELECTOR, MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_PREVIOUS_ID,
+    MULTIPLAN_REOPEN_ID, MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID,
+    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector,
+    multiplan_question_button_id, prefixed_id,
 };
 use crate::model::{
     AskAction, AskDraft, AskField, MultiplanApprovalView, MultiplanDetailState, MultiplanPanelView,
     MultiplanQuestionView, MultiplanSummaryView, MultiplanTab, MultiplanVerifyCheckView,
     QuestionAction,
 };
-use crate::molecules::{copy_button, radio_row};
+use crate::molecules::{copy_button, identified_branch_chip, radio_row};
 use crate::organisms::{detail_frame, pull_request_detail_empty};
 use crate::theme;
 use gpui_base::v_flex;
@@ -340,7 +340,11 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
         ));
     let body = div()
         .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
-        .children(panel.branch.clone().map(meta_text))
+        .children(panel.branch.clone().map(|branch| {
+            inline_row()
+                .child(meta_text(copy::MULTIPLAN_WANTS_MERGE))
+                .child(identified_branch_chip(MULTIPLAN_PANEL_BRANCH_SELECTOR.to_owned(), branch))
+        }))
         .children(panel.repository.as_ref().map(|notice| {
             inline_row().child(badge(notice.pill.label.clone(), notice.pill.tone)).child(button(
                 ButtonKind::Secondary,

@@ -198,7 +198,7 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
             tap(on, MultiplanAction::ToggleGoal),
         ));
     }
-    row.child(div().w(px(theme::MULTIPLAN_GOAL_FIELD_WIDTH_PX)).child(text_input(
+    row.child(div().flex_1().min_w_0().child(text_input(
         MULTIPLAN_GOAL_ID,
         tab.goal(),
         copy::MULTIPLAN_GOAL_PLACEHOLDER,
@@ -245,7 +245,13 @@ fn programme_page(
                 .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
                 .child(muted_text(view.totals.clone())),
         )
-        .child(div().flex_1())
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(theme::MULTIPLAN_GOAL_MIN_WIDTH_PX))
+                .overflow_hidden()
+                .child(goal_line(tab, on)),
+        )
         .child(section_tabs(tab, on))
         .child(window_chip(
             tab,
@@ -292,7 +298,7 @@ fn programme_page(
             handlers.on_canvas,
         ),
     };
-    v_flex().gap_3().child(header).child(goal_line(tab, on)).child(body)
+    v_flex().gap_3().child(header).child(body)
 }
 
 fn graph_node(node: &MultiplanGraphNodeView, focused: bool, rect: Rect, scale: f32) -> Div {

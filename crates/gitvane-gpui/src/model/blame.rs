@@ -37,14 +37,11 @@ pub struct BlameLine {
     pub content: SharedString,
 }
 
-type Commits = HashMap<String, Rc<BlameCommit>>;
-
 #[derive(Debug, Default)]
 pub struct BlameModel {
     gate: LoadGate,
     target: Option<Before>,
     status: InspectionStatus,
-    commits: Commits,
     lines: Vec<BlameLine>,
 }
 
@@ -74,8 +71,8 @@ fn commit_of(line: &FileBlameLine, now: i64) -> Result<BlameCommit> {
     })
 }
 
-fn build(blame: FileBlame, now: i64) -> Result<(Commits, Vec<BlameLine>)> {
-    let mut commits = Commits::new();
+fn build(blame: FileBlame, now: i64) -> Result<Vec<BlameLine>> {
+    let mut commits: HashMap<String, Rc<BlameCommit>> = HashMap::new();
     let mut lines: Vec<BlameLine> = Vec::with_capacity(blame.lines.len());
     for (position, line) in blame.lines.into_iter().enumerate() {
         if line.number != position + 1 {
@@ -99,13 +96,12 @@ fn build(blame: FileBlame, now: i64) -> Result<(Commits, Vec<BlameLine>)> {
             content: SharedString::from(line.content),
         });
     }
-    Ok((commits, lines))
+    Ok(lines)
 }
 
 impl BlameModel {
     pub fn begin(&mut self, target: Before) -> InspectionRequest {
         self.status = InspectionStatus::Loading;
-        self.commits.clear();
         self.lines.clear();
         let request = InspectionRequest {
             generation: self.gate.begin(),
@@ -120,7 +116,6 @@ impl BlameModel {
         self.gate.begin();
         self.target = None;
         self.status = InspectionStatus::Closed;
-        self.commits.clear();
         self.lines.clear();
     }
 
@@ -134,8 +129,7 @@ impl BlameModel {
             return InspectionEffect::Stale;
         }
         match outcome.and_then(|blame| build(blame, now)) {
-            Ok((commits, lines)) => {
-                self.commits = commits;
+            Ok(lines) => {
                 self.lines = lines;
                 self.status = InspectionStatus::Ready;
                 InspectionEffect::Applied
@@ -159,7 +153,7 @@ impl BlameModel {
     }
 
     pub fn commit(&self, sha: &str) -> Option<&BlameCommit> {
-        self.commits.get(sha).map(Rc::as_ref)
+        self.lines.iter().find(|line| line.commit.sha == sha).map(|line| Rc::as_ref(&line.commit))
     }
 
     pub fn len(&self) -> usize {

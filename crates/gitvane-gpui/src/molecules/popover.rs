@@ -10,6 +10,7 @@ use gpui::{
 
 use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
 use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ESCAPE, KEY_UP};
+use crate::molecules::IssueHover;
 use crate::theme;
 
 pub type DismissHandler = Rc<dyn Fn(&mut App)>;
@@ -54,6 +55,12 @@ pub fn open_on_arrows(
             cx.stop_propagation();
         }
     })
+}
+
+pub fn keyed_hover(hover: &IssueHover, key: &str) -> HoverHandler {
+    let hover = Rc::clone(hover);
+    let key = key.to_owned();
+    Box::new(move |hovered, window, cx| hover(&key, *hovered, window.mouse_position(), cx))
 }
 
 pub fn hovercard_host(

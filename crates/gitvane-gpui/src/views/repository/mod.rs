@@ -100,13 +100,12 @@ use crate::organisms::{
     FocusTrap, GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear,
     IntentAction, LayoutAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers,
     RecoveryNotice, RefAct, SelectRef, SidebarActions, SidebarFrame, SidebarNavigation,
-    SourceAction, SourceActions, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
-    ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
-    WorkingRowContext, WorkingRowHover, WorkingTree, WorktreeOpen, code_search_panel,
-    commit_composer, commit_detail, commit_graph, commit_rows_scope, compare_form_panel,
-    consequence_confirmation, diff_viewer, inspector_panel, modal_frame, repository_loading_body,
-    repository_recovery, repository_sidebar, repository_toolbar_actions, source_editor, step_hunk,
-    submodule_inspector, working_tree,
+    SourceActions, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
+    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext,
+    WorkingRowHover, WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail,
+    commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer,
+    inspector_panel, modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
+    repository_toolbar_actions, source_editor, step_hunk, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture};
@@ -4286,19 +4285,11 @@ impl RepositoryView {
             || self.working_side.is_some_and(WorkingGroup::edits_source))
             && self.source_file().is_some()
             && self.diff.status() == DiffStatus::Ready;
-        editable.then(|| {
-            let entity = cx.entity();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.open_source(cx)))
-                as FocusAction
-        })
+        editable.then(|| Self::view_action(&cx.entity(), Self::open_source))
     }
 
-    fn source_action(
-        &self,
-        run: fn(&mut Self, &mut Context<Self>),
-        cx: &mut Context<Self>,
-    ) -> SourceAction {
-        let entity = cx.entity();
+    fn view_action(entity: &Entity<Self>, run: fn(&mut Self, &mut Context<Self>)) -> FocusAction {
+        let entity = entity.clone();
         Rc::new(move |cx: &mut App| entity.update(cx, run))
     }
 
@@ -4336,10 +4327,7 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.set_layout(layout, cx));
             })
         };
-        let on_focus: FocusAction = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_focus(cx)))
-        };
+        let on_focus = Self::view_action(&entity, Self::toggle_focus);
         let on_close: CloseAction = {
             let entity = entity.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -4365,14 +4353,8 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.set_diff_mode(mode, cx))
             })
         };
-        let on_history: FocusAction = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_history(cx)))
-        };
-        let on_blame: FocusAction = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_blame(cx)))
-        };
+        let on_history = Self::view_action(&entity, Self::toggle_history);
+        let on_blame = Self::view_action(&entity, Self::toggle_blame);
         let on_blame_hover = Self::hover_action(&entity, Self::hover_blame_card);
         let blame_card = self.blame_card_host(cx);
         let on_navigate: ChoiceAction<String> = {
@@ -4381,14 +4363,8 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.detail_intent(DetailIntent::Navigate(sha), cx))
             })
         };
-        let on_whitespace: FocusAction = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_whitespace(cx)))
-        };
-        let on_less_all: FocusAction = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.less_all_context(cx)))
-        };
+        let on_whitespace = Self::view_action(&entity, Self::toggle_whitespace);
+        let on_less_all = Self::view_action(&entity, Self::less_all_context);
         let on_token = self.dependency_token_hover(cx);
         let on_open_agent_tab: FocusAction = {
             let entity = entity.clone();
@@ -4457,9 +4433,9 @@ impl RepositoryView {
             .children(blame_card);
         match self.source.path() {
             Some(path) if history && self.source.open_editor() => {
-                let on_save = self.source_action(RepositoryView::save_source, cx);
-                let on_cancel = self.source_action(RepositoryView::cancel_source, cx);
-                let on_reload = self.source_action(RepositoryView::open_source, cx);
+                let on_save = Self::view_action(&cx.entity(), Self::save_source);
+                let on_cancel = Self::view_action(&cx.entity(), Self::cancel_source);
+                let on_reload = Self::view_action(&cx.entity(), Self::open_source);
                 source_editor(SourceEditor {
                     path,
                     input: self.source_input(),

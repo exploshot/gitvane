@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
 use gpui::{Div, Hsla, div, px, rgb};
 
@@ -7,7 +5,7 @@ use crate::atoms::{BadgeTone, avatar, soft_badge};
 use crate::copy;
 use crate::element_ids::blame_cell_id;
 use crate::model::BlameCommit;
-use crate::molecules::IssueHover;
+use crate::molecules::{IssueHover, keyed_hover};
 use crate::theme;
 
 pub enum BlameCell<'a> {
@@ -80,8 +78,7 @@ pub fn blame_cell(cell: BlameCell) -> Div {
         BlameCell::Blank => shell(None),
         BlameCell::Chip => shell(Some(copy::BLAME_THIS_COMMIT)),
         BlameCell::Line { commit, first, highlighted, line, hover } => {
-            let sha = commit.sha.clone();
-            let hover = Rc::clone(hover);
+            let hover = keyed_hover(hover, &commit.sha);
             let body = div()
                 .id(blame_cell_id(line))
                 .flex()
@@ -90,9 +87,7 @@ pub fn blame_cell(cell: BlameCell) -> Div {
                 .h_full()
                 .gap(px(theme::BLAME_GAP_PX))
                 .when(highlighted, |cell| cell.bg(accent(theme::BLAME_HIGHLIGHT_OPACITY)))
-                .on_hover(move |entered, window, cx| {
-                    hover(&sha, *entered, window.mouse_position(), cx)
-                })
+                .on_hover(move |entered, window, cx| hover(entered, window, cx))
                 .child(
                     div()
                         .flex_none()

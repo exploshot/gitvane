@@ -9,7 +9,7 @@ use gpui::{
 };
 use workspace_runtime::graph_rows::RowRail;
 
-use crate::atoms::{ClickHandler, HoverHandler};
+use crate::atoms::ClickHandler;
 use crate::atoms::{scrolled_rows, virtual_list};
 use crate::copy;
 use crate::element_ids::{
@@ -24,7 +24,7 @@ use crate::molecules::{
     CommitRowState, ContextRequest, DismissHandler, HashAction, InsightsToggle, IssueHover,
     IssueOpen, UncommittedRowHandlers, UncommittedRowState, branch_hovercard, branch_name_field,
     commit_hovercard, commit_row, empty_state, graph_column_header, hovercard_host,
-    issue_hovercard, issue_hovercard_loading, ref_menu_row, uncommitted_row,
+    issue_hovercard, issue_hovercard_loading, keyed_hover, ref_menu_row, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -123,9 +123,7 @@ fn card_panel(
     handlers: &CommitGraphHandlers,
 ) -> Option<Deferred> {
     let card = props.card.filter(|card| card.sha == view.sha && props.branch_card.is_none())?;
-    let hover = Rc::clone(handlers.on_card);
     let dismiss = Rc::clone(handlers.on_card_dismiss);
-    let sha = view.sha.clone();
     let panel = commit_hovercard(CommitHovercard {
         card,
         pinned: props.card_pinned,
@@ -135,28 +133,22 @@ fn card_panel(
         on_issue: handlers.on_issue,
         on_issue_hover: handlers.on_issue_hover,
     });
-    let on_hover: HoverHandler =
-        Box::new(move |hovered, window, cx| hover(&sha, *hovered, window.mouse_position(), cx));
     Some(hovercard_host(
         panel.into_any_element(),
         theme::COMMIT_CARD_WIDTH_PX,
         props.card_anchor,
-        on_hover,
+        keyed_hover(handlers.on_card, &view.sha),
         Some(dismiss),
     ))
 }
 
 fn branch_panel(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Option<Deferred> {
     let card = props.branch_card?;
-    let hover = Rc::clone(handlers.on_branch);
-    let id = card.entry.id.clone();
-    let on_hover: HoverHandler =
-        Box::new(move |hovered, window, cx| hover(&id, *hovered, window.mouse_position(), cx));
     Some(hovercard_host(
         branch_hovercard(card).into_any_element(),
         theme::BRANCH_CARD_WIDTH_PX,
         props.branch_anchor,
-        on_hover,
+        keyed_hover(handlers.on_branch, &card.entry.id),
         None,
     ))
 }
@@ -230,14 +222,11 @@ fn commit_item(
 }
 
 fn issue_panel(card: &GraphIssueCard, handlers: &CommitGraphHandlers) -> Deferred {
-    let hover = Rc::clone(handlers.on_issue_hover);
-    let key = card.key.to_owned();
-    let on_hover: HoverHandler =
-        Box::new(move |hovered, window, cx| hover(&key, *hovered, window.mouse_position(), cx));
     let panel = match card.body {
         Some(body) => issue_hovercard(body).into_any_element(),
         None => issue_hovercard_loading().into_any_element(),
     };
+    let on_hover = keyed_hover(handlers.on_issue_hover, card.key);
     hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, card.anchor, on_hover, None)
 }
 

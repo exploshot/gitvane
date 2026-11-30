@@ -51,7 +51,6 @@ pub enum InspectionEffect {
 #[derive(Debug, Default)]
 pub struct InspectionModel {
     gate: LoadGate,
-    open: bool,
     status: InspectionStatus,
     rows: Vec<InspectionRow>,
 }
@@ -81,7 +80,6 @@ pub(super) fn settle_failure(status: &mut InspectionStatus, error: Error) -> Ins
 
 impl InspectionModel {
     pub fn begin(&mut self, path: String, revision: String) -> InspectionRequest {
-        self.open = true;
         self.status = InspectionStatus::Loading;
         self.rows.clear();
         InspectionRequest { generation: self.gate.begin(), path, revision }
@@ -89,14 +87,12 @@ impl InspectionModel {
 
     pub fn mark_outside_window(&mut self) {
         self.gate.begin();
-        self.open = true;
         self.status = InspectionStatus::Unavailable(Unavailable::OutsideWindow);
         self.rows.clear();
     }
 
     pub fn close(&mut self) {
         self.gate.begin();
-        self.open = false;
         self.status = InspectionStatus::Closed;
         self.rows.clear();
     }
@@ -120,7 +116,7 @@ impl InspectionModel {
     }
 
     pub fn is_open(&self) -> bool {
-        self.open
+        self.status != InspectionStatus::Closed
     }
 
     pub fn status(&self) -> InspectionStatus {

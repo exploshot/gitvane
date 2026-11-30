@@ -45,6 +45,15 @@ fn person(name: &SharedString, email: &SharedString) -> Div {
         .child(div().text_color(rgb(palette.text_muted)).child(email.clone()))
 }
 
+pub fn identity(initials: &SharedString, name: &SharedString, detail: &SharedString) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::COMMIT_CARD_IDENTITY_ROW_GAP_PX))
+        .child(avatar(initials.clone(), theme::COMMIT_CARD_AVATAR_PX))
+        .child(person(name, detail))
+}
+
 pub fn copy_target(selector: String, text: &str, on_copy: &HashAction) -> impl IntoElement {
     let action = std::rc::Rc::clone(on_copy);
     let target = text.to_owned();
@@ -172,14 +181,11 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
             .text_color(rgb(palette.text_secondary))
             .child(body.clone())
     });
-    let author = field(copy::COMMIT_CARD_AUTHOR).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::COMMIT_CARD_IDENTITY_ROW_GAP_PX))
-            .child(avatar(card.initials.clone(), theme::COMMIT_CARD_AVATAR_PX))
-            .child(person(&card.author, &card.author_email)),
-    );
+    let author = field(copy::COMMIT_CARD_AUTHOR).child(identity(
+        &card.initials,
+        &card.author,
+        &card.author_email,
+    ));
     let committer =
         field(copy::COMMIT_CARD_COMMITTER).child(person(&card.committer, &card.committer_email));
     let identities = div()

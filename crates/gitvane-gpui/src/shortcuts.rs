@@ -314,7 +314,7 @@ const fn fixed_key(
 static REVIEW_FIXED_KEYS: [ReviewFixedKey; 5] = [
     fixed_key(&["}"], copy::SHORTCUT_REVIEW_NEXT_STACK_LABEL, action_of::<ReviewNextStack>),
     fixed_key(&["{"], copy::SHORTCUT_REVIEW_PREVIOUS_STACK_LABEL, action_of::<ReviewPreviousStack>),
-    fixed_key(&["o"], copy::SHORTCUT_REVIEW_TOGGLE_NODE_LABEL, action_of::<ReviewToggleNode>),
+    fixed_key(&["t"], copy::SHORTCUT_REVIEW_TOGGLE_NODE_LABEL, action_of::<ReviewToggleNode>),
     fixed_key(&["0", "f"], copy::SHORTCUT_REVIEW_FIT_LABEL, action_of::<ReviewFit>),
     fixed_key(&["m"], copy::SHORTCUT_REVIEW_MARK_READ_LABEL, action_of::<ReviewMarkRead>),
 ];
@@ -720,9 +720,11 @@ impl ShortcutRegistry {
             Rebinding::Reset => Some(spec.default.clone()),
             Rebinding::Clear => None,
         };
+        let recorded = matches!(rebinding, Rebinding::Record(_));
         let taken = chord.as_ref().is_some_and(|chord| {
             let keystroke = chord.keystroke(self.platform);
-            REVIEW_FIXED_KEYS.iter().any(|fixed| fixed.keys.contains(&keystroke.as_str()))
+            (recorded
+                && REVIEW_FIXED_KEYS.iter().any(|fixed| fixed.keys.contains(&keystroke.as_str())))
                 || self.entries.iter().any(|entry| {
                     entry.id != id
                         && (entry.chord.as_ref() == Some(chord)
@@ -769,18 +771,12 @@ impl ShortcutRegistry {
 
     pub fn review_fixed_rows(&self, query: &str) -> Vec<ReviewFixedRow> {
         let term = query.trim().to_lowercase();
-        let zoom =
-            self.entries.iter().find(|entry| entry.id == ZOOM_IN_ID).map(|entry| ReviewFixedRow {
-                label: copy::SHORTCUT_REVIEW_ZOOM_LABEL,
-                tokens: entry.tokens(self.platform),
-            });
         REVIEW_FIXED_KEYS
             .iter()
             .map(|fixed| ReviewFixedRow {
                 label: fixed.label,
                 tokens: fixed.keys.iter().map(|key| display_key(key)).collect(),
             })
-            .chain(zoom)
             .filter(|row| term.is_empty() || row.label.to_lowercase().contains(&term))
             .collect()
     }

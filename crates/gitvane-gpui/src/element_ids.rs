@@ -426,6 +426,7 @@ const JOB_CANCEL_PREFIX: &str = "job-cancel-";
 const JOB_OPEN_PREFIX: &str = "job-open-";
 const JOB_ACTION_PREFIX: &str = "job-action-";
 const SHORTCUT_GROUP_PREFIX: &str = "shortcut-group-";
+const REVIEW_FIXED_ROW_PREFIX: &str = "review-fixed-";
 
 pub fn job_cancel_id(id: u64) -> SharedString {
     SharedString::from(format!("{JOB_CANCEL_PREFIX}{id}"))
@@ -454,6 +455,10 @@ pub fn job_row_selector(id: u64) -> String {
 
 pub fn shortcut_row_selector(id: &str) -> String {
     format!("{SHORTCUT_ROW_PREFIX}{id}")
+}
+
+pub fn review_fixed_row_id(index: usize) -> String {
+    format!("{REVIEW_FIXED_ROW_PREFIX}{index}")
 }
 
 pub fn account_line_selector(index: usize) -> String {

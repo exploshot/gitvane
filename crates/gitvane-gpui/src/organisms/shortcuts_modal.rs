@@ -6,11 +6,11 @@ use crate::atoms::{ButtonKind, button, chord_badges, input_field, section_title}
 use crate::copy;
 use crate::element_ids::{
     SHORTCUTS_BODY_ID, SHORTCUTS_CLOSE_ID, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR,
-    SHORTCUTS_FILTER_SELECTOR, SHORTCUTS_MODAL_SELECTOR, shortcut_group_selector,
-    shortcut_row_selector,
+    SHORTCUTS_FILTER_SELECTOR, SHORTCUTS_MODAL_SELECTOR, review_fixed_row_id,
+    shortcut_group_selector, shortcut_row_selector,
 };
 use crate::molecules::empty_state;
-use crate::shortcuts::{Platform, ReviewFixedRow, ShortcutEntry, ShortcutRegistry};
+use crate::shortcuts::{ReviewFixedRow, ShortcutRegistry};
 use crate::theme;
 
 fn shortcut_row(id: &str, label: &'static str, tokens: Vec<SharedString>) -> Div {
@@ -26,7 +26,7 @@ fn shortcut_row(id: &str, label: &'static str, tokens: Vec<SharedString>) -> Div
         .child(chord_badges(tokens))
 }
 
-fn shortcut_section(group: &'static str, rows: Vec<&ShortcutEntry>, platform: Platform) -> Div {
+fn section(group: &'static str, rows: impl Iterator<Item = Div>) -> Div {
     let selector = shortcut_group_selector(group);
     div()
         .debug_selector(move || selector)
@@ -34,22 +34,16 @@ fn shortcut_section(group: &'static str, rows: Vec<&ShortcutEntry>, platform: Pl
         .flex_col()
         .gap_1()
         .child(section_title(group))
-        .children(
-            rows.into_iter()
-                .map(|entry| shortcut_row(entry.id, entry.label, entry.tokens(platform))),
-        )
+        .children(rows)
 }
 
 fn fixed_section(rows: Vec<ReviewFixedRow>) -> Option<Div> {
-    let selector = shortcut_group_selector(copy::SHORTCUT_GROUP_REVIEW_FIXED);
     (!rows.is_empty()).then(|| {
-        div()
-            .debug_selector(move || selector)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(section_title(copy::SHORTCUT_GROUP_REVIEW_FIXED))
-            .children(rows.into_iter().map(|row| shortcut_row(row.label, row.label, row.tokens)))
+        let rows = rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| shortcut_row(&review_fixed_row_id(index), row.label, row.tokens));
+        section(copy::SHORTCUT_GROUP_REVIEW_FIXED, rows)
     })
 }
 
@@ -106,11 +100,14 @@ pub fn shortcuts_modal(
                 .gap_2()
                 .overflow_y_scroll()
                 .children(empty)
-                .children(
-                    sections
-                        .into_iter()
-                        .map(|(group, rows)| shortcut_section(group, rows, registry.platform())),
-                )
+                .children(sections.into_iter().map(|(group, rows)| {
+                    section(
+                        group,
+                        rows.into_iter().map(|entry| {
+                            shortcut_row(entry.id, entry.label, entry.tokens(registry.platform()))
+                        }),
+                    )
+                }))
                 .children(fixed),
         )
 }

@@ -69,7 +69,6 @@ pub const SHORTCUT_REVIEW_PREVIOUS_STACK_LABEL: &str = "Open the previous stack 
 pub const SHORTCUT_REVIEW_TOGGLE_NODE_LABEL: &str = "Toggle the selected node";
 pub const SHORTCUT_REVIEW_FIT_LABEL: &str = "Fit the constellation";
 pub const SHORTCUT_REVIEW_MARK_READ_LABEL: &str = "Toggle reviewed";
-pub const SHORTCUT_REVIEW_ZOOM_LABEL: &str = "Zoom the constellation (zoom keys)";
 pub const SHORTCUT_REVIEW_HELP_LABEL: &str = "Show every review shortcut";
 pub const SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL: &str = "Go to the previous hunk";
 pub const SHORTCUT_DIFF_NEXT_HUNK_LABEL: &str = "Go to the next hunk";

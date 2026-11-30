@@ -1386,9 +1386,12 @@ impl ReviewView {
                 match self.stack.neighbour(delta, self.model.target()) {
                     Some(target) => cx.emit(ReviewEvent::OpenReview(target)),
                     None => {
-                        let error = Error::Validation {
-                            reason: copy::REVIEW_STACK_NO_NEIGHBOUR.to_owned(),
+                        let reason = match self.stack {
+                            ReviewStackNav::Absent => copy::REVIEW_STACK_ABSENT,
+                            ReviewStackNav::Unlinked => copy::REVIEW_LINK_REQUIRED,
+                            _ => copy::REVIEW_STACK_NO_NEIGHBOUR,
                         };
+                        let error = Error::Validation { reason: reason.to_owned() };
                         self.report(copy::REVIEW_STACK_NAVIGATION_FAILED, &error, cx);
                     }
                 }

@@ -2709,8 +2709,7 @@ impl RunServices {
                         InvalidRequestSite::AccountLaneModelUnresolved,
                     ));
                 } else {
-                    let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                    crate::operational_settings::cli_for_role(&settings, run.kind)?
+                    self.cli_for_run(run.kind, None)?
                 };
                 match cli {
                     AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
@@ -3022,8 +3021,18 @@ impl RunServices {
         crate::operational_settings::cli_for_role(&settings, kind)
     }
 
+    fn model_for(&self, cli: AgentCli) -> Result<ModelField> {
+        let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+        crate::operational_settings::model_for_cli(&settings, cli)
+            .ok_or_else(|| run_error(AgentRunError::ModelRequired))
+    }
+
     pub fn pin_run_cli(&self, kind: RunKind, input: AgentRunInput) -> Result<AgentRunInput> {
         let cli = self.cli_for_run(kind, None)?;
+        let input = match input.selected_cli() {
+            Some(original) if original != cli => without_model(&input)?,
+            _ => input,
+        };
         Ok(input.with_selected_cli(cli))
     }
 
@@ -3198,8 +3207,7 @@ impl RunServices {
             if let Some(cli) = input.selected_cli() {
                 request.input = request.input.with_selected_cli(cli);
             } else if automatic_author_isolation {
-                let cli = self.cli_for_run(request.kind, None)?;
-                request.input = request.input.with_selected_cli(cli);
+                request.input = self.pin_run_cli(request.kind, request.input)?;
             }
         } else {
             if let Some(selected) = request.input.selected_cli() {
@@ -3213,25 +3221,9 @@ impl RunServices {
                 || request.required_isolation == IsolationClass::MicroVm
                 || automatic_author_isolation
             {
-                let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                let cli = match request.kind {
-                    RunKind::Author
-                    | RunKind::Reviewer
-                    | RunKind::Conflict
-                    | RunKind::LocalTask => match request.input.selected_cli() {
-                        Some(selected) => selected,
-                        None => crate::operational_settings::cli_for_role(&settings, request.kind)?,
-                    },
-                    RunKind::UserLayerBuild => {
-                        return Err(Error::invalid_agent_run(
-                            InvalidRequestSite::UserLayerBuildCliUnsupported,
-                        ));
-                    }
-                };
+                let cli = self.cli_for_run(request.kind, Some(&request.input))?;
                 if account_lanes_active && request.input.provider_model().is_none() {
-                    let model = crate::operational_settings::model_for_cli(&settings, cli)
-                        .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
-                    request.input = request.input.with_provider_model(model);
+                    request.input = request.input.with_provider_model(self.model_for(cli)?);
                 }
                 request.input = request.input.with_selected_cli(cli);
             }
@@ -3245,11 +3237,8 @@ impl RunServices {
             && self.micro_vm_runner_attached()
             && request.input.provider_model().is_none()
         {
-            let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
             let cli = self.cli_for_run(request.kind, Some(&request.input))?;
-            let model = crate::operational_settings::model_for_cli(&settings, cli)
-                .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
-            request.input = request.input.with_provider_model(model);
+            request.input = request.input.with_provider_model(self.model_for(cli)?);
         }
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
@@ -5372,26 +5361,6 @@ impl RunServices {
         self.reconcile_idle_flow_run(record).await
     }
 
-    fn rerun_input(&self, kind: RunKind, input: AgentRunInput) -> Result<AgentRunInput> {
-        let Some(original) = input.selected_cli() else {
-            return Ok(input);
-        };
-        let current = self.cli_for_run(kind, None)?;
-        if original == current {
-            return Ok(input);
-        }
-        let mut rebuilt =
-            AgentRunInput::new(input.instructions().clone(), input.context_refs().to_vec())?
-                .with_selected_cli(current);
-        if let Some(bundle) = input.conflict_bundle() {
-            rebuilt = rebuilt.with_conflict_bundle(bundle.clone());
-        }
-        if let Some(pin) = input.account_pin() {
-            rebuilt = rebuilt.with_account_pin(pin.clone());
-        }
-        Ok(rebuilt)
-    }
-
     pub async fn rerun_request(&self, run_id: AgentRunId) -> Result<AgentRunRequest> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
@@ -5406,7 +5375,7 @@ impl RunServices {
         else {
             return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
         };
-        let input = self.rerun_input(record.run.kind, input)?;
+        let input = self.pin_run_cli(record.run.kind, input)?;
         AgentRunRequest::new(
             AgentRunId::generate()?,
             repository_path,
@@ -9275,6 +9244,18 @@ pub(crate) fn path_available(path: &Path) -> Result<bool> {
 
 fn now_ms() -> Result<i64> {
     crate::unix_millis::now().map_err(|_| persistence())
+}
+
+fn without_model(input: &AgentRunInput) -> Result<AgentRunInput> {
+    let mut rebuilt =
+        AgentRunInput::new(input.instructions().clone(), input.context_refs().to_vec())?;
+    if let Some(bundle) = input.conflict_bundle() {
+        rebuilt = rebuilt.with_conflict_bundle(bundle.clone());
+    }
+    if let Some(pin) = input.account_pin() {
+        rebuilt = rebuilt.with_account_pin(pin.clone());
+    }
+    Ok(rebuilt)
 }
 
 fn run_error(reason: AgentRunError) -> Error {

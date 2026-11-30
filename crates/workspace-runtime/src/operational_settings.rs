@@ -1,4 +1,4 @@
-use shared_errors::{Error, Result};
+use shared_errors::{Error, InvalidRequestSite, Result};
 use shared_types::agent_runtime::RunKind;
 use shared_types::agent_tooling::ModelField;
 use shared_types::durable::{
@@ -12,9 +12,9 @@ pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
         RunKind::Author => Ok(settings.agents.feature_cli),
         RunKind::Reviewer | RunKind::LocalTask => Ok(settings.agents.reviewer_cli),
         RunKind::Conflict => Ok(settings.agents.conflict_cli),
-        RunKind::UserLayerBuild => Err(Error::Validation {
-            reason: "user layer builds have no default agent CLI".to_owned(),
-        }),
+        RunKind::UserLayerBuild => {
+            Err(Error::invalid_agent_run(InvalidRequestSite::UserLayerBuildCliUnsupported))
+        }
     }
 }
 

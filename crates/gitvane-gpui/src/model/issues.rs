@@ -850,10 +850,11 @@ impl IssuesModel {
 
     fn unsettled(&self) -> bool {
         let tracker = self.tracker_shown()
-            && (self.status == LoadStatus::Failed || self.shown_cursor().next().is_some());
+            && (self.status == LoadStatus::Failed
+                || !self.tracker_cancelled && self.shown_cursor().next().is_some());
         let provider = self.wants_provider()
             && self.provider_shown()
-            && (self.provider_failed || self.provider_more());
+            && (self.provider_failed || !self.provider_cancelled && self.provider_more());
         self.provider_pending() || tracker || provider
     }
 

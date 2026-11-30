@@ -12,6 +12,7 @@ use shared_types::{
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
 };
 
+use super::agent_task_draft::TaskField;
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -80,6 +81,7 @@ pub enum RunControl {
     Resume,
     CheckInbox,
     Cancel,
+    RunAgain,
 }
 
 impl RunControl {
@@ -89,6 +91,7 @@ impl RunControl {
             Self::Resume => copy::AGENT_RUN_CONTROL_RESUME,
             Self::CheckInbox => copy::AGENT_RUN_CONTROL_CHECK_INBOX,
             Self::Cancel => copy::AGENT_RUN_CONTROL_CANCEL,
+            Self::RunAgain => copy::AGENT_RUN_CONTROL_RUN_AGAIN,
         }
     }
 
@@ -98,6 +101,7 @@ impl RunControl {
             Self::Resume => copy::JOB_RESUMING_AGENT_RUN,
             Self::CheckInbox => copy::JOB_CHECKING_AGENT_RUN_INBOX,
             Self::Cancel => copy::JOB_CANCELLING_AGENT_RUN,
+            Self::RunAgain => copy::JOB_STARTING_AGENT_RUN,
         }
     }
 
@@ -107,6 +111,7 @@ impl RunControl {
             Self::Resume => "resume",
             Self::CheckInbox => "check-inbox",
             Self::Cancel => "cancel",
+            Self::RunAgain => "run-again",
         }
     }
 
@@ -125,9 +130,8 @@ pub fn run_controls(state: RunState) -> Vec<RunControl> {
         | RunState::Preparing
         | RunState::Pausing
         | RunState::RecoveryBlocked => vec![RunControl::Cancel],
-        RunState::Cancelling | RunState::Completed | RunState::Failed | RunState::Cancelled => {
-            Vec::new()
-        }
+        RunState::Completed | RunState::Failed | RunState::Cancelled => vec![RunControl::RunAgain],
+        RunState::Cancelling => Vec::new(),
     }
 }
 
@@ -414,6 +418,10 @@ pub enum AgentRunAction {
     ToggleFollow,
     OpenArtifact(String),
     LoadMoreArtifact,
+    NewTask,
+    EditTask(TaskField, String),
+    SubmitTask,
+    CloseTask,
 }
 
 #[derive(Debug, Clone)]
@@ -649,6 +657,10 @@ impl AgentRunsModel {
 
     pub fn is_folded(&self, group: RunGroup) -> bool {
         self.folded.contains(&group)
+    }
+
+    pub fn title_of(&self, run_id: AgentRunId) -> Option<String> {
+        self.run(run_id).map(run_title)
     }
 
     pub fn selection(&self) -> Selection {

@@ -65,6 +65,7 @@ pub const AGENT_RUN_CONTROL_PAUSE: &str = "Pause";
 pub const AGENT_RUN_CONTROL_RESUME: &str = "Resume";
 pub const AGENT_RUN_CONTROL_CHECK_INBOX: &str = "Check inbox";
 pub const AGENT_RUN_CONTROL_CANCEL: &str = "Cancel run";
+pub const AGENT_RUN_CONTROL_RUN_AGAIN: &str = "Run again";
 
 pub const AGENT_RUN_KIND_LOCAL_TASK: &str = "Local task";
 pub const AGENT_RUN_KIND_AUTHOR: &str = "Author";
@@ -128,7 +129,7 @@ pub const AGENT_RUNS_EMPTY_TITLE: &str = "No agent runs yet";
 pub const AGENT_RUNS_EMPTY: &str =
     "Runs start from a flow. Open Flows, pick one and run it against this repository.";
 pub const AGENT_RUNS_OPEN_FLOWS: &str = "Open flows";
-pub const AGENT_RUNS_RUN_FLOW: &str = "Run a flow";
+pub const AGENT_RUNS_NEW: &str = "New";
 pub const AGENT_RUNS_NO_REPOSITORY_TITLE: &str = "No repository open";
 pub const AGENT_RUNS_NO_REPOSITORY: &str = "Open a repository to see its agent runs.";
 pub const AGENT_RUNS_SELECTION_MISSING: &str = "No run selected";
@@ -142,6 +143,7 @@ pub const AGENT_RUNS_ARTIFACT_NOT_TEXT: &str = "Artifact is not valid text";
 
 pub const AGENT_RUNS_LOAD_GROUP: &str = "agent-runs-load";
 pub const AGENT_RUNS_CONTROL_GROUP: &str = "agent-runs-control";
+pub const AGENT_RUNS_START_GROUP: &str = "agent-runs-start";
 pub const AGENT_RUNS_DECIDE_GROUP: &str = "agent-runs-decide";
 pub const AGENT_RUNS_POLL_GROUP: &str = "agent-runs-poll";
 pub const JOB_LOADING_AGENT_RUNS: &str = "Loading agent runs";
@@ -152,10 +154,12 @@ pub const JOB_CANCELLING_AGENT_RUN: &str = "Cancelling run";
 pub const JOB_LOADING_AGENT_RUN_DETAIL: &str = "Loading run details";
 pub const JOB_LOADING_AGENT_RUN_OUTPUT: &str = "Loading run output";
 pub const JOB_LOADING_AGENT_RUN_ARTIFACT: &str = "Loading artifact";
+pub const JOB_STARTING_AGENT_RUN: &str = "Starting agent";
 pub const JOB_DECIDING_FLOW: &str = "Applying flow decision";
 
 pub const AGENT_RUNS_LOAD_FAILED: &str = "Agent runs could not be loaded";
 pub const AGENT_RUNS_CONTROL_FAILED: &str = "Run control failed";
+pub const AGENT_RUNS_START_FAILED: &str = "Agent could not be started";
 pub const AGENT_RUNS_FLOW_DECISION_FAILED: &str = "Flow decision failed";
 
 pub const FLOW_DECISION_APPROVE: &str = "Approve";

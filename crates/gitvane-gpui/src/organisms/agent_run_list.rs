@@ -8,7 +8,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     AGENT_MODE_FLOWS_ID, AGENT_MODE_RUNS_ID, AGENT_RUN_GROUP_PREFIX, AGENT_RUNS_LIST_ID,
-    AGENT_RUNS_LIST_SELECTOR, AGENT_RUNS_RUN_FLOW_ID, agent_run_control_id,
+    AGENT_RUNS_LIST_SELECTOR, AGENT_RUNS_NEW_ID, agent_run_control_id,
 };
 use crate::model::{AgentRunAction, AgentRunsModel, AgentsMode, RunControl, RunGroupView, RunRow};
 use crate::molecules::{RunRowControl, agent_run_row, section_header, selectable_tab};
@@ -43,10 +43,10 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
                 .children((mode == AgentsMode::Runs).then(|| {
                     button(
                         ButtonKind::Primary,
-                        AGENT_RUNS_RUN_FLOW_ID,
-                        copy::AGENT_RUNS_RUN_FLOW,
+                        AGENT_RUNS_NEW_ID,
+                        copy::AGENT_RUNS_NEW,
                         true,
-                        action_click(on_action, AgentRunAction::SetMode(AgentsMode::Flows)),
+                        action_click(on_action, AgentRunAction::NewTask),
                     )
                 })),
         )
@@ -66,6 +66,7 @@ fn control_icon(control: RunControl) -> IconName {
         RunControl::Resume => IconName::RefreshCw,
         RunControl::CheckInbox => IconName::MessageSquare,
         RunControl::Cancel => IconName::X,
+        RunControl::RunAgain => IconName::RefreshCw,
     }
 }
 

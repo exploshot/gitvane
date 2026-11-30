@@ -1,5 +1,6 @@
 mod account_form;
 mod agent_runs;
+mod agent_task_draft;
 mod blame;
 mod check_log;
 mod ci_insights;
@@ -123,6 +124,9 @@ pub use account_form::{
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, LineBuffer, ReplayOutcome,
     RunControl, RunFact, RunGroup, RunGroupView, RunRow, Selection,
+};
+pub use agent_task_draft::{
+    AgentTaskDraft, AgentTaskSubmission, TASK_KINDS, TaskField, TaskKindOption,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use check_log::{CheckLog, CheckLogPhase};

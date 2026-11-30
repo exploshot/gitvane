@@ -5,16 +5,21 @@ use git_engine::{
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, Result};
-use shared_types::agent_runtime::{RunKind, RunState, WorktreeDisposition};
+use shared_types::agent_runtime::{
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState, WorktreeDisposition,
+};
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use specta::Type;
 use store::{AgentRunRecord, SqlStore};
 
+use crate::agent_runs::RunServices;
 use crate::local_review_quality;
 
 pub const NEW_AUTHOR_PREFIX: &str = "author:";
 pub const MULTIPLAN_AUTHOR_PREFIX: &str = "multiplan-author:";
 pub const REVISION_AUTHOR_PREFIX: &str = "local-pr:";
+pub const AUTHOR_COMMIT_INSTRUCTION: &str =
+    "Commit the completed change in this isolated worktree.";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const COMMIT_OID_BYTES: usize = 40;
 const PROJECTION_ATTEMPTS: usize = 3;
@@ -181,6 +186,50 @@ impl AuthorPublishGit for GitAuthor {
     }
 }
 
+fn validate_author_title(title: &str) -> Result<()> {
+    if title.trim().is_empty()
+        || title.len() > MAX_LOCAL_PULL_REQUEST_TITLE_BYTES
+        || title.chars().any(char::is_control)
+    {
+        return Err(invalid_task_ref());
+    }
+    Ok(())
+}
+
+pub fn author_task_ref(target_sha: &str, title: &str) -> Result<String> {
+    validate_oid(target_sha)?;
+    validate_author_title(title)?;
+    Ok(format!("{NEW_AUTHOR_PREFIX}{target_sha}:{title}"))
+}
+
+pub fn author_run_request(
+    services: &RunServices,
+    repository: &str,
+    head: &str,
+    title: &str,
+    instructions: &str,
+) -> Result<AgentRunRequest> {
+    let title = title.trim();
+    let instructions = instructions.trim();
+    if instructions.is_empty() {
+        return Err(Error::invalid_agent_run(InvalidRequestSite::RunInputInstructionsInvalid));
+    }
+    let task_ref = author_task_ref(head, title)?;
+    let task = format!("{instructions}\n\n{AUTHOR_COMMIT_INSTRUCTION}");
+    let input = AgentRunInput::new(BoundedText::new(task)?, Vec::new())?;
+    let input = services.pin_run_cli(RunKind::Author, input)?;
+    let isolation = services.effective_isolation_for(RunKind::Author, Some(&input))?;
+    AgentRunRequest::new(
+        AgentRunId::generate()?,
+        repository.to_owned(),
+        RunKind::Author,
+        task_ref,
+        isolation,
+        input,
+    )?
+    .with_origin(Some(title.to_owned()), None, None)
+}
+
 pub fn parse_author_task(value: &str) -> Result<Option<AuthorTask>> {
     let new_task = if let Some(bound) = value.strip_prefix(MULTIPLAN_AUTHOR_PREFIX) {
         let (id, task) = bound.split_once(':').ok_or_else(invalid_task_ref)?;
@@ -192,12 +241,7 @@ pub fn parse_author_task(value: &str) -> Result<Option<AuthorTask>> {
     if let Some((id, new_task)) = new_task {
         let (base_oid, title) = new_task.split_once(':').ok_or_else(invalid_task_ref)?;
         validate_oid(base_oid)?;
-        if title.trim().is_empty()
-            || title.len() > MAX_LOCAL_PULL_REQUEST_TITLE_BYTES
-            || title.chars().any(char::is_control)
-        {
-            return Err(invalid_task_ref());
-        }
+        validate_author_title(title)?;
         return Ok(Some(AuthorTask::New {
             id,
             base_oid: base_oid.to_owned(),

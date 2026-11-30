@@ -183,7 +183,7 @@ pub use popover::{
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
 pub use pull_request_row::{author_chip, pull_request_row};
-pub use radio_row::radio_row;
+pub use radio_row::{disabled_radio_row, radio_row};
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,
 };

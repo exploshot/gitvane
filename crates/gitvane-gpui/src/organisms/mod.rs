@@ -1,6 +1,7 @@
 mod account_connect;
 mod agent_run_inspector;
 mod agent_run_list;
+mod agent_task_dialog;
 mod background_jobs;
 mod ci_insights;
 mod code_search;
@@ -82,6 +83,7 @@ mod working_tree;
 pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
 pub use agent_run_inspector::{agent_run_confirmation, agent_run_inspector};
 pub use agent_run_list::{agent_mode_header, agent_run_list};
+pub use agent_task_dialog::agent_task_dialog;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use ci_insights::{ci_insights_content, ci_insights_panel};
 pub use code_search::{CodeSearchHandlers, code_search_panel};

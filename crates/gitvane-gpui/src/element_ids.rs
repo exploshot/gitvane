@@ -2454,7 +2454,12 @@ pub const AGENT_RUN_CONSOLE_SELECTOR: &str = "agent-run-console";
 pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";
 pub const AGENT_MODE_RUNS_ID: &str = "agent-mode-runs";
 pub const AGENT_MODE_FLOWS_ID: &str = "agent-mode-flows";
-pub const AGENT_RUNS_RUN_FLOW_ID: &str = "agent-runs-run-flow";
+pub const AGENT_RUNS_NEW_ID: &str = "agent-runs-new";
+pub const AGENT_TASK_DIALOG_SELECTOR: &str = "agent-task-dialog";
+pub const AGENT_TASK_TITLE_ID: &str = "agent-task-title";
+pub const AGENT_TASK_INSTRUCTIONS_ID: &str = "agent-task-instructions";
+pub const AGENT_TASK_START_ID: &str = "agent-task-start";
+pub const AGENT_TASK_CANCEL_ID: &str = "agent-task-cancel";
 pub const AGENT_RUNS_OPEN_FLOWS_ID: &str = "agent-runs-open-flows";
 pub const AGENT_RUN_CONFIRM_ID: &str = "agent-run-confirm";
 pub const AGENT_RUN_CONFIRM_CANCEL_ID: &str = "agent-run-confirm-cancel";
@@ -2477,6 +2482,7 @@ const AGENT_RUN_ROW_PREFIX: &str = "agent-run-row-";
 const AGENT_RUN_CONTROL_PREFIX: &str = "agent-run-control-";
 const AGENT_RUN_TOOLBAR_PREFIX: &str = "agent-run-toolbar-";
 const AGENT_RUN_CONSOLE_TAB_PREFIX: &str = "agent-run-console-tab-";
+const AGENT_TASK_KIND_PREFIX: &str = "agent-task-kind-";
 const FLOW_DECISION_PREFIX: &str = "flow-decision-";
 
 pub fn agent_run_row_id(run_id: &AgentRunId) -> SharedString {
@@ -2489,6 +2495,10 @@ pub fn agent_run_control_id(run_id: &AgentRunId, control: RunControl) -> SharedS
 
 pub fn agent_run_toolbar_id(run_id: &AgentRunId, control: RunControl) -> SharedString {
     SharedString::from(format!("{AGENT_RUN_TOOLBAR_PREFIX}{}-{run_id}", control.slug()))
+}
+
+pub fn agent_task_kind_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{AGENT_TASK_KIND_PREFIX}{slug}"))
 }
 
 pub fn agent_run_console_tab_id(tab: ConsoleTab) -> SharedString {

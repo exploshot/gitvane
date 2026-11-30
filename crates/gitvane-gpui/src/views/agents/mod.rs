@@ -25,15 +25,15 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
-    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
-    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
+    AgentRunAction, AgentRunsModel, AgentTaskDraft, AgentsMode, CanvasBounds, DecisionRequest,
+    DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
+    Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
     SplitSide, canvas_centre, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
-    agent_run_inspector, agent_run_list, flow_decision_confirmation, flow_rail, flow_run_dialog,
-    flow_side_panel, flow_workspace,
+    agent_run_inspector, agent_run_list, agent_task_dialog, flow_decision_confirmation, flow_rail,
+    flow_run_dialog, flow_side_panel, flow_workspace,
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
@@ -43,12 +43,14 @@ use reload_state::{ReloadState, RunsJob};
 use shared_types::AgentRunId;
 use shared_types::flow::FlowRecord;
 
+mod dispatch;
 mod reload_state;
 
 pub struct AgentsView {
     backend: FlowBackend,
     runs_backend: AgentRunBackend,
     runs: AgentRunsModel,
+    task: Option<AgentTaskDraft>,
     published_attention: Option<String>,
     console_scroll: ScrollHandle,
     repository: Option<PathBuf>,
@@ -81,6 +83,7 @@ impl AgentsView {
             backend,
             runs_backend,
             runs,
+            task: None,
             published_attention: None,
             console_scroll: ScrollHandle::new(),
             repository: None,
@@ -400,6 +403,7 @@ impl AgentsView {
                 self.runs_backend.resume(run_id, revision)
             }
             RunControl::Cancel => self.runs_backend.cancel(run_id, revision),
+            RunControl::RunAgain => return self.begin_rerun(run_id, cx),
         };
         self.runs_job(
             RunsJob::new(
@@ -446,6 +450,7 @@ impl AgentsView {
                 self.load_detail(run_id, true, cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
+            AgentRunAction::Control(run_id, RunControl::RunAgain) => self.begin_rerun(run_id, cx),
             AgentRunAction::Control(run_id, control) => {
                 if let Some(request) = self.runs.request(run_id, control) {
                     self.run_control(request.run_id, request.revision, request.control, cx);
@@ -470,6 +475,10 @@ impl AgentsView {
                 self.load_artifact_chunk(cx);
             }
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
+            AgentRunAction::NewTask => self.begin_task(cx),
+            AgentRunAction::EditTask(field, text) => self.edit_task(field, text),
+            AgentRunAction::SubmitTask => self.submit_task(cx),
+            AgentRunAction::CloseTask => self.task = None,
         }
         cx.notify();
     }
@@ -1202,6 +1211,7 @@ impl Render for AgentsView {
                             )),
                     )
                     .children(agent_run_confirmation(&self.runs, &on_run_action))
+                    .children(agent_task_dialog(self.task.as_ref(), &on_run_action))
             }
             AgentsMode::Flows => {
                 let header = agent_mode_header(&self.runs, &on_run_action);

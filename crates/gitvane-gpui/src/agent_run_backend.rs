@@ -2,12 +2,14 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gitvane_core::agent_run_setup::submit_agent_run;
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
 use tokio::runtime::Handle;
+use workspace_runtime::agent_author::author_run_request;
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 
@@ -44,6 +46,23 @@ impl AgentRunBackend {
     pub fn list(&self, repository: String) -> RuntimeFuture<AgentRunPage> {
         self.with_services(move |services| async move {
             services.list(repository, None, store::AGENT_RUN_PAGE_LIMIT).await
+        })
+    }
+
+    pub fn submit(
+        &self,
+        path: PathBuf,
+        title: String,
+        instructions: String,
+    ) -> RuntimeFuture<AgentRun> {
+        let engine = self.engine.clone();
+        run_on(&self.handle, async move {
+            let engine = engine.ok_or_else(host_unavailable)?;
+            let head = engine.head_oid(path.clone()).await?;
+            let services = engine.agent_run_services()?;
+            let repository = path.to_string_lossy().into_owned();
+            let request = author_run_request(&services, &repository, &head, &title, &instructions)?;
+            submit_agent_run(&services, request).await
         })
     }
 

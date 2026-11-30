@@ -1,5 +1,6 @@
 mod accounts;
 mod agent_runs;
+mod agent_task;
 mod commit_card;
 mod consent;
 mod constellation;
@@ -50,6 +51,7 @@ mod working_tree;
 
 pub use accounts::*;
 pub use agent_runs::*;
+pub use agent_task::*;
 pub use commit_card::*;
 pub use consent::*;
 pub use constellation::*;

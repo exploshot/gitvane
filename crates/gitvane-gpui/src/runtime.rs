@@ -1588,6 +1588,11 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn head_oid(&self, path: PathBuf) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { resolve_head(&session, &path).await })
+    }
+
     pub fn is_ancestor_of_head(&self, path: PathBuf, sha: String) -> RuntimeFuture<bool> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {

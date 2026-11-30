@@ -55,7 +55,7 @@ impl AgentsView {
         };
         draft.set_pending(true);
         let work = self.runs_backend.submit(path, submission);
-        self.begin_agent_run(work, |view| view.task = None, |_| {}, cx);
+        self.begin_agent_run(work, |view| view.task = None, Self::release_task, cx);
     }
 
     fn begin_agent_run(

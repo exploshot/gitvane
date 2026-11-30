@@ -10,7 +10,7 @@ use shared_types::{AgentRun, AgentRunId};
 impl AgentsView {
     pub(super) fn rerun(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
         let work = self.runs_backend.rerun(run_id);
-        self.start_run(work, cx);
+        self.begin_agent_run(work, cx);
     }
 
     pub(super) fn release_task(&mut self) {
@@ -34,10 +34,10 @@ impl AgentsView {
         };
         draft.set_pending(true);
         let work = self.runs_backend.submit(path, title, instructions);
-        self.start_run(work, cx);
+        self.begin_agent_run(work, cx);
     }
 
-    fn start_run(&mut self, work: RuntimeFuture<AgentRun>, cx: &mut Context<Self>) {
+    fn begin_agent_run(&mut self, work: RuntimeFuture<AgentRun>, cx: &mut Context<Self>) {
         self.runs_job(
             RunsJob::new(
                 Some(copy::JOB_STARTING_AGENT_RUN),

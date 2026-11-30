@@ -132,6 +132,10 @@ impl AgentTaskDraft {
         self.pending = pending;
     }
 
+    pub fn is_pending(&self) -> bool {
+        self.pending
+    }
+
     pub fn can_start(&self) -> bool {
         !self.pending && self.blocker().is_none()
     }

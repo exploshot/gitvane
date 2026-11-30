@@ -3,7 +3,7 @@ use gpui::Context;
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
-use crate::model::{ReviewTargetKind, TaskField, TaskKind};
+use crate::model::{AgentTaskDraft, ReviewTargetKind, TaskField, TaskKind};
 use crate::runtime::RuntimeFuture;
 use shared_types::{AgentRun, AgentRunId};
 
@@ -20,6 +20,10 @@ impl AgentsView {
             |view| view.rerun_pending = false,
             cx,
         );
+    }
+
+    pub(super) fn task_pending(&self) -> bool {
+        self.task.as_ref().is_some_and(AgentTaskDraft::is_pending)
     }
 
     pub(super) fn release_task(&mut self) {

@@ -17,9 +17,9 @@ use crate::engine::{
     AGENT_RUN_INBOX_WAKES, AGENT_RUNS, AGENT_RUNS_BY_GROUP, AGENT_RUNS_BY_SESSION, BUS_CLOCK_STATE,
     BUS_DELIVERIES, BUS_DELIVERIES_BY_LEASE_EXPIRY, BUS_DELIVERIES_BY_MESSAGE,
     BUS_DELIVERIES_BY_RECIPIENT_STATE, BUS_GRANTS, BUS_MAILBOXES, BUS_MESSAGES, BUS_MESSAGES_BY_ID,
-    BUS_MESSAGES_BY_IDEMPOTENCY, BUS_MESSAGES_BY_PARENT, BUS_MESSAGES_BY_SENT_AT, BUS_PRINCIPALS,
-    BUS_PRINCIPALS_BY_RUN, BUS_RETENTION_CURSOR, BUS_THREADS, Keyspace, Record, RecordKey,
-    RecordVersion, Snapshot, WriteSet,
+    BUS_MESSAGES_BY_IDEMPOTENCY, BUS_MESSAGES_BY_PARENT, BUS_MESSAGES_BY_SENT_AT,
+    BUS_MESSAGES_BY_THREAD, BUS_PRINCIPALS, BUS_PRINCIPALS_BY_RUN, BUS_RETENTION_CURSOR,
+    BUS_THREADS, Keyspace, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::error::sql_failure;
 use crate::sql::subjects::STORE_SUBJECT;
@@ -1395,6 +1395,55 @@ pub(crate) fn gui_recent_conversation_page(
     conversation_page(&snapshot, human_id, seqs.into_iter().rev(), limit)
 }
 
+pub(crate) fn gui_run_conversation_page(
+    durable: &DurableEngine,
+    human_id: &str,
+    thread_id: &str,
+    sender_ids: &[String],
+    limit: u32,
+) -> Result<Vec<StoredBusConversationRow>> {
+    let snapshot = durable.snapshot()?;
+    require_human(&snapshot, human_id)?;
+    let mut seqs: BTreeSet<i64> = snapshot
+        .scan_prefix(&BUS_MESSAGES_BY_THREAD, &RecordKey::new().text(thread_id))?
+        .into_iter()
+        .map(|(_, index)| index.value)
+        .collect();
+    for sender_id in sender_ids {
+        for (_, index) in
+            snapshot.scan_prefix(&BUS_MESSAGES_BY_IDEMPOTENCY, &RecordKey::new().text(sender_id))?
+        {
+            seqs.insert(index.value);
+        }
+    }
+    let limit = usize::try_from(limit).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+    let deleting = deleting_message(&snapshot)?;
+    let mut messages = Vec::new();
+    for seq in seqs.into_iter().rev() {
+        if messages.len() >= limit {
+            break;
+        }
+        if let Some(message) = message_by_seq(&snapshot, seq)?
+            && is_available(&deleting, &message.id)
+            && visible_to_human(&snapshot, human_id, &message)?
+        {
+            messages.push(message);
+        }
+    }
+    conversation_rows(&snapshot, human_id, messages)
+}
+
+fn visible_to_human(
+    snapshot: &Snapshot,
+    human_id: &str,
+    message: &StoredBusMessage,
+) -> Result<bool> {
+    Ok(message.sender_id == human_id
+        || message_deliveries(snapshot, &message.id)?
+            .iter()
+            .any(|record| record.value.recipient_id == human_id))
+}
+
 fn conversation_rows(
     snapshot: &Snapshot,
     human_id: &str,
@@ -1533,6 +1582,11 @@ fn stage_message(writes: &mut WriteSet, message: &StoredBusMessage) -> Result<()
         &RecordKey::new().i64(message.sent_at_ms).i64(message.seq),
         &message.seq,
     )?;
+    writes.put(
+        &BUS_MESSAGES_BY_THREAD,
+        &RecordKey::new().text(&message.thread_id).i64(message.seq),
+        &message.seq,
+    )?;
     if let Some(parent) = &message.parent_message_id {
         writes.put(
             &BUS_MESSAGES_BY_PARENT,
@@ -1554,6 +1608,10 @@ fn stage_message_delete(writes: &mut WriteSet, record: &Record<StoredBusMessage>
     writes.delete(
         &BUS_MESSAGES_BY_SENT_AT,
         &RecordKey::new().i64(message.sent_at_ms).i64(message.seq),
+    )?;
+    writes.delete(
+        &BUS_MESSAGES_BY_THREAD,
+        &RecordKey::new().text(&message.thread_id).i64(message.seq),
     )?;
     if let Some(parent) = &message.parent_message_id {
         writes.delete(&BUS_MESSAGES_BY_PARENT, &RecordKey::new().text(parent).i64(message.seq))?;

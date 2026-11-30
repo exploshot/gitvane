@@ -1255,6 +1255,21 @@ impl GuiBusStore {
             .await
     }
 
+    pub async fn gui_run_conversation_page(
+        &self,
+        human_id: String,
+        thread_id: String,
+        sender_ids: Vec<String>,
+        limit: u32,
+    ) -> Result<Vec<StoredBusConversationRow>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::gui_run_conversation_page(&durable, &human_id, &thread_id, &sender_ids, limit)
+            })
+            .await
+    }
+
     pub async fn pending_bus_delivery_sequences(&self, recipient_id: String) -> Result<Vec<i64>> {
         let durable = self.store.durable_handle();
         self.store

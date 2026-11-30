@@ -8,6 +8,7 @@ use redb::{ConcurrencyMode, Database, DatabaseError, ReadableDatabase};
 use shared_errors::Error;
 
 use super::{
+    bus_thread_index_migration::backfill_bus_thread_index,
     committer::begin_immediate,
     dependency_inventory_migration::clear_dependency_inventory,
     dependency_policy_migration::migrate_dependency_policies,
@@ -25,7 +26,7 @@ use crate::{
     sql::network_mount::is_local_filesystem,
 };
 
-pub const ENGINE_FORMAT: u32 = 14;
+pub const ENGINE_FORMAT: u32 = 15;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -53,6 +54,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     backfill_pull_request_refresh_facts,
     append_absent_multiplan_goal,
     record_flow_node_runs,
+    backfill_bus_thread_index,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

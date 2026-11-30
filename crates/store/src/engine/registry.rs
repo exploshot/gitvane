@@ -419,7 +419,7 @@ pub const BUS_MESSAGES_BY_ID: Keyspace<i64> =
 pub const BUS_MESSAGES_BY_IDEMPOTENCY: Keyspace<i64> =
     Keyspace::new("durable.bus_messages_by_idempotency", &[0x52, 0x0C], 1, DurabilityClass::Synced);
 
-pub const BUS_MESSAGES_BY_THREAD: Keyspace<()> =
+pub const BUS_MESSAGES_BY_THREAD: Keyspace<i64> =
     Keyspace::new("durable.bus_messages_by_thread", &[0x52, 0x0D], 1, DurabilityClass::Synced);
 
 pub const BUS_MESSAGES_BY_SENT_AT: Keyspace<i64> =

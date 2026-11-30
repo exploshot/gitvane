@@ -1,3 +1,4 @@
+mod bus_thread_index_migration;
 mod committer;
 mod compaction;
 mod dependency_inventory_migration;

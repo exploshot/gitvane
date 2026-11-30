@@ -1085,7 +1085,6 @@ impl RepositoryView {
     fn close_subviews(&mut self) {
         self.issues.close();
         self.stack.close();
-        self.repository_pull_requests.close();
         self.close_local_review();
         self.insights.close();
     }
@@ -1257,6 +1256,7 @@ impl RepositoryView {
         self.detail.inspection_mut().close();
         self.close_panels();
         self.close_subviews();
+        self.repository_pull_requests.close();
         self.subview = RepositorySubview::History;
         self.working.mark_unavailable(reason);
         self.state = RepositoryState::Unavailable(reason);

@@ -94,8 +94,6 @@ impl RepositoryView {
     pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
         if self.subview == RepositorySubview::PullRequests {
             self.load_repository_pull_requests(true, cx);
-        } else {
-            self.repository_pull_requests.clear();
         }
         if self.settings.tab() == Some(RepositorySettingsTab::Integrations) {
             self.load_integrations(cx);

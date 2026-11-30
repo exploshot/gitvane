@@ -245,7 +245,7 @@ fn repository_text(path: &Path) -> Result<&str> {
     path_text(path)
 }
 
-fn path_text(path: &Path) -> Result<&str> {
+pub(crate) fn path_text(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_TEXT.to_owned() })
 }
 

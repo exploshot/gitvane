@@ -39,11 +39,17 @@ pub(super) struct IntegrationsState {
     form: AccountForm,
     backend: Option<ManagedBackend>,
     pub(super) remaining: Option<TrackerConnection>,
+    detection_generation: u64,
 }
 
 impl IntegrationsState {
     pub(super) fn new() -> Self {
-        Self { form: AccountForm::default(), backend: None, remaining: None }
+        Self {
+            form: AccountForm::default(),
+            backend: None,
+            remaining: None,
+            detection_generation: 0,
+        }
     }
 }
 
@@ -65,6 +71,32 @@ impl RepositoryView {
         self.integrations.backend = Some(backend);
     }
 
+    pub(super) fn reload_tracker_bindings(&mut self, cx: &mut Context<Self>) {
+        if let Some(backend) = self.integrations.backend.clone() {
+            self.detect_tracker_prefixes(&backend, cx);
+        }
+    }
+
+    fn detect_tracker_prefixes(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
+        self.integrations.detection_generation += 1;
+        let generation = self.integrations.detection_generation;
+        let detecting = backend.detected_tracker_bindings(self.path.clone());
+        self.spawn_tracked(
+            copy::JOB_LOADING_TRACKER_BINDINGS,
+            detecting,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(bindings) if view.integrations.detection_generation == generation => {
+                    view.settings.set_detected_prefixes(bindings);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::TRACKER_BINDINGS_LOAD_FAILED, &error, cx)
+                }
+            },
+        );
+    }
+
     fn load_tracker_bindings(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
         let bindings = backend.tracker_bindings(self.path.clone());
         self.spawn_settings_read(
@@ -74,6 +106,7 @@ impl RepositoryView {
             stored(RepositorySettingsModel::set_bindings),
             cx,
         );
+        self.detect_tracker_prefixes(backend, cx);
         let linking = self.runtime.linked_provider(self.path.clone());
         self.spawn_settings_read(
             copy::PROVIDER_LINK_JOB,

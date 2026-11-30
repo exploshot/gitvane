@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, connect_impl, connect_jira_impl, disconnect_impl,
-    list_connections_impl, put_binding_admitted, put_binding_impl, remove_binding_admitted,
-    remove_binding_impl, remove_leftover_credentials_impl,
+    get_bindings_impl, list_connections_impl, put_binding_admitted, put_binding_impl,
+    remove_binding_admitted, remove_binding_impl, remove_leftover_credentials_impl,
 };
 use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
@@ -407,6 +407,30 @@ impl ManagedBackend {
         run_on(&self.handle, async move {
             crate::runtime::local_path(&repository)?;
             blocking(move || store::get_repository_tracker_bindings(&store, &repository)).await
+        })
+    }
+
+    pub fn detected_tracker_bindings(
+        &self,
+        repository: PathBuf,
+    ) -> RuntimeFuture<Vec<RepositoryTrackerBinding>> {
+        let store = Arc::clone(&self.store);
+        let service = Arc::clone(&self.trackers);
+        run_on(&self.handle, async move {
+            crate::runtime::local_path(&repository)?;
+            let path = crate::runtime::path_text(&repository)?.to_owned();
+            let scanned = path.clone();
+            let candidates = blocking(move || {
+                if store::list_tracker_connections(&store)?.is_empty() {
+                    return Ok(Vec::new());
+                }
+                get_bindings_impl(&store, &scanned)
+            })
+            .await?;
+            if candidates.is_empty() {
+                return Ok(candidates);
+            }
+            Ok(service.verify_detected_bindings(&path, candidates, false).await?.bindings)
         })
     }
 

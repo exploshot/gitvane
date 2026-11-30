@@ -2922,7 +2922,10 @@ impl RepositoryView {
 
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
-            ToolbarAction::Refresh => self.refresh(cx),
+            ToolbarAction::Refresh => {
+                self.refresh(cx);
+                self.reload_tracker_bindings(cx);
+            }
             ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => self.toggle_branch_form(cx),
             ToolbarAction::Settings => self.settings_action(

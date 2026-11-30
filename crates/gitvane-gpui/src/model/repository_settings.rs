@@ -291,9 +291,17 @@ impl RepositorySettingsModel {
     }
 
     pub fn set_bindings(&mut self, bindings: Vec<RepositoryTrackerBinding>) {
+        for prefix in bindings.iter().flat_map(|binding| &binding.prefixes) {
+            if !self.issue_prefixes.contains(prefix) {
+                self.issue_prefixes.push(prefix.clone());
+            }
+        }
+        self.bindings = bindings;
+    }
+
+    pub fn set_detected_prefixes(&mut self, bindings: Vec<RepositoryTrackerBinding>) {
         self.issue_prefixes =
             bindings.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
-        self.bindings = bindings;
     }
 
     pub fn set_provider(&mut self, provider: Option<ProviderRepository>) {

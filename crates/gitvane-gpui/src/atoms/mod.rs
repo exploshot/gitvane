@@ -18,6 +18,7 @@ mod reveal;
 mod row_state;
 mod skeleton;
 mod slider;
+mod spark_bars;
 mod split_handle;
 mod status_code;
 mod status_dot;
@@ -41,7 +42,7 @@ pub use button::{
 pub use count_badge::count_badge;
 pub use diff_line::{
     LineDecoration, TokenHover, decorated_diff_line, diff_line, gutter_background, line_background,
-    line_bar, line_foreground, wrapped_diff_line,
+    line_bar, line_foreground, scrolling_diff_line,
 };
 pub use icon::{
     IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,
@@ -66,6 +67,7 @@ pub use reveal::{hover_reveal, reveal_spring};
 pub use row_state::{hover_wash, selected_row, selected_wash};
 pub use skeleton::skeleton_line;
 pub use slider::{SliderRange, slider_state, slider_value, sync_slider, value_slider};
+pub use spark_bars::spark_bars;
 pub use split_handle::{split_gutter, split_handle, split_pane_handle};
 pub use status_code::status_code;
 pub use status_dot::{color_swatch, hollow_dot, status_dot};

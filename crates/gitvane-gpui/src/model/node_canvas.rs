@@ -438,15 +438,52 @@ struct Drag {
     moved: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardEdge {
+    Right,
+    Bottom,
+    Corner,
+}
+
+impl CardEdge {
+    fn grows(self, delta: Point2) -> Point2 {
+        match self {
+            Self::Right => (delta.0, 0.0),
+            Self::Bottom => (0.0, delta.1),
+            Self::Corner => delta,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Resize {
+    unit: usize,
+    edge: CardEdge,
+    start: Point2,
+    base: Point2,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CanvasInteraction {
     drag: Option<Drag>,
+    resize: Option<Resize>,
     wheel: f32,
 }
 
 impl CanvasInteraction {
     pub fn begin(&mut self, point: Point2) {
         self.drag = Some(Drag { start: point, last: point, moved: false });
+    }
+
+    pub fn begin_resize(&mut self, unit: usize, edge: CardEdge, start: Point2, base: Point2) {
+        self.resize = Some(Resize { unit, edge, start, base });
+    }
+
+    pub fn resize_to(&self, point: Point2) -> Option<(usize, Point2)> {
+        let resize = self.resize?;
+        let (grow_x, grow_y) =
+            resize.edge.grows((point.0 - resize.start.0, point.1 - resize.start.1));
+        Some((resize.unit, (resize.base.0 + grow_x, resize.base.1 + grow_y)))
     }
 
     pub fn drag_to(&mut self, point: Point2) -> Option<Point2> {
@@ -461,6 +498,7 @@ impl CanvasInteraction {
     }
 
     pub fn end(&mut self) -> Option<Point2> {
+        self.resize = None;
         let drag = self.drag.take()?;
         (!drag.moved).then_some(drag.start)
     }

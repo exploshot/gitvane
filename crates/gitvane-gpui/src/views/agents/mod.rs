@@ -980,6 +980,8 @@ impl AgentsView {
             | CanvasAction::ToggleReviewed(_)
             | CanvasAction::RevealNotes(_)
             | CanvasAction::Comment { .. }
+            | CanvasAction::Resize { .. }
+            | CanvasAction::ResetSize(_)
             | CanvasAction::FitWidth => {}
         }
         self.report_edit(edit, cx);

@@ -305,6 +305,7 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
                     IssueStateFilter::label,
                     on_action,
                     IssuesAction::SetState,
+                    &[],
                 ))
                 .child(secondary_button(
                     ISSUES_SCOPE_ID,

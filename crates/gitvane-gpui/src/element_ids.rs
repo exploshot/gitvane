@@ -1960,7 +1960,16 @@ pub const REVIEW_MARK_TOGGLE_ID: &str = "review-mark-toggle";
 pub const REVIEW_MARK_BAR_SELECTOR: &str = "review-mark-bar";
 pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
 pub const REVIEW_CHECK_LOG_LIST_ID: &str = "review-check-log-list";
-pub const REVIEW_CHECK_LOG_BACK_ID: &str = "review-check-log-back";
+pub const REVIEW_CHECK_LOG_CLOSE_ID: &str = "review-check-log-close";
+pub const REVIEW_CHECK_LOG_OUTLINE_ID: &str = "review-check-log-outline";
+pub const REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID: &str = "review-check-log-previous-error";
+pub const REVIEW_CHECK_LOG_NEXT_ERROR_ID: &str = "review-check-log-next-error";
+pub const REVIEW_CHECK_LOG_TIMESTAMPS_ID: &str = "review-check-log-timestamps";
+pub const REVIEW_CHECK_LOG_WRAP_ID: &str = "review-check-log-wrap";
+pub const REVIEW_CHECK_LOG_FOLD_ID: &str = "review-check-log-fold";
+pub const REVIEW_CHECK_LOG_MODAL_SELECTOR: &str = "review-check-log-modal";
+const REVIEW_CHECK_LOG_GROUP_PREFIX: &str = "review-check-log-group-";
+const REVIEW_CHECK_LOG_OUTLINE_ROW_PREFIX: &str = "review-check-log-outline-row-";
 pub const REVIEW_CHECK_LOG_REFRESH_ID: &str = "review-check-log-refresh";
 pub const REVIEW_CHECK_LOG_FIND_ID: &str = "review-check-log-find";
 pub const REVIEW_CHECK_LOG_BROWSER_ID: &str = "review-check-log-browser";
@@ -2006,6 +2015,14 @@ pub fn review_stack_layer_id(index: usize) -> SharedString {
 
 pub fn review_check_browser_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_CHECK_BROWSER_PREFIX}{index}"))
+}
+
+pub fn review_check_log_group_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_CHECK_LOG_GROUP_PREFIX}{index}"))
+}
+
+pub fn review_check_log_outline_row_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_CHECK_LOG_OUTLINE_ROW_PREFIX}{index}"))
 }
 
 pub fn review_check_id(index: usize) -> SharedString {
@@ -2417,11 +2434,9 @@ pub fn constellation_location_id(index: usize) -> SharedString {
     format!("{CONSTELLATION_LOCATION_PREFIX}-{index}").into()
 }
 
-pub const CONSTELLATION_CLIP_PREFIX: &str = "constellation-clip";
-
-pub fn constellation_clip_id(index: usize, line: usize) -> SharedString {
-    format!("{CONSTELLATION_CLIP_PREFIX}-{index}-{line}").into()
-}
+pub const CONSTELLATION_RESIZE_PREFIXES: [&str; 3] =
+    ["constellation-resize-right", "constellation-resize-bottom", "constellation-resize-corner"];
+pub const CONSTELLATION_CODE_PREFIX: &str = "constellation-code";
 
 pub fn constellation_title_id(index: usize) -> SharedString {
     format!("{CONSTELLATION_TITLE_PREFIX}-{index}").into()

@@ -31,15 +31,16 @@ use providers::transport::{
     refresh::{MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS, RefreshLimiter},
 };
 use shared_errors::Error;
-use shared_types::ViewerTeamsOutcome;
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
-    ProviderCheckPage, ProviderCommentPage, ProviderCompatibility, ProviderFilePage, ProviderIssue,
-    ProviderKind, ProviderProfile, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
-    ProviderRepository, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
+    ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
+    ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
+    ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile, ProviderPullRequestAction,
+    ProviderPullRequestActionReceipt, ProviderRepository, ProviderReviewComment,
+    ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
+use shared_types::{DiffSide, ViewerTeamsOutcome};
 
 use crate::provider_commands::{mapped_repository, profile_scope, repository_identity};
 use crate::pull_request_sync::{self, PullRequestPageSource};
@@ -681,25 +682,57 @@ fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
     }
 }
 
+fn diff_side_dto(side: domain::DiffSide) -> DiffSide {
+    match side {
+        domain::DiffSide::Original => DiffSide::Old,
+        domain::DiffSide::Modified => DiffSide::New,
+    }
+}
+
 fn comment_dto(
     value: domain::ReviewComment,
     thread_id: Option<String>,
     resolved: Option<bool>,
 ) -> ProviderReviewComment {
-    let (path, line, head_oid) = match value.anchor {
-        Some(anchor) => (Some(anchor.path), anchor.line, anchor.commit_oid),
-        None => (None, None, None),
+    let (kind, path, line, side, head_oid) = match value.anchor {
+        Some(anchor) => (
+            Some(ProviderCommentKind::ReviewThreadComment),
+            Some(anchor.path),
+            anchor.line,
+            Some(diff_side_dto(anchor.side)),
+            anchor.commit_oid,
+        ),
+        None => (None, None, None, None, None),
     };
     ProviderReviewComment {
         id: value.id,
-        author: value.author,
+        node_id: None,
+        kind,
+        review_id: None,
+        review_state: None,
+        author: ProviderActor { login: value.author, kind: None },
+        author_association: None,
         body: value.body,
         created_at: value.created_at.as_str().into(),
+        last_edited_at: None,
         path,
         line,
+        start_line: None,
+        original_line: None,
+        side,
+        diff_hunk: None,
+        subject: None,
         head_oid,
         thread_id,
         resolved,
+        resolved_by: None,
+        outdated: None,
+        collapsed: None,
+        minimized: None,
+        reactions: Vec::new(),
+        permissions: None,
+        viewer_can_resolve: None,
+        viewer_can_reply: None,
     }
 }
 

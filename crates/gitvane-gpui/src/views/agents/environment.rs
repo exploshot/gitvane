@@ -6,7 +6,7 @@ use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::model::{DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction};
+use crate::model::{Begin, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction};
 use crate::organisms::{
     DetailPanel, agent_environment_confirmation, agent_environment_panel, agent_pool_panel,
 };
@@ -52,7 +52,7 @@ impl AgentsView {
         let Some(path) = self.repository.clone() else {
             return;
         };
-        if !self.environment.begin_environment() {
+        if self.environment.environment.start() == Begin::Deferred {
             return;
         }
         let work = self.runs_backend.environment(path);
@@ -61,17 +61,12 @@ impl AgentsView {
             copy::AGENT_ENV_LOAD_FAILED,
             copy::AGENT_ENV_LOAD_GROUP,
         )
-        .failing(|view| view.environment.fail_environment());
-        self.runs_job(
-            job,
-            work,
-            |view, (status, approval), _| view.environment.apply_environment(status, approval),
-            cx,
-        );
+        .failing(|view| view.environment.environment.abort());
+        self.runs_job(job, work, |view, loaded, _| view.environment.environment.finish(loaded), cx);
     }
 
     fn load_pool(&mut self, cx: &mut Context<Self>) {
-        if !self.environment.begin_pool() {
+        if self.environment.pool.start() == Begin::Deferred {
             return;
         }
         let work = self.runs_backend.pool();
@@ -80,7 +75,7 @@ impl AgentsView {
             copy::AGENT_POOL_LOAD_FAILED,
             copy::AGENT_POOL_LOAD_GROUP,
         )
-        .failing(|view| view.environment.fail_pool());
+        .failing(|view| view.environment.pool.abort());
         self.runs_job(
             job,
             work,

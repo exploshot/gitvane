@@ -1,4 +1,4 @@
-use gpui::{HighlightStyle, Hsla, SharedString, rgb};
+use gpui::{ElementId, HighlightStyle, Hsla, SharedString, rgb};
 use gpui_base::{TextView, TextViewStyle};
 
 use crate::theme;
@@ -25,7 +25,7 @@ fn markdown_style() -> TextViewStyle {
         .with_dark(palette.is_dark)
 }
 
-pub fn markdown_text(id: &'static str, source: impl Into<SharedString>) -> TextView {
+pub fn markdown_text(id: impl Into<ElementId>, source: impl Into<SharedString>) -> TextView {
     TextView::markdown(id, source).style(markdown_style()).on_link_click(
         |url, _event, _window, cx| {
             if OPENABLE_LINK_SCHEMES.iter().any(|scheme| url.starts_with(scheme)) {

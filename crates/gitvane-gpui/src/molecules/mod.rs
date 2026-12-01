@@ -11,6 +11,7 @@ mod centre_bar;
 mod changed_file_row;
 mod ci_tables;
 mod code_search_hit;
+mod comment_body;
 mod commit_hash;
 mod commit_header;
 mod commit_hovercard;
@@ -85,6 +86,7 @@ mod split_button;
 mod stack_grid;
 mod stat_bar;
 mod stat_tile;
+mod suggestion_block;
 mod switcher;
 mod timeline_row;
 mod titled_section;
@@ -107,6 +109,7 @@ pub use centre_bar::{CentreTabView, centre_bar, centre_tab, labelled_action, tab
 pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_rows, ci_slow_rows, ci_slow_table};
 pub use code_search_hit::code_search_hit;
+pub use comment_body::{comment_body, plain_comment_body};
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{
@@ -221,6 +224,7 @@ pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::stat_summary;
 pub use stat_tile::stat_panel;
+pub use suggestion_block::suggestion_block;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, focus_segment, segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id,

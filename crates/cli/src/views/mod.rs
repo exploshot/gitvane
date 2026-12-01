@@ -57,6 +57,7 @@ pub use pr::{
 };
 pub use pr::{pull_request_list, pull_request_show};
 pub use provider_compatibility::render as provider_compatibility;
+use providers::contract::dto::is_bidi_control;
 pub use rebase::{
     abort as rebase_abort, availability as rebase_availability, execution as rebase_execution,
     plan as rebase_plan, recoveries as rebase_recoveries,
@@ -104,10 +105,7 @@ pub fn sanitize(value: &str) -> String {
             '\n' => safe.push_str("\\n"),
             '\r' => safe.push_str("\\r"),
             '\t' => safe.push_str("\\t"),
-            value
-                if value.is_control()
-                    || matches!(value, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') =>
-            {
+            value if value.is_control() || is_bidi_control(value) => {
                 safe.extend(value.escape_unicode());
             }
             value => safe.push(value),

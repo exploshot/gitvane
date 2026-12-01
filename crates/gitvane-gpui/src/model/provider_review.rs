@@ -15,6 +15,7 @@ use workspace_runtime::file_hotspots::FileHotspot;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::model::comment_body::{BodySegment, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::provider_card::{
     CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
@@ -79,6 +80,7 @@ pub struct ReviewThreadComment {
     pub author: SharedString,
     pub created_at: SharedString,
     pub body: SharedString,
+    pub segments: Vec<BodySegment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -777,6 +779,7 @@ fn thread_comment(comment: &ProviderReviewComment) -> ReviewThreadComment {
         author: SharedString::from(comment.author.login.clone()),
         created_at: SharedString::from(comment.created_at.clone()),
         body: SharedString::from(comment.body.clone()),
+        segments: body_segments(&comment.body),
     }
 }
 

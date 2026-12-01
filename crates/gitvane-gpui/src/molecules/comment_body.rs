@@ -1,0 +1,23 @@
+use gpui::prelude::*;
+use gpui::{Div, ElementId, SharedString, div};
+
+use crate::atoms::markdown_text;
+use crate::model::{BodySegment, body_segments};
+use crate::molecules::suggestion_block;
+use gpui_base::v_flex;
+
+pub fn comment_body(id: SharedString, segments: &[BodySegment]) -> Div {
+    v_flex().gap_2().children(segments.iter().enumerate().map(|(index, segment)| {
+        match segment {
+            BodySegment::Markdown(text) => div()
+                .text_sm()
+                .child(markdown_text(ElementId::from((id.clone(), index)), text.clone()))
+                .into_any_element(),
+            BodySegment::Suggestion(lines) => suggestion_block(lines).into_any_element(),
+        }
+    }))
+}
+
+pub fn plain_comment_body(id: SharedString, body: &str) -> Div {
+    comment_body(id, &body_segments(body))
+}

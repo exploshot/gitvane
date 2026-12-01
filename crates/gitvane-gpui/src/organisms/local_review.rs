@@ -16,8 +16,10 @@ use crate::element_ids::{
     LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_REPLY_ID,
     LOCAL_REVIEW_SQUASH_ID, LOCAL_REVIEW_TAB_AGENT_ID, LOCAL_REVIEW_TAB_CHECKS_ID,
     LOCAL_REVIEW_TAB_COMMENTS_ID, REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIDE_SELECTOR,
-    REVIEW_TREE_SELECTOR, local_review_accept_id, local_review_check_row_id, local_review_field_id,
-    local_review_file_id, local_review_reject_id, local_review_resolve_id, local_review_thread_id,
+    REVIEW_TREE_SELECTOR, local_review_accept_id, local_review_check_row_id,
+    local_review_comment_body_id, local_review_field_id, local_review_file_id,
+    local_review_reject_id, local_review_resolve_id, local_review_suggestion_body_id,
+    local_review_thread_id,
 };
 use crate::model::{
     AgentReviewDigest, AgentSuggestionRow, CheckRowView, CheckSeverity, LocalReviewAction,
@@ -25,7 +27,8 @@ use crate::model::{
     ThreadCommentView, ThreadView,
 };
 use crate::molecules::{
-    CentreTabView, RowContext, centre_tab, empty_state, file_selector, labeled_input, tab_track,
+    CentreTabView, RowContext, centre_tab, empty_state, file_selector, labeled_input,
+    plain_comment_body, tab_track,
 };
 use crate::organisms::discard_confirmation;
 use crate::theme;
@@ -33,10 +36,10 @@ use gpui_base::v_flex;
 
 pub type LocalReviewHandler = ActionHandler<LocalReviewAction>;
 
-fn comment(view: &ThreadCommentView) -> Div {
+fn comment(thread: usize, position: usize, view: &ThreadCommentView) -> Div {
     v_flex()
         .child(muted_text(SharedString::from(view.author.clone())))
-        .child(div().child(SharedString::from(view.body.clone())))
+        .child(plain_comment_body(local_review_comment_body_id(thread, position), &view.body))
 }
 
 fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Div {
@@ -85,7 +88,9 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
                         }),
                 ),
         )
-        .children(view.comments.iter().map(comment))
+        .children(
+            view.comments.iter().enumerate().map(|(position, view)| comment(index, position, view)),
+        )
 }
 
 fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandler) -> Div {
@@ -161,7 +166,7 @@ fn suggestion(
                     copy::LOCAL_REVIEW_LINE_SEPARATOR,
                     row.line
                 ))))
-                .child(div().child(SharedString::from(row.body.clone())))
+                .child(plain_comment_body(local_review_suggestion_body_id(index), &row.body))
                 .children(row.replacement.as_ref().map(|replacement| {
                     muted_text(SharedString::from(format!(
                         "{}{}",

@@ -193,10 +193,21 @@ impl Vocabulary for PrListSort {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewerFact {
+    pub login: String,
+    pub team: bool,
+    pub state: Option<PullRequestReviewerDisplayState>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RowFacts {
     pub author: Option<String>,
     pub base: Option<String>,
+    pub head: Option<String>,
+    pub ci: Option<CiBucket>,
+    pub labels: Vec<String>,
+    pub reviewers: Vec<ReviewerFact>,
     pub review: ReviewBucket,
     pub comment_count: Option<i64>,
     pub updated_at: Option<i64>,
@@ -222,8 +233,18 @@ pub(super) fn has_reviewed(state: Option<PullRequestReviewerDisplayState>) -> bo
 impl RowFacts {
     pub(super) fn of(pull_request: &NormalizedPullRequest) -> Self {
         let display = &pull_request.display;
+        let reviewers: Vec<ReviewerFact> = display
+            .reviewers
+            .iter()
+            .flatten()
+            .map(|reviewer| ReviewerFact {
+                login: reviewer.login.to_lowercase(),
+                team: reviewer.kind == Some(PullRequestReviewerDisplayKind::Team),
+                state: reviewer.state,
+            })
+            .collect();
         let reviewer_states: Vec<Option<PullRequestReviewerDisplayState>> =
-            display.reviewers.iter().flatten().map(|reviewer| reviewer.state).collect();
+            reviewers.iter().map(|reviewer| reviewer.state).collect();
         let search_text = [pull_request.number.to_string(), pull_request.title.clone()]
             .into_iter()
             .chain(pull_request.author.clone())
@@ -234,6 +255,18 @@ impl RowFacts {
         Self {
             author: pull_request.author.as_deref().map(str::to_lowercase),
             base: display.base_branch.as_deref().map(str::to_lowercase),
+            head: display.head_branch.as_deref().map(str::to_lowercase),
+            ci: display
+                .ci_rollup
+                .as_deref()
+                .and_then(|rollup| CiBucket::of(ci_state(&rollup.to_lowercase()))),
+            labels: display
+                .labels
+                .iter()
+                .flatten()
+                .map(|label| label.name.to_lowercase())
+                .collect(),
+            reviewers,
             review: ReviewBucket::of(pull_request.review_decision, &reviewer_states),
             comment_count: display.comment_count,
             updated_at: pull_request.provider_updated_at,
@@ -243,18 +276,15 @@ impl RowFacts {
 }
 
 fn reviewer_matches(
-    row: &PullRequestRowView,
+    facts: &RowFacts,
     team: bool,
     login: &str,
     state: fn(Option<PullRequestReviewerDisplayState>) -> bool,
 ) -> bool {
-    row.detail.reviewers.iter().flatten().any(|reviewer| {
-        reviewer.team == team && reviewer.login.to_lowercase() == login && state(reviewer.status)
-    })
-}
-
-fn ci_bucket(row: &PullRequestRowView) -> Option<CiBucket> {
-    row.detail.ci.as_ref().and_then(|ci| CiBucket::of(ci_state(&ci.pill.label.to_lowercase())))
+    facts
+        .reviewers
+        .iter()
+        .any(|reviewer| reviewer.team == team && reviewer.login == login && state(reviewer.state))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -318,17 +348,15 @@ impl TermKey {
             Self::Author if is_viewer => row.viewer.authored,
             Self::Author => same(&facts.author),
             Self::ReviewRequested if is_viewer => row.viewer.review_requested,
-            Self::ReviewRequested => reviewer_matches(row, false, value, is_requested),
-            Self::TeamReviewRequested => reviewer_matches(row, true, value, is_requested),
+            Self::ReviewRequested => reviewer_matches(facts, false, value, is_requested),
+            Self::TeamReviewRequested => reviewer_matches(facts, true, value, is_requested),
             Self::ReviewedBy if is_viewer => row.viewer.reviewed,
-            Self::ReviewedBy => reviewer_matches(row, false, value, has_reviewed),
-            Self::Label => {
-                row.detail.labels.iter().flatten().any(|label| label.name.to_lowercase() == value)
-            }
-            Self::Ci => CiBucket::parse(value).is_some_and(|wanted| ci_bucket(row) == Some(wanted)),
+            Self::ReviewedBy => reviewer_matches(facts, false, value, has_reviewed),
+            Self::Label => facts.labels.iter().any(|label| label == value),
+            Self::Ci => CiBucket::parse(value).is_some_and(|wanted| facts.ci == Some(wanted)),
             Self::Review => ReviewBucket::parse(value) == Some(facts.review),
             Self::Base => same(&facts.base),
-            Self::Head => row.head.as_ref().is_some_and(|head| head.branch.to_lowercase() == value),
+            Self::Head => same(&facts.head),
             Self::Stack => row
                 .detail
                 .stack_position

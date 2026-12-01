@@ -130,7 +130,6 @@ pub struct ReviewerView {
     pub login: String,
     pub team: bool,
     pub state: Option<PillView>,
-    pub status: Option<PullRequestReviewerDisplayState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -530,7 +529,6 @@ fn reviewer_view(reviewer: &PullRequestReviewerDisplay) -> ReviewerView {
         login: reviewer.login.clone(),
         team: reviewer.kind == Some(PullRequestReviewerDisplayKind::Team),
         state,
-        status: reviewer.state,
     }
 }
 

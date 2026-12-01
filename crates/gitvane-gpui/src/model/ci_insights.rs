@@ -153,8 +153,9 @@ fn slow_section(
     let mut pairs: Vec<SlowPair> =
         checks.iter().filter_map(|check| slow_pair(check, current, previous)).collect();
     pairs.sort_by_key(|pair| (Reverse(pair.current.max(pair.previous)), pair.name));
-    let peak =
+    let longest =
         pairs.iter().flat_map(|pair| [pair.current, pair.previous]).flatten().fold(1, u64::max);
+    let peak = longest.div_ceil(AXIS_STEPS) * AXIS_STEPS;
     let rows = pairs
         .iter()
         .map(|pair| CiSlowRow {
@@ -165,9 +166,7 @@ fn slow_section(
             duration: ci_seconds(pair.shown_seconds),
         })
         .collect();
-    let mut axis: Vec<String> =
-        (0..=AXIS_STEPS).map(|step| axis_tick(peak * step / AXIS_STEPS)).collect();
-    axis.dedup();
+    let axis = (0..=AXIS_STEPS).map(|step| axis_tick(peak * step / AXIS_STEPS)).collect();
     (rows, axis)
 }
 

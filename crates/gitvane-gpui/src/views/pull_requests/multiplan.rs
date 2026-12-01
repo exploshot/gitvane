@@ -6,7 +6,7 @@ use shared_types::multiplan::MultiplanAnalysis;
 
 use super::{PullRequestPanel, RepositoryActionRequested};
 use crate::copy;
-use crate::jobs::track;
+use crate::jobs::spawn_tracked;
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::{
     AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
@@ -618,18 +618,7 @@ impl PullRequestPanel {
         cx: &mut Context<Self>,
         settle: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
     ) {
-        let jobs = self.jobs.clone();
-        let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, label, work, cx).await;
-            if let Some(panel) = this.upgrade() {
-                panel.update(cx, |panel, cx| {
-                    settle(panel, outcome, cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        spawn_tracked(self.jobs.clone(), self.messages.clone(), Some(label), work, cx, settle);
     }
 
     fn spawn_multiplan<T: 'static>(

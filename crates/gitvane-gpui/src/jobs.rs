@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AsyncApp, Context, Entity, SharedString};
+use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
 use shared_errors::{Error, JobCancellationCause, Result};
 
 use crate::copy;
@@ -302,6 +302,29 @@ pub async fn track<T>(
     cx: &mut AsyncApp,
 ) -> Result<T> {
     track_classified(jobs, messages, label, work, |_| JobOutcome::Finished, cx).await
+}
+
+pub fn spawn_tracked<V: 'static, T: 'static>(
+    jobs: Entity<BackgroundJobs>,
+    messages: Entity<MessageCentre>,
+    label: Option<&'static str>,
+    work: impl Future<Output = Result<T>> + 'static,
+    cx: &mut Context<V>,
+    apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
+) {
+    cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
+        let outcome = match label {
+            Some(label) => track(&jobs, &messages, label, work, cx).await,
+            None => work.await,
+        };
+        if let Some(view) = this.upgrade() {
+            view.update(cx, |view, cx| {
+                apply(view, outcome, cx);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
 }
 
 pub async fn track_classified<T>(

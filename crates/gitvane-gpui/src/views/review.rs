@@ -14,7 +14,7 @@ use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureReject
 use crate::atoms::{SearchInput, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
-use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
+use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
     AnalysisState, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, ConstellationSession,
@@ -255,22 +255,7 @@ impl ReviewView {
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
     ) {
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        let label = label.into();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = match label {
-                Some(label) => track(&jobs, &messages, label, work, cx).await,
-                None => work.await,
-            };
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    apply(view, outcome, cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        spawn_tracked(self.jobs.clone(), self.messages.clone(), label.into(), work, cx, apply);
     }
 
     fn load_drafts(&mut self, cx: &mut Context<Self>) {

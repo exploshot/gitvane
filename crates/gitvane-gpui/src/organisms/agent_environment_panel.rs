@@ -52,7 +52,7 @@ fn toolbar(model: &AgentEnvironmentModel, on_action: &Handler) -> Div {
 
 fn hosts(model: &AgentEnvironmentModel, ready: &EnvironmentReady, on_action: &Handler) -> Div {
     let tone = if ready.approved { BadgeTone::Success } else { BadgeTone::Warning };
-    let approve = ready.approvable.then(|| {
+    let approve = model.approval_digest().is_some().then(|| {
         button(
             ButtonKind::Primary,
             AGENT_ENV_APPROVE_ID,

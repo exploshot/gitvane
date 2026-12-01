@@ -35,14 +35,12 @@ pub const AGENT_ENV_NOT_CONFIGURED: &str =
 
 pub const AGENT_POOL_ACCOUNTS_TITLE: &str = "Accounts";
 pub const AGENT_POOL_FACT_CONCURRENCY: &str = "Concurrency";
-pub const AGENT_POOL_ENABLED_STATE: &str = "enabled";
-pub const AGENT_POOL_DISABLED_STATE: &str = "disabled";
 pub const AGENT_POOL_READ_ONLY: &str = "Read-only here. Accounts are edited in Settings.";
 pub const AGENT_POOL_EMPTY_TITLE: &str = "No accounts";
 pub const AGENT_POOL_EMPTY: &str = "No model accounts are configured.";
 
 pub fn agent_pool_row_meta(tool: &str, cap: usize, enabled: bool) -> String {
-    let state = if enabled { AGENT_POOL_ENABLED_STATE } else { AGENT_POOL_DISABLED_STATE };
+    let state = if enabled { "enabled" } else { "disabled" };
     format!("{tool} - up to {cap} concurrent - {state}")
 }
 

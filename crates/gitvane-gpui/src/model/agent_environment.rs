@@ -28,7 +28,6 @@ pub struct EnvironmentReady {
     pub facts: Vec<(&'static str, String)>,
     pub hosts: HostRows,
     pub approved: bool,
-    pub approvable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,7 +167,6 @@ impl AgentEnvironmentModel {
                     facts,
                     hosts: host_rows(approval),
                     approved: approval.approved,
-                    approvable: self.approval_digest().is_some(),
                 })
             }
         }

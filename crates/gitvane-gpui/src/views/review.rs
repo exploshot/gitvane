@@ -907,7 +907,10 @@ impl ReviewView {
             Some(_) => log_only,
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
-        self.drafts.composer().is_none() && self.model.form().verdict().is_none() && permitted
+        self.thread_compose.is_none()
+            && self.drafts.composer().is_none()
+            && self.model.form().verdict().is_none()
+            && permitted
     }
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
@@ -1128,18 +1131,12 @@ impl ReviewView {
                 .ask_comment(at.thread, CommentPrompt { comment: at.comment, kind }),
             ThreadIntent::Dismiss => self.model.diff_mut().dismiss_prompt(),
             ThreadIntent::Reply(thread) => {
-                self.open_thread_compose(ThreadComposeKind::Reply(thread), String::new())
+                let target = self.model.reply_target(thread);
+                self.open_thread_compose(target.map(|kind| (kind, String::new())), cx);
             }
             ThreadIntent::Edit(at) => {
-                let body = self
-                    .model
-                    .threads()
-                    .get(at.thread)
-                    .and_then(|thread| thread.comments.get(at.comment))
-                    .map(|comment| comment.body.to_string());
-                if let Some(body) = body {
-                    self.open_thread_compose(ThreadComposeKind::Edit(at), body);
-                }
+                let target = self.model.edit_target(at);
+                self.open_thread_compose(target, cx);
             }
             ThreadIntent::Resolve(thread) => self.write_thread(ThreadWrite::Resolve { thread }, cx),
             ThreadIntent::React(at, reaction) => {
@@ -1153,9 +1150,17 @@ impl ReviewView {
         cx.notify();
     }
 
-    fn open_thread_compose(&mut self, kind: ThreadComposeKind, body: String) {
-        if self.thread_compose.as_ref().is_none_or(|compose| !compose.saving()) {
-            self.thread_compose = Some(ThreadCompose::new(kind, body));
+    fn open_thread_compose(
+        &mut self,
+        target: shared_errors::Result<(ThreadComposeKind, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.thread_compose.as_ref().is_some_and(ThreadCompose::saving) {
+            return;
+        }
+        match target {
+            Ok((kind, body)) => self.thread_compose = Some(ThreadCompose::new(kind, body)),
+            Err(error) => self.report(copy::THREAD_WRITE_FAILED, &error, cx),
         }
     }
 
@@ -1172,39 +1177,46 @@ impl ReviewView {
     }
 
     fn write_thread(&mut self, write: ThreadWrite, cx: &mut Context<Self>) {
+        let owns_compose = write.is_compose();
         let Some(repository) = self.repository(copy::THREAD_WRITE_FAILED, cx) else {
+            self.finish_thread_write(owns_compose, false);
             return;
         };
         let request = match self.model.comment_write(&write, repository, self.current_head()) {
             Ok(request) => request,
             Err(error) => {
-                self.finish_thread_write(false);
+                self.finish_thread_write(owns_compose, false);
                 self.report(copy::THREAD_WRITE_FAILED, &error, cx);
                 return;
             }
         };
         self.model.diff_mut().dismiss_prompt();
         let writing = self.runtime.write_provider_review_comment(request);
-        self.spawn_tracked(copy::JOB_WRITING_REVIEW_COMMENT, writing, cx, |view, outcome, cx| {
-            match outcome {
-                Ok(receipt) if receipt.confirmed => {
-                    view.finish_thread_write(true);
-                    let generation = view.model.generation();
-                    view.load_comments(generation, cx);
+        self.spawn_tracked(
+            copy::JOB_WRITING_REVIEW_COMMENT,
+            writing,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(receipt) if receipt.confirmed => {
+                        view.finish_thread_write(owns_compose, true);
+                        let generation = view.model.generation();
+                        view.load_comments(generation, cx);
+                    }
+                    Ok(_) => {
+                        view.finish_thread_write(owns_compose, false);
+                        let error =
+                            Error::Validation { reason: copy::THREAD_WRITE_UNCONFIRMED.to_owned() };
+                        view.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                    }
+                    Err(error) => {
+                        view.finish_thread_write(owns_compose, false);
+                        view.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                    }
                 }
-                Ok(_) => {
-                    view.finish_thread_write(false);
-                    let error =
-                        Error::Validation { reason: copy::THREAD_WRITE_UNCONFIRMED.to_owned() };
-                    view.report(copy::THREAD_WRITE_FAILED, &error, cx);
-                }
-                Err(error) => {
-                    view.finish_thread_write(false);
-                    view.report(copy::THREAD_WRITE_FAILED, &error, cx);
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     fn cancel_thread_compose(&mut self) {
@@ -1213,8 +1225,11 @@ impl ReviewView {
         }
     }
 
-    fn finish_thread_write(&mut self, closed: bool) {
-        if closed {
+    fn finish_thread_write(&mut self, owns_compose: bool, confirmed: bool) {
+        if !owns_compose {
+            return;
+        }
+        if confirmed {
             self.thread_compose = None;
         } else if let Some(compose) = self.thread_compose.as_mut() {
             compose.end_saving();

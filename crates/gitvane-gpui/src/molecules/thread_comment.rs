@@ -3,7 +3,9 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{BadgeTone, action_click, badge, meta_text, pressable, text_action};
 use crate::copy;
-use crate::element_ids::{diff_thread_body_id, review_comment_body_id, thread_control_id};
+use crate::element_ids::{
+    ThreadControl, diff_thread_body_id, review_comment_body_id, thread_control_id,
+};
 use crate::model::{
     CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, ReviewThread,
     ReviewThreadComment, ReviewThreadState, ThreadDisplay,
@@ -26,7 +28,13 @@ pub fn row() -> Div {
 }
 
 impl ThreadFace<'_> {
-    fn control(&self, comment: usize, name: &str, label: &str, intent: ThreadIntent) -> AnyElement {
+    fn control(
+        &self,
+        comment: usize,
+        name: ThreadControl,
+        label: &str,
+        intent: ThreadIntent,
+    ) -> AnyElement {
         match self.on_intent {
             Some(action) => text_action(
                 thread_control_id(self.side_pane, self.id, comment, name),
@@ -60,7 +68,7 @@ impl ThreadFace<'_> {
         match self.on_intent {
             Some(action) => pressable(
                 line,
-                thread_control_id(self.side_pane, self.id, index, "expand"),
+                thread_control_id(self.side_pane, self.id, index, ThreadControl::Expand),
                 true,
                 action_click(action, ThreadIntent::Expand(self.reference(index))),
             )
@@ -84,6 +92,7 @@ impl ThreadFace<'_> {
     fn reaction_chip(
         &self,
         index: usize,
+        slot: usize,
         comment: &ReviewThreadComment,
         reaction: ProviderReaction,
     ) -> Option<AnyElement> {
@@ -99,7 +108,7 @@ impl ThreadFace<'_> {
         Some(match self.on_intent {
             Some(action) if interactive => pressable(
                 chip,
-                thread_control_id(self.side_pane, self.id, index, &format!("react-{reaction:?}")),
+                thread_control_id(self.side_pane, self.id, index, ThreadControl::React(slot)),
                 true,
                 action_click(action, intent),
             )
@@ -110,22 +119,23 @@ impl ThreadFace<'_> {
 
     fn reactions(&self, index: usize, comment: &ReviewThreadComment) -> Div {
         row().children(
-            REACTIONS.iter().filter_map(|reaction| self.reaction_chip(index, comment, *reaction)),
+            REACTIONS
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, reaction)| self.reaction_chip(index, slot, comment, *reaction)),
         )
     }
 
     fn actions(&self, index: usize, comment: &ReviewThreadComment) -> Div {
         let at = self.reference(index);
         row()
-            .children(
-                comment.can_edit().then(|| {
-                    self.control(index, "edit", copy::THREAD_EDIT, ThreadIntent::Edit(at))
-                }),
-            )
+            .children(comment.can_edit().then(|| {
+                self.control(index, ThreadControl::Edit, copy::THREAD_EDIT, ThreadIntent::Edit(at))
+            }))
             .children(comment.can_minimize().then(|| {
                 self.control(
                     index,
-                    "minimize",
+                    ThreadControl::Minimize,
                     copy::THREAD_MINIMIZE,
                     ThreadIntent::Ask(at, CommentPromptKind::Minimize),
                 )
@@ -133,25 +143,31 @@ impl ThreadFace<'_> {
             .children(comment.can_delete().then(|| {
                 self.control(
                     index,
-                    "delete",
+                    ThreadControl::Delete,
                     copy::THREAD_DELETE,
                     ThreadIntent::Ask(at, CommentPromptKind::Delete),
                 )
             }))
             .children(comment.is_minimized().then(|| {
-                self.control(index, "hide", copy::THREAD_HIDE_COMMENT, ThreadIntent::Expand(at))
+                self.control(
+                    index,
+                    ThreadControl::Hide,
+                    copy::THREAD_HIDE_COMMENT,
+                    ThreadIntent::Expand(at),
+                )
             }))
     }
 
     fn prompt(&self, index: usize, kind: CommentPromptKind) -> Div {
         let at = self.reference(index);
-        let cancel = self.control(index, "cancel", copy::THREAD_CANCEL, ThreadIntent::Dismiss);
+        let cancel =
+            self.control(index, ThreadControl::Cancel, copy::THREAD_CANCEL, ThreadIntent::Dismiss);
         match kind {
             CommentPromptKind::Delete => row()
                 .child(meta_text(copy::THREAD_DELETE_ASK))
                 .child(self.control(
                     index,
-                    "confirm",
+                    ThreadControl::Confirm,
                     copy::THREAD_DELETE,
                     ThreadIntent::Delete(at),
                 ))
@@ -161,10 +177,10 @@ impl ThreadFace<'_> {
                 .flex_wrap()
                 .overflow_hidden()
                 .child(meta_text(copy::THREAD_MINIMIZE_ASK))
-                .children(MINIMIZE_CLASSIFIERS.iter().map(|classifier| {
+                .children(MINIMIZE_CLASSIFIERS.iter().enumerate().map(|(slot, classifier)| {
                     self.control(
                         index,
-                        &format!("classifier-{classifier:?}"),
+                        ThreadControl::Classifier(slot),
                         copy::minimize_classifier_title(*classifier),
                         ThreadIntent::Minimize(at, *classifier),
                     )
@@ -203,10 +219,20 @@ impl ThreadFace<'_> {
             };
             row()
                 .children(thread.replyable().then(|| {
-                    self.control(0, "reply", copy::THREAD_REPLY, ThreadIntent::Reply(self.id))
+                    self.control(
+                        0,
+                        ThreadControl::Reply,
+                        copy::THREAD_REPLY,
+                        ThreadIntent::Reply(self.id),
+                    )
                 }))
                 .children(thread.resolvable().then(|| {
-                    self.control(0, "resolve", resolve_label, ThreadIntent::Resolve(self.id))
+                    self.control(
+                        0,
+                        ThreadControl::Resolve,
+                        resolve_label,
+                        ThreadIntent::Resolve(self.id),
+                    )
                 }))
         })
     }

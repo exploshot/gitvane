@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
-use shared_types::provider::{ProviderMinimizeClassifier, ProviderReaction};
+use shared_types::provider::{ProviderCommentKind, ProviderMinimizeClassifier, ProviderReaction};
 
 use crate::copy;
+use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
 use crate::model::{ReviewThread, ReviewThreadState};
 
 pub const REACTIONS: [ProviderReaction; 8] = [
@@ -103,18 +104,24 @@ impl ThreadUi {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadWrite {
-    Reply { thread: usize, body: String },
+    Reply { thread_id: String, root_comment_id: String, body: String },
     Resolve { thread: usize },
-    Edit { at: CommentRef, body: String },
+    Edit { comment_id: String, kind: ProviderCommentKind, body: String },
     Delete(CommentRef),
     React(CommentRef, ProviderReaction),
     Minimize(CommentRef, ProviderMinimizeClassifier),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl ThreadWrite {
+    pub fn is_compose(&self) -> bool {
+        matches!(self, Self::Reply { .. } | Self::Edit { .. })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadComposeKind {
-    Reply(usize),
-    Edit(CommentRef),
+    Reply { thread_id: String, root_comment_id: String },
+    Edit { comment_id: String, kind: ProviderCommentKind },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,27 +160,37 @@ impl ThreadCompose {
 
     pub fn title(&self) -> &'static str {
         match self.kind {
-            ThreadComposeKind::Reply(_) => copy::THREAD_REPLY_TITLE,
-            ThreadComposeKind::Edit(_) => copy::THREAD_EDIT_TITLE,
+            ThreadComposeKind::Reply { .. } => copy::THREAD_REPLY_TITLE,
+            ThreadComposeKind::Edit { .. } => copy::THREAD_EDIT_TITLE,
         }
     }
 
     pub fn confirm_label(&self) -> &'static str {
         match self.kind {
-            ThreadComposeKind::Reply(_) => copy::THREAD_COMPOSE_SEND,
-            ThreadComposeKind::Edit(_) => copy::THREAD_COMPOSE_SAVE,
+            ThreadComposeKind::Reply { .. } => copy::THREAD_COMPOSE_SEND,
+            ThreadComposeKind::Edit { .. } => copy::THREAD_COMPOSE_SAVE,
         }
     }
 
     pub fn block(&self) -> Option<&'static str> {
-        self.body.trim().is_empty().then_some(copy::THREAD_COMPOSE_BODY_REQUIRED)
+        if self.body.len() > MAX_REVIEW_BODY_BYTES {
+            Some(copy::THREAD_COMPOSE_TOO_LONG)
+        } else if self.body.trim().is_empty() {
+            Some(copy::REVIEW_DRAFT_BODY_REQUIRED)
+        } else {
+            None
+        }
     }
 
     pub fn write(&self) -> ThreadWrite {
         let body = self.body.clone();
-        match self.kind {
-            ThreadComposeKind::Reply(thread) => ThreadWrite::Reply { thread, body },
-            ThreadComposeKind::Edit(at) => ThreadWrite::Edit { at, body },
+        match self.kind.clone() {
+            ThreadComposeKind::Reply { thread_id, root_comment_id } => {
+                ThreadWrite::Reply { thread_id, root_comment_id, body }
+            }
+            ThreadComposeKind::Edit { comment_id, kind } => {
+                ThreadWrite::Edit { comment_id, kind, body }
+            }
         }
     }
 }

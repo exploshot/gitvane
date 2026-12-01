@@ -375,6 +375,46 @@ impl ProviderReviewModel {
         self.side_tab = tab;
     }
 
+    fn thread_by_id(&self, id: &str) -> Result<&ReviewThread> {
+        self.threads
+            .iter()
+            .find(|thread| thread.id.as_deref() == Some(id))
+            .ok_or_else(|| Error::Validation { reason: copy::THREAD_WRITE_UNAVAILABLE.to_string() })
+    }
+
+    fn comment_by_id(&self, id: &str) -> Result<&ReviewThreadComment> {
+        self.threads
+            .iter()
+            .flat_map(|thread| thread.comments.iter())
+            .find(|comment| comment.node_id.as_deref() == Some(id))
+            .ok_or_else(|| Error::Validation { reason: copy::THREAD_WRITE_UNAVAILABLE.to_string() })
+    }
+
+    pub fn reply_target(&self, thread: usize) -> Result<ThreadComposeKind> {
+        let unavailable =
+            || Error::Validation { reason: copy::THREAD_WRITE_UNAVAILABLE.to_string() };
+        let thread = self.threads.get(thread).ok_or_else(unavailable)?;
+        Ok(ThreadComposeKind::Reply {
+            thread_id: thread.id.clone().ok_or_else(unavailable)?,
+            root_comment_id: thread.root_comment_id.clone().ok_or_else(unavailable)?,
+        })
+    }
+
+    pub fn edit_target(&self, at: CommentRef) -> Result<(ThreadComposeKind, String)> {
+        let unavailable =
+            || Error::Validation { reason: copy::THREAD_WRITE_UNAVAILABLE.to_string() };
+        let comment = self
+            .threads
+            .get(at.thread)
+            .and_then(|thread| thread.comments.get(at.comment))
+            .ok_or_else(unavailable)?;
+        let kind = ThreadComposeKind::Edit {
+            comment_id: comment.node_id.clone().ok_or_else(unavailable)?,
+            kind: comment.kind.ok_or_else(unavailable)?,
+        };
+        Ok((kind, comment.body.to_string()))
+    }
+
     pub fn comment_write(
         &self,
         write: &ThreadWrite,
@@ -394,13 +434,13 @@ impl ProviderReviewModel {
                 Ok((id, kind, comment))
             };
         match write {
-            ThreadWrite::Reply { thread, body } => {
-                let thread = thread_at(*thread)?;
+            ThreadWrite::Reply { thread_id, root_comment_id, body } => {
+                self.thread_by_id(thread_id)?;
                 Ok(ProviderCommentWrite::Reply(ProviderReplyRequest {
                     repository,
                     number,
-                    thread_id: thread.id.clone().ok_or_else(unavailable)?,
-                    root_comment_id: thread.root_comment_id.clone().ok_or_else(unavailable)?,
+                    thread_id: thread_id.clone(),
+                    root_comment_id: root_comment_id.clone(),
                     body: body.clone(),
                     expected_head: head.ok_or_else(unavailable)?,
                 }))
@@ -414,13 +454,13 @@ impl ProviderReviewModel {
                     resolved: thread.state != ReviewThreadState::Resolved,
                 }))
             }
-            ThreadWrite::Edit { at, body } => {
-                let (comment_id, kind, _) = comment_at(*at)?;
+            ThreadWrite::Edit { comment_id, kind, body } => {
+                self.comment_by_id(comment_id)?;
                 Ok(ProviderCommentWrite::Edit(ProviderEditCommentRequest {
                     repository,
                     number,
-                    kind,
-                    comment_id,
+                    kind: *kind,
+                    comment_id: comment_id.clone(),
                     body: body.clone(),
                 }))
             }

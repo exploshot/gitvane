@@ -126,11 +126,10 @@ pub const THREAD_CANCEL: &str = "Cancel";
 pub const THREAD_DELETE_ASK: &str = "Delete this comment?";
 pub const THREAD_MINIMIZE_ASK: &str = "Minimize as";
 pub const THREAD_MINIMIZED_PREFIX: &str = "Hidden";
-pub const THREAD_MINIMIZED_OTHER: &str = "Hidden";
 pub const THREAD_REPLY_TITLE: &str = "Reply to the thread";
 pub const THREAD_EDIT_TITLE: &str = "Edit the comment";
 pub const THREAD_COMPOSE_PLACEHOLDER: &str = "Write the comment";
-pub const THREAD_COMPOSE_BODY_REQUIRED: &str = "Write a comment before sending";
+pub const THREAD_COMPOSE_TOO_LONG: &str = "The comment is too long";
 pub const THREAD_COMPOSE_SEND: &str = "Send";
 pub const THREAD_COMPOSE_SAVE: &str = "Save";
 pub const THREAD_COMPOSE_BUSY: &str = "Sending\u{2026}";
@@ -177,7 +176,7 @@ pub fn minimized_reason_label(reason: &ProviderMinimizedReason) -> String {
             format!("{THREAD_MINIMIZED_PREFIX}: {}", minimize_classifier_title(*classifier))
         }
         ProviderMinimizedReason::Other { .. } | ProviderMinimizedReason::Unspecified => {
-            THREAD_MINIMIZED_OTHER.to_owned()
+            THREAD_MINIMIZED_PREFIX.to_owned()
         }
     }
 }

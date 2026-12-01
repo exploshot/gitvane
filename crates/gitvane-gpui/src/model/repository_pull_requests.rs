@@ -23,8 +23,8 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    PillView, PullRequestBarAction, PullRequestRowView, ViewerSignals, author_text, ci_pill,
-    decision_pill, row_detail, row_head, updated_ago,
+    PillView, PullRequestBarAction, PullRequestRowView, ViewerSignals, author_text, change_pill,
+    row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -83,17 +83,11 @@ fn linked_row(
     let requested = signals
         .review_requested
         .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
-    let draft = (pull_request.display.draft == Some(true))
-        .then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
-    let decision = pull_request.review_decision.map(decision_pill);
-    let ci = pull_request.display.ci_rollup.clone().map(ci_pill);
     let detail = row_detail(pull_request, now_seconds);
-    let facts = RowFacts::of(pull_request, viewer, &detail);
-    let size = pull_request.display.additions.zip(pull_request.display.deletions).map(
-        |(additions, deletions)| {
-            PillView::new(copy::pr_change_size(additions, deletions), BadgeTone::Neutral)
-        },
-    );
+    let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
+    let decision = detail.decision.clone();
+    let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
+    let size = detail.change.map(|change| change_pill(change.additions, change.deletions));
     Ok(PullRequestRowView {
         key: format!("{REPO_PR_ROW_PREFIX}{number}"),
         connection_id: repository.connection_id.clone(),
@@ -113,7 +107,7 @@ fn linked_row(
         head: row_head(pull_request),
         detail,
         viewer: signals,
-        facts,
+        facts: RowFacts::of(pull_request),
     })
 }
 
@@ -217,7 +211,7 @@ pub struct PullRequestFilter {
 
 impl PullRequestFilter {
     fn matches(&self, row: &PullRequestRowView) -> bool {
-        self.state.admits(row) && self.parsed.admits(&row.facts, &row.viewer)
+        self.state.admits(row) && self.parsed.admits(row)
     }
 }
 
@@ -267,7 +261,7 @@ impl LinkedView {
     pub fn visible(&self, filter: &PullRequestFilter) -> Vec<&PullRequestRowView> {
         let mut rows: Vec<&PullRequestRowView> =
             self.rows.iter().filter(|row| filter.matches(row)).collect();
-        filter.parsed.sort(&mut rows, |row| &row.facts);
+        filter.parsed.sort(&mut rows);
         rows
     }
 }

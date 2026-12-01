@@ -15,7 +15,7 @@ use shared_types::pull_request_ipc::{
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::TooltipCard;
-use crate::model::pr_list_query::RowFacts;
+use crate::model::pr_list_query::{RowFacts, has_reviewed};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 use crate::model::{FilterChip, ReviewTarget};
@@ -130,6 +130,7 @@ pub struct ReviewerView {
     pub login: String,
     pub team: bool,
     pub state: Option<PillView>,
+    pub status: Option<PullRequestReviewerDisplayState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,6 +260,7 @@ pub struct PullRequestRowView {
 pub struct ViewerSignals {
     pub review_requested: bool,
     pub authored: bool,
+    pub reviewed: bool,
 }
 
 impl ViewerSignals {
@@ -274,6 +276,11 @@ impl ViewerSignals {
                     && reviewer.state == Some(PullRequestReviewerDisplayState::Requested)
             }),
             authored: pull_request.author.as_deref().is_some_and(is_viewer),
+            reviewed: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
+                reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
+                    && is_viewer(&reviewer.login)
+                    && has_reviewed(reviewer.state)
+            }),
         }
     }
 }
@@ -406,7 +413,6 @@ pub(super) fn row_view(
         }
     };
     let inbox = &row.inbox_row;
-    let detail = row_detail(&inbox.pull_request, now_seconds);
     PullRequestRowView {
         key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
         connection_id: inbox.connection_id.clone(),
@@ -424,8 +430,8 @@ pub(super) fn row_view(
         repository_web_url: row.repository_web_url.clone(),
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
-        facts: RowFacts::of(&inbox.pull_request, None, &detail),
-        detail,
+        facts: RowFacts::default(),
+        detail: row_detail(&inbox.pull_request, now_seconds),
         viewer: ViewerSignals::default(),
     }
 }
@@ -524,6 +530,7 @@ fn reviewer_view(reviewer: &PullRequestReviewerDisplay) -> ReviewerView {
         login: reviewer.login.clone(),
         team: reviewer.kind == Some(PullRequestReviewerDisplayKind::Team),
         state,
+        status: reviewer.state,
     }
 }
 

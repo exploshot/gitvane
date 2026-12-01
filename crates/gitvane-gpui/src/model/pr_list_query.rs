@@ -3,11 +3,10 @@ use std::ops::Range;
 
 use shared_types::pr_query::PrQueryState;
 use shared_types::pull_request_ipc::{
-    NormalizedPullRequest, PrReviewDecision, PullRequestReviewerDisplay,
-    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
+    NormalizedPullRequest, PrReviewDecision, PullRequestReviewerDisplayState,
 };
 
-use super::pull_requests::{LabelView, PullRequestRowDetail, ViewerSignals};
+use super::pull_requests::PullRequestRowView;
 use super::stack::{CiState, ci_state};
 
 pub const MAX_QUERY_TERMS: usize = 32;
@@ -39,25 +38,56 @@ const IS_OPEN: &str = "open";
 const IS_CLOSED: &str = "closed";
 const IS_MERGED: &str = "merged";
 const IS_DRAFT: &str = "draft";
-const IS_VALUES: [&str; 4] = [IS_OPEN, IS_CLOSED, IS_MERGED, IS_DRAFT];
 
 const CI_SUCCESS: &str = "success";
 const CI_FAILURE: &str = "failure";
 const CI_PENDING: &str = "pending";
-const CI_VALUES: [&str; 3] = [CI_SUCCESS, CI_FAILURE, CI_PENDING];
 
 const REVIEW_APPROVED: &str = "approved";
 const REVIEW_CHANGES: &str = "changes";
 const REVIEW_REQUIRED: &str = "required";
 const REVIEW_NONE: &str = "none";
-const REVIEW_VALUES: [&str; 4] = [REVIEW_APPROVED, REVIEW_CHANGES, REVIEW_REQUIRED, REVIEW_NONE];
 
 const SORT_NEWEST: &str = "newest";
 const SORT_OLDEST: &str = "oldest";
 const SORT_UPDATED: &str = "updated";
 const SORT_COMMENTS: &str = "comments";
 const SORT_SIZE: &str = "size";
-const SORT_VALUES: [&str; 5] = [SORT_NEWEST, SORT_OLDEST, SORT_UPDATED, SORT_COMMENTS, SORT_SIZE];
+
+trait Vocabulary: Sized + Copy + PartialEq + 'static {
+    const ALL: &'static [Self];
+
+    fn value(self) -> &'static str;
+
+    fn parse(value: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|candidate| candidate.value() == value)
+    }
+
+    fn names() -> Vec<&'static str> {
+        Self::ALL.iter().map(|candidate| candidate.value()).collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IsValue {
+    Open,
+    Closed,
+    Merged,
+    Draft,
+}
+
+impl Vocabulary for IsValue {
+    const ALL: &'static [Self] = &[Self::Open, Self::Closed, Self::Merged, Self::Draft];
+
+    fn value(self) -> &'static str {
+        match self {
+            Self::Open => IS_OPEN,
+            Self::Closed => IS_CLOSED,
+            Self::Merged => IS_MERGED,
+            Self::Draft => IS_DRAFT,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CiBucket {
@@ -66,15 +96,19 @@ pub enum CiBucket {
     Pending,
 }
 
-impl CiBucket {
-    pub fn value(self) -> &'static str {
+impl Vocabulary for CiBucket {
+    const ALL: &'static [Self] = &[Self::Success, Self::Failure, Self::Pending];
+
+    fn value(self) -> &'static str {
         match self {
             Self::Success => CI_SUCCESS,
             Self::Failure => CI_FAILURE,
             Self::Pending => CI_PENDING,
         }
     }
+}
 
+impl CiBucket {
     fn of(state: CiState) -> Option<Self> {
         match state {
             CiState::Success => Some(Self::Success),
@@ -85,16 +119,19 @@ impl CiBucket {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ReviewBucket {
     Approved,
     Changes,
     Required,
+    #[default]
     Unreviewed,
 }
 
-impl ReviewBucket {
-    pub fn value(self) -> &'static str {
+impl Vocabulary for ReviewBucket {
+    const ALL: &'static [Self] = &[Self::Approved, Self::Changes, Self::Required, Self::Unreviewed];
+
+    fn value(self) -> &'static str {
         match self {
             Self::Approved => REVIEW_APPROVED,
             Self::Changes => REVIEW_CHANGES,
@@ -102,13 +139,31 @@ impl ReviewBucket {
             Self::Unreviewed => REVIEW_NONE,
         }
     }
+}
 
-    fn of(decision: Option<PrReviewDecision>) -> Self {
+impl ReviewBucket {
+    fn of(
+        decision: Option<PrReviewDecision>,
+        reviewer_states: &[Option<PullRequestReviewerDisplayState>],
+    ) -> Self {
         match decision {
             Some(PrReviewDecision::Approved) => Self::Approved,
             Some(PrReviewDecision::ChangesRequested) => Self::Changes,
             Some(PrReviewDecision::ReviewRequired) => Self::Required,
-            None => Self::Unreviewed,
+            None => Self::from_reviewer_states(reviewer_states),
+        }
+    }
+
+    fn from_reviewer_states(states: &[Option<PullRequestReviewerDisplayState>]) -> Self {
+        let any = |wanted: PullRequestReviewerDisplayState| states.contains(&Some(wanted));
+        if states.is_empty() {
+            Self::Unreviewed
+        } else if any(PullRequestReviewerDisplayState::ChangesRequested) {
+            Self::Changes
+        } else if any(PullRequestReviewerDisplayState::Approved) {
+            Self::Approved
+        } else {
+            Self::Required
         }
     }
 }
@@ -123,46 +178,36 @@ pub enum PrListSort {
     Size,
 }
 
-impl PrListSort {
-    fn from_value(value: &str) -> Option<Self> {
-        match value {
-            SORT_NEWEST => Some(Self::Newest),
-            SORT_OLDEST => Some(Self::Oldest),
-            SORT_UPDATED => Some(Self::Updated),
-            SORT_COMMENTS => Some(Self::Comments),
-            SORT_SIZE => Some(Self::Size),
-            _ => None,
+impl Vocabulary for PrListSort {
+    const ALL: &'static [Self] =
+        &[Self::Newest, Self::Oldest, Self::Updated, Self::Comments, Self::Size];
+
+    fn value(self) -> &'static str {
+        match self {
+            Self::Newest => SORT_NEWEST,
+            Self::Oldest => SORT_OLDEST,
+            Self::Updated => SORT_UPDATED,
+            Self::Comments => SORT_COMMENTS,
+            Self::Size => SORT_SIZE,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RowFacts {
-    pub number: i32,
     pub author: Option<String>,
-    pub state: PrQueryState,
-    pub draft: bool,
-    pub ci: Option<CiBucket>,
-    pub review: ReviewBucket,
     pub base: Option<String>,
-    pub head: Option<String>,
-    pub stack_position: Option<i64>,
+    pub review: ReviewBucket,
     pub comment_count: Option<i64>,
-    pub additions: Option<i64>,
-    pub deletions: Option<i64>,
-    pub created_at: Option<i64>,
     pub updated_at: Option<i64>,
-    pub labels: Vec<LabelView>,
-    pub reviewers: Vec<PullRequestReviewerDisplay>,
-    pub reviewed_by_viewer: bool,
     pub search_text: String,
 }
 
-fn is_requested(state: Option<PullRequestReviewerDisplayState>) -> bool {
+pub(super) fn is_requested(state: Option<PullRequestReviewerDisplayState>) -> bool {
     state == Some(PullRequestReviewerDisplayState::Requested)
 }
 
-fn has_reviewed(state: Option<PullRequestReviewerDisplayState>) -> bool {
+pub(super) fn has_reviewed(state: Option<PullRequestReviewerDisplayState>) -> bool {
     matches!(
         state,
         Some(
@@ -175,64 +220,41 @@ fn has_reviewed(state: Option<PullRequestReviewerDisplayState>) -> bool {
 }
 
 impl RowFacts {
-    pub(super) fn of(
-        pull_request: &NormalizedPullRequest,
-        viewer: Option<&str>,
-        detail: &PullRequestRowDetail,
-    ) -> Self {
+    pub(super) fn of(pull_request: &NormalizedPullRequest) -> Self {
         let display = &pull_request.display;
-        let labels: Vec<LabelView> = detail.labels.iter().flatten().cloned().collect();
+        let reviewer_states: Vec<Option<PullRequestReviewerDisplayState>> =
+            display.reviewers.iter().flatten().map(|reviewer| reviewer.state).collect();
         let search_text = [pull_request.number.to_string(), pull_request.title.clone()]
             .into_iter()
             .chain(pull_request.author.clone())
-            .chain(labels.iter().map(|label| label.name.clone()))
+            .chain(display.labels.iter().flatten().map(|label| label.name.clone()))
             .collect::<Vec<_>>()
             .join(TEXT_SEPARATOR)
             .to_lowercase();
-        let mut facts = Self {
-            number: pull_request.number,
-            author: pull_request.author.clone(),
-            state: pull_request.state.clone(),
-            draft: display.draft == Some(true),
-            ci: display
-                .ci_rollup
-                .as_deref()
-                .and_then(|rollup| CiBucket::of(ci_state(&rollup.to_lowercase()))),
-            review: ReviewBucket::of(pull_request.review_decision),
-            base: display.base_branch.clone(),
-            head: display.head_branch.clone(),
-            stack_position: display.stack_position,
+        Self {
+            author: pull_request.author.as_deref().map(str::to_lowercase),
+            base: display.base_branch.as_deref().map(str::to_lowercase),
+            review: ReviewBucket::of(pull_request.review_decision, &reviewer_states),
             comment_count: display.comment_count,
-            additions: display.additions,
-            deletions: display.deletions,
-            created_at: display.created_at,
             updated_at: pull_request.provider_updated_at,
-            labels,
-            reviewers: display.reviewers.iter().flatten().cloned().collect(),
-            reviewed_by_viewer: false,
             search_text,
-        };
-        facts.reviewed_by_viewer =
-            viewer.is_some_and(|login| facts.reviewer_matches(false, login, has_reviewed));
-        facts
+        }
     }
+}
 
-    fn reviewer_matches(
-        &self,
-        team: bool,
-        login: &str,
-        state: fn(Option<PullRequestReviewerDisplayState>) -> bool,
-    ) -> bool {
-        self.reviewers.iter().any(|reviewer| {
-            (reviewer.kind == Some(PullRequestReviewerDisplayKind::Team)) == team
-                && reviewer.login.eq_ignore_ascii_case(login)
-                && state(reviewer.state)
-        })
-    }
+fn reviewer_matches(
+    row: &PullRequestRowView,
+    team: bool,
+    login: &str,
+    state: fn(Option<PullRequestReviewerDisplayState>) -> bool,
+) -> bool {
+    row.detail.reviewers.iter().flatten().any(|reviewer| {
+        reviewer.team == team && reviewer.login.to_lowercase() == login && state(reviewer.status)
+    })
+}
 
-    fn size(&self) -> Option<i64> {
-        self.additions.zip(self.deletions).map(|(added, removed)| added.saturating_add(removed))
-    }
+fn ci_bucket(row: &PullRequestRowView) -> Option<CiBucket> {
+    row.detail.ci.as_ref().and_then(|ci| CiBucket::of(ci_state(&ci.pill.label.to_lowercase())))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,44 +294,45 @@ impl TermKey {
         }
     }
 
-    fn allowed(self) -> Option<&'static [&'static str]> {
+    fn allowed(self) -> Option<Vec<&'static str>> {
         match self {
-            Self::Is => Some(&IS_VALUES),
-            Self::Ci => Some(&CI_VALUES),
-            Self::Review => Some(&REVIEW_VALUES),
-            Self::Sort => Some(&SORT_VALUES),
+            Self::Is => Some(IsValue::names()),
+            Self::Ci => Some(CiBucket::names()),
+            Self::Review => Some(ReviewBucket::names()),
+            Self::Sort => Some(PrListSort::names()),
             _ => None,
         }
     }
 
-    fn matches(self, value: &str, facts: &RowFacts, viewer: &ViewerSignals) -> bool {
+    fn matches(self, value: &str, row: &PullRequestRowView) -> bool {
         let is_viewer = value == VIEWER_ALIAS;
-        let same = |field: &Option<String>| {
-            field.as_deref().is_some_and(|field| field.eq_ignore_ascii_case(value))
-        };
+        let facts = &row.facts;
+        let same = |field: &Option<String>| field.as_deref() == Some(value);
         match self {
-            Self::Is => match value {
-                IS_DRAFT => facts.draft,
-                IS_OPEN => facts.state == PrQueryState::Open,
-                IS_CLOSED => facts.state == PrQueryState::Closed,
-                IS_MERGED => facts.state == PrQueryState::Merged,
-                _ => false,
-            },
-            Self::Author if is_viewer => viewer.authored,
+            Self::Is => IsValue::parse(value).is_some_and(|wanted| match wanted {
+                IsValue::Draft => row.detail.draft,
+                IsValue::Open => row.detail.state == Some(PrQueryState::Open),
+                IsValue::Closed => row.detail.state == Some(PrQueryState::Closed),
+                IsValue::Merged => row.detail.state == Some(PrQueryState::Merged),
+            }),
+            Self::Author if is_viewer => row.viewer.authored,
             Self::Author => same(&facts.author),
-            Self::ReviewRequested if is_viewer => viewer.review_requested,
-            Self::ReviewRequested => facts.reviewer_matches(false, value, is_requested),
-            Self::TeamReviewRequested => facts.reviewer_matches(true, value, is_requested),
-            Self::ReviewedBy if is_viewer => facts.reviewed_by_viewer,
-            Self::ReviewedBy => facts.reviewer_matches(false, value, has_reviewed),
-            Self::Label => facts.labels.iter().any(|label| label.name.eq_ignore_ascii_case(value)),
-            Self::Ci => facts.ci.map(CiBucket::value) == Some(value),
-            Self::Review => facts.review.value() == value,
-            Self::Base => same(&facts.base),
-            Self::Head => same(&facts.head),
-            Self::Stack => {
-                facts.stack_position.is_some_and(|position| value.parse::<i64>() == Ok(position))
+            Self::ReviewRequested if is_viewer => row.viewer.review_requested,
+            Self::ReviewRequested => reviewer_matches(row, false, value, is_requested),
+            Self::TeamReviewRequested => reviewer_matches(row, true, value, is_requested),
+            Self::ReviewedBy if is_viewer => row.viewer.reviewed,
+            Self::ReviewedBy => reviewer_matches(row, false, value, has_reviewed),
+            Self::Label => {
+                row.detail.labels.iter().flatten().any(|label| label.name.to_lowercase() == value)
             }
+            Self::Ci => CiBucket::parse(value).is_some_and(|wanted| ci_bucket(row) == Some(wanted)),
+            Self::Review => ReviewBucket::parse(value) == Some(facts.review),
+            Self::Base => same(&facts.base),
+            Self::Head => row.head.as_ref().is_some_and(|head| head.branch.to_lowercase() == value),
+            Self::Stack => row
+                .detail
+                .stack_position
+                .is_some_and(|position| value.parse::<i64>() == Ok(position)),
             Self::Text => facts.search_text.contains(value),
             Self::Sort | Self::Unknown => false,
         }
@@ -383,7 +406,7 @@ fn validity_of(key: TermKey, values: &[String]) -> Validity {
         return Validity::Valid;
     };
     match values.iter().find(|value| !allowed.contains(&value.as_str())) {
-        Some(invalid) => Validity::InvalidValue { suggestion: nearest(invalid, allowed) },
+        Some(invalid) => Validity::InvalidValue { suggestion: nearest(invalid, &allowed) },
         None => Validity::Valid,
     }
 }
@@ -419,13 +442,13 @@ impl QueryTerm {
         self.validity == Validity::Valid && !self.values.is_empty() && self.key != TermKey::Sort
     }
 
-    fn matches(&self, facts: &RowFacts, viewer: &ViewerSignals) -> bool {
-        self.values.iter().any(|value| self.key.matches(value, facts, viewer))
+    fn matches(&self, row: &PullRequestRowView) -> bool {
+        self.values.iter().any(|value| self.key.matches(value, row))
     }
 
     fn sort(&self) -> Option<PrListSort> {
         (self.key == TermKey::Sort && self.validity == Validity::Valid && !self.negated)
-            .then(|| self.values.first().and_then(|value| PrListSort::from_value(value)))
+            .then(|| self.values.first().and_then(|value| PrListSort::parse(value)))
             .flatten()
     }
 }
@@ -460,6 +483,8 @@ fn token_spans(input: &str) -> Vec<Range<usize>> {
 pub struct PrListQuery {
     pub terms: Vec<QueryTerm>,
     pub sort: PrListSort,
+    required: Vec<Vec<QueryTerm>>,
+    excluded: Vec<QueryTerm>,
 }
 
 impl PrListQuery {
@@ -475,39 +500,48 @@ impl PrListQuery {
         for applied in terms.iter().filter_map(QueryTerm::sort) {
             sort = applied;
         }
-        Self { terms, sort }
+        let mut required: Vec<Vec<QueryTerm>> = Vec::new();
+        let mut excluded = Vec::new();
+        for term in terms.iter().filter(|term| term.constrains()) {
+            let shared = term.key != TermKey::Text;
+            if term.negated {
+                excluded.push(term.clone());
+            } else if let Some(group) = required
+                .iter_mut()
+                .find(|group| shared && group.first().is_some_and(|first| first.key == term.key))
+            {
+                group.push(term.clone());
+            } else {
+                required.push(vec![term.clone()]);
+            }
+        }
+        Self { terms, sort, required, excluded }
     }
 
     pub fn has_free_text(&self) -> bool {
         self.terms.iter().any(|term| term.key == TermKey::Text && !term.values.is_empty())
     }
 
-    pub fn admits(&self, facts: &RowFacts, viewer: &ViewerSignals) -> bool {
-        let active = || self.terms.iter().filter(|term| term.constrains());
-        active().filter(|term| !term.negated).all(|term| match term.key {
-            TermKey::Text => term.matches(facts, viewer),
-            key => active()
-                .filter(|other| !other.negated && other.key == key)
-                .any(|other| other.matches(facts, viewer)),
-        }) && active().filter(|term| term.negated).all(|term| !term.matches(facts, viewer))
+    pub fn admits(&self, row: &PullRequestRowView) -> bool {
+        self.required.iter().all(|group| group.iter().any(|term| term.matches(row)))
+            && self.excluded.iter().all(|term| !term.matches(row))
     }
 
-    pub fn sort<T>(&self, items: &mut [T], facts: impl Fn(&T) -> &RowFacts) {
+    pub fn sort(&self, rows: &mut [&PullRequestRowView]) {
         match self.sort {
-            PrListSort::Newest => items.sort_by_key(|item| Reverse(facts(item).number)),
-            PrListSort::Oldest => items.sort_by_key(|item| facts(item).number),
-            PrListSort::Updated => items.sort_by_key(|item| {
-                let row = facts(item);
-                Reverse((row.updated_at, row.number))
-            }),
-            PrListSort::Comments => items.sort_by_key(|item| {
-                let row = facts(item);
-                Reverse((row.comment_count, row.number))
-            }),
-            PrListSort::Size => items.sort_by_key(|item| {
-                let row = facts(item);
-                Reverse((row.size(), row.number))
-            }),
+            PrListSort::Newest => rows.sort_by_key(|row| Reverse(row.number)),
+            PrListSort::Oldest => rows.sort_by_key(|row| row.number),
+            PrListSort::Updated => {
+                rows.sort_by_key(|row| Reverse((row.facts.updated_at, row.number)))
+            }
+            PrListSort::Comments => {
+                rows.sort_by_key(|row| Reverse((row.facts.comment_count, row.number)))
+            }
+            PrListSort::Size => rows.sort_by_key(|row| Reverse((row_size(row), row.number))),
         }
     }
+}
+
+fn row_size(row: &PullRequestRowView) -> Option<i64> {
+    row.detail.change.map(|change| change.additions.saturating_add(change.deletions))
 }

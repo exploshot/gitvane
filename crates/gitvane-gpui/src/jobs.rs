@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, AsyncApp, Context, Entity, SharedString};
-use shared_errors::{AgentRunError, Error, InvalidRequestSite, JobCancellationCause, Result};
+use shared_errors::{Error, JobCancellationCause, Result};
 
 use crate::copy;
 use crate::messages::{MessageCentre, deliver_from_task};
@@ -359,15 +359,6 @@ pub fn is_user_cancelled(error: &Error) -> bool {
 
 pub fn is_endpoint_unsupported(error: &Error) -> bool {
     matches!(error, Error::RepositoryEndpointUnsupported { .. })
-}
-
-pub fn is_flow_owned_rerun(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::AgentRun {
-            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::FlowOwnedRerun }
-        }
-    )
 }
 
 pub fn is_superseded(error: &Error) -> bool {

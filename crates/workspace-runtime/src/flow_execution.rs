@@ -153,6 +153,26 @@ pub trait FlowProgress: Send + Sync {
             self.persist(execution).await
         })
     }
+
+    fn discard_run<'a>(
+        &'a self,
+        execution: &'a mut FlowExecution,
+        run_id: String,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let entry = current_entry_mut(&mut execution.nodes, &execution.current_node_id)?;
+            if !entry.has_run(&run_id) {
+                return Ok(());
+            }
+            entry.runs.retain(|run| run.run_id != run_id);
+            execution.revision = execution
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
+            execution.updated_at_ms = now_ms()?;
+            self.persist(execution).await
+        })
+    }
 }
 
 fn node_kind_of(role: FlowNodeRunRole) -> FlowNodeType {

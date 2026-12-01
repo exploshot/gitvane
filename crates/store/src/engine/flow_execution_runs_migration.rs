@@ -10,6 +10,7 @@ use super::{
     table::{EngineTable, rewrite_keyspace},
 };
 use crate::error::{store_err, store_failure};
+use crate::sql::flow_executions::within_execution_cap;
 
 const LEGACY_RUN_IDS: &str = "agentRunIds";
 const LEGACY_PULL_REQUEST_IDS: &str = "localPullRequestIds";
@@ -111,7 +112,10 @@ fn upgraded_execution(json: &str) -> Result<String, Error> {
         let fields = node.as_object_mut().ok_or_else(|| malformed("execution node malformed"))?;
         upgrade_node(fields, &kinds)?;
     }
-    serde_json::to_string(&execution).map_err(store_err("encode", FLOW_EXECUTIONS.name()))
+    let upgraded =
+        serde_json::to_string(&execution).map_err(store_err("encode", FLOW_EXECUTIONS.name()))?;
+    within_execution_cap(&upgraded)?;
+    Ok(upgraded)
 }
 
 fn upgraded_record(stored: &[u8]) -> Result<Vec<u8>, Error> {

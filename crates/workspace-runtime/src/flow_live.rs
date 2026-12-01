@@ -602,6 +602,36 @@ impl LiveFlowRunner {
         Ok(())
     }
 
+    async fn discard_unsubmitted(
+        &self,
+        progress: &dyn FlowProgress,
+        execution: &mut FlowExecution,
+        run_ids: &[AgentRunId],
+    ) {
+        for run_id in run_ids {
+            let missing = matches!(
+                self.runs.get(*run_id).await,
+                Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+            );
+            if missing && let Err(error) = progress.discard_run(execution, run_id.to_hex()).await {
+                eprintln!("flow run record discard failed: {error}");
+            }
+        }
+    }
+
+    async fn abandon_authors(
+        &self,
+        progress: &dyn FlowProgress,
+        execution: &mut FlowExecution,
+        submissions: &[AuthorSubmission],
+    ) {
+        if let Err(cleanup_error) = self.cancel_authors(submissions).await {
+            eprintln!("flow author cleanup failed: {cleanup_error}");
+        }
+        let run_ids = submissions.iter().map(|submission| submission.run_id).collect::<Vec<_>>();
+        self.discard_unsubmitted(progress, execution, &run_ids).await;
+    }
+
     async fn cancel_authors(&self, submissions: &[AuthorSubmission]) -> Result<()> {
         let settled = join_all(submissions.iter().map(|submission| {
             self.wait_for_author_terminal(submission.run_id, submission.submitted.clone())
@@ -808,6 +838,9 @@ impl LiveFlowRunner {
                 LiveCancellation::Agent(run_id),
             )
             .await;
+        if reviewed.is_err() {
+            self.discard_unsubmitted(progress, execution, &[run_id]).await;
+        }
         let output = match reviewed {
             Ok(Some(output)) => output,
             Ok(None) => {
@@ -1006,9 +1039,7 @@ impl LiveFlowRunner {
                 }
                 Err(error) => {
                     drop(work);
-                    if let Err(cleanup_error) = self.cancel_authors(&submissions).await {
-                        eprintln!("flow author cleanup failed: {cleanup_error}");
-                    }
+                    self.abandon_authors(progress, execution, &submissions).await;
                     return Err(error);
                 }
             };
@@ -1021,9 +1052,7 @@ impl LiveFlowRunner {
                 .await;
             if let Err(error) = recorded.and(self.ensure_author_active(run_id, progress).await) {
                 drop(work);
-                if let Err(cleanup_error) = self.cancel_authors(&submissions).await {
-                    eprintln!("flow author cleanup failed: {cleanup_error}");
-                }
+                self.abandon_authors(progress, execution, &submissions).await;
                 return Err(error);
             }
         }
@@ -1174,6 +1203,9 @@ impl LiveFlowRunner {
                     LiveCancellation::Agent(run_id),
                 )
                 .await;
+            if reviewed.is_err() {
+                self.discard_unsubmitted(progress, execution, &[run_id]).await;
+            }
             let run_settled = match &reviewed {
                 Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
                     return Err(error.clone());

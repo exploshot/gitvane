@@ -8,12 +8,12 @@ use gpui::{
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
-use shared_errors::Error;
+use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 
 use crate::atoms::text_action;
 use crate::copy;
 use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, toast_action_selector};
-use crate::jobs::{is_endpoint_unsupported, is_flow_owned_rerun, is_superseded};
+use crate::jobs::{is_endpoint_unsupported, is_superseded};
 use crate::model::WorktreeFailure;
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
@@ -26,7 +26,12 @@ pub const PR_SWEEP_GROUP: &str = "pull-request-sweep";
 pub fn failure_detail(error: &Error) -> String {
     if is_endpoint_unsupported(error) {
         copy::REMOTE_REPOSITORY_UNSUPPORTED.to_owned()
-    } else if is_flow_owned_rerun(error) {
+    } else if matches!(
+        error,
+        Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::FlowOwnedRerun }
+        }
+    ) {
         copy::AGENT_RUNS_RERUN_FLOW_OWNED.to_owned()
     } else {
         error.to_string()

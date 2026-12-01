@@ -9,7 +9,7 @@ use shared_types::provider::ProviderMergeMethod;
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrReviewDecision, PullRequestMergeability, PullRequestReviewerDisplay,
-    PullRequestReviewerDisplayState,
+    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 
 use crate::atoms::BadgeTone;
@@ -193,6 +193,36 @@ pub struct PullRequestRowView {
     pub repository_can_write: Option<bool>,
     pub head: Option<PullRequestHead>,
     pub detail: PullRequestRowDetail,
+    pub viewer: ViewerSignals,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ViewerSignals {
+    pub review_requested: bool,
+    pub authored: bool,
+}
+
+impl ViewerSignals {
+    pub(super) fn of(pull_request: &NormalizedPullRequest, viewer: Option<&str>) -> Self {
+        let Some(viewer) = viewer else {
+            return Self::default();
+        };
+        let is_viewer = |login: &str| login.eq_ignore_ascii_case(viewer);
+        Self {
+            review_requested: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
+                reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
+                    && is_viewer(&reviewer.login)
+                    && matches!(
+                        reviewer.state,
+                        Some(
+                            PullRequestReviewerDisplayState::Requested
+                                | PullRequestReviewerDisplayState::Pending
+                        )
+                    )
+            }),
+            authored: pull_request.author.as_deref().is_some_and(is_viewer),
+        }
+    }
 }
 
 impl PullRequestRowView {
@@ -310,6 +340,7 @@ pub(super) fn row_view(
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
         detail: row_detail(&inbox.pull_request, now_seconds),
+        viewer: ViewerSignals::default(),
     }
 }
 

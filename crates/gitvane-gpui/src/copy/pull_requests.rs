@@ -53,6 +53,7 @@ pub const PR_VIEW_EMPTY: &str = "No pull requests yet";
 pub const PR_VIEW_EMPTY_DETAIL: &str = "Connect a provider account to see your inbox.";
 pub const PR_SEARCH_EMPTY: &str = "No pull requests match";
 pub const PR_DRAFT: &str = "Draft";
+pub const PR_YOUR_REVIEW_REQUESTED: &str = "Your review requested";
 pub const PR_CHANGE_SIZE_TOO_LARGE: &str = "Too large to size";
 pub const PR_APPROVED: &str = "Approved";
 pub const PR_CHANGES_REQUESTED: &str = "Changes requested";

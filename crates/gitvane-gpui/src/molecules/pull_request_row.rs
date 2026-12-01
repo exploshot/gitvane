@@ -5,10 +5,10 @@ use gpui::{
 
 use shared_types::pr_query::PrQueryState;
 
-use crate::atoms::{BadgeTone, IconName, avatar, badge, icon, meta_text};
+use crate::atoms::{BadgeTone, IconName, avatar, badge, icon, meta_text, status_dot};
 use crate::copy;
 use crate::element_ids::{pull_request_row_id, pull_request_row_selector};
-use crate::model::{PullRequestRowView, initials};
+use crate::model::{PullRequestRowView, ReviewerView, initials};
 use crate::theme;
 
 const ROW_LABEL_LIMIT: usize = 2;
@@ -21,6 +21,16 @@ fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
         PrQueryState::Closed | PrQueryState::Locked => (IconName::CircleX, palette.danger),
     };
     Some(icon(name, color))
+}
+
+fn reviewer_avatar(reviewer: &ReviewerView) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_0p5()
+        .child(avatar(initials(&reviewer.login), theme::ISSUE_AVATAR_PX))
+        .children(reviewer.state.as_ref().map(|state| status_dot(state.tone.color())))
 }
 
 pub fn pull_request_row(
@@ -67,6 +77,16 @@ pub fn pull_request_row(
                         .min_w_0()
                         .truncate()
                         .child(SharedString::from(row.title.clone())),
+                )
+                .child(
+                    div().flex().flex_none().items_center().gap_1().children(
+                        row.detail
+                            .reviewers
+                            .iter()
+                            .flatten()
+                            .take(theme::REPO_PR_REVIEWER_AVATARS_MAX)
+                            .map(reviewer_avatar),
+                    ),
                 )
                 .child(
                     div().flex().flex_none().items_center().gap_1().children(

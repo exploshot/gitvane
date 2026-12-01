@@ -1,0 +1,47 @@
+use image::ImageFormat;
+use reqwest::{Response, StatusCode, header::CONTENT_TYPE};
+use shared_errors::{Error, Result};
+
+pub(crate) const MAX_URL_BYTES: usize = 2048;
+const PNG_CONTENT_TYPE: &str = "image/png";
+const JPEG_CONTENT_TYPE: &str = "image/jpeg";
+
+pub(crate) struct DownloadedImage {
+    pub(crate) format: ImageFormat,
+    pub(crate) bytes: Vec<u8>,
+}
+
+pub(crate) async fn download_image(
+    mut response: Response,
+    limit: usize,
+    subject: &str,
+    fail: fn(&str) -> Error,
+) -> Result<DownloadedImage> {
+    if response.status() != StatusCode::OK {
+        return Err(fail(&format!("{subject} request was refused")));
+    }
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .ok_or_else(|| fail(&format!("{subject} content type missing")))?
+        .to_str()
+        .map_err(|_| fail(&format!("{subject} content type invalid")))?;
+    let format = match content_type.split(';').next().map(str::trim) {
+        Some(PNG_CONTENT_TYPE) => ImageFormat::Png,
+        Some(JPEG_CONTENT_TYPE) => ImageFormat::Jpeg,
+        _ => return Err(fail(&format!("{subject} format is not permitted"))),
+    };
+    if response.content_length().is_some_and(|length| length > limit as u64) {
+        return Err(fail(&format!("{subject} exceeds byte limit")));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) =
+        response.chunk().await.map_err(|_| fail(&format!("{subject} body failed")))?
+    {
+        if chunk.len() > limit - bytes.len() {
+            return Err(fail(&format!("{subject} exceeds byte limit")));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(DownloadedImage { format, bytes })
+}

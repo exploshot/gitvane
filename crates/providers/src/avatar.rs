@@ -1,24 +1,22 @@
+use crate::image_download::{MAX_URL_BYTES, download_image};
 use image::{ImageFormat, ImageReader};
-use reqwest::{Client, StatusCode, Url, header::CONTENT_TYPE, redirect::Policy};
+use reqwest::{Client, Url, redirect::Policy};
 use shared_errors::{Error, Result};
-use std::collections::{HashMap, VecDeque};
+use shared_types::provider::ProviderKind;
 use std::io::Cursor;
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
 const AVATAR_PROVIDER: &str = "avatar";
 const GITHUB_INSTANCE_HOST: &str = "github.com";
 const GITHUB_AVATAR_HOST: &str = "avatars.githubusercontent.com";
+const GHES_AVATAR_HOST_PREFIX: &str = "avatars.";
+const GITLAB_GRAVATAR_HOSTS: [&str; 3] =
+    ["secure.gravatar.com", "www.gravatar.com", "gravatar.com"];
 const HTTPS_SCHEME: &str = "https";
-const PNG_CONTENT_TYPE: &str = "image/png";
-const JPEG_CONTENT_TYPE: &str = "image/jpeg";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_URL_BYTES: usize = 2048;
 const MAX_IMAGE_BYTES: usize = 512 * 1024;
 const MAX_DIMENSION: u32 = 1024;
-const MAX_CACHE_ENTRIES: usize = 256;
-const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CONCURRENT_FETCHES: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,28 +31,62 @@ pub struct AvatarImage {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Default)]
-struct Cache {
-    entries: HashMap<String, Arc<AvatarImage>>,
-    order: VecDeque<String>,
-    bytes: usize,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AvatarUnavailable {
+    ConnectionUnavailable,
+    ConnectionUrlInvalid,
+    UrlInvalid,
+    HostNotPermitted,
+    RedirectRefused,
 }
 
-impl Cache {
-    fn insert(&mut self, key: String, image: Arc<AvatarImage>) {
-        if self.entries.contains_key(&key) {
-            return;
-        }
-        self.bytes += image.bytes.len();
-        self.order.push_back(key.clone());
-        self.entries.insert(key, image);
-        while self.entries.len() > MAX_CACHE_ENTRIES || self.bytes > MAX_CACHE_BYTES {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            if let Some(evicted) = self.entries.remove(&oldest) {
-                self.bytes -= evicted.bytes.len();
+#[derive(Debug, PartialEq, Eq)]
+pub enum AvatarFetch {
+    Image(AvatarImage),
+    Unavailable(AvatarUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AvatarHosts {
+    connection_host: String,
+    avatar_hosts: Vec<String>,
+}
+
+impl AvatarHosts {
+    fn of(kind: ProviderKind, connection_host: String) -> Self {
+        let avatar_hosts = match kind {
+            ProviderKind::GitHub if connection_host == GITHUB_INSTANCE_HOST => {
+                vec![GITHUB_AVATAR_HOST.to_owned()]
             }
+            ProviderKind::GitHub => vec![format!("{GHES_AVATAR_HOST_PREFIX}{connection_host}")],
+            ProviderKind::GitLab => {
+                GITLAB_GRAVATAR_HOSTS.iter().map(|host| (*host).to_owned()).collect()
+            }
+        };
+        Self { connection_host, avatar_hosts }
+    }
+
+    pub fn connection_host(&self) -> &str {
+        &self.connection_host
+    }
+
+    fn permits(&self, host: &str) -> bool {
+        self.connection_host.eq_ignore_ascii_case(host)
+            || self.avatar_hosts.iter().any(|permitted| permitted.eq_ignore_ascii_case(host))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AvatarOrigin {
+    Permitted(AvatarHosts),
+    Unavailable(AvatarUnavailable),
+}
+
+impl AvatarOrigin {
+    pub fn for_connection(kind: ProviderKind, web_url: &str) -> Self {
+        match connection_host(web_url) {
+            Ok(host) => Self::Permitted(AvatarHosts::of(kind, host)),
+            Err(reason) => Self::Unavailable(reason),
         }
     }
 }
@@ -62,7 +94,6 @@ impl Cache {
 pub struct AvatarFetcher {
     client: Client,
     permits: Semaphore,
-    cache: Mutex<Cache>,
 }
 
 impl AvatarFetcher {
@@ -72,102 +103,63 @@ impl AvatarFetcher {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|_| failure("avatar client unavailable"))?;
-        Ok(Self {
-            client,
-            permits: Semaphore::new(MAX_CONCURRENT_FETCHES),
-            cache: Mutex::new(Cache::default()),
-        })
+        Ok(Self { client, permits: Semaphore::new(MAX_CONCURRENT_FETCHES) })
     }
 
-    pub async fn fetch(&self, url: &str, instance_host: &str) -> Result<Arc<AvatarImage>> {
-        let url = permitted_url(url, instance_host)?;
-        let key = url.as_str().to_owned();
-        if let Some(hit) = self.lock()?.entries.get(&key) {
-            return Ok(Arc::clone(hit));
-        }
+    pub async fn fetch(&self, url: &str, hosts: &AvatarHosts) -> Result<AvatarFetch> {
+        let url = match permitted_url(url, hosts) {
+            Ok(url) => url,
+            Err(reason) => return Ok(AvatarFetch::Unavailable(reason)),
+        };
         let _permit = self
             .permits
             .acquire()
             .await
             .map_err(|_| failure("avatar request capacity unavailable"))?;
-        let image = Arc::new(self.download(url).await?);
-        self.lock()?.insert(key, Arc::clone(&image));
-        Ok(image)
-    }
-
-    async fn download(&self, url: Url) -> Result<AvatarImage> {
-        let mut response =
+        let response =
             self.client.get(url).send().await.map_err(|_| failure("could not fetch avatar"))?;
-        if response.status() != StatusCode::OK {
-            return Err(failure("avatar request was refused"));
+        if response.status().is_redirection() {
+            return Ok(AvatarFetch::Unavailable(AvatarUnavailable::RedirectRefused));
         }
-        let format = declared_format(&response)?;
-        if response.content_length().is_some_and(|length| length > MAX_IMAGE_BYTES as u64) {
-            return Err(failure("avatar exceeds byte limit"));
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| failure("avatar body failed"))? {
-            if chunk.len() > MAX_IMAGE_BYTES - bytes.len() {
-                return Err(failure("avatar exceeds byte limit"));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        validate(&bytes, format)?;
-        Ok(AvatarImage { format, bytes })
-    }
-
-    fn lock(&self) -> Result<MutexGuard<'_, Cache>> {
-        self.cache.lock().map_err(|_| failure("avatar cache unavailable"))
+        let downloaded = download_image(response, MAX_IMAGE_BYTES, "avatar", failure).await?;
+        validate(&downloaded.bytes, downloaded.format)?;
+        let format = match downloaded.format {
+            ImageFormat::Png => AvatarFormat::Png,
+            ImageFormat::Jpeg => AvatarFormat::Jpeg,
+            _ => return Err(failure("avatar format is not permitted")),
+        };
+        Ok(AvatarFetch::Image(AvatarImage { format, bytes: downloaded.bytes }))
     }
 }
 
-pub fn instance_host(web_url: &str) -> Option<String> {
-    let url = Url::parse(web_url).ok()?;
+fn connection_host(web_url: &str) -> std::result::Result<String, AvatarUnavailable> {
+    let url = Url::parse(web_url).map_err(|_| AvatarUnavailable::ConnectionUrlInvalid)?;
     if url.scheme() != HTTPS_SCHEME {
-        return None;
+        return Err(AvatarUnavailable::ConnectionUrlInvalid);
     }
-    url.host_str().map(str::to_ascii_lowercase)
+    url.host_str().map(str::to_ascii_lowercase).ok_or(AvatarUnavailable::ConnectionUrlInvalid)
 }
 
-fn permitted_url(raw: &str, instance_host: &str) -> Result<Url> {
+fn permitted_url(raw: &str, hosts: &AvatarHosts) -> std::result::Result<Url, AvatarUnavailable> {
     if raw.len() > MAX_URL_BYTES {
-        return Err(failure("avatar URL exceeds length limit"));
+        return Err(AvatarUnavailable::UrlInvalid);
     }
-    let url = Url::parse(raw).map_err(|_| failure("avatar URL invalid"))?;
-    let host = url.host_str().ok_or_else(|| failure("avatar URL has no host"))?;
-    let permitted = host.eq_ignore_ascii_case(instance_host)
-        || (instance_host.eq_ignore_ascii_case(GITHUB_INSTANCE_HOST)
-            && host.eq_ignore_ascii_case(GITHUB_AVATAR_HOST));
+    let url = Url::parse(raw).map_err(|_| AvatarUnavailable::UrlInvalid)?;
+    let host = url.host_str().ok_or(AvatarUnavailable::UrlInvalid)?;
     if url.scheme() != HTTPS_SCHEME
-        || !permitted
         || url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err(failure("avatar URL is not permitted"));
+        return Err(AvatarUnavailable::UrlInvalid);
+    }
+    if !hosts.permits(host) {
+        return Err(AvatarUnavailable::HostNotPermitted);
     }
     Ok(url)
 }
 
-fn declared_format(response: &reqwest::Response) -> Result<AvatarFormat> {
-    let content_type = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .ok_or_else(|| failure("avatar content type missing"))?
-        .to_str()
-        .map_err(|_| failure("avatar content type invalid"))?;
-    match content_type.split(';').next().map(str::trim) {
-        Some(PNG_CONTENT_TYPE) => Ok(AvatarFormat::Png),
-        Some(JPEG_CONTENT_TYPE) => Ok(AvatarFormat::Jpeg),
-        _ => Err(failure("avatar format is not permitted")),
-    }
-}
-
-fn validate(bytes: &[u8], declared: AvatarFormat) -> Result<()> {
-    let format = match declared {
-        AvatarFormat::Png => ImageFormat::Png,
-        AvatarFormat::Jpeg => ImageFormat::Jpeg,
-    };
+fn validate(bytes: &[u8], format: ImageFormat) -> Result<()> {
     if image::guess_format(bytes).map_err(|_| failure("avatar signature invalid"))? != format {
         return Err(failure("avatar format mismatch"));
     }

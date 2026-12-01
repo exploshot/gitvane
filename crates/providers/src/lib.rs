@@ -20,6 +20,7 @@ pub mod gitlab;
 mod gitlab_inbox;
 mod gitlab_signal;
 mod gitlab_sync;
+mod image_download;
 mod issue_retry_after;
 pub mod issue_sources;
 pub mod issue_tracker;

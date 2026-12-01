@@ -162,9 +162,6 @@ pub const REPO_PR_CHECKS_PASSED: &str = "Passed";
 pub const REPO_PR_CHECKS_FAILED: &str = "Failed";
 pub const REPO_PR_CHECKS_PENDING: &str = "Pending";
 pub const REPO_PR_REVIEWER_STATE: &str = "State";
-pub const REPO_PR_REVIEWER_KIND: &str = "Kind";
-pub const REPO_PR_REVIEWER_KIND_USER: &str = "User";
-pub const REPO_PR_REVIEWER_KIND_TEAM: &str = "Team";
 
 pub const AVATAR_CLIENT_UNAVAILABLE: &str = "Profile pictures are unavailable";
 

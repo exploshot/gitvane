@@ -10,7 +10,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    pull_request_ci_id, pull_request_reviewer_id, pull_request_row_id, pull_request_row_selector,
+    pull_request_author_id, pull_request_ci_id, pull_request_reviewer_id, pull_request_row_id,
+    pull_request_row_selector,
 };
 use crate::model::{PullRequestRowView, ReviewerView, RowCi, TooltipCard, initials};
 use crate::theme;
@@ -28,12 +29,7 @@ fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
 }
 
 fn reviewer_card(reviewer: &ReviewerView) -> TooltipCard {
-    let kind = if reviewer.team {
-        copy::REPO_PR_REVIEWER_KIND_TEAM
-    } else {
-        copy::REPO_PR_REVIEWER_KIND_USER
-    };
-    let card = TooltipCard::titled(reviewer.login.clone()).row(copy::REPO_PR_REVIEWER_KIND, kind);
+    let card = TooltipCard::titled(reviewer.login.clone());
     match &reviewer.state {
         Some(state) => card.row(copy::REPO_PR_REVIEWER_STATE, state.label.clone()),
         None => card,
@@ -146,7 +142,7 @@ pub fn pull_request_row(
                 .items_center()
                 .gap_2()
                 .children(shows_repository.then(|| meta_text(row.repository.clone())))
-                .children(row.author.as_deref().map(author_chip))
+                .children(row.author.as_deref().map(|author| author_chip(&row.key, author)))
                 .children(row.account.clone().map(meta_text))
                 .children(row.detail.created.clone().map(meta_text))
                 .children(
@@ -177,8 +173,10 @@ pub fn pull_request_row(
         )
 }
 
-pub fn author_chip(author: &str) -> Div {
+pub fn author_chip(key: &str, author: &str) -> Stateful<Div> {
     div()
+        .id(pull_request_author_id(key))
+        .card_hint(TooltipCard::titled(author.to_owned()))
         .flex()
         .items_center()
         .gap_1()

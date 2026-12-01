@@ -4,13 +4,15 @@ use gpui::{
     linear_color_stop, linear_gradient, px, rgb,
 };
 
+use providers::avatar::AvatarOrigin;
+
 use crate::avatar_images;
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AvatarSource {
     pub url: String,
-    pub instance_host: String,
+    pub origin: AvatarOrigin,
 }
 
 #[derive(IntoElement)]

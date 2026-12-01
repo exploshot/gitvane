@@ -28,7 +28,6 @@ const VALUE_SEPARATOR: char = ',';
 const QUOTE: char = '"';
 const REFERENCE_PREFIX: char = '#';
 const TEXT_SEPARATOR: &str = " ";
-const VALUE_JOIN: &str = ",";
 
 const KEY_IS: &str = "is";
 const KEY_AUTHOR: &str = "author";
@@ -388,6 +387,7 @@ pub struct QueryTerm {
     pub key: TermKey,
     pub name: String,
     pub values: Vec<String>,
+    pub value_spans: Vec<Range<usize>>,
     pub negated: bool,
     pub span: Range<usize>,
     pub validity: Validity,
@@ -397,14 +397,20 @@ fn is_key_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic() || c == NEGATION_PREFIX)
 }
 
-fn values_of(raw: &str) -> Vec<String> {
-    let pieces: Vec<&str> =
+fn value_pieces(raw: &str) -> Vec<(String, Range<usize>)> {
+    let mut offset = 0;
+    let mut pieces = Vec::new();
+    let raws: Vec<&str> =
         if raw.starts_with(QUOTE) { vec![raw] } else { raw.split(VALUE_SEPARATOR).collect() };
+    for piece in raws {
+        let start = offset + piece.len() - piece.trim_start_matches(QUOTE).len();
+        let trimmed = piece.trim_matches(QUOTE);
+        if !trimmed.is_empty() {
+            pieces.push((trimmed.to_lowercase(), start..start + trimmed.len()));
+        }
+        offset += piece.len() + VALUE_SEPARATOR.len_utf8();
+    }
     pieces
-        .into_iter()
-        .map(|piece| piece.trim_matches(QUOTE).to_lowercase())
-        .filter(|piece| !piece.is_empty())
-        .collect()
 }
 
 fn edit_distance(left: &str, right: &str) -> Option<usize> {
@@ -468,46 +474,36 @@ pub struct QueryHint {
     pub fix: Option<TokenFix>,
 }
 
+fn fix_at(input: &str, span: Range<usize>, replacement: String) -> Option<TokenFix> {
+    let original = input.get(span.clone())?;
+    (replacement != original).then(|| TokenFix { span, original: original.to_owned(), replacement })
+}
+
 impl QueryTerm {
     fn hint(&self, input: &str) -> Option<QueryHint> {
-        let original = input.get(self.span.clone())?;
-        let (problem, values) = match &self.validity {
-            Validity::Valid => return None,
+        match &self.validity {
+            Validity::Valid => None,
             Validity::Unknown => {
+                let start =
+                    self.span.start + usize::from(self.negated) * NEGATION_PREFIX.len_utf8();
                 let keys: Vec<&str> = QUALIFIERS.iter().map(|(key, _)| *key).collect();
-                let name = nearest(&self.name, &keys)?;
-                let values = self.values.join(VALUE_JOIN);
-                (HintProblem::UnknownQualifier(self.name.clone()), (name, values))
+                let fix = nearest(&self.name, &keys)
+                    .and_then(|key| fix_at(input, start..start + self.name.len(), key));
+                Some(QueryHint { problem: HintProblem::UnknownQualifier(self.name.clone()), fix })
             }
             Validity::InvalidValue { suggestion } => {
                 let allowed = self.key.allowed()?;
-                let invalid =
-                    self.values.iter().find(|value| !allowed.contains(&value.as_str()))?;
-                let values = suggestion.as_ref().map(|suggestion| {
-                    let replaced: Vec<&str> = self
-                        .values
-                        .iter()
-                        .map(|value| if value == invalid { suggestion.as_str() } else { value })
-                        .collect();
-                    (self.name.clone(), replaced.join(VALUE_JOIN))
+                let position =
+                    self.values.iter().position(|value| !allowed.contains(&value.as_str()))?;
+                let fix = suggestion.as_ref().and_then(|suggestion| {
+                    fix_at(input, self.value_spans.get(position)?.clone(), suggestion.clone())
                 });
-                return Some(QueryHint {
-                    problem: HintProblem::InvalidValue(invalid.clone()),
-                    fix: values.and_then(|rebuilt| self.fix(original, rebuilt)),
-                });
+                Some(QueryHint {
+                    problem: HintProblem::InvalidValue(self.values.get(position)?.clone()),
+                    fix,
+                })
             }
-        };
-        Some(QueryHint { problem, fix: self.fix(original, values) })
-    }
-
-    fn fix(&self, original: &str, (name, values): (String, String)) -> Option<TokenFix> {
-        let sign: String = self.negated.then_some(NEGATION_PREFIX).into_iter().collect();
-        let replacement = format!("{sign}{name}{KEY_SEPARATOR}{values}");
-        (replacement != original).then(|| TokenFix {
-            span: self.span.clone(),
-            original: original.to_owned(),
-            replacement,
-        })
+        }
     }
 
     fn parse(span: Range<usize>, token: &str) -> Self {
@@ -518,9 +514,21 @@ impl QueryTerm {
         match unsigned.split_once(KEY_SEPARATOR) {
             Some((name, raw)) if is_key_name(name) => {
                 let key = TermKey::from_name(&name.to_lowercase());
-                let values = values_of(raw);
+                let raw_start = span.start + token.len() - raw.len();
+                let (values, value_spans): (Vec<String>, Vec<Range<usize>>) = value_pieces(raw)
+                    .into_iter()
+                    .map(|(value, range)| (value, raw_start + range.start..raw_start + range.end))
+                    .unzip();
                 let validity = validity_of(key, &values);
-                Self { key, name: name.to_lowercase(), values, negated, span, validity }
+                Self {
+                    key,
+                    name: name.to_lowercase(),
+                    values,
+                    value_spans,
+                    negated,
+                    span,
+                    validity,
+                }
             }
             _ => {
                 let text = token.trim_matches(QUOTE).trim_start_matches(REFERENCE_PREFIX);
@@ -529,6 +537,7 @@ impl QueryTerm {
                     key: TermKey::Text,
                     name: String::new(),
                     values: values.into_iter().collect(),
+                    value_spans: Vec::new(),
                     negated: false,
                     span,
                     validity: Validity::Valid,
@@ -619,7 +628,7 @@ impl PrListQuery {
 
     pub fn hint(&self, input: &str) -> Option<QueryHint> {
         let term = self.terms.iter().find(|term| term.validity != Validity::Valid)?;
-        term.hint(input.get(term.span.clone())?)
+        term.hint(input)
     }
 
     pub fn has_free_text(&self) -> bool {

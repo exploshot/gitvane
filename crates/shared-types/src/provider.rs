@@ -387,19 +387,6 @@ pub enum ProviderThreadSubject {
     File,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
-pub enum ProviderMinimizedReason {
-    Abuse,
-    OffTopic,
-    Outdated,
-    Resolved,
-    Duplicate,
-    Spam,
-    LowQuality,
-    Other { reason: String },
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderMinimizeClassifier {
@@ -410,6 +397,13 @@ pub enum ProviderMinimizeClassifier {
     Outdated,
     Resolved,
     Spam,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum ProviderMinimizedReason {
+    Known { classifier: ProviderMinimizeClassifier },
+    Other { reason: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -474,15 +468,9 @@ pub struct ProviderReviewComment {
     pub collapsed: Option<bool>,
     pub minimized: Option<ProviderMinimizedReason>,
     pub reactions: Vec<ProviderReactionGroup>,
-    pub permissions: ProviderCommentPermissions,
-    pub viewer_can_resolve: bool,
-    pub viewer_can_reply: bool,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderCommentReceipt {
-    pub comment: ProviderReviewComment,
+    pub permissions: Option<ProviderCommentPermissions>,
+    pub viewer_can_resolve: Option<bool>,
+    pub viewer_can_reply: Option<bool>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -503,6 +491,23 @@ pub struct ProviderReplyRequest {
     pub expected_head: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind",
+    deny_unknown_fields
+)]
+pub enum ProviderThreadAnchor {
+    File,
+    Line {
+        side: crate::DiffSide,
+        line: u64,
+        start_line: Option<u64>,
+        start_side: Option<crate::DiffSide>,
+    },
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderNewThreadRequest {
@@ -510,11 +515,7 @@ pub struct ProviderNewThreadRequest {
     pub number: u64,
     pub expected_head: String,
     pub path: String,
-    pub side: crate::DiffSide,
-    pub line: Option<u64>,
-    pub start_line: Option<u64>,
-    pub start_side: Option<crate::DiffSide>,
-    pub subject: ProviderThreadSubject,
+    pub anchor: ProviderThreadAnchor,
     pub body: String,
 }
 

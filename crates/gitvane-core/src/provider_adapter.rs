@@ -33,10 +33,10 @@ use providers::transport::{
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
-    ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
-    ProviderCompatibility, ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile,
-    ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderRepository,
-    ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
+    ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
+    ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile, ProviderPullRequestAction,
+    ProviderPullRequestActionReceipt, ProviderRepository, ProviderReviewComment,
+    ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -730,9 +730,9 @@ fn comment_dto(
         collapsed: None,
         minimized: None,
         reactions: Vec::new(),
-        permissions: ProviderCommentPermissions::default(),
-        viewer_can_resolve: false,
-        viewer_can_reply: false,
+        permissions: None,
+        viewer_can_resolve: None,
+        viewer_can_reply: None,
     }
 }
 

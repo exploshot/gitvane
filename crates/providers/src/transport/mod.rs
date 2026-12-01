@@ -35,7 +35,10 @@ use crate::contract::{
     inbox::checked_inbox_cursor,
     time::{Clock, Sleeper, SystemClock, Timestamp, TokioSleeper},
 };
-use crate::github_graphql::pull_request_hover_review;
+use crate::github_graphql::{
+    PullRequestInboxPage, PullRequestSyncPage, ReadQuery, pull_request_hover_review,
+    pull_request_inbox_page, pull_request_sync_page,
+};
 use crate::wire::invalid;
 use backoff::{
     BackoffPolicy, MAX_CALL_DEADLINE, MAX_CALL_DEADLINE_SECONDS, RetryContext, RetryDecision,
@@ -217,6 +220,8 @@ const GRAPHQL_ERROR_RESOURCE_LIMIT_MESSAGE: &str = "resource limit";
 const GRAPHQL_ERROR_RATE_LIMIT_MESSAGE: &str = "rate limit";
 const GRAPHQL_ERROR_INTERNAL_MESSAGE: &str = "internal server error";
 const GRAPHQL_ERROR_EXECUTION_MESSAGE: &str = "something went wrong while executing";
+const REQUEST_NOT_ENCODABLE: &str = "provider request could not be encoded";
+const RESPONSE_NOT_DECODABLE: &str = "provider response could not be decoded";
 const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
 const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
 const GITLAB_REVIEWERS_OPERATION: &str = "GitLabMergeRequestReviewerStates";
@@ -307,8 +312,9 @@ impl GitHubSyncRequest {
         self
     }
 
-    pub(crate) fn states(&self) -> &'static [&'static str] {
-        if self.open_only { &["OPEN"] } else { &["OPEN", "MERGED", "CLOSED"] }
+    pub(crate) fn states(&self) -> Vec<pull_request_sync_page::PullRequestState> {
+        use pull_request_sync_page::PullRequestState::{CLOSED, MERGED, OPEN};
+        if self.open_only { vec![OPEN] } else { vec![OPEN, MERGED, CLOSED] }
     }
 
     pub(crate) fn owner(&self) -> &str {
@@ -370,168 +376,41 @@ impl GitHubGraphQlRequest {
         }
     }
 
-    fn payload(&self) -> Value {
-        let page_size = crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE;
-        let label_size = crate::contract::sync::MAX_SYNC_LABELS;
-        let reviewer_size = crate::contract::sync::MAX_SYNC_REVIEWERS;
-        match self {
-            Self::Sync(request) => serde_json::json!({
-                "query": SYNC_QUERY,
-                "variables": {
-                    "owner": request.owner(),
-                    "name": request.name(),
-                    "cursor": request.cursor(),
-                    "states": request.states(),
-                    "pageSize": page_size,
-                    "labelSize": label_size,
-                    "reviewerSize": reviewer_size,
-                }
-            }),
-            Self::Inbox(request) => serde_json::json!({
-                "query": INBOX_QUERY,
-                "variables": {
-                    "search": request.search(),
-                    "cursor": request.cursor(),
-                    "pageSize": INBOX_GRAPHQL_PAGE_SIZE,
-                    "labelSize": label_size,
-                    "reviewerSize": reviewer_size,
-                }
-            }),
-        }
+    fn payload(&self) -> Result<Value> {
+        let page_size = to_graphql_int(crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE)?;
+        let label_size = to_graphql_int(crate::contract::sync::MAX_SYNC_LABELS)?;
+        let reviewer_size = to_graphql_int(crate::contract::sync::MAX_SYNC_REVIEWERS)?;
+        let encoded = match self {
+            Self::Sync(request) => serde_json::to_value(PullRequestSyncPage::build_query(
+                pull_request_sync_page::Variables {
+                    owner: request.owner().to_owned(),
+                    name: request.name().to_owned(),
+                    cursor: request.cursor().map(str::to_owned),
+                    states: request.states(),
+                    page_size,
+                    label_size,
+                    reviewer_size,
+                },
+            )),
+            Self::Inbox(request) => serde_json::to_value(PullRequestInboxPage::build_query(
+                pull_request_inbox_page::Variables {
+                    search: request.search().to_owned(),
+                    cursor: request.cursor().map(str::to_owned),
+                    page_size: to_graphql_int(INBOX_GRAPHQL_PAGE_SIZE)?,
+                    label_size,
+                    reviewer_size,
+                },
+            )),
+        };
+        encoded.map_err(|_| invalid(REQUEST_NOT_ENCODABLE))
     }
+}
+
+fn to_graphql_int(value: usize) -> Result<i64> {
+    i64::try_from(value).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))
 }
 
 const INBOX_GRAPHQL_PAGE_SIZE: usize = 40;
-
-const INBOX_QUERY: &str = r#"query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
-  viewer { databaseId login }
-  search(query: $search, type: ISSUE, first: $pageSize, after: $cursor) {
-    nodes {
-      __typename
-      ... on PullRequest {
-        fullDatabaseId
-        number
-        title
-        state
-        isDraft
-        headRefOid
-        baseRefOid
-        headRefName
-        baseRefName
-        author { login }
-        assignees(first: $reviewerSize) {
-          nodes { login }
-          pageInfo { hasNextPage }
-        }
-        additions
-        deletions
-        mergeable
-        statusCheckRollup { state }
-        stackEntry { __typename }
-        reviewDecision
-        updatedAt
-        repository { databaseId nameWithOwner isArchived }
-        labels(first: $labelSize) {
-          nodes { name }
-          pageInfo { hasNextPage }
-        }
-        reviewRequests(first: $reviewerSize) {
-          nodes {
-            requestedReviewer {
-              __typename
-              ... on User { login }
-              ... on Bot { login }
-              ... on Mannequin { login }
-              ... on Team {
-                slug
-                members(first: $reviewerSize) {
-                  nodes { login }
-                  pageInfo { hasNextPage }
-                }
-              }
-            }
-          }
-          pageInfo { hasNextPage }
-        }
-        latestReviews(first: $reviewerSize) {
-          nodes {
-            state
-            author { login }
-          }
-          pageInfo { hasNextPage }
-        }
-      }
-    }
-    pageInfo { hasNextPage endCursor }
-  }
-}
-"#;
-
-const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $states: [PullRequestState!]!, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
-  repository(owner: $owner, name: $name) {
-    databaseId
-    pullRequests(first: $pageSize, states: $states, orderBy: {field: UPDATED_AT, direction: DESC}, after: $cursor) {
-      nodes {
-        fullDatabaseId
-        number
-        title
-        state
-        isDraft
-        body
-        changedFiles
-        totalCommentsCount
-        headRefOid
-        baseRefOid
-        headRefName
-        baseRefName
-        author { login }
-        assignees(first: $reviewerSize) {
-          nodes { login }
-          pageInfo { hasNextPage }
-        }
-        additions
-        deletions
-        mergeable
-        statusCheckRollup { state contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } }
-        stackEntry { position }
-        reviewDecision
-        updatedAt
-        createdAt
-        closedAt
-        mergedAt
-        reviews(first: 1, states: [APPROVED, COMMENTED, CHANGES_REQUESTED, DISMISSED]) {
-          totalCount
-          nodes { submittedAt }
-        }
-        labels(first: $labelSize) {
-          nodes { name color }
-          pageInfo { hasNextPage }
-        }
-        reviewRequests(first: $reviewerSize) {
-          nodes {
-            requestedReviewer {
-              __typename
-              ... on User { login avatarUrl }
-              ... on Bot { login avatarUrl }
-              ... on Mannequin { login avatarUrl }
-              ... on Team { slug }
-            }
-          }
-          pageInfo { hasNextPage }
-        }
-        latestReviews(first: $reviewerSize) {
-          nodes {
-            state
-            author { login avatarUrl }
-          }
-          pageInfo { hasNextPage }
-        }
-      }
-      pageInfo { hasNextPage endCursor }
-    }
-  }
-}
-"#;
 
 const GITLAB_REVIEWERS_QUERY: &str = r#"query GitLabMergeRequestReviewerStates($projectPath: ID!, $iids: [String!]!, $pageSize: Int!, $reviewerSize: Int!) {
   project(fullPath: $projectPath) {
@@ -1361,7 +1240,7 @@ impl ApiClient {
         let bytes = match payload {
             Some(payload) => {
                 let bytes = serde_json::to_vec(&payload)
-                    .map_err(|_| invalid("provider request could not be encoded"))
+                    .map_err(|_| invalid(REQUEST_NOT_ENCODABLE))
                     .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
                 if bytes.len() > MAX_REQUEST_BYTES {
                     return Err(invalid("provider request exceeds its size limit")
@@ -1474,17 +1353,16 @@ impl ApiClient {
         request: &GitHubGraphQlRequest,
     ) -> Result<GraphQlResponse> {
         let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
-        self.execute_graphql(url, request.payload(), request.operation()).await
+        self.execute_graphql(url, request.payload()?, request.operation()).await
     }
 
-    pub(crate) async fn execute_github_query<Q: GraphQLQuery>(
+    pub(crate) async fn execute_github_query<Q: ReadQuery>(
         &self,
         variables: Q::Variables,
     ) -> Result<Q::ResponseData> {
         let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
         let body = Q::build_query(variables);
-        let payload = serde_json::to_value(&body)
-            .map_err(|_| invalid("provider request could not be encoded"))?;
+        let payload = serde_json::to_value(&body).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
         let response = self.execute_graphql(url, payload, body.operation_name).await?;
         serde_json::from_value::<Response<Q::ResponseData>>(response.value)
             .ok()
@@ -1547,8 +1425,7 @@ impl ApiClient {
         payload: Value,
         operation: &'static str,
     ) -> Result<GraphQlResponse> {
-        let bytes = serde_json::to_vec(&payload)
-            .map_err(|_| invalid("provider request could not be encoded"))?;
+        let bytes = serde_json::to_vec(&payload).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
         if bytes.len() > MAX_REQUEST_BYTES {
             return Err(invalid("provider request exceeds its size limit"));
         }

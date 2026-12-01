@@ -23,6 +23,7 @@ const MUTATION_NOT_ENCODABLE: &str = "provider mutation could not be encoded";
 const MUTATION_TOO_LARGE: &str = "provider mutation exceeds its size limit";
 const MUTATION_NOT_FOUND: &str = "the provider could not find the mutation target";
 const MUTATION_UNPROCESSABLE: &str = "the provider refused the mutation as unprocessable";
+const MUTATION_RESULT_UNDECODABLE: &str = "the provider mutation response could not be decoded";
 const MUTATION_RESULT_MISSING: &str = "the provider response carried no mutation result";
 
 fn pre_send(error: Error) -> Error {
@@ -104,8 +105,11 @@ impl ApiClient {
             Ok(Response { data: Some(data), .. }) => {
                 Ok(confirmed_outcome(data, attempted.post_commit_fault))
             }
-            _ => Ok(WriteOutcome::Uncertain {
+            Ok(_) => Ok(WriteOutcome::Uncertain {
                 detail: format!("{UNCERTAIN_WRITE}: {MUTATION_RESULT_MISSING}"),
+            }),
+            Err(error) => Ok(WriteOutcome::Uncertain {
+                detail: format!("{UNCERTAIN_WRITE}: {MUTATION_RESULT_UNDECODABLE}: {error}"),
             }),
         }
     }

@@ -64,15 +64,13 @@ impl PrFactRefreshOutcome {
             }
         }
     }
-}
 
-impl PrFactRefreshOutcome {
     pub fn with_repository(self, repository: String) -> Self {
         match self {
             Self::SyncFailed { error_code, reason, .. } => {
                 Self::SyncFailed { error_code, reason, repository: Some(repository) }
             }
-            other => other,
+            Self::Succeeded { .. } | Self::TargetListingFailed => self,
         }
     }
 }

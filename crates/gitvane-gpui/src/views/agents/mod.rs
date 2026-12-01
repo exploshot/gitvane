@@ -27,10 +27,10 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, f
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
-    AgentTaskDraft, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome, FlowAction,
-    FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect, ReplayOutcome,
-    RepositoryChoice, RunControl, RunDraft, RunFlowLink, RunRow, Selection, SourceState, SplitSide,
-    canvas_centre, metrics_view, step_target,
+    AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionRequest, DragOutcome,
+    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
+    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
+    SplitSide, canvas_centre, metrics_view, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -124,13 +124,7 @@ impl AgentsView {
         if !self.runs.loaded() {
             if self.runs.unavailable() { SourceState::Failed } else { SourceState::Idle }
         } else {
-            SourceState::Ready(
-                self.runs
-                    .groups(epoch_seconds(SystemTime::now()))
-                    .into_iter()
-                    .flat_map(|group| group.rows)
-                    .collect(),
-            )
+            SourceState::Ready(self.runs.rows(epoch_seconds(SystemTime::now())))
         }
     }
 
@@ -436,13 +430,7 @@ impl AgentsView {
         );
     }
 
-    fn run_control(
-        &mut self,
-        run_id: AgentRunId,
-        revision: u64,
-        control: RunControl,
-        cx: &mut Context<Self>,
-    ) {
+    fn run_control(&mut self, (run_id, revision, control): ControlRequest, cx: &mut Context<Self>) {
         let work = match control {
             RunControl::Pause => self.runs_backend.pause(run_id, revision),
             RunControl::Resume | RunControl::CheckInbox => {
@@ -488,9 +476,7 @@ impl AgentsView {
         self.runs_job(
             RunsJob::new(None, copy::AGENT_RUNS_FLOW_LINK_FAILED, copy::AGENT_RUNS_FLOW_LINK_GROUP),
             work,
-            move |view, execution, _| {
-                view.runs.apply_flow(run_id, execution.map(|execution| RunFlowLink { execution }))
-            },
+            move |view, execution, _| view.runs.apply_flow(run_id, execution),
             cx,
         );
     }
@@ -518,18 +504,18 @@ impl AgentsView {
                 self.sync_environment(cx);
             }
             AgentRunAction::OpenFlowRun => {
-                if let Some(link) = self.runs.flow_link().cloned() {
-                    self.open_flow_execution(link.execution, cx);
+                if let Some(execution) = self.runs.flow_link().cloned() {
+                    self.open_flow_execution(execution, cx);
                 }
             }
             AgentRunAction::Control(run_id, control) => {
                 if let Some(request) = self.runs.request(run_id, control) {
-                    self.run_control(request.run_id, request.revision, request.control, cx);
+                    self.run_control(request, cx);
                 }
             }
             AgentRunAction::ConfirmControl => {
                 if let Some(request) = self.runs.confirm() {
-                    self.run_control(request.run_id, request.revision, request.control, cx);
+                    self.run_control(request, cx);
                 }
             }
             AgentRunAction::DismissConfirm => self.runs.cancel_confirm(),
@@ -594,13 +580,12 @@ impl AgentsView {
             return;
         }
         let work = self.backend.load();
-        self.run(
+        let job = FlowJob::pending(
             copy::JOB_LOADING_FLOWS,
             copy::FLOWS_LOAD_FAILED,
             copy::FLOWS_LOAD_GROUP,
-            work,
-            cx,
         );
+        self.run(job, work, cx);
     }
 
     fn flow_job<T: 'static>(
@@ -646,16 +631,9 @@ impl AgentsView {
         .detach();
     }
 
-    fn run(
-        &mut self,
-        label: &'static str,
-        failure: &'static str,
-        group: &'static str,
-        work: RuntimeFuture<FlowListing>,
-        cx: &mut Context<Self>,
-    ) {
+    fn run(&mut self, job: FlowJob, work: RuntimeFuture<FlowListing>, cx: &mut Context<Self>) {
         self.flow_job(
-            FlowJob::pending(label, failure, group),
+            job,
             work,
             |view, listing, cx| {
                 if let Some(id) = view.model.apply(listing) {
@@ -822,13 +800,7 @@ impl AgentsView {
             return;
         }
         let work = self.backend.create(self.model.text(FlowField::NewName).to_owned());
-        self.run(
-            copy::JOB_CREATING_FLOW,
-            copy::FLOWS_CREATE_FAILED,
-            copy::FLOWS_ACTION_GROUP,
-            work,
-            cx,
-        );
+        self.run(FlowJob::action(copy::JOB_CREATING_FLOW, copy::FLOWS_CREATE_FAILED), work, cx);
     }
 
     fn submit_import(&mut self, cx: &mut Context<Self>) {
@@ -836,13 +808,7 @@ impl AgentsView {
             return;
         }
         let work = self.backend.import_yaml(self.model.text(FlowField::ImportText).to_owned());
-        self.run(
-            copy::JOB_IMPORTING_FLOW,
-            copy::FLOWS_IMPORT_FAILED,
-            copy::FLOWS_ACTION_GROUP,
-            work,
-            cx,
-        );
+        self.run(FlowJob::action(copy::JOB_IMPORTING_FLOW, copy::FLOWS_IMPORT_FAILED), work, cx);
     }
 
     fn pick_import(&mut self, cx: &mut Context<Self>) {
@@ -998,9 +964,7 @@ impl AgentsView {
             FlowAction::Duplicate(id) => {
                 let work = self.backend.duplicate(id);
                 self.run(
-                    copy::JOB_DUPLICATING_FLOW,
-                    copy::FLOWS_DUPLICATE_FAILED,
-                    copy::FLOWS_ACTION_GROUP,
+                    FlowJob::action(copy::JOB_DUPLICATING_FLOW, copy::FLOWS_DUPLICATE_FAILED),
                     work,
                     cx,
                 );
@@ -1012,7 +976,7 @@ impl AgentsView {
                     (copy::JOB_RESTORING_FLOW, copy::FLOWS_RESTORE_FAILED)
                 };
                 let work = self.backend.set_archived(id, archived);
-                self.run(label, failure, copy::FLOWS_ACTION_GROUP, work, cx);
+                self.run(FlowJob::action(label, failure), work, cx);
             }
         }
         cx.notify();
@@ -1215,13 +1179,7 @@ impl Render for AgentsView {
                     .min_h_0()
                     .child(
                         row()
-                            .child(agent_run_list(
-                                &self.runs,
-                                now,
-                                &on_run_action,
-                                &run_search,
-                                width,
-                            ))
+                            .child(agent_run_list(&self.runs, &on_run_action, &run_search, width))
                             .child(split_gutter(Some(rail_handle)))
                             .child(agent_run_inspector(
                                 &self.runs,

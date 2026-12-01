@@ -48,6 +48,10 @@ impl FlowJob {
         Self { label, failure, group, pending: true }
     }
 
+    pub fn action(label: &'static str, failure: &'static str) -> Self {
+        Self::pending(label, failure, copy::FLOWS_ACTION_GROUP)
+    }
+
     pub fn quiet(label: &'static str, failure: &'static str, group: &'static str) -> Self {
         Self { label, failure, group, pending: false }
     }

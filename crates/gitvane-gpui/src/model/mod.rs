@@ -138,9 +138,9 @@ pub use agent_metrics::{
     DayRow, KindRow, MetricsReady, MetricsView, Share, TILE_LABELS, metrics_view,
 };
 pub use agent_runs::{
-    AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, DETAIL_TAB_CONSOLE,
-    DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunFact, RunFlowLink, RunGroup,
-    RunGroupView, RunRow, Selection,
+    AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, ControlRequest, DETAIL_TAB_CONSOLE,
+    DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
+    run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
 };
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_KINDS,

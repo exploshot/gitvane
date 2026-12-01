@@ -20,17 +20,10 @@ impl AgentsView {
 
     pub(super) fn environment_panels(&self, cx: &mut Context<Self>) -> Vec<DetailPanel> {
         let handler = self.environment_handler(cx);
+        let environment = agent_environment_panel(&self.environment, &handler);
         vec![
-            DetailPanel {
-                id: DETAIL_TAB_ENVIRONMENT,
-                label: copy::AGENT_DETAIL_ENVIRONMENT,
-                body: agent_environment_panel(&self.environment, &handler),
-            },
-            DetailPanel {
-                id: DETAIL_TAB_POOL,
-                label: copy::AGENT_DETAIL_POOL,
-                body: agent_pool_panel(&self.environment),
-            },
+            (DETAIL_TAB_ENVIRONMENT, copy::AGENT_DETAIL_ENVIRONMENT, environment),
+            (DETAIL_TAB_POOL, copy::AGENT_DETAIL_POOL, agent_pool_panel(&self.environment)),
         ]
     }
 

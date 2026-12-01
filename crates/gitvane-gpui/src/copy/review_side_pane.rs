@@ -52,7 +52,34 @@ pub fn review_confidence(percent: u8) -> String {
 }
 pub const JOB_LOADING_CHECK_LOG: &str = "Loading the check log";
 pub const REVIEW_CHECK_LOG_FAILED: &str = "Could not load the check log";
-pub const REVIEW_CHECK_LOG_BACK: &str = "Back to checks";
+pub const REVIEW_CHECK_LOG_CLOSE: &str = "Close the check log";
+pub const REVIEW_CHECK_LOG_PREVIOUS_ERROR: &str = "Previous error";
+pub const REVIEW_CHECK_LOG_NEXT_ERROR: &str = "Next error";
+pub const REVIEW_CHECK_LOG_TIMESTAMPS: &str = "Timestamps";
+pub const REVIEW_CHECK_LOG_WRAP: &str = "Wrap";
+pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
+pub const REVIEW_CHECK_LOG_EXPAND_ALL: &str = "Expand all";
+pub const REVIEW_CHECK_LOG_OUTLINE: &str = "Groups";
+pub const REVIEW_CHECK_LOG_NO_ERRORS: &str = "No errors";
+pub const REVIEW_CHECK_LOG_SANITISED: &str = "ANSI colours \u{b7} control characters stripped";
+pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
+    match rank {
+        Some(at) => format!("Error {} of {total}", at + 1),
+        None => format!("{total} errors"),
+    }
+}
+pub fn review_check_log_lines(count: usize) -> String {
+    format!("{count} lines")
+}
+pub fn review_check_log_group_errors(count: usize) -> String {
+    format!("{count} errors")
+}
+pub fn review_check_log_fetched(label: &str) -> String {
+    format!("Fetched {label}")
+}
+pub fn review_check_log_runner(runner: &str) -> String {
+    format!("Runner {runner}")
+}
 pub const REVIEW_CHECK_LOG_TRUNCATED: &str = "The log was cut at the size limit";
 pub const REVIEW_CHECK_LOG_EMPTY: &str = "This check produced no log output";
 pub const REVIEW_CHECK_LOG_FIND: &str = "Find";

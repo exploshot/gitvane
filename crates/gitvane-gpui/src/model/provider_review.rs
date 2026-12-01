@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+use chrono::DateTime;
 use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
@@ -98,6 +99,7 @@ pub struct ReviewCheck {
     pub workflow: Option<SharedString>,
     pub url: Option<String>,
     pub outdated: bool,
+    pub duration: Option<SharedString>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -802,6 +804,13 @@ fn check_state_of(check: &ProviderCheck) -> ReviewCheckState {
     }
 }
 
+fn check_duration(check: &ProviderCheck) -> Option<SharedString> {
+    let started = DateTime::parse_from_rfc3339(check.started_at.as_deref()?).ok()?;
+    let completed = DateTime::parse_from_rfc3339(check.completed_at.as_deref()?).ok()?;
+    let elapsed = completed.signed_duration_since(started).to_std().ok()?;
+    Some(SharedString::from(copy::elapsed_label(elapsed)))
+}
+
 fn check_rows<'a>(
     checks: impl Iterator<Item = &'a ProviderCheck>,
     head_oid: &str,
@@ -814,6 +823,7 @@ fn check_rows<'a>(
             workflow: check.workflow.clone().map(SharedString::from),
             url: check.web_url.clone(),
             outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
+            duration: check_duration(check),
         })
         .collect();
     rows.sort_by(|left, right| {

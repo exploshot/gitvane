@@ -37,6 +37,9 @@ actions!(
         ShowPullRequests,
         ShowAgents,
         ReviewNextFile,
+        ReviewNextCheckError,
+        ReviewPreviousCheckError,
+        ReviewToggleCheckWrap,
         ReviewPreviousFile,
         ReviewShowFiles,
         ReviewShowConstellation,
@@ -344,7 +347,7 @@ const fn fixed_key<A: Action + Default>(
     ReviewFixedKey { id, keys, label, action: action_of::<A> }
 }
 
-static REVIEW_FIXED_KEYS: [ReviewFixedKey; 5] = [
+static REVIEW_FIXED_KEYS: [ReviewFixedKey; 8] = [
     fixed_key::<ReviewNextStack>("next-stack", &["}"], copy::SHORTCUT_REVIEW_NEXT_STACK_LABEL),
     fixed_key::<ReviewPreviousStack>(
         "previous-stack",
@@ -354,6 +357,21 @@ static REVIEW_FIXED_KEYS: [ReviewFixedKey; 5] = [
     fixed_key::<ReviewToggleNode>("toggle-node", &["t"], copy::SHORTCUT_REVIEW_TOGGLE_NODE_LABEL),
     fixed_key::<ReviewFit>("fit", &["0", "f"], copy::SHORTCUT_REVIEW_FIT_LABEL),
     fixed_key::<ReviewMarkRead>("mark-read", &["m"], copy::SHORTCUT_REVIEW_MARK_READ_LABEL),
+    fixed_key::<ReviewNextCheckError>(
+        "next-check-error",
+        &["e"],
+        copy::SHORTCUT_REVIEW_NEXT_CHECK_ERROR_LABEL,
+    ),
+    fixed_key::<ReviewPreviousCheckError>(
+        "previous-check-error",
+        &["shift-e"],
+        copy::SHORTCUT_REVIEW_PREVIOUS_CHECK_ERROR_LABEL,
+    ),
+    fixed_key::<ReviewToggleCheckWrap>(
+        "toggle-check-wrap",
+        &["w"],
+        copy::SHORTCUT_REVIEW_TOGGLE_CHECK_WRAP_LABEL,
+    ),
 ];
 
 static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {

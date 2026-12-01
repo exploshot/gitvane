@@ -27,10 +27,6 @@ pub fn model_family(tool: AccountToolKind) -> &'static str {
     }
 }
 
-pub fn model_family_for_cli(cli: AgentCli) -> String {
-    model_family(tool_for_cli(cli)).to_owned()
-}
-
 pub fn model_accounts_for_tool(tool: AccountToolKind) -> Vec<String> {
     vec![model_family(tool).to_owned()]
 }

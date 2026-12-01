@@ -15,6 +15,7 @@ use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
+use super::pr_list_query::{PrListQuery, RowFacts};
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
@@ -32,8 +33,8 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 
 pub const SEARCH_WALK_MAX_PAGES: u32 = 8;
 
-fn search_budget(query: &str, state: PullRequestStateFilter) -> u32 {
-    if query.is_empty() && !state.is_client_side() { 0 } else { SEARCH_WALK_MAX_PAGES }
+fn search_budget(has_free_text: bool, state: PullRequestStateFilter) -> u32 {
+    if !has_free_text && !state.is_client_side() { 0 } else { SEARCH_WALK_MAX_PAGES }
 }
 
 fn count_text(count: usize, partial: bool) -> String {
@@ -86,6 +87,8 @@ fn linked_row(
         .then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
     let decision = pull_request.review_decision.map(decision_pill);
     let ci = pull_request.display.ci_rollup.clone().map(ci_pill);
+    let detail = row_detail(pull_request, now_seconds);
+    let facts = RowFacts::of(pull_request, viewer, &detail);
     let size = pull_request.display.additions.zip(pull_request.display.deletions).map(
         |(additions, deletions)| {
             PillView::new(copy::pr_change_size(additions, deletions), BadgeTone::Neutral)
@@ -108,8 +111,9 @@ fn linked_row(
         repository_web_url: Some(repository.web_url.clone()),
         repository_can_write: Some(repository.can_write),
         head: row_head(pull_request),
-        detail: row_detail(pull_request, now_seconds),
+        detail,
         viewer: signals,
+        facts,
     })
 }
 
@@ -204,46 +208,16 @@ impl PullRequestStateFilter {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum PullRequestSort {
-    #[default]
-    NumberDesc,
-    NumberAsc,
-    TitleAsc,
-}
-
-impl PullRequestSort {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::NumberDesc => copy::REPO_PR_SORT_NUMBER_DESC,
-            Self::NumberAsc => copy::REPO_PR_SORT_NUMBER_ASC,
-            Self::TitleAsc => copy::REPO_PR_SORT_TITLE_ASC,
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::NumberDesc => Self::NumberAsc,
-            Self::NumberAsc => Self::TitleAsc,
-            Self::TitleAsc => Self::NumberDesc,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestFilter {
     pub query: String,
-    needle: String,
+    pub parsed: PrListQuery,
     pub state: PullRequestStateFilter,
-    pub sort: PullRequestSort,
 }
 
 impl PullRequestFilter {
     fn matches(&self, row: &PullRequestRowView) -> bool {
-        let needle = &self.needle;
-        self.state.admits(row)
-            && (row.title.to_lowercase().contains(needle)
-                || row.author.as_ref().is_some_and(|author| author.to_lowercase().contains(needle)))
+        self.state.admits(row) && self.parsed.admits(&row.facts, &row.viewer)
     }
 }
 
@@ -293,11 +267,7 @@ impl LinkedView {
     pub fn visible(&self, filter: &PullRequestFilter) -> Vec<&PullRequestRowView> {
         let mut rows: Vec<&PullRequestRowView> =
             self.rows.iter().filter(|row| filter.matches(row)).collect();
-        match filter.sort {
-            PullRequestSort::NumberDesc => rows.sort_by_key(|row| std::cmp::Reverse(row.number)),
-            PullRequestSort::NumberAsc => rows.sort_by_key(|row| row.number),
-            PullRequestSort::TitleAsc => rows.sort_by_cached_key(|row| row.title.to_lowercase()),
-        }
+        filter.parsed.sort(&mut rows, |row| &row.facts);
         rows
     }
 }
@@ -322,7 +292,6 @@ pub enum RepositoryPullRequestsAction {
     RefreshCi,
     EditLocal(LocalPullRequestField, String),
     SetStateFilter(PullRequestStateFilter),
-    CycleSort,
     CreateLocal,
     CancelLocal,
     SetLocalMenu(Option<LocalPullRequestField>),
@@ -406,8 +375,9 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn set_query(&mut self, query: String) {
-        self.filter.needle = query.to_lowercase();
-        self.search_pages_left = search_budget(&query, self.filter.state);
+        self.filter.parsed = PrListQuery::parse(&query);
+        self.search_pages_left =
+            search_budget(self.filter.parsed.has_free_text(), self.filter.state);
         self.page_failed = false;
         self.filter.query = query;
         self.retain_selection();
@@ -440,7 +410,7 @@ impl RepositoryPullRequestsModel {
             self.ci = None;
             self.page_failed = false;
         }
-        self.search_pages_left = search_budget(&self.filter.query, state);
+        self.search_pages_left = search_budget(self.filter.parsed.has_free_text(), state);
         self.page_failed = false;
         self.refresh_counts();
         if !changed {
@@ -469,10 +439,6 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|account| (account.connection_id.clone(), account.login.clone()))
             .collect();
-    }
-
-    pub fn cycle_sort(&mut self) {
-        self.filter.sort = self.filter.sort.next();
     }
 
     pub fn deselect(&mut self) {
@@ -704,7 +670,8 @@ impl RepositoryPullRequestsModel {
             }
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
-        self.search_pages_left = search_budget(&self.filter.query, self.filter.state);
+        self.search_pages_left =
+            search_budget(self.filter.parsed.has_free_text(), self.filter.state);
         self.refresh_counts();
         self.retain_selection();
         Ok(())
@@ -802,7 +769,7 @@ impl RepositoryPullRequestsModel {
             && !view.paging
             && !view.loading
             && !self.page_failed
-            && ((self.filter.query.is_empty() && !self.filter.state.is_client_side())
+            && ((!self.filter.parsed.has_free_text() && !self.filter.state.is_client_side())
                 || self.search_pages_left > 0)
     }
 

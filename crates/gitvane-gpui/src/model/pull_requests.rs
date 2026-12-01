@@ -15,6 +15,7 @@ use shared_types::pull_request_ipc::{
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::TooltipCard;
+use crate::model::pr_list_query::RowFacts;
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 use crate::model::{FilterChip, ReviewTarget};
@@ -251,6 +252,7 @@ pub struct PullRequestRowView {
     pub head: Option<PullRequestHead>,
     pub detail: PullRequestRowDetail,
     pub viewer: ViewerSignals,
+    pub facts: RowFacts,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -404,6 +406,7 @@ pub(super) fn row_view(
         }
     };
     let inbox = &row.inbox_row;
+    let detail = row_detail(&inbox.pull_request, now_seconds);
     PullRequestRowView {
         key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
         connection_id: inbox.connection_id.clone(),
@@ -421,7 +424,8 @@ pub(super) fn row_view(
         repository_web_url: row.repository_web_url.clone(),
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
-        detail: row_detail(&inbox.pull_request, now_seconds),
+        facts: RowFacts::of(&inbox.pull_request, None, &detail),
+        detail,
         viewer: ViewerSignals::default(),
     }
 }

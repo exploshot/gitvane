@@ -87,9 +87,6 @@ pub const REPO_PR_STATE_CLOSED: &str = "Closed";
 pub const REPO_PR_STATE_MERGED: &str = "Merged";
 pub const REPO_PR_STATE_LOCKED: &str = "Locked";
 pub const REPO_PR_STATE_ALL: &str = "All";
-pub const REPO_PR_SORT_NUMBER_DESC: &str = "Sort: Newest number";
-pub const REPO_PR_SORT_NUMBER_ASC: &str = "Sort: Oldest number";
-pub const REPO_PR_SORT_TITLE_ASC: &str = "Sort: Title A-Z";
 pub const REPO_PR_FILTERED_OUT: &str = "No pull requests match your search.";
 pub const REPO_PR_FILTERED_OUT_DETAIL: &str =
     "Clear the search field or choose a different filter.";

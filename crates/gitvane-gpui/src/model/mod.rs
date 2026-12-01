@@ -77,6 +77,7 @@ mod multiplan_panel;
 mod node_canvas;
 mod operations;
 mod ownership_gaps;
+mod pr_list_query;
 mod preview_comparison;
 mod preview_runtime;
 mod provider_card;
@@ -362,6 +363,9 @@ pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
     ownership_window_start,
 };
+pub use pr_list_query::{
+    CiBucket, PrListQuery, PrListSort, QueryTerm, ReviewBucket, RowFacts, TermKey, Validity,
+};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
@@ -417,10 +421,9 @@ pub use repository_commands::{
     policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
-    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PullRequestFilter, PullRequestSort,
-    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome,
-    needs_sync, sync_outcome,
+    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PullRequestFilter, PullRequestStateFilter,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
+    SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome, needs_sync, sync_outcome,
 };
 pub use repository_settings::{
     DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,

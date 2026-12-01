@@ -38,6 +38,7 @@ use crate::contract::{
 use crate::github_graphql::{
     PullRequestInboxPage, PullRequestSyncPage, ReadQuery, pull_request_hover_review,
     pull_request_inbox_page, pull_request_review_threads, pull_request_sync_page,
+    review_thread_comments,
 };
 use crate::wire::invalid;
 use backoff::{
@@ -224,6 +225,7 @@ const REQUEST_NOT_ENCODABLE: &str = "provider request could not be encoded";
 const RESPONSE_NOT_DECODABLE: &str = "provider response could not be decoded";
 const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
 const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
+const THREAD_ID_FIELD: &str = "review thread id";
 const REVIEW_THREADS_PAGE_SIZE: usize = 50;
 const REVIEW_THREAD_COMMENTS_PAGE_SIZE: usize = 100;
 const GITLAB_REVIEWERS_OPERATION: &str = "GitLabMergeRequestReviewerStates";
@@ -284,6 +286,40 @@ impl GitHubHoverReviewRequest {
     }
 }
 
+fn checked_cursor(cursor: &str) -> Result<String> {
+    if cursor.is_empty()
+        || cursor.len() > crate::contract::sync::MAX_SYNC_CURSOR_BYTES
+        || !cursor.is_ascii()
+        || cursor.chars().any(char::is_control)
+    {
+        return Err(invalid(INVALID_SYNC_CURSOR));
+    }
+    Ok(cursor.to_owned())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubThreadCommentsRequest {
+    thread_id: String,
+    cursor: String,
+}
+
+impl GitHubThreadCommentsRequest {
+    pub(crate) fn new(thread_id: &str, cursor: &str) -> Result<Self> {
+        Ok(Self {
+            thread_id: crate::github_mutations::node_id(thread_id, THREAD_ID_FIELD)?,
+            cursor: checked_cursor(cursor)?,
+        })
+    }
+
+    pub(crate) fn variables(&self) -> Result<review_thread_comments::Variables> {
+        Ok(review_thread_comments::Variables {
+            thread_id: self.thread_id.clone(),
+            cursor: Some(self.cursor.clone()),
+            comment_size: to_graphql_int(REVIEW_THREAD_COMMENTS_PAGE_SIZE)?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubReviewThreadsRequest {
     repository: GitHubSyncRequest,
@@ -319,19 +355,7 @@ impl GitHubSyncRequest {
         if name.is_empty() || name.len() > max_segment || name.chars().any(char::is_control) {
             return Err(invalid(INVALID_NAME));
         }
-        let cursor = match cursor {
-            Some(c) => {
-                if c.is_empty()
-                    || c.len() > crate::contract::sync::MAX_SYNC_CURSOR_BYTES
-                    || !c.is_ascii()
-                    || c.chars().any(char::is_control)
-                {
-                    return Err(invalid(INVALID_SYNC_CURSOR));
-                }
-                Some(c.to_owned())
-            }
-            None => None,
-        };
+        let cursor = cursor.map(checked_cursor).transpose()?;
         Ok(Self { owner: owner.to_owned(), name: name.to_owned(), cursor, open_only: false })
     }
 

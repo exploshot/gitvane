@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
 use crate::contract::{
     dto::{ReviewComment, ReviewSummary, ReviewVerdict},
@@ -12,16 +12,32 @@ use crate::github::{
     GithubAdapter, borrow_path, login_or_ghost, page_query, parse_comment, parse_review,
     positive_number,
 };
-use crate::github_graphql::PullRequestReviewThreads;
+use crate::github_graphql::{
+    PullRequestReviewThreads, ReviewThreadComments, review_thread_comments,
+};
 use crate::github_review_comment::{
     GithubCommentDetail, GithubReviewComment, GithubReviewThread, GithubThreadDetail, RawThread,
     raw_comment,
 };
-use crate::transport::{GitHubReviewThreadsRequest, pagination::PageCursor};
+use crate::transport::{
+    GitHubReviewThreadsRequest, GitHubThreadCommentsRequest, pagination::PageCursor,
+};
 use crate::wire;
 
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for review threads";
 const MAX_CONVERSATION_PAGES: usize = 100;
+const GITHUB_PROVIDER: &str = "github";
+const THREADS_SUBJECT: &str = "review threads";
+const THREAD_COMMENTS_SUBJECT: &str = "review thread comments";
+const CONVERSATION_PAGES_SUBJECT: &str = "conversation pages";
+const THREAD_NODE_FIELD: &str = "thread";
+
+fn truncated(subject: &str, retrieved: usize) -> Error {
+    Error::Provider {
+        provider: GITHUB_PROVIDER.to_owned(),
+        detail: format!("conversation truncated: {subject} stopped after {retrieved} items"),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubConversation {
@@ -101,14 +117,21 @@ impl GithubAdapter {
             for node in nodes {
                 let thread = node.ok_or_else(|| wire::rejected("reviewThreads.nodes"))?;
                 let comments = thread.comments;
-                if comments.page_info.has_next_page {
-                    return Err(wire::rejected("review thread comments"));
-                }
                 let mut raw_comments = Vec::new();
                 for comment in comments.nodes.ok_or_else(|| wire::rejected("comments.nodes"))? {
                     let comment = comment.ok_or_else(|| wire::rejected("comments.nodes"))?;
                     raw_comments.push(raw_comment!(comment));
                 }
+                let comments_cursor = if comments.page_info.has_next_page {
+                    Some(
+                        comments
+                            .page_info
+                            .end_cursor
+                            .ok_or_else(|| wire::rejected("comments.endCursor"))?,
+                    )
+                } else {
+                    None
+                };
                 let raw = RawThread {
                     id: thread.id,
                     resolved: thread.is_resolved,
@@ -124,9 +147,10 @@ impl GithubAdapter {
                     can_reply: thread.viewer_can_reply,
                     can_resolve: thread.viewer_can_resolve,
                     can_unresolve: thread.viewer_can_unresolve,
+                    comments_cursor,
                     comments: raw_comments,
                 };
-                threads.push(raw.into_thread()?);
+                threads.push(self.complete_thread_comments(raw).await?.into_thread()?);
             }
             if !connection.page_info.has_next_page {
                 return Ok(threads);
@@ -140,7 +164,47 @@ impl GithubAdapter {
             }
             cursor = Some(next);
         }
-        Err(wire::rejected("reviewThreads"))
+        Err(truncated(THREADS_SUBJECT, threads.len()))
+    }
+
+    async fn complete_thread_comments(&self, mut thread: RawThread) -> Result<RawThread> {
+        let mut seen = HashSet::new();
+        for _ in 0..MAX_CONVERSATION_PAGES {
+            let Some(cursor) = thread.comments_cursor.take() else {
+                return Ok(thread);
+            };
+            if !seen.insert(cursor.clone()) {
+                return Err(wire::rejected("review thread comments cursor"));
+            }
+            let request = GitHubThreadCommentsRequest::new(&thread.id, &cursor)?;
+            let data = self
+                .client()
+                .execute_github_query::<ReviewThreadComments>(request.variables()?)
+                .await?;
+            let node = data.node.ok_or_else(|| wire::rejected(THREAD_NODE_FIELD))?;
+            let review_thread_comments::ReviewThreadCommentsNodeOn::PullRequestReviewThread(found) =
+                node.on
+            else {
+                return Err(wire::rejected(THREAD_NODE_FIELD));
+            };
+            let comments = found.comments;
+            for comment in comments.nodes.ok_or_else(|| wire::rejected("comments.nodes"))? {
+                let comment = comment.ok_or_else(|| wire::rejected("comments.nodes"))?;
+                thread.comments.push(raw_comment!(comment));
+            }
+            if comments.page_info.has_next_page {
+                thread.comments_cursor = Some(
+                    comments
+                        .page_info
+                        .end_cursor
+                        .ok_or_else(|| wire::rejected("comments.endCursor"))?,
+                );
+            }
+        }
+        if thread.comments_cursor.is_none() {
+            return Ok(thread);
+        }
+        Err(truncated(THREAD_COMMENTS_SUBJECT, thread.comments.len()))
     }
 
     async fn collect_pages<T>(
@@ -161,7 +225,7 @@ impl GithubAdapter {
                 None => return Ok(items),
             }
         }
-        Err(wire::rejected("conversation pages"))
+        Err(truncated(CONVERSATION_PAGES_SUBJECT, items.len()))
     }
 }
 

@@ -183,6 +183,7 @@ pub(crate) struct RawThread {
     pub can_reply: bool,
     pub can_resolve: bool,
     pub can_unresolve: bool,
+    pub comments_cursor: Option<String>,
     pub comments: Vec<RawComment>,
 }
 

@@ -17,6 +17,7 @@ impl ReadQuery for PullRequestHoverReview {}
 impl ReadQuery for PullRequestSyncPage {}
 impl ReadQuery for PullRequestInboxPage {}
 impl ReadQuery for PullRequestReviewThreads {}
+impl ReadQuery for ReviewThreadComments {}
 
 #[derive(GraphQLQuery)]
 #[graphql(
@@ -151,3 +152,11 @@ pub(crate) struct PullRequestInboxPage;
     )
 )]
 pub(crate) struct PullRequestReviewThreads;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/review_thread_comments.graphql",
+    extern_enums("CommentAuthorAssociation", "ReactionContent", "PullRequestReviewState")
+)]
+pub(crate) struct ReviewThreadComments;

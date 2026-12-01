@@ -112,7 +112,7 @@ fn invalid_input(field: &str) -> Error {
         .with_dispatch_phase(DispatchPhase::PreSend)
 }
 
-fn node_id(raw: &str, field: &str) -> Result<String> {
+pub(crate) fn node_id(raw: &str, field: &str) -> Result<String> {
     let valid = !raw.is_empty()
         && raw.len() <= MAX_NODE_ID_BYTES
         && raw

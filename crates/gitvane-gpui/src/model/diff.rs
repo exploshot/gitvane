@@ -13,8 +13,9 @@ use super::detail::StatusCode;
 use crate::copy;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
 use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
+use crate::model::diff_threads::weave_threads;
 use crate::model::file_tree::PATH_SEPARATOR;
-use crate::model::{ConsequenceView, LoadGate, ManagementConfirmation};
+use crate::model::{ConsequenceView, LoadGate, ManagementConfirmation, ReviewThread, ThreadBlock};
 use crate::theme;
 
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
@@ -151,6 +152,8 @@ pub enum DiffRow {
     Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
     Binary,
     ImageSlice { slice: usize, before: Option<String>, after: Option<String> },
+    Thread { slice: usize, block: Arc<ThreadBlock> },
+    OutdatedHeading { count: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -600,6 +603,8 @@ pub struct DiffModel {
     chosen: HashMap<(usize, usize), BTreeSet<u32>>,
     contexts: Vec<Option<Vec<ContextGap>>>,
     context_token: u64,
+    threads: Vec<ReviewThread>,
+    flipped_threads: BTreeSet<usize>,
 }
 
 impl Default for DiffModel {
@@ -618,6 +623,8 @@ impl Default for DiffModel {
             chosen: HashMap::new(),
             contexts: Vec::new(),
             context_token: 0,
+            threads: Vec::new(),
+            flipped_threads: BTreeSet::new(),
         }
     }
 }
@@ -720,7 +727,7 @@ impl DiffModel {
                     .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
                     .collect();
                 self.contexts = files.iter().map(initial_gaps).collect();
-                self.rows = flatten(&files, &self.contexts, self.layout, self.anchoring);
+                self.rows = self.laid_out(&files);
                 self.files = files;
                 self.chosen.clear();
                 self.status = DiffStatus::Ready;
@@ -796,8 +803,26 @@ impl DiffModel {
         self.ignore_whitespace = !self.ignore_whitespace;
     }
 
+    fn laid_out(&self, files: &[DiffFile]) -> Vec<DiffRow> {
+        let rows = flatten(files, &self.contexts, self.layout, self.anchoring);
+        weave_threads(rows, files, &self.threads, &self.flipped_threads)
+    }
+
+    pub fn set_threads(&mut self, threads: Vec<ReviewThread>) {
+        self.threads = threads;
+        self.flipped_threads.clear();
+        self.reflow();
+    }
+
+    pub fn toggle_thread(&mut self, thread: usize) {
+        if !self.flipped_threads.remove(&thread) {
+            self.flipped_threads.insert(thread);
+        }
+        self.reflow();
+    }
+
     fn reflow(&mut self) {
-        self.rows = flatten(&self.files, &self.contexts, self.layout, self.anchoring);
+        self.rows = self.laid_out(&self.files);
     }
 
     fn gap_mut(&mut self, file: usize, gap: usize) -> Option<&mut ContextGap> {
@@ -953,12 +978,10 @@ impl DiffModel {
         Some((self.hunk_rows().take_while(|row| *row <= top).count().max(1), total))
     }
 
-    pub fn line_row(&self, line: u32) -> Option<usize> {
-        self.rows.iter().position(|row| match row {
-            DiffRow::Unified(view) => view.new_lineno == Some(line),
-            DiffRow::Split { new: Some(view), .. } => view.new_lineno == Some(line),
-            _ => false,
-        })
+    pub fn thread_row(&self, thread: usize) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| matches!(row, DiffRow::Thread { block, .. } if block.id == thread))
     }
 
     pub fn locate_file(&self, title: &str) -> FileLocation {

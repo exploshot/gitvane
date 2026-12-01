@@ -32,6 +32,7 @@ mod diff;
 mod diff_context;
 mod diff_pane;
 mod diff_syntax;
+mod diff_threads;
 mod edge_router;
 mod engine;
 mod feedback;
@@ -113,6 +114,7 @@ mod stack_operation;
 mod stash_preview;
 mod tab_drag;
 mod tab_model;
+mod thread_anchor;
 pub mod times;
 mod tooltip;
 mod working_tree;
@@ -231,6 +233,7 @@ pub use diff_syntax::{
     Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
     syntax_ranges, text_runs, word_emphasis,
 };
+pub use diff_threads::ThreadBlock;
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
@@ -470,6 +473,7 @@ pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
 pub use stash_preview::{StashPart, StashPreview};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
+pub use thread_anchor::{HunkLine, ThreadAnchor, ThreadSlot, hunk_tail, parse_hunk, place};
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{
     ChangeCounts, HunkAction, SECTION_COUNT, WorkingEffect, WorkingGroup, WorkingMutation,

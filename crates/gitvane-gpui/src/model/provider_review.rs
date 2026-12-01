@@ -25,9 +25,9 @@ use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::review_drafts::line_in;
 use crate::model::{
-    Anchoring, CardNote, DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate,
-    MarkChange, PillView, PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, StatusCode,
-    state_pill,
+    Anchoring, CardNote, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine, LineCounts,
+    LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks, ReviewMarksSnapshot,
+    StatusCode, ThreadAnchor, parse_hunk, place, state_pill,
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
@@ -90,6 +90,8 @@ pub struct ReviewThread {
     pub path: Option<String>,
     pub line: Option<u64>,
     pub outdated: bool,
+    pub anchor: Option<ThreadAnchor>,
+    pub hunk: Option<Vec<HunkLine>>,
     pub comments: Vec<ReviewThreadComment>,
 }
 
@@ -354,21 +356,12 @@ impl ProviderReviewModel {
         let Some(path) = thread.path.clone() else {
             return Ok(None);
         };
-        let line = thread.line;
         let file =
             self.files.iter().position(|file| file.path == path).ok_or_else(|| {
                 Error::Validation { reason: copy::review_thread_file_missing(&path) }
             })?;
         self.select(file)?;
-        match line {
-            Some(line) => {
-                let line = u32::try_from(line).map_err(|_| Error::Validation {
-                    reason: copy::REVIEW_COUNT_INVALID.to_owned(),
-                })?;
-                Ok(self.diff.line_row(line))
-            }
-            None => Ok(None),
-        }
+        Ok(self.diff.thread_row(index))
     }
 
     pub fn target(&self) -> &ReviewTarget {
@@ -548,8 +541,7 @@ impl ProviderReviewModel {
 
     pub fn begin(&mut self) -> u64 {
         self.failed = false;
-        self.threads = Vec::new();
-        self.threads_status = ReviewThreadsStatus::Loading;
+        self.set_threads(Vec::new(), ReviewThreadsStatus::Loading);
         self.gate.begin()
     }
 
@@ -564,16 +556,21 @@ impl ProviderReviewModel {
 
     pub fn apply_comments(&mut self, generation: u64, page: &ProviderCommentPage) {
         if let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) {
-            self.threads = thread_rows(&page.items, &request.head_oid);
-            self.threads_status = ReviewThreadsStatus::Loaded;
+            let threads = thread_rows(&page.items, &request.head_oid);
+            self.set_threads(threads, ReviewThreadsStatus::Loaded);
         }
+    }
+
+    fn set_threads(&mut self, threads: Vec<ReviewThread>, status: ReviewThreadsStatus) {
+        self.diff.set_threads(threads.clone());
+        self.threads = threads;
+        self.threads_status = status;
     }
 
     pub fn fail_comments(&mut self, generation: u64) -> bool {
         let admitted = self.gate.admits(generation);
         if admitted {
-            self.threads = Vec::new();
-            self.threads_status = ReviewThreadsStatus::Failed;
+            self.set_threads(Vec::new(), ReviewThreadsStatus::Failed);
         }
         admitted
     }
@@ -811,7 +808,8 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
             let resolved = std::iter::once(head)
                 .chain(group.replies.iter().copied())
                 .any(|comment| comment.resolved == Some(true));
-            let outdated = head.head_oid.as_deref().is_some_and(|oid| oid != head_oid);
+            let outdated = head.outdated == Some(true)
+                || head.head_oid.as_deref().is_some_and(|oid| oid != head_oid);
             let state = if head.path.is_none() {
                 ReviewThreadState::Conversation
             } else if resolved {
@@ -831,6 +829,8 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 path: head.path.clone(),
                 line: head.line,
                 outdated,
+                anchor: place(head, outdated),
+                hunk: head.diff_hunk.as_deref().and_then(parse_hunk),
                 comments: std::iter::once(head)
                     .chain(group.replies.iter().copied())
                     .map(thread_comment)

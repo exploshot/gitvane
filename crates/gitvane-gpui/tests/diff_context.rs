@@ -252,6 +252,7 @@ impl Render for GapHost {
             on_hunk_step: &hunk_step,
             dependencies: None,
             agent_markers: None,
+            on_thread: None,
         };
         let layout: LayoutAction = Rc::new(|_, _| {});
         div().h(px(VIEWPORT_PX)).flex().flex_col().child(diff_viewer(&props, &layout))

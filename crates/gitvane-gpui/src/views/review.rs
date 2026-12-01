@@ -29,7 +29,7 @@ use crate::model::{
 };
 use crate::model::{CardNote, CardRows, LineAnchor};
 use crate::molecules::{
-    CardReview, GapAction, hovercard_host, keyed_hover, preview_runtime_hovercard,
+    CardReview, GapAction, ThreadAction, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, DiffViewer, FocusAction,
@@ -1067,6 +1067,11 @@ impl ReviewView {
         }
     }
 
+    fn toggle_thread(&mut self, id: usize, cx: &mut Context<Self>) {
+        self.model.diff_mut().toggle_thread(id);
+        cx.notify();
+    }
+
     fn load_ci(&mut self, cx: &mut Context<Self>) {
         if self.ci.is_some() {
             return;
@@ -1649,6 +1654,12 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.comment_on(anchor, cx))
             })
         };
+        let on_thread: ThreadAction = {
+            let entity = entity.clone();
+            Rc::new(move |id: usize, cx: &mut App| {
+                entity.update(cx, |view, cx| view.toggle_thread(id, cx))
+            })
+        };
         let diff = diff_viewer(
             &DiffViewer {
                 model: self.model.diff(),
@@ -1666,6 +1677,7 @@ impl Render for ReviewView {
                 on_hunk_step: &on_hunk_step,
                 dependencies: None,
                 agent_markers: None,
+                on_thread: Some(&on_thread),
             },
             &on_layout,
         );

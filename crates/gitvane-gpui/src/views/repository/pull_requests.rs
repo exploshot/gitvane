@@ -3,34 +3,37 @@ use std::time::SystemTime;
 
 use gpui::{
     App, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, Window,
+    MouseDownEvent, ParentElement, Styled, Window,
 };
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind};
 
-use super::operations::push_failure;
+use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows};
 use crate::copy;
-use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_SEARCH_ID};
+use crate::element_ids::{
+    KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
+};
 use crate::jobs::retry_superseded;
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardMove, EscapeStep, HighlightStep, PreviewAction, PreviewSide, PullRequestBarAction,
+    CardMove, EscapeStep, HighlightStep, PrFacet, PreviewAction, PreviewSide, PullRequestBarAction,
     PullRequestBarEffect, PullRequestCommand, PullRequestKey, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
     sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, pr_query_box};
 use crate::organisms::{
-    PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
+    PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView, pr_facet_bar,
     pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
     repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
 use crate::theme;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
+use gpui_base::v_flex;
 
 impl RepositoryView {
     pub(super) fn pull_requests_action(
@@ -98,6 +101,19 @@ impl RepositoryView {
             RepositoryPullRequestsAction::SetQuery(query) => self.set_pull_request_query(query, cx),
             RepositoryPullRequestsAction::CloseSuggestions => {
                 self.repository_pull_requests.close_suggestions();
+            }
+            RepositoryPullRequestsAction::SetFacetMenu(facet) => {
+                self.repository_pull_requests.set_facet_menu(facet);
+                if facet.is_some_and(PrFacet::filterable) {
+                    self.focus_search(REPO_PR_FACET_FILTER_ID, cx);
+                }
+            }
+            RepositoryPullRequestsAction::ToggleFacet(option, value) => {
+                if self.repository_pull_requests.toggle_facet(option, &value) {
+                    self.walk_repository_pull_request_search(cx);
+                } else {
+                    push_note(&self.messages, copy::PR_FACET_EDIT_REFUSED, None, cx);
+                }
             }
         }
         cx.notify();
@@ -476,25 +492,33 @@ impl RepositoryView {
                     .map(|branch| branch.name.as_str())
                     .collect(),
             },
-            pr_query_box(
-                self.search_field(REPO_PR_SEARCH_ID),
-                model,
-                QueryBoxActions {
-                    pick: RepositoryPullRequestsAction::PickSuggestion,
-                    dismiss: RepositoryPullRequestsAction::CloseSuggestions,
-                    replace: |span, original, fix| RepositoryPullRequestsAction::ReplaceToken {
-                        span,
-                        original,
-                        fix,
+            v_flex()
+                .gap_2()
+                .child(pr_query_box(
+                    self.search_field(REPO_PR_SEARCH_ID),
+                    model,
+                    QueryBoxActions {
+                        pick: RepositoryPullRequestsAction::PickSuggestion,
+                        dismiss: RepositoryPullRequestsAction::CloseSuggestions,
+                        replace: |span, original, fix| RepositoryPullRequestsAction::ReplaceToken {
+                            span,
+                            original,
+                            fix,
+                        },
+                        remove: |span, original| RepositoryPullRequestsAction::RemoveTerm {
+                            span,
+                            original,
+                        },
+                        clear: RepositoryPullRequestsAction::SetQuery(String::new()),
                     },
-                    remove: |span, original| RepositoryPullRequestsAction::RemoveTerm {
-                        span,
-                        original,
-                    },
-                    clear: RepositoryPullRequestsAction::SetQuery(String::new()),
-                },
-                &handler,
-            ),
+                    &handler,
+                ))
+                .child(pr_facet_bar(
+                    model,
+                    self.search_field(REPO_PR_FACET_FILTER_ID),
+                    (&self.toolbar_focus, &**cx),
+                    &handler,
+                )),
             &handler,
         )
         .track_focus(&self.pull_requests_focus)

@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, mono_text,
+    ActionHandler, ButtonKind, FocusWire, TooltipExt, action_click, button, edit_action, mono_text,
     muted_text, pressable, scrolled_rows, secondary_button, section_title, status_dot, text_action,
     text_input, virtual_list,
 };
@@ -12,16 +12,18 @@ use crate::element_ids::{
     REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
     REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
     REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SHOW_ALL_ID, REPO_PR_SHOW_OPEN_ONLY_ID,
-    REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
+    REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_facet_id, repo_pr_facet_option_id,
+    repo_pr_state_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
-    NO_COUNTS, PullRequestFilter, PullRequestRowView, PullRequestStateFilter,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, open_only_query,
-    updated_ago,
+    NO_COUNTS, PrFacet, PullRequestFilter, PullRequestRowView, PullRequestStateFilter,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
+    SyncIndicator, open_only_query, updated_ago,
 };
 use crate::molecules::{
-    SelectState, empty_state, filter_tabs, labeled_input, panel_frame, pull_request_row, select_row,
+    FacetDropdown, FacetOptionItem, SelectState, adornment_element, empty_state, facet_dropdown,
+    filter_tabs, labeled_input, panel_frame, pull_request_row, select_row,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
@@ -392,4 +394,66 @@ pub fn repository_pull_requests_panel(
             Some(body) => body_content(body, view, search, on_action),
             None => unloaded(view.filter, search, on_action),
         })
+}
+
+pub fn pr_facet_bar(
+    model: &RepositoryPullRequestsModel,
+    filter_input: Div,
+    (ring, cx): FocusWire<'_>,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
+    let parsed = &model.filter().parsed;
+    let open = model.facet_open();
+    let mut filter_input = Some(filter_input);
+    h_flex().flex_wrap().items_center().gap_2().children(PrFacet::ALL.into_iter().enumerate().map(
+        |(index, facet)| {
+            let is_open = open == Some(facet);
+            let label = if facet.single_select() {
+                SharedString::from(format!("{}{}", copy::PR_FACET_SORT_PREFIX, parsed.sort.label()))
+            } else {
+                SharedString::from(facet.title())
+            };
+            let options = if is_open {
+                model
+                    .facet_options()
+                    .iter()
+                    .enumerate()
+                    .map(|(position, option)| FacetOptionItem {
+                        id: repo_pr_facet_option_id(index, position),
+                        label: SharedString::from(option.label.clone()),
+                        leading: option.adornment.as_ref().map(adornment_element),
+                        selected: option.selected,
+                        count: option.count,
+                        on_click: RepositoryPullRequestsAction::ToggleFacet(
+                            option.key,
+                            option.value.clone(),
+                        ),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let id = repo_pr_facet_id(index);
+            facet_dropdown(
+                FacetDropdown {
+                    id: id.clone(),
+                    label,
+                    title: facet.title(),
+                    badge: Some(parsed.active_count(facet))
+                        .filter(|count| !facet.single_select() && *count > 0),
+                    open: is_open,
+                    filter: (is_open && facet.filterable())
+                        .then(|| filter_input.take())
+                        .flatten()
+                        .map(IntoElement::into_any_element),
+                    options,
+                    empty: copy::PR_FACET_EMPTY,
+                    open_action: RepositoryPullRequestsAction::SetFacetMenu(Some(facet)),
+                    close_action: RepositoryPullRequestsAction::SetFacetMenu(None),
+                },
+                &ring.handle(&id, cx),
+                on_action,
+            )
+        },
+    ))
 }

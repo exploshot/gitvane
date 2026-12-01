@@ -8,8 +8,8 @@ use crate::element_ids::{
     CODE_SEARCH_INPUT_ID, CODE_SEARCH_PATH_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
     CONTEXT_PROMPT_ID, DEPENDENCIES_SEARCH_ID, GRAPH_FIND_ID, INSIGHTS_FROM_ID,
     INSIGHTS_THROUGH_ID, ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
-    JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, REPO_PR_SEARCH_ID, SIDEBAR_FILTER_ID,
-    STACK_INPUT_ID, SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
+    JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
+    SIDEBAR_FILTER_ID, STACK_INPUT_ID, SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
 };
 use crate::model::{CompareField, StackField};
 
@@ -23,7 +23,7 @@ pub(super) struct SearchSpec {
     write: Write,
 }
 
-pub(super) const SEARCHES: [SearchSpec; 19] = [
+pub(super) const SEARCHES: [SearchSpec; 20] = [
     SearchSpec {
         id: COMPARE_OLD_INPUT_ID,
         placeholder: Some(copy::COMPARE_OLD_PLACEHOLDER),
@@ -179,6 +179,15 @@ pub(super) const SEARCHES: [SearchSpec; 19] = [
             let cursor = view.searches.get(REPO_PR_SEARCH_ID).map(|search| search.cursor(cx));
             view.repository_pull_requests.edit_query(text, cursor);
             view.walk_repository_pull_request_search(cx);
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: REPO_PR_FACET_FILTER_ID,
+        placeholder: Some(copy::REPO_PR_FACET_FILTER_PLACEHOLDER),
+        read: |view| view.repository_pull_requests.facet_filter(),
+        write: |view, text, _, cx| {
+            view.repository_pull_requests.edit_facet_filter(text);
             cx.notify();
         },
     },

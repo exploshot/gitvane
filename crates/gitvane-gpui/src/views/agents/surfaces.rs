@@ -20,15 +20,10 @@ impl AgentsView {
             return;
         };
         let flows = self.backend.clone();
-        let flow_ids = self.model.live_ids();
         let runs = self.runs_backend.clone();
         let work: RuntimeFuture<_> = Box::pin(async move {
             let ownership = runs.ownership(key).await?;
-            let mut executions = Vec::new();
-            for id in flow_ids {
-                executions.extend(flows.executions(id).await?);
-            }
-            Ok((executions, ownership))
+            Ok((flows.live_executions().await?, ownership))
         });
         self.runs_job(
             RunsJob::new(

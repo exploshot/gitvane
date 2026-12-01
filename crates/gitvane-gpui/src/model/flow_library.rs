@@ -173,10 +173,6 @@ impl FlowLibraryModel {
         !self.pending && !self.import_text.trim().is_empty()
     }
 
-    pub fn live_ids(&self) -> Vec<String> {
-        self.summaries.iter().filter(|s| !s.archived).map(|s| s.id.clone()).collect()
-    }
-
     pub fn count(&self) -> usize {
         self.summaries.len()
     }

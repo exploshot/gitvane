@@ -386,6 +386,7 @@ pub enum Validity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryTerm {
     pub key: TermKey,
+    pub name: String,
     pub values: Vec<String>,
     pub negated: bool,
     pub span: Range<usize>,
@@ -457,6 +458,7 @@ pub enum HintProblem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenFix {
     pub span: Range<usize>,
+    pub original: String,
     pub replacement: String,
 }
 
@@ -466,52 +468,46 @@ pub struct QueryHint {
     pub fix: Option<TokenFix>,
 }
 
-fn corrected_value(raw: &str, invalid: &str, suggestion: &str) -> String {
-    if raw.starts_with(QUOTE) {
-        return suggestion.to_owned();
-    }
-    raw.split(VALUE_SEPARATOR)
-        .map(|piece| if piece.to_lowercase() == invalid { suggestion } else { piece })
-        .collect::<Vec<&str>>()
-        .join(VALUE_JOIN)
-}
-
 impl QueryTerm {
-    fn unsigned<'a>(&self, token: &'a str) -> Option<&'a str> {
-        if self.negated { token.strip_prefix(NEGATION_PREFIX) } else { Some(token) }
-    }
-
-    fn sign(&self) -> String {
-        if self.negated { NEGATION_PREFIX.to_string() } else { String::new() }
-    }
-
-    fn hint(&self, token: &str) -> Option<QueryHint> {
-        let (name, raw) = self.unsigned(token)?.split_once(KEY_SEPARATOR)?;
-        let sign = self.sign();
-        match &self.validity {
-            Validity::Valid => None,
+    fn hint(&self, input: &str) -> Option<QueryHint> {
+        let original = input.get(self.span.clone())?;
+        let (problem, values) = match &self.validity {
+            Validity::Valid => return None,
             Validity::Unknown => {
                 let keys: Vec<&str> = QUALIFIERS.iter().map(|(key, _)| *key).collect();
-                let fix = nearest(&name.to_lowercase(), &keys).map(|key| TokenFix {
-                    span: self.span.clone(),
-                    replacement: format!("{sign}{key}{KEY_SEPARATOR}{raw}"),
-                });
-                Some(QueryHint { problem: HintProblem::UnknownQualifier(name.to_owned()), fix })
+                let name = nearest(&self.name, &keys)?;
+                let values = self.values.join(VALUE_JOIN);
+                (HintProblem::UnknownQualifier(self.name.clone()), (name, values))
             }
             Validity::InvalidValue { suggestion } => {
                 let allowed = self.key.allowed()?;
                 let invalid =
                     self.values.iter().find(|value| !allowed.contains(&value.as_str()))?;
-                let fix = suggestion.as_ref().map(|suggestion| TokenFix {
-                    span: self.span.clone(),
-                    replacement: format!(
-                        "{sign}{name}{KEY_SEPARATOR}{}",
-                        corrected_value(raw, invalid, suggestion)
-                    ),
+                let values = suggestion.as_ref().map(|suggestion| {
+                    let replaced: Vec<&str> = self
+                        .values
+                        .iter()
+                        .map(|value| if value == invalid { suggestion.as_str() } else { value })
+                        .collect();
+                    (self.name.clone(), replaced.join(VALUE_JOIN))
                 });
-                Some(QueryHint { problem: HintProblem::InvalidValue(invalid.clone()), fix })
+                return Some(QueryHint {
+                    problem: HintProblem::InvalidValue(invalid.clone()),
+                    fix: values.and_then(|rebuilt| self.fix(original, rebuilt)),
+                });
             }
-        }
+        };
+        Some(QueryHint { problem, fix: self.fix(original, values) })
+    }
+
+    fn fix(&self, original: &str, (name, values): (String, String)) -> Option<TokenFix> {
+        let sign: String = self.negated.then_some(NEGATION_PREFIX).into_iter().collect();
+        let replacement = format!("{sign}{name}{KEY_SEPARATOR}{values}");
+        (replacement != original).then(|| TokenFix {
+            span: self.span.clone(),
+            original: original.to_owned(),
+            replacement,
+        })
     }
 
     fn parse(span: Range<usize>, token: &str) -> Self {
@@ -524,13 +520,14 @@ impl QueryTerm {
                 let key = TermKey::from_name(&name.to_lowercase());
                 let values = values_of(raw);
                 let validity = validity_of(key, &values);
-                Self { key, values, negated, span, validity }
+                Self { key, name: name.to_lowercase(), values, negated, span, validity }
             }
             _ => {
                 let text = token.trim_matches(QUOTE).trim_start_matches(REFERENCE_PREFIX);
                 let values = Some(text.to_lowercase()).filter(|text| !text.is_empty());
                 Self {
                     key: TermKey::Text,
+                    name: String::new(),
                     values: values.into_iter().collect(),
                     negated: false,
                     span,

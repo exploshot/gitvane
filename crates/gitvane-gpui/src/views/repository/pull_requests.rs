@@ -88,8 +88,8 @@ impl RepositoryView {
                     self.focus_search(REPO_PR_SEARCH_ID, cx);
                 }
             }
-            RepositoryPullRequestsAction::ReplaceToken { span, fix } => {
-                if self.repository_pull_requests.replace_token(span, &fix) {
+            RepositoryPullRequestsAction::ReplaceToken { span, original, fix } => {
+                if self.repository_pull_requests.replace_token(span, &original, &fix) {
                     self.walk_repository_pull_request_search(cx);
                     self.focus_search(REPO_PR_SEARCH_ID, cx);
                 }
@@ -464,7 +464,11 @@ impl RepositoryView {
                 model,
                 RepositoryPullRequestsAction::PickSuggestion,
                 RepositoryPullRequestsAction::CloseSuggestions,
-                |span, fix| RepositoryPullRequestsAction::ReplaceToken { span, fix },
+                |span, original, fix| RepositoryPullRequestsAction::ReplaceToken {
+                    span,
+                    original,
+                    fix,
+                },
                 &handler,
             ),
             &handler,

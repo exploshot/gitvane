@@ -16,7 +16,7 @@ fn hint_text(text: impl Into<SharedString>) -> Div {
 
 pub fn query_hint<A: Clone + 'static>(
     hint: &QueryHint,
-    replace: fn(Range<usize>, String) -> A,
+    replace: fn(Range<usize>, String, String) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {
     let token_color = theme::query_invalid_color();
@@ -38,7 +38,10 @@ pub fn query_hint<A: Clone + 'static>(
                 REPO_PR_QUERY_FIX_ID,
                 fix.replacement.clone(),
                 true,
-                action_click(on_action, replace(fix.span.clone(), fix.replacement.clone())),
+                action_click(
+                    on_action,
+                    replace(fix.span.clone(), fix.original.clone(), fix.replacement.clone()),
+                ),
             ))
             .child(hint_text(copy::PR_QUERY_HINT_QUESTION))
     });
@@ -49,6 +52,7 @@ pub fn query_hint<A: Clone + 'static>(
         .px(px(theme::PR_QUERY_HINT_PADDING_X_PX))
         .py(px(theme::PR_QUERY_HINT_PADDING_Y_PX))
         .rounded_md()
+        .bg(theme::palette().danger_soft.rgba())
         .text_color(rgb(theme::query_invalid_color()))
         .child(problem)
         .children(suggestion)

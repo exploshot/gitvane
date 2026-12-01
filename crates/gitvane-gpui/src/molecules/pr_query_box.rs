@@ -49,7 +49,7 @@ pub fn pr_query_box<A: Clone + 'static>(
     model: &RepositoryPullRequestsModel,
     pick: fn(String) -> A,
     dismiss: A,
-    replace: fn(Range<usize>, String) -> A,
+    replace: fn(Range<usize>, String, String) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {
     let highlighted = model.highlighted_suggestion();

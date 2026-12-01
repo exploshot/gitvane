@@ -298,7 +298,7 @@ pub enum RepositoryPullRequestsAction {
     Bar(PullRequestBarAction),
     PickSuggestion(String),
     CloseSuggestions,
-    ReplaceToken { span: Range<usize>, fix: String },
+    ReplaceToken { span: Range<usize>, original: String, fix: String },
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
 }
@@ -444,16 +444,18 @@ impl RepositoryPullRequestsModel {
         self.highlighted = self.suggestions.get(target).map(|item| item.label.clone());
     }
 
-    pub fn replace_token(&mut self, span: Range<usize>, fix: &str) -> bool {
+    pub fn replace_token(&mut self, span: Range<usize>, original: &str, fix: &str) -> bool {
         let query = &self.filter.query;
+        if query.get(span.clone()) != Some(original) {
+            return false;
+        }
         let (Some(head), Some(tail)) = (query.get(..span.start), query.get(span.end..)) else {
             return false;
         };
         let applied = format!("{head}{fix}{tail}");
         let caret = span.start + fix.len();
-        self.edit_query(applied, Some(caret));
+        self.edit_query(applied, None);
         self.caret_request = Some(caret);
-        self.close_suggestions();
         true
     }
 

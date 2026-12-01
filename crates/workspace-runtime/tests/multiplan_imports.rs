@@ -492,10 +492,10 @@ async fn add_cached_provider(
     let MultiplanPrSource::Provider { identity } = &candidates[0].source else {
         panic!("provider candidate");
     };
-    let added = workspace_runtime::multiplan_imports::add_provider(
+    let added = workspace_runtime::multiplan_imports::add_providers(
         store,
         &created.snapshot.multiplan.id,
-        identity.clone(),
+        vec![identity.clone()],
         created.snapshot.multiplan.revision,
         2,
     )

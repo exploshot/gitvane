@@ -36,7 +36,7 @@ const MULTIPLAN_NEXT: &str = "multiplan.next";
 const MULTIPLAN_WINDOW: &str = "multiplan.window";
 const MULTIPLAN_GOAL: &str = "multiplan.goal";
 const CREATE_ABOUT: &str = "Create a multiplan, optionally from a local stack";
-const ADD_ABOUT: &str = "Add a provider pull request to a multiplan";
+const ADD_ABOUT: &str = "Add provider pull requests to a multiplan atomically";
 const LIST_ABOUT: &str = "List multiplans, optionally filtered by --repo";
 const SHOW_ABOUT: &str = "Show a multiplan and its current analysis";
 const NEXT_ABOUT: &str = "List the next ranked pull requests in a multiplan";
@@ -46,7 +46,7 @@ const GOAL_REVISION_HELP: &str = "Expected multiplan revision, required when upd
 const WINDOW_ABOUT: &str = "Show or update a multiplan's build window";
 const TITLE_HELP: &str = "Multiplan title";
 const STACK_HELP: &str = "Local stack name to import from --repo";
-const PROVIDER_PR_HELP: &str = "Provider pull request identity as JSON";
+const PROVIDER_PR_HELP: &str = "Provider pull request identity as JSON, repeatable";
 const LIMIT_HELP: &str = "Maximum number of ranked pull requests to show";
 const CURRENT_HELP: &str = "Pull request key of the current work context for ranking";
 const WINDOW_START_HELP: &str = "Local build window start time";
@@ -87,8 +87,8 @@ pub enum MultiplanCommand {
     Add {
         #[arg(help = MULTIPLAN_ID_HELP)]
         multiplan_id: String,
-        #[arg(long, help = PROVIDER_PR_HELP)]
-        provider_pr: String,
+        #[arg(long, required = true, help = PROVIDER_PR_HELP)]
+        provider_pr: Vec<String>,
         #[arg(long, help = REVISION_HELP)]
         revision: i64,
     },
@@ -284,12 +284,15 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             Output::new(MULTIPLAN_CREATE, &analysis, text)
         }
         MultiplanCommand::Add { multiplan_id, provider_pr, revision } => {
-            let identity = serde_json::from_str(&provider_pr)
+            let identities = provider_pr
+                .iter()
+                .map(|identity| serde_json::from_str(identity))
+                .collect::<serde_json::Result<Vec<_>>>()
                 .map_err(|_| refused(MultiplanRejection::InvalidState))?;
-            let analysis = workspace_runtime::multiplan_imports::add_provider(
+            let analysis = workspace_runtime::multiplan_imports::add_providers(
                 &store,
                 &multiplan_id,
-                identity,
+                identities,
                 revision,
                 now_ms()?,
             )

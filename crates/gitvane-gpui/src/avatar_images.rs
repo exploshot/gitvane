@@ -81,7 +81,6 @@ struct ReadyImage {
 }
 
 enum Settled {
-    Pending,
     Failed { retry_at: Instant },
     Unavailable,
 }
@@ -98,6 +97,7 @@ struct AvatarImages {
     ready: Lru<ReadyImage>,
     ready_bytes: usize,
     others: Lru<Settled>,
+    pending: HashSet<String>,
     reported_hosts: HashSet<String>,
 }
 
@@ -118,6 +118,7 @@ pub fn install(
         ready: Lru::new(),
         ready_bytes: 0,
         others: Lru::new(),
+        pending: HashSet::new(),
         reported_hosts: HashSet::new(),
     });
     cx.set_global(AvatarStore(images));
@@ -143,12 +144,15 @@ impl AvatarImages {
         if let Some(ready) = self.ready.touch(url) {
             return Some(Arc::clone(&ready.image));
         }
+        if self.pending.contains(url) {
+            return None;
+        }
         match self.others.touch(url) {
-            Some(Settled::Pending | Settled::Unavailable) => return None,
+            Some(Settled::Unavailable) => return None,
             Some(Settled::Failed { retry_at }) if Instant::now() < *retry_at => return None,
             Some(Settled::Failed { .. }) | None => {}
         }
-        self.park(url.to_owned(), Settled::Pending);
+        self.pending.insert(url.to_owned());
         self.fetch(url.to_owned(), hosts.clone(), 1, cx);
         None
     }
@@ -215,6 +219,7 @@ impl AvatarImages {
     }
 
     fn park(&mut self, url: String, slot: Settled) {
+        self.pending.remove(&url);
         self.others.insert(url, slot);
         self.others.trim(OTHER_SLOT_LIMIT);
     }
@@ -226,6 +231,7 @@ impl AvatarImages {
         bytes: usize,
         cx: &mut Context<Self>,
     ) {
+        self.pending.remove(&url);
         self.others.remove(&url);
         if let Some(replaced) = self.ready.insert(url, ReadyImage { image, bytes }) {
             self.ready_bytes -= replaced.bytes;
@@ -253,14 +259,19 @@ async fn decode(fetched: AvatarImage, renderer: SvgRenderer) -> Result<Fetched> 
         AvatarFormat::Png => ImageFormat::Png,
         AvatarFormat::Jpeg => ImageFormat::Jpeg,
     };
-    let bytes = fetched.bytes.len();
     let decoded = tokio::task::spawn_blocking(move || {
         Image::from_bytes(format, fetched.bytes).to_image_data(renderer)
     })
     .await
-    .map_err(|_| Error::Validation { reason: copy::AVATAR_DECODE_FAILED.to_owned() })?;
+    .map_err(|_| Error::Ipc { detail: copy::AVATAR_DECODE_FAILED.to_owned() })?;
     Ok(match decoded {
-        Ok(image) => Fetched::Image { image, bytes },
+        Ok(image) => {
+            let bytes = (0..image.frame_count())
+                .filter_map(|frame| image.as_bytes(frame))
+                .map(<[u8]>::len)
+                .sum();
+            Fetched::Image { image, bytes }
+        }
         Err(_) => Fetched::Unavailable,
     })
 }

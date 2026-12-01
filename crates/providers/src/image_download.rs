@@ -1,8 +1,10 @@
 use image::ImageFormat;
 use reqwest::{Response, StatusCode, header::CONTENT_TYPE};
-use shared_errors::{Error, Result};
+use shared_errors::Error;
 
 pub(crate) const MAX_URL_BYTES: usize = 2048;
+const RETRYABLE_STATUSES: [StatusCode; 2] =
+    [StatusCode::REQUEST_TIMEOUT, StatusCode::TOO_MANY_REQUESTS];
 const PNG_CONTENT_TYPE: &str = "image/png";
 const JPEG_CONTENT_TYPE: &str = "image/jpeg";
 
@@ -31,7 +33,7 @@ pub(crate) async fn download_image(
     fail: fn(&str) -> Error,
 ) -> std::result::Result<DownloadedImage, DownloadError> {
     let status = response.status();
-    if status.is_server_error() {
+    if status.is_server_error() || RETRYABLE_STATUSES.contains(&status) {
         return Err(DownloadError::Transport(fail(&format!("{subject} server failed"))));
     }
     if status != StatusCode::OK {

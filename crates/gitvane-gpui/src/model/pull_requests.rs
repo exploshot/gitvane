@@ -190,7 +190,10 @@ fn row_ci(rollup: String, display: &PullRequestDisplay) -> RowCi {
 }
 
 fn label_color(color: &str) -> Option<u32> {
-    let digits = color.strip_prefix('#').unwrap_or(color);
+    let digits = match color.as_bytes() {
+        [b'#', ..] => &color[1..],
+        _ => color,
+    };
     (digits.len() == LABEL_COLOR_HEX_DIGITS && digits.chars().all(|c| c.is_ascii_hexdigit()))
         .then_some(digits)
         .and_then(|digits| u32::from_str_radix(digits, HEX_RADIX).ok())

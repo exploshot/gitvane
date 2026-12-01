@@ -48,6 +48,7 @@ pub struct DraftCommentDto {
     pub review_draft_id: String,
     pub path: String,
     pub side: crate::DiffSide,
+    pub subject: crate::provider::ProviderThreadSubject,
     pub line_start: i32,
     pub line_end: i32,
     pub context_hash: String,

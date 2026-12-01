@@ -47,6 +47,7 @@ async fn oversized_draft_comments_are_refused_before_record_conversion() {
         review_draft_id: INVALID_ID.to_string(),
         path: "src/lib.rs".to_string(),
         side: DiffSide::New,
+        subject: shared_types::provider::ProviderThreadSubject::Line,
         line_start: COMMENT_LINE,
         line_end: COMMENT_LINE,
         context_hash: String::new(),

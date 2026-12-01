@@ -722,7 +722,7 @@ struct ThreadGroup<'a> {
 
 fn thread_comment(comment: &ProviderReviewComment) -> ReviewThreadComment {
     ReviewThreadComment {
-        author: SharedString::from(comment.author.clone()),
+        author: SharedString::from(comment.author.login.clone()),
         created_at: SharedString::from(comment.created_at.clone()),
         body: SharedString::from(comment.body.clone()),
     }

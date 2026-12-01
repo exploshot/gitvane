@@ -99,43 +99,19 @@ pub enum MessageKind {
 
 impl MessageKind {
     pub fn source(self) -> &'static str {
-        match self {
-            Self::SyncFailed
-            | Self::TargetListingFailed
-            | Self::RepositoryTagsFailed
-            | Self::RepositoryWorktreesFailed
-            | Self::RepositorySubmodulesFailed
-            | Self::RepositorySubtreesFailed
-            | Self::RemoteWorkerProfilesFailed
-            | Self::RemoteWorkerAcknowledgeFailed
-            | Self::RemoteWorkerBundleFailed
-            | Self::CouplingWarning
-            | Self::MessageInsightsNotice
-            | Self::AmendNotice
-            | Self::IdentityNotice
-            | Self::DependencyComparePartial
-            | Self::DependencyLockfileNotice
-            | Self::WorktreeStatusFailed
-            | Self::WorkingStatsFailed
-            | Self::RemoteRecentMalformed
-            | Self::PullRequestPollFailed
-            | Self::PullRequestLoadFailed
-            | Self::PullRequestHiddenCountFailed
-            | Self::PullRequestNotice
-            | Self::PreviewUnavailable
-            | Self::FlowLibraryFailed
-            | Self::FlowEditRejected
-            | Self::CompareRevisionTooLong
-            | Self::AgentRunFailed
-            | Self::RepositoryUnavailable
-            | Self::ProgrammeSummariesFailed => copy::MESSAGE_SOURCE_OPERATION,
+        if matches!(
+            self,
             Self::ProfileWriterRefreshFailed
-            | Self::ProfileWriterTransition
-            | Self::CopyUnavailable
-            | Self::ToastUnavailable
-            | Self::WindowBoundsSaveFailed
-            | Self::SettingsInvalid
-            | Self::SettingsFailed => copy::MESSAGE_SOURCE_APPLICATION,
+                | Self::ProfileWriterTransition
+                | Self::CopyUnavailable
+                | Self::ToastUnavailable
+                | Self::WindowBoundsSaveFailed
+                | Self::SettingsInvalid
+                | Self::SettingsFailed
+        ) {
+            copy::MESSAGE_SOURCE_APPLICATION
+        } else {
+            copy::MESSAGE_SOURCE_OPERATION
         }
     }
 }

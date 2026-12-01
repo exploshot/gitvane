@@ -38,7 +38,7 @@ impl PullRequestPanel {
                 }
                 if panel.saved.drop_stale_confirmation() {
                     let missing = Error::Validation { reason: copy::SAVED_VIEW_MISSING.to_owned() };
-                    panel.report_saved(copy::SAVED_INVALID, &missing, cx);
+                    panel.report_error(copy::SAVED_INVALID, &missing, cx);
                 }
                 cx.notify();
             },
@@ -68,12 +68,12 @@ impl PullRequestPanel {
                     self.saved.set_applied(None);
                     self.reload(false, cx);
                 }
-                Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+                Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
             },
             SavedAction::SaveFilterAsView => {
                 self.saved.close_filters();
                 if let Err(error) = self.saved.begin_view(&self.inbox_filter) {
-                    self.report_saved(copy::SAVED_INVALID, &error, cx);
+                    self.report_error(copy::SAVED_INVALID, &error, cx);
                 }
             }
             SavedAction::BeginNaming => self.saved.begin_naming(),
@@ -81,7 +81,7 @@ impl PullRequestPanel {
             SavedAction::CancelNaming => self.saved.cancel_naming(),
             SavedAction::Type(field, text) => {
                 if let Err(error) = self.saved.set_text(field, text) {
-                    self.report_saved(copy::SAVED_INVALID, &error, cx);
+                    self.report_error(copy::SAVED_INVALID, &error, cx);
                 }
             }
             SavedAction::Apply(kind, id) => self.apply_saved(kind, &id, cx),
@@ -94,7 +94,7 @@ impl PullRequestPanel {
             SavedAction::NewView => {
                 self.saved.close_filters();
                 if let Err(error) = self.saved.begin_view(&dashboard_default_filter()) {
-                    self.report_saved(copy::SAVED_INVALID, &error, cx);
+                    self.report_error(copy::SAVED_INVALID, &error, cx);
                 }
             }
             SavedAction::SetRaw(raw) => self.try_edit_view(cx, |editor| editor.set_raw(raw)),
@@ -132,10 +132,10 @@ impl PullRequestPanel {
         match self.saved.edit_view(id) {
             Ok(reasons) => {
                 for reason in reasons {
-                    self.report_saved(copy::SAVED_INVALID_CLAUSE, &reason, cx);
+                    self.report_error(copy::SAVED_INVALID_CLAUSE, &reason, cx);
                 }
             }
-            Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
         }
     }
 
@@ -157,11 +157,6 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    fn report_saved(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
-        self.messages
-            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
-    }
-
     fn edit_view(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut ViewEditor)) {
         self.try_edit_view(cx, |editor| {
             change(editor);
@@ -175,7 +170,7 @@ impl PullRequestPanel {
         change: impl FnOnce(&mut ViewEditor) -> Result<()>,
     ) {
         if let Err(error) = self.saved.clause_editor().and_then(change) {
-            self.report_saved(copy::SAVED_INVALID, &error, cx);
+            self.report_error(copy::SAVED_INVALID, &error, cx);
         }
     }
 
@@ -185,7 +180,7 @@ impl PullRequestPanel {
         } else {
             self.saved.close_editor();
             if let Err(error) = self.saved.open_filters(&self.inbox_filter) {
-                self.report_saved(copy::SAVED_INVALID, &error, cx);
+                self.report_error(copy::SAVED_INVALID, &error, cx);
             }
         }
     }
@@ -198,7 +193,7 @@ impl PullRequestPanel {
                 self.saved.close_filters();
                 self.reload(false, cx);
             }
-            Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
         }
     }
 
@@ -217,7 +212,7 @@ impl PullRequestPanel {
                     cx,
                 );
             }
-            Err(error) => self.report_saved(copy::SAVED_REORDER_FAILED, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_REORDER_FAILED, &error, cx),
         }
     }
 
@@ -239,7 +234,7 @@ impl PullRequestPanel {
             }
             None => {
                 let missing = Error::Validation { reason: copy::SAVED_VIEW_MISSING.to_owned() };
-                self.report_saved(copy::SAVED_INVALID, &missing, cx);
+                self.report_error(copy::SAVED_INVALID, &missing, cx);
             }
         }
     }
@@ -248,7 +243,7 @@ impl PullRequestPanel {
         let account = self.saved.account_id().map(str::to_owned);
         if account.is_none() {
             let missing = Error::Validation { reason: copy::SAVED_NO_ACCOUNT_FOR_SAVE.to_owned() };
-            self.report_saved(copy::SAVED_INVALID, &missing, cx);
+            self.report_error(copy::SAVED_INVALID, &missing, cx);
         }
         account
     }
@@ -268,7 +263,7 @@ impl PullRequestPanel {
                     cx,
                 );
             }
-            Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
         }
     }
 
@@ -312,7 +307,7 @@ impl PullRequestPanel {
                     cx,
                 );
             }
-            Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
         }
     }
 
@@ -333,14 +328,14 @@ impl PullRequestPanel {
                             .editor_required()
                             .map(|editor| editor.record_preview(query, found))
                         {
-                            panel.report_saved(copy::SAVED_PREVIEW_FAILED, &error, cx);
+                            panel.report_error(copy::SAVED_PREVIEW_FAILED, &error, cx);
                         }
                         cx.notify();
                     },
                     cx,
                 );
             }
-            Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
         }
     }
 
@@ -354,7 +349,7 @@ impl PullRequestPanel {
     ) {
         self.spawn_tracked(label, work, cx, move |panel, outcome, cx| match outcome {
             Ok(value) => apply(panel, value, cx),
-            Err(error) => panel.report_saved(failure, &error, cx),
+            Err(error) => panel.report_error(failure, &error, cx),
         });
     }
 }

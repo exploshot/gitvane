@@ -488,15 +488,14 @@ pub fn sync_failure_detail(
         Some(repository) => copy::pr_sync_remote(&account, repository),
         None => account,
     };
-    let typed = match code {
-        Some(code) => sync_failure_reason(code),
-        None => return account,
+    let Some(code) = code else {
+        return account;
     };
-    match (typed, cause) {
-        (Some(reason), _) => copy::pr_sync_failure_detail(&account, reason),
-        (None, Some(cause)) => copy::pr_sync_failure_detail(&account, cause),
-        (None, None) => copy::pr_sync_failure_detail(&account, copy::PR_SYNC_REASON_UNEXPECTED),
-    }
+    let reason = match (sync_failure_reason(code), cause) {
+        (Some(reason), _) | (None, Some(reason)) => reason,
+        (None, None) => copy::PR_SYNC_REASON_UNEXPECTED,
+    };
+    copy::pr_sync_failure_detail(&account, reason)
 }
 
 pub fn state_pill(state: &PrQueryState) -> PillView {

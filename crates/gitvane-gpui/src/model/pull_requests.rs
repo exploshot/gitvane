@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestAccount, DashboardPullRequestCounts, DashboardPullRequestFilter,
     DashboardPullRequestGroup, DashboardPullRequestNotice, DashboardPullRequestRow,
@@ -183,10 +185,10 @@ fn row_ci(rollup: String, display: &PullRequestDisplay) -> RowCi {
         .ci_success_count
         .zip(display.ci_failure_count)
         .zip(display.ci_pending_count)
-        .map(|((passed, failed), pending)| CiCounts { passed, failed, pending });
+        .map(|((passed, failed), pending)| CiCounts::new(passed, failed, pending));
     let title = TooltipCard::titled(rollup.clone());
     let card = match counts {
-        Some(CiCounts { passed, failed, pending }) => title
+        Some(CiCounts { passed, failed, pending, .. }) => title
             .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
             .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string())
             .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string()),
@@ -322,18 +324,31 @@ pub struct CiCounts {
     pub passed: i64,
     pub failed: i64,
     pub pending: i64,
+    pub cells: [usize; 3],
 }
 
 impl CiCounts {
-    pub fn cells(self) -> [usize; 3] {
-        let parts = [self.passed, self.failed, self.pending].map(|part| part.max(0) as u64);
-        let total: u64 = parts.iter().sum();
-        let cells = theme::STAT_BAR_CELLS as u64;
-        parts.map(|part| match part {
-            0 => 0,
-            _ => ((part * cells + total / 2) / total).max(1) as usize,
-        })
+    fn new(passed: i64, failed: i64, pending: i64) -> Self {
+        let parts = [passed, failed, pending].map(|part| u128::from(part.max(0).unsigned_abs()));
+        Self { passed, failed, pending, cells: bar_cells(parts) }
     }
+}
+
+fn bar_cells(parts: [u128; 3]) -> [usize; 3] {
+    let total: u128 = parts.iter().sum();
+    let cells = theme::STAT_BAR_CELLS;
+    if total == 0 {
+        return [0; 3];
+    }
+    let mut out = parts.map(|part| match part {
+        0 => 0,
+        _ => (((part * cells as u128 + total / 2) / total) as usize).max(1),
+    });
+    if let Some(largest) = (0..parts.len()).max_by_key(|index| parts[*index]) {
+        let others = out.iter().sum::<usize>() - out[largest];
+        out[largest] = cells.saturating_sub(others).max(1);
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -361,6 +376,7 @@ pub struct PullRequestRowDetail {
     pub ci: Option<RowCi>,
     pub change: Option<RowChange>,
     pub self_reviewed: bool,
+    pub summary: Option<Arc<ReviewSummary>>,
 }
 
 impl PullRequestRowDetail {
@@ -411,8 +427,12 @@ fn mergeability_card(detail: &PullRequestRowDetail, pill: &PillView) -> TooltipC
     if detail.draft {
         card = card.row(copy::REVIEW_MERGE_BLOCKER, copy::REVIEW_MERGE_BLOCKER_DRAFT);
     }
-    if let Some(failed) = detail.failed_checks.filter(|failed| *failed > 0) {
-        card = card.row(copy::REVIEW_MERGE_BLOCKER, copy::review_merge_blocker_checks(failed));
+    if let Some(ci) = detail.ci.as_ref().filter(|ci| ci.tone == BadgeTone::Danger) {
+        let reason = match detail.failed_checks.filter(|failed| *failed > 0) {
+            Some(failed) => copy::review_merge_blocker_checks(failed),
+            None => ci.pill.label.clone(),
+        };
+        card = card.row(copy::REVIEW_MERGE_BLOCKER, reason);
     }
     match detail.decision.as_ref().filter(|pill| pill.tone == BadgeTone::Danger) {
         Some(decision) => card.row(copy::REVIEW_MERGE_BLOCKER, decision.label.clone()),
@@ -544,7 +564,7 @@ pub(super) fn row_detail(
     let blocked = display.draft == Some(true)
         || display.ci_rollup.as_ref().is_some_and(|rollup| is_ci_failure(rollup))
         || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
-    PullRequestRowDetail {
+    let mut detail = PullRequestRowDetail {
         created: display.created_at.map(|created| updated_ago(now_seconds, created)),
         created_absolute: display
             .created_at
@@ -568,7 +588,10 @@ pub(super) fn row_detail(
             .zip(display.deletions)
             .map(|(additions, deletions)| RowChange { additions, deletions }),
         self_reviewed: is_self_reviewed(pull_request),
-    }
+        summary: None,
+    };
+    detail.summary = Some(Arc::new(ReviewSummary::from_detail(&detail)));
+    detail
 }
 
 fn mergeability_pill(mergeability: Option<PullRequestMergeability>, blocked: bool) -> PillView {

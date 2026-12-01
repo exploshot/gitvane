@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use chrono::DateTime;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
@@ -221,7 +222,7 @@ pub struct ReviewTarget {
     pub number: u64,
     pub title: String,
     pub state: Option<PillView>,
-    pub summary: Option<ReviewSummary>,
+    pub summary: Option<Arc<ReviewSummary>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -257,7 +258,7 @@ impl ReviewTarget {
             number: row.number,
             title: row.title.clone(),
             state: row.detail.state.as_ref().map(state_pill),
-            summary: Some(ReviewSummary::from_detail(&row.detail)),
+            summary: row.detail.summary.clone(),
         }
     }
 
@@ -1004,7 +1005,7 @@ pub struct ReviewHeader {
     pub repository: String,
     pub changed_files: Option<u64>,
     pub copied_branch: Option<BranchSide>,
-    pub summary: Option<ReviewSummary>,
+    pub summary: Option<Arc<ReviewSummary>>,
 }
 
 fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {

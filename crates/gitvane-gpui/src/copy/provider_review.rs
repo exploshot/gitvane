@@ -110,7 +110,7 @@ pub fn review_opened(ago: &str) -> String {
 }
 
 pub fn review_merge_blocker_checks(failed: i64) -> String {
-    format!("{failed} failing checks")
+    if failed == 1 { "1 failing check".to_owned() } else { format!("{failed} failing checks") }
 }
 
 pub fn review_branch_copied(branch: &str) -> String {

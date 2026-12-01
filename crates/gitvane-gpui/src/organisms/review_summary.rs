@@ -56,9 +56,9 @@ fn branch(name: &str, side: BranchSide, header: &ReviewHeader, on_action: &Revie
 
 fn size(files: Option<u64>, change: Option<RowChange>) -> Option<Div> {
     let palette = theme::palette();
-    let stats = row()
-        .children(files.map(|count| meta_text(copy::pr_file_count(count.cast_signed()))))
-        .children(change.map(|change| {
+    let files = files.and_then(|count| i64::try_from(count).ok());
+    let stats = row().children(files.map(|count| meta_text(copy::pr_file_count(count)))).children(
+        change.map(|change| {
             div()
                 .flex()
                 .items_center()
@@ -76,13 +76,17 @@ fn size(files: Option<u64>, change: Option<RowChange>) -> Option<Div> {
                         .child(copy::pr_deletions(change.deletions)),
                 )
                 .child(change_bar(LineCounts::saturating(change.additions, change.deletions)))
-        }));
+        }),
+    );
     (files.is_some() || change.is_some()).then_some(stats)
 }
 
 pub fn review_summary(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
-    let summary = header.summary.as_ref();
-    let people = summary.filter(|summary| summary.reviewers.is_some() || summary.labels.is_some());
+    let summary = header.summary.as_deref();
+    let people = summary.filter(|summary| {
+        summary.reviewers.as_ref().is_some_and(|list| !list.is_empty())
+            || summary.labels.as_ref().is_some_and(|list| !list.is_empty())
+    });
     div()
         .debug_selector(|| REVIEW_SUMMARY_SELECTOR.to_owned())
         .flex()
@@ -113,9 +117,9 @@ pub fn review_summary(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
                 .child(reviewer_stack(REVIEW_SUMMARY_KEY, summary.reviewers.as_deref()))
                 .children(label_badges(summary.labels.as_deref(), theme::REVIEW_SUMMARY_LABELS_MAX))
         }))
-        .children(
-            summary.and_then(|summary| summary.ci.as_ref()).map(|ci| {
-                row().children(ci.counts.map(ci_bar)).child(ci_pill(REVIEW_SUMMARY_KEY, ci))
-            }),
-        )
+        .children(summary.and_then(|summary| summary.ci.as_ref()).map(|ci| {
+            row()
+                .children(ci.counts.map(|counts| ci_bar(counts.cells)))
+                .child(ci_pill(REVIEW_SUMMARY_KEY, ci))
+        }))
 }

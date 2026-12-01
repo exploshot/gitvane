@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::copy;
-use crate::model::{CiCounts, LineCounts};
+use crate::model::LineCounts;
 use crate::theme;
 
 fn cells(count: usize, color: u32) -> impl Iterator<Item = Div> {
@@ -23,9 +23,9 @@ pub fn segment_bar(segments: &[(usize, u32)]) -> Div {
         .children(segments.iter().flat_map(|(count, color)| cells(*count, *color)))
 }
 
-pub fn ci_bar(counts: CiCounts) -> Div {
+pub fn ci_bar(cells: [usize; 3]) -> Div {
     let palette = theme::palette();
-    let [passed, failed, pending] = counts.cells();
+    let [passed, failed, pending] = cells;
     segment_bar(&[(passed, palette.success), (failed, palette.danger), (pending, palette.warning)])
 }
 

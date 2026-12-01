@@ -68,6 +68,10 @@ impl<T: TabEntry> TabModel<T> {
         self.tabs.iter().position(|tab| tab.is(key))
     }
 
+    pub fn entry_for_path(&self, path: &Path) -> Option<&T> {
+        self.index_of_path(path).and_then(|index| self.tabs.get(index))
+    }
+
     pub fn index_of_path(&self, path: &Path) -> Option<usize> {
         self.index_of(&TabKey::Repository(path.to_path_buf()))
     }

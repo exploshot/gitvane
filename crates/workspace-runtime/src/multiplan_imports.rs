@@ -335,7 +335,10 @@ pub async fn add_providers(
         return Err(refused(MultiplanRejection::InvalidState));
     }
     let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
-    if let Some(identity) = identities.iter().find(|identity| included(&snapshot, identity)) {
+    let duplicate = identities.iter().enumerate().find(|(index, identity)| {
+        included(&snapshot, identity) || identities[..*index].contains(identity)
+    });
+    if let Some((_, identity)) = duplicate {
         return Err(refused(MultiplanRejection::DuplicatePr {
             pr_id: identity.remote_pull_request_id.clone(),
         }));

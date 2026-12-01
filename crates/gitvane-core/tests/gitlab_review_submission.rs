@@ -109,6 +109,7 @@ fn submission(path: &str) -> ReviewSubmission {
         comments: vec![DraftComment {
             path: path.into(),
             side: DiffSide::Modified,
+            start_line: None,
             line: 7,
             body: "inline".into(),
         }],
@@ -447,6 +448,7 @@ mod reconcile_tests {
             comments: vec![DraftComment {
                 path: "src/main.rs".into(),
                 side: DiffSide::Modified,
+                start_line: None,
                 line: 7,
                 body: comment_body.into(),
             }],

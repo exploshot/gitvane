@@ -300,6 +300,7 @@ fn inline_note(body: &str) -> GitlabDraftNote {
         DraftComment {
             path: "src/main.rs".into(),
             side: DiffSide::Modified,
+            start_line: None,
             line: 7,
             body: body.into(),
         },

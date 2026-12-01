@@ -8,6 +8,7 @@ pub mod egress;
 pub mod feedback;
 pub mod git_config_credentials;
 pub mod github;
+pub mod github_mutations;
 mod github_inbox;
 mod github_signal;
 mod github_sync;

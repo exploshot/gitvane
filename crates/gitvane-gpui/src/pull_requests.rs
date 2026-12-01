@@ -38,7 +38,7 @@ use workspace_runtime::multiplan_actions::{
     QuestionCommand, apply_question_command, create, goal_set, mark_read_now, window_set,
 };
 use workspace_runtime::multiplan_imports::{
-    add_provider, create_from_stack, current_analysis, nearby,
+    add_providers, create_from_stack, current_analysis, nearby,
 };
 use workspace_runtime::multiplan_questions::ask_question;
 
@@ -169,17 +169,7 @@ impl PullRequestRuntime {
     ) -> RuntimeFuture<MultiplanAnalysis> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            let mut expected = revision;
-            let mut latest = None;
-            for identity in identities {
-                let analysis =
-                    add_provider(environment.store(), &id, identity, expected, now_ms()?).await?;
-                expected = analysis.snapshot.multiplan.revision;
-                latest = Some(analysis);
-            }
-            latest.ok_or_else(|| Error::Validation {
-                reason: copy::MULTIPLAN_NEEDS_SELECTION.to_owned(),
-            })
+            add_providers(environment.store(), &id, identities, revision, now_ms()?).await
         })
     }
 

@@ -37,12 +37,9 @@ use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::theme;
 use gpui_base::v_flex;
 
-const RESOLVED_COMMENT_LIMIT: usize = 1;
-
 pub struct ReviewSide<'a> {
     pub tab: ReviewSideTab,
     pub threads: &'a [ReviewThread],
-    pub comments_unavailable: bool,
     pub checks: &'a [ReviewCheck],
     pub checks_unavailable: bool,
     pub ci: Option<&'a CiInsightsBody>,
@@ -96,6 +93,7 @@ fn thread_group_title(state: ReviewThreadState) -> &'static str {
         ReviewThreadState::Unresolved => copy::REVIEW_THREADS_UNRESOLVED,
         ReviewThreadState::Resolved => copy::REVIEW_THREADS_RESOLVED,
         ReviewThreadState::Outdated => copy::REVIEW_THREADS_OUTDATED,
+        ReviewThreadState::Conversation => copy::REVIEW_THREADS_CONVERSATION,
     }
 }
 
@@ -139,11 +137,6 @@ fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandle
 
 fn thread_card(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
-    let shown = match thread.state {
-        ReviewThreadState::Resolved => RESOLVED_COMMENT_LIMIT,
-        _ => thread.comments.len(),
-    };
-    let hidden = thread.comments.len().saturating_sub(shown);
     v_flex()
         .gap_2()
         .p_2()
@@ -152,11 +145,10 @@ fn thread_card(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -
         .border_color(rgb(palette.border))
         .rounded(px(theme::SURFACE_RADIUS_PX))
         .child(thread_location(index, thread, on_action))
-        .children(thread.comments.iter().take(shown).map(thread_comment))
-        .children((hidden > 0).then(|| meta_text(copy::review_thread_hidden_replies(hidden))))
+        .children(thread.comments.iter().map(thread_comment))
 }
 
-fn outdated_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
+fn collapsed_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
     let author = thread.comments.first().map(|comment| comment.author.clone());
     let row = div()
         .flex()
@@ -164,7 +156,11 @@ fn outdated_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler)
         .gap_2()
         .overflow_hidden()
         .child(div().truncate().child(thread.location.clone()))
-        .children(author.map(meta_text));
+        .children(author.map(meta_text))
+        .children(
+            (thread.state == ReviewThreadState::Resolved)
+                .then(|| badge(copy::REVIEW_THREADS_RESOLVED, BadgeTone::Success)),
+        );
     pressable(
         row,
         review_thread_id(index),
@@ -177,12 +173,11 @@ fn outdated_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler)
 fn threads_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let body = v_flex().gap_3().p_3();
     if props.threads.is_empty() {
-        let line = if props.comments_unavailable {
-            copy::REVIEW_THREADS_UNAVAILABLE
-        } else {
-            copy::REVIEW_THREADS_EMPTY
-        };
-        return body.child(empty_state(line, None, REVIEW_THREADS_EMPTY_SELECTOR));
+        return body.child(empty_state(
+            copy::REVIEW_THREADS_EMPTY,
+            None,
+            REVIEW_THREADS_EMPTY_SELECTOR,
+        ));
     }
     ReviewThreadState::ORDERED.iter().fold(body, |body, state| {
         let members: Vec<(usize, &ReviewThread)> =
@@ -191,7 +186,9 @@ fn threads_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
             return body;
         }
         let rows = members.iter().map(|(index, thread)| match state {
-            ReviewThreadState::Outdated => outdated_line(*index, thread, on_action),
+            ReviewThreadState::Resolved | ReviewThreadState::Outdated => {
+                collapsed_line(*index, thread, on_action)
+            }
             _ => thread_card(*index, thread, on_action).into_any_element(),
         });
         body.child(

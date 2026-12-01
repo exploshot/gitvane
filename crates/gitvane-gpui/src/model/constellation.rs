@@ -179,6 +179,7 @@ pub struct CardNote {
     pub line: i64,
     pub author: SharedString,
     pub body: SharedString,
+    pub resolved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

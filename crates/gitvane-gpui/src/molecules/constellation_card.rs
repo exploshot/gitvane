@@ -4,7 +4,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, MouseButton, SharedString, div, px, rgb};
 use review_analysis::WalkUnit;
 
-use crate::atoms::{IconName, TooltipExt, hover_wash, icon, pressable, wrapped_diff_line};
+use crate::atoms::{
+    BadgeTone, IconName, TooltipExt, badge, hover_wash, icon, pressable, wrapped_diff_line,
+};
 use crate::copy;
 use crate::element_ids::{
     constellation_card_id, constellation_clip_id, constellation_line_id, constellation_location_id,
@@ -102,6 +104,7 @@ fn note_row(note: &CardNote) -> AnyElement {
         .child(icon(IconName::MessageSquare, palette.text_muted))
         .child(div().flex_none().text_color(rgb(palette.text_muted)).child(note.author.clone()))
         .child(div().flex_1().min_w_0().truncate().child(note.body.clone()))
+        .children(note.resolved.then(|| badge(copy::REVIEW_THREADS_RESOLVED, BadgeTone::Success)))
         .into_any_element()
 }
 

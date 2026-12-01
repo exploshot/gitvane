@@ -1636,7 +1636,6 @@ impl Render for ReviewView {
                 side: ReviewSide {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),
-                    comments_unavailable: self.model.comments_unavailable(),
                     checks: self.model.checks(),
                     checks_unavailable: self.model.checks_unavailable(),
                     ci: self.ci.as_ref(),

@@ -29,6 +29,7 @@ use crate::model::{
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
+const RESOLVED_NOTE_LIMIT: usize = 1;
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
 const KIND_TYPE_CHANGED: &str = "typechanged";
@@ -56,10 +57,12 @@ pub enum ReviewThreadState {
     Unresolved,
     Resolved,
     Outdated,
+    Conversation,
 }
 
 impl ReviewThreadState {
-    pub const ORDERED: [Self; 3] = [Self::Unresolved, Self::Resolved, Self::Outdated];
+    pub const ORDERED: [Self; 4] =
+        [Self::Unresolved, Self::Resolved, Self::Outdated, Self::Conversation];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,7 +230,6 @@ pub struct ProviderReviewModel {
     side_tab: ReviewSideTab,
     threads: Vec<ReviewThread>,
     checks: Vec<ReviewCheck>,
-    comments_unavailable: bool,
     checks_unavailable: bool,
 }
 
@@ -255,7 +257,6 @@ impl ProviderReviewModel {
             side_tab: ReviewSideTab::default(),
             threads: Vec::new(),
             checks: Vec::new(),
-            comments_unavailable: false,
             checks_unavailable: false,
         }
     }
@@ -276,12 +277,16 @@ impl ProviderReviewModel {
         self.threads
             .iter()
             .filter(|thread| thread.path.as_deref() == Some(path))
+            .filter(|thread| thread.state != ReviewThreadState::Outdated)
             .filter_map(|thread| {
                 let line = i64::try_from(thread.line?).ok().filter(|line| line_in(range, *line))?;
-                Some(thread.comments.iter().map(move |comment| CardNote {
+                let resolved = thread.state == ReviewThreadState::Resolved;
+                let shown = if resolved { RESOLVED_NOTE_LIMIT } else { thread.comments.len() };
+                Some(thread.comments.iter().take(shown).map(move |comment| CardNote {
                     line,
                     author: comment.author.clone(),
                     body: comment.body.clone(),
+                    resolved,
                 }))
             })
             .flatten()
@@ -290,10 +295,6 @@ impl ProviderReviewModel {
 
     pub fn checks(&self) -> &[ReviewCheck] {
         &self.checks
-    }
-
-    pub fn comments_unavailable(&self) -> bool {
-        self.comments_unavailable
     }
 
     pub fn checks_unavailable(&self) -> bool {
@@ -568,7 +569,6 @@ impl ProviderReviewModel {
         let reported = |kinds: &[ProviderReviewDiagnosticKind]| {
             detail.diagnostics.iter().any(|diagnostic| kinds.contains(&diagnostic.kind))
         };
-        self.comments_unavailable = reported(&[ProviderReviewDiagnosticKind::Comments]);
         self.checks_unavailable = reported(&[
             ProviderReviewDiagnosticKind::Checks,
             ProviderReviewDiagnosticKind::Statuses,
@@ -757,7 +757,9 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 .chain(group.replies.iter().copied())
                 .any(|comment| comment.resolved == Some(true));
             let outdated = head.head_oid.as_deref().is_some_and(|oid| oid != head_oid);
-            let state = if resolved {
+            let state = if head.path.is_none() {
+                ReviewThreadState::Conversation
+            } else if resolved {
                 ReviewThreadState::Resolved
             } else if outdated {
                 ReviewThreadState::Outdated

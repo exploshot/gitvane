@@ -83,6 +83,7 @@ pub const REPO_PR_LOCAL_EXISTS: &str = "A local pull request with this id alread
 pub const REPO_PR_SEARCH_PLACEHOLDER: &str = "Search pull requests…";
 pub const REPO_PR_FACET_FILTER_PLACEHOLDER: &str = "Filter values…";
 pub const PR_FACET_AUTHOR: &str = "Author";
+pub const PR_FACET_ASSIGNEE: &str = "Assignee";
 pub const PR_FACET_LABEL: &str = "Label";
 pub const PR_FACET_REVIEWS: &str = "Reviews";
 pub const PR_FACET_CI: &str = "CI";
@@ -96,6 +97,7 @@ pub const PR_QUERY_HINT_QUESTION: &str = "?";
 pub const PR_QUERY_HINT_IGNORED: &str = "Ignored for now; results are not blocked.";
 pub const PR_QUERY_DESC_IS: &str = "State or flag";
 pub const PR_QUERY_DESC_AUTHOR: &str = "Pull requests opened by a user";
+pub const PR_QUERY_DESC_ASSIGNEE: &str = "Assigned to a user";
 pub const PR_QUERY_DESC_REVIEW_REQUESTED: &str = "Review requested from a user";
 pub const PR_QUERY_DESC_TEAM_REVIEW_REQUESTED: &str = "Review requested from a team";
 pub const PR_QUERY_DESC_REVIEWED_BY: &str = "Already reviewed by a user";
@@ -195,8 +197,11 @@ pub fn avatar_fetch_failed(host: &str) -> String {
 }
 pub const REPO_PR_SELF_REVIEWED: &str = "self-reviewed";
 pub const REPO_PR_UPDATED_PREFIX: &str = "upd ";
-pub fn repo_pr_stack_badge(position: i64) -> String {
-    format!("stack #{position}")
+pub fn repo_pr_stack_badge(name: Option<&str>, position: i64) -> String {
+    match name {
+        Some(name) => format!("stack {name} #{position}"),
+        None => format!("stack #{position}"),
+    }
 }
 pub const PR_FACET_CI_SUCCESS: &str = "Passing";
 pub const PR_FACET_CI_FAILURE: &str = "Failing";

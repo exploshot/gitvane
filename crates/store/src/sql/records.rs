@@ -101,24 +101,11 @@ fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
             return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
         }
     }
-    if let Some(reviewers) = &display.reviewers {
-        if reviewers.len() > MAX_PULL_REQUEST_REVIEWERS {
-            return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
-        }
-        for reviewer in reviewers {
-            validate_login(&reviewer.login)?;
-            if let Some(avatar_url) = &reviewer.avatar_url {
-                validate_text_field(avatar_url, MAX_AVATAR_URL_BYTES)?;
-                let parsed = url::Url::parse(avatar_url).map_err(|_| Error::Validation {
-                    reason: INVALID_PULL_REQUEST_DISPLAY.to_owned(),
-                })?;
-                if parsed.scheme() != "https" && parsed.scheme() != "http" {
-                    return Err(Error::Validation {
-                        reason: INVALID_PULL_REQUEST_DISPLAY.to_owned(),
-                    });
-                }
-            }
-        }
+    for actors in [&display.reviewers, &display.assignees].into_iter().flatten() {
+        validate_actor_displays(actors)?;
+    }
+    if let Some(stack_name) = &display.stack_name {
+        validate_text_field(stack_name, MAX_TEXT_FIELD_BYTES)?;
     }
     if let Some(labels) = &display.labels {
         if labels.len() > MAX_PULL_REQUEST_LABELS {
@@ -131,6 +118,25 @@ fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
                     || !color.starts_with('#')
                     || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit()))
             {
+                return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_actor_displays(actors: &[shared_types::PullRequestReviewerDisplay]) -> Result<()> {
+    if actors.len() > MAX_PULL_REQUEST_REVIEWERS {
+        return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+    }
+    for actor in actors {
+        validate_login(&actor.login)?;
+        if let Some(avatar_url) = &actor.avatar_url {
+            validate_text_field(avatar_url, MAX_AVATAR_URL_BYTES)?;
+            let parsed = url::Url::parse(avatar_url).map_err(|_| Error::Validation {
+                reason: INVALID_PULL_REQUEST_DISPLAY.to_owned(),
+            })?;
+            if parsed.scheme() != "https" && parsed.scheme() != "http" {
                 return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
             }
         }

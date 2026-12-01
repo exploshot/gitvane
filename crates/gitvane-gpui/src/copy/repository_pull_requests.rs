@@ -48,6 +48,7 @@ pub const REPO_PR_LOAD_MORE_FAILED: &str = "Could not load more pull requests";
 pub const JOB_LOADING_MORE_REPO_PRS: &str = "Loading more pull requests";
 pub const JOB_SYNCING_REPO_PRS: &str = "Syncing repository pull requests";
 pub const JOB_LOADING_CI_INSIGHTS: &str = "Loading CI trends";
+pub const CI_RUN_READ_FAILED: &str = "CI run details could not be read";
 pub const CI_TITLE: &str = "CI trends";
 pub const CI_REFRESH: &str = "Refresh trends";
 pub const CI_SLOWEST_JOBS: &str = "Slowest jobs · last 2 heads";

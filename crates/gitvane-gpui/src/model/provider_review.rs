@@ -299,6 +299,12 @@ impl ReviewTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupFile<'a> {
+    Loaded(usize, &'a FileEntry),
+    Unloaded(&'a str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewRow {
     File {
         index: usize,
@@ -547,10 +553,9 @@ impl ProviderReviewModel {
         let Some(path) = thread.path.clone() else {
             return Ok(None);
         };
-        let file =
-            self.files.iter().position(|file| file.path == path).ok_or_else(|| {
-                Error::Validation { reason: copy::review_thread_file_missing(&path) }
-            })?;
+        let file = self
+            .file_index(&path)
+            .ok_or_else(|| Error::Validation { reason: copy::review_thread_file_missing(&path) })?;
         self.select(file)?;
         Ok(self.diff.thread_row(index))
     }
@@ -877,6 +882,17 @@ impl ProviderReviewModel {
 
     pub fn rows(&self) -> &[ReviewRow] {
         &self.rows
+    }
+
+    fn file_index(&self, path: &str) -> Option<usize> {
+        self.files.iter().position(|file| file.path == path)
+    }
+
+    pub fn group_file<'a>(&'a self, path: &'a str) -> GroupFile<'a> {
+        match self.file_index(path).and_then(|index| Some((index, self.entries.get(index)?))) {
+            Some((index, entry)) => GroupFile::Loaded(index, entry),
+            None => GroupFile::Unloaded(path),
+        }
     }
 
     fn rebuild_rows(&mut self) -> Result<()> {

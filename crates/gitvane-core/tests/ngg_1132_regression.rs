@@ -72,6 +72,10 @@ fn check(id: &str) -> ProviderCheck {
         web_url: None,
         started_at: None,
         completed_at: None,
+        run_id: None,
+        run_number: None,
+        attempt: None,
+        failure_excerpt: None,
     }
 }
 

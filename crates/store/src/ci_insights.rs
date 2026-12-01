@@ -74,7 +74,7 @@ pub fn merge_ci_check_attempts(
         if let Some(value) =
             table.get(key.as_slice()).map_err(store_err("get", CI_INSIGHTS_CACHE_TABLE.name()))?
         {
-            for attempt in decode(value.value())? {
+            for attempt in decode(value.value())?.into_iter().filter(CiCheckAttempt::is_valid) {
                 attempts.insert(attempt.id.clone(), attempt);
             }
         }

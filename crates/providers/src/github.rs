@@ -58,11 +58,65 @@ const MERGE_STATE_CLOSED: &str = "closed";
 const MERGE_STATE_OPEN: &str = "open";
 const WORKFLOW_RUN_STATUS_FAILURE: &str = "failure";
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
+const FIRST_RUN_ATTEMPT: u32 = 1;
+const MAX_RUN_JOB_PAGES: usize = 5;
+const CHECK_OUTPUT_FIELDS: [&str; 2] = ["title", "summary"];
 const ACTIONS_RUN_FORBIDDEN_STATUS: u16 = 403;
 const ACTIONS_RUN_MISSING_STATUS: u16 = 404;
 
 pub struct GithubAdapter {
     client: ApiClient,
+}
+
+struct WorkflowRun {
+    name: String,
+    number: Option<u64>,
+    attempt: Option<u32>,
+}
+
+impl WorkflowRun {
+    fn parse(value: &Value) -> Result<Self> {
+        let name = wire::ci_name(value, "name")?;
+        let number = match wire::optional_count(value, "run_number")? {
+            Some(0) => return Err(wire::rejected("run_number")),
+            other => other,
+        };
+        let attempt = match value.get("run_attempt").filter(|attempt| !attempt.is_null()) {
+            Some(_) => Some(parse_run_attempt(value)?),
+            None => None,
+        };
+        Ok(Self { name, number, attempt })
+    }
+}
+
+fn parse_run_attempt(value: &Value) -> Result<u32> {
+    match u32::try_from(wire::count(value, "run_attempt")?) {
+        Ok(attempt) if attempt > 0 => Ok(attempt),
+        _ => Err(wire::rejected("run_attempt")),
+    }
+}
+
+fn is_absent_actions_resource(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::ProviderResponse { status_code, .. }
+            if *status_code == ACTIONS_RUN_FORBIDDEN_STATUS
+                || *status_code == ACTIONS_RUN_MISSING_STATUS
+    )
+}
+
+fn record_parse<T>(
+    parsed: Result<T>,
+    run_id: &str,
+    errors: &mut Vec<(String, Error)>,
+) -> Option<T> {
+    match parsed {
+        Ok(value) => Some(value),
+        Err(error) => {
+            errors.push((run_id.to_owned(), error));
+            None
+        }
+    }
 }
 
 pub struct GithubCheckRunPage {
@@ -681,46 +735,98 @@ impl GithubAdapter {
             rate_limit: page.rate_limit,
             visited_pages: page.visited_pages,
         };
-        let mut workflows: HashMap<String, Option<String>> = HashMap::new();
+        let mut runs: HashMap<String, Option<WorkflowRun>> = HashMap::new();
+        let mut run_jobs: HashMap<String, Option<HashMap<String, u32>>> = HashMap::new();
         let mut errors = Vec::new();
         for (index, value) in page.items.iter().enumerate() {
             let check = checks.items.get_mut(index).ok_or_else(|| wire::rejected("check count"))?;
-            if wire::optional_text(value, "workflow_name")?.is_some() {
-                continue;
-            }
-            let Some((run_id, _)) = github_actions_run_job(value)? else {
+            let Some((run_id, job_id)) = github_actions_run_job(value)? else {
                 continue;
             };
-            if !workflows.contains_key(&run_id) {
+            if !runs.contains_key(&run_id) {
                 let mut run_path = repository_path.clone();
                 run_path.extend(["actions".into(), "runs".into(), run_id.clone()]);
-                let workflow = match self.client.get(&borrow_path(&run_path)).await {
-                    Ok(run) => match wire::text(&run, "name") {
-                        Ok(name) => Some(name),
-                        Err(error) => {
-                            errors.push((run_id.clone(), error));
-                            None
-                        }
-                    },
-                    Err(Error::ProviderResponse { status_code, .. })
-                        if status_code == ACTIONS_RUN_FORBIDDEN_STATUS
-                            || status_code == ACTIONS_RUN_MISSING_STATUS =>
-                    {
-                        None
+                let run = match self.client.get(&borrow_path(&run_path)).await {
+                    Ok(resource) => {
+                        record_parse(WorkflowRun::parse(&resource), &run_id, &mut errors)
                     }
+                    Err(error) if is_absent_actions_resource(&error) => None,
                     Err(error) => {
                         errors.push((run_id.clone(), error));
                         None
                     }
                 };
-                workflows.insert(run_id.clone(), workflow);
+                runs.insert(run_id.clone(), run);
             }
-            let workflow = workflows.get(&run_id).ok_or_else(|| wire::rejected("workflow"))?;
-            if let Some(workflow) = workflow {
-                check.workflow = Some(workflow.clone());
+            let Some(run) = runs.get(&run_id).ok_or_else(|| wire::rejected("workflow"))? else {
+                continue;
+            };
+            if wire::optional_ci_name(value, "workflow_name")?.is_none() {
+                check.workflow = Some(run.name.clone());
             }
+            check.run_number = run.number;
+            check.attempt = match run.attempt {
+                None | Some(FIRST_RUN_ATTEMPT) => run.attempt,
+                Some(run_attempt) => {
+                    if !run_jobs.contains_key(&run_id) {
+                        let jobs = match self
+                            .run_job_attempts(&repository_path, &run_id, run_attempt)
+                            .await
+                        {
+                            Ok(jobs) => jobs,
+                            Err(error) => {
+                                errors.push((run_id.clone(), error));
+                                None
+                            }
+                        };
+                        run_jobs.insert(run_id.clone(), jobs);
+                    }
+                    run_jobs
+                        .get(&run_id)
+                        .ok_or_else(|| wire::rejected("run jobs"))?
+                        .as_ref()
+                        .and_then(|jobs| jobs.get(&job_id))
+                        .copied()
+                }
+            };
         }
         Ok(GithubCheckRunPage { page: checks, errors })
+    }
+
+    async fn run_job_attempts(
+        &self,
+        repository_path: &[String],
+        run_id: &str,
+        run_attempt: u32,
+    ) -> Result<Option<HashMap<String, u32>>> {
+        let mut path = repository_path.to_vec();
+        path.extend(["actions".into(), "runs".into(), run_id.to_owned(), "jobs".into()]);
+        let mut query = page_query();
+        query.push(("filter", GITHUB_CHECK_RUN_FILTER_ALL.to_owned()));
+        let mut attempts = HashMap::new();
+        let mut cursor = PageCursor::First;
+        for _ in 0..MAX_RUN_JOB_PAGES {
+            let page = match self.client.page(&borrow_path(&path), &query, cursor).await {
+                Ok(page) => page,
+                Err(error) if is_absent_actions_resource(&error) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            for job in &page.items {
+                if wire::count(job, "run_id")?.to_string() != run_id {
+                    return Err(wire::rejected("job run_id"));
+                }
+                let attempt = parse_run_attempt(job)?;
+                if attempt > run_attempt {
+                    return Err(wire::rejected("job run_attempt"));
+                }
+                attempts.insert(wire::count(job, "id")?.to_string(), attempt);
+            }
+            match page.cursor() {
+                Some(next) => cursor = next,
+                None => return Ok(Some(attempts)),
+            }
+        }
+        Err(wire::rejected("run jobs page limit"))
     }
 
     pub async fn change_request_commit_oids(
@@ -1696,15 +1802,15 @@ fn github_actions_run_job(value: &Value) -> Result<Option<(String, String)>> {
     Ok(Some((run_id, job_id)))
 }
 
-fn github_actions_job(value: &Value) -> Result<(Option<String>, Option<String>)> {
-    let Some((_, job_id)) = github_actions_run_job(value)? else {
-        return Ok((None, None));
+fn github_actions_job(value: &Value) -> Result<(Option<String>, Option<String>, Option<String>)> {
+    let Some((run_id, job_id)) = github_actions_run_job(value)? else {
+        return Ok((None, None, None));
     };
-    let workflow = match wire::optional_text(value, "workflow_name")? {
+    let workflow = match wire::optional_ci_name(value, "workflow_name")? {
         Some(name) => Some(name),
         None => check_suite_app_name(value)?,
     };
-    Ok((workflow, Some(job_id)))
+    Ok((workflow, Some(run_id), Some(job_id)))
 }
 
 fn check_suite_app_name(value: &Value) -> Result<Option<String>> {
@@ -1712,14 +1818,25 @@ fn check_suite_app_name(value: &Value) -> Result<Option<String>> {
         .into_iter()
         .flatten()
     {
-        if let Some(name) = wire::optional_text(app, "name")? {
+        if let Some(name) = wire::optional_ci_name(app, "name")? {
             return Ok(Some(name));
         }
-        if let Some(slug) = wire::optional_text(app, "slug")? {
+        if let Some(slug) = wire::optional_ci_name(app, "slug")? {
             return Ok(Some(slug));
         }
     }
     Ok(None)
+}
+
+fn check_failure_excerpt(value: &Value) -> Result<Option<String>> {
+    let Some(output) = value.get("output").filter(|output| !output.is_null()) else {
+        return Ok(None);
+    };
+    let mut parts = Vec::new();
+    for field in CHECK_OUTPUT_FIELDS {
+        parts.extend(wire::optional_raw(output, field)?);
+    }
+    Ok(failure_excerpt(&parts.join(FAILURE_EXCERPT_SEPARATOR)))
 }
 
 pub fn parse_check(value: &Value, expected_head: &str) -> Result<CheckRun> {
@@ -1746,7 +1863,11 @@ pub fn parse_check(value: &Value, expected_head: &str) -> Result<CheckRun> {
             _ => Err(wire::rejected("check conclusion")),
         })
         .transpose()?;
-    let (workflow, job_id) = github_actions_job(value)?;
+    let (workflow, run_id, job_id) = github_actions_job(value)?;
+    let failure_excerpt = match conclusion {
+        Some(CheckConclusion::Failure | CheckConclusion::TimedOut) => check_failure_excerpt(value)?,
+        _ => None,
+    };
     Ok(CheckRun {
         id: wire::count(value, "id")?.to_string(),
         name: wire::text(value, "name")?,
@@ -1758,6 +1879,10 @@ pub fn parse_check(value: &Value, expected_head: &str) -> Result<CheckRun> {
         web_url: wire::optional_https_url(value, "html_url")?,
         started_at: Timestamp::optional_from_field(value, "started_at")?,
         completed_at: Timestamp::optional_from_field(value, "completed_at")?,
+        run_id,
+        run_number: None,
+        attempt: None,
+        failure_excerpt,
     })
 }
 
@@ -1779,6 +1904,10 @@ pub fn parse_status(value: &Value, head_oid: &str) -> Result<CheckRun> {
         web_url: wire::optional_https_url(value, "target_url")?,
         started_at: Timestamp::optional_from_field(value, "created_at")?,
         completed_at: Timestamp::optional_from_field(value, "updated_at")?,
+        run_id: None,
+        run_number: None,
+        attempt: None,
+        failure_excerpt: None,
     })
 }
 

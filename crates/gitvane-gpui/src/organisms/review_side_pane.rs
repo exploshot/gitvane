@@ -13,19 +13,19 @@ use crate::element_ids::{
     REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
-    REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id, review_check_id,
-    review_pending_body_id, review_pending_delete_id, review_pending_edit_id,
+    REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id, review_check_id, review_group_file_id,
+    review_group_id, review_pending_body_id, review_pending_delete_id, review_pending_edit_id,
     review_pending_recovery_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, OwnershipRows,
-    PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewIntent, ReviewSideTab,
-    ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState, ReviewThreadsStatus,
-    ThreadUi,
+    AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, GroupFile,
+    OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewGroupRow,
+    ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
+    ReviewThreadsStatus, ThreadUi,
 };
 use crate::molecules::{
-    CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, empty_state,
-    ownership_section, plain_comment_body,
+    CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row, empty_state,
+    icon_empty_state, ownership_section, plain_comment_body,
 };
 use crate::organisms::ci_insights_content;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -45,6 +45,8 @@ pub struct ReviewSide<'a> {
     pub pending_phase: DraftPhase,
     pub pending_controls: PendingControls,
     pub analysis: Option<&'a ReviewIntent>,
+    pub group_files: &'a [GroupFile<'a>],
+    pub selected_file: Option<usize>,
     pub analysis_state: &'a AnalysisState,
     pub stack: &'a ReviewStackNav,
     pub ownership: &'a OwnershipRows,
@@ -321,25 +323,94 @@ fn intent_section(intent: &ReviewIntent) -> Div {
         .children(intent.confidence.map(|percent| meta_text(copy::review_confidence(percent))))
 }
 
-fn groups_section(intent: &ReviewIntent, on_action: &ReviewHandler) -> Option<Div> {
+fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
+    props
+        .group_files
+        .iter()
+        .map(|file| match file {
+            GroupFile::Loaded(index, entry) => div()
+                .h(px(theme::REF_ROW_HEIGHT_PX))
+                .child(changed_file_row(
+                    review_group_file_id(*index),
+                    entry.path.clone(),
+                    0,
+                    entry,
+                    props.selected_file == Some(*index),
+                    None,
+                    action_click(on_action, ReviewAction::SelectFile(*index)),
+                ))
+                .into_any_element(),
+            GroupFile::Unloaded(path) => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(theme::REF_ROW_HEIGHT_PX))
+                .px(px(theme::PANEL_PADDING_X_PX))
+                .text_sm()
+                .child(div().flex_1().min_w_0().truncate().child(SharedString::from(*path)))
+                .child(meta_text(copy::REVIEW_GROUP_FILE_UNLOADED))
+                .into_any_element(),
+        })
+        .collect()
+}
+
+fn group_card(
+    index: usize,
+    group: &ReviewGroupRow,
+    selected: bool,
+    props: &ReviewSide<'_>,
+    on_action: &ReviewHandler,
+) -> Div {
+    let palette = theme::palette();
+    let header = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .child(badge(group.order.to_string(), BadgeTone::Info))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(SharedString::from(group.title.clone())),
+                )
+                .child(meta_text(copy::changed_files(group.paths.len()))),
+        )
+        .child(meta_text(SharedString::from(group.why.clone())));
+    v_flex()
+        .gap_2()
+        .p_2()
+        .border_1()
+        .border_color(rgb(if selected { palette.accent } else { palette.border }))
+        .rounded(px(theme::SURFACE_RADIUS_PX))
+        .child(pressable(
+            header,
+            review_group_id(index),
+            true,
+            action_click(on_action, ReviewAction::SelectGroup(index)),
+        ))
+        .children(selected.then(|| group_file_rows(props, on_action)).into_iter().flatten())
+}
+
+fn groups_section(
+    intent: &ReviewIntent,
+    props: &ReviewSide<'_>,
+    on_action: &ReviewHandler,
+) -> Option<Div> {
     (!intent.groups.is_empty()).then(|| {
         v_flex()
-            .gap_1()
+            .gap_2()
             .child(group_header(copy::REVIEW_ANALYSIS_GROUPS, intent.groups.len()))
-            .children(intent.visible_groups().iter().map(|group| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_sm()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(SharedString::from(group.title.clone())),
-                    )
-                    .child(meta_text(copy::changed_files(group.file_count as usize)))
+            .children(intent.visible_groups().iter().enumerate().map(|(index, group)| {
+                let selected = intent.selected_group() == Some(index);
+                group_card(index, group, selected, props, on_action)
             }))
             .children(intent.groups_overflow().map(|label| {
                 text_action(
@@ -397,14 +468,14 @@ fn stack_section(stack: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Di
             );
         }
     };
-    Some(empty_state(line, None, REVIEW_STACK_EMPTY_SELECTOR))
+    Some(icon_empty_state(IconName::GitBranch, line, REVIEW_STACK_EMPTY_SELECTOR))
 }
 
 fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let body = v_flex().gap_3().p_3();
     let body = match (props.analysis, props.analysis_state) {
         (Some(intent), _) => {
-            body.child(intent_section(intent)).children(groups_section(intent, on_action))
+            body.child(intent_section(intent)).children(groups_section(intent, props, on_action))
         }
         (None, AnalysisState::Idle | AnalysisState::Loading | AnalysisState::Ready(_)) => {
             body.child(super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES))

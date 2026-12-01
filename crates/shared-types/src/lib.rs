@@ -141,8 +141,8 @@ pub mod identity;
 
 pub use identity::{RepositoryIdentity, RepositoryIdentityError};
 pub use repository_insights::{
-    CiCheckAttempt, CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport,
-    CiInsightsUnavailableReason, CiSlowJob,
+    CiCheckAttempt, CiCheckTrend, CiDurationPoint, CiHeadDuration, CiInsightDiagnostic, CiInsights,
+    CiInsightsReport, CiInsightsUnavailableReason, CiSlowJob,
 };
 pub use repository_unavailable::RepositoryUnavailableReason;
 

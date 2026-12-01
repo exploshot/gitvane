@@ -1,5 +1,7 @@
-use shared_types::ReviewAnalysisManifest;
+use std::collections::BTreeMap;
+
 use shared_types::stack::{Stack, StackNode};
+use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
 
 use super::provider_review::ReviewTarget;
 use crate::copy;
@@ -9,8 +11,26 @@ const GROUP_VISIBLE_LIMIT: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewGroupRow {
+    pub order: u32,
     pub title: String,
-    pub file_count: u32,
+    pub why: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewGroups {
+    rows: BTreeMap<u32, ReviewGroupRow>,
+}
+
+impl ReviewGroups {
+    pub fn absorb(&mut self, page: &ReviewAnalysisPage) {
+        self.rows.entry(page.ordinal).or_insert_with(|| ReviewGroupRow {
+            order: page.ordinal.saturating_add(1),
+            title: page.stack.title.clone(),
+            why: page.stack.explanation.clone(),
+            paths: page.files.iter().map(|file| file.path.clone()).collect(),
+        });
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,25 +39,21 @@ pub struct ReviewIntent {
     pub summary: String,
     pub confidence: Option<u8>,
     pub groups: Vec<ReviewGroupRow>,
+    selected_group: Option<usize>,
     pub all_groups: bool,
 }
 
 impl ReviewIntent {
-    pub fn from_manifest(manifest: &ReviewAnalysisManifest) -> Self {
+    pub fn from_manifest(manifest: &ReviewAnalysisManifest, groups: ReviewGroups) -> Self {
+        let groups: Vec<ReviewGroupRow> = groups.rows.into_values().collect();
         Self {
             intent: manifest.intent.clone(),
             summary: manifest.summary.clone(),
             confidence: manifest
                 .confidence
                 .map(|confidence| (confidence * PERCENT_SCALE).round() as u8),
-            groups: manifest
-                .stack_summaries
-                .iter()
-                .map(|stack| ReviewGroupRow {
-                    title: stack.title.clone(),
-                    file_count: stack.file_count,
-                })
-                .collect(),
+            selected_group: (!groups.is_empty()).then_some(0),
+            groups,
             all_groups: false,
         }
     }
@@ -58,6 +74,22 @@ impl ReviewIntent {
 
     pub fn toggle_groups(&mut self) {
         self.all_groups = !self.all_groups;
+    }
+
+    pub fn select_group(&mut self, index: usize) {
+        self.selected_group = (self.selected_group != Some(index)).then_some(index);
+    }
+
+    pub fn selected_group(&self) -> Option<usize> {
+        self.selected_group
+    }
+
+    pub fn selected_paths(&self) -> impl Iterator<Item = &str> {
+        self.selected_group
+            .and_then(|index| self.groups.get(index))
+            .into_iter()
+            .flat_map(|group| group.paths.iter())
+            .map(String::as_str)
     }
 }
 

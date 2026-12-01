@@ -12,6 +12,8 @@ fn attempt(id: &str, conclusion: &str, completed: i64) -> CiCheckAttempt {
         conclusion: Some(conclusion.to_owned()),
         started_at_seconds: Some(completed - 10),
         completed_at_seconds: Some(completed),
+        attempt: None,
+        workflow: None,
     }
 }
 

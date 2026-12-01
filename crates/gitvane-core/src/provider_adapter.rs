@@ -830,6 +830,10 @@ fn check_dto(value: domain::CheckRun) -> ProviderCheck {
         web_url: value.web_url,
         started_at: value.started_at.map(|time| time.as_str().to_owned()),
         completed_at: value.completed_at.map(|time| time.as_str().to_owned()),
+        run_id: value.run_id,
+        run_number: value.run_number,
+        attempt: value.attempt,
+        failure_excerpt: value.failure_excerpt,
     }
 }
 

@@ -90,6 +90,7 @@ pub enum ReviewAction {
     MarkRead,
     StackNeighbour(isize),
     ToggleGroups,
+    SelectGroup(usize),
     OpenStackLayer(usize),
     Thread(ThreadIntent),
     SubmitThreadCompose,

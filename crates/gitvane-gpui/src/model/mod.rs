@@ -371,8 +371,8 @@ pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
-    ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
-    ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread,
+    GroupFile, ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState,
+    ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread,
     ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus, patch_download_name,
 };
 pub use pull_request_actions::{
@@ -437,7 +437,9 @@ pub use review_drafts::{
     DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit, PendingControls, PendingRow,
     ReviewDrafts, SubmitRoute,
 };
-pub use review_insight::{ReviewGroupRow, ReviewIntent, ReviewStackLayer, ReviewStackNav};
+pub use review_insight::{
+    ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStackLayer, ReviewStackNav,
+};
 pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{

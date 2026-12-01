@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use shared_errors::{Error, Result};
 use shared_types::agent_history::{
-    AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
+    AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
 use shared_types::agent_runtime::AgentRunReplay;
@@ -443,14 +443,6 @@ pub enum AgentRunAction {
     CloseTask,
 }
 
-#[derive(Debug, Clone)]
-pub struct ArtifactRow {
-    pub id: String,
-    pub kind: String,
-    pub meta: String,
-    pub selected: bool,
-}
-
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
     match reason {
         EgressDenyReason::HostNotAllowed => copy::AGENT_RUN_EGRESS_HOST_NOT_ALLOWED,
@@ -467,59 +459,24 @@ fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ControlRequest {
-    pub run_id: AgentRunId,
-    pub revision: u64,
-    pub control: RunControl,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingConfirmation {
-    pub run_id: AgentRunId,
-    pub control: RunControl,
-    pub subject: String,
-}
+pub type ControlRequest = (AgentRunId, u64, RunControl);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRow {
     pub progress: RunProgress,
     pub id: AgentRunId,
     pub title: String,
-    pub subtitle: String,
     pub state_label: &'static str,
     pub tone: BadgeTone,
-    pub group: RunGroup,
     pub completed: bool,
-    pub selected: bool,
-    pub controls: Vec<RunControl>,
     pub age: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct RunGroupView {
-    pub group: RunGroup,
-    pub title: &'static str,
-    pub rows: Vec<RunRow>,
-    pub folded: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunFact {
-    pub label: &'static str,
-    pub value: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunFlowLink {
-    pub execution: FlowExecution,
 }
 
 #[derive(Debug, Clone)]
 pub struct AgentRunsModel {
     query: String,
     detail_tab: &'static str,
-    flow: Option<(AgentRunId, RunFlowLink)>,
+    flow: Option<(AgentRunId, FlowExecution)>,
     mode: AgentsMode,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
@@ -669,15 +626,15 @@ impl AgentRunsModel {
         self.detail_tab = tab;
     }
 
-    pub fn apply_flow(&mut self, run_id: AgentRunId, link: Option<RunFlowLink>) {
+    pub fn apply_flow(&mut self, run_id: AgentRunId, execution: Option<FlowExecution>) {
         if self.selected == Some(run_id)
-            && let Some(link) = link
+            && let Some(execution) = execution
         {
-            self.flow = Some((run_id, link));
+            self.flow = Some((run_id, execution));
         }
     }
 
-    pub fn flow_link(&self) -> Option<&RunFlowLink> {
+    pub fn flow_link(&self) -> Option<&FlowExecution> {
         self.flow
             .as_ref()
             .filter(|(run_id, _)| self.selected == Some(*run_id))
@@ -687,11 +644,9 @@ impl AgentRunsModel {
     pub fn state_tail(&self) -> Option<(String, BadgeTone)> {
         let run = self.selected_run()?;
         match run.state {
-            RunState::Cancelled => {
-                Some((copy::AGENT_RUN_TAIL_STOPPED.to_owned(), BadgeTone::Neutral))
-            }
+            RunState::Cancelled => Some((copy::AGENT_RUN_TAIL_STOPPED.into(), BadgeTone::Neutral)),
             RunState::Queued | RunState::WaitingForAccount => {
-                Some((copy::AGENT_RUN_TAIL_WAITING.to_owned(), BadgeTone::Neutral))
+                Some((copy::AGENT_RUN_TAIL_WAITING.into(), BadgeTone::Neutral))
             }
             RunState::Failed | RunState::RecoveryBlocked => {
                 Some((state_reason(run), BadgeTone::Danger))
@@ -719,24 +674,8 @@ impl AgentRunsModel {
         self.selected_run().is_some_and(|run| RunGroup::of(run.state) != RunGroup::Finished)
     }
 
-    pub fn artifact_rows(&self, now_seconds: i64) -> Vec<ArtifactRow> {
-        let Some(detail) = self.selected_detail() else {
-            return Vec::new();
-        };
-        let open = self.console.artifact.as_ref().map(|cursor| cursor.artifact_id.as_str());
-        detail
-            .artifacts
-            .iter()
-            .map(|artifact| ArtifactRow {
-                id: artifact.id.clone(),
-                kind: escape_control(&artifact.kind),
-                meta: copy::agent_runs_artifact_meta(
-                    artifact.size_bytes,
-                    &run_started_label(artifact.created_at_ms, now_seconds),
-                ),
-                selected: open == Some(artifact.id.as_str()),
-            })
-            .collect()
+    pub fn artifacts(&self) -> &[AgentArtifact] {
+        self.selected_detail().map_or(&[][..], |detail| detail.artifacts.as_slice())
     }
 
     pub fn egress_lines(&self) -> Vec<String> {
@@ -797,10 +736,6 @@ impl AgentRunsModel {
         self.selected.and_then(|run_id| self.run(run_id))
     }
 
-    pub fn selected_row(&self, now_seconds: i64) -> Option<RunRow> {
-        self.selected_run().map(|run| self.row(run, now_seconds))
-    }
-
     fn run(&self, run_id: AgentRunId) -> Option<&AgentRun> {
         self.runs.iter().find(|run| run.run_id == run_id)
     }
@@ -834,18 +769,12 @@ impl AgentRunsModel {
         self.loaded = true;
         self.unavailable = false;
         let listed = self.selected.is_some_and(|run_id| self.run(run_id).is_some());
-        let needle = self.needle();
-        if !listed
-            && let Some(first) =
-                RunGroup::EVERY.iter().filter(|group| !self.is_folded(**group)).find_map(|group| {
-                    self.runs
-                        .iter()
-                        .find(|run| {
-                            RunGroup::of(run.state) == *group && matches_query(run, &needle)
-                        })
-                        .map(|run| run.run_id)
-                })
-        {
+        let first = self
+            .visible_groups()
+            .into_iter()
+            .find(|(group, _)| !self.is_folded(*group))
+            .and_then(|(_, runs)| runs.first().map(|run| run.run_id));
+        if !listed && let Some(first) = first {
             self.select(first);
         }
         if let Some(cursor) = self.reload_cursor.take() {
@@ -874,6 +803,13 @@ impl AgentRunsModel {
 
     fn progress_of(&self, run_id: AgentRunId) -> RunProgress {
         self.metrics.get(&run_id).map_or(RunProgress::Unknown, |(_, metrics)| metrics.progress)
+    }
+
+    pub fn row_progress(&self, run: &AgentRun) -> RunProgress {
+        match run.state {
+            RunState::Completed | RunState::Failed | RunState::Cancelled => RunProgress::Unknown,
+            _ => self.progress_of(run.run_id),
+        }
     }
 
     fn tokens_of(&self, run_id: AgentRunId) -> RunTokenUsage {
@@ -944,11 +880,11 @@ impl AgentRunsModel {
 
     fn control_request(&self, run_id: AgentRunId, control: RunControl) -> Option<ControlRequest> {
         let run = self.run(run_id)?;
-        run_controls(run.state, run.kind).contains(&control).then_some(ControlRequest {
+        run_controls(run.state, run.kind).contains(&control).then_some((
             run_id,
-            revision: run.revision,
+            run.revision,
             control,
-        })
+        ))
     }
 
     pub fn request(&mut self, run_id: AgentRunId, control: RunControl) -> Option<ControlRequest> {
@@ -969,10 +905,9 @@ impl AgentRunsModel {
         self.confirm = None;
     }
 
-    pub fn pending_confirmation(&self) -> Option<PendingConfirmation> {
-        let (run_id, control) = self.confirm?;
-        let run = self.run(run_id)?;
-        Some(PendingConfirmation { run_id, control, subject: run_title(run) })
+    pub fn pending_confirmation(&self) -> Option<String> {
+        let (run_id, _) = self.confirm?;
+        self.run(run_id).map(run_title)
     }
 
     pub fn apply_leases(&mut self, leases: Vec<AgentWorktreeLease>) {
@@ -1025,55 +960,45 @@ impl AgentRunsModel {
         Ok(())
     }
 
-    fn row(&self, run: &AgentRun, now_seconds: i64) -> RunRow {
-        RunRow {
-            progress: row_progress(run.state, self.progress_of(run.run_id)),
-            id: run.run_id,
-            title: run_title(run),
-            subtitle: run_kind_label(run.kind).to_owned(),
-            state_label: run_state_label(run.state),
-            tone: run_state_tone(run.state),
-            group: RunGroup::of(run.state),
-            completed: run.state == RunState::Completed,
-            selected: self.selected == Some(run.run_id),
-            controls: run_controls(run.state, run.kind),
-            age: run_started_label(run.updated_at_ms, now_seconds),
-        }
+    pub fn rows(&self, now_seconds: i64) -> Vec<RunRow> {
+        self.grouped("")
+            .into_iter()
+            .flat_map(|(_, runs)| runs)
+            .map(|run| RunRow {
+                progress: self.row_progress(run),
+                id: run.run_id,
+                title: run_title(run),
+                state_label: run_state_label(run.state),
+                tone: run_state_tone(run.state),
+                completed: run.state == RunState::Completed,
+                age: run_started_label(run.updated_at_ms, now_seconds),
+            })
+            .collect()
     }
 
-    pub fn groups(&self, now_seconds: i64) -> Vec<RunGroupView> {
-        self.grouped(now_seconds, "")
-    }
-
-    pub fn visible_groups(&self, now_seconds: i64) -> Vec<RunGroupView> {
-        self.grouped(now_seconds, &self.needle())
+    pub fn visible_groups(&self) -> Vec<(RunGroup, Vec<&AgentRun>)> {
+        self.grouped(&self.needle())
     }
 
     fn needle(&self) -> String {
         self.query.trim().to_lowercase()
     }
 
-    fn grouped(&self, now_seconds: i64, needle: &str) -> Vec<RunGroupView> {
+    fn grouped(&self, needle: &str) -> Vec<(RunGroup, Vec<&AgentRun>)> {
         RunGroup::EVERY
             .into_iter()
-            .filter_map(|group| {
-                let rows: Vec<RunRow> = self
+            .map(|group| {
+                let runs = self
                     .runs
                     .iter()
-                    .filter(|run| RunGroup::of(run.state) == group && matches_query(run, needle))
-                    .map(|run| self.row(run, now_seconds))
-                    .collect();
-                (!rows.is_empty()).then(|| RunGroupView {
-                    group,
-                    title: group.title(),
-                    rows,
-                    folded: self.is_folded(group),
-                })
+                    .filter(|run| RunGroup::of(run.state) == group && matches_query(run, needle));
+                (group, runs.collect::<Vec<_>>())
             })
+            .filter(|(_, runs)| !runs.is_empty())
             .collect()
     }
 
-    pub fn facts(&self, now_seconds: i64) -> Vec<RunFact> {
+    pub fn facts(&self, now_seconds: i64) -> Vec<(&'static str, String)> {
         let Some(run) = self.selected_run() else {
             return Vec::new();
         };
@@ -1101,28 +1026,27 @@ impl AgentRunsModel {
                 },
             );
         let actual = run.actual_isolation.map_or(copy::AGENT_RUNS_NOT_REPORTED, isolation_label);
-        let fact = |label: &'static str, value: String| RunFact { label, value };
-        let flow = self.flow_link().map(|link| {
-            fact(copy::AGENT_RUN_FACT_FLOW, escape_control(&link.execution.definition.name))
+        let flow = self.flow_link().map(|execution| {
+            (copy::AGENT_RUN_FACT_FLOW, escape_control(&execution.definition.name))
         });
         let (kind, repository) = (
-            fact(copy::AGENT_RUN_FACT_KIND, run_kind_label(run.kind).to_owned()),
-            fact(copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id)),
+            (copy::AGENT_RUN_FACT_KIND, run_kind_label(run.kind).to_owned()),
+            (copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id)),
         );
         let trailing = [
-            fact(copy::AGENT_RUN_FACT_WORKTREE, worktree),
-            fact(copy::AGENT_RUN_FACT_STARTED, run_started_label(run.created_at_ms, now_seconds)),
-            fact(copy::AGENT_RUN_FACT_PROVIDER, optional_text(run.provider.as_ref())),
-            fact(copy::AGENT_RUN_FACT_TICKET, optional_text(run.ticket_ref.as_ref())),
-            fact(copy::AGENT_RUN_FACT_LEASE, lease),
-            fact(
+            (copy::AGENT_RUN_FACT_WORKTREE, worktree),
+            (copy::AGENT_RUN_FACT_STARTED, run_started_label(run.created_at_ms, now_seconds)),
+            (copy::AGENT_RUN_FACT_PROVIDER, optional_text(run.provider.as_ref())),
+            (copy::AGENT_RUN_FACT_TICKET, optional_text(run.ticket_ref.as_ref())),
+            (copy::AGENT_RUN_FACT_LEASE, lease),
+            (
                 copy::AGENT_RUN_FACT_ISOLATION,
                 copy::agent_runs_isolation_pair(isolation_label(run.required_isolation), actual),
             ),
-            fact(copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
-            fact(copy::AGENT_RUN_FACT_PROGRESS, progress_label(self.progress_of(run.run_id))),
-            fact(copy::AGENT_RUN_FACT_TOKENS, tokens_label(self.tokens_of(run.run_id))),
-            fact(copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
+            (copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
+            (copy::AGENT_RUN_FACT_PROGRESS, progress_label(self.progress_of(run.run_id))),
+            (copy::AGENT_RUN_FACT_TOKENS, tokens_label(self.tokens_of(run.run_id))),
+            (copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
         ];
         [kind, repository].into_iter().chain(flow).chain(trailing).collect()
     }
@@ -1168,12 +1092,5 @@ impl AgentRunsModel {
             .chain(cost.map(copy::agent_runs_cost_usd))
             .collect();
         (!parts.is_empty()).then(|| parts.join(copy::AGENT_RUNS_SEPARATOR))
-    }
-}
-
-fn row_progress(state: RunState, progress: RunProgress) -> RunProgress {
-    match state {
-        RunState::Completed | RunState::Failed | RunState::Cancelled => RunProgress::Unknown,
-        _ => progress,
     }
 }

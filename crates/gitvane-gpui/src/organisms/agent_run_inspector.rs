@@ -1,5 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, div, px, rgb};
+use shared_types::AgentRun;
+use shared_types::agent_history::AgentArtifact;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, SurfaceVariant, action_click, badge, button, muted_text,
@@ -13,9 +15,10 @@ use crate::element_ids::{
     AGENT_RUNS_EMPTY_SELECTOR, agent_run_artifact_id, agent_run_console_tab_id,
     agent_run_detail_tab_id, agent_run_toolbar_id,
 };
+use crate::messages::escape_control;
 use crate::model::{
-    AgentRunAction, AgentRunsModel, ArtifactRow, ConsoleTab, DETAIL_TAB_CONSOLE,
-    DETAIL_TAB_OVERVIEW, RunControl, RunRow,
+    AgentRunAction, AgentRunsModel, ConsoleTab, DETAIL_TAB_CONSOLE, DETAIL_TAB_OVERVIEW,
+    RunControl, run_controls, run_started_label, run_state_label, run_state_tone, run_title,
 };
 use crate::molecules::{
     LogLine, agent_no_repository, centred_empty_state, inspector_field_row,
@@ -27,11 +30,7 @@ use gpui_base::{h_flex, v_flex};
 
 type Handler = ActionHandler<AgentRunAction>;
 
-pub struct DetailPanel {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub body: AnyElement,
-}
+pub type DetailPanel = (&'static str, &'static str, AnyElement);
 
 fn idle_state(model: &AgentRunsModel) -> Div {
     if model.unavailable() {
@@ -56,9 +55,9 @@ fn idle_state(model: &AgentRunsModel) -> Div {
     )
 }
 
-fn toolbar(row: &RunRow, on_action: &Handler) -> Div {
+fn toolbar(run: &AgentRun, on_action: &Handler) -> Div {
     let palette = theme::palette();
-    let id = row.id;
+    let id = run.run_id;
     h_flex()
         .flex_none()
         .gap_3()
@@ -71,10 +70,10 @@ fn toolbar(row: &RunRow, on_action: &Handler) -> Div {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .child(section_title(SharedString::from(row.title.clone()))),
+                .child(section_title(SharedString::from(run_title(run)))),
         )
-        .child(badge(row.state_label, row.tone))
-        .children(row.controls.iter().copied().map(|control| {
+        .child(badge(run_state_label(run.state), run_state_tone(run.state)))
+        .children(run_controls(run.state, run.kind).into_iter().map(|control| {
             button(
                 if control.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
                 agent_run_toolbar_id(&id, control),
@@ -87,8 +86,8 @@ fn toolbar(row: &RunRow, on_action: &Handler) -> Div {
 
 fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
     v_flex().gap_2().child(section_title(copy::AGENT_RUNS_FACTS_TITLE)).children(
-        model.facts(now_seconds).into_iter().map(|fact| match fact.label {
-            copy::AGENT_RUN_FACT_WORKTREE => inspector_mono_field_row(fact.label, fact.value),
+        model.facts(now_seconds).into_iter().map(|(label, value)| match label {
+            copy::AGENT_RUN_FACT_WORKTREE => inspector_mono_field_row(label, value),
             copy::AGENT_RUN_FACT_FLOW => {
                 let open = model.flow_link().map(|_| {
                     secondary_button(
@@ -97,13 +96,13 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
                         action_click(on_action, AgentRunAction::OpenFlowRun),
                     )
                 });
-                inspector_field_row(fact.label, fact.value, open)
+                inspector_field_row(label, value, open)
             }
             copy::AGENT_RUN_FACT_PROGRESS => labelled_row(
-                fact.label,
+                label,
                 h_flex()
                     .gap_2()
-                    .child(div().min_w_0().truncate().child(SharedString::from(fact.value)))
+                    .child(div().min_w_0().truncate().child(SharedString::from(value)))
                     .children(
                         model
                             .selected_progress()
@@ -111,19 +110,9 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
                             .map(progress_bar),
                     ),
             ),
-            _ => inspector_field_row(fact.label, fact.value, None),
+            _ => inspector_field_row(label, value, None),
         }),
     )
-}
-
-fn timeline(model: &AgentRunsModel, now_seconds: i64) -> Option<Div> {
-    let rows = model.timeline(now_seconds);
-    (!rows.is_empty()).then(|| {
-        v_flex()
-            .gap_2()
-            .child(section_title(copy::AGENT_RUNS_STEPS_TITLE))
-            .child(timeline_rows(&rows))
-    })
 }
 
 fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
@@ -160,9 +149,15 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
     }
 }
 
-fn artifact_row(row: &ArtifactRow, on_action: &Handler) -> impl IntoElement {
+fn artifact_row(
+    artifact: &AgentArtifact,
+    selected: bool,
+    now_seconds: i64,
+    on_action: &Handler,
+) -> impl IntoElement {
     let palette = theme::palette();
-    let id = agent_run_artifact_id(&row.id);
+    let created = run_started_label(artifact.created_at_ms, now_seconds);
+    let meta = copy::agent_runs_artifact_meta(artifact.size_bytes, &created);
     pressable(
         h_flex()
             .justify_between()
@@ -171,22 +166,32 @@ fn artifact_row(row: &ArtifactRow, on_action: &Handler) -> impl IntoElement {
             .py_1()
             .rounded_md()
             .text_sm()
-            .when(row.selected, |body| body.bg(palette.accent_bg.rgba()))
-            .child(div().min_w_0().truncate().child(SharedString::from(row.kind.clone())))
-            .child(muted_text(SharedString::from(row.meta.clone()))),
-        id,
+            .when(selected, |body| body.bg(palette.accent_bg.rgba()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(escape_control(&artifact.kind))),
+            )
+            .child(muted_text(meta)),
+        agent_run_artifact_id(&artifact.id),
         true,
-        action_click(on_action, AgentRunAction::OpenArtifact(row.id.clone())),
+        action_click(on_action, AgentRunAction::OpenArtifact(artifact.id.clone())),
     )
 }
 
 fn artifacts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
-    let rows = model.artifact_rows(now_seconds);
-    let more = model.console().artifact.as_ref().is_some_and(|cursor| !cursor.eof);
+    let rows = model.artifacts();
+    let cursor = model.console().artifact.as_ref();
+    let more = cursor.is_some_and(|cursor| !cursor.eof);
+    let open = cursor.map(|cursor| cursor.artifact_id.as_str());
     v_flex()
         .gap_1()
         .children(rows.is_empty().then(|| muted_text(copy::AGENT_RUNS_ARTIFACTS_EMPTY)))
-        .children(rows.iter().map(|row| artifact_row(row, on_action)))
+        .children(rows.iter().map(|artifact| {
+            let selected = open == Some(artifact.id.as_str());
+            artifact_row(artifact, selected, now_seconds, on_action)
+        }))
         .children(more.then(|| {
             secondary_button(
                 AGENT_RUN_ARTIFACT_LOAD_MORE_ID,
@@ -232,52 +237,6 @@ fn console(
         )
 }
 
-fn detail_tabs(selected: &str, panels: &[DetailPanel], on_action: &Handler) -> Div {
-    let tab = |id: &'static str, label: &'static str| {
-        selectable_tab(
-            agent_run_detail_tab_id(id),
-            label,
-            selected == id,
-            action_click(on_action, AgentRunAction::SetDetailTab(id)),
-        )
-    };
-    div()
-        .flex()
-        .gap_1()
-        .child(tab(DETAIL_TAB_OVERVIEW, copy::AGENT_RUN_DETAIL_OVERVIEW))
-        .child(tab(DETAIL_TAB_CONSOLE, copy::AGENT_RUN_DETAIL_CONSOLE))
-        .children(panels.iter().map(|panel| tab(panel.id, panel.label)))
-}
-
-fn run_body(
-    model: &AgentRunsModel,
-    now_seconds: i64,
-    scroll: &ScrollHandle,
-    on_action: &Handler,
-    panels: Vec<DetailPanel>,
-) -> Div {
-    let requested = model.detail_tab();
-    let selected =
-        if requested == DETAIL_TAB_CONSOLE || panels.iter().any(|panel| panel.id == requested) {
-            requested
-        } else {
-            DETAIL_TAB_OVERVIEW
-        };
-    let tabs = detail_tabs(selected, &panels, on_action);
-    let body = if selected == DETAIL_TAB_CONSOLE {
-        console(model, now_seconds, scroll, on_action).into_any_element()
-    } else if let Some(panel) = panels.into_iter().find(|panel| panel.id == selected) {
-        panel.body
-    } else {
-        v_flex()
-            .gap(px(theme::AGENT_INSPECTOR_GAP_PX))
-            .child(facts(model, now_seconds, on_action))
-            .children(timeline(model, now_seconds))
-            .into_any_element()
-    };
-    v_flex().gap(px(theme::AGENT_INSPECTOR_GAP_PX)).child(tabs).child(body)
-}
-
 pub fn agent_run_inspector(
     model: &AgentRunsModel,
     now_seconds: i64,
@@ -290,26 +249,66 @@ pub fn agent_run_inspector(
         .flex_1()
         .min_w_0()
         .h_full();
-    let Some(row) = model.selected_row(now_seconds) else {
+    let Some(run) = model.selected_run() else {
         return pane.child(idle_state(model).flex_1());
     };
-    pane.child(toolbar(&row, on_action)).child(
+    let requested = model.detail_tab();
+    let selected =
+        if requested == DETAIL_TAB_CONSOLE || panels.iter().any(|(id, ..)| *id == requested) {
+            requested
+        } else {
+            DETAIL_TAB_OVERVIEW
+        };
+    let tab = |id: &'static str, label: &'static str| {
+        selectable_tab(
+            agent_run_detail_tab_id(id),
+            label,
+            selected == id,
+            action_click(on_action, AgentRunAction::SetDetailTab(id)),
+        )
+    };
+    let tabs = div()
+        .flex()
+        .gap_1()
+        .child(tab(DETAIL_TAB_OVERVIEW, copy::AGENT_RUN_DETAIL_OVERVIEW))
+        .child(tab(DETAIL_TAB_CONSOLE, copy::AGENT_RUN_DETAIL_CONSOLE))
+        .children(panels.iter().map(|&(id, label, _)| tab(id, label)));
+    let body = if selected == DETAIL_TAB_CONSOLE {
+        console(model, now_seconds, scroll, on_action).into_any_element()
+    } else if let Some((.., body)) = panels.into_iter().find(|(id, ..)| *id == selected) {
+        body
+    } else {
+        let rows = model.timeline(now_seconds);
+        v_flex()
+            .gap(px(theme::AGENT_INSPECTOR_GAP_PX))
+            .child(facts(model, now_seconds, on_action))
+            .when(!rows.is_empty(), |body| {
+                body.child(
+                    v_flex()
+                        .gap_2()
+                        .child(section_title(copy::AGENT_RUNS_STEPS_TITLE))
+                        .child(timeline_rows(&rows)),
+                )
+            })
+            .into_any_element()
+    };
+    pane.child(toolbar(run, on_action)).child(
         div()
             .id(AGENT_RUN_INSPECTOR_ID)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .p(px(theme::PANEL_PADDING_X_PX))
-            .child(run_body(model, now_seconds, scroll, on_action, panels)),
+            .child(v_flex().gap(px(theme::AGENT_INSPECTOR_GAP_PX)).child(tabs).child(body)),
     )
 }
 
 pub fn agent_run_confirmation(model: &AgentRunsModel, on_action: &Handler) -> Option<AnyElement> {
-    let pending = model.pending_confirmation()?;
+    let subject = model.pending_confirmation()?;
     Some(scrim_modal(discard_confirmation(
         AGENT_RUN_CONFIRMATION,
         copy::AGENT_RUNS_CONFIRM_TITLE,
-        &pending.subject,
+        &subject,
         copy::AGENT_RUNS_CANCEL_WARNING,
         RunControl::Cancel.label(),
         Box::new(action_click(on_action, AgentRunAction::ConfirmControl)),

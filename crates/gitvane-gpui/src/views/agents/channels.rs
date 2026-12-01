@@ -45,16 +45,16 @@ impl AgentsView {
         });
         let model = &self.channels.model;
         vec![
-            DetailPanel {
-                id: DETAIL_TAB_BUS,
-                label: copy::AGENT_CHANNEL_TAB_BUS,
-                body: agent_bus_panel(model, &steer, &on_action),
-            },
-            DetailPanel {
-                id: DETAIL_TAB_TOOLING,
-                label: copy::AGENT_CHANNEL_TAB_TOOLING,
-                body: agent_tooling_panel(model, &on_action),
-            },
+            (
+                DETAIL_TAB_BUS,
+                copy::AGENT_CHANNEL_TAB_BUS,
+                agent_bus_panel(model, &steer, &on_action),
+            ),
+            (
+                DETAIL_TAB_TOOLING,
+                copy::AGENT_CHANNEL_TAB_TOOLING,
+                agent_tooling_panel(model, &on_action),
+            ),
         ]
     }
 
@@ -62,17 +62,13 @@ impl AgentsView {
         let Some(run) = self.selected_run_id() else {
             return;
         };
-        match self.runs.detail_tab() {
-            DETAIL_TAB_BUS => {
-                self.channels.model.open(run);
-                self.load_bus(run, cx);
-            }
-            DETAIL_TAB_TOOLING => {
-                self.channels.model.open(run);
-                self.load_tooling(run, cx);
-            }
-            _ => {}
-        }
+        let load = match self.runs.detail_tab() {
+            DETAIL_TAB_BUS => Self::load_bus,
+            DETAIL_TAB_TOOLING => Self::load_tooling,
+            _ => return,
+        };
+        self.channels.model.open(run);
+        load(self, run, cx);
     }
 
     fn load_bus(&mut self, run: AgentRunId, cx: &mut Context<Self>) {

@@ -95,7 +95,7 @@ mod workspace_tab;
 
 pub use action_row::{action_cells, action_row, action_row_with_label};
 pub use activity_row::activity_row;
-pub use agent_run_row::{RunRowControl, agent_run_row};
+pub use agent_run_row::agent_run_row;
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
 pub use blame_gutter::{BlameCell, blame_cell};

@@ -1,6 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 use crate::atoms::{meta_text, muted_text, progress_bar};
 use crate::copy;
@@ -63,9 +63,7 @@ fn kind_table(kinds: &[KindRow]) -> PanelState {
 }
 
 fn day_row(day: &DayRow) -> Div {
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .gap_2()
         .child(cell(theme::AGENT_METRICS_DAY_COLUMN_PX, muted_text(day.label.clone())))
         .child(div().flex_1().child(match day.share {

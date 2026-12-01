@@ -16,7 +16,7 @@ use crate::element_ids::{
 use crate::model::{FlowAction, FlowLibraryModel, flow_state_name, flow_version_label};
 use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use shared_types::flow::FlowSummary;
 
 fn more_menu(
@@ -84,9 +84,7 @@ pub fn flow_header(
                 .min_w_0()
                 .gap_1()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
+                    h_flex()
                         .gap(px(theme::FLOW_HEADER_GAP_PX))
                         .child(
                             div()
@@ -113,10 +111,8 @@ pub fn flow_header(
                 .children(description),
         )
         .child(
-            div()
-                .flex()
+            h_flex()
                 .flex_none()
-                .items_center()
                 .gap(px(theme::FLOW_HEADER_GAP_PX))
                 .child(button(
                     ButtonKind::Secondary,

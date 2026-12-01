@@ -1,6 +1,6 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 use super::consequence_confirmation;
 use crate::atoms::{
@@ -58,9 +58,7 @@ fn server_row(row: ServerRow, on_action: &Handler) -> Div {
         digest: row.digest.clone(),
         active: !row.active,
     };
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .gap_2()
         .child(div().flex_1().min_w_0().truncate().child(row.label))
         .child(badge(row.state, row.tone))

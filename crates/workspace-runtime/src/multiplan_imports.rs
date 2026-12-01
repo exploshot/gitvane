@@ -314,6 +314,16 @@ pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<Multipla
     Ok(candidates)
 }
 
+pub async fn add_provider(
+    store: &SqlStore,
+    multiplan_id: &str,
+    identity: ProviderPrIdentity,
+    expected_revision: i64,
+    now_ms: i64,
+) -> Result<MultiplanAnalysis> {
+    add_providers(store, multiplan_id, vec![identity], expected_revision, now_ms).await
+}
+
 pub async fn add_providers(
     store: &SqlStore,
     multiplan_id: &str,
@@ -325,14 +335,14 @@ pub async fn add_providers(
         return Err(refused(MultiplanRejection::InvalidState));
     }
     let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
+    if let Some(identity) = identities.iter().find(|identity| included(&snapshot, identity)) {
+        return Err(refused(MultiplanRejection::DuplicatePr {
+            pr_id: identity.remote_pull_request_id.clone(),
+        }));
+    }
     let mut candidates = nearby(store, multiplan_id).await?;
     ensure_group(&mut snapshot);
     for identity in identities {
-        if included(&snapshot, &identity) {
-            return Err(refused(MultiplanRejection::DuplicatePr {
-                pr_id: identity.remote_pull_request_id,
-            }));
-        }
         let position = candidates
             .iter()
             .position(|pr| matches!(&pr.source, MultiplanPrSource::Provider { identity: candidate } if candidate == &identity))

@@ -286,11 +286,9 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
         MultiplanCommand::Add { multiplan_id, provider_pr, revision } => {
             let identities = provider_pr
                 .iter()
-                .map(|identity| {
-                    serde_json::from_str(identity)
-                        .map_err(|_| refused(MultiplanRejection::InvalidState))
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
+                .map(|identity| serde_json::from_str(identity))
+                .collect::<serde_json::Result<Vec<_>>>()
+                .map_err(|_| refused(MultiplanRejection::InvalidState))?;
             let analysis = workspace_runtime::multiplan_imports::add_providers(
                 &store,
                 &multiplan_id,

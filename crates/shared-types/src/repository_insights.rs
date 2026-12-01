@@ -389,6 +389,7 @@ pub struct RepositoryPrInsights {
 }
 
 pub const CI_INSIGHT_MAX_ATTEMPTS: usize = 512;
+pub const CI_INSIGHT_MAX_NAME_BYTES: usize = 256;
 pub const CI_INSIGHT_TREND_LIMIT: usize = 30;
 pub const CI_INSIGHT_SLOWEST_LIMIT: usize = 10;
 pub const CI_STATUS_ATTEMPT_PREFIX: &str = "status:";

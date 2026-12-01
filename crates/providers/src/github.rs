@@ -76,7 +76,7 @@ struct WorkflowRun {
 
 impl WorkflowRun {
     fn parse(value: &Value) -> Result<Self> {
-        let name = wire::text(value, "name")?;
+        let name = wire::ci_name(wire::text(value, "name")?, "name")?;
         let number = match wire::optional_count(value, "run_number")? {
             Some(0) => return Err(wire::rejected("run_number")),
             other => other,
@@ -1807,7 +1807,7 @@ fn github_actions_job(value: &Value) -> Result<(Option<String>, Option<String>, 
         return Ok((None, None, None));
     };
     let workflow = match wire::optional_text(value, "workflow_name")? {
-        Some(name) => Some(name),
+        Some(name) => Some(wire::ci_name(name, "workflow_name")?),
         None => check_suite_app_name(value)?,
     };
     Ok((workflow, Some(run_id), Some(job_id)))

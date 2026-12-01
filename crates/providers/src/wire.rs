@@ -80,6 +80,13 @@ pub fn bounded_text(raw: &str, field: &str) -> Result<String> {
     Ok(raw.to_owned())
 }
 
+pub fn ci_name(name: String, field: &str) -> Result<String> {
+    if name.len() > shared_types::repository_insights::CI_INSIGHT_MAX_NAME_BYTES {
+        return Err(rejected(field));
+    }
+    Ok(name)
+}
+
 pub fn optional_text(value: &Value, field: &str) -> Result<Option<String>> {
     match value.get(field) {
         None | Some(Value::Null) => Ok(None),

@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, Result};
 use shared_types::repository_insights::{
-    CI_INSIGHT_MAX_ATTEMPTS, CI_INSIGHT_SLOWEST_LIMIT, CI_INSIGHT_TREND_LIMIT,
-    CI_STATUS_ATTEMPT_PREFIX,
+    CI_INSIGHT_MAX_ATTEMPTS, CI_INSIGHT_MAX_NAME_BYTES, CI_INSIGHT_SLOWEST_LIMIT,
+    CI_INSIGHT_TREND_LIMIT, CI_STATUS_ATTEMPT_PREFIX,
 };
 use shared_types::{
     CiCheckAttempt, CiCheckTrend, CiDurationPoint, CiHeadDuration, CiInsights, CiInsightsReport,
@@ -11,7 +11,6 @@ use shared_types::{
 };
 
 const MAX_ID_BYTES: usize = 128;
-const MAX_NAME_BYTES: usize = 256;
 const MAX_BRANCH_BYTES: usize = 256;
 const MAX_REPOSITORY_BYTES: usize = 1024;
 const PERCENT: u32 = 100;
@@ -108,7 +107,7 @@ pub fn analyze(
             .filter(|attempt| !attempt.id.starts_with(CI_STATUS_ATTEMPT_PREFIX))
             .max_by(|left, right| (recency(left), &left.id).cmp(&(recency(right), &right.id)));
         let check_id = newest.map(|attempt| attempt.id.clone());
-        let workflow = newest.and_then(display_workflow);
+        let workflow = newest.and_then(|attempt| attempt.workflow.clone());
         let mut observed_heads = 0_u32;
         let mut flaky_heads = 0_u32;
         let mut points = Vec::new();
@@ -205,23 +204,16 @@ fn recency(attempt: &CiCheckAttempt) -> Option<i64> {
     attempt.completed_at_seconds.max(attempt.started_at_seconds)
 }
 
-fn display_workflow(attempt: &CiCheckAttempt) -> Option<String> {
-    attempt
-        .workflow
-        .as_ref()
-        .filter(|workflow| {
-            workflow.len() <= MAX_NAME_BYTES && !workflow.chars().any(char::is_control)
-        })
-        .cloned()
-}
-
 fn validate(attempt: &CiCheckAttempt) -> Result<()> {
     let oid = &attempt.head_oid;
     if attempt.id.is_empty()
         || attempt.id.len() > MAX_ID_BYTES
         || attempt.name.is_empty()
-        || attempt.name.len() > MAX_NAME_BYTES
+        || attempt.name.len() > CI_INSIGHT_MAX_NAME_BYTES
         || attempt.name.chars().any(char::is_control)
+        || attempt.workflow.as_ref().is_some_and(|workflow| {
+            workflow.len() > CI_INSIGHT_MAX_NAME_BYTES || workflow.chars().any(char::is_control)
+        })
         || !matches!(oid.len(), SHA1_OID_HEX_BYTES | SHA256_OID_HEX_BYTES)
         || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
     {

@@ -33,14 +33,14 @@ pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
 pub const CARD_GUTTERS: usize = 1;
-pub const CARD_MIN_CODE_LINES: usize = 3;
+const CARD_MIN_CODE_LINES: usize = 3;
 pub const NEAR_HEADER_PX: f32 = theme::CANVAS_CARD_PADDING_PX * 2.0
     + theme::CANVAS_TITLE_LINE_PX * theme::CANVAS_TITLE_MAX_LINES as f32
     + theme::CANVAS_META_LINE_PX * CARD_META_ROWS
     + theme::CANVAS_CARD_GAP_PX * CARD_BODY_GAPS
     + theme::CANVAS_PROGRESS_HEIGHT_PX
     + theme::CANVAS_CARD_BORDER_PX * 2.0;
-pub const CARD_MIN_SIZE: Point2 =
+const CARD_MIN_SIZE: Point2 =
     (CARD_MID.0, NEAR_HEADER_PX + CARD_MIN_CODE_LINES as f32 * theme::DIFF_ROW_HEIGHT_PX);
 const CARD_META_ROWS: f32 = 2.0;
 const CARD_BODY_GAPS: f32 = 3.0;
@@ -782,10 +782,7 @@ impl ConstellationSession {
                 | AnalysisState::Unlinked => {}
             }
         }
-        if grew && self.scene.is_some() {
-            self.rebuild();
-            self.clamp();
-        }
+        self.relayout_if(grew);
     }
 
     pub fn set_drawable(&mut self, drawable: HashSet<String>) {
@@ -811,14 +808,7 @@ impl ConstellationSession {
     }
 
     pub fn set_card_rows(&mut self, rows: HashMap<usize, CardRows>) {
-        let changed = match &mut self.state {
-            AnalysisState::Ready(constellation) => constellation.set_card_rows(rows),
-            _ => false,
-        };
-        if changed && self.scene.is_some() {
-            self.rebuild();
-            self.clamp();
-        }
+        self.update_ready(|constellation| constellation.set_card_rows(rows));
         self.resolve_reveal();
     }
 
@@ -985,18 +975,18 @@ impl ConstellationSession {
     }
 
     pub fn reset_card_size(&mut self, unit: usize) {
-        let changed = match &mut self.state {
-            AnalysisState::Ready(constellation) => constellation.reset_card_size(unit),
-            _ => false,
-        };
-        self.relayout_if(changed);
+        self.update_ready(|constellation| constellation.reset_card_size(unit));
     }
 
     fn resize_card(&mut self, unit: usize, size: Point2) {
         let max = self.viewport.size;
         let size = (size.0.min(max.0).max(CARD_MIN_SIZE.0), size.1.min(max.1).max(CARD_MIN_SIZE.1));
+        self.update_ready(|constellation| constellation.set_card_size(unit, size));
+    }
+
+    fn update_ready(&mut self, update: impl FnOnce(&mut Constellation) -> bool) {
         let changed = match &mut self.state {
-            AnalysisState::Ready(constellation) => constellation.set_card_size(unit, size),
+            AnalysisState::Ready(constellation) => update(constellation),
             _ => false,
         };
         self.relayout_if(changed);

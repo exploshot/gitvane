@@ -2,19 +2,20 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, MouseButton, Pixels, Point, ScrollEvent, SharedString, div, px, rgb,
+    AnyElement, App, Div, MouseButton, Pixels, Point, ScrollEvent, SharedString, Stateful, div, px,
+    rgb,
 };
+use gpui_base::{InteractiveElementExt as _, v_flex};
 use gpui_component::scroll::ScrollableElement;
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::{
-    IconName, TooltipExt, hover_wash, icon, on_double_click, pressable, scrolling_diff_line,
-};
+use crate::atoms::{IconName, TooltipExt, hover_wash, icon, pressable, scrolling_diff_line};
 use crate::copy;
 use crate::element_ids::{
-    constellation_card_id, constellation_code_id, constellation_line_id, constellation_location_id,
-    constellation_resize_id, constellation_reviewed_id, constellation_title_id,
+    CONSTELLATION_CODE_PREFIX, CONSTELLATION_RESIZE_PREFIXES, constellation_card_id,
+    constellation_line_id, constellation_location_id, constellation_reviewed_id,
+    constellation_title_id,
 };
 use crate::model::{
     CARD_GUTTERS, CardEdge, CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES,
@@ -22,7 +23,8 @@ use crate::model::{
 };
 use crate::molecules::{icon_label, review_mark_toggle};
 use crate::theme;
-use gpui_base::v_flex;
+
+const RESIZE_EDGES: [CardEdge; 3] = [CardEdge::Right, CardEdge::Bottom, CardEdge::Corner];
 
 pub struct CardFold {
     pub view: FoldView,
@@ -166,7 +168,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
         .bg(rgb(theme::palette().surface))
         .child(v_flex().min_w_full().children(rows))
         .overflow_scrollbar()
-        .id(constellation_code_id(props.index));
+        .id((CONSTELLATION_CODE_PREFIX, props.index));
     v_flex()
         .flex_1()
         .min_h_0()
@@ -288,11 +290,11 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .children(props.lines.map(|lines| diff_block(props, lines)))
 }
 
-fn resize_handle(props: &ConstellationCard<'_>, edge: CardEdge) -> impl IntoElement + use<> {
+fn resize_handle(props: &ConstellationCard<'_>, edge: CardEdge) -> Stateful<Div> {
     let begin = Rc::clone(&props.actions.resize);
     let reset = Rc::clone(&props.actions.reset_size);
     let thickness = px(theme::CANVAS_RESIZE_HANDLE_PX);
-    let handle = div().id(constellation_resize_id(props.index, edge as usize)).absolute();
+    let handle = div().id((CONSTELLATION_RESIZE_PREFIXES[edge as usize], props.index)).absolute();
     let handle = match edge {
         CardEdge::Right => handle.top_0().bottom_0().right_0().w(thickness).cursor_ew_resize(),
         CardEdge::Bottom => handle.left_0().right_0().bottom_0().h(thickness).cursor_ns_resize(),
@@ -300,13 +302,12 @@ fn resize_handle(props: &ConstellationCard<'_>, edge: CardEdge) -> impl IntoElem
             handle.right_0().bottom_0().w(thickness).h(thickness).cursor_nwse_resize()
         }
     };
-    on_double_click(
-        handle.on_mouse_down(MouseButton::Left, move |event, _, cx| {
+    handle
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
             begin(edge, event.position, cx);
             cx.stop_propagation();
-        }),
-        move |cx| reset(cx),
-    )
+        })
+        .on_double_click(move |_, _, cx| reset(cx))
 }
 
 pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {
@@ -330,8 +331,7 @@ pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {
             div().flex().flex_1().min_h_0().p(px(theme::CANVAS_CARD_PADDING_PX)).child(body(props)),
         )
         .child(progress_bar(props.review.progress))
-        .children(props.lines.map(|_| {
-            [CardEdge::Right, CardEdge::Bottom, CardEdge::Corner]
-                .map(|edge| resize_handle(props, edge))
-        }))
+        .when(props.lines.is_some(), |card| {
+            card.children(RESIZE_EDGES.map(|edge| resize_handle(props, edge)))
+        })
 }

@@ -2407,12 +2407,9 @@ pub fn constellation_location_id(index: usize) -> SharedString {
     format!("{CONSTELLATION_LOCATION_PREFIX}-{index}").into()
 }
 
-pub const CONSTELLATION_RESIZE_PREFIX: &str = "constellation-resize";
+pub const CONSTELLATION_RESIZE_PREFIXES: [&str; 3] =
+    ["constellation-resize-right", "constellation-resize-bottom", "constellation-resize-corner"];
 pub const CONSTELLATION_CODE_PREFIX: &str = "constellation-code";
-
-pub fn constellation_code_id(index: usize) -> SharedString {
-    format!("{CONSTELLATION_CODE_PREFIX}-{index}").into()
-}
 
 pub fn constellation_title_id(index: usize) -> SharedString {
     format!("{CONSTELLATION_TITLE_PREFIX}-{index}").into()
@@ -2420,10 +2417,6 @@ pub fn constellation_title_id(index: usize) -> SharedString {
 
 pub fn constellation_card_id(index: usize) -> String {
     format!("{CONSTELLATION_CARD_PREFIX}-{index}")
-}
-
-pub fn constellation_resize_id(index: usize, edge: usize) -> SharedString {
-    format!("{CONSTELLATION_RESIZE_PREFIX}-{index}-{edge}").into()
 }
 
 pub fn constellation_line_id(index: usize, line: usize) -> SharedString {

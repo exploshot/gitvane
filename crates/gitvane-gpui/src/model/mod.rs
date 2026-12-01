@@ -173,9 +173,8 @@ pub use conflicts::{
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
-    AnalysisState, CARD_GUTTERS, CARD_MIN_SIZE, CardNote, CardRows, Constellation,
-    ConstellationSession, DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress,
-    ReviewMode, diff_text,
+    AnalysisState, CARD_GUTTERS, CardNote, CardRows, Constellation, ConstellationSession,
+    DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress, ReviewMode, diff_text,
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,

@@ -387,22 +387,6 @@ pub fn palette() -> Palette {
     CURRENT.with(Cell::get)
 }
 
-pub fn query_key_color() -> u32 {
-    palette().accent
-}
-
-pub fn query_value_color() -> u32 {
-    palette().blue
-}
-
-pub fn query_negation_color() -> u32 {
-    palette().danger
-}
-
-pub fn query_separator_color() -> u32 {
-    palette().text_faint
-}
-
 pub fn query_invalid_color() -> u32 {
     palette().danger
 }
@@ -568,7 +552,6 @@ pub const DEPENDENCY_SIDEBAR_WIDTH_PX: f32 = PANE_NAV_DEFAULT_PX;
 pub const MENU_WIDTH_PX: f32 = 200.0;
 pub const PR_QUERY_SUGGESTIONS_WIDTH_PX: f32 = 440.0;
 pub const PR_QUERY_SUGGESTION_AVATAR_PX: f32 = 16.0;
-pub const PR_QUERY_RUNS_INSET_PX: f32 = 34.0;
 pub const PR_QUERY_HINT_GAP_PX: f32 = 6.0;
 pub const PR_QUERY_HINT_PADDING_X_PX: f32 = 10.0;
 pub const PR_QUERY_HINT_PADDING_Y_PX: f32 = 4.0;

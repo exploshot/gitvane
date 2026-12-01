@@ -118,14 +118,6 @@ impl Vocabulary for CiBucket {
 }
 
 impl CiBucket {
-    fn tone(self) -> BadgeTone {
-        match self {
-            Self::Success => BadgeTone::Success,
-            Self::Failure => BadgeTone::Danger,
-            Self::Pending => BadgeTone::Warning,
-        }
-    }
-
     fn of(state: CiState) -> Option<Self> {
         match state {
             CiState::Success => Some(Self::Success),
@@ -456,23 +448,6 @@ fn validity_of(key: TermKey, values: &[String]) -> Validity {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunKind {
-    Plain,
-    Negation,
-    Key,
-    Separator,
-    Value,
-    Ci(BadgeTone),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueryRun {
-    pub text: String,
-    pub kind: RunKind,
-    pub invalid: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HintProblem {
     UnknownQualifier(String),
@@ -501,12 +476,6 @@ fn corrected_value(raw: &str, invalid: &str, suggestion: &str) -> String {
         .join(VALUE_JOIN)
 }
 
-fn push_gap(runs: &mut Vec<QueryRun>, gap: &str) {
-    if !gap.is_empty() {
-        runs.push(QueryRun { text: gap.to_owned(), kind: RunKind::Plain, invalid: false });
-    }
-}
-
 impl QueryTerm {
     fn unsigned<'a>(&self, token: &'a str) -> Option<&'a str> {
         if self.negated { token.strip_prefix(NEGATION_PREFIX) } else { Some(token) }
@@ -514,33 +483,6 @@ impl QueryTerm {
 
     fn sign(&self) -> String {
         if self.negated { NEGATION_PREFIX.to_string() } else { String::new() }
-    }
-
-    fn runs(&self, token: &str) -> Option<Vec<QueryRun>> {
-        let invalid = self.validity != Validity::Valid;
-        let run = |text: &str, kind| QueryRun { text: text.to_owned(), kind, invalid };
-        if self.key == TermKey::Text {
-            return Some(vec![run(token, RunKind::Plain)]);
-        }
-        let (name, raw) = self.unsigned(token)?.split_once(KEY_SEPARATOR)?;
-        let value_kind = match self.key {
-            TermKey::Ci => self
-                .values
-                .first()
-                .and_then(|value| CiBucket::parse(value))
-                .map_or(RunKind::Value, |bucket| RunKind::Ci(bucket.tone())),
-            _ => RunKind::Value,
-        };
-        let mut runs = Vec::new();
-        if self.negated {
-            runs.push(run(&self.sign(), RunKind::Negation));
-        }
-        runs.push(run(name, RunKind::Key));
-        runs.push(run(&KEY_SEPARATOR.to_string(), RunKind::Separator));
-        if !raw.is_empty() {
-            runs.push(run(raw, value_kind));
-        }
-        Some(runs)
     }
 
     fn hint(&self, token: &str) -> Option<QueryHint> {
@@ -676,18 +618,6 @@ impl PrListQuery {
             }
         }
         Self { terms, sort, required, excluded }
-    }
-
-    pub fn runs(&self, input: &str) -> Option<Vec<QueryRun>> {
-        let mut runs = Vec::new();
-        let mut cursor = 0;
-        for term in &self.terms {
-            push_gap(&mut runs, input.get(cursor..term.span.start)?);
-            runs.extend(term.runs(input.get(term.span.clone())?)?);
-            cursor = term.span.end;
-        }
-        push_gap(&mut runs, input.get(cursor..)?);
-        Some(runs)
     }
 
     pub fn hint(&self, input: &str) -> Option<QueryHint> {

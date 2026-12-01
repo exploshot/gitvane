@@ -1,6 +1,8 @@
 pub const REVIEW_SIDE_TAB_THREADS: &str = "Threads";
 pub const REVIEW_SIDE_TAB_CHECKS: &str = "Checks";
 pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull request yet";
+pub const REVIEW_THREADS_LOADING: &str = "Loading comments";
+pub const REVIEW_THREADS_UNAVAILABLE: &str = "Comments are unavailable right now";
 pub const REVIEW_CHECKS_EMPTY: &str = "No checks were reported for this pull request";
 pub const REVIEW_CHECKS_UNAVAILABLE: &str = "The provider did not return checks";
 pub const REVIEW_THREADS_UNRESOLVED: &str = "Unresolved";
@@ -29,6 +31,7 @@ pub const REVIEW_LINK_REQUIRED: &str = "Link a local repository to see its stack
 pub const REVIEW_STACK_LOAD_FAILED: &str = "Could not read the stacks of the linked repository";
 pub const REVIEW_REPOSITORY_LOAD_FAILED: &str = "Could not find the linked local repository";
 pub const JOB_RESOLVING_PREVIEW_TAB: &str = "Finding the repository tab";
+pub const JOB_LOADING_REVIEW_COMMENTS: &str = "Loading pull request comments";
 pub const JOB_LOADING_REVIEW_REPOSITORY: &str = "Finding the linked repository";
 pub const JOB_LOADING_REVIEW_STACK: &str = "Loading the review stack";
 

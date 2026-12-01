@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
-    ProviderChangeRequest, ProviderChangedFile, ProviderCheck, ProviderRepository,
-    ProviderRequestState, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail,
-    ProviderReviewDiagnosticKind, ProviderReviewSubmit,
+    ProviderChangeRequest, ProviderChangedFile, ProviderCheck, ProviderCommentPage,
+    ProviderRepository, ProviderRequestState, ProviderReviewAction, ProviderReviewComment,
+    ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewSubmit,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, WorkspaceReview};
@@ -65,6 +65,14 @@ impl ReviewThreadState {
         [Self::Unresolved, Self::Resolved, Self::Outdated, Self::Conversation];
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReviewThreadsStatus {
+    #[default]
+    Loading,
+    Loaded,
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThreadComment {
     pub author: SharedString,
@@ -78,6 +86,7 @@ pub struct ReviewThread {
     pub location: SharedString,
     pub path: Option<String>,
     pub line: Option<u64>,
+    pub outdated: bool,
     pub comments: Vec<ReviewThreadComment>,
 }
 
@@ -229,6 +238,7 @@ pub struct ProviderReviewModel {
     diff: DiffModel,
     side_tab: ReviewSideTab,
     threads: Vec<ReviewThread>,
+    threads_status: ReviewThreadsStatus,
     checks: Vec<ReviewCheck>,
     checks_unavailable: bool,
 }
@@ -256,6 +266,7 @@ impl ProviderReviewModel {
             diff,
             side_tab: ReviewSideTab::default(),
             threads: Vec::new(),
+            threads_status: ReviewThreadsStatus::default(),
             checks: Vec::new(),
             checks_unavailable: false,
         }
@@ -273,11 +284,15 @@ impl ProviderReviewModel {
         &self.threads
     }
 
+    pub fn threads_status(&self) -> ReviewThreadsStatus {
+        self.threads_status
+    }
+
     pub fn notes_on(&self, path: &str, range: (u32, u32)) -> Vec<CardNote> {
         self.threads
             .iter()
             .filter(|thread| thread.path.as_deref() == Some(path))
-            .filter(|thread| thread.state != ReviewThreadState::Outdated)
+            .filter(|thread| !thread.outdated)
             .filter_map(|thread| {
                 let line = i64::try_from(thread.line?).ok().filter(|line| line_in(range, *line))?;
                 let resolved = thread.state == ReviewThreadState::Resolved;
@@ -512,12 +527,32 @@ impl ProviderReviewModel {
 
     pub fn begin(&mut self) -> u64 {
         self.failed = false;
+        self.threads = Vec::new();
+        self.threads_status = ReviewThreadsStatus::Loading;
         self.gate.begin()
     }
 
     pub fn fail(&mut self, generation: u64) -> bool {
         let admitted = self.gate.admits(generation);
         self.failed = self.failed || admitted;
+        admitted
+    }
+
+    pub fn apply_comments(&mut self, generation: u64, page: &ProviderCommentPage) -> bool {
+        let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
+            return false;
+        };
+        self.threads = thread_rows(&page.items, &request.head_oid);
+        self.threads_status = ReviewThreadsStatus::Loaded;
+        true
+    }
+
+    pub fn fail_comments(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        if admitted {
+            self.threads = Vec::new();
+            self.threads_status = ReviewThreadsStatus::Failed;
+        }
         admitted
     }
 
@@ -561,7 +596,6 @@ impl ProviderReviewModel {
             &ReviewMarks::default(),
             &HashMap::new(),
         )?;
-        let threads = thread_rows(&detail.comments.items, &detail.request.head_oid);
         let checks = check_rows(
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
@@ -573,7 +607,6 @@ impl ProviderReviewModel {
             ProviderReviewDiagnosticKind::Checks,
             ProviderReviewDiagnosticKind::Statuses,
         ]);
-        self.threads = threads;
         self.checks = checks;
         self.files_unavailable = detail
             .diagnostics
@@ -775,6 +808,7 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 location: SharedString::from(location),
                 path: head.path.clone(),
                 line: head.line,
+                outdated,
                 comments: std::iter::once(head)
                     .chain(group.replies.iter().copied())
                     .map(thread_comment)

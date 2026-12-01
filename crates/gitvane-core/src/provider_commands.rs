@@ -896,6 +896,32 @@ pub async fn get_provider_review_impl(
     repository: ProviderRepository,
     number: u64,
 ) -> Result<ProviderReviewDetail, Error> {
+    provider_review_detail(source, repository, number, true).await
+}
+
+pub async fn get_provider_review_overview_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<ProviderReviewDetail, Error> {
+    provider_review_detail(source, repository, number, false).await
+}
+
+pub async fn load_provider_review_comments_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<ProviderCommentPage, Error> {
+    let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
+    connection.comments(&repository, number, PageCursor::First).await
+}
+
+async fn provider_review_detail(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+    with_comments: bool,
+) -> Result<ProviderReviewDetail, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
     let request = connection.request(&repository, number).await?;
     if request.number != number {
@@ -903,7 +929,13 @@ pub async fn get_provider_review_impl(
     }
     let (files, comments, checks, statuses) = tokio::join!(
         connection.files(&repository, number, PageCursor::First),
-        connection.comments(&repository, number, PageCursor::First),
+        async {
+            if with_comments {
+                connection.comments(&repository, number, PageCursor::First).await
+            } else {
+                Ok(ProviderCommentPage { items: Vec::new(), next_cursor: None })
+            }
+        },
         connection.checks(&repository, &request, PageCursor::First, false),
         connection.checks(&repository, &request, PageCursor::First, true),
     );

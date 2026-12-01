@@ -1,22 +1,24 @@
+use std::collections::{HashMap, HashSet};
+
 use serde_json::Value;
 use shared_errors::Result;
 
+use crate::contract::sync::FullDatabaseId;
 use crate::contract::{
-    dto::{CommentAnchor, DiffSide, ReviewComment, ReviewSummary, ReviewThread, ReviewVerdict},
+    dto::{CommentAnchor, ReviewComment, ReviewSummary, ReviewThread, ReviewVerdict},
     identity::{RemoteRepositoryId, RepositoryIdentity},
     time::Timestamp,
 };
-use crate::github::positive_number;
-use crate::github::{GithubAdapter, borrow_path, page_query, parse_comment, parse_review};
+use crate::github::{
+    GithubAdapter, borrow_path, login_or_ghost, page_query, parse_comment, parse_diff_side,
+    parse_review, positive_number,
+};
 use crate::github_sync::{required, required_nullable};
 use crate::transport::{GitHubGraphQlRequest, GitHubReviewThreadsRequest, pagination::PageCursor};
 use crate::wire;
 
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for review threads";
 const MAX_CONVERSATION_PAGES: usize = 100;
-const GHOST_LOGIN: &str = "ghost";
-const DIFF_SIDE_LEFT: &str = "LEFT";
-const DIFF_SIDE_RIGHT: &str = "RIGHT";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubConversation {
@@ -36,9 +38,9 @@ impl GithubAdapter {
         let mut reviews_path = base.clone();
         reviews_path.extend(["pulls".into(), number_segment.clone(), "reviews".into()]);
         let mut issue_path = base.clone();
-        issue_path.extend(["issues".into(), number_segment, "comments".into()]);
+        issue_path.extend(["issues".into(), number_segment.clone(), "comments".into()]);
         let (threads, reviews, issue_comments) = tokio::try_join!(
-            self.review_threads(repository, number, &base),
+            self.review_threads(repository, number, &base, number_segment),
             self.collect_pages(&reviews_path, parse_review),
             self.collect_pages(&issue_path, parse_issue_comment),
         )?;
@@ -54,12 +56,13 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
         base: &[String],
+        number_segment: String,
     ) -> Result<Vec<ReviewThread>> {
         if self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
             return self.graphql_review_threads(repository, number).await;
         }
         let mut path = base.to_vec();
-        path.extend(["pulls".into(), positive_number(number)?, "comments".into()]);
+        path.extend(["pulls".into(), number_segment, "comments".into()]);
         let comments = self.collect_pages(&path, parse_rest_comment).await?;
         Ok(group_rest_threads(comments))
     }
@@ -72,6 +75,7 @@ impl GithubAdapter {
         let (owner, name) = repository.locator().require_flat()?;
         let mut threads = Vec::new();
         let mut cursor: Option<String> = None;
+        let mut seen = HashSet::new();
         for _ in 0..MAX_CONVERSATION_PAGES {
             let request = GitHubReviewThreadsRequest::new(owner, name, number, cursor.as_deref())?;
             let response = self
@@ -87,7 +91,11 @@ impl GithubAdapter {
             if !wire::flag(page_info, "hasNextPage")? {
                 return Ok(threads);
             }
-            cursor = Some(wire::text(page_info, "endCursor")?);
+            let next = wire::text(page_info, "endCursor")?;
+            if !seen.insert(next.clone()) {
+                return Err(wire::rejected("reviewThreads cursor"));
+            }
+            cursor = Some(next);
         }
         Err(wire::rejected("reviewThreads"))
     }
@@ -134,13 +142,6 @@ fn threads_connection<'a>(
     required(pull_request, "reviewThreads")
 }
 
-fn login_or_ghost(value: &Value, field: &str) -> Result<String> {
-    match wire::optional_object(value, field)? {
-        Some(account) => wire::text(account, "login"),
-        None => Ok(GHOST_LOGIN.to_owned()),
-    }
-}
-
 fn original_commit_oid(value: &Value) -> Result<Option<String>> {
     match wire::optional_object(value, "originalCommit")? {
         Some(commit) => wire::optional_commit_oid(commit, "oid"),
@@ -153,11 +154,7 @@ fn parse_thread(node: &Value) -> Result<ReviewThread> {
     if wire::flag(required(comment_connection, "pageInfo")?, "hasNextPage")? {
         return Err(wire::rejected("review thread comments"));
     }
-    let side = match wire::text(node, "diffSide")?.as_str() {
-        DIFF_SIDE_LEFT => DiffSide::Original,
-        DIFF_SIDE_RIGHT => DiffSide::Modified,
-        _ => return Err(wire::rejected("diffSide")),
-    };
+    let side = parse_diff_side(node, "diffSide")?;
     let outdated = wire::flag(node, "isOutdated")?;
     let line = match wire::optional_count(node, "line")? {
         Some(line) => Some(line),
@@ -189,7 +186,7 @@ fn parse_thread(node: &Value) -> Result<ReviewThread> {
 
 fn parse_thread_comment(value: &Value) -> Result<ReviewComment> {
     Ok(ReviewComment {
-        id: wire::count(value, "databaseId")?.to_string(),
+        id: FullDatabaseId::parse(required(value, "fullDatabaseId")?)?.as_i64().to_string(),
         author: login_or_ghost(value, "author")?,
         body: wire::prose(value, "body")?,
         created_at: Timestamp::from_field(value, "createdAt")?,
@@ -213,20 +210,25 @@ fn parse_rest_comment(value: &Value) -> Result<(ReviewComment, Option<u64>)> {
 
 fn group_rest_threads(comments: Vec<(ReviewComment, Option<u64>)>) -> Vec<ReviewThread> {
     let mut threads: Vec<ReviewThread> = Vec::new();
+    let mut thread_of_comment: HashMap<String, usize> = HashMap::new();
     for (comment, parent) in comments {
-        let parent_id = parent.map(|id| id.to_string());
-        let host = parent_id.and_then(|id| {
-            threads.iter().position(|thread| thread.comments.iter().any(|known| known.id == id))
-        });
-        match host {
-            Some(index) => threads[index].comments.push(comment),
-            None => threads.push(ReviewThread {
-                id: comment.id.clone(),
-                resolved: false,
-                anchor: comment.anchor.clone(),
-                comments: vec![comment],
-            }),
-        }
+        let host = parent.and_then(|id| thread_of_comment.get(&id.to_string()).copied());
+        let index = match host {
+            Some(index) => {
+                threads[index].comments.push(comment.clone());
+                index
+            }
+            None => {
+                threads.push(ReviewThread {
+                    id: comment.id.clone(),
+                    resolved: false,
+                    anchor: comment.anchor.clone(),
+                    comments: vec![comment.clone()],
+                });
+                threads.len() - 1
+            }
+        };
+        thread_of_comment.insert(comment.id, index);
     }
     threads
 }

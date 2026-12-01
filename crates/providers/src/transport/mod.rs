@@ -449,7 +449,7 @@ const REVIEW_THREADS_QUERY: &str = r#"query PullRequestReviewThreads($owner: Str
           comments(first: $commentSize) {
             pageInfo { hasNextPage }
             nodes {
-              databaseId
+              fullDatabaseId
               author { login }
               body
               createdAt

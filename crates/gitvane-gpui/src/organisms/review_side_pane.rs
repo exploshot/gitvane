@@ -27,6 +27,7 @@ use crate::model::{
     AnalysisState, CheckLog, CheckLogPhase, CiInsightsBody, DraftPhase, DraftRecovery,
     DraftRecoveryAction, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
     ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
+    ReviewThreadsStatus,
 };
 use crate::molecules::{
     CentreTabView, FindBarHandlers, centre_bar, centre_tab, empty_state, find_bar,
@@ -40,6 +41,7 @@ use gpui_base::v_flex;
 pub struct ReviewSide<'a> {
     pub tab: ReviewSideTab,
     pub threads: &'a [ReviewThread],
+    pub threads_status: ReviewThreadsStatus,
     pub checks: &'a [ReviewCheck],
     pub checks_unavailable: bool,
     pub ci: Option<&'a CiInsightsBody>,
@@ -58,9 +60,11 @@ pub struct ReviewSide<'a> {
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
     let (id, label, count) = match tab {
         ReviewSideTab::Overview => (REVIEW_SIDE_TAB_OVERVIEW_ID, copy::REVIEW_SIDE_OVERVIEW, None),
-        ReviewSideTab::Threads => {
-            (REVIEW_SIDE_TAB_THREADS_ID, copy::REVIEW_SIDE_TAB_THREADS, Some(props.threads.len()))
-        }
+        ReviewSideTab::Threads => (
+            REVIEW_SIDE_TAB_THREADS_ID,
+            copy::REVIEW_SIDE_TAB_THREADS,
+            (props.threads_status == ReviewThreadsStatus::Loaded).then_some(props.threads.len()),
+        ),
         ReviewSideTab::Checks => {
             (REVIEW_SIDE_TAB_CHECKS_ID, copy::REVIEW_SIDE_TAB_CHECKS, Some(props.checks.len()))
         }
@@ -172,12 +176,14 @@ fn collapsed_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler
 
 fn threads_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let body = v_flex().gap_3().p_3();
-    if props.threads.is_empty() {
-        return body.child(empty_state(
-            copy::REVIEW_THREADS_EMPTY,
-            None,
-            REVIEW_THREADS_EMPTY_SELECTOR,
-        ));
+    let notice = match props.threads_status {
+        ReviewThreadsStatus::Loading => Some(copy::REVIEW_THREADS_LOADING),
+        ReviewThreadsStatus::Failed => Some(copy::REVIEW_THREADS_UNAVAILABLE),
+        ReviewThreadsStatus::Loaded if props.threads.is_empty() => Some(copy::REVIEW_THREADS_EMPTY),
+        ReviewThreadsStatus::Loaded => None,
+    };
+    if let Some(notice) = notice {
+        return body.child(empty_state(notice, None, REVIEW_THREADS_EMPTY_SELECTOR));
     }
     ReviewThreadState::ORDERED.iter().fold(body, |body, state| {
         let members: Vec<(usize, &ReviewThread)> =

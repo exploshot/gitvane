@@ -24,6 +24,7 @@ pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
+pub const REVIEW_COMMENTS_FAILED: &str = "Could not load the pull request comments";
 pub const REVIEW_DIFF_FAILED: &str = "Could not show the file diff";
 pub const REVIEW_REPOSITORY_UNRESOLVED: &str =
     "The provider repository of this pull request could not be resolved";

@@ -226,6 +226,7 @@ impl ReviewView {
                             view.absorb_files(cx);
                             view.reconcile_constellation_head(cx);
                             view.load_remaining_files(generation, cx);
+                            view.load_comments(generation, cx);
                             view.load_review_marks(false, cx);
                             view.load_linked_repository(cx);
                         }
@@ -629,6 +630,29 @@ impl ReviewView {
                         outcome.and_then(|hotspots| view.model.apply_hotspots(hotspots))
                 {
                     view.report(copy::REVIEW_HOTSPOTS_LOAD_FAILED, &error, cx);
+                }
+            },
+        );
+    }
+
+    fn load_comments(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_COMMENTS_FAILED, cx) else {
+            self.model.fail_comments(generation);
+            return;
+        };
+        let loading = self.runtime.provider_review_comments(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_COMMENTS,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(page) => {
+                    view.model.apply_comments(generation, &page);
+                }
+                Err(error) => {
+                    if view.model.fail_comments(generation) {
+                        view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+                    }
                 }
             },
         );
@@ -1636,6 +1660,7 @@ impl Render for ReviewView {
                 side: ReviewSide {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),
+                    threads_status: self.model.threads_status(),
                     checks: self.model.checks(),
                     checks_unavailable: self.model.checks_unavailable(),
                     ci: self.ci.as_ref(),

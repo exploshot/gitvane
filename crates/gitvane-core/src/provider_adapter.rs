@@ -699,19 +699,19 @@ fn conversation_dtos(
     }
     for review in conversation.reviews {
         let thread_id = format!("{REVIEW_SUMMARY_THREAD_PREFIX}{}", review.id);
-        items.push(ProviderReviewComment {
+        let created_at = review.submitted_at.ok_or_else(|| Error::Validation {
+            reason: GITHUB_REVIEW_SUMMARY_UNDATED.to_owned(),
+        })?;
+        let summary = domain::ReviewComment {
             id: review.id,
             author: review.author,
             body: review.body,
-            created_at: review.submitted_at.map(|time| time.as_str().to_owned()).ok_or_else(
-                || Error::Validation { reason: GITHUB_REVIEW_SUMMARY_UNDATED.to_owned() },
-            )?,
-            path: None,
-            line: None,
-            head_oid: review.commit_oid,
-            thread_id: Some(thread_id),
-            resolved: None,
-        });
+            created_at,
+            anchor: None,
+        };
+        let mut item = comment_dto(summary, Some(thread_id), None);
+        item.head_oid = review.commit_oid;
+        items.push(item);
     }
     for comment in conversation.issue_comments {
         let thread_id = format!("{ISSUE_COMMENT_THREAD_PREFIX}{}", comment.id);

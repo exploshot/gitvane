@@ -1,7 +1,7 @@
 use shared_types::account_registry::AccountRegistry;
 use workspace_runtime::agent_environment::{AgentEnvironmentStatus, AgentHostApprovalStatus};
 
-use super::load_gate::{Begin, PanelGate};
+use super::load_gate::PanelGate;
 use super::managed::row;
 use super::{ConsequenceView, ManagedRow, ManagementConfirmation};
 use crate::copy;
@@ -32,7 +32,7 @@ pub enum EnvironmentView {
 
 #[derive(Debug, Default)]
 pub struct AgentEnvironmentModel {
-    environment: PanelGate<(AgentEnvironmentStatus, AgentHostApprovalStatus), ()>,
+    pub environment: PanelGate<(AgentEnvironmentStatus, AgentHostApprovalStatus), ()>,
     pub pool: PanelGate<(usize, Vec<ManagedRow>), ()>,
     busy: bool,
     approving: bool,
@@ -50,26 +50,6 @@ fn host_rows(approval: &AgentHostApprovalStatus) -> Rows {
 impl AgentEnvironmentModel {
     pub fn environment_idle(&self) -> bool {
         self.environment.ready().is_none() && !self.busy()
-    }
-
-    pub fn begin_environment(&mut self) -> bool {
-        self.environment.begin(()) != Begin::Deferred
-    }
-
-    pub fn apply_environment(
-        &mut self,
-        status: AgentEnvironmentStatus,
-        approval: AgentHostApprovalStatus,
-    ) {
-        self.environment.apply(Some(()), (), (status, approval));
-    }
-
-    pub fn fail_environment(&mut self) {
-        self.environment.fail(Some(()));
-    }
-
-    pub fn begin_pool(&mut self) -> bool {
-        self.pool.begin(()) != Begin::Deferred
     }
 
     pub fn apply_pool(&mut self, registry: &AccountRegistry, concurrency: usize) {
@@ -90,11 +70,7 @@ impl AgentEnvironmentModel {
                 )
             })
             .collect();
-        self.pool.apply(Some(()), (), (concurrency, rows));
-    }
-
-    pub fn fail_pool(&mut self) {
-        self.pool.fail(Some(()));
+        self.pool.finish((concurrency, rows));
     }
 
     pub fn busy(&self) -> bool {

@@ -64,3 +64,17 @@ impl<T, K: PartialEq> PanelGate<T, K> {
         self.value.as_ref()
     }
 }
+
+impl<T> PanelGate<T, ()> {
+    pub fn start(&mut self) -> Begin {
+        self.begin(())
+    }
+
+    pub fn finish(&mut self, value: T) {
+        self.apply(Some(()), (), value);
+    }
+
+    pub fn abort(&mut self) {
+        self.fail(Some(()));
+    }
+}

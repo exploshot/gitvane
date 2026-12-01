@@ -108,6 +108,31 @@ pub fn parse_hunk(hunk: &str) -> Option<Vec<HunkLine>> {
     (!parsed.is_empty()).then_some(parsed)
 }
 
+pub fn anchored_original(anchor: &ThreadAnchor, hunk: &[HunkLine]) -> Option<Vec<String>> {
+    let ThreadSlot::Line { side, line, start } = anchor.slot else {
+        return None;
+    };
+    let first = start.unwrap_or(line);
+    let count = usize::try_from(line.checked_sub(first)?).ok()?.checked_add(1)?;
+    if count > HUNK_LINE_LIMIT {
+        return None;
+    }
+    let numbered = |hunk_line: &HunkLine| match (side, hunk_line.origin) {
+        (DiffSide::Old, DiffLineOrigin::Context | DiffLineOrigin::Deletion) => hunk_line.old_lineno,
+        (DiffSide::New, DiffLineOrigin::Context | DiffLineOrigin::Addition) => hunk_line.new_lineno,
+        _ => None,
+    };
+    let covered: Vec<(u32, &HunkLine)> = hunk
+        .iter()
+        .filter_map(|hunk_line| Some((numbered(hunk_line)?, hunk_line)))
+        .filter(|(number, _)| (first..=line).contains(number))
+        .collect();
+    let contiguous =
+        covered.iter().zip(first..=line).all(|((number, _), expected)| *number == expected);
+    (covered.len() == count && contiguous)
+        .then(|| covered.iter().map(|(_, hunk_line)| hunk_line.text.to_string()).collect())
+}
+
 pub fn hunk_tail(lines: &[HunkLine]) -> &[HunkLine] {
     lines.split_at(lines.len().saturating_sub(theme::INLINE_THREAD_HUNK_ROWS)).1
 }
@@ -122,7 +147,9 @@ fn segment_rows(segment: &BodySegment) -> usize {
             .lines()
             .map(|line| line.chars().count().div_ceil(theme::INLINE_THREAD_WRAP_CHARS).max(1))
             .sum(),
-        BodySegment::Suggestion(suggested) => 1 + suggested.len().max(1),
+        BodySegment::Suggestion { original, suggested } => {
+            1 + original.len() + suggested.len().max(1)
+        }
     }
 }
 

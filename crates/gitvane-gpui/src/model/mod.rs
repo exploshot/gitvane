@@ -165,7 +165,7 @@ pub use command_palette::{
     CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
     PaletteTarget, palette_entries,
 };
-pub use comment_body::{BodySegment, body_segments};
+pub use comment_body::{BodySegment, anchor_segments, body_segments};
 pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
     scroll_into_view,
@@ -473,7 +473,9 @@ pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
 pub use stash_preview::{StashPart, StashPreview};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
-pub use thread_anchor::{HunkLine, ThreadAnchor, ThreadSlot, hunk_tail, parse_hunk, place};
+pub use thread_anchor::{
+    HunkLine, ThreadAnchor, ThreadSlot, anchored_original, hunk_tail, parse_hunk, place,
+};
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{
     ChangeCounts, HunkAction, SECTION_COUNT, WorkingEffect, WorkingGroup, WorkingMutation,

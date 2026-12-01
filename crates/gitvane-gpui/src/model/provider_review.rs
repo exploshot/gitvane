@@ -15,7 +15,7 @@ use workspace_runtime::file_hotspots::FileHotspot;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::model::comment_body::{BodySegment, body_segments};
+use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::provider_card::{
     CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
@@ -27,7 +27,7 @@ use crate::model::review_drafts::line_in;
 use crate::model::{
     Anchoring, CardNote, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine, LineCounts,
     LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks, ReviewMarksSnapshot,
-    StatusCode, ThreadAnchor, parse_hunk, place, state_pill,
+    StatusCode, ThreadAnchor, anchored_original, parse_hunk, place, state_pill,
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
@@ -771,12 +771,15 @@ struct ThreadGroup<'a> {
     replies: Vec<&'a ProviderReviewComment>,
 }
 
-fn thread_comment(comment: &ProviderReviewComment) -> ReviewThreadComment {
+fn thread_comment(
+    comment: &ProviderReviewComment,
+    original: Option<&[String]>,
+) -> ReviewThreadComment {
     ReviewThreadComment {
         author: SharedString::from(comment.author.login.clone()),
         created_at: SharedString::from(comment.created_at.clone()),
         body: SharedString::from(comment.body.clone()),
-        segments: body_segments(&comment.body),
+        segments: anchor_segments(body_segments(&comment.body), original),
     }
 }
 
@@ -823,17 +826,24 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 Some(path) => copy::review_thread_location(path, head.line),
                 None => copy::REVIEW_THREAD_GENERAL.to_owned(),
             };
+            let anchor = place(head, outdated);
+            let hunk = head.diff_hunk.as_deref().and_then(parse_hunk);
+            let original = anchor
+                .as_ref()
+                .zip(hunk.as_deref())
+                .filter(|_| !outdated)
+                .and_then(|(anchor, hunk)| anchored_original(anchor, hunk));
             ReviewThread {
                 state,
                 location: SharedString::from(location),
                 path: head.path.clone(),
                 line: head.line,
                 outdated,
-                anchor: place(head, outdated),
-                hunk: head.diff_hunk.as_deref().and_then(parse_hunk),
+                anchor,
+                hunk,
                 comments: std::iter::once(head)
                     .chain(group.replies.iter().copied())
-                    .map(thread_comment)
+                    .map(|comment| thread_comment(comment, original.as_deref()))
                     .collect(),
             }
         })

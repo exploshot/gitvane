@@ -6,7 +6,7 @@ const SUGGESTION_INFO: &str = "suggestion";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodySegment {
     Markdown(String),
-    Suggestion(Vec<String>),
+    Suggestion { original: Vec<String>, suggested: Vec<String> },
 }
 
 fn fence_length(line: &str) -> usize {
@@ -61,9 +61,10 @@ pub fn body_segments(body: &str) -> Vec<BodySegment> {
             Some(mut fence) => {
                 if closes_fence(line, fence.length) {
                     flush_prose(&mut segments, &mut prose);
-                    segments.push(BodySegment::Suggestion(
-                        fence.content.into_iter().map(str::to_owned).collect(),
-                    ));
+                    segments.push(BodySegment::Suggestion {
+                        original: Vec::new(),
+                        suggested: fence.content.into_iter().map(str::to_owned).collect(),
+                    });
                 } else {
                     fence.content.push(line);
                     open = Some(fence);
@@ -77,4 +78,22 @@ pub fn body_segments(body: &str) -> Vec<BodySegment> {
     }
     flush_prose(&mut segments, &mut prose);
     segments
+}
+
+pub fn anchor_segments(
+    segments: Vec<BodySegment>,
+    anchored: Option<&[String]>,
+) -> Vec<BodySegment> {
+    let Some(anchored) = anchored else {
+        return segments;
+    };
+    segments
+        .into_iter()
+        .map(|segment| match segment {
+            BodySegment::Suggestion { suggested, .. } => {
+                BodySegment::Suggestion { original: anchored.to_vec(), suggested }
+            }
+            markdown => markdown,
+        })
+        .collect()
 }

@@ -13,7 +13,9 @@ pub fn comment_body(id: SharedString, segments: &[BodySegment]) -> Div {
                 .text_sm()
                 .child(markdown_text(ElementId::from((id.clone(), index)), text.clone()))
                 .into_any_element(),
-            BodySegment::Suggestion(lines) => suggestion_block(lines).into_any_element(),
+            BodySegment::Suggestion { original, suggested } => {
+                suggestion_block(original, suggested).into_any_element()
+            }
         }
     }))
 }

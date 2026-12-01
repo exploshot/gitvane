@@ -102,10 +102,6 @@ pub struct AgentTaskDraft {
 }
 
 impl AgentTaskDraft {
-    pub fn blank() -> Self {
-        Self::default()
-    }
-
     pub fn kind(&self) -> TaskKind {
         self.kind
     }

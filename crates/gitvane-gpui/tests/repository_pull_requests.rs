@@ -159,6 +159,7 @@ fn report() -> CiInsights {
             check_id: None,
             workflow: None,
         }],
+        diagnostics: Vec::new(),
         slowest_jobs: vec![CiSlowJob {
             name: JOB_NAME.to_owned(),
             head_oid: "head".to_owned(),

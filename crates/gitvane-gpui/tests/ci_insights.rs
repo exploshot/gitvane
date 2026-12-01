@@ -45,6 +45,7 @@ fn report() -> CiInsightsReport {
                 workflow: None,
             },
         ],
+        diagnostics: Vec::new(),
         slowest_jobs: vec![CiSlowJob {
             name: "build".to_owned(),
             head_oid: "abc".to_owned(),

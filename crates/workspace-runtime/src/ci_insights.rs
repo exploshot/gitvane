@@ -82,9 +82,7 @@ pub fn analyze(
     }
     let mut by_name: BTreeMap<String, BTreeMap<String, Vec<CiCheckAttempt>>> = BTreeMap::new();
     let mut slowest = Vec::new();
-    let mut attempts_by_name: BTreeMap<&str, Vec<&CiCheckAttempt>> = BTreeMap::new();
     for attempt in unique.values() {
-        attempts_by_name.entry(attempt.name.as_str()).or_default().push(attempt);
         by_name
             .entry(attempt.name.clone())
             .or_default()
@@ -104,6 +102,13 @@ pub fn analyze(
     }
     let mut checks = Vec::with_capacity(by_name.len());
     for (name, heads) in by_name {
+        let newest = heads
+            .values()
+            .flatten()
+            .filter(|attempt| !attempt.id.starts_with(CI_STATUS_ATTEMPT_PREFIX))
+            .max_by(|left, right| (recency(left), &left.id).cmp(&(recency(right), &right.id)));
+        let check_id = newest.map(|attempt| attempt.id.clone());
+        let workflow = newest.and_then(display_workflow);
         let mut observed_heads = 0_u32;
         let mut flaky_heads = 0_u32;
         let mut points = Vec::new();
@@ -158,7 +163,6 @@ pub fn analyze(
         });
         bounded_recent(&mut points);
         bounded_recent(&mut head_durations);
-        let newest = newest_attempt(&attempts_by_name, &name);
         let flake_rate_percent = (flaky_heads * PERCENT).checked_div(observed_heads);
         checks.push(CiCheckTrend {
             name,
@@ -167,10 +171,8 @@ pub fn analyze(
             flake_rate_percent,
             duration_trend: points,
             head_durations,
-            check_id: newest
-                .filter(|attempt| !attempt.id.starts_with(CI_STATUS_ATTEMPT_PREFIX))
-                .map(|attempt| attempt.id.clone()),
-            workflow: newest.and_then(|attempt| attempt.workflow.clone()),
+            check_id,
+            workflow,
         });
     }
     slowest.sort_by(|left, right| {
@@ -188,6 +190,7 @@ pub fn analyze(
         branch: branch.to_owned(),
         observed_attempts: unique.len() as u32,
         checks,
+        diagnostics: Vec::new(),
         slowest_jobs: slowest.into_iter().map(|(_, job)| job).collect(),
     }))
 }
@@ -202,15 +205,14 @@ fn recency(attempt: &CiCheckAttempt) -> Option<i64> {
     attempt.completed_at_seconds.max(attempt.started_at_seconds)
 }
 
-fn newest_attempt<'a>(
-    attempts_by_name: &BTreeMap<&str, Vec<&'a CiCheckAttempt>>,
-    name: &str,
-) -> Option<&'a CiCheckAttempt> {
-    attempts_by_name
-        .get(name)?
-        .iter()
-        .copied()
-        .max_by(|left, right| (recency(left), &left.id).cmp(&(recency(right), &right.id)))
+fn display_workflow(attempt: &CiCheckAttempt) -> Option<String> {
+    attempt
+        .workflow
+        .as_ref()
+        .filter(|workflow| {
+            workflow.len() <= MAX_NAME_BYTES && !workflow.chars().any(char::is_control)
+        })
+        .cloned()
 }
 
 fn validate(attempt: &CiCheckAttempt) -> Result<()> {
@@ -220,9 +222,6 @@ fn validate(attempt: &CiCheckAttempt) -> Result<()> {
         || attempt.name.is_empty()
         || attempt.name.len() > MAX_NAME_BYTES
         || attempt.name.chars().any(char::is_control)
-        || attempt.workflow.as_ref().is_some_and(|workflow| {
-            workflow.len() > MAX_NAME_BYTES || workflow.chars().any(char::is_control)
-        })
         || !matches!(oid.len(), SHA1_OID_HEX_BYTES | SHA256_OID_HEX_BYTES)
         || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
     {

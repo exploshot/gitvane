@@ -1247,6 +1247,9 @@ impl ApiClient {
             ProviderKind::GitHub if value.is_object() && value.get("check_runs").is_some() => {
                 crate::wire::list(&value, "check_runs")?.clone()
             }
+            ProviderKind::GitHub if value.is_object() && value.get("jobs").is_some() => {
+                crate::wire::list(&value, "jobs")?.clone()
+            }
             _ => crate::wire::root_list(&value, "items")?.clone(),
         };
         Ok(Page {

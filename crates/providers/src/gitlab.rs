@@ -1781,15 +1781,10 @@ pub fn parse_job(value: &Value, expected_head: &str) -> Result<CheckRun> {
         return Err(wire::rejected("job commit SHA"));
     }
     let (status, conclusion) = check_state(value)?;
-    let workflow = value
-        .get("pipeline")
-        .filter(|pipeline| !pipeline.is_null())
-        .map(|pipeline| wire::count(pipeline, "id").map(pipeline_name))
-        .transpose()?;
     let pipeline = value.get("pipeline").filter(|pipeline| !pipeline.is_null());
-    let run_id = pipeline
-        .map(|pipeline| wire::count(pipeline, "id").map(|id| id.to_string()))
-        .transpose()?;
+    let pipeline_id = pipeline.map(|pipeline| wire::count(pipeline, "id")).transpose()?;
+    let workflow = pipeline_id.map(pipeline_name);
+    let run_id = pipeline_id.map(|id| id.to_string());
     let run_number =
         pipeline.map(|pipeline| wire::optional_count(pipeline, "iid")).transpose()?.flatten();
     let failure_excerpt = match conclusion {

@@ -5,7 +5,9 @@ use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS};
 use shared_types::provider::ProviderRepository;
 use shared_types::repository_insights::{CI_INSIGHT_MAX_ATTEMPTS, CI_STATUS_ATTEMPT_PREFIX};
-use shared_types::{CiCheckAttempt, CiInsights, CiInsightsUnavailableReason};
+use shared_types::{
+    CiCheckAttempt, CiInsightDiagnostic, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
+};
 
 use crate::provider_adapter::{Adapter, source_repository};
 use crate::provider_commands::resolve_provider_review_read_target;
@@ -22,6 +24,11 @@ const INVALID_PIPELINE_ID: &str = "CI insight pipeline identifier is invalid";
 pub enum CiInsightReadFailure {
     Unavailable(CiInsightsUnavailableReason),
     Error(Error),
+}
+
+pub struct HeadAttempts {
+    pub attempts: Vec<CiCheckAttempt>,
+    pub diagnostics: Vec<CiInsightDiagnostic>,
 }
 
 impl From<Error> for CiInsightReadFailure {
@@ -131,10 +138,13 @@ pub async fn head_attempts(
     adapter: &Adapter,
     repository: &identity::RepositoryIdentity,
     request: &domain::ChangeRequest,
-) -> Result<Vec<CiCheckAttempt>, CiInsightReadFailure> {
-    let mut attempts = match adapter {
+) -> Result<HeadAttempts, CiInsightReadFailure> {
+    let HeadAttempts { mut attempts, diagnostics } = match adapter {
         Adapter::GitHub(adapter) => github_attempts(adapter, repository, request).await?,
-        Adapter::GitLab(adapter) => gitlab_attempts(adapter, repository, request).await?,
+        Adapter::GitLab(adapter) => HeadAttempts {
+            attempts: gitlab_attempts(adapter, repository, request).await?,
+            diagnostics: Vec::new(),
+        },
     };
     let statuses = match adapter {
         Adapter::GitHub(github) => {
@@ -149,7 +159,7 @@ pub async fn head_attempts(
         ));
     }
     attempts.extend(statuses);
-    Ok(attempts)
+    Ok(HeadAttempts { attempts, diagnostics })
 }
 
 pub async fn collect(
@@ -188,6 +198,7 @@ pub async fn collect(
         Err(CiInsightReadFailure::Error(error)) => return Err(error),
     };
     let mut attempts = Vec::new();
+    let mut diagnostics = Vec::new();
     for head_oid in &heads {
         let mut selected = request.clone();
         selected.head_oid = head_oid.clone();
@@ -203,10 +214,11 @@ pub async fn collect(
             }
             Err(CiInsightReadFailure::Error(error)) => return Err(error),
         };
-        if attempts.len() + collected.len() > CI_INSIGHT_MAX_ATTEMPTS {
+        if attempts.len() + collected.attempts.len() > CI_INSIGHT_MAX_ATTEMPTS {
             return Ok(unavailable(CiInsightsUnavailableReason::HistoryIncomplete));
         }
-        attempts.append(&mut collected);
+        attempts.append(&mut collected.attempts);
+        diagnostics.append(&mut collected.diagnostics);
     }
     let repository_id = format!(
         "{}:{}{}",
@@ -214,14 +226,18 @@ pub async fn collect(
         repository.connection_id,
         repository.remote_id
     );
-    workspace_runtime::ci_insights::observe(
+    let insights = workspace_runtime::ci_insights::observe(
         cache,
         &repository_id,
         &branch,
         number,
         &heads,
         &attempts,
-    )
+    )?;
+    Ok(match insights {
+        CiInsights::Ready(report) => CiInsights::Ready(CiInsightsReport { diagnostics, ..report }),
+        unavailable => unavailable,
+    })
 }
 
 async fn commit_heads(
@@ -269,16 +285,20 @@ async fn github_attempts(
     adapter: &providers::github::GithubAdapter,
     repository: &identity::RepositoryIdentity,
     request: &domain::ChangeRequest,
-) -> Result<Vec<CiCheckAttempt>, CiInsightReadFailure> {
+) -> Result<HeadAttempts, CiInsightReadFailure> {
     let source = source_repository(adapter.scope(), repository, request)?;
     let mut attempts = Vec::new();
+    let mut diagnostics = Vec::new();
     let mut cursor = PageCursor::First;
     let mut complete = false;
     for _ in 0..MAX_CHECK_PAGES {
         let response = adapter.check_run_attempts(&source, &request.head_oid, cursor).await?;
-        if let Some((_, error)) = response.errors.into_iter().next() {
-            return Err(CiInsightReadFailure::Error(error));
-        }
+        diagnostics.extend(
+            response
+                .errors
+                .into_iter()
+                .map(|(run_id, error)| CiInsightDiagnostic { run_id, message: error.to_string() }),
+        );
         let page = response.page;
         let next = page.cursor();
         if attempts.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
@@ -300,7 +320,7 @@ async fn github_attempts(
             CiInsightsUnavailableReason::HistoryIncomplete,
         ));
     }
-    Ok(attempts)
+    Ok(HeadAttempts { attempts, diagnostics })
 }
 
 async fn gitlab_attempts(

@@ -59,8 +59,8 @@ const MERGE_STATE_OPEN: &str = "open";
 const WORKFLOW_RUN_STATUS_FAILURE: &str = "failure";
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const FIRST_RUN_ATTEMPT: u32 = 1;
+const MAX_RUN_JOB_PAGES: usize = 5;
 const CHECK_OUTPUT_FIELDS: [&str; 2] = ["title", "summary"];
-const FAILURE_EXCERPT_JOIN: &str = "\n";
 const ACTIONS_RUN_FORBIDDEN_STATUS: u16 = 403;
 const ACTIONS_RUN_MISSING_STATUS: u16 = 404;
 
@@ -70,22 +70,39 @@ pub struct GithubAdapter {
 
 struct WorkflowRun {
     name: String,
-    number: u64,
-    attempt: u32,
+    number: Option<u64>,
+    attempt: Option<u32>,
 }
 
 impl WorkflowRun {
     fn parse(value: &Value) -> Result<Self> {
-        Ok(Self {
-            name: wire::text(value, "name")?,
-            number: wire::count(value, "run_number")?,
-            attempt: parse_run_attempt(value)?,
-        })
+        let name = wire::text(value, "name")?;
+        let number = match wire::optional_count(value, "run_number")? {
+            Some(0) => return Err(wire::rejected("run_number")),
+            other => other,
+        };
+        let attempt = match value.get("run_attempt").filter(|attempt| !attempt.is_null()) {
+            Some(_) => Some(parse_run_attempt(value)?),
+            None => None,
+        };
+        Ok(Self { name, number, attempt })
     }
 }
 
 fn parse_run_attempt(value: &Value) -> Result<u32> {
-    u32::try_from(wire::count(value, "run_attempt")?).map_err(|_| wire::rejected("run_attempt"))
+    match u32::try_from(wire::count(value, "run_attempt")?) {
+        Ok(attempt) if attempt > 0 => Ok(attempt),
+        _ => Err(wire::rejected("run_attempt")),
+    }
+}
+
+fn is_absent_actions_resource(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::ProviderResponse { status_code, .. }
+            if *status_code == ACTIONS_RUN_FORBIDDEN_STATUS
+                || *status_code == ACTIONS_RUN_MISSING_STATUS
+    )
 }
 
 fn record_parse<T>(
@@ -719,7 +736,7 @@ impl GithubAdapter {
             visited_pages: page.visited_pages,
         };
         let mut runs: HashMap<String, Option<WorkflowRun>> = HashMap::new();
-        let mut job_attempts: HashMap<String, Option<u32>> = HashMap::new();
+        let mut run_jobs: HashMap<String, Option<HashMap<String, u32>>> = HashMap::new();
         let mut errors = Vec::new();
         for (index, value) in page.items.iter().enumerate() {
             let check = checks.items.get_mut(index).ok_or_else(|| wire::rejected("check count"))?;
@@ -729,12 +746,16 @@ impl GithubAdapter {
             if !runs.contains_key(&run_id) {
                 let mut run_path = repository_path.clone();
                 run_path.extend(["actions".into(), "runs".into(), run_id.clone()]);
-                let run = self
-                    .optional_actions_resource(&run_path, &run_id, &mut errors)
-                    .await
-                    .and_then(|resource| {
+                let run = match self.client.get(&borrow_path(&run_path)).await {
+                    Ok(resource) => {
                         record_parse(WorkflowRun::parse(&resource), &run_id, &mut errors)
-                    });
+                    }
+                    Err(error) if is_absent_actions_resource(&error) => None,
+                    Err(error) => {
+                        errors.push((run_id.clone(), error));
+                        None
+                    }
+                };
                 runs.insert(run_id.clone(), run);
             }
             let Some(run) = runs.get(&run_id).ok_or_else(|| wire::rejected("workflow"))? else {
@@ -743,46 +764,69 @@ impl GithubAdapter {
             if wire::optional_text(value, "workflow_name")?.is_none() {
                 check.workflow = Some(run.name.clone());
             }
-            check.run_number = Some(run.number);
-            check.attempt = if run.attempt == FIRST_RUN_ATTEMPT {
-                Some(run.attempt)
-            } else {
-                if !job_attempts.contains_key(&job_id) {
-                    let mut job_path = repository_path.clone();
-                    job_path.extend(["actions".into(), "jobs".into(), job_id.clone()]);
-                    let attempt = self
-                        .optional_actions_resource(&job_path, &run_id, &mut errors)
-                        .await
-                        .and_then(|resource| {
-                            record_parse(parse_run_attempt(&resource), &run_id, &mut errors)
-                        });
-                    job_attempts.insert(job_id.clone(), attempt);
+            check.run_number = run.number;
+            check.attempt = match run.attempt {
+                None | Some(FIRST_RUN_ATTEMPT) => run.attempt,
+                Some(run_attempt) => {
+                    if !run_jobs.contains_key(&run_id) {
+                        let jobs = match self
+                            .run_job_attempts(&repository_path, &run_id, run_attempt)
+                            .await
+                        {
+                            Ok(jobs) => jobs,
+                            Err(error) => {
+                                errors.push((run_id.clone(), error));
+                                None
+                            }
+                        };
+                        run_jobs.insert(run_id.clone(), jobs);
+                    }
+                    run_jobs
+                        .get(&run_id)
+                        .ok_or_else(|| wire::rejected("run jobs"))?
+                        .as_ref()
+                        .and_then(|jobs| jobs.get(&job_id))
+                        .copied()
                 }
-                *job_attempts.get(&job_id).ok_or_else(|| wire::rejected("job attempt"))?
             };
         }
         Ok(GithubCheckRunPage { page: checks, errors })
     }
 
-    async fn optional_actions_resource(
+    async fn run_job_attempts(
         &self,
-        path: &[String],
+        repository_path: &[String],
         run_id: &str,
-        errors: &mut Vec<(String, Error)>,
-    ) -> Option<Value> {
-        match self.client.get(&borrow_path(path)).await {
-            Ok(resource) => Some(resource),
-            Err(Error::ProviderResponse { status_code, .. })
-                if status_code == ACTIONS_RUN_FORBIDDEN_STATUS
-                    || status_code == ACTIONS_RUN_MISSING_STATUS =>
-            {
-                None
+        run_attempt: u32,
+    ) -> Result<Option<HashMap<String, u32>>> {
+        let mut path = repository_path.to_vec();
+        path.extend(["actions".into(), "runs".into(), run_id.to_owned(), "jobs".into()]);
+        let mut query = page_query();
+        query.push(("filter", GITHUB_CHECK_RUN_FILTER_ALL.to_owned()));
+        let mut attempts = HashMap::new();
+        let mut cursor = PageCursor::First;
+        for _ in 0..MAX_RUN_JOB_PAGES {
+            let page = match self.client.page(&borrow_path(&path), &query, cursor).await {
+                Ok(page) => page,
+                Err(error) if is_absent_actions_resource(&error) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            for job in &page.items {
+                if wire::count(job, "run_id")?.to_string() != run_id {
+                    return Err(wire::rejected("job run_id"));
+                }
+                let attempt = parse_run_attempt(job)?;
+                if attempt > run_attempt {
+                    return Err(wire::rejected("job run_attempt"));
+                }
+                attempts.insert(wire::count(job, "id")?.to_string(), attempt);
             }
-            Err(error) => {
-                errors.push((run_id.to_owned(), error));
-                None
+            match page.cursor() {
+                Some(next) => cursor = next,
+                None => return Ok(Some(attempts)),
             }
         }
+        Err(wire::rejected("run jobs page limit"))
     }
 
     pub async fn change_request_commit_oids(
@@ -1792,7 +1836,7 @@ fn check_failure_excerpt(value: &Value) -> Result<Option<String>> {
     for field in CHECK_OUTPUT_FIELDS {
         parts.extend(wire::optional_raw(output, field)?);
     }
-    Ok(failure_excerpt(&parts.join(FAILURE_EXCERPT_JOIN)))
+    Ok(failure_excerpt(&parts.join(FAILURE_EXCERPT_SEPARATOR)))
 }
 
 pub fn parse_check(value: &Value, expected_head: &str) -> Result<CheckRun> {

@@ -267,7 +267,7 @@ impl HttpTransport for StatusOnlyHttp {
 async fn status_only_ci_history_produces_a_ready_insight() {
     let transport = Arc::new(StatusOnlyHttp(AtomicUsize::new(0)));
     let (adapter, repository, request) = gitlab_ci_fixture(transport.clone());
-    let attempts = head_attempts(&adapter, &repository, &request).await.expect("statuses");
+    let attempts = head_attempts(&adapter, &repository, &request).await.expect("statuses").attempts;
     assert_eq!(transport.0.load(Ordering::SeqCst), 2);
     assert_eq!(attempts.len(), 1);
     let report = workspace_runtime::ci_insights::analyze("repository", "feature", &attempts)

@@ -310,6 +310,7 @@ pub const MAX_JOB_LOG_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_JOB_LOG_SEARCH_QUERY_BYTES: usize = 256;
 pub const MAX_JOB_LOG_SEARCH_HITS: usize = 200;
 pub const MAX_FAILURE_EXCERPT_CHARS: usize = 400;
+pub const FAILURE_EXCERPT_SEPARATOR: &str = " ";
 
 const OVERSIZED_SEARCH_QUERY: &str = "the job log search query exceeds its size limit";
 const ANSI_ESCAPE: char = '\u{1b}';
@@ -507,7 +508,8 @@ pub fn visible_text(line: &str) -> String {
 pub fn failure_excerpt(raw: &str) -> Option<String> {
     let (stripped, _) = strip_ansi_escapes(raw);
     let visible = visible_text(&stripped);
-    let bounded: String = visible.trim().chars().take(MAX_FAILURE_EXCERPT_CHARS).collect();
+    let collapsed = visible.split_whitespace().collect::<Vec<_>>().join(FAILURE_EXCERPT_SEPARATOR);
+    let bounded: String = collapsed.chars().take(MAX_FAILURE_EXCERPT_CHARS).collect();
     let trimmed = bounded.trim_end();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }

@@ -454,7 +454,15 @@ pub struct CiInsightsReport {
     pub branch: String,
     pub observed_attempts: u32,
     pub checks: Vec<CiCheckTrend>,
+    pub diagnostics: Vec<CiInsightDiagnostic>,
     pub slowest_jobs: Vec<CiSlowJob>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CiInsightDiagnostic {
+    pub run_id: String,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

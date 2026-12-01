@@ -28,7 +28,7 @@ use crate::model::{
 };
 use crate::molecules::{
     IssueMenu, IssueRowStyle, action_row, card_sections, centred_empty_state, empty_state,
-    filter_tab, hovercard_host, issue_headings, issue_hovercard, issue_row, keyed_hover,
+    filter_tabs, hovercard_host, issue_headings, issue_hovercard, issue_row, keyed_hover,
     panel_frame, priority_pill, state_pill,
 };
 use crate::theme;
@@ -62,7 +62,6 @@ pub struct IssueDetail<'a> {
     pub issue: &'a TrackerIssuePreview,
     pub transitions: &'a [JiraTransition],
     pub jira: JiraInputs,
-    pub describing: bool,
 }
 
 pub struct IssuesPanel<'a> {
@@ -81,22 +80,16 @@ pub struct IssuesPanel<'a> {
     pub detail: Option<IssueDetail<'a>>,
 }
 
-#[derive(Clone, Copy)]
-struct ToolbarProps {
-    state: IssueStateFilter,
-    sort: IssueSort,
-    source: &'static str,
-    scope: &'static str,
-    show_source: bool,
-    count: Option<usize>,
-}
-
 struct IssueTable<'a> {
     rows: &'a [IssueEntry],
     previews: &'a [&'a TrackerIssuePreview],
     style: IssueRowStyle,
     selected: Option<usize>,
     card: Option<&'a IssueCard<'a>>,
+}
+
+fn notice(icon: IconName, title: &'static str, detail: impl Into<SharedString>) -> Div {
+    centred_empty_state(icon, title, detail, ISSUES_NOTICE_SELECTOR)
 }
 
 fn connection_rows(rows: &[IssueRow], on_action: &IssuesHandler) -> Div {
@@ -211,14 +204,12 @@ fn jira_section(
 }
 
 fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
-    let IssueDetail { index, view, issue, transitions, jira, describing } = detail;
+    let IssueDetail { index, view, issue, transitions, jira } = detail;
     let palette = theme::palette();
     let mut card = CardView::tracker(view, issue);
     card.sections.retain(|(label, _)| !PILL_FIELDS.contains(label));
-    div()
+    v_flex()
         .debug_selector(|| ISSUE_DETAIL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_none()
         .w(px(theme::ISSUE_DETAIL_WIDTH_PX))
         .gap_2()
@@ -226,8 +217,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
         .border_l_1()
         .border_color(rgb(palette.border))
         .child(
-            div()
-                .flex()
+            h_flex()
                 .items_start()
                 .justify_between()
                 .child(
@@ -267,10 +257,8 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
                 )),
         )
         .child(
-            div()
-                .flex()
+            h_flex()
                 .flex_wrap()
-                .items_center()
                 .gap_1()
                 .children(
                     issue.issue_type.as_ref().map(|kind| {
@@ -281,13 +269,13 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
                 .child(priority_pill(issue)),
         )
         .children(view.description.as_ref().map(|text| muted_text(text.clone())))
-        .children(describing.then(|| skeleton_rows(theme::PR_DETAIL_SKELETON_LINES)))
+        .children(view.describing.then(|| skeleton_rows(theme::PR_DETAIL_SKELETON_LINES)))
         .child(card_sections(&card))
         .children(view.jira.then(|| jira_section(index, transitions, jira, on_action)))
 }
 
-fn toolbar(props: &ToolbarProps, on_action: &IssuesHandler) -> Div {
-    let ToolbarProps { state, sort, source, scope, show_source, count } = *props;
+fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler) -> Div {
+    let IssuesPanel { state, sort, source, scope, show_source, .. } = *props;
     v_flex()
         .gap_2()
         .child(
@@ -310,15 +298,13 @@ fn toolbar(props: &ToolbarProps, on_action: &IssuesHandler) -> Div {
         .child(
             h_flex()
                 .gap_2()
-                .children(IssueStateFilter::ORDERED.into_iter().enumerate().map(
-                    |(index, filter)| {
-                        filter_tab(
-                            issues_state_id(index),
-                            filter.label(),
-                            state == filter,
-                            action_click(on_action, IssuesAction::SetState(filter)),
-                        )
-                    },
+                .children(filter_tabs(
+                    IssueStateFilter::ORDERED,
+                    state,
+                    issues_state_id,
+                    IssueStateFilter::label,
+                    on_action,
+                    IssuesAction::SetState,
                 ))
                 .child(secondary_button(
                     ISSUES_SCOPE_ID,
@@ -346,61 +332,43 @@ pub fn issues_panel(
     on_hover: &CardHover,
     on_context: &IssueContext,
 ) -> Div {
+    let rows_shown = matches!(props.body, IssuesBody::Rows(_));
+    let toolbar = toolbar(&props, rows_shown.then_some(props.previews.len()), on_action);
     let IssuesPanel {
         body,
         previews,
         now,
-        state,
-        sort,
-        source,
-        scope,
         input,
         list: list_shell,
         scroll,
         show_source,
         card,
         detail,
+        ..
     } = props;
     let selected = detail.as_ref().map(|detail| detail.index);
-    let rows_shown = matches!(body, IssuesBody::Rows(_));
-    let toolbar_props = ToolbarProps {
-        state,
-        sort,
-        source,
-        scope,
-        show_source,
-        count: rows_shown.then_some(previews.len()),
-    };
     let list = match body {
         IssuesBody::Loading => skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element(),
         IssuesBody::Withheld => div().into_any_element(),
-        IssuesBody::Unavailable => centred_empty_state(
+        IssuesBody::Unavailable => notice(
             IconName::TriangleAlert,
             copy::ISSUES_UNAVAILABLE,
             copy::REMOTE_REPOSITORY_UNSUPPORTED,
-            ISSUES_NOTICE_SELECTOR,
         )
         .into_any_element(),
-        IssuesBody::NoIssues => centred_empty_state(
-            IconName::Search,
-            copy::ISSUES_NO_ISSUES,
-            copy::ISSUES_NO_ISSUES_DETAIL,
-            ISSUES_NOTICE_SELECTOR,
-        )
-        .into_any_element(),
-        IssuesBody::Filtered(total) => centred_empty_state(
-            IconName::Search,
-            copy::ISSUES_NO_RESULTS,
-            copy::issues_filtered_detail(*total),
-            ISSUES_NOTICE_SELECTOR,
-        )
-        .into_any_element(),
+        IssuesBody::NoIssues => {
+            notice(IconName::Search, copy::ISSUES_NO_ISSUES, copy::ISSUES_NO_ISSUES_DETAIL)
+                .into_any_element()
+        }
+        IssuesBody::Filtered(total) => {
+            notice(IconName::Search, copy::ISSUES_NO_RESULTS, copy::issues_filtered_detail(*total))
+                .into_any_element()
+        }
         IssuesBody::ProviderUnavailable => div()
-            .child(centred_empty_state(
+            .child(notice(
                 IconName::TriangleAlert,
                 copy::ISSUES_PROVIDER_UNAVAILABLE,
                 copy::ISSUES_PROVIDER_UNAVAILABLE_DETAIL,
-                ISSUES_NOTICE_SELECTOR,
             ))
             .child(div().flex().justify_center().child(text_action(
                 ISSUES_RETRY_ID,
@@ -429,7 +397,7 @@ pub fn issues_panel(
             .into_any_element(),
     };
     panel_frame(ISSUES_PANEL_SELECTOR)
-        .child(toolbar(&toolbar_props, on_action))
+        .child(toolbar)
         .child(input)
         .child(
             div()

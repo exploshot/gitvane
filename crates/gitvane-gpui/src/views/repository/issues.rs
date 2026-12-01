@@ -252,9 +252,7 @@ impl RepositoryView {
             cx,
             move |view, outcome, cx| match outcome {
                 Ok(page) => {
-                    let repeated =
-                        view.issues.apply_provider(generation, Some((repository, page)), appended);
-                    if repeated {
+                    if view.issues.apply_provider(generation, Some((repository, page)), appended) {
                         view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
                     }
                 }
@@ -427,11 +425,11 @@ impl RepositoryView {
 
     pub(super) fn issues_panel(&self, branches: &[BranchRef], cx: &mut Context<Self>) -> Div {
         let body = self.issues.body();
-        let input = if matches!(body, IssuesBody::Unlinked(_)) {
-            self.search_field(ISSUES_PREFIX_INPUT_ID)
+        let input = self.search_field(if matches!(body, IssuesBody::Unlinked(_)) {
+            ISSUES_PREFIX_INPUT_ID
         } else {
-            self.search_field(ISSUES_INPUT_ID)
-        };
+            ISSUES_INPUT_ID
+        });
         let names = local_branch_names(branches);
         let visible = self.issues.visible();
         let indexed_view =
@@ -464,7 +462,6 @@ impl RepositoryView {
                 issue,
                 transitions: self.issues.transitions(),
                 jira,
-                describing: self.issues.describing(),
             }),
         };
         let entity = cx.entity();

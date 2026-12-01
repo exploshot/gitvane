@@ -616,13 +616,11 @@ pub fn review_side_pane(
     let scroller = div().id(REVIEW_SIDE_BODY_ID).flex_1().min_h_0().overflow_y_scroll();
     let content = match props.tab {
         ReviewSideTab::Overview => scroller.child(overview),
-        ReviewSideTab::Threads => scroller
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_3()
-            .track_scroll(props.scroll)
-            .children(threads_rows(props, on_action)),
+        ReviewSideTab::Threads => {
+            scroller.flex().flex_col().gap_3().p_3().track_scroll(props.scroll).children(
+                threads_rows(props, on_action).into_iter().map(|row| div().flex_none().child(row)),
+            )
+        }
         ReviewSideTab::Checks => scroller.child(checks_body(props, on_action)),
         ReviewSideTab::Pending => scroller.child(pending_body(props, on_action)),
         ReviewSideTab::Analysis => scroller.child(analysis_body(props, on_action)),

@@ -16,7 +16,8 @@ use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
-use super::pr_list_query::{PrListQuery, RowFacts};
+use super::menu_highlight::HighlightStep;
+use super::pr_list_query::{PrListQuery, RowFacts, Suggestion, suggestions};
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
@@ -294,6 +295,8 @@ pub enum RepositoryPullRequestsAction {
     PickLocal(LocalPullRequestField, String),
     OpenLocal(String),
     Bar(PullRequestBarAction),
+    PickSuggestion(String),
+    CloseSuggestions,
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
 }
@@ -353,6 +356,11 @@ pub struct RepositoryPullRequestsModel {
     preview: PreviewModel,
     comparison: PreviewComparison,
     filter: PullRequestFilter,
+    suggestions: Vec<Suggestion>,
+    suggestions_open: bool,
+    highlighted: Option<String>,
+    query_cursor: usize,
+    caret_request: Option<usize>,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
     viewers: HashMap<String, String>,
     provider_kinds: HashMap<String, ProviderKind>,
@@ -372,12 +380,106 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn set_query(&mut self, query: String) {
+        self.query_cursor = query.len();
+        self.apply_query(query);
+        self.close_suggestions();
+    }
+
+    fn apply_query(&mut self, query: String) {
         self.filter.parsed = PrListQuery::parse(&query);
         self.search_pages_left =
             search_budget(self.filter.parsed.has_free_text(), self.filter.state);
         self.page_failed = false;
         self.filter.query = query;
         self.retain_selection();
+    }
+
+    pub fn edit_query(&mut self, query: String, cursor: Option<usize>) {
+        self.apply_query(query);
+        match cursor {
+            Some(cursor) => {
+                self.query_cursor = cursor;
+                self.suggestions_open = true;
+                self.refresh_suggestions();
+            }
+            None => self.close_suggestions(),
+        }
+    }
+
+    pub fn suggestions(&self) -> &[Suggestion] {
+        &self.suggestions
+    }
+
+    pub fn suggestions_open(&self) -> bool {
+        self.suggestions_open && !self.suggestions.is_empty()
+    }
+
+    pub fn highlighted_suggestion(&self) -> Option<usize> {
+        let first = (!self.suggestions.is_empty()).then_some(0);
+        self.highlighted
+            .as_ref()
+            .and_then(|label| self.suggestions.iter().position(|item| item.label == *label))
+            .or(first)
+    }
+
+    pub fn close_suggestions(&mut self) {
+        self.suggestions_open = false;
+        self.suggestions.clear();
+        self.highlighted = None;
+    }
+
+    pub fn step_suggestion(&mut self, step: HighlightStep) {
+        let count = self.suggestions.len();
+        let Some(current) = self.highlighted_suggestion() else {
+            return;
+        };
+        let target = match step {
+            HighlightStep::First => 0,
+            HighlightStep::Last => count - 1,
+            HighlightStep::Next => (current + 1) % count,
+            HighlightStep::Previous => (current + count - 1) % count,
+        };
+        self.highlighted = self.suggestions.get(target).map(|item| item.label.clone());
+    }
+
+    pub fn accept_suggestion(&mut self, label: &str) -> bool {
+        let Some(item) = self.suggestions.iter().find(|item| item.label == label) else {
+            return false;
+        };
+        let (applied, caret, completes_term) =
+            (item.applied.clone(), item.caret, item.completes_term);
+        self.edit_query(applied, Some(caret));
+        self.caret_request = Some(caret);
+        if completes_term {
+            self.close_suggestions();
+        }
+        true
+    }
+
+    pub fn accept_highlighted_suggestion(&mut self) -> bool {
+        let label = self
+            .highlighted_suggestion()
+            .and_then(|index| self.suggestions.get(index))
+            .map(|item| item.label.clone());
+        label.is_some_and(|label| self.accept_suggestion(&label))
+    }
+
+    pub fn take_caret_request(&mut self) -> Option<usize> {
+        self.caret_request.take()
+    }
+
+    fn refresh_suggestions(&mut self) {
+        if !self.suggestions_open {
+            return;
+        }
+        let rows: Vec<&PullRequestRowView> = match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => view.rows.iter().collect(),
+            _ => Vec::new(),
+        };
+        match suggestions(&self.filter.query, self.query_cursor, &rows) {
+            Some(items) if !items.is_empty() => self.suggestions = items,
+            _ => self.close_suggestions(),
+        }
     }
 
     pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
@@ -429,6 +531,7 @@ impl RepositoryPullRequestsModel {
                 count_text(count, source.has_more)
             })
         });
+        self.refresh_suggestions();
     }
 
     pub fn set_viewers(&mut self, accounts: &[ProviderAccount]) {

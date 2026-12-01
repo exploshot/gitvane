@@ -11,15 +11,17 @@ use super::operations::push_failure;
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows};
 use crate::copy;
-use crate::element_ids::{KEY_ESCAPE, REPO_PR_SEARCH_ID};
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_SEARCH_ID};
 use crate::jobs::retry_superseded;
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardMove, EscapeStep, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestCommand, PullRequestKey, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositorySettingsTab, RepositorySubview, escape_step, near_end, sync_outcome,
+    CardMove, EscapeStep, HighlightStep, PreviewAction, PreviewSide, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestCommand, PullRequestKey, RepositoryPullRequestsAction,
+    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
+    sync_outcome,
 };
+use crate::molecules::pr_query_box;
 use crate::organisms::{
     PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
     pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
@@ -80,6 +82,15 @@ impl RepositoryView {
             }
             RepositoryPullRequestsAction::Bar(action) => self.pull_request_bar_action(action, cx),
             RepositoryPullRequestsAction::OpenLocal(id) => self.open_local_review(id, cx),
+            RepositoryPullRequestsAction::PickSuggestion(label) => {
+                if self.repository_pull_requests.accept_suggestion(&label) {
+                    self.walk_repository_pull_request_search(cx);
+                    self.focus_search(REPO_PR_SEARCH_ID, cx);
+                }
+            }
+            RepositoryPullRequestsAction::CloseSuggestions => {
+                self.repository_pull_requests.close_suggestions();
+            }
         }
         cx.notify();
     }
@@ -318,6 +329,11 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if self.pull_request_search_focused(window, cx) {
+            if self.suggestion_key(event.keystroke.key.as_str(), cx) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             let query_empty = self.repository_pull_requests.filter().query.is_empty();
             match search_key(event.keystroke.key.as_str(), query_empty) {
                 SearchKey::Release => window.focus(&self.pull_requests_focus, cx),
@@ -333,6 +349,23 @@ impl RepositoryView {
         if !typing_in_field(window, cx) {
             self.list_key(event, cx);
         }
+    }
+
+    fn suggestion_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let model = &mut self.repository_pull_requests;
+        if !model.suggestions_open() {
+            return false;
+        }
+        match key {
+            KEY_DOWN => model.step_suggestion(HighlightStep::Next),
+            KEY_UP => model.step_suggestion(HighlightStep::Previous),
+            KEY_ENTER | KEY_TAB if model.accept_highlighted_suggestion() => {
+                self.walk_repository_pull_request_search(cx);
+                self.focus_search(REPO_PR_SEARCH_ID, cx);
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -404,6 +437,7 @@ impl RepositoryView {
     ) -> Div {
         let model = &self.repository_pull_requests;
         let now_seconds = epoch_seconds(SystemTime::now());
+        let handler = self.pull_requests_handler(cx);
         repository_pull_requests_panel(
             &RepositoryPullRequestsView {
                 body: model.body(),
@@ -419,8 +453,14 @@ impl RepositoryView {
                     .map(|branch| branch.name.as_str())
                     .collect(),
             },
-            self.search_field(REPO_PR_SEARCH_ID),
-            &self.pull_requests_handler(cx),
+            pr_query_box(
+                self.search_field(REPO_PR_SEARCH_ID),
+                model,
+                RepositoryPullRequestsAction::PickSuggestion,
+                RepositoryPullRequestsAction::CloseSuggestions,
+                &handler,
+            ),
+            &handler,
         )
         .track_focus(&self.pull_requests_focus)
         .on_mouse_down(

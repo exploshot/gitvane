@@ -166,7 +166,7 @@ pub(super) fn change_pill(additions: i64, deletions: i64) -> PillView {
     PillView::new(copy::pr_change_size(additions, deletions), BadgeTone::Neutral)
 }
 
-fn ci_tone(rollup: &str) -> BadgeTone {
+pub(super) fn ci_tone(rollup: &str) -> BadgeTone {
     match ci_state(&rollup.to_lowercase()) {
         CiState::Success => BadgeTone::Success,
         CiState::Failure => BadgeTone::Danger,

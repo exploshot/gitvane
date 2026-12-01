@@ -113,7 +113,9 @@ pub struct Palette {
     pub ansi_green: u32,
     pub ansi_yellow: u32,
     pub ansi_blue: u32,
+    pub ansi_magenta: u32,
     pub ansi_cyan: u32,
+    pub ansi_white: u32,
     pub ansi_dim: u32,
     pub danger_soft: Tint,
     pub warning_soft: Tint,
@@ -213,7 +215,9 @@ const DARK: Palette = Palette {
     ansi_green: 0x56d364,
     ansi_yellow: DARK_AMBER,
     ansi_blue: 0x79c0ff,
+    ansi_magenta: 0xd2a8ff,
     ansi_cyan: 0x56d4dd,
+    ansi_white: 0xe6edf3,
     ansi_dim: 0x6b7483,
     danger_soft: tint(DARK_ANSI_RED, LOG_DANGER_SOFT_DARK_PERCENT),
     warning_soft: tint(DARK_AMBER, LOG_WARNING_SOFT_DARK_PERCENT),
@@ -278,7 +282,9 @@ const LIGHT: Palette = Palette {
     ansi_green: LIGHT_SUCCESS_TEXT,
     ansi_yellow: LIGHT_WARNING_TEXT,
     ansi_blue: 0x1f5fbf,
+    ansi_magenta: 0x8250df,
     ansi_cyan: 0x0a7a7a,
+    ansi_white: 0x4a5160,
     ansi_dim: 0x6b7483,
     danger_soft: tint(LIGHT_DANGER_TEXT, LOG_DANGER_SOFT_LIGHT_PERCENT),
     warning_soft: tint(LIGHT_WARNING_TEXT, LOG_WARNING_SOFT_LIGHT_PERCENT),
@@ -540,6 +546,8 @@ pub const DEPENDENCY_DETAIL_WIDTH_PX: f32 = PANE_ASIDE_DEFAULT_PX;
 pub const DEPENDENCY_ROW_HEIGHT_PX: f32 = ROW_H_PX;
 pub const DEPENDENCY_SIDEBAR_WIDTH_PX: f32 = PANE_NAV_DEFAULT_PX;
 pub const MENU_WIDTH_PX: f32 = 200.0;
+pub const PR_QUERY_SUGGESTIONS_WIDTH_PX: f32 = 440.0;
+pub const PR_QUERY_SUGGESTION_AVATAR_PX: f32 = 16.0;
 pub const SETTINGS_ASIDE_WIDTH_PX: f32 = PANE_NAV_DEFAULT_PX;
 pub const TOAST_WIDTH_PX: f32 = 384.0;
 pub const TOAST_VIEWPORT_MARGIN_PX: f32 = 32.0;

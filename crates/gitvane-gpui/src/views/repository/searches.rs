@@ -176,7 +176,8 @@ pub(super) const SEARCHES: [SearchSpec; 19] = [
         placeholder: Some(copy::REPO_PR_SEARCH_PLACEHOLDER),
         read: |view| &view.repository_pull_requests.filter().query,
         write: |view, text, _, cx| {
-            view.repository_pull_requests.set_query(text);
+            let cursor = view.searches.get(REPO_PR_SEARCH_ID).map(|search| search.cursor(cx));
+            view.repository_pull_requests.edit_query(text, cursor);
             view.walk_repository_pull_request_search(cx);
             cx.notify();
         },
@@ -209,12 +210,23 @@ impl RepositoryView {
                 search.sync((spec.read)(self), window, cx);
             }
         }
+        if let (Some(caret), Some(search)) = (
+            self.repository_pull_requests.take_caret_request(),
+            self.searches.get(REPO_PR_SEARCH_ID),
+        ) {
+            search.place_caret(caret, cx);
+        }
         let switcher_placeholder = self.switcher_menu.map(|menu| switcher_spec(menu).placeholder);
         self.retitle_search(SWITCHER_SEARCH_ID, switcher_placeholder, window, cx);
         self.retitle_search(CONTEXT_PROMPT_ID, self.context.prompt_label(), window, cx);
         if let Some(search) = self.search_focus_pending.take().and_then(|id| self.searches.get(id))
         {
             search.focus(window, cx);
+        }
+        if self.repository_pull_requests.suggestions_open()
+            && !self.pull_request_search_focused(window, cx)
+        {
+            self.repository_pull_requests.close_suggestions();
         }
     }
 

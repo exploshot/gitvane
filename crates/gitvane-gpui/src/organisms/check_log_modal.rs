@@ -322,7 +322,9 @@ fn tone_color(tone: CheckLogTone) -> u32 {
         CheckLogTone::Green => palette.ansi_green,
         CheckLogTone::Yellow => palette.ansi_yellow,
         CheckLogTone::Blue => palette.ansi_blue,
+        CheckLogTone::Magenta => palette.ansi_magenta,
         CheckLogTone::Cyan => palette.ansi_cyan,
+        CheckLogTone::White => palette.ansi_white,
         CheckLogTone::Dim => palette.ansi_dim,
     }
 }

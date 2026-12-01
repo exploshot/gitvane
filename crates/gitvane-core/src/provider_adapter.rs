@@ -14,6 +14,7 @@ use providers::contract::{
     time::Clock,
 };
 use providers::github::GithubAdapter;
+use providers::github_conversation::GithubConversation;
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
@@ -47,6 +48,11 @@ use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
 
+const GITHUB_CONVERSATION_SINGLE_PAGE: &str =
+    "GitHub conversations load as one page; no further page exists";
+const GITHUB_REVIEW_SUMMARY_UNDATED: &str = "GitHub review summary has no submission time";
+const REVIEW_SUMMARY_THREAD_PREFIX: &str = "review-summary:";
+const ISSUE_COMMENT_THREAD_PREFIX: &str = "issue-comment:";
 const GITHUB_REVIEW_SCOPE: &str = "repo";
 const GITLAB_REVIEW_SCOPE: &str = "api";
 const READ_ONLY_OAUTH: &str = "This account is connected with read-only OAuth permissions.";
@@ -504,14 +510,15 @@ impl Adapter {
     ) -> Result<ProviderCommentPage, Error> {
         match self {
             Self::GitHub(adapter) => {
-                let page = adapter.review_comments(repository, number, cursor).await?;
+                if cursor != PageCursor::First {
+                    return Err(Error::Validation {
+                        reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned(),
+                    });
+                }
+                let conversation = adapter.conversation(repository, number).await?;
                 Ok(ProviderCommentPage {
-                    items: page
-                        .items
-                        .into_iter()
-                        .map(|comment| comment_dto(comment, None, None))
-                        .collect(),
-                    next_cursor: page.next.map(|url| url.to_string()),
+                    items: conversation_dtos(conversation)?,
+                    next_cursor: None,
                 })
             }
             Self::GitLab(adapter) => {
@@ -679,6 +686,38 @@ fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
         binary: value.binary,
         patch: value.patch,
     }
+}
+
+fn conversation_dtos(
+    conversation: GithubConversation,
+) -> Result<Vec<ProviderReviewComment>, Error> {
+    let mut items = Vec::new();
+    for thread in conversation.threads {
+        for comment in thread.comments {
+            items.push(comment_dto(comment, Some(thread.id.clone()), Some(thread.resolved)));
+        }
+    }
+    for review in conversation.reviews {
+        let thread_id = format!("{REVIEW_SUMMARY_THREAD_PREFIX}{}", review.id);
+        items.push(ProviderReviewComment {
+            id: review.id,
+            author: review.author,
+            body: review.body,
+            created_at: review.submitted_at.map(|time| time.as_str().to_owned()).ok_or_else(
+                || Error::Validation { reason: GITHUB_REVIEW_SUMMARY_UNDATED.to_owned() },
+            )?,
+            path: None,
+            line: None,
+            head_oid: review.commit_oid,
+            thread_id: Some(thread_id),
+            resolved: None,
+        });
+    }
+    for comment in conversation.issue_comments {
+        let thread_id = format!("{ISSUE_COMMENT_THREAD_PREFIX}{}", comment.id);
+        items.push(comment_dto(comment, Some(thread_id), None));
+    }
+    Ok(items)
 }
 
 fn comment_dto(

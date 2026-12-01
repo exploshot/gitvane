@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+use shared_types::CiInsightsReport;
 use shared_types::repository_insights::ActivityGrouping;
 
 use crate::atoms::{
@@ -18,7 +19,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CiInsightsBody, DependencyRowView, GROUPINGS, InsightsAction, InsightsBody, InsightsPreset,
-    InsightsReady, PUNCH_HOURS, grouping_label, grouping_slug,
+    InsightsReady, PUNCH_HOURS, ci_attempts, grouping_label, grouping_slug,
 };
 use crate::molecules::{
     BarKind, InsightsHandler, PanelHeader, PanelState, bar_chart, centred_empty_state,
@@ -253,11 +254,11 @@ fn ci_panel(
     ci: Option<&CiInsightsBody>,
     selector: &'static str,
     title: &'static str,
-    table: impl FnOnce(&crate::model::CiReadyView) -> Option<AnyElement>,
+    table: impl FnOnce(&CiInsightsReport) -> Option<AnyElement>,
 ) -> Div {
     let (extras, state) = match ci {
         Some(CiInsightsBody::Ready(view)) => (
-            vec![meta_text(view.sample.clone()).into_any_element()],
+            vec![meta_text(ci_attempts(view)).into_any_element()],
             table(view).map_or(PanelState::Empty(copy::INSIGHTS_CI_EMPTY), PanelState::Ready),
         ),
         Some(CiInsightsBody::Loading) => (Vec::new(), PanelState::Loading),
@@ -287,7 +288,7 @@ fn ci_compact_panel() -> Div {
 
 fn ci_slowest_panel(frame: &Frame, ci: Option<&CiInsightsBody>) -> Div {
     ci_panel(frame, ci, INSIGHTS_CI_SLOW_SELECTOR, copy::INSIGHTS_CI_SLOWEST, |view| {
-        (!view.slowest.is_empty()).then(|| ci_slow_rows(&view.slowest).into_any_element())
+        (!view.slowest_jobs.is_empty()).then(|| ci_slow_rows(&view.slowest_jobs).into_any_element())
     })
 }
 

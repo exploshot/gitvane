@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, rgb};
+use gpui::{Div, SharedString};
 
 use super::pull_request_preview_panel::{lines, pr_preview_panel};
 use crate::atoms::{action_click, muted_text, secondary_button, section_title};
@@ -8,8 +8,8 @@ use crate::element_ids::{
     PR_PREVIEW_COMPARE_CLOSE_ID, PR_PREVIEW_COMPARE_ID, PR_PREVIEW_COMPARISON_SELECTOR,
 };
 use crate::model::{ComparisonAction, ComparisonView, PreviewSide, RepositoryPullRequestsAction};
+use crate::molecules::ruled_section;
 use crate::organisms::RepositoryPullRequestsHandler;
-use crate::theme;
 use gpui_base::h_flex;
 
 pub fn preview_comparison_panel(
@@ -20,14 +20,7 @@ pub fn preview_comparison_panel(
         let action = RepositoryPullRequestsAction::Comparison(action);
         secondary_button(id, label, action_click(on_action, action))
     };
-    div()
-        .debug_selector(|| PR_PREVIEW_COMPARISON_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .pt_2()
-        .border_t_1()
-        .border_color(rgb(theme::palette().border))
+    ruled_section(PR_PREVIEW_COMPARISON_SELECTOR)
         .child(section_title(copy::PREVIEW_COMPARE_TITLE))
         .child(
             h_flex()

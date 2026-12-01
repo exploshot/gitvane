@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, SharedString, div, rgb};
+use gpui::{Div, ElementId, SharedString, div};
 
 use crate::atoms::{action_click, muted_text, secondary_button, section_title};
 use crate::copy;
@@ -9,8 +9,8 @@ use crate::element_ids::{
     PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
 };
 use crate::model::{PreviewAction, PreviewPanelView, PreviewSide, RepositoryPullRequestsAction};
+use crate::molecules::ruled_section;
 use crate::organisms::RepositoryPullRequestsHandler;
-use crate::theme;
 use gpui_base::h_flex;
 
 pub(super) fn lines(rows: &[String]) -> impl Iterator<Item = Div> {
@@ -38,14 +38,7 @@ pub fn pr_preview_panel(
     };
     let dropped = (view.dropped_log_bytes > 0)
         .then(|| format!("{}{}", copy::PREVIEW_DROPPED_LOG_PREFIX, view.dropped_log_bytes));
-    div()
-        .debug_selector(|| selector.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .pt_2()
-        .border_t_1()
-        .border_color(rgb(theme::palette().border))
+    ruled_section(selector)
         .child(section_title(title))
         .child(
             h_flex()

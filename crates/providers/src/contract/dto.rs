@@ -308,6 +308,10 @@ pub const MAX_JOB_LOG_SEARCH_HITS: usize = 200;
 
 const OVERSIZED_SEARCH_QUERY: &str = "the job log search query exceeds its size limit";
 const ANSI_ESCAPE: char = '\u{1b}';
+const SPACE: char = ' ';
+const NEWLINE: char = '\n';
+const TAB: char = '\t';
+const CARRIAGE_RETURN: char = '\r';
 const CSI_FINAL_LOW: u8 = 0x40;
 const CSI_FINAL_HIGH: u8 = 0x7e;
 const CSI_INTRODUCER: char = '[';
@@ -316,6 +320,7 @@ const DCS_INTRODUCER: char = 'P';
 const SGR_FINAL: char = 'm';
 const SGR_PARAMETER_SEPARATOR: char = ';';
 const MAX_SGR_PARAMETER_CHARS: usize = 64;
+const MAX_STRING_SEQUENCE_CHARS: usize = 4096;
 const C1_CONTROL_LOW: u32 = 0x80;
 const C1_CONTROL_HIGH: u32 = 0x9f;
 const DELETE_CONTROL: char = '\u{7f}';
@@ -376,7 +381,7 @@ fn is_stripped_control(character: char) -> bool {
     let code = character as u32;
     is_bidi_control(character)
         || character == DELETE_CONTROL
-        || (code < ' ' as u32 && character != '\n' && character != '\t')
+        || (code < SPACE as u32 && character != NEWLINE && character != TAB)
         || (C1_CONTROL_LOW..=C1_CONTROL_HIGH).contains(&code)
 }
 
@@ -384,7 +389,7 @@ fn read_control_sequence(
     characters: &mut std::iter::Peekable<std::str::Chars<'_>>,
 ) -> Option<(String, char)> {
     let mut parameters = String::new();
-    for next in characters.by_ref() {
+    while let Some(next) = characters.next_if(|next| *next != NEWLINE) {
         if (CSI_FINAL_LOW as u32..=CSI_FINAL_HIGH as u32).contains(&(next as u32)) {
             return Some((parameters, next));
         }
@@ -394,7 +399,12 @@ fn read_control_sequence(
 }
 
 fn skip_string_sequence(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) {
-    while let Some(next) = characters.next() {
+    let mut consumed = 0;
+    while consumed < MAX_STRING_SEQUENCE_CHARS {
+        let Some(next) = characters.next_if(|next| *next != NEWLINE) else {
+            return;
+        };
+        consumed += 1;
         if next == OSC_BEL_TERMINATOR
             || (next == ANSI_ESCAPE && characters.next_if_eq(&OSC_ST_TERMINATOR).is_some())
         {
@@ -413,12 +423,26 @@ fn is_sgr_parameters(parameters: &str) -> bool {
 fn strip_ansi_escapes(raw: &str) -> (String, bool) {
     let mut kept = String::with_capacity(raw.len());
     let mut present = false;
+    let mut overwrite_end: Option<usize> = None;
     let mut characters = raw.chars().peekable();
     while let Some(character) = characters.next() {
         if character != ANSI_ESCAPE {
-            if is_stripped_control(character) {
+            if character == CARRIAGE_RETURN {
+                present = true;
+                if characters.peek() != Some(&NEWLINE) {
+                    overwrite_end = Some(kept.len());
+                }
+            } else if is_stripped_control(character) {
                 present = true;
             } else {
+                if character == NEWLINE {
+                    overwrite_end = None;
+                }
+                if let Some(end) = overwrite_end.take() {
+                    let line_start =
+                        kept.rfind(NEWLINE).map_or(0, |index| index + NEWLINE.len_utf8());
+                    kept.drain(line_start..end);
+                }
                 kept.push(character);
             }
             continue;
@@ -441,11 +465,11 @@ fn strip_ansi_escapes(raw: &str) -> (String, bool) {
                 skip_string_sequence(&mut characters);
                 present = true;
             }
+            Some(NEWLINE) | None => present = true,
             Some(_) => {
                 characters.next();
                 present = true;
             }
-            None => present = true,
         }
     }
     (kept, present)

@@ -1,18 +1,18 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gitvane_gpui::model::{HostLookupReports, TabEntry, TabKey, TabModel};
 
 #[derive(Debug, Clone, PartialEq)]
-struct NamedTab(TabKey);
+struct NamedTab(PathBuf);
 
 impl TabEntry for NamedTab {
     fn key(&self) -> TabKey {
-        self.0.clone()
+        TabKey::Repository(self.0.clone())
     }
 }
 
 fn path(name: &str) -> NamedTab {
-    NamedTab(TabKey::Repository(PathBuf::from(format!("/work/{name}"))))
+    NamedTab(PathBuf::from(format!("/work/{name}")))
 }
 
 fn model(names: &[&str]) -> TabModel<NamedTab> {
@@ -27,10 +27,7 @@ fn names(model: &TabModel<NamedTab>) -> Vec<String> {
     model
         .tabs()
         .iter()
-        .map(|tab| {
-            let TabKey::Repository(path) = &tab.0 else { panic!("repository") };
-            path.file_name().expect("name").to_string_lossy().into_owned()
-        })
+        .map(|tab| tab.0.file_name().expect("name").to_string_lossy().into_owned())
         .collect()
 }
 
@@ -91,7 +88,7 @@ fn moving_a_tab_reorders_and_the_active_tab_follows_it() {
     assert!(!model.move_tab(2, 2));
     assert!(!model.move_tab(9, 0));
     assert!(!model.move_tab(2, 99));
-    assert_eq!(model.index_of_path(std::path::Path::new("/work/c")), Some(1));
+    assert_eq!(model.index_of_path(Path::new("/work/c")), Some(1));
 }
 
 #[test]

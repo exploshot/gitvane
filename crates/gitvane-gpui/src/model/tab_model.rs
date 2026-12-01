@@ -10,6 +10,9 @@ pub enum TabKey {
 
 pub trait TabEntry {
     fn key(&self) -> TabKey;
+    fn is(&self, key: &TabKey) -> bool {
+        self.key() == *key
+    }
 }
 
 #[derive(Debug)]
@@ -62,13 +65,11 @@ impl<T: TabEntry> TabModel<T> {
     }
 
     pub fn index_of(&self, key: &TabKey) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.key() == *key)
+        self.tabs.iter().position(|tab| tab.is(key))
     }
 
     pub fn index_of_path(&self, path: &Path) -> Option<usize> {
-        self.tabs
-            .iter()
-            .position(|tab| matches!(tab.key(), TabKey::Repository(open) if open == path))
+        self.index_of(&TabKey::Repository(path.to_path_buf()))
     }
 
     pub fn open(&mut self, entry: T) {

@@ -149,8 +149,11 @@ fn shown_repository(
 }
 
 impl OpenRepository {
-    fn reopen_uri(&self) -> Option<String> {
-        self.reconnect.clone().or_else(|| self.path().map(|path| path.display().to_string()))
+    fn reopen_uri(&self, path: &Path) -> String {
+        match &self.reconnect {
+            Some(uri) => uri.clone(),
+            None => path.display().to_string(),
+        }
     }
 
     fn path(&self) -> Option<&Path> {
@@ -180,6 +183,14 @@ impl TabEntry for OpenRepository {
         match &self.body {
             TabBody::Repository { path, .. } => TabKey::Repository(path.clone()),
             TabBody::Review { key, .. } => TabKey::Review(key.clone()),
+        }
+    }
+
+    fn is(&self, key: &TabKey) -> bool {
+        match (&self.body, key) {
+            (TabBody::Repository { path, .. }, TabKey::Repository(other)) => path == other,
+            (TabBody::Review { key, .. }, TabKey::Review(other)) => key == other,
+            _ => false,
         }
     }
 }
@@ -1582,7 +1593,11 @@ impl AppShell {
 
     fn set_reopen_failure(&mut self, uri: &str, detail: Option<String>) {
         let failure = detail.map(SharedString::from);
-        for open in self.tabs.iter_mut().filter(|open| open.reopen_uri().as_deref() == Some(uri)) {
+        for open in self
+            .tabs
+            .iter_mut()
+            .filter(|open| open.path().is_some_and(|path| open.reopen_uri(path) == uri))
+        {
             if let TabBody::Repository { content: TabContent::Unavailable(_, slot), .. } =
                 &mut open.body
             {
@@ -1599,8 +1614,7 @@ impl AppShell {
             .tabs
             .index_of_path(&path)
             .and_then(|index| self.tabs.get(index))
-            .and_then(OpenRepository::reopen_uri)
-            .map_or_else(|| path.display().to_string(), std::convert::identity);
+            .map_or_else(|| path.display().to_string(), |open| open.reopen_uri(&path));
         match remote_recent_target(&uri) {
             Ok(RemoteRecentTarget::Reconnectable(_)) => {
                 self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
@@ -1676,11 +1690,9 @@ impl AppShell {
             match existing {
                 Some(index) => {
                     self.retire_tab_messages(index, cx);
-                    let view = self.build_view(runtime, path, display, cx);
+                    let view = self.build_view(runtime, path.clone(), display, cx);
                     if let Some(slot) = self.tabs.get_mut(index) {
-                        if let TabBody::Repository { content, .. } = &mut slot.body {
-                            *content = TabContent::Open(view);
-                        }
+                        slot.body = TabBody::Repository { path, content: TabContent::Open(view) };
                         slot.label = label;
                     }
                 }

@@ -14,6 +14,7 @@ mod code_search_hit;
 mod commit_hash;
 mod commit_header;
 mod commit_hovercard;
+mod comment_body;
 mod commit_identity;
 mod commit_row;
 mod conflict_pane;
@@ -117,6 +118,7 @@ pub use commit_row::{
     BranchNameDraft, CommitRowHandlers, CommitRowState, author_text, branch_name_field, commit_row,
     sha_text, subject_text, when_text,
 };
+pub use comment_body::comment_body;
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use constellation_card::{
     CardActions, CardFold, CardReview, ConstellationCard, LineComment, ResizeBegin,

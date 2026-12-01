@@ -1990,8 +1990,13 @@ const REVIEW_PENDING_RECOVERY_PREFIX: &str = "review-pending-recovery-";
 pub const REVIEW_THREADS_EMPTY_SELECTOR: &str = "review-threads-empty";
 pub const REVIEW_CHECKS_EMPTY_SELECTOR: &str = "review-checks-empty";
 const REVIEW_THREAD_PREFIX: &str = "review-thread-";
+const REVIEW_COMMENT_BODY_PREFIX: &str = "review-comment-body-";
 const REVIEW_CHECK_PREFIX: &str = "review-check-";
 const REVIEW_CHECK_BROWSER_PREFIX: &str = "review-check-browser-";
+
+pub fn review_comment_body_id(thread: usize, comment: usize) -> String {
+    format!("{REVIEW_COMMENT_BODY_PREFIX}{thread}-{comment}")
+}
 
 pub fn review_thread_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_THREAD_PREFIX}{index}"))

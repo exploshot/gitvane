@@ -15,7 +15,8 @@ use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
-use super::pr_list_query::{PrListQuery, RowFacts};
+use super::menu_highlight::{HighlightStep, MenuHighlight};
+use super::pr_list_query::{PrListQuery, QuerySuggestions, RowFacts};
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
@@ -292,6 +293,8 @@ pub enum RepositoryPullRequestsAction {
     PickLocal(LocalPullRequestField, String),
     OpenLocal(String),
     Bar(PullRequestBarAction),
+    PickSuggestion(usize),
+    CloseSuggestions,
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
 }
@@ -351,6 +354,10 @@ pub struct RepositoryPullRequestsModel {
     preview: PreviewModel,
     comparison: PreviewComparison,
     filter: PullRequestFilter,
+    suggestions: QuerySuggestions,
+    suggestions_open: bool,
+    suggestion_highlight: MenuHighlight,
+    query_cursor: usize,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
     viewers: HashMap<String, String>,
 }
@@ -373,8 +380,76 @@ impl RepositoryPullRequestsModel {
         self.search_pages_left =
             search_budget(self.filter.parsed.has_free_text(), self.filter.state);
         self.page_failed = false;
+        self.query_cursor = query.len();
         self.filter.query = query;
+        self.suggestions_open = false;
+        self.refresh_suggestions();
         self.retain_selection();
+    }
+
+    pub fn edit_query(&mut self, query: String, cursor: usize) {
+        self.set_query(query);
+        self.query_cursor = cursor;
+        self.suggestions_open = true;
+        self.refresh_suggestions();
+    }
+
+    pub fn suggestions(&self) -> &QuerySuggestions {
+        &self.suggestions
+    }
+
+    pub fn suggestions_open(&self) -> bool {
+        self.suggestions_open && !self.suggestions.is_empty()
+    }
+
+    pub fn highlighted_suggestion(&self) -> Option<usize> {
+        self.suggestion_highlight.index()
+    }
+
+    pub fn close_suggestions(&mut self) {
+        self.suggestions_open = false;
+        self.refresh_suggestions();
+    }
+
+    pub fn step_suggestion(&mut self, step: HighlightStep) {
+        let slots = self.suggestion_slots();
+        self.suggestion_highlight.step(step, &slots);
+    }
+
+    pub fn accept_suggestion(&mut self, index: usize) -> bool {
+        let Some((text, cursor)) = self
+            .suggestions
+            .items()
+            .get(index)
+            .and_then(|suggestion| suggestion.apply(&self.filter.query))
+        else {
+            return false;
+        };
+        self.edit_query(text, cursor);
+        true
+    }
+
+    pub fn accept_highlighted_suggestion(&mut self) -> bool {
+        self.suggestion_highlight.index().is_some_and(|index| self.accept_suggestion(index))
+    }
+
+    fn suggestion_slots(&self) -> Vec<bool> {
+        vec![true; self.suggestions.items().len()]
+    }
+
+    fn refresh_suggestions(&mut self) {
+        self.suggestions = if self.suggestions_open {
+            let rows: Vec<&PullRequestRowView> = match &self.body {
+                Some(RepositoryPullRequestsBody::Linked(view)) => view.rows.iter().collect(),
+                _ => Vec::new(),
+            };
+            QuerySuggestions::compute(&self.filter.query, self.query_cursor, &rows)
+        } else {
+            QuerySuggestions::default()
+        };
+        self.suggestion_highlight = MenuHighlight::default();
+        let slots = self.suggestion_slots();
+        self.suggestion_highlight.seed(&slots);
     }
 
     pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
@@ -426,6 +501,7 @@ impl RepositoryPullRequestsModel {
                 count_text(count, source.has_more)
             })
         });
+        self.refresh_suggestions();
     }
 
     pub fn set_viewers(&mut self, accounts: &[ProviderAccount]) {

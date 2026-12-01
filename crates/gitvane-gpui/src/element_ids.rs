@@ -1388,6 +1388,10 @@ pub fn repo_pr_state_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_STATE_PREFIX}{index}"))
 }
 
+pub fn repo_pr_query_suggestion_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_QUERY_SUGGESTION_PREFIX}{index}"))
+}
+
 pub fn local_pull_request_row_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_LOCAL_ROW_PREFIX}{index}"))
 }
@@ -2149,6 +2153,8 @@ pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
+pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";
+const REPO_PR_QUERY_SUGGESTION_PREFIX: &str = "repo-pr-query-suggestion-";
 pub const REPO_PR_SHOW_ALL_ID: &str = "repo-pr-show-all";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";
 pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";

@@ -2,11 +2,11 @@ use gpui::prelude::*;
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, Pixels, Point, Role, SharedString, Stateful, Svg, Window, div,
-    px, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, Pixels, Point, Role, SharedString, Stateful, Svg,
+    Window, div, px, rgb,
 };
 
-use crate::atoms::{TooltipExt, named, pressable};
+use crate::atoms::{TooltipExt, mono_text, named, pressable};
 use crate::theme;
 
 pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
@@ -71,6 +71,25 @@ pub fn icon_menu_row(
         Role::MenuItem,
         label,
     )
+}
+
+pub fn rich_menu_row(
+    id: impl Into<ElementId>,
+    leading: Option<AnyElement>,
+    label: impl Into<SharedString>,
+    detail: Option<SharedString>,
+    trailing: Option<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    let body = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .children(leading)
+        .child(mono_text(label.clone(), theme::palette().text))
+        .children(detail.map(disabled_reason));
+    named(pressable(menu_body(body, trailing, false), id, true, on_click), Role::MenuItem, label)
 }
 
 pub fn disabled_reason(reason: impl Into<SharedString>) -> Div {

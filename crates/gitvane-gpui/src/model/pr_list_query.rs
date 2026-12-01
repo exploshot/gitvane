@@ -1,6 +1,8 @@
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::ops::Range;
 
+use providers::contract::dto::is_bidi_control;
 use shared_types::pr_query::PrQueryState;
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrReviewDecision, PullRequestReviewerDisplayKind,
@@ -9,10 +11,12 @@ use shared_types::pull_request_ipc::{
 
 use super::pull_requests::PullRequestRowView;
 use super::stack::{CiState, ci_state};
+use crate::copy;
 
 pub const MAX_QUERY_TERMS: usize = 32;
 pub const MAX_TOKEN_CHARS: usize = 128;
 pub const SUGGESTION_MAX_DISTANCE: usize = 3;
+pub const MAX_SUGGESTIONS: usize = 8;
 
 const VIEWER_ALIAS: &str = "@me";
 const NEGATION_PREFIX: char = '-';
@@ -573,4 +577,203 @@ impl PrListQuery {
 
 fn row_size(row: &PullRequestRowView) -> Option<i64> {
     row.detail.change.map(|change| change.additions.saturating_add(change.deletions))
+}
+
+const QUALIFIERS: [(&str, &str); 12] = [
+    (KEY_IS, copy::PR_QUERY_DESC_IS),
+    (KEY_AUTHOR, copy::PR_QUERY_DESC_AUTHOR),
+    (KEY_REVIEW_REQUESTED, copy::PR_QUERY_DESC_REVIEW_REQUESTED),
+    (KEY_TEAM_REVIEW_REQUESTED, copy::PR_QUERY_DESC_TEAM_REVIEW_REQUESTED),
+    (KEY_REVIEWED_BY, copy::PR_QUERY_DESC_REVIEWED_BY),
+    (KEY_LABEL, copy::PR_QUERY_DESC_LABEL),
+    (KEY_CI, copy::PR_QUERY_DESC_CI),
+    (KEY_REVIEW, copy::PR_QUERY_DESC_REVIEW),
+    (KEY_BASE, copy::PR_QUERY_DESC_BASE),
+    (KEY_HEAD, copy::PR_QUERY_DESC_HEAD),
+    (KEY_STACK, copy::PR_QUERY_DESC_STACK),
+    (KEY_SORT, copy::PR_QUERY_DESC_SORT),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Adornment {
+    Initial(char),
+    Ci(CiBucket),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suggestion {
+    pub label: String,
+    pub description: Option<&'static str>,
+    pub count: Option<usize>,
+    pub adornment: Option<Adornment>,
+    replace: Range<usize>,
+    insert: String,
+    completes_term: bool,
+}
+
+impl Suggestion {
+    pub fn apply(&self, text: &str) -> Option<(String, usize)> {
+        let head = text.get(..self.replace.start)?;
+        let tail = text.get(self.replace.end..)?;
+        let spacer = if self.completes_term && !tail.starts_with(char::is_whitespace) {
+            TEXT_SEPARATOR
+        } else {
+            ""
+        };
+        let cursor = self.replace.start + self.insert.len() + spacer.len();
+        Some((format!("{head}{}{spacer}{tail}", self.insert), cursor))
+    }
+}
+
+fn is_plain_value(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().all(|character| {
+            !character.is_whitespace()
+                && !character.is_control()
+                && !is_bidi_control(character)
+                && character != QUOTE
+                && character != VALUE_SEPARATOR
+        })
+}
+
+fn distinct(values: impl Iterator<Item = String>) -> Vec<String> {
+    values.collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+fn reviewer_logins(
+    rows: &[&PullRequestRowView],
+    team: bool,
+    state: impl Fn(Option<PullRequestReviewerDisplayState>) -> bool,
+) -> Vec<String> {
+    distinct(
+        rows.iter()
+            .flat_map(|row| row.facts.reviewers.iter())
+            .filter(|reviewer| reviewer.team == team && state(reviewer.state))
+            .map(|reviewer| reviewer.login.clone()),
+    )
+}
+
+fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
+    let facts = || rows.iter().map(|row| &row.facts);
+    let viewer = || std::iter::once(VIEWER_ALIAS.to_owned());
+    match key {
+        TermKey::Is => IsValue::names().into_iter().map(str::to_owned).collect(),
+        TermKey::Ci => CiBucket::names().into_iter().map(str::to_owned).collect(),
+        TermKey::Review => ReviewBucket::names().into_iter().map(str::to_owned).collect(),
+        TermKey::Sort => PrListSort::names().into_iter().map(str::to_owned).collect(),
+        TermKey::Author => {
+            viewer().chain(distinct(facts().filter_map(|fact| fact.author.clone()))).collect()
+        }
+        TermKey::ReviewRequested => {
+            viewer().chain(reviewer_logins(rows, false, is_requested)).collect()
+        }
+        TermKey::ReviewedBy => viewer().chain(reviewer_logins(rows, false, has_reviewed)).collect(),
+        TermKey::TeamReviewRequested => reviewer_logins(rows, true, is_requested),
+        TermKey::Label => distinct(facts().flat_map(|fact| fact.labels.iter().cloned())),
+        TermKey::Base => distinct(facts().filter_map(|fact| fact.base.clone())),
+        TermKey::Head => distinct(facts().filter_map(|fact| fact.head.clone())),
+        TermKey::Stack | TermKey::Text | TermKey::Unknown => Vec::new(),
+    }
+}
+
+fn adornment_of(key: TermKey, value: &str) -> Option<Adornment> {
+    match key {
+        TermKey::Author | TermKey::ReviewRequested | TermKey::ReviewedBy => {
+            value.chars().flat_map(char::to_uppercase).next().map(Adornment::Initial)
+        }
+        TermKey::Ci => CiBucket::parse(value).map(Adornment::Ci),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuerySuggestions {
+    items: Vec<Suggestion>,
+}
+
+impl QuerySuggestions {
+    pub fn items(&self) -> &[Suggestion] {
+        &self.items
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn compute(input: &str, cursor: usize, rows: &[&PullRequestRowView]) -> Self {
+        if !input.is_char_boundary(cursor) {
+            return Self::default();
+        }
+        let found =
+            token_spans(input).into_iter().find(|span| (span.start..=span.end).contains(&cursor));
+        match found {
+            Some(span) => Self::for_token(input, span, rows),
+            None => Self::for_token(input, cursor..cursor, rows),
+        }
+    }
+
+    fn for_token(input: &str, span: Range<usize>, rows: &[&PullRequestRowView]) -> Self {
+        let Some(token) = input.get(span.clone()) else {
+            return Self::default();
+        };
+        let (negation, body) = match token.strip_prefix(NEGATION_PREFIX) {
+            Some(body) => (NEGATION_PREFIX.len_utf8(), body),
+            None => (0, token),
+        };
+        let start = span.start + negation;
+        match body.split_once(KEY_SEPARATOR) {
+            None => Self::qualifiers(&body.to_lowercase(), start..span.end),
+            Some((name, rest)) => Self::values(&name.to_lowercase(), rest, span.end, rows),
+        }
+    }
+
+    fn qualifiers(prefix: &str, replace: Range<usize>) -> Self {
+        let items = QUALIFIERS
+            .iter()
+            .copied()
+            .filter(|(name, _)| name.starts_with(prefix))
+            .map(|(name, description)| {
+                let label = format!("{name}{KEY_SEPARATOR}");
+                Suggestion {
+                    insert: label.clone(),
+                    label,
+                    description: Some(description),
+                    count: None,
+                    adornment: None,
+                    replace: replace.clone(),
+                    completes_term: false,
+                }
+            })
+            .collect();
+        Self { items }
+    }
+
+    fn values(name: &str, rest: &str, end: usize, rows: &[&PullRequestRowView]) -> Self {
+        let key = TermKey::from_name(name);
+        let Some(typed) = rest.rsplit(VALUE_SEPARATOR).next() else {
+            return Self::default();
+        };
+        if typed.starts_with(QUOTE) {
+            return Self::default();
+        }
+        let prefix = typed.to_lowercase();
+        let replace = end - typed.len()..end;
+        let mut items: Vec<Suggestion> = value_candidates(key, rows)
+            .into_iter()
+            .filter(|value| value.starts_with(&prefix) && is_plain_value(value))
+            .map(|value| Suggestion {
+                count: (key != TermKey::Sort)
+                    .then(|| rows.iter().filter(|row| key.matches(&value, row)).count()),
+                adornment: adornment_of(key, &value),
+                label: value.clone(),
+                description: None,
+                replace: replace.clone(),
+                insert: value,
+                completes_term: true,
+            })
+            .collect();
+        items.sort_by_key(|item| Reverse(item.count));
+        items.truncate(MAX_SUGGESTIONS);
+        Self { items }
+    }
 }

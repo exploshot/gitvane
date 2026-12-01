@@ -176,7 +176,10 @@ pub(super) const SEARCHES: [SearchSpec; 19] = [
         placeholder: Some(copy::REPO_PR_SEARCH_PLACEHOLDER),
         read: |view| &view.repository_pull_requests.filter().query,
         write: |view, text, _, cx| {
-            view.repository_pull_requests.set_query(text);
+            match view.searches.get(REPO_PR_SEARCH_ID).map(|search| search.cursor(cx)) {
+                Some(cursor) => view.repository_pull_requests.edit_query(text, cursor),
+                None => view.repository_pull_requests.set_query(text),
+            }
             view.walk_repository_pull_request_search(cx);
             cx.notify();
         },

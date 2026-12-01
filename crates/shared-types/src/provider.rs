@@ -404,6 +404,7 @@ pub enum ProviderMinimizeClassifier {
 pub enum ProviderMinimizedReason {
     Known { classifier: ProviderMinimizeClassifier },
     Other { reason: String },
+    Unspecified,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

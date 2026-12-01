@@ -96,7 +96,7 @@ pub fn prose(value: &Value, field: &str) -> Result<String> {
     }
 }
 
-pub fn prose_text(raw: &str, field: &str) -> Result<String> {
+pub fn outgoing_prose(raw: &str, field: &str) -> Result<String> {
     bounded_prose(raw, field, MAX_PROSE_BYTES)
 }
 

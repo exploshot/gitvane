@@ -18,7 +18,7 @@ const REVIEW_HEAD_CHANGED: &str = "review head changed";
 
 // see NGG-378: shared by GitLab's PUT-based description update.
 pub(crate) fn validate_outgoing_description(body: &str) -> Result<String> {
-    let checked = wire::prose_text(body, DESCRIPTION_BODY_FIELD)?;
+    let checked = wire::outgoing_prose(body, DESCRIPTION_BODY_FIELD)?;
     crate::stack_markers::assert_markers_well_formed(&checked)?;
     Ok(checked)
 }

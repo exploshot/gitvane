@@ -136,17 +136,12 @@ macro_rules! raw_comment {
             node_id: node.id,
             author: node.author.map(|author| {
                 let kind = match author.on {
-                    $module::$actor::User { .. } => {
-                        Some(shared_types::provider::ProviderActorKind::User)
-                    }
-                    $module::$actor::Bot { .. } => {
-                        Some(shared_types::provider::ProviderActorKind::Bot)
-                    }
-                    $module::$actor::Mannequin { .. } => {
+                    $module::$actor::User => Some(shared_types::provider::ProviderActorKind::User),
+                    $module::$actor::Bot => Some(shared_types::provider::ProviderActorKind::Bot),
+                    $module::$actor::Mannequin => {
                         Some(shared_types::provider::ProviderActorKind::Mannequin)
                     }
-                    $module::$actor::Organization { .. }
-                    | $module::$actor::EnterpriseUserAccount { .. } => None,
+                    $module::$actor::Organization | $module::$actor::EnterpriseUserAccount => None,
                 };
                 (kind, author.login)
             }),
@@ -286,7 +281,7 @@ impl RawComment {
             comment: ReviewComment {
                 id,
                 author,
-                body: wire::prose_text(&self.body, "body")?,
+                body: wire::outgoing_prose(&self.body, "body")?,
                 created_at: Timestamp::parse(&self.created_at, "createdAt")?,
                 anchor,
             },
@@ -452,7 +447,7 @@ fn minimized_reason(
         return Ok(None);
     }
     let Some(raw) = reason else {
-        return Ok(None);
+        return Ok(Some(ProviderMinimizedReason::Unspecified));
     };
     let classifier = match raw.to_ascii_uppercase().replace('-', "_").as_str() {
         "ABUSE" => Some(ProviderMinimizeClassifier::Abuse),

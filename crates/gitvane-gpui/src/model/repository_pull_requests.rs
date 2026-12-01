@@ -4,6 +4,7 @@ use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
 };
+use providers::avatar;
 use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{ProviderAccount, ProviderRepository};
@@ -83,7 +84,11 @@ fn linked_row(
     let requested = signals
         .review_requested
         .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
-    let detail = row_detail(pull_request, now_seconds);
+    let detail = row_detail(
+        pull_request,
+        avatar::instance_host(&repository.web_url).as_deref(),
+        now_seconds,
+    );
     let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
     let decision = detail.decision.clone();
     let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());

@@ -31,7 +31,7 @@ mod toggle;
 mod tooltip;
 mod virtual_list;
 
-pub use avatar::avatar;
+pub use avatar::{Avatar, AvatarSource, avatar};
 pub use badge::{
     BadgeTone, badge, badge_scaled, chord_badges, health_dot, icon_badge, label_badge,
     outline_chip, soft_badge, tinted_badge,

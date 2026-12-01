@@ -11,10 +11,12 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, Render, SharedString, Subscription, WeakEntity,
     Window, deferred, div, px, rgb,
 };
+use providers::avatar::AvatarFetcher;
 
 use gpui_component::input::{MoveDown, MoveUp};
 
 use crate::atoms::{ActionHandler, FocusRing, SearchInput};
+use crate::avatar_images;
 use crate::copy;
 use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
@@ -253,6 +255,19 @@ impl AppShell {
             let dashboard = dashboard.read(cx);
             (messages.clone(), dashboard.jobs().clone(), dashboard.runtime_handle())
         };
+        match AvatarFetcher::new() {
+            Ok(fetcher) => {
+                avatar_images::install(
+                    Arc::new(fetcher),
+                    feedback_handle.clone(),
+                    messages.clone(),
+                    cx,
+                );
+            }
+            Err(error) => messages.update(cx, |messages, cx| {
+                messages.push(copy::AVATAR_CLIENT_UNAVAILABLE, Some(error.to_string()), cx)
+            }),
+        }
         let feedback =
             cx.new(|cx| FeedbackView::new(feedback_messages, feedback_jobs, feedback_handle, cx));
         Self {

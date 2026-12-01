@@ -162,6 +162,15 @@ pub const REPO_PR_CHECKS_PASSED: &str = "Passed";
 pub const REPO_PR_CHECKS_FAILED: &str = "Failed";
 pub const REPO_PR_CHECKS_PENDING: &str = "Pending";
 pub const REPO_PR_REVIEWER_STATE: &str = "State";
+pub const REPO_PR_REVIEWER_KIND: &str = "Kind";
+pub const REPO_PR_REVIEWER_KIND_USER: &str = "User";
+pub const REPO_PR_REVIEWER_KIND_TEAM: &str = "Team";
+
+pub const AVATAR_CLIENT_UNAVAILABLE: &str = "Profile pictures are unavailable";
+
+pub fn avatar_fetch_failed(host: &str) -> String {
+    format!("Could not load profile pictures from {host}")
+}
 pub const REPO_PR_SELF_REVIEWED: &str = "self-reviewed";
 pub const REPO_PR_UPDATED_PREFIX: &str = "upd ";
 pub fn repo_pr_stack_badge(position: i64) -> String {

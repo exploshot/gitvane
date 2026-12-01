@@ -2,6 +2,7 @@ pub mod guest_layers;
 use std::net::IpAddr;
 
 pub mod advisory;
+pub mod avatar;
 pub mod contract;
 pub mod credential_store;
 pub mod egress;

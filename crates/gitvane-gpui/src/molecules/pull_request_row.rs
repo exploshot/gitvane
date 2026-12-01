@@ -28,7 +28,12 @@ fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
 }
 
 fn reviewer_card(reviewer: &ReviewerView) -> TooltipCard {
-    let card = TooltipCard::titled(reviewer.login.clone());
+    let kind = if reviewer.team {
+        copy::REPO_PR_REVIEWER_KIND_TEAM
+    } else {
+        copy::REPO_PR_REVIEWER_KIND_USER
+    };
+    let card = TooltipCard::titled(reviewer.login.clone()).row(copy::REPO_PR_REVIEWER_KIND, kind);
     match &reviewer.state {
         Some(state) => card.row(copy::REPO_PR_REVIEWER_STATE, state.label.clone()),
         None => card,
@@ -43,7 +48,10 @@ fn reviewer_avatar(key: &str, reviewer: &ReviewerView) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .gap_0p5()
-        .child(avatar(initials(&reviewer.login), theme::ISSUE_AVATAR_PX))
+        .child(
+            avatar(initials(&reviewer.login), theme::ISSUE_AVATAR_PX)
+                .image(reviewer.avatar.clone()),
+        )
         .children(reviewer.state.as_ref().map(|state| status_dot(state.tone.color())))
 }
 

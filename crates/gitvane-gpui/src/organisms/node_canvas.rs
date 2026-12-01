@@ -20,8 +20,8 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
     DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom, Point2,
-    Rect, RowedLine, Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame,
-    place_labels, rounded_polyline, route_bounds, visible_indices,
+    Rect, Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame, place_labels,
+    rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{
     CardActions, CardFold, CardReview, ConstellationCard, LineComment, constellation_card,
@@ -29,6 +29,7 @@ use crate::molecules::{
 };
 use crate::theme;
 use review_analysis::WalkUnit;
+use shared_types::DiffLine;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasAction {
@@ -70,7 +71,7 @@ pub fn pan_zoom_action(canvas: &mut PanZoom, action: CanvasAction) -> Option<Can
     None
 }
 
-pub type HunkSource<'a> = &'a dyn Fn(usize) -> Option<&'a [RowedLine]>;
+pub type HunkSource<'a> = &'a dyn Fn(usize) -> Option<&'a [DiffLine]>;
 
 pub type ReviewSource<'a> = &'a dyn Fn(&WalkUnit) -> CardReview;
 

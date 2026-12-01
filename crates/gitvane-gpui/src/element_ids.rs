@@ -2407,10 +2407,10 @@ pub fn constellation_location_id(index: usize) -> SharedString {
     format!("{CONSTELLATION_LOCATION_PREFIX}-{index}").into()
 }
 
-pub const CONSTELLATION_CLIP_PREFIX: &str = "constellation-clip";
+pub const CONSTELLATION_CODE_PREFIX: &str = "constellation-code";
 
-pub fn constellation_clip_id(index: usize, line: usize) -> SharedString {
-    format!("{CONSTELLATION_CLIP_PREFIX}-{index}-{line}").into()
+pub fn constellation_code_id(index: usize) -> SharedString {
+    format!("{CONSTELLATION_CODE_PREFIX}-{index}").into()
 }
 
 pub fn constellation_title_id(index: usize) -> SharedString {

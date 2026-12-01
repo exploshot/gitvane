@@ -3,8 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gpui::SharedString;
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
-use shared_types::{DiffLine, ReviewAnalysisPage, ReviewRelationKind};
-use unicode_width::UnicodeWidthStr;
+use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 
 use crate::copy;
 use crate::model::edge_router::{CORNER_RADIUS_PX, route_edges};
@@ -34,11 +33,6 @@ pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
 pub const CARD_GUTTERS: usize = 1;
-const CODE_COLUMN_PX: f32 = CARD_NEAR_WIDTH_PX
-    - (theme::CANVAS_CARD_PADDING_PX + theme::CANVAS_CARD_BORDER_PX) * 2.0
-    - theme::DIFF_GUTTER_WIDTH_PX * CARD_GUTTERS as f32
-    - theme::DIFF_MARKER_WIDTH_PX
-    - theme::DIFF_BAR_WIDTH_PX;
 pub const NEAR_HEADER_PX: f32 = theme::CANVAS_CARD_PADDING_PX * 2.0
     + theme::CANVAS_TITLE_LINE_PX * theme::CANVAS_TITLE_MAX_LINES as f32
     + theme::CANVAS_META_LINE_PX * CARD_META_ROWS
@@ -69,50 +63,6 @@ pub fn diff_text(content: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(trimmed)
     }
-}
-
-pub fn visible_rows(wrapped: usize) -> usize {
-    wrapped.min(theme::DIFF_MAX_WRAPPED_ROWS)
-}
-
-pub fn clipped_line(wrapped: usize) -> bool {
-    wrapped > theme::DIFF_MAX_WRAPPED_ROWS
-}
-
-#[derive(Debug, Clone)]
-pub struct RowedLine {
-    pub line: DiffLine,
-    pub rows: usize,
-}
-
-pub fn rowed_lines(lines: Vec<DiffLine>) -> Vec<RowedLine> {
-    lines
-        .into_iter()
-        .map(|line| {
-            let rows = wrapped_rows(&line.content);
-            RowedLine { line, rows }
-        })
-        .collect()
-}
-
-fn wrapped_rows(content: &str) -> usize {
-    let columns =
-        ((CODE_COLUMN_PX / (theme::DIFF_FONT_PX * theme::DIFF_CHAR_ADVANCE_RATIO)) as usize).max(1);
-    let mut rows = 1;
-    let mut used = 0;
-    for word in diff_text(content).split_inclusive(' ') {
-        let length = word.width();
-        if used + length <= columns {
-            used += length;
-        } else if length <= columns {
-            rows += 1;
-            used = length;
-        } else {
-            rows += usize::from(used > 0) + (length - 1) / columns;
-            used = (length - 1) % columns + 1;
-        }
-    }
-    rows
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -183,7 +133,7 @@ pub struct CardNote {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardRows {
-    pub rows: Vec<usize>,
+    pub lines: usize,
     pub notes: usize,
     pub first_note_row: usize,
 }
@@ -467,16 +417,13 @@ impl Constellation {
             };
         }
         let measured = self.card_rows.get(&unit);
-        let total = measured.map_or_else(|| Self::hunk_rows(node), |rows| rows.rows.len().max(1));
+        let total = measured.map_or_else(|| Self::hunk_rows(node), |rows| rows.lines.max(1));
         let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
         let control = usize::from(total > NEAR_DIFF_LINES);
         let notes = measured.map_or(0, |rows| rows.notes);
-        let shown_rows = measured.map_or(shown, |rows| {
-            rows.rows.iter().take(shown).map(|rows| visible_rows(*rows)).sum()
-        });
         (
             CARD_NEAR_WIDTH_PX,
-            NEAR_HEADER_PX + (shown_rows + control + notes) as f32 * theme::DIFF_ROW_HEIGHT_PX,
+            NEAR_HEADER_PX + (shown + control + notes) as f32 * theme::DIFF_ROW_HEIGHT_PX,
         )
     }
 

@@ -127,7 +127,7 @@ impl RepositoryView {
                     cx,
                     move |view, outcome, cx| {
                         let comparison = view.repository_pull_requests.comparison_mut();
-                        if let Some(error) = comparison.apply_changed(sequence, outcome) {
+                        if let Err(error) = comparison.apply_changed(sequence, outcome) {
                             view.close_comparison(cx);
                             view.report_operation_error(
                                 copy::PREVIEW_COMPARISON_FAILED,

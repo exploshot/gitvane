@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::DiffFileSummary;
 
 use super::diff::path_title;
@@ -16,7 +16,6 @@ pub enum ComparisonAction {
     Close,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 struct ComparedPair {
     number: u64,
     base: String,
@@ -75,23 +74,16 @@ impl PreviewComparison {
         &mut self,
         sequence: u64,
         files: Result<Vec<DiffFileSummary>>,
-    ) -> Option<Error> {
-        if self.sequence != sequence {
-            return None;
-        }
-        match files {
-            Ok(files) => {
-                if let Some(pair) = self.pair.as_mut() {
-                    pair.changed = files
-                        .iter()
-                        .map(|file| path_title(&file.old_path, &file.new_path))
-                        .filter(|row| !row.is_empty())
-                        .collect();
-                }
-                None
-            }
-            Err(error) => Some(error),
-        }
+    ) -> Result<()> {
+        let Some(pair) = self.pair.as_mut().filter(|_| self.sequence == sequence) else {
+            return Ok(());
+        };
+        pair.changed = files?
+            .iter()
+            .map(|file| path_title(&file.old_path, &file.new_path))
+            .filter(|row| !row.is_empty())
+            .collect();
+        Ok(())
     }
 
     pub fn close(&mut self) {

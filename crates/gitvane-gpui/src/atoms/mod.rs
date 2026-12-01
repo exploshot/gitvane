@@ -35,7 +35,8 @@ pub use badge::{
     tinted_badge,
 };
 pub use button::{
-    ButtonKind, back_action, button, chevron_action, control_button, secondary_button, text_action,
+    ButtonKind, back_action, button, chevron_action, control_button, control_button_bare,
+    secondary_button, text_action,
 };
 pub use count_badge::count_badge;
 pub use diff_line::{

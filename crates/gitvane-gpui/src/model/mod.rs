@@ -75,6 +75,7 @@ mod node_canvas;
 mod operations;
 mod ownership_gaps;
 mod preview_comparison;
+mod preview_runtime;
 mod provider_card;
 mod provider_review;
 mod pull_request_actions;
@@ -351,6 +352,7 @@ pub use ownership_gaps::{
     ownership_window_start,
 };
 pub use preview_comparison::{ComparisonAction, ComparisonView};
+pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,

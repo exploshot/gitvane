@@ -5,37 +5,41 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle,
-    SharedString, WeakEntity, Window, point, px,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, Entity, EventEmitter, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    ScrollHandle, SharedString, WeakEntity, Window, point, px,
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
-use crate::atoms::{SearchInput, split_pane_handle};
+use crate::atoms::{HoverHandler, SearchInput, action_click, split_pane_handle};
 use crate::copy;
-use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
+use crate::element_ids::{
+    KEY_ESCAPE, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION,
+    REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID,
+};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
-    AnalysisState, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, ConstellationSession,
-    DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel,
-    ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
-    canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
+    AnalysisState, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
+    ConstellationSession, DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent,
+    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
+    SplitSide, SubmitRoute, canvas_centre, is_browsable, node_file, ownership_window_start,
+    patch_download_name,
 };
 use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines, visible_rows};
-use crate::molecules::{CardReview, GapAction};
+use crate::molecules::{CardReview, GapAction, hovercard_host, preview_runtime_hovercard};
 use crate::organisms::{
-    CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
+    CanvasAction, CanvasHandler, CardHover, CloseAction, DiffViewer, FocusAction, HunkStepAction,
     LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
-    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, diff_viewer, node_canvas,
-    review_submit_dialog, review_workspace, step_hunk,
+    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, diff_viewer, discard_confirmation,
+    node_canvas, review_submit_dialog, review_workspace, scrim_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
-use crate::views::spawn_ci_insights;
+use crate::views::{drive_hover_card, spawn_ci_insights};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::ProviderRepository;
@@ -92,6 +96,9 @@ pub struct ReviewView {
     check_log_find_focus_pending: bool,
     ci: Option<CiInsightsBody>,
     ci_generation: u64,
+    preview_runtime: PreviewRuntimeState,
+    preview_card: CommitCard,
+    install_confirm: bool,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -139,9 +146,13 @@ impl ReviewView {
             check_log_find_focus_pending: false,
             ci: None,
             ci_generation: 0,
+            preview_runtime: PreviewRuntimeState::default(),
+            preview_card: CommitCard::default(),
+            install_confirm: false,
         };
         view.load(cx);
         view.load_constellation(cx);
+        view.probe_preview_runtime(cx);
         view
     }
 
@@ -1211,6 +1222,84 @@ impl ReviewView {
         }
     }
 
+    fn probe_preview_runtime(&mut self, cx: &mut Context<Self>) {
+        let probing = self.runtime.preview_guest_available();
+        self.spawn_tracked(copy::JOB_PROBING_PREVIEW_RUNTIME, probing, cx, |view, outcome, cx| {
+            view.preview_card.dismiss();
+            view.preview_runtime = match outcome {
+                Ok(true) => PreviewRuntimeState::Available,
+                Ok(false) => PreviewRuntimeState::Missing,
+                Err(error) => {
+                    view.report(copy::REVIEW_PREVIEW_PROBE_FAILED, &error, cx);
+                    PreviewRuntimeState::Missing
+                }
+            };
+            cx.notify();
+        });
+    }
+
+    fn install_preview_runtime(&mut self, cx: &mut Context<Self>) {
+        self.install_confirm = false;
+        if !self.preview_runtime.installable() {
+            return;
+        }
+        self.preview_runtime = PreviewRuntimeState::Installing;
+        let installing = self.runtime.preview_guest_install();
+        self.spawn_tracked(
+            copy::JOB_INSTALLING_PREVIEW_RUNTIME,
+            installing,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(()) => view.probe_preview_runtime(cx),
+                Err(error) => {
+                    view.report(copy::REVIEW_PREVIEW_INSTALL_FAILED, &error, cx);
+                    view.preview_runtime = PreviewRuntimeState::Missing;
+                    cx.notify();
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn hover_preview_card(
+        &mut self,
+        key: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        drive_hover_card(self, |view| &mut view.preview_card, key, (entered, pointer), None, cx);
+    }
+
+    fn preview_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
+        self.preview_card.open()?;
+        let hover = cx.entity();
+        let install = cx.entity();
+        let on_hover: HoverHandler = Box::new(move |entered, window, cx| {
+            let pointer = window.mouse_position();
+            hover.update(cx, |view, cx| {
+                view.hover_preview_card(REVIEW_PREVIEW_CARD_KEY, *entered, pointer, cx)
+            })
+        });
+        let panel = preview_runtime_hovercard(
+            self.preview_runtime == PreviewRuntimeState::Installing,
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                install.update(cx, |view, cx| {
+                    view.preview_card.dismiss();
+                    view.install_confirm = true;
+                    cx.notify();
+                })
+            },
+        );
+        Some(hovercard_host(
+            panel.into_any_element(),
+            theme::COMMIT_CARD_WIDTH_PX,
+            self.preview_card.anchor(),
+            on_hover,
+            None,
+        ))
+    }
+
     fn download_patch(&mut self, cx: &mut Context<Self>) {
         let Some(file) = self.model.selected_file() else {
             return;
@@ -1302,6 +1391,8 @@ impl ReviewView {
                 }
             }
             ReviewAction::Preview => self.preview(cx),
+            ReviewAction::ConfirmInstallPreviewRuntime => self.install_preview_runtime(cx),
+            ReviewAction::CancelInstallPreviewRuntime => self.install_confirm = false,
             ReviewAction::DownloadPatch => self.download_patch(cx),
             ReviewAction::SetOverflow(open) => self.overflow_open = open,
             ReviewAction::SelectFile(index) => self.select(index, cx),
@@ -1524,6 +1615,24 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
+        let on_preview_hover: CardHover = {
+            let entity = entity.clone();
+            Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_preview_card(key, entered, pointer, cx))
+            })
+        };
+        let install_dialog = self.install_confirm.then(|| {
+            scrim_modal(discard_confirmation(
+                REVIEW_PREVIEW_INSTALL_CONFIRMATION,
+                copy::REVIEW_PREVIEW_INSTALL,
+                copy::REVIEW_PREVIEW_INSTALL_SUBJECT,
+                copy::REVIEW_PREVIEW_INSTALL_WARNING,
+                copy::REVIEW_PREVIEW_INSTALL,
+                Box::new(action_click(&on_action, ReviewAction::ConfirmInstallPreviewRuntime)),
+                Box::new(action_click(&on_action, ReviewAction::CancelInstallPreviewRuntime)),
+            ))
+        });
+        let preview_card = self.preview_card_host(cx);
         let pending_rows = self.drafts.rows();
         let pending_controls = self.drafts.controls(self.current_head().as_deref());
         let canvas_size = self.canvas_bounds.get();
@@ -1624,7 +1733,12 @@ impl Render for ReviewView {
                 marks_saving: self.saving_marks,
                 reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(),
-                preview_block: self.linked.is_none().then_some(copy::REVIEW_PREVIEW_UNLINKED),
+                preview_block: self
+                    .linked
+                    .is_none()
+                    .then_some(copy::REVIEW_PREVIEW_UNLINKED)
+                    .or(self.preview_runtime.block()),
+                preview_hover: self.preview_runtime.has_card().then_some(&on_preview_hover),
                 patch_block: self
                     .linked
                     .is_none()
@@ -1666,6 +1780,8 @@ impl Render for ReviewView {
             }),
         )
         .children(dialog)
+        .children(install_dialog)
+        .children(preview_card)
     }
 }
 

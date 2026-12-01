@@ -135,6 +135,22 @@ pub const REVIEW_PREVIEW_REPOSITORY_CLOSED: &str =
     "Open the linked repository to preview this pull request";
 pub const REVIEW_PREVIEW_TARGET_MISSING: &str =
     "The repository pull request list does not include this pull request yet";
+pub const REVIEW_PREVIEW_PROBING: &str = "Checking the preview runtime";
+pub const REVIEW_PREVIEW_RUNTIME_MISSING: &str = "Preview runtime not installed";
+pub const REVIEW_PREVIEW_RUNTIME_INSTALLING: &str = "Installing the preview runtime";
+pub const REVIEW_PREVIEW_INSTALL: &str = "Install preview runtime";
+pub const REVIEW_PREVIEW_CARD_PURPOSE: &str =
+    "Previews run this pull request in a disposable virtual machine.";
+pub const REVIEW_PREVIEW_CARD_MISSING_LABEL: &str = "Missing";
+pub const REVIEW_PREVIEW_CARD_MISSING: &str = "Guest runtime (base guest image)";
+pub const REVIEW_PREVIEW_INSTALL_SUBJECT: &str =
+    "Download the base guest image from its pinned OCI artifact";
+pub const REVIEW_PREVIEW_INSTALL_WARNING: &str =
+    "The image is verified against its pinned digest and installed in the application data folder.";
+pub const JOB_PROBING_PREVIEW_RUNTIME: &str = "Checking the preview runtime";
+pub const JOB_INSTALLING_PREVIEW_RUNTIME: &str = "Installing the preview runtime";
+pub const REVIEW_PREVIEW_PROBE_FAILED: &str = "Could not check the preview runtime";
+pub const REVIEW_PREVIEW_INSTALL_FAILED: &str = "Could not install the preview runtime";
 pub const REVIEW_PREVIEW_TAB_FAILED: &str = "Could not find the linked repository tab";
 pub const REVIEW_PATCH_DOWNLOAD: &str = "Download patch";
 pub const REVIEW_PATCH_UNLINKED: &str = "Link a local repository to download patches";

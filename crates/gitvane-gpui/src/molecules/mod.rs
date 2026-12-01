@@ -63,6 +63,7 @@ mod overflow_menu;
 mod ownership_panel;
 mod panel_header;
 mod popover;
+mod preview_runtime_hovercard;
 mod profile_writer_badge;
 mod pull_request_action_bar;
 mod pull_request_row;
@@ -188,6 +189,7 @@ pub use popover::{
     DismissHandler, DropdownAlign, dropdown_host, hovercard_host, keyed_hover, open_on_arrows,
     popover_host,
 };
+pub use preview_runtime_hovercard::preview_runtime_hovercard;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
 pub use pull_request_row::{author_chip, pull_request_row};

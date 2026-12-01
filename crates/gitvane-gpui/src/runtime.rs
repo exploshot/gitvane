@@ -1399,6 +1399,22 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn preview_guest_available(&self) -> RuntimeFuture<bool> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            match host?.service(&dashboard)? {
+                Some(service) => preview_host::guest_available(service).await,
+                None => Ok(false),
+            }
+        })
+    }
+
+    pub fn preview_guest_install(&self) -> RuntimeFuture<()> {
+        let host = self.preview_host();
+        run_on(&self.handle, async move { host?.install_guest().await })
+    }
+
     pub fn preview_open(
         &self,
         path: PathBuf,

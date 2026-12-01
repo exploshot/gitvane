@@ -1,22 +1,17 @@
 use std::rc::Rc;
-use std::time::Duration;
 
-use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, Point, WeakEntity, point,
-    px,
-};
+use gpui::{App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 
 use super::RepositoryView;
 use crate::atoms::reveal_row;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    BranchCardView, CardKey, CardMove, CardTimer, CommitCard, CommitCardView, DetailRow,
-    GraphRowKey, SelectionGesture, TokenPointer, cursor_target,
+    BranchCardView, CardKey, CardMove, CommitCard, CommitCardView, DetailRow, GraphRowKey,
+    SelectionGesture, TokenPointer, cursor_target,
 };
 use crate::molecules::{HovercardActions, IssueHover};
 use crate::theme;
-
-pub(super) type CardOpened = fn(&mut RepositoryView, &str, &mut Context<RepositoryView>);
+use crate::views::{CardOpened, drive_hover_card};
 
 impl RepositoryView {
     pub(super) fn commit_card_view(&self) -> Option<CommitCardView> {
@@ -105,60 +100,13 @@ impl RepositoryView {
         key: &str,
         entered: bool,
         pointer: Point<Pixels>,
-        opened: Option<CardOpened>,
+        opened: Option<CardOpened<Self>>,
         cx: &mut Context<Self>,
     ) {
-        let card = slot(self);
-        if entered {
-            card.track_pointer(pointer);
-        }
-        let Some(timer) = card.hover(key, entered) else {
-            return;
-        };
-        let timer = card.widen_close(timer, pointer);
         if entered && opened.is_some() {
             self.card.dismiss();
         }
-        self.spawn_card_timer(slot, timer, key.to_owned(), opened, cx);
-    }
-
-    fn spawn_card_timer(
-        &mut self,
-        slot: fn(&mut Self) -> &mut CommitCard,
-        timer: CardTimer,
-        sha: String,
-        opened: Option<CardOpened>,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut wait = Duration::from_millis(timer.delay_ms);
-            loop {
-                cx.background_executor().timer(wait).await;
-                let Some(view) = this.upgrade() else {
-                    return;
-                };
-                let rest = view.update(cx, |view, cx| {
-                    let card = slot(view);
-                    if !card.confirms(timer) {
-                        return None;
-                    }
-                    let rest = card.rest_remaining(timer);
-                    if rest.is_none() {
-                        card.settle(timer, sha.clone());
-                        if let Some(opened) = opened.filter(|_| timer.show) {
-                            opened(view, &sha, cx);
-                        }
-                        cx.notify();
-                    }
-                    rest
-                });
-                match rest {
-                    Some(left) => wait = left,
-                    None => return,
-                }
-            }
-        })
-        .detach();
+        drive_hover_card(self, slot, key, (entered, pointer), opened, cx);
     }
 
     pub(super) fn dismiss_commit_card(&mut self, cx: &mut Context<Self>) {

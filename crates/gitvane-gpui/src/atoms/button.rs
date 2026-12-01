@@ -128,6 +128,16 @@ pub fn control_button(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    control_button_bare(id, glyph, label, enabled, on_click).hint(tooltip)
+}
+
+pub fn control_button_bare(
+    id: impl Into<ElementId>,
+    glyph: IconName,
+    label: Option<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let id: ElementId = id.into();
     control_chrome(
         pressable(
@@ -147,7 +157,6 @@ pub fn control_button(
         ),
         enabled,
     )
-    .hint(tooltip)
 }
 
 fn control_glyph(id: &ElementId, glyph: IconName) -> AnyElement {

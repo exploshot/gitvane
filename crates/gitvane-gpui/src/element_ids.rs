@@ -1901,6 +1901,17 @@ pub const REVIEW_DISCARD_ID: &str = "review-discard";
 pub const REVIEW_MORE_ID: &str = "review-more";
 pub const REVIEW_PREVIEW_ID: &str = "review-preview";
 pub const REVIEW_PATCH_ID: &str = "review-patch";
+pub const REVIEW_PREVIEW_INSTALL_ID: &str = "review-preview-install";
+pub const REVIEW_PREVIEW_CARD_SELECTOR: &str = "review-preview-card";
+pub const REVIEW_PREVIEW_CARD_KEY: &str = "preview-runtime";
+pub const REVIEW_PREVIEW_INSTALL_CONFIRM_ID: &str = "review-preview-install-confirm";
+pub const REVIEW_PREVIEW_INSTALL_CANCEL_ID: &str = "review-preview-install-cancel";
+pub const REVIEW_PREVIEW_INSTALL_SELECTOR: &str = "review-preview-install-confirmation";
+pub const REVIEW_PREVIEW_INSTALL_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: REVIEW_PREVIEW_INSTALL_CONFIRM_ID,
+    cancel_id: REVIEW_PREVIEW_INSTALL_CANCEL_ID,
+    selector: REVIEW_PREVIEW_INSTALL_SELECTOR,
+};
 pub const REVIEW_CREDENTIAL_ID: &str = "review-credential";
 pub const REVIEW_COPY_OID_MENU_ID: &str = "review-copy-oid-menu";
 pub const REVIEW_COPY_LINK_ID: &str = "review-copy-link";

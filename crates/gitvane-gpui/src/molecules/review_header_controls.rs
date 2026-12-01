@@ -1,7 +1,9 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Window, div, px};
 
-use crate::atoms::{BadgeTone, IconName, TooltipExt, badge, control_button};
+use crate::atoms::{
+    BadgeTone, HoverHandler, IconName, TooltipExt, badge, control_button, control_button_bare,
+};
 use crate::copy;
 use crate::element_ids::{REVIEW_CREDENTIAL_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_ID};
 use crate::theme;
@@ -27,6 +29,7 @@ fn header_button(
 pub fn review_header_controls(
     props: &ReviewHeaderControls,
     on_preview: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_preview_hover: Option<HoverHandler>,
     on_patch: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     div()
@@ -39,13 +42,27 @@ pub fn review_header_controls(
                 .hint(copy::ACCOUNT_CREDENTIAL_PENDING)
                 .debug_selector(|| REVIEW_CREDENTIAL_ID.to_owned())
         }))
-        .child(header_button(
-            REVIEW_PREVIEW_ID,
-            IconName::Eye,
-            copy::REVIEW_PREVIEW,
-            props.preview,
-            on_preview,
-        ))
+        .child(match on_preview_hover {
+            Some(hover) => control_button_bare(
+                REVIEW_PREVIEW_ID,
+                IconName::Eye,
+                Some(copy::REVIEW_PREVIEW.into()),
+                props.preview.0,
+                on_preview,
+            )
+            .h(px(theme::REVIEW_ACTION_BUTTON_HEIGHT_PX))
+            .debug_selector(|| REVIEW_PREVIEW_ID.to_owned())
+            .on_hover(move |entered, window, cx| hover(entered, window, cx))
+            .into_any_element(),
+            None => header_button(
+                REVIEW_PREVIEW_ID,
+                IconName::Eye,
+                copy::REVIEW_PREVIEW,
+                props.preview,
+                on_preview,
+            )
+            .into_any_element(),
+        })
         .child(header_button(
             REVIEW_PATCH_ID,
             IconName::Download,

@@ -9,10 +9,12 @@ use shared_types::preview::{
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::guest_layers;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
+const PREVIEW_PROBE_OPERATION: &str = "preview_guest_probe";
 const PREVIEW_STOP_OPERATION: &str = "preview_stop";
 const PREVIEW_SESSION_OPERATION: &str = "preview_session";
 
@@ -73,6 +75,17 @@ impl PreviewHost {
         *slot = Some(Arc::clone(&service));
         Ok(Some(service))
     }
+
+    pub async fn install_guest(&self) -> Result<()> {
+        let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
+        guest_layers::fetch(&self.directory, guest_layers::BASE_LAYER_NAME, &fetcher)
+            .await
+            .map(|_| ())
+    }
+}
+
+pub async fn guest_available(service: Arc<PreviewService>) -> Result<bool> {
+    run_blocking(PREVIEW_PROBE_OPERATION, move || service.guest_available()).await
 }
 
 pub async fn open(

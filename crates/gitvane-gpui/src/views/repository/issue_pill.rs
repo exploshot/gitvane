@@ -3,9 +3,9 @@ use gpui::{Context, Pixels, Point};
 use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
-use super::commit_card::CardOpened;
 use crate::copy;
 use crate::model::{CardView, PillCardBody};
+use crate::views::CardOpened;
 
 #[derive(Clone, Copy)]
 enum IssueCardOrigin {
@@ -35,7 +35,7 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let opened: CardOpened = Self::begin_issue_card;
+        let opened: CardOpened<Self> = Self::begin_issue_card;
         self.hover_card(|view| &mut view.pill_card, key, entered, pointer, Some(opened), cx);
     }
 

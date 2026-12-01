@@ -6,6 +6,7 @@ use gpui::{
     relative, rgb,
 };
 
+use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, IconSize, TooltipExt,
     action_click, back_action, badge, button, control_button, heading, icon, icon_button,
@@ -19,10 +20,10 @@ use crate::element_ids::{
     REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR,
     REVIEW_MARK_BAR_SELECTOR, REVIEW_MARK_TOGGLE_ID, REVIEW_MODE_CONSTELLATION_ID,
     REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR,
-    REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID,
-    REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID,
-    REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id,
-    review_file_id, verdict_id,
+    REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIOUS_FILE_ID,
+    REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
+    REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
+    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
     DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewMode,
@@ -30,7 +31,7 @@ use crate::model::{
 };
 use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, changed_file_row, directory_row, dropdown_host,
-    empty_state, menu_row, mode_pill, review_header_controls, review_mark_toggle,
+    empty_state, keyed_hover, menu_row, mode_pill, review_header_controls, review_mark_toggle,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
@@ -44,6 +45,8 @@ pub enum ReviewAction {
     CopyOid,
     CopyLink,
     Preview,
+    ConfirmInstallPreviewRuntime,
+    CancelInstallPreviewRuntime,
     DownloadPatch,
     SetOverflow(bool),
     SelectFile(usize),
@@ -121,6 +124,7 @@ pub struct ReviewWorkspace<'a> {
     pub reviewed_count: usize,
     pub notice: Option<&'static str>,
     pub preview_block: Option<&'static str>,
+    pub preview_hover: Option<&'a CardHover>,
     pub patch_block: Option<&'static str>,
     pub credential_pending: bool,
     pub diff_focused: bool,
@@ -314,6 +318,7 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             credential_pending: props.credential_pending,
         },
         action_click(on_action, ReviewAction::Preview),
+        props.preview_hover.map(|hover| keyed_hover(hover, REVIEW_PREVIEW_CARD_KEY)),
         action_click(on_action, ReviewAction::DownloadPatch),
     );
     grouped_actions([

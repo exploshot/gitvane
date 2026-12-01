@@ -99,7 +99,24 @@ pub struct ReviewCheck {
     pub workflow: Option<SharedString>,
     pub url: Option<String>,
     pub outdated: bool,
-    pub duration: Option<SharedString>,
+    pub duration: CheckDuration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckDuration {
+    NotFinished,
+    Elapsed(SharedString),
+    Unavailable,
+}
+
+impl CheckDuration {
+    pub fn label(&self) -> Option<SharedString> {
+        match self {
+            Self::NotFinished => None,
+            Self::Elapsed(label) => Some(label.clone()),
+            Self::Unavailable => Some(SharedString::from(copy::REVIEW_CHECK_DURATION_UNAVAILABLE)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -804,11 +821,23 @@ fn check_state_of(check: &ProviderCheck) -> ReviewCheckState {
     }
 }
 
-fn check_duration(check: &ProviderCheck) -> Option<SharedString> {
-    let started = DateTime::parse_from_rfc3339(check.started_at.as_deref()?).ok()?;
-    let completed = DateTime::parse_from_rfc3339(check.completed_at.as_deref()?).ok()?;
-    let elapsed = completed.signed_duration_since(started).to_std().ok()?;
-    Some(SharedString::from(copy::elapsed_label(elapsed)))
+fn check_duration(check: &ProviderCheck) -> CheckDuration {
+    let (Some(started), Some(completed)) =
+        (check.started_at.as_deref(), check.completed_at.as_deref())
+    else {
+        return CheckDuration::NotFinished;
+    };
+    let elapsed = DateTime::parse_from_rfc3339(started)
+        .and_then(|started| {
+            DateTime::parse_from_rfc3339(completed)
+                .map(|completed| completed.signed_duration_since(started))
+        })
+        .ok()
+        .and_then(|span| span.to_std().ok());
+    match elapsed {
+        Some(elapsed) => CheckDuration::Elapsed(SharedString::from(copy::elapsed_label(elapsed))),
+        None => CheckDuration::Unavailable,
+    }
 }
 
 fn check_rows<'a>(

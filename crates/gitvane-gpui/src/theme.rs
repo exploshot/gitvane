@@ -146,6 +146,7 @@ const LOG_WARNING_SOFT_DARK_PERCENT: u32 = 12;
 const LOG_WARNING_SOFT_LIGHT_PERCENT: u32 = 10;
 const DARK_GREEN: u32 = 0x3fb950;
 const DARK_RED: u32 = 0xf85149;
+const DARK_ANSI_RED: u32 = 0xff7b72;
 const DARK_AMBER: u32 = 0xd6a032;
 const DARK_BLUE: u32 = 0x4c8dff;
 const LIGHT_GREEN: u32 = 0x218739;
@@ -208,14 +209,14 @@ const DARK: Palette = Palette {
     accent: DARK_VIOLET.color,
     accent_bg: DARK_VIOLET.background,
     found_bg: tint(DARK_AMBER, FOUND_ROW_TINT_PERCENT),
-    ansi_red: 0xff7b72,
+    ansi_red: DARK_ANSI_RED,
     ansi_green: 0x56d364,
-    ansi_yellow: 0xd6a032,
+    ansi_yellow: DARK_AMBER,
     ansi_blue: 0x79c0ff,
     ansi_cyan: 0x56d4dd,
     ansi_dim: 0x6b7483,
-    danger_soft: tint(0xff7b72, LOG_DANGER_SOFT_DARK_PERCENT),
-    warning_soft: tint(0xd6a032, LOG_WARNING_SOFT_DARK_PERCENT),
+    danger_soft: tint(DARK_ANSI_RED, LOG_DANGER_SOFT_DARK_PERCENT),
+    warning_soft: tint(DARK_AMBER, LOG_WARNING_SOFT_DARK_PERCENT),
     row_divider: tint(0x1a1e27, ROW_DIVIDER_PERCENT),
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     status_bar_padding_x_px: STATUS_BAR_PADDING_X_COMFORTABLE_PX,
@@ -516,11 +517,9 @@ pub const CHECK_LOG_ROW_PX: f32 = 20.0;
 pub const CHECK_LOG_MODAL_WIDTH_PX: f32 = 1100.0;
 pub const CHECK_LOG_MODAL_HEIGHT_PX: f32 = 720.0;
 pub const CHECK_LOG_OUTLINE_WIDTH_PX: f32 = 220.0;
-pub const CHECK_LOG_NUMBER_WIDTH_PX: f32 = 44.0;
-pub const CHECK_LOG_TIMESTAMP_WIDTH_PX: f32 = 92.0;
+pub const CHECK_LOG_NUMBER_WIDTH_PX: f32 = 56.0;
+pub const CHECK_LOG_TIMESTAMP_WIDTH_PX: f32 = 104.0;
 pub const CHECK_LOG_RULE_WIDTH_PX: f32 = 2.0;
-pub const CHECK_LOG_REVEAL_LEAD_ROWS: usize = 3;
-pub const CHECK_LOG_TEXT_PX: f32 = 12.0;
 pub const CHECK_LOG_LINE_MAX_CHARS: usize = 2000;
 pub const CHECK_LOG_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 pub const FEEDBACK_LOG_VIEWPORT_PX: f32 = 128.0;

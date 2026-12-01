@@ -11,7 +11,7 @@ use gpui::{
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
-use crate::atoms::{SearchInput, split_pane_handle};
+use crate::atoms::{SearchInput, reveal_row, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
@@ -1071,7 +1071,7 @@ impl ReviewView {
             check.name.clone(),
             check.url.clone(),
             running,
-            check.duration.clone(),
+            check.duration.label(),
         ));
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
         self.check_log_focus_pending = true;
@@ -1219,9 +1219,7 @@ impl ReviewView {
             self.check_log_scroll.scroll_to_top_of_item(position);
             return;
         }
-        let top = position.saturating_sub(theme::CHECK_LOG_REVEAL_LEAD_ROWS);
-        self.check_log_scroll
-            .set_offset(point(px(0.0), px(-(top as f32) * theme::CHECK_LOG_ROW_PX)));
+        reveal_row(&self.check_log_scroll, position, theme::CHECK_LOG_ROW_PX);
     }
 
     fn submit_check_log_find(&mut self, forward: bool, cx: &mut Context<Self>) {

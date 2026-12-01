@@ -269,7 +269,7 @@ fn outline(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
     let rows = log.groups().iter().enumerate().map(|(index, group)| {
         let failing = group.errors > 0;
         let (stat, tone) = if failing {
-            (copy::review_check_log_group_errors(group.errors), palette.danger)
+            (copy::review_check_log_errors(None, group.errors), palette.danger)
         } else {
             (copy::review_check_log_lines(group.lines), palette.text_muted)
         };
@@ -350,7 +350,14 @@ fn styled_line(line: &CheckLogLine) -> StyledText {
 }
 
 fn gutter(width_px: f32, text: Option<SharedString>, color: u32) -> Div {
-    div().flex_none().w(px(width_px)).pr_2().text_right().text_color(rgb(color)).children(text)
+    div()
+        .flex_none()
+        .w(px(width_px))
+        .pr_2()
+        .whitespace_nowrap()
+        .text_right()
+        .text_color(rgb(color))
+        .children(text)
 }
 
 fn log_row(
@@ -386,7 +393,6 @@ fn log_row(
         .min_w_0()
         .when(!wrap, |text| text.overflow_hidden().whitespace_nowrap())
         .when(wrap, |text| text.whitespace_normal())
-        .when(line.kind == CheckLogLineKind::GroupStart, |text| text.font_weight(FontWeight::BOLD))
         .children(mark)
         .child(styled_line(line));
     let frame = div()
@@ -395,7 +401,7 @@ fn log_row(
         .w_full()
         .min_h(px(theme::CHECK_LOG_ROW_PX))
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::CHECK_LOG_TEXT_PX))
+        .text_size(px(theme::TYPE_MONO_PX))
         .line_height(px(theme::CHECK_LOG_ROW_PX))
         .text_color(rgb(palette.text))
         .when(current, |frame| frame.border_1())

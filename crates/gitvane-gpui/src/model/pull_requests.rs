@@ -3,6 +3,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestGroup, DashboardPullRequestNotice, DashboardPullRequestRow,
     DashboardPullRequests, HiddenByFilter,
 };
+use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{ErrorClass, error_class_for_code};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderMergeMethod;
@@ -12,7 +13,7 @@ use shared_types::pull_request_ipc::{
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 
-use crate::atoms::BadgeTone;
+use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::model::TooltipCard;
 use crate::model::pr_list_query::{RowFacts, has_reviewed};
@@ -129,6 +130,7 @@ fn bucket_heading(bucket: PrInboxBucket) -> &'static str {
 pub struct ReviewerView {
     pub login: String,
     pub team: bool,
+    pub avatar: Option<AvatarSource>,
     pub state: Option<PillView>,
 }
 
@@ -412,6 +414,10 @@ pub(super) fn row_view(
         }
     };
     let inbox = &row.inbox_row;
+    let origin = match web_url.as_deref() {
+        Some(url) => AvatarOrigin::for_connection(inbox.provider_kind, url),
+        None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
+    };
     PullRequestRowView {
         key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
         connection_id: inbox.connection_id.clone(),
@@ -430,13 +436,14 @@ pub(super) fn row_view(
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
         facts: RowFacts::default(),
-        detail: row_detail(&inbox.pull_request, now_seconds),
+        detail: row_detail(&inbox.pull_request, &origin, now_seconds),
         viewer: ViewerSignals::default(),
     }
 }
 
 pub(super) fn row_detail(
     pull_request: &NormalizedPullRequest,
+    origin: &AvatarOrigin,
     now_seconds: i64,
 ) -> PullRequestRowDetail {
     let display = &pull_request.display;
@@ -459,8 +466,9 @@ pub(super) fn row_detail(
             })
             .collect()
     });
-    let reviewers =
-        display.reviewers.as_ref().map(|reviewers| reviewers.iter().map(reviewer_view).collect());
+    let reviewers = display.reviewers.as_ref().map(|reviewers| {
+        reviewers.iter().map(|reviewer| reviewer_view(reviewer, origin)).collect()
+    });
     let blocked = display.draft == Some(true)
         || display.ci_rollup.as_ref().is_some_and(|rollup| is_ci_failure(rollup))
         || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
@@ -501,7 +509,7 @@ fn mergeability_pill(mergeability: Option<PullRequestMergeability>, blocked: boo
     PillView::new(label, tone)
 }
 
-fn reviewer_view(reviewer: &PullRequestReviewerDisplay) -> ReviewerView {
+fn reviewer_view(reviewer: &PullRequestReviewerDisplay, origin: &AvatarOrigin) -> ReviewerView {
     let state = reviewer.state.map(|state| {
         let (label, tone) = match state {
             PullRequestReviewerDisplayState::Requested => {
@@ -528,6 +536,10 @@ fn reviewer_view(reviewer: &PullRequestReviewerDisplay) -> ReviewerView {
     ReviewerView {
         login: reviewer.login.clone(),
         team: reviewer.kind == Some(PullRequestReviewerDisplayKind::Team),
+        avatar: reviewer
+            .avatar_url
+            .as_ref()
+            .map(|url| AvatarSource { url: url.clone(), origin: origin.clone() }),
         state,
     }
 }

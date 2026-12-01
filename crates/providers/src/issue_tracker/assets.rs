@@ -3,12 +3,10 @@ use super::{
     parser, validate_issue_id,
 };
 use crate::contract::auth::ApiToken;
+use crate::image_download::{DownloadError, MAX_URL_BYTES, download_image};
 use crate::wire;
 use image::{ImageEncoder, ImageFormat, ImageReader, Limits};
-use reqwest::{
-    StatusCode, Url,
-    header::{AUTHORIZATION, CONTENT_TYPE},
-};
+use reqwest::{Url, header::AUTHORIZATION};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
@@ -25,7 +23,6 @@ const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const MAX_DIMENSION: u32 = 512;
 const MAX_DECODE_ALLOCATION: u64 = 4 * 1024 * 1024;
-const MAX_URL_BYTES: usize = 2048;
 const PERCENT_ENCODING_RADIX: u32 = 16;
 const ID_BYTES: usize = 16;
 const ASSET_TTL: Duration = Duration::from_secs(300);
@@ -182,39 +179,17 @@ impl TrackerClient {
             let state = self.assets.lock()?;
             lookup(&state, &self.connection, &self.asset_generation, issue_id, asset_id)?;
         }
-        let mut response = self
+        let response = self
             .client
             .get(url)
             .header(AUTHORIZATION, self.token.bearer_header_value()?)
             .send()
             .await
             .map_err(|_| failure("could not fetch tracker asset"))?;
-        if response.status() != StatusCode::OK {
-            return Err(failure("tracker asset request was refused"));
-        }
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .ok_or_else(|| failure("tracker asset content type missing"))?
-            .to_str()
-            .map_err(|_| failure("tracker asset content type invalid"))?;
-        let format = match content_type.split(';').next().map(str::trim) {
-            Some("image/png") => ImageFormat::Png,
-            Some("image/jpeg") => ImageFormat::Jpeg,
-            _ => return Err(failure("tracker asset format is not permitted")),
-        };
-        if response.content_length().is_some_and(|length| length > MAX_INPUT_BYTES as u64) {
-            return Err(failure("tracker asset exceeds byte limit"));
-        }
-        let mut input = Vec::new();
-        while let Some(chunk) =
-            response.chunk().await.map_err(|_| failure("tracker asset body failed"))?
-        {
-            if chunk.len() > MAX_INPUT_BYTES - input.len() {
-                return Err(failure("tracker asset exceeds byte limit"));
-            }
-            input.extend_from_slice(&chunk);
-        }
+        let downloaded = download_image(response, MAX_INPUT_BYTES, "tracker asset", failure)
+            .await
+            .map_err(DownloadError::into_error)?;
+        let (format, input) = (downloaded.format, downloaded.bytes);
         let bytes = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             normalize(&input, format)

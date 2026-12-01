@@ -4,9 +4,10 @@ use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
 };
+use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
-use shared_types::provider::{ProviderAccount, ProviderRepository};
+use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
     PrSyncSummary,
@@ -74,6 +75,7 @@ fn linked_row(
     pull_request: &NormalizedPullRequest,
     repository: &ProviderRepository,
     viewer: Option<&str>,
+    origin: &AvatarOrigin,
     now_seconds: i64,
 ) -> Result<PullRequestRowView> {
     let number = u64::try_from(pull_request.number)
@@ -84,7 +86,7 @@ fn linked_row(
     let requested = signals
         .review_requested
         .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
-    let detail = row_detail(pull_request, now_seconds);
+    let detail = row_detail(pull_request, origin, now_seconds);
     let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
     let decision = detail.decision.clone();
     let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
@@ -361,6 +363,7 @@ pub struct RepositoryPullRequestsModel {
     caret_request: Option<usize>,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
     viewers: HashMap<String, String>,
+    provider_kinds: HashMap<String, ProviderKind>,
 }
 
 impl RepositoryPullRequestsModel {
@@ -536,6 +539,18 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|account| (account.connection_id.clone(), account.login.clone()))
             .collect();
+        self.provider_kinds =
+            accounts.iter().map(|account| (account.connection_id.clone(), account.kind)).collect();
+    }
+
+    fn avatar_origin(
+        provider_kinds: &HashMap<String, ProviderKind>,
+        repository: &ProviderRepository,
+    ) -> AvatarOrigin {
+        match provider_kinds.get(&repository.connection_id) {
+            Some(kind) => AvatarOrigin::for_connection(*kind, &repository.web_url),
+            None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
+        }
     }
 
     pub fn deselect(&mut self) {
@@ -708,6 +723,7 @@ impl RepositoryPullRequestsModel {
         self.filter = PullRequestFilter::default();
         self.state_views.clear();
         self.viewers.clear();
+        self.provider_kinds.clear();
         self.clear_preview();
     }
 
@@ -792,11 +808,12 @@ impl RepositoryPullRequestsModel {
         now_seconds: i64,
     ) -> Result<RepositoryPullRequestsBody> {
         let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
+        let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
         let rows = linked
             .page
             .items
             .iter()
-            .map(|item| linked_row(item, &linked.repository, viewer, now_seconds))
+            .map(|item| linked_row(item, &linked.repository, viewer, &origin, now_seconds))
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&linked.page.items)?;
         self.preview.set_targets(targets);
@@ -897,9 +914,10 @@ impl RepositoryPullRequestsModel {
             .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
             .collect();
         let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
+        let origin = Self::avatar_origin(&self.provider_kinds, repository);
         let rows = fresh
             .iter()
-            .map(|item| linked_row(item, repository, viewer, now_seconds))
+            .map(|item| linked_row(item, repository, viewer, &origin, now_seconds))
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         self.preview.extend_targets(targets);

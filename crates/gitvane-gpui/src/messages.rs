@@ -95,6 +95,7 @@ pub enum MessageKind {
     AgentRunFailed,
     RepositoryUnavailable,
     ProgrammeSummariesFailed,
+    AvatarFetchFailed,
 }
 
 impl MessageKind {

@@ -22,7 +22,7 @@ use crate::element_ids::{
     SPLIT_HANDLE_ID,
 };
 use crate::flow_backend::FlowBackend;
-use crate::jobs::{BackgroundJobs, track};
+use crate::jobs::{BackgroundJobs, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -42,7 +42,7 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT};
 use crate::theme;
 use channels::ChannelsState;
-use reload_state::{FlowJob, ReloadState, RunsJob};
+use reload_state::{ReloadState, RunsJob};
 use shared_types::AgentRunId;
 use shared_types::flow::FlowRecord;
 
@@ -193,49 +193,42 @@ impl AgentsView {
         if job.reload {
             self.reload.begin();
         }
+        if job.pending {
+            self.model.set_pending(true);
+            cx.notify();
+        }
         let (jobs, messages, epoch) = (self.jobs.clone(), self.messages.clone(), self.epoch);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = match job.label {
-                Some(label) => track(&jobs, &messages, label, work, cx).await,
-                None => work.await,
-            };
-            let Some(view) = this.upgrade() else {
+        spawn_tracked(jobs, messages, job.label, work, cx, move |view, outcome, cx| {
+            if job.pending {
+                view.model.set_pending(false);
+            }
+            if !job.flow && view.epoch != epoch {
                 return;
-            };
-            view.update(cx, |view, cx| {
-                if view.epoch == epoch {
-                    match outcome {
-                        Ok(value) => {
-                            if job.reload {
-                                view.reload.succeeded();
-                            }
-                            view.messages
-                                .update(cx, |messages, cx| messages.dismiss_group(job.group, cx));
-                            apply(view, value, cx);
-                        }
-                        Err(error) => {
-                            if job.reload {
-                                view.reload.failed(Instant::now());
-                            }
-                            if let Some(failed) = job.failed {
-                                failed(view);
-                            }
-                            report_to(
-                                &view.messages,
-                                job.group,
-                                MessageKind::AgentRunFailed,
-                                None,
-                                job.failure,
-                                failure_detail(&error),
-                                cx,
-                            );
-                        }
+            }
+            match outcome {
+                Ok(value) => {
+                    if job.reload {
+                        view.reload.succeeded();
                     }
+                    view.messages.update(cx, |messages, cx| messages.dismiss_group(job.group, cx));
+                    apply(view, value, cx);
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => {
+                    if job.reload {
+                        view.reload.failed(Instant::now());
+                    }
+                    if let Some(failed) = job.failed {
+                        failed(view);
+                    }
+                    let (kind, detail) = if job.flow {
+                        (MessageKind::FlowLibraryFailed, error.to_string())
+                    } else {
+                        (MessageKind::AgentRunFailed, failure_detail(&error))
+                    };
+                    report_to(&view.messages, job.group, kind, None, job.failure, detail, cx);
+                }
+            }
+        });
     }
 
     fn dismiss_run_load_failures(&self, cx: &mut Context<Self>) {
@@ -580,7 +573,7 @@ impl AgentsView {
             return;
         }
         let work = self.backend.load();
-        let job = FlowJob::pending(
+        let job = RunsJob::pending(
             copy::JOB_LOADING_FLOWS,
             copy::FLOWS_LOAD_FAILED,
             copy::FLOWS_LOAD_GROUP,
@@ -588,51 +581,8 @@ impl AgentsView {
         self.run(job, work, cx);
     }
 
-    fn flow_job<T: 'static>(
-        &mut self,
-        job: FlowJob,
-        work: RuntimeFuture<T>,
-        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        if job.pending {
-            self.model.set_pending(true);
-            cx.notify();
-        }
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job.label, work, cx).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                if job.pending {
-                    view.model.set_pending(false);
-                }
-                match outcome {
-                    Ok(value) => {
-                        view.messages
-                            .update(cx, |messages, cx| messages.dismiss_group(job.group, cx));
-                        apply(view, value, cx);
-                    }
-                    Err(error) => report_to(
-                        &view.messages,
-                        job.group,
-                        MessageKind::FlowLibraryFailed,
-                        None,
-                        job.failure,
-                        error.to_string(),
-                        cx,
-                    ),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn run(&mut self, job: FlowJob, work: RuntimeFuture<FlowListing>, cx: &mut Context<Self>) {
-        self.flow_job(
+    fn run(&mut self, job: RunsJob, work: RuntimeFuture<FlowListing>, cx: &mut Context<Self>) {
+        self.runs_job(
             job,
             work,
             |view, listing, cx| {
@@ -646,8 +596,8 @@ impl AgentsView {
 
     fn load_runs(&mut self, flow_id: String, cx: &mut Context<Self>) {
         let work = self.backend.executions(flow_id.clone());
-        self.flow_job(
-            FlowJob::quiet(copy::JOB_LOADING_RUNS, copy::FLOW_RUNS_FAILED, copy::FLOW_RUNS_GROUP),
+        self.runs_job(
+            RunsJob::flow(copy::JOB_LOADING_RUNS, copy::FLOW_RUNS_FAILED, copy::FLOW_RUNS_GROUP),
             work,
             move |view, executions, _| view.model.apply_executions(&flow_id, executions),
             cx,
@@ -667,8 +617,8 @@ impl AgentsView {
 
     fn load_record(&mut self, id: String, cx: &mut Context<Self>) {
         let work = self.backend.record(id);
-        self.flow_job(
-            FlowJob::quiet(copy::JOB_OPENING_FLOW, copy::FLOWS_OPEN_FAILED, copy::FLOWS_OPEN_GROUP),
+        self.runs_job(
+            RunsJob::flow(copy::JOB_OPENING_FLOW, copy::FLOWS_OPEN_FAILED, copy::FLOWS_OPEN_GROUP),
             work,
             |view, record, cx| {
                 let reconciled = view.model.set_record(record);
@@ -731,8 +681,8 @@ impl AgentsView {
         work: RuntimeFuture<FlowRecord>,
         cx: &mut Context<Self>,
     ) {
-        self.flow_job(
-            FlowJob::pending(label, failure, copy::FLOW_SAVE_GROUP),
+        self.runs_job(
+            RunsJob::pending(label, failure, copy::FLOW_SAVE_GROUP),
             work,
             |view, _, cx| view.reload(cx),
             cx,
@@ -778,8 +728,8 @@ impl AgentsView {
                 return;
             }
         };
-        self.flow_job(
-            FlowJob::pending(
+        self.runs_job(
+            RunsJob::pending(
                 copy::JOB_STARTING_FLOW,
                 copy::FLOWS_START_FAILED,
                 copy::FLOWS_START_GROUP,
@@ -800,7 +750,7 @@ impl AgentsView {
             return;
         }
         let work = self.backend.create(self.model.text(FlowField::NewName).to_owned());
-        self.run(FlowJob::action(copy::JOB_CREATING_FLOW, copy::FLOWS_CREATE_FAILED), work, cx);
+        self.run(RunsJob::action(copy::JOB_CREATING_FLOW, copy::FLOWS_CREATE_FAILED), work, cx);
     }
 
     fn submit_import(&mut self, cx: &mut Context<Self>) {
@@ -808,7 +758,7 @@ impl AgentsView {
             return;
         }
         let work = self.backend.import_yaml(self.model.text(FlowField::ImportText).to_owned());
-        self.run(FlowJob::action(copy::JOB_IMPORTING_FLOW, copy::FLOWS_IMPORT_FAILED), work, cx);
+        self.run(RunsJob::action(copy::JOB_IMPORTING_FLOW, copy::FLOWS_IMPORT_FAILED), work, cx);
     }
 
     fn pick_import(&mut self, cx: &mut Context<Self>) {
@@ -964,7 +914,7 @@ impl AgentsView {
             FlowAction::Duplicate(id) => {
                 let work = self.backend.duplicate(id);
                 self.run(
-                    FlowJob::action(copy::JOB_DUPLICATING_FLOW, copy::FLOWS_DUPLICATE_FAILED),
+                    RunsJob::action(copy::JOB_DUPLICATING_FLOW, copy::FLOWS_DUPLICATE_FAILED),
                     work,
                     cx,
                 );
@@ -976,7 +926,7 @@ impl AgentsView {
                     (copy::JOB_RESTORING_FLOW, copy::FLOWS_RESTORE_FAILED)
                 };
                 let work = self.backend.set_archived(id, archived);
-                self.run(FlowJob::action(label, failure), work, cx);
+                self.run(RunsJob::action(label, failure), work, cx);
             }
         }
         cx.notify();

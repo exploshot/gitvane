@@ -10,12 +10,14 @@ pub(super) struct RunsJob {
     pub failure: &'static str,
     pub group: &'static str,
     pub reload: bool,
+    pub flow: bool,
+    pub pending: bool,
     pub failed: Option<fn(&mut AgentsView)>,
 }
 
 impl RunsJob {
     pub fn new(label: Option<&'static str>, failure: &'static str, group: &'static str) -> Self {
-        Self { label, failure, group, reload: false, failed: None }
+        Self { label, failure, group, reload: false, flow: false, pending: false, failed: None }
     }
 
     pub fn load(label: Option<&'static str>) -> Self {
@@ -33,27 +35,17 @@ impl RunsJob {
     pub fn reloading(self) -> Self {
         Self { reload: true, ..self }
     }
-}
 
-#[derive(Clone, Copy)]
-pub(super) struct FlowJob {
-    pub label: &'static str,
-    pub failure: &'static str,
-    pub group: &'static str,
-    pub pending: bool,
-}
+    pub fn flow(label: &'static str, failure: &'static str, group: &'static str) -> Self {
+        Self { flow: true, ..Self::new(Some(label), failure, group) }
+    }
 
-impl FlowJob {
     pub fn pending(label: &'static str, failure: &'static str, group: &'static str) -> Self {
-        Self { label, failure, group, pending: true }
+        Self { pending: true, ..Self::flow(label, failure, group) }
     }
 
     pub fn action(label: &'static str, failure: &'static str) -> Self {
         Self::pending(label, failure, copy::FLOWS_ACTION_GROUP)
-    }
-
-    pub fn quiet(label: &'static str, failure: &'static str, group: &'static str) -> Self {
-        Self { label, failure, group, pending: false }
     }
 }
 

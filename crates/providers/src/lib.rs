@@ -9,6 +9,7 @@ pub mod feedback;
 pub mod git_config_credentials;
 pub mod github;
 pub mod github_conversation;
+mod github_graphql;
 mod github_inbox;
 pub mod github_mutations;
 mod github_signal;

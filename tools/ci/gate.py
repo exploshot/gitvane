@@ -52,6 +52,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GATE_SUMMARY = ROOT / 'tools/agent-queue/agentq_gate.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
 EXECUTABLE_GIT_MODE = '100755'
+GITLINK_MODE = b'160000'
 GATE_MODULE = 'ci'
 LINUX_PROC = Path('/proc')
 LINUX_PROC_STATE_FIELD = 0
@@ -1258,16 +1259,31 @@ def lane(args):
                 shutil.rmtree(staging)
 
 
-def export_revision(revision, source):
+def revision_probe(command, repository, stdout=subprocess.PIPE):
+    try:
+        return probe_command(command, cwd=repository, stdout=stdout, check=True)
+    except subprocess.TimeoutExpired as error:
+        if SILENCE_DEADLINE.get() is not None and time.monotonic() >= SILENCE_DEADLINE.get():
+            raise GateSilenceTimeout(f'Gate silence bound expired during Git {command[1]}') from error
+        raise ValueError(f'Git {command[1]} timed out') from error
+
+
+def export_revision(revision, source, repository=ROOT, prefix=''):
     archive = source.parent / 'source.tar'
+    options = [f'--prefix={prefix}'] if prefix else []
     with archive.open('wb') as output:
-        try:
-            probe_command(['git', 'archive', '--format=tar', revision], cwd=ROOT,
-                          stdout=output, check=True)
-        except subprocess.TimeoutExpired as error:
-            if SILENCE_DEADLINE.get() is not None and time.monotonic() >= SILENCE_DEADLINE.get():
-                raise GateSilenceTimeout('Gate silence bound expired during Git archive') from error
-            raise ValueError('Git archive timed out') from error
+        revision_probe(['git', 'archive', '--format=tar', *options, revision], repository, output)
+    extract_archive(archive, source)
+    listing = revision_probe(['git', 'ls-tree', '-r', '-z', revision], repository).stdout
+    for entry in filter(None, listing.split(b'\0')):
+        metadata, path = entry.split(b'\t', 1)
+        mode, _, commit = metadata.split(b' ')
+        if mode == GITLINK_MODE:
+            name = os.fsdecode(path)
+            export_revision(commit.decode(), source, repository / name, f'{prefix}{name}/')
+
+
+def extract_archive(archive, source):
     with tarfile.open(archive) as contents:
         members = contents.getmembers()
         seen = set()

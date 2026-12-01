@@ -1,0 +1,5 @@
+mutation DeletePullRequestReviewComment($commentId: ID!) {
+  deletePullRequestReviewComment(input: { id: $commentId }) {
+    pullRequestReview { id }
+  }
+}

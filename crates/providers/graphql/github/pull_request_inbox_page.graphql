@@ -1,0 +1,62 @@
+query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
+  viewer { databaseId login }
+  search(query: $search, type: ISSUE, first: $pageSize, after: $cursor) {
+    nodes {
+      __typename
+      ... on PullRequest {
+        fullDatabaseId
+        number
+        title
+        state
+        isDraft
+        headRefOid
+        baseRefOid
+        headRefName
+        baseRefName
+        author { __typename login }
+        assignees(first: $reviewerSize) {
+          nodes { login }
+          pageInfo { hasNextPage }
+        }
+        additions
+        deletions
+        mergeable
+        statusCheckRollup { state }
+        stackEntry { __typename }
+        reviewDecision
+        updatedAt
+        repository { databaseId nameWithOwner isArchived }
+        labels(first: $labelSize) {
+          nodes { name }
+          pageInfo { hasNextPage }
+        }
+        reviewRequests(first: $reviewerSize) {
+          nodes {
+            requestedReviewer {
+              __typename
+              ... on User { login }
+              ... on Bot { login }
+              ... on Mannequin { login }
+              ... on Team {
+                slug
+                members(first: $reviewerSize) {
+                  nodes { login }
+                  pageInfo { hasNextPage }
+                }
+              }
+            }
+          }
+          pageInfo { hasNextPage }
+        }
+        latestReviews(first: $reviewerSize) {
+          nodes {
+            state
+            author { __typename login }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}

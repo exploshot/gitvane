@@ -51,6 +51,8 @@ jobs:
       BUNDLE_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
 
       - name: Join tailnet
         id: tailnet_join
@@ -131,6 +133,8 @@ jobs:
       _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
 
       - name: Join tailnet
         id: tailnet_join
@@ -234,6 +238,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
 
       - name: Join tailnet
         id: tailnet_join

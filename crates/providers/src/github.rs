@@ -12,7 +12,10 @@ use shared_types::{
 
 use crate::contract::{
     account::verify_account as verify_account_value,
-    capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
+    capability::{
+        Capability, CapabilityOutcome, CapabilitySet, GITHUB_REVIEW_COMMENT_CAPABILITIES,
+        ServerVersion,
+    },
     description::{
         DescriptionUpdate, prepare_description, update_description as update_description_workflow,
     },
@@ -165,6 +168,7 @@ impl GithubAdapter {
             // see NGG-377: Stacks is a cloud preview; probe_native_stacks confirms it per repo.
             supported.push(Capability::NativeStacks);
         }
+        supported.extend(GITHUB_REVIEW_COMMENT_CAPABILITIES);
         CapabilitySet::from_supported(&supported)
     }
 
@@ -1807,9 +1811,9 @@ pub(crate) fn map_page<T>(
         visited_pages: page.visited_pages,
     })
 }
-pub(crate) fn map_write<T>(
-    outcome: WriteOutcome<Value>,
-    parse: impl FnOnce(&Value) -> Result<T>,
+pub(crate) fn map_write<D, T>(
+    outcome: WriteOutcome<D>,
+    parse: impl FnOnce(&D) -> Result<T>,
 ) -> Result<WriteOutcome<T>> {
     match outcome {
         WriteOutcome::Confirmed(value) => match parse(&value) {

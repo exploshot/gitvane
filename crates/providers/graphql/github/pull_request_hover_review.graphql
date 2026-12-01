@@ -1,0 +1,6 @@
+query PullRequestHoverReview($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequest(number: $number) { number reviewDecision }
+  }
+}

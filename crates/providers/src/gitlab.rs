@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::IssueDetails;
 use shared_types::provider::{
-    ProviderCapability, ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment,
-    ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderPullRequestAction,
+    ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment, ProviderIssue,
+    ProviderIssueState, ProviderMergeMethod, ProviderPullRequestAction,
 };
 
 use crate::contract::{
@@ -230,7 +230,7 @@ fn compatibility_report(
         unavailable_capabilities: GITLAB_UNAVAILABLE_CAPABILITIES
             .iter()
             .copied()
-            .map(ProviderCapability::from)
+            .filter_map(Capability::provider_capability)
             .collect(),
     }
 }

@@ -23,11 +23,108 @@ pub enum Capability {
     JobLogs,
     TeamMembership,
     NativeStacks,
+    ReviewCommentReply,
+    ReviewThreadResolve,
+    ReviewCommentReaction,
+    ReviewCommentEdit,
+    ReviewCommentDelete,
+    ReviewCommentMinimize,
+    ReviewDismissal,
+    PendingReview,
 }
+
+pub const GITHUB_REVIEW_COMMENT_CAPABILITIES: [Capability; 8] = [
+    Capability::ReviewCommentReply,
+    Capability::ReviewThreadResolve,
+    Capability::ReviewCommentReaction,
+    Capability::ReviewCommentEdit,
+    Capability::ReviewCommentDelete,
+    Capability::ReviewCommentMinimize,
+    Capability::ReviewDismissal,
+    Capability::PendingReview,
+];
+
+const LABEL_REVIEW_COMMENT_REPLY: &str = "review comment reply";
+const LABEL_REVIEW_THREAD_RESOLVE: &str = "review thread resolution";
+const LABEL_REVIEW_COMMENT_REACTION: &str = "review comment reaction";
+const LABEL_REVIEW_COMMENT_EDIT: &str = "review comment edit";
+const LABEL_REVIEW_COMMENT_DELETE: &str = "review comment deletion";
+const LABEL_REVIEW_COMMENT_MINIMIZE: &str = "review comment minimization";
+const LABEL_REVIEW_DISMISSAL: &str = "review dismissal";
+const LABEL_PROVIDER_WIRE_CAPABILITY: &str = "provider capability";
+const LABEL_PENDING_REVIEW: &str = "pending review";
 
 impl Capability {
     pub fn label(self) -> &'static str {
-        shared_types::provider::ProviderCapability::from(self).label()
+        match self.provider_capability() {
+            Some(capability) => capability.label(),
+            None => self.review_comment_label(),
+        }
+    }
+
+    pub fn provider_capability(self) -> Option<shared_types::provider::ProviderCapability> {
+        use shared_types::provider::ProviderCapability as Wire;
+        match self {
+            Self::RepositoryDiscovery => Some(Wire::RepositoryDiscovery),
+            Self::ChangeRequestList => Some(Wire::ChangeRequestList),
+            Self::ChangeRequestSync => Some(Wire::ChangeRequestSync),
+            Self::ChangeRequestDetail => Some(Wire::ChangeRequestDetail),
+            Self::ChangeRequestDiff => Some(Wire::ChangeRequestDiff),
+            Self::ForkRelationship => Some(Wire::ForkRelationship),
+            Self::DraftChangeRequest => Some(Wire::DraftChangeRequest),
+            Self::ReviewThreads => Some(Wire::ReviewThreads),
+            Self::ReviewSummaries => Some(Wire::ReviewSummaries),
+            Self::ReviewSubmission => Some(Wire::ReviewSubmission),
+            Self::InlineComment => Some(Wire::InlineComment),
+            Self::Approvals => Some(Wire::Approvals),
+            Self::CheckRuns => Some(Wire::CheckRuns),
+            Self::CommitStatuses => Some(Wire::CommitStatuses),
+            Self::Pipelines => Some(Wire::Pipelines),
+            Self::ServerVersionReport => Some(Wire::ServerVersionReport),
+            Self::JobLogs => Some(Wire::JobLogs),
+            Self::TeamMembership => Some(Wire::TeamMembership),
+            Self::NativeStacks => Some(Wire::NativeStacks),
+            Self::ReviewCommentReply
+            | Self::ReviewThreadResolve
+            | Self::ReviewCommentReaction
+            | Self::ReviewCommentEdit
+            | Self::ReviewCommentDelete
+            | Self::ReviewCommentMinimize
+            | Self::ReviewDismissal
+            | Self::PendingReview => None,
+        }
+    }
+
+    fn review_comment_label(self) -> &'static str {
+        match self {
+            Self::ReviewCommentReply => LABEL_REVIEW_COMMENT_REPLY,
+            Self::ReviewThreadResolve => LABEL_REVIEW_THREAD_RESOLVE,
+            Self::ReviewCommentReaction => LABEL_REVIEW_COMMENT_REACTION,
+            Self::ReviewCommentEdit => LABEL_REVIEW_COMMENT_EDIT,
+            Self::ReviewCommentDelete => LABEL_REVIEW_COMMENT_DELETE,
+            Self::ReviewCommentMinimize => LABEL_REVIEW_COMMENT_MINIMIZE,
+            Self::ReviewDismissal => LABEL_REVIEW_DISMISSAL,
+            Self::PendingReview => LABEL_PENDING_REVIEW,
+            Self::RepositoryDiscovery
+            | Self::ChangeRequestList
+            | Self::ChangeRequestSync
+            | Self::ChangeRequestDetail
+            | Self::ChangeRequestDiff
+            | Self::ForkRelationship
+            | Self::DraftChangeRequest
+            | Self::ReviewThreads
+            | Self::ReviewSummaries
+            | Self::ReviewSubmission
+            | Self::InlineComment
+            | Self::Approvals
+            | Self::CheckRuns
+            | Self::CommitStatuses
+            | Self::Pipelines
+            | Self::ServerVersionReport
+            | Self::JobLogs
+            | Self::TeamMembership
+            | Self::NativeStacks => LABEL_PROVIDER_WIRE_CAPABILITY,
+        }
     }
 }
 
@@ -172,30 +269,4 @@ fn version_at_least(version: &semver::Version, minimum: &[u32]) -> bool {
 
 fn is_stable_or_gitlab_edition(version: &semver::Version) -> bool {
     version.pre.is_empty() || GITLAB_EDITION_SUFFIXES.contains(&version.pre.as_str())
-}
-
-impl From<Capability> for shared_types::provider::ProviderCapability {
-    fn from(capability: Capability) -> Self {
-        match capability {
-            Capability::RepositoryDiscovery => Self::RepositoryDiscovery,
-            Capability::ChangeRequestList => Self::ChangeRequestList,
-            Capability::ChangeRequestSync => Self::ChangeRequestSync,
-            Capability::ChangeRequestDetail => Self::ChangeRequestDetail,
-            Capability::ChangeRequestDiff => Self::ChangeRequestDiff,
-            Capability::ForkRelationship => Self::ForkRelationship,
-            Capability::DraftChangeRequest => Self::DraftChangeRequest,
-            Capability::ReviewThreads => Self::ReviewThreads,
-            Capability::ReviewSummaries => Self::ReviewSummaries,
-            Capability::ReviewSubmission => Self::ReviewSubmission,
-            Capability::InlineComment => Self::InlineComment,
-            Capability::Approvals => Self::Approvals,
-            Capability::CheckRuns => Self::CheckRuns,
-            Capability::CommitStatuses => Self::CommitStatuses,
-            Capability::Pipelines => Self::Pipelines,
-            Capability::ServerVersionReport => Self::ServerVersionReport,
-            Capability::JobLogs => Self::JobLogs,
-            Capability::TeamMembership => Self::TeamMembership,
-            Capability::NativeStacks => Self::NativeStacks,
-        }
-    }
 }

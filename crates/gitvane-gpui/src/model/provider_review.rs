@@ -15,6 +15,7 @@ use workspace_runtime::file_hotspots::FileHotspot;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::model::comment_body::anchored_lines;
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::provider_card::{
     CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
@@ -88,6 +89,7 @@ pub struct ReviewThread {
     pub path: Option<String>,
     pub line: Option<u64>,
     pub outdated: bool,
+    pub anchor: Vec<String>,
     pub comments: Vec<ReviewThreadComment>,
 }
 
@@ -780,6 +782,13 @@ fn thread_comment(comment: &ProviderReviewComment) -> ReviewThreadComment {
     }
 }
 
+fn thread_anchor(head: &ProviderReviewComment) -> Vec<String> {
+    match (head.diff_hunk.as_deref(), head.line) {
+        (Some(hunk), Some(line)) => anchored_lines(hunk, head.start_line, line, head.side),
+        _ => Vec::new(),
+    }
+}
+
 fn compare_paths(left: Option<&str>, right: Option<&str>) -> Ordering {
     match (left, right) {
         (Some(left), Some(right)) => natural(left, right),
@@ -828,6 +837,7 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 path: head.path.clone(),
                 line: head.line,
                 outdated,
+                anchor: thread_anchor(head),
                 comments: std::iter::once(head)
                     .chain(group.replies.iter().copied())
                     .map(thread_comment)

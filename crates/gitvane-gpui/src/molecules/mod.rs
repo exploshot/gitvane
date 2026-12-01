@@ -86,6 +86,7 @@ mod split_button;
 mod stack_grid;
 mod stat_bar;
 mod stat_tile;
+mod suggestion_block;
 mod switcher;
 mod timeline_row;
 mod titled_section;
@@ -223,6 +224,7 @@ pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::stat_summary;
 pub use stat_tile::stat_panel;
+pub use suggestion_block::suggestion_block;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, focus_segment, segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id,

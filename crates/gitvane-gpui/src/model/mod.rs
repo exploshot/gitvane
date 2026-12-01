@@ -14,6 +14,7 @@ mod command_palette;
 mod commit_card;
 mod commit_selection;
 mod compare_form;
+mod comment_body;
 mod composer;
 mod conflicts;
 mod consequence;
@@ -357,6 +358,7 @@ pub use ownership_gaps::{
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
+pub use comment_body::{BodySegment, body_segments};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
     ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread,

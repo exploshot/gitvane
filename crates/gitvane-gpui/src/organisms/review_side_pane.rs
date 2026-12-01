@@ -100,6 +100,7 @@ fn group_header(title: &'static str, count: usize) -> Div {
 fn thread_comment(
     thread_index: usize,
     comment_index: usize,
+    thread: &ReviewThread,
     comment: &crate::model::ReviewThreadComment,
 ) -> Div {
     v_flex()
@@ -111,7 +112,11 @@ fn thread_comment(
                 .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(comment.author.clone()))
                 .child(meta_text(comment.created_at.clone())),
         )
-        .child(comment_body(&review_comment_body_id(thread_index, comment_index), &comment.body))
+        .child(comment_body(
+            &review_comment_body_id(thread_index, comment_index),
+            &comment.body,
+            &thread.anchor,
+        ))
 }
 
 fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
@@ -145,7 +150,7 @@ fn thread_card(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -
                 .comments
                 .iter()
                 .enumerate()
-                .map(|(position, comment)| thread_comment(index, position, comment)),
+                .map(|(position, comment)| thread_comment(index, position, thread, comment)),
         )
 }
 

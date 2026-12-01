@@ -15,7 +15,7 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::github_conversation::GithubConversation;
-use providers::github_mutations::MutatedNode;
+use providers::github_mutations::{MinimizeClassifier, MutatedNode, ReactionContent};
 use providers::github_review_comment::{GithubCommentDetail, GithubThreadDetail};
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
@@ -38,9 +38,10 @@ use shared_types::provider::{
     ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
     ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
     ProviderDeleteCommentRequest, ProviderEditCommentRequest, ProviderFilePage, ProviderIssue,
-    ProviderKind, ProviderProfile, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
-    ProviderReplyRequest, ProviderRepository, ProviderResolveThreadRequest, ProviderReviewComment,
-    ProviderReviewReceipt, ProviderTokenKind,
+    ProviderKind, ProviderMinimizeChange, ProviderMinimizeClassifier, ProviderMinimizeRequest,
+    ProviderProfile, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
+    ProviderReactRequest, ProviderReaction, ProviderReplyRequest, ProviderRepository,
+    ProviderResolveThreadRequest, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -1051,6 +1052,8 @@ pub enum ProviderCommentWrite {
     Resolve(ProviderResolveThreadRequest),
     Edit(ProviderEditCommentRequest),
     Delete(ProviderDeleteCommentRequest),
+    React(ProviderReactRequest),
+    Minimize(ProviderMinimizeRequest),
 }
 
 impl ProviderCommentWrite {
@@ -1060,6 +1063,8 @@ impl ProviderCommentWrite {
             Self::Resolve(request) => &request.repository,
             Self::Edit(request) => &request.repository,
             Self::Delete(request) => &request.repository,
+            Self::React(request) => &request.repository,
+            Self::Minimize(request) => &request.repository,
         }
     }
 
@@ -1069,6 +1074,8 @@ impl ProviderCommentWrite {
             Self::Resolve(_) => Capability::ReviewThreadResolve,
             Self::Edit(_) => Capability::ReviewCommentEdit,
             Self::Delete(_) => Capability::ReviewCommentDelete,
+            Self::React(_) => Capability::ReviewCommentReaction,
+            Self::Minimize(_) => Capability::ReviewCommentMinimize,
         }
     }
 }
@@ -1111,7 +1118,74 @@ pub async fn write_review_comment(
         ProviderCommentWrite::Delete(request) => {
             github.delete_review_comment(&request.comment_id).await
         }
+        ProviderCommentWrite::React(request) => {
+            let content = reaction_content(request.content);
+            if request.add {
+                github.add_comment_reaction(&request.comment_id, content).await
+            } else {
+                github.remove_comment_reaction(&request.comment_id, content).await
+            }
+        }
+        ProviderCommentWrite::Minimize(ProviderMinimizeRequest {
+            comment_id,
+            change: ProviderMinimizeChange::Minimize { classifier },
+            ..
+        }) => {
+            let outcome =
+                github.minimize_comment(&comment_id, minimize_classifier(classifier)).await?;
+            Ok(minimized_node(outcome, comment_id))
+        }
+        ProviderCommentWrite::Minimize(ProviderMinimizeRequest {
+            change: ProviderMinimizeChange::Unminimize,
+            ..
+        }) => Err(unminimize_unsupported()),
     }
+}
+
+fn reaction_content(reaction: ProviderReaction) -> ReactionContent {
+    match reaction {
+        ProviderReaction::ThumbsUp => ReactionContent::ThumbsUp,
+        ProviderReaction::ThumbsDown => ReactionContent::ThumbsDown,
+        ProviderReaction::Laugh => ReactionContent::Laugh,
+        ProviderReaction::Confused => ReactionContent::Confused,
+        ProviderReaction::Heart => ReactionContent::Heart,
+        ProviderReaction::Hooray => ReactionContent::Hooray,
+        ProviderReaction::Rocket => ReactionContent::Rocket,
+        ProviderReaction::Eyes => ReactionContent::Eyes,
+    }
+}
+
+fn minimize_classifier(classifier: ProviderMinimizeClassifier) -> MinimizeClassifier {
+    match classifier {
+        ProviderMinimizeClassifier::Abuse => MinimizeClassifier::Abuse,
+        ProviderMinimizeClassifier::Duplicate => MinimizeClassifier::Duplicate,
+        ProviderMinimizeClassifier::LowQuality => MinimizeClassifier::LowQuality,
+        ProviderMinimizeClassifier::OffTopic => MinimizeClassifier::OffTopic,
+        ProviderMinimizeClassifier::Outdated => MinimizeClassifier::Outdated,
+        ProviderMinimizeClassifier::Resolved => MinimizeClassifier::Resolved,
+        ProviderMinimizeClassifier::Spam => MinimizeClassifier::Spam,
+    }
+}
+
+fn minimized_node(
+    outcome: domain::WriteOutcome<()>,
+    id: String,
+) -> domain::WriteOutcome<MutatedNode> {
+    match outcome {
+        domain::WriteOutcome::Confirmed(()) => domain::WriteOutcome::Confirmed(MutatedNode { id }),
+        domain::WriteOutcome::ConfirmedWithFault { fault, .. } => {
+            domain::WriteOutcome::ConfirmedWithFault { value: MutatedNode { id }, fault }
+        }
+        domain::WriteOutcome::Uncertain { detail } => domain::WriteOutcome::Uncertain { detail },
+    }
+}
+
+fn unminimize_unsupported() -> Error {
+    Error::Provider {
+        provider: Capability::ReviewCommentMinimize.label().to_owned(),
+        detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_owned(),
+    }
+    .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
 }
 
 fn action_confirmed_detail(action: &ProviderPullRequestAction) -> &'static str {

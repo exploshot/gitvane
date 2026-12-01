@@ -4,6 +4,7 @@ pub mod conditional;
 pub mod diagnostics;
 pub mod headers;
 pub mod jitter;
+mod mutation;
 pub mod origin;
 pub mod pagination;
 pub mod rate_limit;
@@ -187,6 +188,7 @@ const GRAPHQL_ERRORS: &str = "the provider returned GraphQL errors for the query
 const GRAPHQL_ERROR_DIAGNOSTICS_LIMIT: usize = 3;
 const GRAPHQL_ERROR_PATH_SEGMENTS_LIMIT: usize = 5;
 const GRAPHQL_ERROR_UNKNOWN: &str = "unknown";
+const GRAPHQL_SEGMENT: &str = "graphql";
 const GRAPHQL_ERROR_FORBIDDEN: &str = "forbidden";
 const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
 const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
@@ -1541,7 +1543,7 @@ impl ApiClient {
         &self,
         request: &GitHubGraphQlRequest,
     ) -> Result<GraphQlResponse> {
-        let url = self.credential.origin().resolve(&["graphql"], &[])?;
+        let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
         self.execute_graphql(url, request.payload(), request.operation()).await
     }
 

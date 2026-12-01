@@ -10,6 +10,7 @@ pub mod git_config_credentials;
 pub mod github;
 pub mod github_conversation;
 mod github_inbox;
+pub mod github_mutations;
 mod github_signal;
 mod github_sync;
 pub mod gitlab;

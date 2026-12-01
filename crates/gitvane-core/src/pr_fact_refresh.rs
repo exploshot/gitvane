@@ -66,6 +66,17 @@ impl PrFactRefreshOutcome {
     }
 }
 
+impl PrFactRefreshOutcome {
+    pub fn with_repository(self, repository: String) -> Self {
+        match self {
+            Self::SyncFailed { error_code, reason, .. } => {
+                Self::SyncFailed { error_code, reason, repository: Some(repository) }
+            }
+            other => other,
+        }
+    }
+}
+
 pub trait FactRefreshConnection: Send + Sync + 'static {
     fn account(&self) -> &ProviderAccount;
     fn adapter(&self) -> &Adapter;
@@ -382,9 +393,10 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     Err(error) => PrFactRefreshOutcome::SyncFailed {
                         error_code: Some(error.code().to_owned()),
                         reason: validation_reason(&error),
-                        repository: Some(repository.full_path.clone()),
+                        repository: None,
                     },
-                };
+                }
+                .with_repository(repository.full_path);
                 emit(PrFactRefreshEvent {
                     provider_account_id: provider_account_id.to_owned(),
                     outcome,

@@ -10,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollHandle, WeakEntity, Window, div,
+    MouseUpEvent, Render, ScrollHandle, SharedString, WeakEntity, Window, div,
 };
 use shared_errors::Result;
 use shared_types::provider::ProviderKind;
@@ -303,16 +303,26 @@ impl PullRequestPanel {
         let detail = sync_failure_detail(
             self.pull_requests.as_ref(),
             &account,
-            repository.as_deref(),
             code.as_deref(),
             reason.as_deref(),
         );
+        let code = match repository.as_deref() {
+            Some(repository) => Some(copy::pr_sync_key_code(code.as_deref(), repository)),
+            None => code,
+        };
         let key = MessageKey { group: account, kind, code };
         self.messages.update(cx, |messages, cx| {
             if let Some(code) = key.code.as_deref() {
                 messages.dismiss_group_except(&key.group, code, cx);
             }
-            messages.push_keyed(key, summary, Some(detail), cx)
+            messages.push_keyed_in(
+                key,
+                MessageSeverity::Error,
+                repository.map(SharedString::from),
+                summary,
+                Some(detail),
+                cx,
+            )
         });
     }
 

@@ -475,7 +475,6 @@ fn sync_failure_reason(code: &str) -> Option<&'static str> {
 pub fn sync_failure_detail(
     pull_requests: Option<&DashboardPullRequests>,
     provider_account_id: &str,
-    repository: Option<&str>,
     code: Option<&str>,
     cause: Option<&str>,
 ) -> String {
@@ -484,10 +483,6 @@ pub fn sync_failure_detail(
             Some(identity) => copy::pr_sync_account(identity.kind.label(), &identity.login),
             None => copy::PR_SYNC_ACCOUNT_UNKNOWN.to_owned(),
         };
-    let account = match repository {
-        Some(repository) => copy::pr_sync_remote(&account, repository),
-        None => account,
-    };
     let typed = match code {
         Some(code) => sync_failure_reason(code),
         None => return account,

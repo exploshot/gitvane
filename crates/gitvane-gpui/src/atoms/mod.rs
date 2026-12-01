@@ -64,7 +64,7 @@ pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, FocusWire, HoverHandler, MouseDownHandler, MoveHandler,
     action_click, control_chrome, focus_ring, named, pressable,
 };
-pub use progress_bar::{progress_bar, progress_bar_indeterminate};
+pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
 pub use rail_item::rail_item;
 pub use ref_chip::{ChipColors, ref_chip, ref_count_pill, ref_glyph, tone_colors};
 pub use reveal::{hover_reveal, reveal_spring};

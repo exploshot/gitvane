@@ -9,7 +9,15 @@ use crate::theme;
 use gpui_base::v_flex;
 
 pub fn danger_panel() -> Div {
-    v_flex().gap_2().p_3().rounded_md().border_1().border_color(rgb(theme::palette().danger))
+    danger_surface().border_1().border_color(rgb(theme::palette().danger))
+}
+
+pub fn danger_tint_panel() -> Div {
+    danger_surface().bg(theme::palette().failed_bg.rgba())
+}
+
+fn danger_surface() -> Div {
+    v_flex().gap_2().p_3().rounded_md()
 }
 
 pub fn discard_confirmation(

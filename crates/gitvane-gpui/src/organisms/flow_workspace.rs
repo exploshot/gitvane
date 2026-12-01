@@ -26,7 +26,7 @@ fn tabs(active: FlowTab, on_action: &ActionHandler<FlowAction>) -> AnyElement {
         .into_iter()
         .map(|(id, label, tab)| {
             centre_tab(
-                &CentreTabView { id, label, count: None, selected: tab == active },
+                &CentreTabView { id, label, count: None, tone: None, selected: tab == active },
                 action_click(on_action, FlowAction::SelectTab(tab)),
             )
             .into_any_element()

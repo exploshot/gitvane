@@ -325,6 +325,7 @@ fn tabs(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
                         id: tab_id(tab),
                         label: tab.label(),
                         count: tab_count(view, tab),
+                        tone: None,
                         selected: view.tab == tab,
                     },
                     action_click(on_action, LocalReviewAction::SelectTab(tab)),

@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::DateTime;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
@@ -36,11 +37,13 @@ use crate::model::{
     ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadWrite,
     anchored_original, card_thread_block, parse_hunk, place, state_pill,
 };
+use crate::theme;
 
 fn thread_write_unavailable() -> Error {
     Error::Validation { reason: copy::THREAD_WRITE_UNAVAILABLE.to_owned() }
 }
 
+const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
 const DIRECTORY_SEPARATOR: char = '/';
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
@@ -180,10 +183,6 @@ pub enum ReviewCheckState {
     Skipped,
 }
 
-impl ReviewCheckState {
-    pub const ORDERED: [Self; 4] = [Self::Failed, Self::Running, Self::Passed, Self::Skipped];
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewCheck {
     pub job_id: Option<String>,
@@ -193,12 +192,19 @@ pub struct ReviewCheck {
     pub url: Option<String>,
     pub outdated: bool,
     pub duration: CheckDuration,
+    pub bar: Option<CheckBar>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckBar {
+    pub percent: u8,
+    pub hint: SharedString,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckDuration {
     NotFinished,
-    Elapsed(SharedString),
+    Elapsed { label: SharedString, span: Duration },
     Unavailable,
 }
 
@@ -206,8 +212,15 @@ impl CheckDuration {
     pub fn label(&self) -> Option<SharedString> {
         match self {
             Self::NotFinished => None,
-            Self::Elapsed(label) => Some(label.clone()),
+            Self::Elapsed { label, .. } => Some(label.clone()),
             Self::Unavailable => Some(SharedString::from(copy::REVIEW_CHECK_DURATION_UNAVAILABLE)),
+        }
+    }
+
+    fn span(&self) -> Option<Duration> {
+        match self {
+            Self::Elapsed { span, .. } => Some(*span),
+            Self::NotFinished | Self::Unavailable => None,
         }
     }
 }
@@ -1153,7 +1166,9 @@ fn check_duration(check: &ProviderCheck) -> CheckDuration {
         .ok()
         .and_then(|span| span.to_std().ok());
     match elapsed {
-        Some(elapsed) => CheckDuration::Elapsed(SharedString::from(copy::elapsed_label(elapsed))),
+        Some(span) => {
+            CheckDuration::Elapsed { label: SharedString::from(copy::elapsed_label(span)), span }
+        }
         None => CheckDuration::Unavailable,
     }
 }
@@ -1171,12 +1186,33 @@ fn check_rows<'a>(
             url: check.web_url.clone(),
             outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
             duration: check_duration(check),
+            bar: None,
         })
         .collect();
     rows.sort_by(|left, right| {
         left.state.cmp(&right.state).then_with(|| natural(&left.name, &right.name))
     });
+    let longest = rows.iter().filter_map(|row| row.duration.span()).max();
+    for row in &mut rows {
+        row.bar = longest
+            .zip(row.duration.span())
+            .and_then(|(longest, span)| check_bar(row.duration.label()?, span, longest));
+    }
     rows
+}
+
+fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<CheckBar> {
+    (!longest.is_zero()).then(|| {
+        let percent = (span.div_duration_f32(longest) * theme::PROGRESS_FULL_PERCENT)
+            .clamp(CHECK_BAR_MIN_PERCENT, theme::PROGRESS_FULL_PERCENT);
+        CheckBar {
+            percent: percent as u8,
+            hint: SharedString::from(copy::review_check_bar_hint(
+                &label,
+                &copy::elapsed_label(longest),
+            )),
+        }
+    })
 }
 
 fn review_rows(

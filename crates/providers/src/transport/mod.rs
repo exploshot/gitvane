@@ -18,6 +18,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
+use graphql_client::{GraphQLQuery, Response};
 use reqwest::{
     Method, Request, StatusCode, Url,
     header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION, USER_AGENT},
@@ -34,6 +35,7 @@ use crate::contract::{
     inbox::checked_inbox_cursor,
     time::{Clock, Sleeper, SystemClock, Timestamp, TokioSleeper},
 };
+use crate::github_graphql::pull_request_hover_review;
 use crate::wire::invalid;
 use backoff::{
     BackoffPolicy, MAX_CALL_DEADLINE, MAX_CALL_DEADLINE_SECONDS, RetryContext, RetryDecision,
@@ -217,7 +219,6 @@ const GRAPHQL_ERROR_INTERNAL_MESSAGE: &str = "internal server error";
 const GRAPHQL_ERROR_EXECUTION_MESSAGE: &str = "something went wrong while executing";
 const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
 const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
-const GRAPHQL_HOVER_REVIEW_OPERATION: &str = "PullRequestHoverReview";
 const GITLAB_REVIEWERS_OPERATION: &str = "GitLabMergeRequestReviewerStates";
 const GITLAB_BASE_REFS_OPERATION: &str = "GitLabMergeRequestBaseRefs";
 const GRAPHQL_INBOX_SEARCH_PATH: &str = "search";
@@ -260,6 +261,14 @@ pub struct GitHubHoverReviewRequest {
 }
 
 impl GitHubHoverReviewRequest {
+    pub(crate) fn variables(&self) -> pull_request_hover_review::Variables {
+        pull_request_hover_review::Variables {
+            owner: self.repository.owner().to_owned(),
+            name: self.repository.name().to_owned(),
+            number: i64::from(self.number),
+        }
+    }
+
     pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
         Ok(Self {
             repository: GitHubSyncRequest::new(owner, name, None)?,
@@ -351,7 +360,6 @@ impl GitHubInboxRequest {
 pub enum GitHubGraphQlRequest {
     Sync(GitHubSyncRequest),
     Inbox(GitHubInboxRequest),
-    HoverReview(GitHubHoverReviewRequest),
 }
 
 impl GitHubGraphQlRequest {
@@ -359,7 +367,6 @@ impl GitHubGraphQlRequest {
         match self {
             Self::Sync(_) => GRAPHQL_SYNC_OPERATION,
             Self::Inbox(_) => GRAPHQL_INBOX_OPERATION,
-            Self::HoverReview(_) => GRAPHQL_HOVER_REVIEW_OPERATION,
         }
     }
 
@@ -390,24 +397,9 @@ impl GitHubGraphQlRequest {
                     "reviewerSize": reviewer_size,
                 }
             }),
-            Self::HoverReview(request) => serde_json::json!({
-                "query": HOVER_REVIEW_QUERY,
-                "variables": {
-                    "owner": request.repository.owner(),
-                    "name": request.repository.name(),
-                    "number": request.number,
-                }
-            }),
         }
     }
 }
-
-const HOVER_REVIEW_QUERY: &str = r#"query PullRequestHoverReview($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    databaseId
-    pullRequest(number: $number) { number reviewDecision }
-  }
-}"#;
 
 const INBOX_GRAPHQL_PAGE_SIZE: usize = 40;
 
@@ -1485,6 +1477,21 @@ impl ApiClient {
         self.execute_graphql(url, request.payload(), request.operation()).await
     }
 
+    pub(crate) async fn execute_github_query<Q: GraphQLQuery>(
+        &self,
+        variables: Q::Variables,
+    ) -> Result<Q::ResponseData> {
+        let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
+        let body = Q::build_query(variables);
+        let payload = serde_json::to_value(&body)
+            .map_err(|_| invalid("provider request could not be encoded"))?;
+        let response = self.execute_graphql(url, payload, body.operation_name).await?;
+        serde_json::from_value::<Response<Q::ResponseData>>(response.value)
+            .ok()
+            .and_then(|parsed| parsed.data)
+            .ok_or_else(|| invalid("provider response could not be decoded"))
+    }
+
     pub(crate) async fn execute_gitlab_base_refs(
         &self,
         project_path: &str,
@@ -2103,7 +2110,7 @@ fn refused(error: Error, delivery: WriteDelivery) -> RefusedCall {
     RefusedCall { error, delivery }
 }
 
-fn write_outcome_for(refused: RefusedCall) -> Result<WriteOutcome<Value>> {
+fn write_outcome_for<T>(refused: RefusedCall) -> Result<WriteOutcome<T>> {
     match refused.delivery {
         WriteDelivery::Unconfirmed => {
             Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {}", refused.error) })
@@ -2115,7 +2122,7 @@ fn write_outcome_for(refused: RefusedCall) -> Result<WriteOutcome<Value>> {
     }
 }
 
-fn confirmed_outcome(value: Value, post_commit_fault: Option<Error>) -> WriteOutcome<Value> {
+fn confirmed_outcome<T>(value: T, post_commit_fault: Option<Error>) -> WriteOutcome<T> {
     match post_commit_fault {
         Some(error) => WriteOutcome::ConfirmedWithFault { value, fault: error.to_string() },
         None => WriteOutcome::Confirmed(value),

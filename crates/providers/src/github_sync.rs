@@ -22,7 +22,8 @@ use crate::contract::{
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
 use crate::github::GithubAdapter;
-use crate::transport::{GitHubGraphQlRequest, GitHubHoverReviewRequest, GitHubSyncRequest};
+use crate::github_graphql::{PullRequestHoverReview, pull_request_hover_review};
+use crate::transport::{GitHubHoverReviewRequest, GitHubSyncRequest};
 use crate::wire;
 
 const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity changed";
@@ -44,29 +45,37 @@ impl GithubAdapter {
         }
         let (owner, name) = repository.locator().require_flat()?;
         let request = GitHubHoverReviewRequest::new(owner, name, number)?;
-        let response = self
+        let data = self
             .client()
-            .execute_github_graphql(&GitHubGraphQlRequest::HoverReview(request))
+            .execute_github_query::<PullRequestHoverReview>(request.variables())
             .await?;
-        let data = required(&response.value, "data")?;
-        let value =
-            required_nullable(data, "repository")?.ok_or_else(|| wire::rejected("repository"))?;
-        if RemoteRepositoryId::from_number(wire::count(value, "databaseId")?)
-            != *repository.remote_id()
-        {
+        let remote = data.repository.ok_or_else(|| wire::rejected("repository"))?;
+        let database_id = remote.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
+        let database_id = u64::try_from(database_id).map_err(|_| wire::rejected("databaseId"))?;
+        if RemoteRepositoryId::from_number(database_id) != *repository.remote_id() {
             return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
         }
-        let pull_request = required_nullable(value, "pullRequest")?
-            .ok_or_else(|| wire::rejected("pullRequest"))?;
-        if u64::from(checked_pr_number(wire::count(pull_request, "number")?)?) != number {
+        let pull_request = remote.pull_request.ok_or_else(|| wire::rejected("pullRequest"))?;
+        let pull_request_number =
+            u64::try_from(pull_request.number).map_err(|_| wire::rejected("pullRequest.number"))?;
+        if u64::from(checked_pr_number(pull_request_number)?) != number {
             return Err(wire::rejected("pullRequest.number"));
         }
-        required_nullable(pull_request, "reviewDecision")?
-            .map(|decision| match decision.as_str() {
-                Some("APPROVED") => Ok(shared_types::PrReviewDecision::Approved),
-                Some("CHANGES_REQUESTED") => Ok(shared_types::PrReviewDecision::ChangesRequested),
-                Some("REVIEW_REQUIRED") => Ok(shared_types::PrReviewDecision::ReviewRequired),
-                _ => Err(wire::rejected("reviewDecision")),
+        pull_request
+            .review_decision
+            .map(|decision| match decision {
+                pull_request_hover_review::PullRequestReviewDecision::APPROVED => {
+                    Ok(shared_types::PrReviewDecision::Approved)
+                }
+                pull_request_hover_review::PullRequestReviewDecision::CHANGES_REQUESTED => {
+                    Ok(shared_types::PrReviewDecision::ChangesRequested)
+                }
+                pull_request_hover_review::PullRequestReviewDecision::REVIEW_REQUIRED => {
+                    Ok(shared_types::PrReviewDecision::ReviewRequired)
+                }
+                pull_request_hover_review::PullRequestReviewDecision::Other(_) => {
+                    Err(wire::rejected("reviewDecision"))
+                }
             })
             .transpose()
     }

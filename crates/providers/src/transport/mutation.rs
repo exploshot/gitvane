@@ -1,3 +1,4 @@
+use graphql_client::{GraphQLQuery, Response};
 use reqwest::{Method, header::HeaderMap};
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
@@ -12,7 +13,6 @@ use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},
     identity::ProviderKind,
 };
-use crate::github_mutations::GitHubMutation;
 use crate::wire::invalid;
 
 const ERROR_TYPE_UNPROCESSABLE: &str = "UNPROCESSABLE";
@@ -55,16 +55,18 @@ fn typed_mutation_error(error: &Value, provider: &str) -> Option<Error> {
 impl ApiClient {
     // see NGG-3416: mutations are POST; only NeverSent or Rejected deliveries
     // retry, an unconfirmed send is reported Uncertain.
-    pub(crate) async fn execute_github_mutation(
+    pub(crate) async fn execute_github_mutation<Q: GraphQLQuery>(
         &self,
-        mutation: &GitHubMutation,
-    ) -> Result<WriteOutcome<Value>> {
+        variables: Q::Variables,
+    ) -> Result<WriteOutcome<Q::ResponseData>> {
+        let body = Q::build_query(variables);
+        let operation = body.operation_name;
         if self.scope().instance().kind() != ProviderKind::GitHub {
             return Err(pre_send(invalid(MUTATION_NOT_GITHUB)));
         }
         let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[]).map_err(pre_send)?;
-        let bytes = serde_json::to_vec(&mutation.payload())
-            .map_err(|_| pre_send(invalid(MUTATION_NOT_ENCODABLE)))?;
+        let bytes =
+            serde_json::to_vec(&body).map_err(|_| pre_send(invalid(MUTATION_NOT_ENCODABLE)))?;
         if bytes.len() > MAX_REQUEST_BYTES {
             return Err(pre_send(invalid(MUTATION_TOO_LARGE)));
         }
@@ -87,7 +89,7 @@ impl ApiClient {
             return Ok(WriteOutcome::uncertain());
         }
         self.check_status(&url, &response).map_err(post_send)?;
-        let value = match self.decode_response(&response, &url, mutation.operation()) {
+        let value = match self.decode_response(&response, &url, operation) {
             Ok(value) => value,
             Err(error) => {
                 return Ok(WriteOutcome::Uncertain {
@@ -95,14 +97,12 @@ impl ApiClient {
                 });
             }
         };
-        if let Some(refusal) =
-            self.mutation_refusal(&value, &response.headers, mutation.operation())?
-        {
+        if let Some(refusal) = self.mutation_refusal(&value, &response.headers, operation)? {
             return Err(post_send(refusal));
         }
-        match value.get("data").and_then(|data| data.get(mutation.result_field())) {
-            Some(result) if result.is_object() => {
-                Ok(confirmed_outcome(result.clone(), attempted.post_commit_fault))
+        match serde_json::from_value::<Response<Q::ResponseData>>(value) {
+            Ok(Response { data: Some(data), .. }) => {
+                Ok(confirmed_outcome(data, attempted.post_commit_fault))
             }
             _ => Ok(WriteOutcome::Uncertain {
                 detail: format!("{UNCERTAIN_WRITE}: {MUTATION_RESULT_MISSING}"),

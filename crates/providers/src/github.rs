@@ -1818,9 +1818,9 @@ pub(crate) fn map_page<T>(
         visited_pages: page.visited_pages,
     })
 }
-pub(crate) fn map_write<T>(
-    outcome: WriteOutcome<Value>,
-    parse: impl FnOnce(&Value) -> Result<T>,
+pub(crate) fn map_write<D, T>(
+    outcome: WriteOutcome<D>,
+    parse: impl FnOnce(&D) -> Result<T>,
 ) -> Result<WriteOutcome<T>> {
     match outcome {
         WriteOutcome::Confirmed(value) => match parse(&value) {

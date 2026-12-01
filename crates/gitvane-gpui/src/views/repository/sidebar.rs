@@ -5,9 +5,8 @@ use gpui::{App, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
-    DropPlan, ManagementAction, ManagementModel, ManagementRefusal, RepositorySettingsTab,
-    SidebarKey, SidebarStep, SidebarStop, SidebarTarget, StashDropStep, SubtreeMode, sidebar_stops,
-    stash_index,
+    DropPlan, ManagementModel, ManagementRefusal, RepositorySettingsTab, SidebarKey, SidebarStep,
+    SidebarStop, SidebarTarget, StashDropStep, SubtreeMode, sidebar_stops, stash_index,
 };
 use crate::molecules::BranchDropWiring;
 use crate::organisms::{
@@ -72,22 +71,9 @@ impl RepositoryView {
                     entity.update(cx, |view, cx| view.step_stash_drop(step, row, cx))
                 }
             }),
-            fetch_all: Rc::new({
-                let entity = entity.clone();
-                move |cx: &mut App| entity.update(cx, |view, cx| view.fetch_all_remotes(cx))
-            }),
-            open_menu: Rc::new({
-                let entity = entity.clone();
-                move |position: Point<Pixels>, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.open_header_menu(position, cx))
-                }
-            }),
-            section_action: Rc::new({
-                let entity = entity.clone();
-                move |action: ManagementAction, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.management_action(action, cx))
-                }
-            }),
+            fetch_all: Self::view_action(&entity, Self::fetch_all_remotes),
+            open_menu: Self::bind(&entity, Self::open_header_menu),
+            section_action: Self::bind(&entity, Self::management_action),
             branch_drop: self.branch_drop_wiring(&entity),
         }
     }

@@ -31,6 +31,7 @@ use crate::molecules::{
     empty_state, hunk_header, hunk_stepper, image_compare, inspection_row, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
+use crate::organisms::{DetailIntent, IntentAction};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -80,7 +81,7 @@ pub struct DiffTools<'a> {
     pub blame: &'a BlameModel,
     pub inspection: &'a InspectionModel,
     pub inspection_scroll: &'a ScrollHandle,
-    pub on_navigate: &'a ChoiceAction<String>,
+    pub on_navigate: &'a IntentAction,
     pub on_whitespace: &'a FocusAction,
 }
 
@@ -644,7 +645,8 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
                 .iter()
                 .enumerate()
                 .map(|(offset, row)| {
-                    let navigate = click_with(tools.on_navigate, row.sha.clone());
+                    let navigate =
+                        click_with(tools.on_navigate, DetailIntent::Navigate(row.sha.clone()));
                     inspection_row(window.start + offset, row, navigate).into_any_element()
                 })
                 .collect();

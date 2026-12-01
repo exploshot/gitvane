@@ -36,10 +36,6 @@ const SUBMISSION_HEAD_CHANGED: &str = "provider review head changed before submi
 const SUBMISSION_ACTION_UNAVAILABLE: &str = "provider review action is unavailable";
 const NO_COLOR_ENV: &str = "NO_COLOR";
 const SGR_RESET: &str = "\u{1b}[0m";
-const ESCAPE: char = '\u{1b}';
-const SGR_INTRODUCER: char = '[';
-const SGR_FINAL: char = 'm';
-const SGR_SEPARATOR: char = ';';
 const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
 const SUBMISSION_CONFIRMATION_MAX_BYTES: usize = 262_144;
 
@@ -372,7 +368,7 @@ async fn run_read(
                 .iter()
                 .map(|line| {
                     if colour {
-                        format!("{}{SGR_RESET}", sanitize_keeping_sgr(&line.text))
+                        format!("{}{SGR_RESET}", line.text)
                     } else {
                         views::sanitize(&visible_text(&line.text))
                     }
@@ -387,36 +383,6 @@ async fn run_read(
             Err(Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() }.into())
         }
     }
-}
-
-fn split_sgr(segment: &str) -> Option<(&str, &str)> {
-    let body = segment.strip_prefix(SGR_INTRODUCER)?;
-    let (parameters, rest) = body.split_once(SGR_FINAL)?;
-    parameters
-        .chars()
-        .all(|character| character.is_ascii_digit() || character == SGR_SEPARATOR)
-        .then_some((parameters, rest))
-}
-
-fn sanitize_keeping_sgr(line: &str) -> String {
-    let mut segments = line.split(ESCAPE);
-    let mut safe = String::new();
-    if let Some(leading) = segments.next() {
-        safe.push_str(&views::sanitize(leading));
-    }
-    for segment in segments {
-        match split_sgr(segment) {
-            Some((parameters, rest)) => {
-                safe.push(ESCAPE);
-                safe.push(SGR_INTRODUCER);
-                safe.push_str(parameters);
-                safe.push(SGR_FINAL);
-                safe.push_str(&views::sanitize(rest));
-            }
-            None => safe.push_str(&views::sanitize(&format!("{ESCAPE}{segment}"))),
-        }
-    }
-    safe
 }
 
 async fn run_with_service(

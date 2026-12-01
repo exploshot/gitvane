@@ -365,9 +365,17 @@ fn truncate_to_cap(bytes: Vec<u8>, cap: usize) -> (Vec<u8>, bool) {
     (truncated, true)
 }
 
+pub fn is_bidi_control(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 fn is_stripped_control(character: char) -> bool {
     let code = character as u32;
-    character == DELETE_CONTROL
+    is_bidi_control(character)
+        || character == DELETE_CONTROL
         || (code < ' ' as u32 && character != '\n' && character != '\t')
         || (C1_CONTROL_LOW..=C1_CONTROL_HIGH).contains(&code)
 }

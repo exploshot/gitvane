@@ -1,3 +1,4 @@
+use providers::contract::dto::is_bidi_control;
 use shared_errors::Error;
 use std::io::{self, Write};
 
@@ -9,16 +10,7 @@ pub fn terminal_safe(output: &str) -> String {
     for character in output.chars() {
         if character == '\n' || character == '\t' {
             safe.push(character);
-        } else if character.is_control()
-            || matches!(
-                character,
-                '\u{061c}'
-                    | '\u{200e}'
-                    | '\u{200f}'
-                    | '\u{202a}'..='\u{202e}'
-                    | '\u{2066}'..='\u{2069}'
-            )
-        {
+        } else if character.is_control() || is_bidi_control(character) {
             safe.extend(character.escape_default());
         } else {
             safe.push(character);

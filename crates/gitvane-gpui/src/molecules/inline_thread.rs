@@ -5,23 +5,31 @@ use crate::atoms::{
     ActionHandler, BadgeTone, IconName, action_click, badge, diff_line, icon, meta_text, pressable,
 };
 use crate::copy;
-use crate::element_ids::{diff_thread_body_id, diff_thread_full_id, diff_thread_id};
-use crate::model::{Emphasis, ReviewThreadState, ThreadBlock, ThreadSlot, hunk_tail};
-use crate::molecules::comment_body;
+use crate::element_ids::{diff_thread_full_id, diff_thread_id};
+use crate::model::{
+    CommentPromptKind, CommentRef, Emphasis, ReviewThreadState, ThreadBlock, ThreadSlot, hunk_tail,
+};
+use crate::molecules::thread_comment::{ThreadFace, row};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
+use shared_types::provider::{ProviderMinimizeClassifier, ProviderReaction};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadIntent {
     Toggle(usize),
     ShowFull(usize),
+    Reply(usize),
+    Resolve(usize),
+    Expand(CommentRef),
+    React(CommentRef, ProviderReaction),
+    Edit(CommentRef),
+    Ask(CommentRef, CommentPromptKind),
+    Dismiss,
+    Delete(CommentRef),
+    Minimize(CommentRef, ProviderMinimizeClassifier),
 }
 
 pub type ThreadAction = ActionHandler<ThreadIntent>;
-
-fn row() -> Div {
-    h_flex().h(px(theme::DIFF_ROW_HEIGHT_PX)).items_center().gap_2().px_2()
-}
 
 fn clickable(
     content: Div,
@@ -120,21 +128,14 @@ pub fn inline_thread(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> D
     let palette = theme::palette();
     let mut body = v_flex().w_full().child(header(block, on_intent));
     if block.open {
-        body = body.children(hunk_rows(block));
-        for (index, comment) in block.thread.comments.iter().enumerate() {
-            body = body
-                .child(
-                    row()
-                        .child(meta_text(comment.author.clone()))
-                        .child(meta_text(comment.created_at.clone())),
-                )
-                .child(
-                    div().px_2().pl(px(theme::INLINE_THREAD_INDENT_PX)).child(comment_body(
-                        diff_thread_body_id(block.id, index),
-                        &comment.segments,
-                    )),
-                );
-        }
+        let face = ThreadFace {
+            side_pane: false,
+            id: block.id,
+            thread: &block.thread,
+            display: &block.view,
+            on_intent,
+        };
+        body = body.children(hunk_rows(block)).children(face.comments());
     }
     body.bg(rgb(palette.surface))
 }

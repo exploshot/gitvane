@@ -1,10 +1,12 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use gpui::SharedString;
 use shared_types::provider::{ProviderReviewComment, ProviderThreadSubject};
 use shared_types::{DiffLineOrigin, DiffSide};
 
-use crate::model::{BodySegment, ReviewThread, ReviewThreadComment, ReviewThreadState, diff_text};
+use crate::model::{
+    BodySegment, CommentPromptKind, ReviewThread, ReviewThreadComment, ThreadDisplay, diff_text,
+};
 use crate::theme;
 
 pub const HUNK_LINE_LIMIT: usize = 500;
@@ -140,10 +142,6 @@ pub fn hunk_tail(lines: &[HunkLine]) -> &[HunkLine] {
     lines.split_at(lines.len().saturating_sub(theme::INLINE_THREAD_HUNK_ROWS)).1
 }
 
-pub fn is_open(thread: &ReviewThread, id: usize, flipped: &BTreeSet<usize>) -> bool {
-    (thread.state != ReviewThreadState::Resolved) != flipped.contains(&id)
-}
-
 fn segment_rows(segment: &BodySegment, wrap_chars: usize) -> usize {
     match segment {
         BodySegment::Markdown(text) => {
@@ -155,8 +153,20 @@ fn segment_rows(segment: &BodySegment, wrap_chars: usize) -> usize {
     }
 }
 
-fn comment_rows(comment: &ReviewThreadComment, wrap_chars: usize) -> usize {
+fn comment_rows(
+    comment: &ReviewThreadComment,
+    wrap_chars: usize,
+    display: &ThreadDisplay,
+    index: usize,
+) -> usize {
+    if comment.is_minimized() && !display.expanded.contains(&index) {
+        return theme::INLINE_THREAD_COLLAPSED_COMMENT_ROWS;
+    }
+    let prompt_rows = usize::from(display.prompt_for(index) == Some(CommentPromptKind::Minimize))
+        * theme::INLINE_THREAD_MINIMIZE_PROMPT_EXTRA_ROWS;
     theme::INLINE_THREAD_COMMENT_CHROME_ROWS
+        + prompt_rows
+        + comment.control_rows()
         + comment.segments.iter().map(|segment| segment_rows(segment, wrap_chars)).sum::<usize>()
 }
 
@@ -165,14 +175,19 @@ pub fn estimated_rows(
     grouped: bool,
     open: bool,
     wrap_chars: usize,
+    display: &ThreadDisplay,
 ) -> usize {
     if !open {
         return theme::INLINE_THREAD_HEADER_ROWS;
     }
     let hunk = thread.hunk.iter().filter(|_| grouped).flat_map(|lines| hunk_tail(lines)).count();
-    let comments: usize =
-        thread.comments.iter().map(|comment| comment_rows(comment, wrap_chars)).sum();
-    theme::INLINE_THREAD_HEADER_ROWS + hunk + comments
+    let comments: usize = thread
+        .comments
+        .iter()
+        .enumerate()
+        .map(|(index, comment)| comment_rows(comment, wrap_chars, display, index))
+        .sum();
+    theme::INLINE_THREAD_HEADER_ROWS + hunk + comments + thread.control_rows()
 }
 
 pub fn block_rows(estimated: usize) -> usize {

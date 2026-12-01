@@ -1,10 +1,10 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use shared_types::{DiffFile, DiffSide};
 
-use crate::model::thread_anchor::{block_rows, estimated_rows, is_open};
-use crate::model::{DiffRow, ReviewThread, ThreadSlot};
+use crate::model::thread_anchor::{block_rows, estimated_rows};
+use crate::model::{DiffRow, ReviewThread, ThreadDisplay, ThreadSlot, ThreadUi};
 use crate::theme;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -15,6 +15,7 @@ pub struct ThreadBlock {
     pub grouped: bool,
     pub rows: usize,
     pub truncated: bool,
+    pub view: ThreadDisplay,
 }
 
 #[derive(Default)]
@@ -76,10 +77,11 @@ fn block(
     thread: &ReviewThread,
     grouped: bool,
     wrap_chars: usize,
-    flipped: &BTreeSet<usize>,
+    ui: &ThreadUi,
 ) -> Arc<ThreadBlock> {
-    let open = is_open(thread, id, flipped);
-    let estimated = estimated_rows(thread, grouped, open, wrap_chars);
+    let open = ui.is_open(thread, id);
+    let view = ui.view(id);
+    let estimated = estimated_rows(thread, grouped, open, wrap_chars, &view);
     Arc::new(ThreadBlock {
         id,
         thread: thread.clone(),
@@ -87,24 +89,16 @@ fn block(
         grouped,
         rows: block_rows(estimated),
         truncated: estimated > block_rows(estimated),
+        view,
     })
 }
 
-pub fn card_thread_block(
-    id: usize,
-    thread: &ReviewThread,
-    flipped: &BTreeSet<usize>,
-) -> Arc<ThreadBlock> {
-    block(id, thread, false, theme::INLINE_THREAD_CARD_WRAP_CHARS, flipped)
+pub fn card_thread_block(id: usize, thread: &ReviewThread, ui: &ThreadUi) -> Arc<ThreadBlock> {
+    block(id, thread, false, theme::INLINE_THREAD_CARD_WRAP_CHARS, ui)
 }
 
 impl Placement {
-    fn of(
-        rows: &[DiffRow],
-        files: &[DiffFile],
-        threads: &[ReviewThread],
-        flipped: &BTreeSet<usize>,
-    ) -> Self {
+    fn of(rows: &[DiffRow], files: &[DiffFile], threads: &[ReviewThread], ui: &ThreadUi) -> Self {
         let index = LineIndex::of(rows);
         let mut placement = Self::default();
         for (id, thread) in threads.iter().enumerate() {
@@ -125,7 +119,7 @@ impl Placement {
                 },
             };
             let grouped = target == Target::Outdated;
-            let placed = block(id, thread, grouped, theme::INLINE_THREAD_WRAP_CHARS, flipped);
+            let placed = block(id, thread, grouped, theme::INLINE_THREAD_WRAP_CHARS, ui);
             match target {
                 Target::Top => placement.top.entry(file).or_default().push(placed),
                 Target::Row(row) => placement.inline.entry(row).or_default().push(placed),
@@ -156,12 +150,12 @@ pub fn weave_threads(
     rows: Vec<DiffRow>,
     files: &[DiffFile],
     threads: &[ReviewThread],
-    flipped: &BTreeSet<usize>,
+    ui: &ThreadUi,
 ) -> Vec<DiffRow> {
     if threads.is_empty() {
         return rows;
     }
-    let placement = Placement::of(&rows, files, threads, flipped);
+    let placement = Placement::of(&rows, files, threads, ui);
     let mut woven = Vec::with_capacity(rows.len());
     let mut file = 0;
     for (position, row) in rows.into_iter().enumerate() {

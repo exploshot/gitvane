@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge,
-    meta_text, pressable, section_title, text_action,
+    BadgeTone, ButtonKind, IconName, TooltipExt, action_click, badge, button, count_badge,
+    icon_badge, meta_text, pressable, section_title, text_action, toned_bar,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -13,9 +13,10 @@ use crate::element_ids::{
     REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
-    REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id, review_check_id, review_check_rerun_id,
-    review_group_file_id, review_group_id, review_pending_body_id, review_pending_delete_id,
-    review_pending_edit_id, review_pending_recovery_id, review_stack_layer_id, review_thread_id,
+    REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id, review_check_browser_id, review_check_id,
+    review_check_jump_id, review_check_open_log_id, review_check_rerun_id, review_group_file_id,
+    review_group_id, review_pending_body_id, review_pending_delete_id, review_pending_edit_id,
+    review_pending_recovery_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, GroupFile,
@@ -27,8 +28,8 @@ use crate::molecules::{
     CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row, empty_state,
     icon_empty_state, ownership_section, plain_comment_body,
 };
-use crate::organisms::ci_insights_content;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
+use crate::organisms::{ci_insights_content, danger_tint_panel};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -70,7 +71,10 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
             (REVIEW_SIDE_TAB_ANALYSIS_ID, copy::REVIEW_SIDE_TAB_ANALYSIS, None)
         }
     };
-    CentreTabView { id, label, count, selected: props.tab == tab }
+    let tone = (tab == ReviewSideTab::Checks
+        && props.checks.iter().any(|check| check.state == ReviewCheckState::Failed))
+    .then_some(BadgeTone::Danger);
+    CentreTabView { id, label, count, tone, selected: props.tab == tab }
 }
 
 fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
@@ -242,55 +246,98 @@ pub(super) fn check_badge(state: ReviewCheckState) -> Div {
     }
 }
 
-fn check_title(state: ReviewCheckState) -> &'static str {
-    match state {
-        ReviewCheckState::Failed => copy::REVIEW_CHECK_FAILED,
-        ReviewCheckState::Running => copy::REVIEW_CHECK_RUNNING,
-        ReviewCheckState::Passed => copy::REVIEW_CHECK_PASSED,
-        ReviewCheckState::Skipped => copy::REVIEW_CHECK_NEUTRAL,
-    }
-}
-
-fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> AnyElement {
-    let row = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(check_badge(check.state))
-        .child(div().flex_1().min_w_0().truncate().child(check.name.clone()))
-        .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
-        .children(check.workflow.clone().map(meta_text));
-    match &check.job_id {
-        Some(job_id) => div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(pressable(
-                row.flex_1().min_w_0(),
-                review_check_id(index),
+fn check_actions(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> Vec<AnyElement> {
+    match (&check.job_id, check.state) {
+        (Some(job_id), ReviewCheckState::Failed) => [
+            text_action(
+                review_check_open_log_id(index),
+                copy::REVIEW_CHECK_OPEN_LOG,
                 true,
                 action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
-            ))
-            .children((check.state == ReviewCheckState::Failed).then(|| {
-                text_action(
-                    review_check_rerun_id(index),
-                    copy::REVIEW_CHECK_RERUN,
-                    true,
-                    action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
-                )
-            }))
+            )
             .into_any_element(),
-        None => row
-            .children(check.url.clone().map(|url| {
+            text_action(
+                review_check_jump_id(index),
+                copy::REVIEW_CHECK_JUMP_TO_ERROR,
+                true,
+                action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+            )
+            .into_any_element(),
+        ]
+        .into_iter()
+        .chain(Some(
+            text_action(
+                review_check_rerun_id(index),
+                copy::REVIEW_CHECK_RERUN,
+                true,
+                action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
+            )
+            .into_any_element(),
+        ))
+        .collect(),
+        (Some(_), _) => Vec::new(),
+        (None, _) => check
+            .url
+            .clone()
+            .map(|url| {
                 text_action(
                     review_check_browser_id(index),
                     copy::REPO_PR_OPEN_BROWSER,
                     true,
                     action_click(on_action, ReviewAction::OpenCheckUrl(url)),
                 )
-            }))
-            .into_any_element(),
+                .into_any_element()
+            })
+            .into_iter()
+            .collect(),
     }
+}
+
+fn check_bar_row(index: usize, check: &ReviewCheck) -> Option<AnyElement> {
+    let bar = check.bar.as_ref()?;
+    let palette = theme::palette();
+    let color = if check.state == ReviewCheckState::Failed {
+        palette.danger
+    } else {
+        palette.control_border
+    };
+    Some(
+        toned_bar(bar.percent, color)
+            .id(review_check_bar_id(index))
+            .hint(bar.hint.clone())
+            .into_any_element(),
+    )
+}
+
+fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> AnyElement {
+    let failed = check.state == ReviewCheckState::Failed;
+    let head = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(check_badge(check.state))
+        .child(div().flex_1().min_w_0().truncate().child(check.name.clone()))
+        .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
+        .children(check.workflow.clone().map(meta_text))
+        .children(check.duration.label().map(meta_text));
+    let head = match (&check.job_id, failed) {
+        (Some(job_id), false) => pressable(
+            head,
+            review_check_id(index),
+            true,
+            action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+        )
+        .into_any_element(),
+        _ => head.into_any_element(),
+    };
+    let actions = check_actions(index, check, on_action);
+    let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1() };
+    row.child(head)
+        .children(check_bar_row(index, check))
+        .children(
+            (!actions.is_empty()).then(|| div().flex().items_center().gap_3().children(actions)),
+        )
+        .into_any_element()
 }
 
 fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
@@ -304,22 +351,14 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         } else {
             copy::REVIEW_CHECKS_EMPTY
         };
-        return body.child(empty_state(line, None, REVIEW_CHECKS_EMPTY_SELECTOR)).children(trends);
+        return body
+            .child(icon_empty_state(IconName::CircleDot, line, REVIEW_CHECKS_EMPTY_SELECTOR))
+            .children(trends);
     }
-    let grouped = ReviewCheckState::ORDERED.iter().fold(body, |body, state| {
-        let members: Vec<(usize, &ReviewCheck)> =
-            props.checks.iter().enumerate().filter(|(_, check)| check.state == *state).collect();
-        if members.is_empty() {
-            return body;
-        }
-        body.child(
-            v_flex()
-                .gap_2()
-                .child(group_header(check_title(*state), members.len()))
-                .children(members.iter().map(|(index, check)| check_row(*index, check, on_action))),
-        )
-    });
-    grouped.children(trends)
+    body.child(v_flex().gap_2().children(
+        props.checks.iter().enumerate().map(|(index, check)| check_row(index, check, on_action)),
+    ))
+    .children(trends)
 }
 
 fn intent_section(intent: &ReviewIntent) -> Div {

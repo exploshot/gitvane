@@ -37,6 +37,11 @@ pub const REVIEW_THREAD_REVEAL_FAILED: &str = "Could not show the commented file
 pub const REVIEW_CHECK_OPEN_FAILED: &str = "Could not open the check in the browser";
 pub const REVIEW_CHECK_RERUN: &str = "Re-run";
 pub const REVIEW_CHECK_OUTDATED: &str = "Outdated";
+pub const REVIEW_CHECK_OPEN_LOG: &str = "Open log";
+pub const REVIEW_CHECK_JUMP_TO_ERROR: &str = "Jump to error";
+pub fn review_check_bar_hint(duration: &str, longest: &str) -> String {
+    format!("{duration} of {longest} longest job")
+}
 pub const REVIEW_SIDE_TAB_ANALYSIS: &str = "Analysis";
 pub const REVIEW_ANALYSIS_INTENT: &str = "Intent";
 pub const REVIEW_ANALYSIS_GROUPS: &str = "Change groups";

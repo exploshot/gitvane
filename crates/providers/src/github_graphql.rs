@@ -5,7 +5,10 @@ use crate::github_mutations::{
     PullRequestReviewState, ReactionContent,
 };
 
+type BigInt = String;
+type DateTime = String;
 type GitObjectID = String;
+type URI = String;
 
 pub(crate) trait ReadQuery: GraphQLQuery {}
 

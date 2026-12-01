@@ -103,6 +103,8 @@ jobs:
       DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
 
       - name: Join tailnet
         id: tailnet_join
@@ -181,6 +183,8 @@ jobs:
       SHORT_SHA_LENGTH: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
 
       - name: Join tailnet
         id: tailnet_join

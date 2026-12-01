@@ -1365,9 +1365,9 @@ impl ApiClient {
         let payload = serde_json::to_value(&body).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
         let response = self.execute_graphql(url, payload, body.operation_name).await?;
         serde_json::from_value::<Response<Q::ResponseData>>(response.value)
-            .ok()
-            .and_then(|parsed| parsed.data)
-            .ok_or_else(|| invalid("provider response could not be decoded"))
+            .map_err(|_| invalid(RESPONSE_NOT_DECODABLE))?
+            .data
+            .ok_or_else(|| invalid(RESPONSE_NOT_DECODABLE))
     }
 
     pub(crate) async fn execute_gitlab_base_refs(

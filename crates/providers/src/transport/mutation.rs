@@ -108,8 +108,8 @@ impl ApiClient {
             Ok(_) => Ok(WriteOutcome::Uncertain {
                 detail: format!("{UNCERTAIN_WRITE}: {MUTATION_RESULT_MISSING}"),
             }),
-            Err(error) => Ok(WriteOutcome::Uncertain {
-                detail: format!("{UNCERTAIN_WRITE}: {MUTATION_RESULT_UNDECODABLE}: {error}"),
+            Err(_) => Ok(WriteOutcome::Uncertain {
+                detail: format!("{UNCERTAIN_WRITE}: {MUTATION_RESULT_UNDECODABLE}"),
             }),
         }
     }

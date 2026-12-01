@@ -535,16 +535,17 @@ impl ProviderReviewModel {
     pub fn fail(&mut self, generation: u64) -> bool {
         let admitted = self.gate.admits(generation);
         self.failed = self.failed || admitted;
+        if admitted {
+            self.threads_status = ReviewThreadsStatus::Failed;
+        }
         admitted
     }
 
-    pub fn apply_comments(&mut self, generation: u64, page: &ProviderCommentPage) -> bool {
-        let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
-            return false;
-        };
-        self.threads = thread_rows(&page.items, &request.head_oid);
-        self.threads_status = ReviewThreadsStatus::Loaded;
-        true
+    pub fn apply_comments(&mut self, generation: u64, page: &ProviderCommentPage) {
+        if let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) {
+            self.threads = thread_rows(&page.items, &request.head_oid);
+            self.threads_status = ReviewThreadsStatus::Loaded;
+        }
     }
 
     pub fn fail_comments(&mut self, generation: u64) -> bool {

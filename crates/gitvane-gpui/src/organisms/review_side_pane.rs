@@ -176,14 +176,20 @@ fn collapsed_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler
 
 fn threads_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let body = v_flex().gap_3().p_3();
-    let notice = match props.threads_status {
-        ReviewThreadsStatus::Loading => Some(copy::REVIEW_THREADS_LOADING),
-        ReviewThreadsStatus::Failed => Some(copy::REVIEW_THREADS_UNAVAILABLE),
-        ReviewThreadsStatus::Loaded if props.threads.is_empty() => Some(copy::REVIEW_THREADS_EMPTY),
-        ReviewThreadsStatus::Loaded => None,
-    };
-    if let Some(notice) = notice {
-        return body.child(empty_state(notice, None, REVIEW_THREADS_EMPTY_SELECTOR));
+    match props.threads_status {
+        ReviewThreadsStatus::Loading => {
+            return body
+                .child(super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES));
+        }
+        ReviewThreadsStatus::Failed => return body,
+        ReviewThreadsStatus::Loaded if props.threads.is_empty() => {
+            return body.child(empty_state(
+                copy::REVIEW_THREADS_EMPTY,
+                None,
+                REVIEW_THREADS_EMPTY_SELECTOR,
+            ));
+        }
+        ReviewThreadsStatus::Loaded => {}
     }
     ReviewThreadState::ORDERED.iter().fold(body, |body, state| {
         let members: Vec<(usize, &ReviewThread)> =

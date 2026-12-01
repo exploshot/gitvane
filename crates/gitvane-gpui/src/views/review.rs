@@ -646,9 +646,7 @@ impl ReviewView {
             loading,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(page) => {
-                    view.model.apply_comments(generation, &page);
-                }
+                Ok(page) => view.model.apply_comments(generation, &page),
                 Err(error) => {
                     if view.model.fail_comments(generation) {
                         view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);

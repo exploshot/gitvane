@@ -64,7 +64,7 @@ impl GithubAdapter {
         let mut path = base.to_vec();
         path.extend(["pulls".into(), number_segment, "comments".into()]);
         let comments = self.collect_pages(&path, parse_rest_comment).await?;
-        Ok(group_rest_threads(comments))
+        group_rest_threads(comments)
     }
 
     async fn graphql_review_threads(
@@ -208,27 +208,32 @@ fn parse_rest_comment(value: &Value) -> Result<(ReviewComment, Option<u64>)> {
     Ok((parse_comment(value)?, wire::optional_count(value, "in_reply_to_id")?))
 }
 
-fn group_rest_threads(comments: Vec<(ReviewComment, Option<u64>)>) -> Vec<ReviewThread> {
+fn group_rest_threads(comments: Vec<(ReviewComment, Option<u64>)>) -> Result<Vec<ReviewThread>> {
     let mut threads: Vec<ReviewThread> = Vec::new();
     let mut thread_of_comment: HashMap<String, usize> = HashMap::new();
     for (comment, parent) in comments {
-        let host = parent.and_then(|id| thread_of_comment.get(&id.to_string()).copied());
-        let index = match host {
+        let id = comment.id.clone();
+        let host = parent.and_then(|parent_id| thread_of_comment.get(&parent_id.to_string()));
+        let index = match host.copied() {
             Some(index) => {
-                threads[index].comments.push(comment.clone());
+                threads
+                    .get_mut(index)
+                    .ok_or_else(|| wire::rejected("review thread"))?
+                    .comments
+                    .push(comment);
                 index
             }
             None => {
                 threads.push(ReviewThread {
-                    id: comment.id.clone(),
+                    id: id.clone(),
                     resolved: false,
                     anchor: comment.anchor.clone(),
-                    comments: vec![comment.clone()],
+                    comments: vec![comment],
                 });
                 threads.len() - 1
             }
         };
-        thread_of_comment.insert(comment.id, index);
+        thread_of_comment.insert(id, index);
     }
-    threads
+    Ok(threads)
 }

@@ -896,15 +896,19 @@ pub async fn get_provider_review_impl(
     repository: ProviderRepository,
     number: u64,
 ) -> Result<ProviderReviewDetail, Error> {
-    provider_review_detail(source, repository, number, true).await
-}
-
-pub async fn get_provider_review_overview_impl(
-    source: &impl ProviderCommandSource,
-    repository: ProviderRepository,
-    number: u64,
-) -> Result<ProviderReviewDetail, Error> {
-    provider_review_detail(source, repository, number, false).await
+    let (overview, comments) = tokio::join!(
+        get_provider_review_overview_impl(source, repository.clone(), number),
+        load_provider_review_comments_impl(source, repository, number),
+    );
+    let mut detail = overview?;
+    match comments {
+        Ok(page) => detail.comments = page,
+        Err(error) => detail.diagnostics.push(ProviderReviewDiagnostic {
+            kind: ProviderReviewDiagnosticKind::Comments,
+            message: error.to_string(),
+        }),
+    }
+    Ok(detail)
 }
 
 pub async fn load_provider_review_comments_impl(
@@ -916,26 +920,18 @@ pub async fn load_provider_review_comments_impl(
     connection.comments(&repository, number, PageCursor::First).await
 }
 
-async fn provider_review_detail(
+pub async fn get_provider_review_overview_impl(
     source: &impl ProviderCommandSource,
     repository: ProviderRepository,
     number: u64,
-    with_comments: bool,
 ) -> Result<ProviderReviewDetail, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
     let request = connection.request(&repository, number).await?;
     if request.number != number {
         return Err(invalid(REVIEW_DETAIL_NUMBER_INVALID));
     }
-    let (files, comments, checks, statuses) = tokio::join!(
+    let (files, checks, statuses) = tokio::join!(
         connection.files(&repository, number, PageCursor::First),
-        async {
-            if with_comments {
-                connection.comments(&repository, number, PageCursor::First).await
-            } else {
-                Ok(ProviderCommentPage { items: Vec::new(), next_cursor: None })
-            }
-        },
         connection.checks(&repository, &request, PageCursor::First, false),
         connection.checks(&repository, &request, PageCursor::First, true),
     );
@@ -948,16 +944,6 @@ async fn provider_review_detail(
                 message: error.to_string(),
             });
             ProviderFilePage { items: Vec::new(), next_cursor: None }
-        }
-    };
-    let comments = match comments {
-        Ok(page) => page,
-        Err(error) => {
-            diagnostics.push(ProviderReviewDiagnostic {
-                kind: ProviderReviewDiagnosticKind::Comments,
-                message: error.to_string(),
-            });
-            ProviderCommentPage { items: Vec::new(), next_cursor: None }
         }
     };
     let checks = match checks {
@@ -1038,7 +1024,7 @@ async fn provider_review_detail(
     Ok(ProviderReviewDetail {
         request: request_dto(request),
         files,
-        comments,
+        comments: ProviderCommentPage { items: Vec::new(), next_cursor: None },
         checks,
         statuses,
         actions,

@@ -975,17 +975,26 @@ fn labelled_candidates(option: FacetKey, rows: &[&PullRequestRowView]) -> Vec<(S
     }
 }
 
-fn without_value(input: &str, term: &QueryTerm, position: usize) -> Option<String> {
-    let span = term.value_spans.get(position)?;
-    if term.values.len() == 1 {
-        return Some(splice_token(input, term.span.clone(), "")?.query);
-    }
-    let removal = match position.checked_sub(1).and_then(|previous| term.value_spans.get(previous))
-    {
-        Some(previous) => previous.end..span.end,
-        None => span.start..term.value_spans.get(1)?.start,
+fn token_value(value: &str) -> String {
+    if is_plain_value(value) { value.to_owned() } else { format!("{QUOTE}{value}{QUOTE}") }
+}
+
+fn without_value(input: &str, term: &QueryTerm, value: &str) -> Option<String> {
+    let mut remaining: Vec<&str> =
+        term.values.iter().map(String::as_str).filter(|held| *held != value).collect();
+    remaining.sort_by_key(|held| !is_plain_value(held));
+    let fix = if remaining.is_empty() {
+        String::new()
+    } else {
+        let values: Vec<String> = remaining.into_iter().map(token_value).collect();
+        let negation: String = term.negated.then_some(NEGATION_PREFIX).into_iter().collect();
+        format!(
+            "{negation}{}{KEY_SEPARATOR}{}",
+            term.name,
+            values.join(&VALUE_SEPARATOR.to_string())
+        )
     };
-    Some(format!("{}{}", input.get(..removal.start)?, input.get(removal.end..)?))
+    Some(splice_token(input, term.span.clone(), &fix)?.query)
 }
 
 impl PrListQuery {
@@ -1059,18 +1068,26 @@ impl PrListQuery {
                 append_token(&applied, option.name, value)
             });
         }
-        let holders: Vec<(&QueryTerm, usize)> = named
-            .into_iter()
-            .filter(|term| term.validity == Validity::Valid)
-            .filter_map(|term| {
-                term.values.iter().position(|held| held == value).map(|position| (term, position))
-            })
-            .collect();
+        let holders_of = |negated: bool| -> Vec<&QueryTerm> {
+            self.terms
+                .iter()
+                .filter(|term| {
+                    term.key == option.key
+                        && term.negated == negated
+                        && term.validity == Validity::Valid
+                        && term.values.iter().any(|held| held == value)
+                })
+                .collect()
+        };
+        let mut holders = holders_of(false);
+        if holders.is_empty() {
+            holders = holders_of(true);
+        }
         if holders.is_empty() {
             return Some(append_token(input, option.name, value));
         }
-        for (term, position) in holders.into_iter().rev() {
-            applied = without_value(&applied, term, position)?;
+        for term in holders.into_iter().rev() {
+            applied = without_value(&applied, term, value)?;
         }
         Some(applied)
     }

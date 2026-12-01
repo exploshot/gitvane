@@ -13,14 +13,22 @@ fn track() -> Div {
         .bg(rgb(theme::palette().border))
 }
 
-fn fill(fraction: f32) -> Div {
-    div().h_full().w(relative(fraction)).rounded_full().bg(rgb(theme::palette().accent))
+fn fill(fraction: f32, color: u32) -> Div {
+    div().h_full().w(relative(fraction)).rounded_full().bg(rgb(color))
+}
+
+fn percent_fraction(percent: u8) -> f32 {
+    f32::from(percent) / theme::PROGRESS_FULL_PERCENT
 }
 
 pub fn progress_bar(percent: u8) -> Div {
-    track().child(fill(f32::from(percent) / theme::PROGRESS_FULL_PERCENT))
+    toned_bar(percent, theme::palette().accent)
+}
+
+pub fn toned_bar(percent: u8, color: u32) -> Div {
+    track().child(fill(percent_fraction(percent), color))
 }
 
 pub fn progress_bar_indeterminate() -> Div {
-    track().child(fill(theme::PROGRESS_INDETERMINATE_FRACTION))
+    track().child(fill(theme::PROGRESS_INDETERMINATE_FRACTION, theme::palette().accent))
 }

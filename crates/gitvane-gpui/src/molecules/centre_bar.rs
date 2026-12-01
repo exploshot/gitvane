@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, px, rgb};
 
-use crate::atoms::{TooltipExt, compact_tab, pressable};
+use crate::atoms::{BadgeTone, TooltipExt, compact_tab, pressable};
 use crate::copy;
 use crate::element_ids::CENTRE_BAR_SELECTOR;
 use crate::theme;
@@ -11,6 +11,7 @@ pub struct CentreTabView {
     pub id: &'static str,
     pub label: &'static str,
     pub count: Option<usize>,
+    pub tone: Option<BadgeTone>,
     pub selected: bool,
 }
 
@@ -25,10 +26,12 @@ pub fn centre_tab(
     };
     let selector = tab.id;
     let label = div().child(SharedString::from(tab.label));
+    let count_color = match tab.tone {
+        Some(tone) => tone.color(),
+        None => theme::palette().text_muted,
+    };
     let count = tab.count.map(|count| {
-        div()
-            .text_color(rgb(theme::palette().text_muted))
-            .child(SharedString::from(count.to_string()))
+        div().text_color(rgb(count_color)).child(SharedString::from(count.to_string()))
     });
     pressable(
         compact_tab(div().debug_selector(move || selector.to_owned()), tab.selected)

@@ -1467,6 +1467,7 @@ impl RepositoryView {
                         id: part.id(),
                         label: part.label(),
                         count: None,
+                        tone: None,
                         selected: preview.part() == part,
                     },
                     cx.listener(move |this, _: &ClickEvent, _, cx| {

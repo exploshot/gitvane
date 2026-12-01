@@ -8,11 +8,22 @@ use crate::model::{Emphasis, diff_text};
 use crate::theme;
 use gpui_base::v_flex;
 
-pub fn suggestion_block(suggested: &[String]) -> Div {
+pub fn suggestion_block(original: &[String], suggested: &[String]) -> Div {
     let palette = theme::palette();
     let emphasis = Emphasis::default();
+    let line_row = |line: &String, origin: DiffLineOrigin| {
+        diff_line(
+            &[None],
+            Some(origin),
+            false,
+            SharedString::from(diff_text(line).into_owned()),
+            &emphasis,
+        )
+    };
+    let removed = original.iter().map(|line| line_row(line, DiffLineOrigin::Deletion));
+    let added = suggested.iter().map(|line| line_row(line, DiffLineOrigin::Addition));
     let body = if suggested.is_empty() {
-        v_flex().child(
+        v_flex().children(removed).child(
             div()
                 .px_2()
                 .py_1()
@@ -21,15 +32,7 @@ pub fn suggestion_block(suggested: &[String]) -> Div {
                 .child(copy::REVIEW_SUGGESTION_REMOVES_LINES),
         )
     } else {
-        v_flex().children(suggested.iter().map(|line| {
-            diff_line(
-                &[None],
-                Some(DiffLineOrigin::Addition),
-                false,
-                SharedString::from(diff_text(line).into_owned()),
-                &emphasis,
-            )
-        }))
+        v_flex().children(removed).children(added)
     };
     v_flex()
         .border_1()

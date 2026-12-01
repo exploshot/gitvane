@@ -4,10 +4,13 @@ pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull reques
 pub const REVIEW_CHECKS_EMPTY: &str = "No checks were reported for this pull request";
 pub const REVIEW_CHECKS_UNAVAILABLE: &str = "The provider did not return checks";
 pub const REVIEW_THREADS_UNRESOLVED: &str = "Unresolved";
+pub const DIFF_THREAD_SHOW_FULL: &str = "Show full thread";
 pub const REVIEW_THREADS_RESOLVED: &str = "Resolved";
 pub const REVIEW_THREADS_OUTDATED: &str = "Outdated";
 pub const REVIEW_THREADS_CONVERSATION: &str = "Pull request comments";
 pub const REVIEW_THREAD_GENERAL: &str = "General comment";
+pub const DIFF_OUTDATED_THREADS: &str = "Outdated comments";
+pub const DIFF_THREAD_FILE_LEVEL: &str = "File comment";
 pub const REVIEW_CHECK_FAILED: &str = "Failed";
 pub const REVIEW_CHECK_RUNNING: &str = "Running";
 pub const REVIEW_CHECK_PASSED: &str = "Passed";
@@ -38,6 +41,14 @@ pub fn review_thread_location(path: &str, line: Option<u64>) -> String {
         Some(line) => format!("{path}:{line}"),
         None => path.to_owned(),
     }
+}
+
+pub fn diff_thread_range(start: u32, end: u32) -> String {
+    format!("Lines {start}-{end}")
+}
+
+pub fn diff_outdated_heading(count: usize) -> String {
+    format!("{DIFF_OUTDATED_THREADS} ({count})")
 }
 
 pub fn review_thread_file_missing(path: &str) -> String {

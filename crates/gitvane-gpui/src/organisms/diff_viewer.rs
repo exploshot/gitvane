@@ -27,8 +27,9 @@ use crate::model::{
     InspectionModel, InspectionStatus, LineAnchor, LineToken,
 };
 use crate::molecules::{
-    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, blame_cell, context_gap,
-    empty_state, hunk_header, hunk_stepper, image_compare, inspection_row, segmented_control,
+    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
+    context_gap, empty_state, hunk_header, hunk_stepper, image_compare, inline_thread,
+    inspection_row, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
@@ -101,6 +102,7 @@ pub struct DiffViewer<'a> {
     pub on_hunk_step: &'a HunkStepAction,
     pub dependencies: Option<DependencyLens<'a>>,
     pub agent_markers: Option<AgentMarkers<'a>>,
+    pub on_thread: Option<&'a ThreadAction>,
 }
 
 fn agent_marker(
@@ -167,13 +169,17 @@ fn image_slice(
     before: Option<&ImagePreview>,
     after: Option<&ImagePreview>,
 ) -> Div {
+    row_slice(slice, image_compare(before, after, layout, key))
+}
+
+fn row_slice(slice: usize, content: impl IntoElement) -> Div {
     div().relative().flex_1().h_full().overflow_hidden().child(
         div()
             .absolute()
             .left_0()
             .right_0()
             .top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX))
-            .child(image_compare(before, after, layout, key)),
+            .child(content),
     )
 }
 
@@ -308,6 +314,15 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
         DiffRow::Binary => div()
             .px(px(theme::PANEL_PADDING_X_PX))
             .child(muted_text(copy::DIFF_BINARY))
+            .into_any_element(),
+        DiffRow::Thread { slice, block } => {
+            row_slice(*slice, inline_thread(block, props.on_thread)).into_any_element()
+        }
+        DiffRow::OutdatedHeading { count } => div()
+            .flex()
+            .items_center()
+            .px(px(theme::PANEL_PADDING_X_PX))
+            .child(muted_text(copy::diff_outdated_heading(*count)))
             .into_any_element(),
         DiffRow::ImageSlice { slice, before, after } => {
             let key = [before, after]

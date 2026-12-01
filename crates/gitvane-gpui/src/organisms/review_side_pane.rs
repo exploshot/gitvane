@@ -1,5 +1,7 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
+use std::collections::BTreeSet;
+
+use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge,
@@ -19,6 +21,7 @@ use crate::model::{
     AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, OwnershipRows,
     PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewIntent, ReviewSideTab,
     ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState, ReviewThreadsStatus,
+    is_open,
 };
 use crate::molecules::{
     CentreTabView, centre_bar, centre_tab, comment_body, empty_state, ownership_section,
@@ -32,6 +35,8 @@ use gpui_base::v_flex;
 pub struct ReviewSide<'a> {
     pub tab: ReviewSideTab,
     pub threads: &'a [ReviewThread],
+    pub flipped_threads: &'a BTreeSet<usize>,
+    pub scroll: &'a ScrollHandle,
     pub threads_status: ReviewThreadsStatus,
     pub checks: &'a [ReviewCheck],
     pub checks_unavailable: bool,
@@ -172,42 +177,65 @@ fn collapsed_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler
     .into_any_element()
 }
 
-fn threads_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let body = v_flex().gap_3().p_3();
+pub fn thread_slot(threads: &[ReviewThread], index: usize) -> Option<usize> {
+    let mut slot = 0;
+    for state in ReviewThreadState::ORDERED {
+        let count = threads.iter().filter(|thread| thread.state == state).count();
+        if count == 0 {
+            continue;
+        }
+        let position = threads
+            .iter()
+            .enumerate()
+            .filter(|(_, thread)| thread.state == state)
+            .position(|(member, _)| member == index);
+        if let Some(position) = position {
+            return Some(slot + 1 + position);
+        }
+        slot += 1 + count;
+    }
+    None
+}
+
+fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
     match props.threads_status {
         ReviewThreadsStatus::Loading => {
-            return body
-                .child(super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES));
+            return vec![
+                super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)
+                    .into_any_element(),
+            ];
         }
-        ReviewThreadsStatus::Failed => return body,
+        ReviewThreadsStatus::Failed => return Vec::new(),
         ReviewThreadsStatus::Loaded if props.threads.is_empty() => {
-            return body.child(empty_state(
-                copy::REVIEW_THREADS_EMPTY,
-                None,
-                REVIEW_THREADS_EMPTY_SELECTOR,
-            ));
+            return vec![
+                empty_state(copy::REVIEW_THREADS_EMPTY, None, REVIEW_THREADS_EMPTY_SELECTOR)
+                    .into_any_element(),
+            ];
         }
         ReviewThreadsStatus::Loaded => {}
     }
-    ReviewThreadState::ORDERED.iter().fold(body, |body, state| {
-        let members: Vec<(usize, &ReviewThread)> =
-            props.threads.iter().enumerate().filter(|(_, thread)| thread.state == *state).collect();
-        if members.is_empty() {
-            return body;
-        }
-        let rows = members.iter().map(|(index, thread)| match state {
-            ReviewThreadState::Resolved | ReviewThreadState::Outdated => {
-                collapsed_line(*index, thread, on_action)
-            }
-            _ => thread_card(*index, thread, on_action).into_any_element(),
-        });
-        body.child(
-            v_flex()
-                .gap_2()
-                .child(group_header(thread_group_title(*state), members.len()))
-                .children(rows),
-        )
-    })
+    ReviewThreadState::ORDERED
+        .iter()
+        .flat_map(|state| {
+            let members: Vec<(usize, &ReviewThread)> = props
+                .threads
+                .iter()
+                .enumerate()
+                .filter(|(_, thread)| thread.state == *state)
+                .collect();
+            let header = (!members.is_empty()).then(|| {
+                group_header(thread_group_title(*state), members.len()).into_any_element()
+            });
+            let rows = members.into_iter().map(|(index, thread)| {
+                if is_open(thread, index, props.flipped_threads) {
+                    thread_card(index, thread, on_action).into_any_element()
+                } else {
+                    collapsed_line(index, thread, on_action)
+                }
+            });
+            header.into_iter().chain(rows).collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 pub(super) fn check_badge(state: ReviewCheckState) -> Div {
@@ -529,14 +557,20 @@ pub fn review_side_pane(
     overview: Div,
     on_action: &ReviewHandler,
 ) -> Div {
-    let body = match props.tab {
-        ReviewSideTab::Overview => overview,
-        ReviewSideTab::Threads => threads_body(props, on_action),
-        ReviewSideTab::Checks => checks_body(props, on_action),
-        ReviewSideTab::Pending => pending_body(props, on_action),
-        ReviewSideTab::Analysis => analysis_body(props, on_action),
+    let scroller = div().id(REVIEW_SIDE_BODY_ID).flex_1().min_h_0().overflow_y_scroll();
+    let content = match props.tab {
+        ReviewSideTab::Overview => scroller.child(overview),
+        ReviewSideTab::Threads => scroller
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .track_scroll(props.scroll)
+            .children(threads_rows(props, on_action)),
+        ReviewSideTab::Checks => scroller.child(checks_body(props, on_action)),
+        ReviewSideTab::Pending => scroller.child(pending_body(props, on_action)),
+        ReviewSideTab::Analysis => scroller.child(analysis_body(props, on_action)),
     };
-    let content = div().id(REVIEW_SIDE_BODY_ID).flex_1().min_h_0().overflow_y_scroll().child(body);
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
         .child(tab_bar(props, on_action))

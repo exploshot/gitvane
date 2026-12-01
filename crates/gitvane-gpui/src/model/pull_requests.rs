@@ -15,12 +15,10 @@ use shared_types::pull_request_ipc::{
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::TooltipCard;
+use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 use crate::model::{FilterChip, ReviewTarget};
 
-const CI_FAILURE_STATES: [&str; 3] = ["failure", "failed", "error"];
-const CI_PENDING_STATES: [&str; 5] = ["pending", "running", "queued", "in_progress", "expected"];
-const CI_SUCCESS_STATES: [&str; 3] = ["success", "passed", "completed"];
 const LABEL_COLOR_HEX_DIGITS: usize = 6;
 const HEX_RADIX: u32 = 16;
 const BROWSABLE_SCHEMES: [&str; 2] = ["https://", "http://"];
@@ -129,6 +127,7 @@ fn bucket_heading(bucket: PrInboxBucket) -> &'static str {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewerView {
     pub login: String,
+    pub team: bool,
     pub state: Option<PillView>,
 }
 
@@ -151,9 +150,13 @@ pub(super) fn author_text(author: Option<&str>) -> String {
     }
 }
 
+fn is_ci_failure(rollup: &str) -> bool {
+    ci_state(&rollup.to_lowercase()) == CiState::Failure
+}
+
 pub(super) fn ci_pill(label: String) -> PillView {
-    let failed = CI_FAILURE_STATES.contains(&label.to_lowercase().as_str());
-    PillView::new(label, if failed { BadgeTone::Danger } else { BadgeTone::Neutral })
+    let tone = if is_ci_failure(&label) { BadgeTone::Danger } else { BadgeTone::Neutral };
+    PillView::new(label, tone)
 }
 
 pub(super) fn change_pill(additions: i64, deletions: i64) -> PillView {
@@ -161,15 +164,11 @@ pub(super) fn change_pill(additions: i64, deletions: i64) -> PillView {
 }
 
 fn ci_tone(rollup: &str) -> BadgeTone {
-    let state = rollup.to_lowercase();
-    if CI_FAILURE_STATES.contains(&state.as_str()) {
-        BadgeTone::Danger
-    } else if CI_PENDING_STATES.contains(&state.as_str()) {
-        BadgeTone::Warning
-    } else if CI_SUCCESS_STATES.contains(&state.as_str()) {
-        BadgeTone::Success
-    } else {
-        BadgeTone::Neutral
+    match ci_state(&rollup.to_lowercase()) {
+        CiState::Success => BadgeTone::Success,
+        CiState::Failure => BadgeTone::Danger,
+        CiState::Running => BadgeTone::Info,
+        CiState::Neutral | CiState::Pending | CiState::Unknown => BadgeTone::Neutral,
     }
 }
 
@@ -179,20 +178,20 @@ fn row_ci(rollup: String, display: &PullRequestDisplay) -> RowCi {
         .zip(display.ci_failure_count)
         .zip(display.ci_pending_count)
         .map(|((passed, failed), pending)| (passed, failed, pending));
-    let card = counts.iter().fold(
-        TooltipCard::titled(rollup.clone()),
-        |card, (passed, failed, pending)| {
-            card.row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
-                .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string())
-                .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string())
-        },
-    );
+    let title = TooltipCard::titled(rollup.clone());
+    let card = match counts {
+        Some((passed, failed, pending)) => title
+            .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
+            .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string())
+            .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string()),
+        None => title,
+    };
     RowCi { tone: ci_tone(&rollup), pill: ci_pill(rollup), card }
 }
 
 fn label_color(color: &str) -> Option<u32> {
-    let digits = color.trim_start_matches('#');
-    (digits.len() == LABEL_COLOR_HEX_DIGITS)
+    let digits = color.strip_prefix('#').unwrap_or(color);
+    (digits.len() == LABEL_COLOR_HEX_DIGITS && digits.chars().all(|c| c.is_ascii_hexdigit()))
         .then_some(digits)
         .and_then(|digits| u32::from_str_radix(digits, HEX_RADIX).ok())
 }
@@ -451,10 +450,7 @@ pub(super) fn row_detail(
     let reviewers =
         display.reviewers.as_ref().map(|reviewers| reviewers.iter().map(reviewer_view).collect());
     let blocked = display.draft == Some(true)
-        || display
-            .ci_rollup
-            .as_ref()
-            .is_some_and(|rollup| CI_FAILURE_STATES.contains(&rollup.to_lowercase().as_str()))
+        || display.ci_rollup.as_ref().is_some_and(|rollup| is_ci_failure(rollup))
         || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
     PullRequestRowDetail {
         created: display.created_at.map(|created| updated_ago(now_seconds, created)),
@@ -517,7 +513,11 @@ fn reviewer_view(reviewer: &PullRequestReviewerDisplay) -> ReviewerView {
         };
         PillView::new(label, tone)
     });
-    ReviewerView { login: reviewer.login.clone(), state }
+    ReviewerView {
+        login: reviewer.login.clone(),
+        team: reviewer.kind == Some(PullRequestReviewerDisplayKind::Team),
+        state,
+    }
 }
 
 pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullRequestHead> {

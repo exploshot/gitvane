@@ -22,6 +22,16 @@ struct PillColors {
     background: Rgba,
 }
 
+impl PillColors {
+    fn tinted(color: u32, border_percent: u32, background_percent: u32) -> Self {
+        Self {
+            text: color,
+            border: theme::tint(color, border_percent).rgba(),
+            background: theme::tint(color, background_percent).rgba(),
+        }
+    }
+}
+
 impl BadgeTone {
     pub fn color(self) -> u32 {
         match self {
@@ -37,12 +47,7 @@ impl BadgeTone {
     }
 
     fn tinted_colors(self, border_percent: u32, background_percent: u32) -> PillColors {
-        let color = self.color();
-        PillColors {
-            text: color,
-            border: theme::tint(color, border_percent).rgba(),
-            background: theme::tint(color, background_percent).rgba(),
-        }
+        PillColors::tinted(self.color(), border_percent, background_percent)
     }
 
     fn colors(self) -> PillColors {
@@ -119,9 +124,12 @@ pub fn tinted_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
 pub fn label_badge(name: impl Into<SharedString>, color: Option<u32>) -> Div {
     match color {
         Some(color) => frame_with(PillColors {
-            text: color,
-            border: theme::tint(color, theme::DEPENDENCY_PILL_BORDER_PERCENT).rgba(),
-            background: theme::tint(color, theme::DEPENDENCY_PILL_BACKGROUND_PERCENT).rgba(),
+            text: theme::palette().text,
+            ..PillColors::tinted(
+                color,
+                theme::DEPENDENCY_PILL_BORDER_PERCENT,
+                theme::DEPENDENCY_PILL_BACKGROUND_PERCENT,
+            )
         })
         .child(name.into()),
         None => badge(name, BadgeTone::Info),

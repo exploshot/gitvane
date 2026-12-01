@@ -37,7 +37,7 @@ fn reviewer_card(reviewer: &ReviewerView) -> TooltipCard {
 
 fn reviewer_avatar(key: &str, reviewer: &ReviewerView) -> Stateful<Div> {
     div()
-        .id(pull_request_reviewer_id(key, &reviewer.login))
+        .id(pull_request_reviewer_id(key, reviewer.team, &reviewer.login))
         .card_hint(reviewer_card(reviewer))
         .flex()
         .flex_none()

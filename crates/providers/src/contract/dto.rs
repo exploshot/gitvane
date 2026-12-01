@@ -450,7 +450,7 @@ fn split_lines(text: &str) -> Vec<JobLogLine> {
         .collect()
 }
 
-fn visible_text(line: &str) -> String {
+pub fn visible_text(line: &str) -> String {
     let mut visible = String::with_capacity(line.len());
     let mut characters = line.chars();
     while let Some(character) = characters.next() {

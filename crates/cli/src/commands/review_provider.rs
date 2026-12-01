@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -6,6 +7,7 @@ use gitvane_core::provider_commands::{
     ProviderCommandSource, get_provider_job_log_impl, get_provider_review_impl,
     load_provider_review_page_impl, submit_provider_review_impl,
 };
+use providers::contract::dto::visible_text;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass};
@@ -32,6 +34,8 @@ const SUBMISSION_CONFIRMATION_MISMATCH: &str =
     "provider review confirmation token names another submission";
 const SUBMISSION_HEAD_CHANGED: &str = "provider review head changed before submission";
 const SUBMISSION_ACTION_UNAVAILABLE: &str = "provider review action is unavailable";
+const NO_COLOR_ENV: &str = "NO_COLOR";
+const SGR_RESET: &str = "\u{1b}[0m";
 const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
 const SUBMISSION_CONFIRMATION_MAX_BYTES: usize = 262_144;
 
@@ -357,13 +361,23 @@ async fn run_read(
         ProviderReviewCommand::JobLog { payload } => {
             let request: ProviderJobLogRequest = parse_payload(&payload, INVALID_JOB_LOG)?;
             let log = get_provider_job_log_impl(service, request).await?;
+            let colour = std::io::stdout().is_terminal()
+                && std::env::var_os(NO_COLOR_ENV).is_none_or(|value| value.is_empty());
             let text = log
                 .lines
                 .iter()
-                .map(|line| views::sanitize(&line.text))
+                .map(|line| {
+                    if colour {
+                        format!("{}{SGR_RESET}", line.text)
+                    } else {
+                        views::sanitize(&visible_text(&line.text))
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
-            Output::new("review.provider.job-log", &log, text)
+            let mut output = Output::new("review.provider.job-log", &log, text)?;
+            output.raw_text = colour;
+            Ok(output)
         }
         ProviderReviewCommand::Submit { .. } => {
             Err(Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() }.into())

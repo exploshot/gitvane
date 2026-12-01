@@ -99,13 +99,13 @@ use crate::organisms::{
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
     DetailActions, DetailIntent, DiffTools, DiffViewer, FileAction, FileText, FocusAction,
     FocusTrap, GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear,
-    IntentAction, LayoutAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers,
-    RecoveryNotice, RefAct, SelectRef, SidebarActions, SidebarFrame, SidebarNavigation,
-    SourceActions, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
-    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext,
-    WorkingRowHover, WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail,
-    commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer,
-    inspector_panel, modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
+    LayoutAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct,
+    SelectRef, SidebarActions, SidebarFrame, SidebarNavigation, SourceActions, SourceEditor,
+    ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
+    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
+    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
+    modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
     repository_toolbar_actions, source_editor, step_hunk, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
@@ -4283,7 +4283,7 @@ impl RepositoryView {
         let on_blame = Self::view_action(&entity, Self::toggle_blame);
         let on_blame_hover = Self::hover_action(&entity, Self::hover_blame_card);
         let blame_card = self.blame_card_host(cx);
-        let on_navigate: IntentAction = Self::bind(&entity, Self::detail_intent);
+        let on_navigate = Self::bind(&entity, Self::detail_intent);
         let on_whitespace = Self::view_action(&entity, Self::toggle_whitespace);
         let on_less_all = Self::view_action(&entity, Self::less_all_context);
         let on_token = self.dependency_token_hover(cx);
@@ -4988,7 +4988,7 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.open_file_menu(index, position, cx));
             })
         };
-        let on_intent: IntentAction = Self::bind(&cx.entity(), Self::detail_intent);
+        let on_intent = Self::bind(&cx.entity(), Self::detail_intent);
         let detail = if let Some(inspector) = self.shown_submodule_inspector(data, cx) {
             inspector_panel(
                 &self.inspector,

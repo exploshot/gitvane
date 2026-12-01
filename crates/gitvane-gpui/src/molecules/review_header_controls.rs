@@ -52,7 +52,7 @@ pub fn review_header_controls(
             )
             .h(px(theme::REVIEW_ACTION_BUTTON_HEIGHT_PX))
             .debug_selector(|| REVIEW_PREVIEW_ID.to_owned())
-            .on_hover(move |entered, window, cx| hover(entered, window, cx))
+            .on_hover(hover)
             .into_any_element(),
             None => header_button(
                 REVIEW_PREVIEW_ID,

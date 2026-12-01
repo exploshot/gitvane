@@ -20,12 +20,4 @@ impl PreviewRuntimeState {
             Self::UnavailableInBuild => Some(copy::REVIEW_PREVIEW_BUILD_UNAVAILABLE),
         }
     }
-
-    pub fn has_card(self) -> bool {
-        matches!(self, Self::Missing | Self::Installing | Self::UnavailableInBuild)
-    }
-
-    pub fn installable(self) -> bool {
-        self == Self::Missing
-    }
 }

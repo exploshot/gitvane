@@ -682,8 +682,7 @@ impl ManagedBackend {
                     .map(Some)
                 }
                 ManagedCommand::FetchGuestLayer(name) => {
-                    let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
-                    guest_layers::fetch(&data_dir, &name, &fetcher).await.map(|_| None)
+                    crate::preview_host::fetch_guest_layer(&data_dir, &name).await.map(|()| None)
                 }
                 ManagedCommand::RemoveGuestLayer(name) => {
                     guest_layers::remove(&data_dir, Some(name), None).await.map(|_| None)

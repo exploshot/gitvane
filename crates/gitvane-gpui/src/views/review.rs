@@ -867,6 +867,7 @@ impl ReviewView {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.load(cx);
         self.load_constellation(cx);
+        self.probe_preview_runtime(cx);
         if self.ci.take().is_some() {
             self.load_ci(cx);
         }
@@ -1224,7 +1225,7 @@ impl ReviewView {
 
     fn probe_preview_runtime(&mut self, cx: &mut Context<Self>) {
         let probing = self.runtime.preview_guest_available();
-        self.spawn_tracked(copy::JOB_PROBING_PREVIEW_RUNTIME, probing, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::REVIEW_PREVIEW_PROBING, probing, cx, |view, outcome, cx| {
             view.preview_card.dismiss();
             view.preview_runtime = match outcome {
                 Ok(state) => state,
@@ -1239,13 +1240,13 @@ impl ReviewView {
 
     fn install_preview_runtime(&mut self, cx: &mut Context<Self>) {
         self.install_confirm = false;
-        if !self.preview_runtime.installable() {
+        if self.preview_runtime != PreviewRuntimeState::Missing {
             return;
         }
         self.preview_runtime = PreviewRuntimeState::Installing;
         let installing = self.runtime.preview_guest_install();
         self.spawn_tracked(
-            copy::JOB_INSTALLING_PREVIEW_RUNTIME,
+            copy::REVIEW_PREVIEW_RUNTIME_INSTALLING,
             installing,
             cx,
             |view, outcome, cx| match outcome {
@@ -1737,7 +1738,13 @@ impl Render for ReviewView {
                     .is_none()
                     .then_some(copy::REVIEW_PREVIEW_UNLINKED)
                     .or(self.preview_runtime.block()),
-                preview_hover: self.preview_runtime.has_card().then_some(&on_preview_hover),
+                preview_hover: matches!(
+                    self.preview_runtime,
+                    PreviewRuntimeState::Missing
+                        | PreviewRuntimeState::Installing
+                        | PreviewRuntimeState::UnavailableInBuild
+                )
+                .then_some(&on_preview_hover),
                 patch_block: self
                     .linked
                     .is_none()

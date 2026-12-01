@@ -209,7 +209,6 @@ impl PreviewModel {
 
     pub fn request(&mut self, number: u64) {
         self.requested = Some(number);
-        self.reveal = true;
     }
 
     pub fn take_reveal(&mut self) -> bool {
@@ -218,7 +217,13 @@ impl PreviewModel {
     }
 
     pub fn take_requested(&mut self) -> Option<u64> {
-        self.requested.take()
+        let number = self.requested.take();
+        self.reveal = number.is_some();
+        number
+    }
+
+    pub fn cancel_request(&mut self) {
+        self.requested = None;
     }
 
     pub fn sequence(&self) -> u64 {
@@ -226,10 +231,12 @@ impl PreviewModel {
     }
 
     pub fn begin_open(&mut self, number: u64) -> std::result::Result<PreviewTarget, &'static str> {
-        if self.busy {
-            return Err(copy::PREVIEW_BUSY);
-        }
-        let target = self.target(number).ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)?.clone();
+        let checked = if self.busy {
+            Err(copy::PREVIEW_BUSY)
+        } else {
+            self.target(number).cloned().ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)
+        };
+        let target = checked.inspect_err(|_| self.reveal = false)?;
         self.number = Some(number);
         self.body = Some(PreviewBody::Opening);
         self.busy = true;

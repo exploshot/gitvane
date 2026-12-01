@@ -150,8 +150,6 @@ pub const REVIEW_PREVIEW_INSTALL_SUBJECT: &str =
     "Download the base guest image from its pinned OCI artifact";
 pub const REVIEW_PREVIEW_INSTALL_WARNING: &str =
     "The image is verified against its pinned digest and installed in the application data folder.";
-pub const JOB_PROBING_PREVIEW_RUNTIME: &str = "Checking the preview runtime";
-pub const JOB_INSTALLING_PREVIEW_RUNTIME: &str = "Installing the preview runtime";
 pub const REVIEW_PREVIEW_PROBE_FAILED: &str = "Could not check the preview runtime";
 pub const REVIEW_PREVIEW_INSTALL_FAILED: &str = "Could not install the preview runtime";
 pub const REVIEW_PREVIEW_TAB_FAILED: &str = "Could not find the linked repository tab";

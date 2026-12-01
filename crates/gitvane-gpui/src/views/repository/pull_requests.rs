@@ -133,7 +133,7 @@ impl RepositoryView {
             match applied {
                 Err(error) => {
                     if view.repository_pull_requests.fail_load(generation) {
-                        view.repository_pull_requests.preview_mut().take_requested();
+                        view.repository_pull_requests.preview_mut().cancel_request();
                         view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
                 }
@@ -154,6 +154,11 @@ impl RepositoryView {
 
     pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
         self.repository_pull_requests.preview_mut().request(number);
+        if self.repository_pull_requests.body().is_none()
+            && !self.repository_pull_requests.is_loading()
+        {
+            self.load_repository_pull_requests(false, cx);
+        }
         self.start_requested_preview(cx);
     }
 

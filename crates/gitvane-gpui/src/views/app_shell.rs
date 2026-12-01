@@ -721,22 +721,21 @@ impl AppShell {
         }
     }
 
+    fn tab_of_view(&self, view: EntityId) -> Option<usize> {
+        self.tabs
+            .tabs()
+            .iter()
+            .position(|open| open.view().is_some_and(|candidate| candidate.entity_id() == view))
+    }
+
     fn close_view(&mut self, view: EntityId, cx: &mut Context<Self>) {
-        let index =
-            self.tabs.tabs().iter().position(|open| {
-                open.view().is_some_and(|candidate| candidate.entity_id() == view)
-            });
-        if let Some(index) = index {
+        if let Some(index) = self.tab_of_view(view) {
             self.close_tab(index, cx);
         }
     }
 
     fn reveal_preview(&mut self, view: EntityId, cx: &mut Context<Self>) {
-        let index =
-            self.tabs.tabs().iter().position(|open| {
-                open.view().is_some_and(|candidate| candidate.entity_id() == view)
-            });
-        if let Some(index) = index {
+        if let Some(index) = self.tab_of_view(view) {
             self.select_tab(index, cx);
         }
     }

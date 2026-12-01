@@ -372,8 +372,8 @@ pub use pull_request_preview::{
 pub use pull_requests::{
     PillView, PullRequestBarAction, PullRequestCardState, PullRequestCardView,
     PullRequestGroupView, PullRequestHead, PullRequestNotice, PullRequestRowDetail,
-    PullRequestRowView, filter_label, is_browsable, notice_text, pull_request_notices, state_pill,
-    sync_failure_detail, updated_ago,
+    PullRequestRowView, ReviewerView, ViewerSignals, filter_label, is_browsable, notice_text,
+    pull_request_notices, state_pill, sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,
@@ -407,10 +407,10 @@ pub use repository_commands::{
     policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
-    FreshnessView, LinkedView, LocalRowView, PullRequestFilter, PullRequestSort,
+    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PullRequestFilter, PullRequestSort,
     PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, SyncIndicator, SyncOutcome, needs_sync,
-    sync_outcome,
+    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome,
+    needs_sync, sync_outcome,
 };
 pub use repository_settings::{
     DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,

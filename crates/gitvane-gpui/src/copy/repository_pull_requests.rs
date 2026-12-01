@@ -81,6 +81,8 @@ pub const REPO_PR_LOCAL_BUSY: &str = "The local pull request reference is busy; 
 pub const REPO_PR_LOCAL_EXISTS: &str = "A local pull request with this id already exists";
 pub const REPO_PR_SEARCH_PLACEHOLDER: &str = "Search pull requests…";
 pub const REPO_PR_STATE_OPEN: &str = "Open";
+pub const REPO_PR_STATE_REVIEW_REQUESTED: &str = "Review requested";
+pub const REPO_PR_STATE_MINE: &str = "Mine";
 pub const REPO_PR_STATE_CLOSED: &str = "Closed";
 pub const REPO_PR_STATE_MERGED: &str = "Merged";
 pub const REPO_PR_STATE_LOCKED: &str = "Locked";
@@ -91,6 +93,12 @@ pub const REPO_PR_SORT_TITLE_ASC: &str = "Sort: Title A-Z";
 pub const REPO_PR_FILTERED_OUT: &str = "No pull requests match your search.";
 pub const REPO_PR_FILTERED_OUT_DETAIL: &str =
     "Clear the search field or choose a different filter.";
+pub const REPO_PR_FILTERED_OUT_STATE: &str = "No loaded pull requests match this filter.";
+pub const REPO_PR_FILTERED_OUT_STATE_DETAIL: &str =
+    "Choose a different filter; more pages may still be loading.";
+pub const REPO_PR_COUNT_PARTIAL_SUFFIX: &str = "+";
+pub const REPO_PR_VIEWER_UNAVAILABLE: &str =
+    "Could not read provider accounts; review filters are unavailable";
 pub const REPO_PR_LOCAL_CANCEL: &str = "Cancel";
 pub const REPO_PR_NEVER_SYNCED: &str = "Not synced yet";
 pub const REPO_PR_OPEN_REVIEW: &str = "Open review";

@@ -109,6 +109,14 @@ pub struct Palette {
     pub accent: u32,
     pub accent_bg: Tint,
     pub found_bg: Tint,
+    pub ansi_red: u32,
+    pub ansi_green: u32,
+    pub ansi_yellow: u32,
+    pub ansi_blue: u32,
+    pub ansi_cyan: u32,
+    pub ansi_dim: u32,
+    pub danger_soft: Tint,
+    pub warning_soft: Tint,
     pub row_divider: Tint,
     pub row_padding_y_px: f32,
     pub status_bar_padding_x_px: f32,
@@ -132,8 +140,13 @@ const DARK_ACCENT_BG_PERCENT: u32 = 8;
 const LIGHT_ACCENT_BG_PERCENT: u32 = 10;
 
 const LIGHT_FAILED_TINT_PERCENT: u32 = 10;
+const LOG_DANGER_SOFT_DARK_PERCENT: u32 = 14;
+const LOG_DANGER_SOFT_LIGHT_PERCENT: u32 = 8;
+const LOG_WARNING_SOFT_DARK_PERCENT: u32 = 12;
+const LOG_WARNING_SOFT_LIGHT_PERCENT: u32 = 10;
 const DARK_GREEN: u32 = 0x3fb950;
 const DARK_RED: u32 = 0xf85149;
+const DARK_ANSI_RED: u32 = 0xff7b72;
 const DARK_AMBER: u32 = 0xd6a032;
 const DARK_BLUE: u32 = 0x4c8dff;
 const LIGHT_GREEN: u32 = 0x218739;
@@ -196,6 +209,14 @@ const DARK: Palette = Palette {
     accent: DARK_VIOLET.color,
     accent_bg: DARK_VIOLET.background,
     found_bg: tint(DARK_AMBER, FOUND_ROW_TINT_PERCENT),
+    ansi_red: DARK_ANSI_RED,
+    ansi_green: 0x56d364,
+    ansi_yellow: DARK_AMBER,
+    ansi_blue: 0x79c0ff,
+    ansi_cyan: 0x56d4dd,
+    ansi_dim: 0x6b7483,
+    danger_soft: tint(DARK_ANSI_RED, LOG_DANGER_SOFT_DARK_PERCENT),
+    warning_soft: tint(DARK_AMBER, LOG_WARNING_SOFT_DARK_PERCENT),
     row_divider: tint(0x1a1e27, ROW_DIVIDER_PERCENT),
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     status_bar_padding_x_px: STATUS_BAR_PADDING_X_COMFORTABLE_PX,
@@ -253,6 +274,14 @@ const LIGHT: Palette = Palette {
     accent: LIGHT_VIOLET.color,
     accent_bg: LIGHT_VIOLET.background,
     found_bg: tint(LIGHT_WARNING_TEXT, FOUND_ROW_TINT_PERCENT),
+    ansi_red: LIGHT_DANGER_TEXT,
+    ansi_green: LIGHT_SUCCESS_TEXT,
+    ansi_yellow: LIGHT_WARNING_TEXT,
+    ansi_blue: 0x1f5fbf,
+    ansi_cyan: 0x0a7a7a,
+    ansi_dim: 0x6b7483,
+    danger_soft: tint(LIGHT_DANGER_TEXT, LOG_DANGER_SOFT_LIGHT_PERCENT),
+    warning_soft: tint(LIGHT_WARNING_TEXT, LOG_WARNING_SOFT_LIGHT_PERCENT),
     row_divider: tint(0xe3e5ea, ROW_DIVIDER_PERCENT),
     ..DARK
 };
@@ -484,6 +513,13 @@ pub const SOURCE_DIALOG_WIDTH_PX: f32 = 392.0;
 pub const FEEDBACK_DIALOG_WIDTH_PX: f32 = 520.0;
 pub const FEEDBACK_DESCRIPTION_MIN_HEIGHT_PX: f32 = 96.0;
 pub const LOG_ROW_PX: f32 = 16.0;
+pub const CHECK_LOG_ROW_PX: f32 = 20.0;
+pub const CHECK_LOG_MODAL_WIDTH_PX: f32 = 1100.0;
+pub const CHECK_LOG_MODAL_HEIGHT_PX: f32 = 720.0;
+pub const CHECK_LOG_OUTLINE_WIDTH_PX: f32 = 220.0;
+pub const CHECK_LOG_NUMBER_WIDTH_PX: f32 = 56.0;
+pub const CHECK_LOG_TIMESTAMP_WIDTH_PX: f32 = 104.0;
+pub const CHECK_LOG_RULE_WIDTH_PX: f32 = 2.0;
 pub const CHECK_LOG_LINE_MAX_CHARS: usize = 2000;
 pub const CHECK_LOG_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 pub const FEEDBACK_LOG_VIEWPORT_PX: f32 = 128.0;
@@ -811,9 +847,6 @@ pub const DIFF_GUTTER_WIDTH_PX: f32 = 56.0;
 pub const DIFF_GUTTER_PADDING_PX: f32 = 6.0;
 pub const DIFF_MARKER_WIDTH_PX: f32 = 20.0;
 pub const DIFF_BAR_WIDTH_PX: f32 = 2.0;
-pub const DIFF_CHAR_ADVANCE_RATIO: f32 = 0.61;
-pub const DIFF_MAX_WRAPPED_ROWS: usize = 6;
-pub const DIFF_CLIP_HINT_CHARS: usize = 600;
 pub const DIFF_TAB_WIDTH: usize = 4;
 pub const DIFF_HEADER_PADDING_X_PX: f32 = 12.0;
 pub const DIFF_TOOLBAR_GAP_PX: f32 = 8.0;
@@ -895,6 +928,7 @@ pub const ISSUE_SOURCE_WIDTH_PX: f32 = 96.0;
 pub const ISSUE_UPDATED_WIDTH_PX: f32 = 72.0;
 pub const ISSUE_ACTIONS_WIDTH_PX: f32 = 84.0;
 pub const ISSUE_AVATAR_PX: f32 = 20.0;
+pub const REPO_PR_REVIEWER_AVATARS_MAX: usize = 3;
 pub const ISSUE_DETAIL_WIDTH_PX: f32 = PANE_ASIDE_DEFAULT_PX;
 pub const REBASE_ACTION_WIDTH_PX: f32 = 80.0;
 pub const REBASE_WHEN_WIDTH_PX: f32 = 120.0;
@@ -1050,10 +1084,12 @@ pub const INSIGHTS_SPAN_FULL: f32 = 12.0;
 pub const INSIGHTS_SPAN_WIDE: f32 = 8.0;
 pub const INSIGHTS_SPAN_NARROW: f32 = 4.0;
 pub const INSIGHTS_SPAN_HALF: f32 = 6.0;
-pub const CI_NAME_WIDTH_PX: f32 = 220.0;
-pub const CI_COLUMN_WIDTH_PX: f32 = 96.0;
-pub const CI_TREND_WIDTH_PX: f32 = 96.0;
-pub const CI_BAR_HEIGHT_PX: f32 = 10.0;
+pub const CI_NAME_WIDTH_PX: f32 = 120.0;
+pub const CI_COLUMN_WIDTH_PX: f32 = 54.0;
+pub const CI_TREND_WIDTH_PX: f32 = 84.0;
+pub const CI_SPARK_HEIGHT_PX: f32 = 22.0;
+pub const CI_ROW_HEIGHT_PX: f32 = 36.0;
+pub const CI_BAR_HEIGHT_PX: f32 = 6.0;
 
 pub const TOOLTIP_MIN_WIDTH_PX: f32 = 96.0;
 pub const TOOLTIP_MAX_WIDTH_PX: f32 = 360.0;
@@ -1111,6 +1147,7 @@ pub const CANVAS_TITLE_LINE_PX: f32 = 18.0;
 pub const CANVAS_META_TEXT_PX: f32 = TYPE_META_PX;
 pub const CANVAS_META_LINE_PX: f32 = 16.0;
 pub const CANVAS_CARD_BORDER_PX: f32 = 1.0;
+pub const CANVAS_RESIZE_HANDLE_PX: f32 = 8.0;
 pub const CANVAS_SKELETON_MARGIN_PX: f32 = 32.0;
 pub const CANVAS_SKELETON_CARD_WIDTH_PX: f32 = 240.0;
 pub const CANVAS_SKELETON_CARD_HEIGHT_PX: f32 = 72.0;

@@ -3,14 +3,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gpui::SharedString;
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
-use shared_types::{DiffLine, ReviewAnalysisPage, ReviewRelationKind};
-use unicode_width::UnicodeWidthStr;
+use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 
 use crate::copy;
 use crate::model::edge_router::{CORNER_RADIUS_PX, route_edges};
 use crate::model::node_canvas::{
-    Anchor, CanvasInteraction, Dash, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX, MINIMAP_WIDTH_PX,
-    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
+    Anchor, CanvasInteraction, CardEdge, Dash, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX,
+    MINIMAP_WIDTH_PX, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
 };
 use crate::theme;
 
@@ -34,17 +33,15 @@ pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
 pub const CARD_GUTTERS: usize = 1;
-const CODE_COLUMN_PX: f32 = CARD_NEAR_WIDTH_PX
-    - (theme::CANVAS_CARD_PADDING_PX + theme::CANVAS_CARD_BORDER_PX) * 2.0
-    - theme::DIFF_GUTTER_WIDTH_PX * CARD_GUTTERS as f32
-    - theme::DIFF_MARKER_WIDTH_PX
-    - theme::DIFF_BAR_WIDTH_PX;
+const CARD_MIN_CODE_LINES: usize = 3;
 pub const NEAR_HEADER_PX: f32 = theme::CANVAS_CARD_PADDING_PX * 2.0
     + theme::CANVAS_TITLE_LINE_PX * theme::CANVAS_TITLE_MAX_LINES as f32
     + theme::CANVAS_META_LINE_PX * CARD_META_ROWS
     + theme::CANVAS_CARD_GAP_PX * CARD_BODY_GAPS
     + theme::CANVAS_PROGRESS_HEIGHT_PX
     + theme::CANVAS_CARD_BORDER_PX * 2.0;
+const CARD_MIN_SIZE: Point2 =
+    (CARD_MID.0, NEAR_HEADER_PX + CARD_MIN_CODE_LINES as f32 * theme::DIFF_ROW_HEIGHT_PX);
 const CARD_META_ROWS: f32 = 2.0;
 const CARD_BODY_GAPS: f32 = 3.0;
 const SHELF_RESERVE_PX: f32 = FIT_PADDING_PX + MINIMAP_WIDTH_PX + MINIMAP_MARGIN_PX * 2.0;
@@ -69,50 +66,6 @@ pub fn diff_text(content: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(trimmed)
     }
-}
-
-pub fn visible_rows(wrapped: usize) -> usize {
-    wrapped.min(theme::DIFF_MAX_WRAPPED_ROWS)
-}
-
-pub fn clipped_line(wrapped: usize) -> bool {
-    wrapped > theme::DIFF_MAX_WRAPPED_ROWS
-}
-
-#[derive(Debug, Clone)]
-pub struct RowedLine {
-    pub line: DiffLine,
-    pub rows: usize,
-}
-
-pub fn rowed_lines(lines: Vec<DiffLine>) -> Vec<RowedLine> {
-    lines
-        .into_iter()
-        .map(|line| {
-            let rows = wrapped_rows(&line.content);
-            RowedLine { line, rows }
-        })
-        .collect()
-}
-
-fn wrapped_rows(content: &str) -> usize {
-    let columns =
-        ((CODE_COLUMN_PX / (theme::DIFF_FONT_PX * theme::DIFF_CHAR_ADVANCE_RATIO)) as usize).max(1);
-    let mut rows = 1;
-    let mut used = 0;
-    for word in diff_text(content).split_inclusive(' ') {
-        let length = word.width();
-        if used + length <= columns {
-            used += length;
-        } else if length <= columns {
-            rows += 1;
-            used = length;
-        } else {
-            rows += usize::from(used > 0) + (length - 1) / columns;
-            used = (length - 1) % columns + 1;
-        }
-    }
-    rows
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -179,22 +132,24 @@ pub struct CardNote {
     pub line: i64,
     pub author: SharedString,
     pub body: SharedString,
+    pub resolved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardRows {
-    pub rows: Vec<usize>,
+    pub lines: usize,
     pub notes: usize,
     pub first_note_row: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Constellation {
     last_ordinal: Option<u32>,
     walk: HunkWalk,
     expanded: Vec<bool>,
     open_hunks: HashSet<usize>,
     card_rows: HashMap<usize, CardRows>,
+    sizes: HashMap<usize, Point2>,
     drawable: HashSet<String>,
     visible_stacks: usize,
 }
@@ -439,6 +394,14 @@ impl Constellation {
         changed
     }
 
+    pub fn set_card_size(&mut self, unit: usize, size: Point2) -> bool {
+        self.sizes.insert(unit, size) != Some(size)
+    }
+
+    pub fn reset_card_size(&mut self, unit: usize) -> bool {
+        self.sizes.remove(&unit).is_some()
+    }
+
     pub fn toggle_hunk(&mut self, unit: usize) {
         if !self.open_hunks.remove(&unit) {
             self.open_hunks.insert(unit);
@@ -466,17 +429,17 @@ impl Constellation {
                 _ => CARD_FAR,
             };
         }
+        if let Some(size) = self.sizes.get(&unit) {
+            return *size;
+        }
         let measured = self.card_rows.get(&unit);
-        let total = measured.map_or_else(|| Self::hunk_rows(node), |rows| rows.rows.len().max(1));
+        let total = measured.map_or_else(|| Self::hunk_rows(node), |rows| rows.lines.max(1));
         let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
         let control = usize::from(total > NEAR_DIFF_LINES);
         let notes = measured.map_or(0, |rows| rows.notes);
-        let shown_rows = measured.map_or(shown, |rows| {
-            rows.rows.iter().take(shown).map(|rows| visible_rows(*rows)).sum()
-        });
         (
             CARD_NEAR_WIDTH_PX,
-            NEAR_HEADER_PX + (shown_rows + control + notes) as f32 * theme::DIFF_ROW_HEIGHT_PX,
+            NEAR_HEADER_PX + (shown + control + notes) as f32 * theme::DIFF_ROW_HEIGHT_PX,
         )
     }
 
@@ -728,7 +691,7 @@ impl Constellation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AnalysisState {
     Idle,
     Loading,
@@ -820,10 +783,7 @@ impl ConstellationSession {
                 | AnalysisState::Unlinked => {}
             }
         }
-        if grew && self.scene.is_some() {
-            self.rebuild();
-            self.clamp();
-        }
+        self.relayout_if(grew);
     }
 
     pub fn set_drawable(&mut self, drawable: HashSet<String>) {
@@ -849,14 +809,7 @@ impl ConstellationSession {
     }
 
     pub fn set_card_rows(&mut self, rows: HashMap<usize, CardRows>) {
-        let changed = match &mut self.state {
-            AnalysisState::Ready(constellation) => constellation.set_card_rows(rows),
-            _ => false,
-        };
-        if changed && self.scene.is_some() {
-            self.rebuild();
-            self.clamp();
-        }
+        self.update_ready(|constellation| constellation.set_card_rows(rows));
         self.resolve_reveal();
     }
 
@@ -1016,8 +969,41 @@ impl ConstellationSession {
         self.interaction.begin(point);
     }
 
+    pub fn begin_resize(&mut self, unit: usize, edge: CardEdge, at: Point2) {
+        if let Some(rect) = self.scene.as_ref().and_then(|scene| scene.rect_of(unit)) {
+            self.interaction.begin_resize(unit, edge, at, (rect.width, rect.height));
+        }
+    }
+
+    pub fn reset_card_size(&mut self, unit: usize) {
+        self.update_ready(|constellation| constellation.reset_card_size(unit));
+    }
+
+    fn resize_card(&mut self, unit: usize, size: Point2) {
+        let max = self.viewport.size;
+        let size = (size.0.min(max.0).max(CARD_MIN_SIZE.0), size.1.min(max.1).max(CARD_MIN_SIZE.1));
+        self.update_ready(|constellation| constellation.set_card_size(unit, size));
+    }
+
+    fn update_ready(&mut self, update: impl FnOnce(&mut Constellation) -> bool) {
+        let changed = match &mut self.state {
+            AnalysisState::Ready(constellation) => update(constellation),
+            _ => false,
+        };
+        self.relayout_if(changed);
+    }
+
+    fn relayout_if(&mut self, changed: bool) {
+        if changed && self.scene.is_some() {
+            self.rebuild();
+            self.clamp();
+        }
+    }
+
     pub fn drag_to(&mut self, point: Point2) {
-        if let Some(delta) = self.interaction.drag_to(point) {
+        if let Some((unit, size)) = self.interaction.resize_to(point) {
+            self.resize_card(unit, size);
+        } else if let Some(delta) = self.interaction.drag_to(point) {
             self.pan(delta);
         }
     }

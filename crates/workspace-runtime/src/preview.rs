@@ -857,6 +857,17 @@ impl PreviewService {
         Ok(digest)
     }
 
+    pub fn guest_available(&self) -> Result<bool> {
+        match self.launcher.managed_images() {
+            Ok(images) => Ok(!images.is_empty()),
+            Err(Error::MicroVmRefused {
+                reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
+                ..
+            }) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn configuration_source(
         &self,
         repository_path: &str,

@@ -7,6 +7,7 @@ mod agent_runs;
 mod agent_task_draft;
 mod blame;
 mod check_log;
+mod check_log_parse;
 mod ci_insights;
 mod code_search;
 mod command_palette;
@@ -75,6 +76,7 @@ mod node_canvas;
 mod operations;
 mod ownership_gaps;
 mod preview_comparison;
+mod preview_runtime;
 mod provider_card;
 mod provider_review;
 mod pull_request_actions;
@@ -148,8 +150,11 @@ pub use agent_task_draft::{
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use check_log::{CheckLog, CheckLogPhase};
+pub use check_log_parse::{
+    CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
+};
 pub use ci_insights::{
-    CiInsightsBody, ci_attempts, ci_flake_rate, ci_job_outcome, ci_latest, ci_percent, ci_seconds,
+    CiCard, CiCheckRow, CiInsightsBody, CiRuns, CiSlowRow, ci_job_outcome, ci_percent, ci_seconds,
     ci_unavailable_line,
 };
 pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
@@ -174,8 +179,7 @@ pub use conflicts::{
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
     AnalysisState, CARD_GUTTERS, CardNote, CardRows, Constellation, ConstellationSession,
-    DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress, ReviewMode, RowedLine,
-    clipped_line, diff_text, rowed_lines, visible_rows,
+    DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress, ReviewMode, diff_text,
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
@@ -335,9 +339,9 @@ pub use multiplan_panel::{
     QuestionAction, RepositoryAction,
 };
 pub use node_canvas::{
-    Anchor, CULL_MARGIN_PX, CanvasBounds, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom, Point2,
-    Rect, Scene, SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test, minimap_frame,
-    route_bounds, step_target, visible_indices,
+    Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom,
+    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test,
+    minimap_frame, route_bounds, step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
@@ -351,11 +355,12 @@ pub use ownership_gaps::{
     ownership_window_start,
 };
 pub use preview_comparison::{ComparisonAction, ComparisonView};
+pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
     ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread,
-    ReviewThreadComment, ReviewThreadState, patch_download_name,
+    ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus, patch_download_name,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
@@ -369,8 +374,8 @@ pub use pull_request_preview::{
 pub use pull_requests::{
     PillView, PullRequestBarAction, PullRequestCardState, PullRequestCardView,
     PullRequestGroupView, PullRequestHead, PullRequestNotice, PullRequestRowDetail,
-    PullRequestRowView, filter_label, is_browsable, notice_text, pull_request_notices, state_pill,
-    sync_failure_detail, updated_ago,
+    PullRequestRowView, ReviewerView, ViewerSignals, filter_label, is_browsable, notice_text,
+    pull_request_notices, state_pill, sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,
@@ -404,10 +409,10 @@ pub use repository_commands::{
     policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
-    FreshnessView, LinkedView, LocalRowView, PullRequestFilter, PullRequestSort,
+    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PullRequestFilter, PullRequestSort,
     PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, SyncIndicator, SyncOutcome, needs_sync,
-    sync_outcome,
+    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome,
+    needs_sync, sync_outcome,
 };
 pub use repository_settings::{
     DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,

@@ -630,17 +630,6 @@ impl GithubAdapter {
         map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, parse_review)
     }
 
-    pub async fn review_comments(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-    ) -> Result<Page<ReviewComment>> {
-        let mut path = self.repository_path(repository).await?;
-        path.extend(["pulls".into(), positive_number(number)?, "comments".into()]);
-        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, parse_comment)
-    }
-
     pub async fn check_runs(
         &self,
         repository: &RepositoryIdentity,
@@ -800,8 +789,8 @@ impl GithubAdapter {
                 }
                 let path = wire::repository_relative_path(&comment.path, "comment path")?;
                 let side = match comment.side {
-                    DiffSide::Original => "LEFT",
-                    DiffSide::Modified => "RIGHT",
+                    DiffSide::Original => DIFF_SIDE_LEFT,
+                    DiffSide::Modified => DIFF_SIDE_RIGHT,
                 };
                 let mut payload =
                     json!({"path":path, "body":comment.body, "line":comment.line, "side":side});
@@ -1673,7 +1662,7 @@ pub fn parse_review(value: &Value) -> Result<ReviewSummary> {
     };
     Ok(ReviewSummary {
         id: wire::count(value, "id")?.to_string(),
-        author: wire::text(wire::object(value, "user")?, "login")?,
+        author: login_or_ghost(value, "user")?,
         verdict,
         body: wire::prose(value, "body")?,
         commit_oid: wire::optional_commit_oid(value, "commit_id")?,
@@ -1839,6 +1828,25 @@ pub(crate) fn map_write<D, T>(
     }
 }
 
+const GHOST_LOGIN: &str = "ghost";
+const DIFF_SIDE_LEFT: &str = "LEFT";
+const DIFF_SIDE_RIGHT: &str = "RIGHT";
+
+pub(crate) fn login_or_ghost(value: &Value, field: &str) -> Result<String> {
+    match wire::optional_object(value, field)? {
+        Some(account) => wire::text(account, "login"),
+        None => Ok(GHOST_LOGIN.to_owned()),
+    }
+}
+
+pub(crate) fn parse_diff_side(value: &Value, field: &str) -> Result<DiffSide> {
+    match wire::text(value, field)?.as_str() {
+        DIFF_SIDE_LEFT => Ok(DiffSide::Original),
+        DIFF_SIDE_RIGHT => Ok(DiffSide::Modified),
+        _ => Err(wire::rejected(field)),
+    }
+}
+
 pub fn parse_comment(value: &Value) -> Result<ReviewComment> {
     let current_line = wire::optional_count(value, "line")?;
     let line = match current_line {
@@ -1849,14 +1857,10 @@ pub fn parse_comment(value: &Value) -> Result<ReviewComment> {
         Some(_) => wire::optional_commit_oid(value, "commit_id")?,
         None => wire::optional_commit_oid(value, "original_commit_id")?,
     };
-    let side = match wire::text(value, "side")?.as_str() {
-        "LEFT" => DiffSide::Original,
-        "RIGHT" => DiffSide::Modified,
-        _ => return Err(wire::rejected("comment side")),
-    };
+    let side = parse_diff_side(value, "side")?;
     Ok(ReviewComment {
         id: wire::count(value, "id")?.to_string(),
-        author: wire::text(wire::object(value, "user")?, "login")?,
+        author: login_or_ghost(value, "user")?,
         body: wire::prose(value, "body")?,
         created_at: Timestamp::from_field(value, "created_at")?,
         anchor: Some(CommentAnchor {

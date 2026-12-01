@@ -226,6 +226,7 @@ impl ReviewDrafts {
                 line: i64::from(comment.line_end),
                 author: SharedString::from(copy::CONSTELLATION_NOTE_PENDING),
                 body: SharedString::from(comment.body.clone()),
+                resolved: false,
             })
             .collect()
     }

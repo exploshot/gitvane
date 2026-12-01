@@ -1,7 +1,5 @@
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{
-    CiInsightsBody, ci_attempts, ci_flake_rate, ci_latest, ci_percent, ci_seconds,
-};
+use gitvane_gpui::model::{CiCard, CiInsightsBody, ci_percent, ci_seconds};
 use shared_types::{CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiSlowJob};
 
 const BRANCH: &str = "feature";
@@ -47,7 +45,7 @@ fn report() -> CiInsightsReport {
     }
 }
 
-fn ready(source: &CiInsightsReport) -> CiInsightsReport {
+fn ready(source: &CiInsightsReport) -> CiCard {
     match CiInsightsBody::from_insights(CiInsights::Ready(source.clone())) {
         CiInsightsBody::Ready(view) => view,
         other => panic!("expected a ready body, got {other:?}"),
@@ -59,21 +57,26 @@ fn ready_report_renders_one_row_per_check_and_slow_job() {
     let source = report();
     let view = ready(&source);
     assert!(!source.checks.is_empty() && !source.slowest_jobs.is_empty());
-    assert_eq!(view, source);
-    assert!(ci_attempts(&view).ends_with(BRANCH));
-    assert_eq!(ci_flake_rate(&view.checks[0]), ci_percent(FLAKE_PERCENT));
+    assert_eq!(view.checks.len(), source.checks.len());
+    assert!(view.runs.ends_with(BRANCH));
+    assert_eq!(
+        view.checks[0].flaky,
+        Some(format!("{}{}", ci_percent(FLAKE_PERCENT), copy::CI_FLAKY_SUFFIX))
+    );
 }
 
 #[test]
 fn latest_duration_is_the_last_run() {
-    let view = ready(&report());
-    assert!(!view.checks[0].duration_trend.is_empty());
-    assert_eq!(ci_latest(&view.checks[0]), ci_seconds(SLOW_SECONDS));
+    let source = report();
+    let view = ready(&source);
+    assert!(!source.checks[0].duration_trend.is_empty());
+    let runs = view.checks[0].runs.as_ref();
+    assert_eq!(runs.map(|runs| runs.latest.clone()), Some(ci_seconds(SLOW_SECONDS)));
 }
 
 #[test]
-fn a_check_without_samples_has_no_trend_and_an_unknown_rate() {
+fn a_check_without_samples_has_no_trend_and_no_flaky_label() {
     let view = ready(&report());
-    assert_eq!(ci_flake_rate(&view.checks[1]), copy::CI_FLAKE_RATE_UNKNOWN);
-    assert_eq!(ci_latest(&view.checks[1]), copy::CI_NO_DURATION_CELL);
+    assert_eq!(view.checks[1].flaky, None);
+    assert_eq!(view.checks[1].runs, None);
 }

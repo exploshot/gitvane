@@ -1,0 +1,30 @@
+query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $cursor: String, $threadSize: Int!, $commentSize: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequest(number: $number) {
+      number
+      reviewThreads(first: $threadSize, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          originalLine
+          diffSide
+          comments(first: $commentSize) {
+            pageInfo { hasNextPage }
+            nodes {
+              fullDatabaseId
+              author { login }
+              body
+              createdAt
+              originalCommit { oid }
+            }
+          }
+        }
+      }
+    }
+  }
+}

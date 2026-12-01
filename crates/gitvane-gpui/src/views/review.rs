@@ -5,41 +5,48 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle,
-    SharedString, WeakEntity, Window, point, px,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, Entity, EventEmitter, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    ScrollHandle, SharedString, WeakEntity, Window, point, px,
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
-use crate::atoms::{SearchInput, split_pane_handle};
+use crate::atoms::{SearchInput, action_click, split_pane_handle};
 use crate::copy;
-use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
+use crate::element_ids::{
+    KEY_ESCAPE, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION,
+    REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID,
+};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
-    AnalysisState, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, ConstellationSession,
-    DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel,
-    ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
-    canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
+    AnalysisState, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
+    ConstellationSession, DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent,
+    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
+    SplitSide, SubmitRoute, canvas_centre, is_browsable, node_file, ownership_window_start,
+    patch_download_name,
 };
-use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines, visible_rows};
-use crate::molecules::{CardReview, GapAction};
+use crate::model::{CardNote, CardRows, LineAnchor};
+use crate::molecules::{
+    CardReview, GapAction, hovercard_host, keyed_hover, preview_runtime_hovercard,
+};
 use crate::organisms::{
-    CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
-    LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
-    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, diff_viewer, node_canvas,
-    review_submit_dialog, review_workspace, step_hunk,
+    CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, DiffViewer, FocusAction,
+    HunkStepAction, LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters,
+    ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
+    check_log_modal, diff_viewer, discard_confirmation, node_canvas, review_submit_dialog,
+    review_workspace, scrim_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
-use crate::views::spawn_ci_insights;
+use crate::views::{drive_hover_card, spawn_ci_insights};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::ProviderRepository;
-use shared_types::{ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
+use shared_types::{DiffLine, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, watch};
 
 pub enum ReviewEvent {
@@ -90,8 +97,13 @@ pub struct ReviewView {
     check_log_generation: u64,
     check_log_find: Option<SearchInput>,
     check_log_find_focus_pending: bool,
+    check_log_focus: FocusHandle,
+    check_log_focus_pending: bool,
     ci: Option<CiInsightsBody>,
     ci_generation: u64,
+    preview_runtime: PreviewRuntimeState,
+    preview_card: CommitCard,
+    install_confirm: bool,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -137,11 +149,17 @@ impl ReviewView {
             check_log_generation: 0,
             check_log_find: None,
             check_log_find_focus_pending: false,
+            check_log_focus: cx.focus_handle(),
+            check_log_focus_pending: false,
             ci: None,
             ci_generation: 0,
+            preview_runtime: PreviewRuntimeState::default(),
+            preview_card: CommitCard::default(),
+            install_confirm: false,
         };
         view.load(cx);
         view.load_constellation(cx);
+        view.probe_preview_runtime(cx);
         view
     }
 
@@ -226,6 +244,7 @@ impl ReviewView {
                             view.absorb_files(cx);
                             view.reconcile_constellation_head(cx);
                             view.load_remaining_files(generation, cx);
+                            view.load_comments(generation, cx);
                             view.load_review_marks(false, cx);
                             view.load_linked_repository(cx);
                         }
@@ -634,6 +653,27 @@ impl ReviewView {
         );
     }
 
+    fn load_comments(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_COMMENTS_FAILED, cx) else {
+            self.model.fail_comments(generation);
+            return;
+        };
+        let loading = self.runtime.provider_review_comments(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_COMMENTS,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(page) => view.model.apply_comments(generation, &page),
+                Err(error) => {
+                    if view.model.fail_comments(generation) {
+                        view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
+    }
+
     fn load_review_marks(&mut self, release_saving: bool, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.review_marks_snapshot(self.model.target().workspace_review());
@@ -843,9 +883,18 @@ impl ReviewView {
     pub fn accepts(&self, action: &ReviewAction) -> bool {
         let canvas_only =
             matches!(action, ReviewAction::ToggleNode | ReviewAction::Zoom(_) | ReviewAction::Fit);
-        self.drafts.composer().is_none()
-            && self.model.form().verdict().is_none()
-            && (self.mode == ReviewMode::Constellation || !canvas_only)
+        let log_only = matches!(
+            action,
+            ReviewAction::NextCheckLogError
+                | ReviewAction::PreviousCheckLogError
+                | ReviewAction::ToggleCheckLogWrap
+                | ReviewAction::OpenCheckLogFind
+        );
+        let permitted = match self.check_log {
+            Some(_) => log_only,
+            None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
+        };
+        self.drafts.composer().is_none() && self.model.form().verdict().is_none() && permitted
     }
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
@@ -856,6 +905,7 @@ impl ReviewView {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.load(cx);
         self.load_constellation(cx);
+        self.probe_preview_runtime(cx);
         if self.ci.take().is_some() {
             self.load_ci(cx);
         }
@@ -890,6 +940,10 @@ impl ReviewView {
             CanvasAction::ToggleReviewed(unit) => self.toggle_card_reviewed(unit, cx),
             CanvasAction::RevealNotes(unit) => self.constellation.reveal_notes(unit),
             CanvasAction::Comment { unit, line } => self.comment_on_card(unit, line, cx),
+            CanvasAction::Resize { unit, edge, at } => {
+                self.constellation.begin_resize(unit, edge, at)
+            }
+            CanvasAction::ResetSize(unit) => self.constellation.reset_card_size(unit),
             CanvasAction::Delete => {}
         }
         cx.notify();
@@ -1053,9 +1107,15 @@ impl ReviewView {
         };
         let job_id = job_id.to_owned();
         let running = self.model.check_running(&job_id);
-        self.check_log =
-            Some(CheckLog::new(job_id, check.name.clone(), check.url.clone(), running));
+        self.check_log = Some(CheckLog::new(
+            job_id,
+            check.name.clone(),
+            check.url.clone(),
+            running,
+            check.duration.label(),
+        ));
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.check_log_focus_pending = true;
         self.reload_check_log(None, cx);
     }
 
@@ -1172,14 +1232,39 @@ impl ReviewView {
     fn close_check_log_find(&mut self) {
         if let Some(log) = self.check_log.as_mut() {
             log.close_find();
+            self.check_log_focus_pending = true;
         }
     }
 
     fn step_check_log_find(&mut self, forward: bool) {
-        let row = self.check_log.as_mut().and_then(|log| log.step(forward));
-        if let Some(row) = row {
-            self.check_log_scroll.set_offset(point(px(0.0), px(-(row as f32) * theme::LOG_ROW_PX)));
+        if let Some(log) = self.check_log.as_mut() {
+            log.step(forward);
         }
+    }
+
+    fn with_check_log(&mut self, change: impl FnOnce(&mut CheckLog)) {
+        if let Some(log) = self.check_log.as_mut() {
+            change(log);
+        }
+    }
+
+    fn apply_check_log_reveal(&mut self, window: &mut Window) {
+        let Some(log) = self.check_log.as_mut() else {
+            return;
+        };
+        let wrap = log.wrap();
+        let Some(position) = log.take_reveal() else {
+            return;
+        };
+        if wrap {
+            self.check_log_scroll.scroll_to_top_of_item(position);
+            return;
+        }
+        if self.check_log_scroll.bounds().size.height <= px(0.0) {
+            window.request_animation_frame();
+        }
+        self.check_log_scroll
+            .set_offset(point(px(0.0), px(-(position as f32) * theme::CHECK_LOG_ROW_PX)));
     }
 
     fn submit_check_log_find(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -1209,6 +1294,83 @@ impl ReviewView {
             let common = linked.common.clone();
             cx.emit(ReviewEvent::OpenPreview { common, number: self.model.target().number });
         }
+    }
+
+    fn probe_preview_runtime(&mut self, cx: &mut Context<Self>) {
+        let probing = self.runtime.preview_guest_available();
+        self.spawn_tracked(copy::REVIEW_PREVIEW_PROBING, probing, cx, |view, outcome, cx| {
+            view.preview_card.dismiss();
+            view.preview_runtime = match outcome {
+                Ok(state) => state,
+                Err(error) => {
+                    view.report(copy::REVIEW_PREVIEW_PROBE_FAILED, &error, cx);
+                    PreviewRuntimeState::Missing
+                }
+            };
+            cx.notify();
+        });
+    }
+
+    fn install_preview_runtime(&mut self, cx: &mut Context<Self>) {
+        self.install_confirm = false;
+        if self.preview_runtime != PreviewRuntimeState::Missing {
+            return;
+        }
+        self.preview_runtime = PreviewRuntimeState::Installing;
+        let installing = self.runtime.preview_guest_install();
+        self.spawn_tracked(
+            copy::REVIEW_PREVIEW_RUNTIME_INSTALLING,
+            installing,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(()) => view.probe_preview_runtime(cx),
+                Err(error) => {
+                    view.report(copy::REVIEW_PREVIEW_INSTALL_FAILED, &error, cx);
+                    view.preview_runtime = PreviewRuntimeState::Missing;
+                    cx.notify();
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn preview_card_hover(cx: &mut Context<Self>) -> CardHover {
+        let entity = cx.entity();
+        Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+            entity.update(cx, |view, cx| {
+                drive_hover_card(
+                    view,
+                    |view| &mut view.preview_card,
+                    key,
+                    (entered, pointer),
+                    None,
+                    cx,
+                )
+            })
+        })
+    }
+
+    fn preview_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
+        self.preview_card.open()?;
+        let on_hover = keyed_hover(&Self::preview_card_hover(cx), REVIEW_PREVIEW_CARD_KEY);
+        let install = cx.entity();
+        let panel = preview_runtime_hovercard(
+            self.preview_runtime,
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                install.update(cx, |view, cx| {
+                    view.preview_card.dismiss();
+                    view.install_confirm = true;
+                    cx.notify();
+                })
+            },
+        );
+        Some(hovercard_host(
+            panel.into_any_element(),
+            theme::COMMIT_CARD_WIDTH_PX,
+            self.preview_card.anchor(),
+            on_hover,
+            None,
+        ))
     }
 
     fn download_patch(&mut self, cx: &mut Context<Self>) {
@@ -1302,6 +1464,8 @@ impl ReviewView {
                 }
             }
             ReviewAction::Preview => self.preview(cx),
+            ReviewAction::ConfirmInstallPreviewRuntime => self.install_preview_runtime(cx),
+            ReviewAction::CancelInstallPreviewRuntime => self.install_confirm = false,
             ReviewAction::DownloadPatch => self.download_patch(cx),
             ReviewAction::SetOverflow(open) => self.overflow_open = open,
             ReviewAction::SelectFile(index) => self.select(index, cx),
@@ -1341,6 +1505,21 @@ impl ReviewView {
             ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
             ReviewAction::CloseCheckLogFind => self.close_check_log_find(),
             ReviewAction::StepCheckLogFind(forward) => self.submit_check_log_find(forward, cx),
+            ReviewAction::NextCheckLogError => self.with_check_log(|log| log.step_error(true)),
+            ReviewAction::PreviousCheckLogError => self.with_check_log(|log| log.step_error(false)),
+            ReviewAction::ToggleCheckLogWrap => self.with_check_log(CheckLog::toggle_wrap),
+            ReviewAction::ToggleCheckLogTimestamps => {
+                self.with_check_log(CheckLog::toggle_timestamps)
+            }
+            ReviewAction::CollapseCheckLogGroups(collapsed) => {
+                self.with_check_log(|log| log.set_all_collapsed(collapsed))
+            }
+            ReviewAction::ToggleCheckLogGroup(group) => {
+                self.with_check_log(|log| log.toggle_group(group))
+            }
+            ReviewAction::SelectCheckLogGroup(group) => {
+                self.with_check_log(|log| log.select_group(group))
+            }
             ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
             ReviewAction::CancelDraftComment => self.drafts.close_composer(),
             ReviewAction::EditDraftComment(index) => self.edit_draft_comment(index),
@@ -1414,10 +1593,14 @@ impl Render for ReviewView {
         if let Some(log) = &self.check_log {
             check_log_find.sync(log.find().query(), window, cx);
         }
+        if std::mem::take(&mut self.check_log_focus_pending) {
+            window.focus(&self.check_log_focus, cx);
+        }
         if std::mem::take(&mut self.check_log_find_focus_pending) {
             check_log_find.focus(window, cx);
         }
         let check_log_find = check_log_find.state().clone();
+        self.apply_check_log_reveal(window);
         let entity = cx.entity();
         let on_action: ReviewHandler = {
             let entity = entity.clone();
@@ -1524,6 +1707,31 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
+        let on_preview_hover = Self::preview_card_hover(cx);
+        let install_dialog = self.install_confirm.then(|| {
+            scrim_modal(discard_confirmation(
+                REVIEW_PREVIEW_INSTALL_CONFIRMATION,
+                copy::REVIEW_PREVIEW_INSTALL,
+                copy::REVIEW_PREVIEW_INSTALL_SUBJECT,
+                copy::REVIEW_PREVIEW_INSTALL_WARNING,
+                copy::REVIEW_PREVIEW_INSTALL,
+                Box::new(action_click(&on_action, ReviewAction::ConfirmInstallPreviewRuntime)),
+                Box::new(action_click(&on_action, ReviewAction::CancelInstallPreviewRuntime)),
+            ))
+        });
+        let preview_card = self.preview_card_host(cx);
+        let check_log_dialog = self.check_log.as_ref().map(|log| {
+            check_log_modal(
+                &CheckLogModal {
+                    log,
+                    state: self.model.check_by_job(log.job_id()).map(|check| check.state),
+                    focus: &self.check_log_focus,
+                    find: &check_log_find,
+                    scroll: &self.check_log_scroll,
+                },
+                &on_action,
+            )
+        });
         let pending_rows = self.drafts.rows();
         let pending_controls = self.drafts.controls(self.current_head().as_deref());
         let canvas_size = self.canvas_bounds.get();
@@ -1535,7 +1743,7 @@ impl Render for ReviewView {
             })
         };
         let (level, selected) = (self.constellation.level(), self.constellation.selected());
-        let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, Vec<RowedLine>>) = self
+        let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, Vec<DiffLine>>) = self
             .constellation
             .constellation()
             .map(|constellation| {
@@ -1545,11 +1753,11 @@ impl Render for ReviewView {
                     .enumerate()
                     .filter(|(unit, _)| constellation.detailed(*unit, level, selected))
                     .filter_map(|(unit, node)| {
-                        let lines = rowed_lines(self.model.hunk_lines(&node.path, node.lines)?);
-                        let rows = lines.iter().map(|rowed| rowed.rows).collect();
+                        let lines = self.model.hunk_lines(&node.path, node.lines)?;
                         let notes = self.card_notes(node);
                         let first_note_row = first_note_row(&lines, &notes);
-                        let rows = CardRows { rows, notes: notes.len(), first_note_row };
+                        let rows =
+                            CardRows { lines: lines.len(), notes: notes.len(), first_note_row };
                         Some(((unit, rows), (unit, lines)))
                     })
                     .collect::<Vec<_>>()
@@ -1624,7 +1832,18 @@ impl Render for ReviewView {
                 marks_saving: self.saving_marks,
                 reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(),
-                preview_block: self.linked.is_none().then_some(copy::REVIEW_PREVIEW_UNLINKED),
+                preview_block: self
+                    .linked
+                    .is_none()
+                    .then_some(copy::REVIEW_PREVIEW_UNLINKED)
+                    .or(self.preview_runtime.block()),
+                preview_hover: matches!(
+                    self.preview_runtime,
+                    PreviewRuntimeState::Missing
+                        | PreviewRuntimeState::Installing
+                        | PreviewRuntimeState::UnavailableInBuild
+                )
+                .then_some(&on_preview_hover),
                 patch_block: self
                     .linked
                     .is_none()
@@ -1636,13 +1855,10 @@ impl Render for ReviewView {
                 side: ReviewSide {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),
-                    comments_unavailable: self.model.comments_unavailable(),
+                    threads_status: self.model.threads_status(),
                     checks: self.model.checks(),
                     checks_unavailable: self.model.checks_unavailable(),
                     ci: self.ci.as_ref(),
-                    check_log: self.check_log.as_ref(),
-                    check_log_scroll: &self.check_log_scroll,
-                    check_log_find: &check_log_find,
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),
                     pending_controls,
@@ -1666,18 +1882,17 @@ impl Render for ReviewView {
             }),
         )
         .children(dialog)
+        .children(install_dialog)
+        .children(preview_card)
+        .children(check_log_dialog)
     }
 }
 
-fn first_note_row(lines: &[RowedLine], notes: &[CardNote]) -> usize {
-    let mut offset = 0;
-    for rowed in lines {
-        let anchored =
-            notes.iter().any(|note| rowed.line.new_lineno.map(i64::from) == Some(note.line));
-        if anchored {
+fn first_note_row(lines: &[DiffLine], notes: &[CardNote]) -> usize {
+    for (offset, line) in lines.iter().enumerate() {
+        if notes.iter().any(|note| line.new_lineno.map(i64::from) == Some(note.line)) {
             return offset;
         }
-        offset += visible_rows(rowed.rows);
     }
-    offset
+    lines.len()
 }

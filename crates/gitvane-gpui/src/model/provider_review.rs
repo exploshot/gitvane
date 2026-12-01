@@ -1,12 +1,13 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+use chrono::DateTime;
 use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
-    ProviderChangeRequest, ProviderChangedFile, ProviderCheck, ProviderRepository,
-    ProviderRequestState, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail,
-    ProviderReviewDiagnosticKind, ProviderReviewSubmit,
+    ProviderChangeRequest, ProviderChangedFile, ProviderCheck, ProviderCommentPage,
+    ProviderRepository, ProviderRequestState, ProviderReviewAction, ProviderReviewComment,
+    ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewSubmit,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, WorkspaceReview};
@@ -29,6 +30,7 @@ use crate::model::{
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
+const RESOLVED_NOTE_LIMIT: usize = 1;
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
 const KIND_TYPE_CHANGED: &str = "typechanged";
@@ -56,10 +58,20 @@ pub enum ReviewThreadState {
     Unresolved,
     Resolved,
     Outdated,
+    Conversation,
 }
 
 impl ReviewThreadState {
-    pub const ORDERED: [Self; 3] = [Self::Unresolved, Self::Resolved, Self::Outdated];
+    pub const ORDERED: [Self; 4] =
+        [Self::Unresolved, Self::Resolved, Self::Outdated, Self::Conversation];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReviewThreadsStatus {
+    #[default]
+    Loading,
+    Loaded,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +87,7 @@ pub struct ReviewThread {
     pub location: SharedString,
     pub path: Option<String>,
     pub line: Option<u64>,
+    pub outdated: bool,
     pub comments: Vec<ReviewThreadComment>,
 }
 
@@ -98,6 +111,24 @@ pub struct ReviewCheck {
     pub workflow: Option<SharedString>,
     pub url: Option<String>,
     pub outdated: bool,
+    pub duration: CheckDuration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckDuration {
+    NotFinished,
+    Elapsed(SharedString),
+    Unavailable,
+}
+
+impl CheckDuration {
+    pub fn label(&self) -> Option<SharedString> {
+        match self {
+            Self::NotFinished => None,
+            Self::Elapsed(label) => Some(label.clone()),
+            Self::Unavailable => Some(SharedString::from(copy::REVIEW_CHECK_DURATION_UNAVAILABLE)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,8 +257,8 @@ pub struct ProviderReviewModel {
     diff: DiffModel,
     side_tab: ReviewSideTab,
     threads: Vec<ReviewThread>,
+    threads_status: ReviewThreadsStatus,
     checks: Vec<ReviewCheck>,
-    comments_unavailable: bool,
     checks_unavailable: bool,
 }
 
@@ -254,8 +285,8 @@ impl ProviderReviewModel {
             diff,
             side_tab: ReviewSideTab::default(),
             threads: Vec::new(),
+            threads_status: ReviewThreadsStatus::default(),
             checks: Vec::new(),
-            comments_unavailable: false,
             checks_unavailable: false,
         }
     }
@@ -272,16 +303,24 @@ impl ProviderReviewModel {
         &self.threads
     }
 
+    pub fn threads_status(&self) -> ReviewThreadsStatus {
+        self.threads_status
+    }
+
     pub fn notes_on(&self, path: &str, range: (u32, u32)) -> Vec<CardNote> {
         self.threads
             .iter()
             .filter(|thread| thread.path.as_deref() == Some(path))
+            .filter(|thread| !thread.outdated)
             .filter_map(|thread| {
                 let line = i64::try_from(thread.line?).ok().filter(|line| line_in(range, *line))?;
-                Some(thread.comments.iter().map(move |comment| CardNote {
+                let resolved = thread.state == ReviewThreadState::Resolved;
+                let shown = if resolved { RESOLVED_NOTE_LIMIT } else { thread.comments.len() };
+                Some(thread.comments.iter().take(shown).map(move |comment| CardNote {
                     line,
                     author: comment.author.clone(),
                     body: comment.body.clone(),
+                    resolved,
                 }))
             })
             .flatten()
@@ -290,10 +329,6 @@ impl ProviderReviewModel {
 
     pub fn checks(&self) -> &[ReviewCheck] {
         &self.checks
-    }
-
-    pub fn comments_unavailable(&self) -> bool {
-        self.comments_unavailable
     }
 
     pub fn checks_unavailable(&self) -> bool {
@@ -511,12 +546,33 @@ impl ProviderReviewModel {
 
     pub fn begin(&mut self) -> u64 {
         self.failed = false;
+        self.threads = Vec::new();
+        self.threads_status = ReviewThreadsStatus::Loading;
         self.gate.begin()
     }
 
     pub fn fail(&mut self, generation: u64) -> bool {
         let admitted = self.gate.admits(generation);
         self.failed = self.failed || admitted;
+        if admitted {
+            self.threads_status = ReviewThreadsStatus::Failed;
+        }
+        admitted
+    }
+
+    pub fn apply_comments(&mut self, generation: u64, page: &ProviderCommentPage) {
+        if let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) {
+            self.threads = thread_rows(&page.items, &request.head_oid);
+            self.threads_status = ReviewThreadsStatus::Loaded;
+        }
+    }
+
+    pub fn fail_comments(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        if admitted {
+            self.threads = Vec::new();
+            self.threads_status = ReviewThreadsStatus::Failed;
+        }
         admitted
     }
 
@@ -560,20 +616,16 @@ impl ProviderReviewModel {
             &ReviewMarks::default(),
             &HashMap::new(),
         )?;
-        let threads = thread_rows(&detail.comments.items, &detail.request.head_oid);
         let checks = check_rows(
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
-        let reported = |kinds: &[ProviderReviewDiagnosticKind]| {
-            detail.diagnostics.iter().any(|diagnostic| kinds.contains(&diagnostic.kind))
-        };
-        self.comments_unavailable = reported(&[ProviderReviewDiagnosticKind::Comments]);
-        self.checks_unavailable = reported(&[
-            ProviderReviewDiagnosticKind::Checks,
-            ProviderReviewDiagnosticKind::Statuses,
-        ]);
-        self.threads = threads;
+        self.checks_unavailable = detail.diagnostics.iter().any(|diagnostic| {
+            matches!(
+                diagnostic.kind,
+                ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses
+            )
+        });
         self.checks = checks;
         self.files_unavailable = detail
             .diagnostics
@@ -722,7 +774,7 @@ struct ThreadGroup<'a> {
 
 fn thread_comment(comment: &ProviderReviewComment) -> ReviewThreadComment {
     ReviewThreadComment {
-        author: SharedString::from(comment.author.clone()),
+        author: SharedString::from(comment.author.login.clone()),
         created_at: SharedString::from(comment.created_at.clone()),
         body: SharedString::from(comment.body.clone()),
     }
@@ -757,7 +809,9 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 .chain(group.replies.iter().copied())
                 .any(|comment| comment.resolved == Some(true));
             let outdated = head.head_oid.as_deref().is_some_and(|oid| oid != head_oid);
-            let state = if resolved {
+            let state = if head.path.is_none() {
+                ReviewThreadState::Conversation
+            } else if resolved {
                 ReviewThreadState::Resolved
             } else if outdated {
                 ReviewThreadState::Outdated
@@ -773,6 +827,7 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 location: SharedString::from(location),
                 path: head.path.clone(),
                 line: head.line,
+                outdated,
                 comments: std::iter::once(head)
                     .chain(group.replies.iter().copied())
                     .map(thread_comment)
@@ -802,6 +857,25 @@ fn check_state_of(check: &ProviderCheck) -> ReviewCheckState {
     }
 }
 
+fn check_duration(check: &ProviderCheck) -> CheckDuration {
+    let (started, completed) = match (check.started_at.as_deref(), check.completed_at.as_deref()) {
+        (Some(started), Some(completed)) => (started, completed),
+        (_, None) => return CheckDuration::NotFinished,
+        (None, Some(_)) => return CheckDuration::Unavailable,
+    };
+    let elapsed = DateTime::parse_from_rfc3339(started)
+        .and_then(|started| {
+            DateTime::parse_from_rfc3339(completed)
+                .map(|completed| completed.signed_duration_since(started))
+        })
+        .ok()
+        .and_then(|span| span.to_std().ok());
+    match elapsed {
+        Some(elapsed) => CheckDuration::Elapsed(SharedString::from(copy::elapsed_label(elapsed))),
+        None => CheckDuration::Unavailable,
+    }
+}
+
 fn check_rows<'a>(
     checks: impl Iterator<Item = &'a ProviderCheck>,
     head_oid: &str,
@@ -814,6 +888,7 @@ fn check_rows<'a>(
             workflow: check.workflow.clone().map(SharedString::from),
             url: check.web_url.clone(),
             outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
+            duration: check_duration(check),
         })
         .collect();
     rows.sort_by(|left, right| {

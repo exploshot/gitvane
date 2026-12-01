@@ -24,6 +24,7 @@ pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
+pub const REVIEW_COMMENTS_FAILED: &str = "Could not load the pull request comments";
 pub const REVIEW_DIFF_FAILED: &str = "Could not show the file diff";
 pub const REVIEW_REPOSITORY_UNRESOLVED: &str =
     "The provider repository of this pull request could not be resolved";
@@ -135,6 +136,23 @@ pub const REVIEW_PREVIEW_REPOSITORY_CLOSED: &str =
     "Open the linked repository to preview this pull request";
 pub const REVIEW_PREVIEW_TARGET_MISSING: &str =
     "The repository pull request list does not include this pull request yet";
+pub const REVIEW_PREVIEW_PROBING: &str = "Checking the preview runtime";
+pub const REVIEW_PREVIEW_RUNTIME_MISSING: &str = "Preview runtime not installed";
+pub const REVIEW_PREVIEW_RUNTIME_INSTALLING: &str = "Installing the preview runtime";
+pub const REVIEW_PREVIEW_BUILD_UNAVAILABLE: &str = "Preview unavailable in this build";
+pub const REVIEW_PREVIEW_BUILD_UNAVAILABLE_DETAIL: &str =
+    "This build ships without the preview runtime resources, so previews cannot run here.";
+pub const REVIEW_PREVIEW_INSTALL: &str = "Install preview runtime";
+pub const REVIEW_PREVIEW_CARD_PURPOSE: &str =
+    "Previews run this pull request in a disposable virtual machine.";
+pub const REVIEW_PREVIEW_CARD_MISSING_LABEL: &str = "Missing";
+pub const REVIEW_PREVIEW_CARD_MISSING: &str = "Guest runtime (base guest image)";
+pub const REVIEW_PREVIEW_INSTALL_SUBJECT: &str =
+    "Download the base guest image from its pinned OCI artifact";
+pub const REVIEW_PREVIEW_INSTALL_WARNING: &str =
+    "The image is verified against its pinned digest and installed in the application data folder.";
+pub const REVIEW_PREVIEW_PROBE_FAILED: &str = "Could not check the preview runtime";
+pub const REVIEW_PREVIEW_INSTALL_FAILED: &str = "Could not install the preview runtime";
 pub const REVIEW_PREVIEW_TAB_FAILED: &str = "Could not find the linked repository tab";
 pub const REVIEW_PATCH_DOWNLOAD: &str = "Download patch";
 pub const REVIEW_PATCH_UNLINKED: &str = "Link a local repository to download patches";

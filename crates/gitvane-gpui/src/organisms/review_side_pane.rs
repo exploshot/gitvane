@@ -1,54 +1,38 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Div, Entity, KeyDownEvent, ScrollHandle, SharedString, Stateful, div, px, rgb,
-};
-use gpui_component::input::InputState;
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge,
-    input_field, log_row, meta_text, pressable, scrolled_rows, secondary_button, section_title,
-    text_action, virtual_list,
+    meta_text, pressable, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ESCAPE, REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECK_LOG_BACK_ID,
-    REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FIND_ID,
-    REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_REFRESH_ID, REVIEW_CHECKS_EMPTY_SELECTOR,
-    REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID,
-    REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID,
-    REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID,
-    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id,
-    review_check_id, review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
+    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_GROUPS_TOGGLE_ID,
+    REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
+    REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
+    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
+    REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id, review_check_id,
+    review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
     review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    AnalysisState, CheckLog, CheckLogPhase, CiInsightsBody, DraftPhase, DraftRecovery,
-    DraftRecoveryAction, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
-    ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
+    AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, OwnershipRows,
+    PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewIntent, ReviewSideTab,
+    ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState, ReviewThreadsStatus,
 };
-use crate::molecules::{
-    CentreTabView, FindBarHandlers, centre_bar, centre_tab, empty_state, find_bar,
-    ownership_section,
-};
+use crate::molecules::{CentreTabView, centre_bar, centre_tab, empty_state, ownership_section};
 use crate::organisms::ci_insights_content;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::theme;
 use gpui_base::v_flex;
 
-const RESOLVED_COMMENT_LIMIT: usize = 1;
-
 pub struct ReviewSide<'a> {
     pub tab: ReviewSideTab,
     pub threads: &'a [ReviewThread],
-    pub comments_unavailable: bool,
+    pub threads_status: ReviewThreadsStatus,
     pub checks: &'a [ReviewCheck],
     pub checks_unavailable: bool,
     pub ci: Option<&'a CiInsightsBody>,
-    pub check_log: Option<&'a CheckLog>,
-    pub check_log_scroll: &'a ScrollHandle,
-    pub check_log_find: &'a Entity<InputState>,
     pub pending: &'a [PendingRow],
     pub pending_phase: DraftPhase,
     pub pending_controls: PendingControls,
@@ -61,9 +45,11 @@ pub struct ReviewSide<'a> {
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
     let (id, label, count) = match tab {
         ReviewSideTab::Overview => (REVIEW_SIDE_TAB_OVERVIEW_ID, copy::REVIEW_SIDE_OVERVIEW, None),
-        ReviewSideTab::Threads => {
-            (REVIEW_SIDE_TAB_THREADS_ID, copy::REVIEW_SIDE_TAB_THREADS, Some(props.threads.len()))
-        }
+        ReviewSideTab::Threads => (
+            REVIEW_SIDE_TAB_THREADS_ID,
+            copy::REVIEW_SIDE_TAB_THREADS,
+            (props.threads_status == ReviewThreadsStatus::Loaded).then_some(props.threads.len()),
+        ),
         ReviewSideTab::Checks => {
             (REVIEW_SIDE_TAB_CHECKS_ID, copy::REVIEW_SIDE_TAB_CHECKS, Some(props.checks.len()))
         }
@@ -96,6 +82,7 @@ fn thread_group_title(state: ReviewThreadState) -> &'static str {
         ReviewThreadState::Unresolved => copy::REVIEW_THREADS_UNRESOLVED,
         ReviewThreadState::Resolved => copy::REVIEW_THREADS_RESOLVED,
         ReviewThreadState::Outdated => copy::REVIEW_THREADS_OUTDATED,
+        ReviewThreadState::Conversation => copy::REVIEW_THREADS_CONVERSATION,
     }
 }
 
@@ -139,11 +126,6 @@ fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandle
 
 fn thread_card(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
-    let shown = match thread.state {
-        ReviewThreadState::Resolved => RESOLVED_COMMENT_LIMIT,
-        _ => thread.comments.len(),
-    };
-    let hidden = thread.comments.len().saturating_sub(shown);
     v_flex()
         .gap_2()
         .p_2()
@@ -152,11 +134,10 @@ fn thread_card(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -
         .border_color(rgb(palette.border))
         .rounded(px(theme::SURFACE_RADIUS_PX))
         .child(thread_location(index, thread, on_action))
-        .children(thread.comments.iter().take(shown).map(thread_comment))
-        .children((hidden > 0).then(|| meta_text(copy::review_thread_hidden_replies(hidden))))
+        .children(thread.comments.iter().map(thread_comment))
 }
 
-fn outdated_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
+fn collapsed_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
     let author = thread.comments.first().map(|comment| comment.author.clone());
     let row = div()
         .flex()
@@ -164,7 +145,11 @@ fn outdated_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler)
         .gap_2()
         .overflow_hidden()
         .child(div().truncate().child(thread.location.clone()))
-        .children(author.map(meta_text));
+        .children(author.map(meta_text))
+        .children(
+            (thread.state == ReviewThreadState::Resolved)
+                .then(|| badge(copy::REVIEW_THREADS_RESOLVED, BadgeTone::Success)),
+        );
     pressable(
         row,
         review_thread_id(index),
@@ -176,13 +161,20 @@ fn outdated_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler)
 
 fn threads_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let body = v_flex().gap_3().p_3();
-    if props.threads.is_empty() {
-        let line = if props.comments_unavailable {
-            copy::REVIEW_THREADS_UNAVAILABLE
-        } else {
-            copy::REVIEW_THREADS_EMPTY
-        };
-        return body.child(empty_state(line, None, REVIEW_THREADS_EMPTY_SELECTOR));
+    match props.threads_status {
+        ReviewThreadsStatus::Loading => {
+            return body
+                .child(super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES));
+        }
+        ReviewThreadsStatus::Failed => return body,
+        ReviewThreadsStatus::Loaded if props.threads.is_empty() => {
+            return body.child(empty_state(
+                copy::REVIEW_THREADS_EMPTY,
+                None,
+                REVIEW_THREADS_EMPTY_SELECTOR,
+            ));
+        }
+        ReviewThreadsStatus::Loaded => {}
     }
     ReviewThreadState::ORDERED.iter().fold(body, |body, state| {
         let members: Vec<(usize, &ReviewThread)> =
@@ -191,7 +183,9 @@ fn threads_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
             return body;
         }
         let rows = members.iter().map(|(index, thread)| match state {
-            ReviewThreadState::Outdated => outdated_line(*index, thread, on_action),
+            ReviewThreadState::Resolved | ReviewThreadState::Outdated => {
+                collapsed_line(*index, thread, on_action)
+            }
             _ => thread_card(*index, thread, on_action).into_any_element(),
         });
         body.child(
@@ -203,7 +197,7 @@ fn threads_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     })
 }
 
-fn check_badge(state: ReviewCheckState) -> Div {
+pub(super) fn check_badge(state: ReviewCheckState) -> Div {
     match state {
         ReviewCheckState::Failed => {
             icon_badge(IconName::CircleX, copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
@@ -257,110 +251,6 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
             }))
             .into_any_element(),
     }
-}
-
-fn check_log_toolbar(log: &CheckLog, on_action: &ReviewHandler) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .child(secondary_button(
-            REVIEW_CHECK_LOG_BACK_ID,
-            copy::REVIEW_CHECK_LOG_BACK,
-            action_click(on_action, ReviewAction::CloseCheckLog),
-        ))
-        .child(secondary_button(
-            REVIEW_CHECK_LOG_REFRESH_ID,
-            copy::REFRESH,
-            action_click(on_action, ReviewAction::RefreshCheckLog),
-        ))
-        .child(button(
-            ButtonKind::Secondary,
-            REVIEW_CHECK_LOG_FIND_ID,
-            copy::REVIEW_CHECK_LOG_FIND,
-            !log.find().is_open(),
-            action_click(on_action, ReviewAction::OpenCheckLogFind),
-        ))
-        .child(button(
-            ButtonKind::Secondary,
-            REVIEW_CHECK_LOG_BROWSER_ID,
-            copy::REPO_PR_OPEN_BROWSER,
-            log.url().is_some(),
-            action_click(on_action, ReviewAction::OpenCheckLogUrl),
-        ))
-}
-
-fn check_log_find(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let close = Rc::clone(on_action);
-    let input = input_field(props.check_log_find).flex_1().min_w_0().on_key_down(
-        move |event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ESCAPE {
-                cx.stop_propagation();
-                close(ReviewAction::CloseCheckLogFind, cx)
-            }
-        },
-    );
-    let counter: SharedString = if log.query_pending() {
-        SharedString::default()
-    } else {
-        copy::find_counter(log.position(), log.hit_count()).into()
-    };
-    find_bar(
-        input,
-        counter,
-        log.hit_count() > 0,
-        FindBarHandlers {
-            previous: Box::new(action_click(on_action, ReviewAction::StepCheckLogFind(false))),
-            next: Box::new(action_click(on_action, ReviewAction::StepCheckLogFind(true))),
-            close: Box::new(action_click(on_action, ReviewAction::CloseCheckLogFind)),
-        },
-    )
-}
-
-fn check_log_body(log: &CheckLog, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let header = v_flex()
-        .gap_2()
-        .p_3()
-        .child(check_log_toolbar(log, on_action))
-        .children(log.find().is_open().then(|| check_log_find(log, props, on_action)))
-        .child(section_title(log.name().clone()))
-        .children(log.truncated().then(|| meta_text(copy::REVIEW_CHECK_LOG_TRUNCATED)));
-    let lines = log.lines();
-    let content = match log.phase() {
-        CheckLogPhase::Loading => {
-            super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)
-        }
-        CheckLogPhase::Failed => div(),
-        CheckLogPhase::Pending => div().p_3().child(empty_state(
-            copy::REVIEW_CHECK_LOG_PENDING,
-            None,
-            REVIEW_CHECK_LOG_EMPTY_SELECTOR,
-        )),
-        CheckLogPhase::Ready if lines.is_empty() => div().p_3().child(empty_state(
-            copy::REVIEW_CHECK_LOG_EMPTY,
-            None,
-            REVIEW_CHECK_LOG_EMPTY_SELECTOR,
-        )),
-        CheckLogPhase::Ready => {
-            let window = scrolled_rows(props.check_log_scroll, lines.len(), theme::LOG_ROW_PX);
-            let rows = lines[window.clone()]
-                .iter()
-                .map(|line| {
-                    log_row(line.clone()).font_family(theme::MONO_FONT_FAMILY).into_any_element()
-                })
-                .collect();
-            v_flex().flex_1().min_h_0().px_3().child(virtual_list(
-                REVIEW_CHECK_LOG_LIST_ID,
-                props.check_log_scroll,
-                lines.len(),
-                window,
-                theme::LOG_ROW_PX,
-                rows,
-            ))
-        }
-    };
-    v_flex().flex_1().min_h_0().child(header).child(content)
 }
 
 fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
@@ -626,27 +516,14 @@ pub fn review_side_pane(
     overview: Div,
     on_action: &ReviewHandler,
 ) -> Div {
-    let content = match (props.tab, props.check_log) {
-        (ReviewSideTab::Checks, Some(log)) => {
-            check_log_body(log, props, on_action).into_any_element()
-        }
-        (tab, _) => {
-            let body = match tab {
-                ReviewSideTab::Overview => overview,
-                ReviewSideTab::Threads => threads_body(props, on_action),
-                ReviewSideTab::Checks => checks_body(props, on_action),
-                ReviewSideTab::Pending => pending_body(props, on_action),
-                ReviewSideTab::Analysis => analysis_body(props, on_action),
-            };
-            div()
-                .id(REVIEW_SIDE_BODY_ID)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(body)
-                .into_any_element()
-        }
+    let body = match props.tab {
+        ReviewSideTab::Overview => overview,
+        ReviewSideTab::Threads => threads_body(props, on_action),
+        ReviewSideTab::Checks => checks_body(props, on_action),
+        ReviewSideTab::Pending => pending_body(props, on_action),
+        ReviewSideTab::Analysis => analysis_body(props, on_action),
     };
+    let content = div().id(REVIEW_SIDE_BODY_ID).flex_1().min_h_0().overflow_y_scroll().child(body);
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
         .child(tab_bar(props, on_action))

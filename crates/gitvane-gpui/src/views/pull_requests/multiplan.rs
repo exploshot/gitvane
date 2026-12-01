@@ -385,6 +385,8 @@ impl PullRequestPanel {
                 | CanvasAction::ToggleReviewed(_)
                 | CanvasAction::RevealNotes(_)
                 | CanvasAction::Comment { .. }
+                | CanvasAction::Resize { .. }
+                | CanvasAction::ResetSize(_)
                 | CanvasAction::Delete,
             )
             | None => {}

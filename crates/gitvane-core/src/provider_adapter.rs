@@ -14,6 +14,7 @@ use providers::contract::{
     time::Clock,
 };
 use providers::github::GithubAdapter;
+use providers::github_conversation::GithubConversation;
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
@@ -31,15 +32,16 @@ use providers::transport::{
     refresh::{MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS, RefreshLimiter},
 };
 use shared_errors::Error;
-use shared_types::ViewerTeamsOutcome;
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
-    ProviderCheckPage, ProviderCommentPage, ProviderCompatibility, ProviderFilePage, ProviderIssue,
-    ProviderKind, ProviderProfile, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
-    ProviderRepository, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
+    ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
+    ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
+    ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile, ProviderPullRequestAction,
+    ProviderPullRequestActionReceipt, ProviderRepository, ProviderReviewComment,
+    ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
+use shared_types::{DiffSide, ViewerTeamsOutcome};
 
 use crate::provider_commands::{mapped_repository, profile_scope, repository_identity};
 use crate::pull_request_sync::{self, PullRequestPageSource};
@@ -47,6 +49,11 @@ use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
 
+const GITHUB_CONVERSATION_SINGLE_PAGE: &str =
+    "GitHub conversations load as one page; no further page exists";
+const GITHUB_REVIEW_SUMMARY_UNDATED: &str = "GitHub review summary has no submission time";
+const REVIEW_SUMMARY_THREAD_PREFIX: &str = "review-summary:";
+const ISSUE_COMMENT_THREAD_PREFIX: &str = "issue-comment:";
 const GITHUB_REVIEW_SCOPE: &str = "repo";
 const GITLAB_REVIEW_SCOPE: &str = "api";
 const READ_ONLY_OAUTH: &str = "This account is connected with read-only OAuth permissions.";
@@ -504,14 +511,15 @@ impl Adapter {
     ) -> Result<ProviderCommentPage, Error> {
         match self {
             Self::GitHub(adapter) => {
-                let page = adapter.review_comments(repository, number, cursor).await?;
+                if cursor != PageCursor::First {
+                    return Err(Error::Validation {
+                        reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned(),
+                    });
+                }
+                let conversation = adapter.conversation(repository, number).await?;
                 Ok(ProviderCommentPage {
-                    items: page
-                        .items
-                        .into_iter()
-                        .map(|comment| comment_dto(comment, None, None))
-                        .collect(),
-                    next_cursor: page.next.map(|url| url.to_string()),
+                    items: conversation_dtos(conversation)?,
+                    next_cursor: None,
                 })
             }
             Self::GitLab(adapter) => {
@@ -681,25 +689,89 @@ fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
     }
 }
 
+fn conversation_dtos(
+    conversation: GithubConversation,
+) -> Result<Vec<ProviderReviewComment>, Error> {
+    let mut items = Vec::new();
+    for thread in conversation.threads {
+        for comment in thread.comments {
+            items.push(comment_dto(comment, Some(thread.id.clone()), Some(thread.resolved)));
+        }
+    }
+    for review in conversation.reviews {
+        let thread_id = format!("{REVIEW_SUMMARY_THREAD_PREFIX}{}", review.id);
+        let created_at = review.submitted_at.ok_or_else(|| Error::Validation {
+            reason: GITHUB_REVIEW_SUMMARY_UNDATED.to_owned(),
+        })?;
+        let summary = domain::ReviewComment {
+            id: review.id,
+            author: review.author,
+            body: review.body,
+            created_at,
+            anchor: None,
+        };
+        let mut item = comment_dto(summary, Some(thread_id), None);
+        item.head_oid = review.commit_oid;
+        items.push(item);
+    }
+    for comment in conversation.issue_comments {
+        let thread_id = format!("{ISSUE_COMMENT_THREAD_PREFIX}{}", comment.id);
+        items.push(comment_dto(comment, Some(thread_id), None));
+    }
+    Ok(items)
+}
+
+fn diff_side_dto(side: domain::DiffSide) -> DiffSide {
+    match side {
+        domain::DiffSide::Original => DiffSide::Old,
+        domain::DiffSide::Modified => DiffSide::New,
+    }
+}
+
 fn comment_dto(
     value: domain::ReviewComment,
     thread_id: Option<String>,
     resolved: Option<bool>,
 ) -> ProviderReviewComment {
-    let (path, line, head_oid) = match value.anchor {
-        Some(anchor) => (Some(anchor.path), anchor.line, anchor.commit_oid),
-        None => (None, None, None),
+    let (kind, path, line, side, head_oid) = match value.anchor {
+        Some(anchor) => (
+            Some(ProviderCommentKind::ReviewThreadComment),
+            Some(anchor.path),
+            anchor.line,
+            Some(diff_side_dto(anchor.side)),
+            anchor.commit_oid,
+        ),
+        None => (None, None, None, None, None),
     };
     ProviderReviewComment {
         id: value.id,
-        author: value.author,
+        node_id: None,
+        kind,
+        review_id: None,
+        review_state: None,
+        author: ProviderActor { login: value.author, kind: None },
+        author_association: None,
         body: value.body,
         created_at: value.created_at.as_str().into(),
+        last_edited_at: None,
         path,
         line,
+        start_line: None,
+        original_line: None,
+        side,
+        diff_hunk: None,
+        subject: None,
         head_oid,
         thread_id,
         resolved,
+        resolved_by: None,
+        outdated: None,
+        collapsed: None,
+        minimized: None,
+        reactions: Vec::new(),
+        permissions: None,
+        viewer_can_resolve: None,
+        viewer_can_reply: None,
     }
 }
 

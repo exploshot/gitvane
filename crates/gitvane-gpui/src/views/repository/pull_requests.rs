@@ -64,6 +64,8 @@ impl RepositoryView {
             RepositoryPullRequestsAction::SetStateFilter(state) => {
                 if self.repository_pull_requests.set_state_filter(state) {
                     self.reload_repository_pull_requests(cx);
+                } else {
+                    self.walk_repository_pull_request_search(cx);
                 }
             }
             RepositoryPullRequestsAction::CycleSort => self.repository_pull_requests.cycle_sort(),
@@ -125,15 +127,23 @@ impl RepositoryView {
         let loading = retry_superseded(move || {
             runtime.repository_pull_requests(path.clone(), state.query_state())
         });
-        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        let accounts = self.runtime.provider_accounts();
+        let work = async move { Ok((loading.await?, accounts.await, now_seconds()?)) };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
-            let applied = outcome.and_then(|(loaded, now)| {
+            let applied = outcome.and_then(|(loaded, accounts, now)| {
+                match &accounts {
+                    Ok(viewers) => view.repository_pull_requests.set_viewers(viewers),
+                    Err(error) => {
+                        view.repository_pull_requests.set_viewers(&[]);
+                        view.report_operation_error(copy::REPO_PR_VIEWER_UNAVAILABLE, error, cx);
+                    }
+                }
                 view.repository_pull_requests.apply_loaded(generation, &loaded, now)
             });
             match applied {
                 Err(error) => {
                     if view.repository_pull_requests.fail_load(generation) {
-                        view.repository_pull_requests.preview_mut().take_requested();
+                        view.repository_pull_requests.preview_mut().cancel_request();
                         view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
                 }
@@ -154,7 +164,11 @@ impl RepositoryView {
 
     pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
         self.repository_pull_requests.preview_mut().request(number);
-        self.show_subview(RepositorySubview::PullRequests, cx);
+        if self.repository_pull_requests.body().is_none()
+            && !self.repository_pull_requests.is_loading()
+        {
+            self.load_repository_pull_requests(false, cx);
+        }
         self.start_requested_preview(cx);
     }
 

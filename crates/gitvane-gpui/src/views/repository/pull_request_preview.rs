@@ -1,10 +1,10 @@
 use gpui::Context;
 use shared_errors::Result;
 
-use super::RepositoryView;
+use super::{RepositoryEvent, RepositoryView};
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind};
-use crate::model::{ComparisonAction, PreviewAction, PreviewModel, PreviewSide};
+use crate::model::{ComparisonAction, PreviewAction, PreviewModel, PreviewSide, RepositorySubview};
 
 #[derive(Clone, Copy)]
 struct PreviewRun {
@@ -182,6 +182,10 @@ impl RepositoryView {
                 .err();
             if current {
                 view.sync_preview_message(run.side, cx);
+                if view.repository_pull_requests.preview_side_mut(run.side).take_reveal() {
+                    view.show_subview(RepositorySubview::PullRequests, cx);
+                    cx.emit(RepositoryEvent::PreviewOpened);
+                }
             }
             if let Some(error) = error.filter(|_| current || run.stopping) {
                 view.report_operation_error(failure, &error, cx);

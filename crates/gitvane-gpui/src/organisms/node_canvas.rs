@@ -18,17 +18,18 @@ use crate::element_ids::{
     NODE_CANVAS_ZOOM_IN_ID, NODE_CANVAS_ZOOM_OUT_ID,
 };
 use crate::model::{
-    AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
+    AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, CardEdge, ConstellationSession,
     DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom, Point2,
-    Rect, RowedLine, Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame,
-    place_labels, rounded_polyline, route_bounds, visible_indices,
+    Rect, Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame, place_labels,
+    rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{
-    CardActions, CardFold, CardReview, ConstellationCard, LineComment, constellation_card,
-    empty_state,
+    CardActions, CardFold, CardReview, ConstellationCard, LineComment, ResizeBegin,
+    constellation_card, empty_state,
 };
 use crate::theme;
 use review_analysis::WalkUnit;
+use shared_types::DiffLine;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasAction {
@@ -49,6 +50,8 @@ pub enum CanvasAction {
     ToggleReviewed(usize),
     RevealNotes(usize),
     Comment { unit: usize, line: usize },
+    Resize { unit: usize, edge: CardEdge, at: Point2 },
+    ResetSize(usize),
     Delete,
 }
 
@@ -70,7 +73,7 @@ pub fn pan_zoom_action(canvas: &mut PanZoom, action: CanvasAction) -> Option<Can
     None
 }
 
-pub type HunkSource<'a> = &'a dyn Fn(usize) -> Option<&'a [RowedLine]>;
+pub type HunkSource<'a> = &'a dyn Fn(usize) -> Option<&'a [DiffLine]>;
 
 pub type ReviewSource<'a> = &'a dyn Fn(&WalkUnit) -> CardReview;
 
@@ -333,6 +336,8 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                         toggle_hunk: card_action(on_action, CanvasAction::ToggleHunk(unit)),
                         toggle_reviewed: card_action(on_action, CanvasAction::ToggleReviewed(unit)),
                         reveal_notes: card_action(on_action, CanvasAction::RevealNotes(unit)),
+                        reset_size: card_action(on_action, CanvasAction::ResetSize(unit)),
+                        resize: resize_action(on_action, props.bounds, unit),
                         comment,
                     },
                 })
@@ -343,6 +348,13 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
     let labels =
         (level != DetailLevel::Far).then_some(EdgeLabels { obstacles: &[], strict: false });
     canvas_layers(viewport, scene, labels, cards, props.bounds, on_action, true)
+}
+
+fn resize_action(on_action: &CanvasHandler, bounds: &CanvasBounds, unit: usize) -> ResizeBegin {
+    let (handler, bounds) = (on_action.clone(), bounds.clone());
+    Rc::new(move |edge, position, cx| {
+        handler(CanvasAction::Resize { unit, edge, at: local(&bounds, position) }, cx)
+    })
 }
 
 fn card_action(on_action: &CanvasHandler, action: CanvasAction) -> Rc<dyn Fn(&mut gpui::App)> {

@@ -171,7 +171,6 @@ store = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "macros"] }
 tracing = { workspace = true }
 unicode-segmentation = { workspace = true }
-unicode-width = { workspace = true }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]

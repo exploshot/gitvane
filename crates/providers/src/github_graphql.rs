@@ -10,6 +10,7 @@ use crate::github_mutations::{
 pub(crate) trait ReadQuery: GraphQLQuery {}
 
 impl ReadQuery for PullRequestHoverReview {}
+impl ReadQuery for PullRequestReviewThreads {}
 impl ReadQuery for PullRequestSyncPage {}
 impl ReadQuery for PullRequestInboxPage {}
 
@@ -132,3 +133,10 @@ pub(crate) struct PullRequestSyncPage;
     query_path = "graphql/github/pull_request_inbox_page.graphql"
 )]
 pub(crate) struct PullRequestInboxPage;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/pull_request_review_threads.graphql"
+)]
+pub(crate) struct PullRequestReviewThreads;

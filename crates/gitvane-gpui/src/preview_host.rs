@@ -9,10 +9,12 @@ use shared_types::preview::{
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::guest_layers;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
+const PREVIEW_PROBE_OPERATION: &str = "preview_guest_probe";
 const PREVIEW_STOP_OPERATION: &str = "preview_stop";
 const PREVIEW_SESSION_OPERATION: &str = "preview_session";
 
@@ -57,15 +59,15 @@ impl PreviewHost {
             return Ok(Some(Arc::clone(service)));
         }
         let resources = match discover_packaged_resource_directory() {
-            Ok(resources) => resources,
-            Err(Error::MicroVmRefused { .. }) => return Ok(None),
+            Ok(Some(resources)) => resources,
+            Ok(None) | Err(Error::MicroVmRefused { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
         let service = Arc::new(
             PreviewService::from_resources(
                 Arc::clone(&self.store),
                 &self.directory,
-                resources.as_deref(),
+                Some(resources.as_path()),
             )
             .with_repository_scope(dashboard.repository_scope())
             .with_scheduler(dashboard.scheduler()),
@@ -73,6 +75,19 @@ impl PreviewHost {
         *slot = Some(Arc::clone(&service));
         Ok(Some(service))
     }
+
+    pub async fn install_guest(&self) -> Result<()> {
+        fetch_guest_layer(&self.directory, guest_layers::BASE_LAYER_NAME).await
+    }
+}
+
+pub async fn fetch_guest_layer(directory: &Path, name: &str) -> Result<()> {
+    let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
+    guest_layers::fetch(directory, name, &fetcher).await.map(|_| ())
+}
+
+pub async fn guest_available(service: Arc<PreviewService>) -> Result<bool> {
+    run_blocking(PREVIEW_PROBE_OPERATION, move || service.guest_available()).await
 }
 
 pub async fn open(

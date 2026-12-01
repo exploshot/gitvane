@@ -398,7 +398,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/remote_workers': '0a004d7833d573ff99224fe5feb02f5a158f3364ba75d11d2f4633b7a382fe1b',
     'gitvane-gpui/remote_worker_panel': '9e0de7106bdcc4d983c36fd9734718735183f3acf587fd56d792269006243cde',
     'gitvane-gpui/file_inspection': '69cc92d783e5b0ed329f8ee4a52933e9f786c6c10a18e53e06c0b09366632cf7',
-    'gitvane-gpui/ci_insights': 'f4c1ed14203d1d83402b6d1ddff8cf2ce5268927f8c14899d0e33f26dee68bdf',
+    'gitvane-gpui/ci_insights': '0f7c9911b2f0edc76cde406acaa80110974068d1986bcfc3e6db456e19963f83',
     'gitvane-gpui/dependency_insights': 'd2edca249c0bead12fea02efc4f00cfa9315cca4ba777ac9edae7e988206e230',
     'gitvane-gpui/insights_view': '6afa4e233226ffab67bb9538f7f105599f44c77112a4877ec73b2fbbbe329bb2',
     'gitvane-gpui/repository_insights': '913b10aff2db64be2b5100c12dad0fc681369576aecb15aaea4c6c05819e6c3e',

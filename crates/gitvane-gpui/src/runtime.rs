@@ -30,7 +30,8 @@ use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_job_log_impl, get_provider_reference_impl,
-    get_provider_review_impl, list_provider_issues_impl, load_provider_review_page_impl,
+    get_provider_review_overview_impl, list_provider_issues_impl,
+    load_provider_review_comments_impl, load_provider_review_page_impl,
     provider_issue_browser_url_impl, run_provider_pull_request_action_impl,
     submit_provider_review_impl,
 };
@@ -69,10 +70,11 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderIssuePage, ProviderIssueState, ProviderJobLog,
-    ProviderJobLogRequest, ProviderKind, ProviderPullRequestActionReceipt,
-    ProviderPullRequestActionRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewPage,
-    ProviderReviewReceipt, ProviderReviewSection, ProviderReviewSubmit,
+    ProviderAccount, ProviderChangedFile, ProviderCommentPage, ProviderIssuePage,
+    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
+    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderReviewDetail, ProviderReviewPage, ProviderReviewReceipt, ProviderReviewSection,
+    ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -144,8 +146,8 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest,
-    PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RepositoryData,
-    ReviewMarksSnapshot, StackOutcome, StackPlan,
+    PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
+    RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
@@ -1057,8 +1059,28 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<ProviderReviewDetail> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            get_provider_review_impl(providers?.environment.provider().as_ref(), repository, number)
-                .await
+            get_provider_review_overview_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+            )
+            .await
+        })
+    }
+
+    pub fn provider_review_comments(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<ProviderCommentPage> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_provider_review_comments_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+            )
+            .await
         })
     }
 
@@ -1397,6 +1419,28 @@ impl RepositoryRuntime {
                 None => Ok(unavailable(PreviewUnavailable::Guest)),
             }
         })
+    }
+
+    pub fn preview_guest_available(&self) -> RuntimeFuture<PreviewRuntimeState> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            match host?.service(&dashboard)? {
+                Some(service) => preview_host::guest_available(service).await.map(|available| {
+                    if available {
+                        PreviewRuntimeState::Available
+                    } else {
+                        PreviewRuntimeState::Missing
+                    }
+                }),
+                None => Ok(PreviewRuntimeState::UnavailableInBuild),
+            }
+        })
+    }
+
+    pub fn preview_guest_install(&self) -> RuntimeFuture<()> {
+        let host = self.preview_host();
+        run_on(&self.handle, async move { host?.install_guest().await })
     }
 
     pub fn preview_open(

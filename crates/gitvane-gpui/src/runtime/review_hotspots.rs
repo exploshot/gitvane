@@ -64,6 +64,8 @@ impl RepositoryRuntime {
                 match scope.admit(&tab) {
                     Ok(admission) if admission.common() == common => return Ok(Some(tab)),
                     Ok(_) | Err(Error::RepositoryNotInSession { .. }) => {}
+                    Err(error)
+                        if error.is_repository_unavailable() && !common.starts_with(&tab) => {}
                     Err(error) => {
                         failure.get_or_insert(error);
                     }

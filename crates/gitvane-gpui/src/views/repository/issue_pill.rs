@@ -85,7 +85,7 @@ impl RepositoryView {
             cx.notify();
             return;
         }
-        let working = self.runtime.issue_preview(self.path.clone(), key.clone());
+        let working = self.runtime.issue_preview(self.path.clone(), key.clone(), None);
         self.spawn_tracked(
             copy::ISSUE_PILL_JOB,
             working,
@@ -174,7 +174,7 @@ fn provider_reference(key: &str) -> Option<(u64, bool)> {
     })
 }
 
-fn refusal_line(outcome: &TrackerIssueOutcome) -> &'static str {
+pub(super) fn refusal_line(outcome: &TrackerIssueOutcome) -> &'static str {
     match outcome {
         TrackerIssueOutcome::Found { .. } | TrackerIssueOutcome::NotFound { .. } => {
             copy::ISSUE_PILL_NOT_FOUND

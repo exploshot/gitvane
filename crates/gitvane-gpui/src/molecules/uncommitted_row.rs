@@ -5,8 +5,8 @@ use shared_types::WorktreeUnavailableReason;
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
-    BadgeTone, ClickHandler, IconName, IconSize, TooltipExt, badge, icon_sized, lane_canvas,
-    pressable,
+    BadgeTone, ClickHandler, IconName, IconSize, TooltipExt, badge, hover_reveal, icon_sized,
+    lane_canvas, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -94,7 +94,7 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div
     let palette = theme::palette();
     let selector = uncommitted_open_selector(path);
     pressable(
-        div()
+        hover_reveal(div(), OPEN_GROUP, false)
             .debug_selector(move || selector)
             .flex()
             .flex_none()
@@ -102,7 +102,6 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div
             .gap(px(theme::GRAPH_WIP_OPEN_GAP_PX))
             .text_size(px(theme::GRAPH_WIP_TEXT_PX))
             .text_color(rgb(palette.accent))
-            .opacity(theme::REVEAL_HIDDEN_OPACITY)
             .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
             .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
         uncommitted_open_id(path),
@@ -114,9 +113,10 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div
             }
         },
     )
-    .when(pending, |button| button.cursor_default())
-    .group_hover(OPEN_GROUP, move |hover| {
-        hover.opacity(if pending { theme::DISABLED_OPACITY } else { theme::REVEAL_VISIBLE_OPACITY })
+    .when(pending, |button| {
+        button
+            .cursor_default()
+            .group_hover(OPEN_GROUP, |hover| hover.opacity(theme::DISABLED_OPACITY))
     })
 }
 

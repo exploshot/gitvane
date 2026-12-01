@@ -1502,13 +1502,17 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         issue_id: String,
+        connection: Option<String>,
     ) -> RuntimeFuture<TrackerIssueOutcome> {
         let issues = self.issue_intake();
         run_on(&self.handle, async move {
             let issues = issues?;
             let repository = repository_text(&path)?;
             let configured = read_tracker_bindings(&issues, repository).await?;
-            let connection_id = key_connection(&configured, &issue_id)?;
+            let connection_id = match connection {
+                Some(connection_id) => connection_id,
+                None => key_connection(&configured, &issue_id)?,
+            };
             issues.preview(repository, &connection_id, &issue_id, configured).await
         })
     }

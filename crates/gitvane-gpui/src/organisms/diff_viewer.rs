@@ -25,7 +25,7 @@ use crate::element_ids::{
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
     DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths, ImagePreview,
-    InspectionModel, InspectionStatus, LineAnchor, LineToken, RowHeights, max_scroll_px,
+    InspectionModel, InspectionStatus, LineAnchor, LineToken, RowHeights,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
@@ -243,15 +243,10 @@ fn line_flow(props: &DiffViewer) -> LineFlow {
     let model = props.model;
     let width = flow_width_px(props.scroll);
     LineFlow {
-        x_px: if model.wrap() { 0.0 } else { model.hscroll().clamped(max_hscroll(props)) },
+        x_px: model.flow().x_px(model.max_hscroll(width)),
         columns: model.wrap_columns(width),
+        scroll: false,
     }
-}
-
-fn max_hscroll(props: &DiffViewer) -> f32 {
-    let model = props.model;
-    let viewport = model.text_width_px(flow_width_px(props.scroll));
-    max_scroll_px(model.longest_line(), theme::DIFF_FONT_PX, viewport)
 }
 
 fn body_line(
@@ -485,7 +480,7 @@ fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAct
 }
 
 fn wrap_toggle(model: &DiffModel, on_wrap: &FocusAction) -> Div {
-    toggle(DIFF_WRAP_ID, copy::DIFF_WRAP, model.wrap(), on_wrap)
+    toggle(DIFF_WRAP_ID, copy::DIFF_WRAP, model.flow().wrap(), on_wrap)
 }
 
 fn inspect_toggles(tools: DiffTools) -> Div {
@@ -731,8 +726,10 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
                 .map(|view| row(model, view, props))
                 .collect();
             let pinned = model.pinned_header(top);
-            let hscroll = (!model.wrap())
-                .then(|| HScroll { offset: model.hscroll(), max_px: max_hscroll(props) });
+            let hscroll = (!model.flow().wrap()).then(|| HScroll {
+                offset: model.flow().hscroll(),
+                max_px: model.max_hscroll(flow_width_px(props.scroll)),
+            });
             v_flex()
                 .relative()
                 .flex_1()
@@ -748,6 +745,11 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
 }
 
 pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
+    props.model.set_gutter_px(if active_blame(props).is_some() {
+        theme::BLAME_GUTTER_WIDTH_PX
+    } else {
+        0.0
+    });
     let heights = props.model.row_heights(flow_width_px(props.scroll));
     let top = flow_top(props.scroll, &heights);
     let body = match props.tools {

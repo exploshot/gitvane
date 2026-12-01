@@ -1,9 +1,12 @@
 use std::ops::Range;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ElementId, ScrollHandle, Stateful, div, point, px};
+use gpui::{
+    AnyElement, Div, ElementId, HighlightStyle, ScrollHandle, SharedString, Stateful, StyledText,
+    div, point, px,
+};
 
-use crate::model::{HOffset, RowHeights};
+use crate::model::{HOffset, RowHeights, WrappedText};
 use crate::theme;
 
 pub struct HScroll<'a> {
@@ -11,7 +14,7 @@ pub struct HScroll<'a> {
     pub max_px: f32,
 }
 
-pub fn flow_viewport_px(handle: &ScrollHandle, fallback_px: f32) -> f32 {
+fn flow_viewport_px(handle: &ScrollHandle, fallback_px: f32) -> f32 {
     let measured = f32::from(handle.bounds().size.height);
     if measured > 0.0 { measured } else { fallback_px }
 }
@@ -41,11 +44,20 @@ pub fn jump_to_row(handle: &ScrollHandle, heights: &RowHeights, index: usize) {
     handle.set_offset(point(px(0.0), px(-heights.offset_of(index))));
 }
 
-pub fn reveal_flow_row(handle: &ScrollHandle, heights: &RowHeights, index: usize) {
-    let viewport = f32::from(handle.bounds().size.height);
-    let offset = -f32::from(handle.offset().y);
-    let target = heights.reveal_offset(index, viewport, offset);
-    handle.set_offset(point(px(0.0), px(-target)));
+pub fn keep_top(handle: &ScrollHandle, before: &RowHeights, after: &RowHeights) {
+    jump_to_row(handle, after, flow_top(handle, before));
+}
+
+pub fn wrapped_styled(
+    source: SharedString,
+    marks: Vec<(Range<usize>, HighlightStyle)>,
+    columns: Option<usize>,
+) -> (StyledText, WrappedText) {
+    let mut wrapped = WrappedText::new(&source, columns);
+    let marks: Vec<_> =
+        marks.into_iter().map(|(range, style)| (wrapped.shift(&range), style)).collect();
+    let text = wrapped.take_text().map_or(source, SharedString::from);
+    (StyledText::new(text).with_highlights(marks), wrapped)
 }
 
 fn spacer(height_px: f32) -> Div {
@@ -79,7 +91,7 @@ pub fn flow_list(
     match hscroll {
         Some(HScroll { offset, max_px }) => {
             let offset = offset.clone();
-            list.restrict_scroll_to_axis().on_scroll_wheel(move |event, window, _| {
+            list.restrict_scroll_to_axis().on_scroll(move |event, window, _| {
                 let delta = event.delta.pixel_delta(window.line_height());
                 if offset.scroll_by(f32::from(delta.x), max_px) {
                     window.refresh();

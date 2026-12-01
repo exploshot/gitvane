@@ -11,7 +11,9 @@ use gpui::{
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
-use crate::atoms::{SearchInput, action_click, flow_width_px, jump_to_row, split_pane_handle};
+use crate::atoms::{
+    SearchInput, action_click, flow_width_px, jump_to_row, keep_top, split_pane_handle,
+};
 use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION,
@@ -1269,6 +1271,16 @@ impl ReviewView {
         }
     }
 
+    fn toggle_check_log_wrap(&mut self) {
+        let width = flow_width_px(&self.check_log_scroll);
+        if let Some(log) = self.check_log.as_mut() {
+            let before = log.row_heights(width);
+            log.toggle_wrap();
+            let after = log.row_heights(width);
+            keep_top(&self.check_log_scroll, &before, &after);
+        }
+    }
+
     fn apply_check_log_reveal(&mut self, window: &mut Window) {
         let Some(log) = self.check_log.as_mut() else {
             return;
@@ -1523,7 +1535,7 @@ impl ReviewView {
             ReviewAction::StepCheckLogFind(forward) => self.submit_check_log_find(forward, cx),
             ReviewAction::NextCheckLogError => self.with_check_log(|log| log.step_error(true)),
             ReviewAction::PreviousCheckLogError => self.with_check_log(|log| log.step_error(false)),
-            ReviewAction::ToggleCheckLogWrap => self.with_check_log(CheckLog::toggle_wrap),
+            ReviewAction::ToggleCheckLogWrap => self.toggle_check_log_wrap(),
             ReviewAction::ToggleCheckLogTimestamps => {
                 self.with_check_log(CheckLog::toggle_timestamps)
             }
@@ -1669,7 +1681,11 @@ impl Render for ReviewView {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| {
                 entity.update(cx, |view, cx| {
+                    let width = flow_width_px(&view.scroll);
+                    let before = view.model.diff().row_heights(width);
                     view.model.diff_mut().toggle_wrap();
+                    let after = view.model.diff().row_heights(width);
+                    keep_top(&view.scroll, &before, &after);
                     cx.notify();
                 })
             })

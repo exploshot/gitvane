@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
@@ -17,8 +19,8 @@ use crate::model::diff_threads::weave_threads;
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::thread_anchor::is_open;
 use crate::model::{
-    ConsequenceView, HOffset, LoadGate, ManagementConfirmation, ReviewThread, RowHeights,
-    ThreadBlock, char_count, columns_for, line_rows,
+    ConsequenceView, LoadGate, ManagementConfirmation, ReviewThread, RowHeights, TextFlow,
+    ThreadBlock, char_count,
 };
 use crate::theme;
 
@@ -620,9 +622,8 @@ pub struct DiffModel {
     context_token: u64,
     threads: Vec<ReviewThread>,
     flipped_threads: BTreeSet<usize>,
-    wrap: bool,
-    longest_line: usize,
-    hscroll: HOffset,
+    flow: TextFlow,
+    gutter_px: Cell<f32>,
 }
 
 impl Default for DiffModel {
@@ -643,9 +644,8 @@ impl Default for DiffModel {
             context_token: 0,
             threads: Vec::new(),
             flipped_threads: BTreeSet::new(),
-            wrap: false,
-            longest_line: 0,
-            hscroll: HOffset::default(),
+            flow: TextFlow::default(),
+            gutter_px: Cell::new(0.0),
         }
     }
 }
@@ -730,6 +730,7 @@ impl DiffModel {
         self.subject = None;
         self.files.clear();
         self.set_rows(Vec::new());
+        self.flow.reset_scroll();
         self.images.clear();
         self.chosen.clear();
         self.contexts.clear();
@@ -826,30 +827,27 @@ impl DiffModel {
     }
 
     fn set_rows(&mut self, rows: Vec<DiffRow>) {
-        self.longest_line = rows.iter().map(row_chars).fold(0, usize::max);
+        self.flow.set_lines(rows.iter().map(row_chars).collect());
         self.rows = rows;
     }
 
-    pub fn wrap(&self) -> bool {
-        self.wrap
+    pub fn flow(&self) -> &TextFlow {
+        &self.flow
     }
 
     pub fn toggle_wrap(&mut self) {
-        self.wrap = !self.wrap;
-        self.hscroll.reset();
+        self.flow.toggle_wrap();
     }
 
-    pub fn hscroll(&self) -> &HOffset {
-        &self.hscroll
-    }
-
-    pub fn longest_line(&self) -> usize {
-        self.longest_line
+    pub fn set_gutter_px(&self, gutter_px: f32) {
+        self.gutter_px.set(gutter_px);
     }
 
     pub fn text_width_px(&self, list_px: f32) -> f32 {
-        let fixed =
-            theme::DIFF_BAR_WIDTH_PX + theme::DIFF_GUTTER_WIDTH_PX + theme::DIFF_MARKER_WIDTH_PX;
+        let fixed = theme::DIFF_BAR_WIDTH_PX
+            + theme::DIFF_GUTTER_WIDTH_PX
+            + theme::DIFF_MARKER_WIDTH_PX
+            + self.gutter_px.get();
         match self.layout {
             DiffLayout::Unified => list_px - fixed - theme::DIFF_GUTTER_WIDTH_PX,
             DiffLayout::Split => list_px / 2.0 - fixed,
@@ -857,17 +855,15 @@ impl DiffModel {
     }
 
     pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
-        columns_for(self.text_width_px(list_px), theme::DIFF_FONT_PX).filter(|_| self.wrap)
+        self.flow.columns(self.text_width_px(list_px), theme::DIFF_FONT_PX)
     }
 
-    pub fn row_heights(&self, list_px: f32) -> RowHeights {
-        match self.wrap_columns(list_px) {
-            Some(columns) => RowHeights::stacked(
-                theme::DIFF_ROW_HEIGHT_PX,
-                self.rows.iter().map(|row| line_rows(row_chars(row), Some(columns))),
-            ),
-            None => RowHeights::uniform(self.rows.len(), theme::DIFF_ROW_HEIGHT_PX),
-        }
+    pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
+        self.flow.heights(theme::DIFF_ROW_HEIGHT_PX, self.wrap_columns(list_px))
+    }
+
+    pub fn max_hscroll(&self, list_px: f32) -> f32 {
+        self.flow.max_scroll(theme::DIFF_FONT_PX, self.text_width_px(list_px))
     }
 
     fn laid_out(&self, files: &[DiffFile]) -> Vec<DiffRow> {

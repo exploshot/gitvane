@@ -3,14 +3,15 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, HighlightStyle, Hsla, Pixels, Point, SharedString, StyledText, UnderlineStyle, div,
-    px, rgb, transparent_black,
+    App, Div, HighlightStyle, Hsla, Pixels, Point, SharedString, UnderlineStyle, div, px, rgb,
+    transparent_black,
 };
 use shared_types::DiffLineOrigin;
 
+use crate::atoms::wrapped_styled;
 use crate::copy;
 use crate::element_ids::{DIFF_GUTTER_SELECTOR, DIFF_MARKER_SELECTOR, DIFF_TOKEN_TEXT_ID};
-use crate::model::{Emphasis, LineToken, SyntaxKind, TokenPointer, WrappedText, text_runs};
+use crate::model::{Emphasis, LineToken, SyntaxKind, TokenPointer, text_runs};
 use crate::theme;
 
 pub type TokenHover = Rc<dyn Fn(TokenPointer, Point<Pixels>, &mut App)>;
@@ -19,6 +20,7 @@ pub type TokenHover = Rc<dyn Fn(TokenPointer, Point<Pixels>, &mut App)>;
 pub struct LineFlow {
     pub x_px: f32,
     pub columns: Option<usize>,
+    pub scroll: bool,
 }
 
 pub struct LineDecoration<'a> {
@@ -196,7 +198,7 @@ pub fn diff_line(
     text: SharedString,
     emphasis: &Emphasis,
 ) -> Div {
-    diff_line_row(numbers, origin, selected, text, emphasis, None, LineFlow::default(), false)
+    diff_line_row(numbers, origin, selected, text, emphasis, None, LineFlow::default())
 }
 
 pub fn scrolling_diff_line(
@@ -205,7 +207,15 @@ pub fn scrolling_diff_line(
     text: SharedString,
     emphasis: &Emphasis,
 ) -> Div {
-    diff_line_row(numbers, origin, false, text, emphasis, None, LineFlow::default(), true)
+    diff_line_row(
+        numbers,
+        origin,
+        false,
+        text,
+        emphasis,
+        None,
+        LineFlow { scroll: true, ..LineFlow::default() },
+    )
 }
 
 pub fn decorated_diff_line(
@@ -217,7 +227,7 @@ pub fn decorated_diff_line(
     decoration: Option<LineDecoration>,
     flow: LineFlow,
 ) -> Div {
-    diff_line_row(numbers, origin, selected, text, emphasis, decoration, flow, false)
+    diff_line_row(numbers, origin, selected, text, emphasis, decoration, flow)
 }
 
 fn diff_line_row(
@@ -228,18 +238,14 @@ fn diff_line_row(
     emphasis: &Emphasis,
     decoration: Option<LineDecoration>,
     flow: LineFlow,
-    scroll: bool,
 ) -> Div {
     let decoration = decoration.filter(|decoration| !decoration.tokens.is_empty());
-    let mut wrapped = WrappedText::new(&text, flow.columns);
     let marks = highlights(&text, origin, emphasis);
     let marks = match &decoration {
         Some(decoration) => with_tokens(marks, decoration.tokens),
         None => marks,
     };
-    let marks: Vec<_> =
-        marks.into_iter().map(|(range, style)| (wrapped.shift(&range), style)).collect();
-    let styled = StyledText::new(wrapped.take_text()).with_highlights(marks);
+    let (styled, wrapped) = wrapped_styled(text, marks, flow.columns);
     let layout = styled.layout().clone();
     let shifted = div().flex_none().ml(px(-flow.x_px)).child(styled);
     let body = match decoration {
@@ -272,7 +278,7 @@ fn diff_line_row(
         }
         None => div()
             .flex_1()
-            .when(!scroll, |body| body.min_w_0().overflow_hidden())
+            .when(!flow.scroll, |body| body.min_w_0().overflow_hidden())
             .child(shifted)
             .into_any_element(),
     };
@@ -280,12 +286,13 @@ fn diff_line_row(
         .flex()
         .flex_1()
         .h_full()
-        .items_start()
+        .when(flow.columns.is_some(), |row| {
+            row.items_start().line_height(px(theme::DIFF_ROW_HEIGHT_PX))
+        })
         .whitespace_nowrap()
-        .when(!scroll, |row| row.min_w_0().overflow_hidden())
+        .when(!flow.scroll, |row| row.min_w_0().overflow_hidden())
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::DIFF_FONT_PX))
-        .line_height(px(theme::DIFF_ROW_HEIGHT_PX))
         .bg(rgb(line_background(origin)))
         .border_l(px(theme::DIFF_BAR_WIDTH_PX))
         .border_color(line_bar(origin, selected))

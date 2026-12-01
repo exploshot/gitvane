@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -28,17 +30,17 @@ impl HOffset {
     }
 }
 
-pub fn text_width_px(chars: usize, font_px: f32) -> f32 {
+fn text_width_px(chars: usize, font_px: f32) -> f32 {
     chars as f32 * font_px * theme::MONO_ADVANCE_EM
 }
 
-pub fn max_scroll_px(longest_chars: usize, font_px: f32, viewport_px: f32) -> f32 {
+fn max_scroll_px(longest_chars: usize, font_px: f32, viewport_px: f32) -> f32 {
     (text_width_px(longest_chars, font_px) + theme::HSCROLL_END_PAD_PX - viewport_px).max(0.0)
 }
 
 pub fn columns_for(width_px: f32, font_px: f32) -> Option<usize> {
     let advance = font_px * theme::MONO_ADVANCE_EM;
-    (width_px > advance).then(|| (width_px / advance) as usize)
+    (width_px > advance).then_some((width_px / advance) as usize)
 }
 
 pub fn line_rows(chars: usize, columns: Option<usize>) -> usize {
@@ -54,14 +56,14 @@ pub fn char_count(text: &str) -> usize {
 
 #[derive(Debug, Clone)]
 pub struct WrappedText {
-    pub text: String,
+    text: Option<String>,
     breaks: Vec<usize>,
 }
 
 impl WrappedText {
     pub fn new(source: &str, columns: Option<usize>) -> Self {
         let Some(columns) = columns.filter(|columns| *columns > 0) else {
-            return Self { text: source.to_owned(), breaks: Vec::new() };
+            return Self { text: None, breaks: Vec::new() };
         };
         let mut text = String::with_capacity(source.len());
         let mut breaks = Vec::new();
@@ -72,11 +74,11 @@ impl WrappedText {
             }
             text.push(character);
         }
-        Self { text, breaks }
+        Self { text: Some(text), breaks }
     }
 
-    pub fn take_text(&mut self) -> String {
-        std::mem::take(&mut self.text)
+    pub fn take_text(&mut self) -> Option<String> {
+        self.text.take()
     }
 
     pub fn shift(&self, range: &Range<usize>) -> Range<usize> {
@@ -122,14 +124,6 @@ impl RowHeights {
         Self { row_px, count, starts: Some(starts) }
     }
 
-    pub fn len(&self) -> usize {
-        self.count
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.count == 0
-    }
-
     pub fn row_px(&self) -> f32 {
         self.row_px
     }
@@ -172,12 +166,84 @@ impl RowHeights {
         first.saturating_sub(overscan)..(last + 1 + overscan).min(self.count)
     }
 
-    pub fn reveal_offset(&self, index: usize, viewport_px: f32, offset_px: f32) -> f32 {
-        let top = self.offset_of(index);
-        super::reveal_span(top, self.height_of(index), viewport_px, offset_px)
-    }
-
     pub fn deepest_offset(&self, viewport_px: f32) -> f32 {
         (self.total_px() - viewport_px).max(0.0)
+    }
+}
+
+#[derive(Debug)]
+struct CachedHeights {
+    columns: usize,
+    generation: u64,
+    heights: Rc<RowHeights>,
+}
+
+#[derive(Debug, Default)]
+pub struct TextFlow {
+    wrap: bool,
+    chars: Vec<usize>,
+    longest: usize,
+    hscroll: HOffset,
+    generation: u64,
+    cached: RefCell<Option<CachedHeights>>,
+}
+
+impl TextFlow {
+    pub fn wrap(&self) -> bool {
+        self.wrap
+    }
+
+    pub fn toggle_wrap(&mut self) {
+        self.wrap = !self.wrap;
+        self.hscroll.reset();
+    }
+
+    pub fn hscroll(&self) -> &HOffset {
+        &self.hscroll
+    }
+
+    pub fn reset_scroll(&self) {
+        self.hscroll.reset();
+    }
+
+    pub fn set_lines(&mut self, chars: Vec<usize>) {
+        self.longest = chars.iter().copied().fold(0, usize::max);
+        self.chars = chars;
+        self.generation += 1;
+    }
+
+    pub fn columns(&self, text_px: f32, font_px: f32) -> Option<usize> {
+        columns_for(text_px, font_px).filter(|_| self.wrap)
+    }
+
+    pub fn max_scroll(&self, font_px: f32, text_px: f32) -> f32 {
+        if self.wrap { 0.0 } else { max_scroll_px(self.longest, font_px, text_px) }
+    }
+
+    pub fn x_px(&self, max_px: f32) -> f32 {
+        self.hscroll.clamped(max_px)
+    }
+
+    pub fn heights(&self, row_px: f32, columns: Option<usize>) -> Rc<RowHeights> {
+        let Some(columns) = columns else {
+            return Rc::new(RowHeights::uniform(self.chars.len(), row_px));
+        };
+        let mut cached = self.cached.borrow_mut();
+        if let Some(hit) = cached
+            .as_ref()
+            .filter(|hit| hit.columns == columns && hit.generation == self.generation)
+        {
+            return Rc::clone(&hit.heights);
+        }
+        let heights = Rc::new(RowHeights::stacked(
+            row_px,
+            self.chars.iter().map(|chars| line_rows(*chars, Some(columns))),
+        ));
+        *cached = Some(CachedHeights {
+            columns,
+            generation: self.generation,
+            heights: Rc::clone(&heights),
+        });
+        heights
     }
 }

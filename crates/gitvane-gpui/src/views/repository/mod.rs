@@ -29,9 +29,9 @@ use workspace_runtime::repository_watch_hub::HubSubscription;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, SearchInput,
-    SurfaceVariant, TextInput, flow_width_px, icon_button, jump_to_row, muted_text, reveal_row,
-    scrolled_rows, scrolled_top, secondary_button, split_gutter, split_pane_handle, surface,
-    text_action, text_input, toolbar_divider, viewport_rows,
+    SurfaceVariant, TextInput, flow_width_px, icon_button, jump_to_row, keep_top, muted_text,
+    reveal_row, scrolled_rows, scrolled_top, secondary_button, split_gutter, split_pane_handle,
+    surface, text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -2074,7 +2074,11 @@ impl RepositoryView {
     }
 
     fn toggle_wrap(&mut self, cx: &mut Context<Self>) {
+        let width = flow_width_px(&self.diff_scroll);
+        let before = self.shown_diff().row_heights(width);
         self.shown_diff_mut().toggle_wrap();
+        let after = self.shown_diff().row_heights(width);
+        keep_top(&self.diff_scroll, &before, &after);
         cx.notify();
     }
 

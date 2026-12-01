@@ -12,7 +12,7 @@ use gpui_component::input::InputState;
 use crate::atoms::{
     ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button, flow_list,
     flow_width_px, flow_window, icon_button, input_field, mono_text, pressable, secondary_button,
-    section_title, status_dot,
+    section_title, status_dot, wrapped_styled,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,7 +25,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
-    ReviewCheckState, WrappedText, max_scroll_px,
+    ReviewCheckState,
 };
 use crate::molecules::{FindBarHandlers, empty_state, find_bar};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -34,8 +34,6 @@ use crate::organisms::{FocusTrap, modal_frame_sized};
 use crate::theme;
 
 const MODAL_PRIORITY: usize = 1;
-const GROUP_OPEN_MARK: &str = "\u{25be} ";
-const GROUP_CLOSED_MARK: &str = "\u{25b8} ";
 
 pub struct CheckLogModal<'a> {
     pub log: &'a CheckLog,
@@ -228,7 +226,7 @@ fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .child(toggle(
             REVIEW_CHECK_LOG_WRAP_ID,
             copy::REVIEW_CHECK_LOG_WRAP,
-            log.wrap(),
+            log.flow().wrap(),
             action_click(on_action, ReviewAction::ToggleCheckLogWrap),
         ))
         .child(secondary_button(
@@ -338,7 +336,8 @@ fn span_style(span: &CheckLogSpan) -> HighlightStyle {
 }
 
 fn styled_line(line: &CheckLogLine, mark: Option<&str>, columns: Option<usize>) -> StyledText {
-    let mut text = mark.map(str::to_owned).into_iter().collect::<String>();
+    let mut text = String::new();
+    text.extend(mark);
     let mut marks: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
     for span in &line.spans {
         let start = text.len();
@@ -347,10 +346,7 @@ fn styled_line(line: &CheckLogLine, mark: Option<&str>, columns: Option<usize>) 
             marks.push((start..text.len(), span_style(span)));
         }
     }
-    let mut wrapped = WrappedText::new(&text, columns);
-    let marks: Vec<_> =
-        marks.into_iter().map(|(range, style)| (wrapped.shift(&range), style)).collect();
-    StyledText::new(wrapped.take_text()).with_highlights(marks)
+    wrapped_styled(SharedString::from(text), marks, columns).0
 }
 
 fn gutter(width_px: f32, text: Option<SharedString>, color: u32) -> Div {
@@ -385,13 +381,7 @@ fn log_row(
         CheckLogLineKind::Warning => rgb(palette.warning).into(),
         _ => transparent_black(),
     };
-    let mark = match (line.kind, line.group) {
-        (CheckLogLineKind::GroupStart, Some(group)) if log.group_collapsed(group) => {
-            Some(GROUP_CLOSED_MARK)
-        }
-        (CheckLogLineKind::GroupStart, Some(_)) => Some(GROUP_OPEN_MARK),
-        _ => None,
-    };
+    let mark = log.group_mark(line);
     let text =
         div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(
             div().flex_none().ml(px(-flow.x_px)).child(styled_line(line, mark, flow.columns)),
@@ -440,18 +430,18 @@ fn log_view(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     let list_px = flow_width_px(props.scroll);
     let heights = log.row_heights(list_px);
     let window = flow_window(props.scroll, &heights);
-    let max_px = if log.wrap() {
-        0.0
-    } else {
-        max_scroll_px(log.longest_line(), theme::TYPE_MONO_PX, log.text_width_px(list_px))
+    let max_px = log.max_hscroll(list_px);
+    let flow = LineFlow {
+        x_px: log.flow().x_px(max_px),
+        columns: log.wrap_columns(list_px),
+        scroll: false,
     };
-    let flow = LineFlow { x_px: log.hscroll().clamped(max_px), columns: log.wrap_columns(list_px) };
     let rows: Vec<AnyElement> = window
         .clone()
         .filter_map(|position| log.visible_line(position))
         .map(|(row, line)| log_row(props, row, line, flow, on_action))
         .collect();
-    let hscroll = (!log.wrap()).then(|| HScroll { offset: log.hscroll(), max_px });
+    let hscroll = (!log.flow().wrap()).then(|| HScroll { offset: log.flow().hscroll(), max_px });
     let list = flow_list(REVIEW_CHECK_LOG_LIST_ID, props.scroll, &heights, window, rows, hscroll);
     v_flex().flex_1().min_w_0().min_h_0().bg(rgb(palette.surface_sunken)).child(list)
 }

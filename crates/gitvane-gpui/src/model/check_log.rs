@@ -1,21 +1,18 @@
+use std::rc::Rc;
+
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
 use shared_types::provider::ProviderJobLog;
 
 use crate::model::times::local_label;
 use crate::model::{
-    CheckLogGroup, CheckLogLine, CheckLogLineKind, FindState, HOffset, ParsedCheckLog, RowHeights,
-    char_count, columns_for, line_rows, next_hit,
+    CheckLogGroup, CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, RowHeights, TextFlow,
+    char_count, next_hit,
 };
 use crate::theme;
 
-fn line_chars(line: &CheckLogLine) -> usize {
-    let mark = match line.kind {
-        CheckLogLineKind::GroupStart => theme::CHECK_LOG_GROUP_MARK_CHARS,
-        _ => 0,
-    };
-    line.spans.iter().fold(mark, |total, span| total + char_count(&span.text))
-}
+const GROUP_OPEN_MARK: &str = "\u{25be} ";
+const GROUP_CLOSED_MARK: &str = "\u{25b8} ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckLogPhase {
@@ -42,9 +39,7 @@ pub struct CheckLog {
     hits: Vec<u64>,
     hit_rows: Vec<usize>,
     position: Option<usize>,
-    wrap: bool,
-    longest: usize,
-    hscroll: HOffset,
+    flow: TextFlow,
     timestamps: bool,
     current_error: Option<usize>,
     opened: bool,
@@ -76,9 +71,7 @@ impl CheckLog {
             hits: Vec::new(),
             hit_rows: Vec::new(),
             position: None,
-            wrap: false,
-            longest: 0,
-            hscroll: HOffset::default(),
+            flow: TextFlow::default(),
             timestamps: true,
             current_error: None,
             opened: false,
@@ -115,10 +108,6 @@ impl CheckLog {
         self.parsed.lines().len()
     }
 
-    pub fn visible_count(&self) -> usize {
-        self.visible.len()
-    }
-
     pub fn visible_line(&self, position: usize) -> Option<(usize, &CheckLogLine)> {
         let row = *self.visible.get(position)?;
         self.parsed.lines().get(row).map(|line| (row, line))
@@ -148,10 +137,6 @@ impl CheckLog {
         self.hit_rows.binary_search(&row).is_ok()
     }
 
-    pub fn wrap(&self) -> bool {
-        self.wrap
-    }
-
     pub fn timestamps(&self) -> bool {
         self.timestamps
     }
@@ -164,17 +149,27 @@ impl CheckLog {
         self.fetched.map(local_label)
     }
 
+    pub fn group_mark(&self, line: &CheckLogLine) -> Option<&'static str> {
+        match (line.kind, line.group) {
+            (CheckLogLineKind::GroupStart, Some(group)) if self.group_collapsed(group) => {
+                Some(GROUP_CLOSED_MARK)
+            }
+            (CheckLogLineKind::GroupStart, Some(_)) => Some(GROUP_OPEN_MARK),
+            _ => None,
+        }
+    }
+
+    fn line_chars(&self, line: &CheckLogLine) -> usize {
+        let mark = self.group_mark(line).map_or(0, char_count);
+        line.spans.iter().fold(mark, |total, span| total + char_count(&span.text))
+    }
+
+    pub fn flow(&self) -> &TextFlow {
+        &self.flow
+    }
+
     pub fn toggle_wrap(&mut self) {
-        self.wrap = !self.wrap;
-        self.hscroll.reset();
-    }
-
-    pub fn hscroll(&self) -> &HOffset {
-        &self.hscroll
-    }
-
-    pub fn longest_line(&self) -> usize {
-        self.longest
+        self.flow.toggle_wrap();
     }
 
     pub fn text_width_px(&self, list_px: f32) -> f32 {
@@ -184,20 +179,15 @@ impl CheckLog {
     }
 
     pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
-        columns_for(self.text_width_px(list_px), theme::TYPE_MONO_PX).filter(|_| self.wrap)
+        self.flow.columns(self.text_width_px(list_px), theme::TYPE_MONO_PX)
     }
 
-    pub fn row_heights(&self, list_px: f32) -> RowHeights {
-        match self.wrap_columns(list_px) {
-            Some(columns) => RowHeights::stacked(
-                theme::CHECK_LOG_ROW_PX,
-                self.visible
-                    .iter()
-                    .filter_map(|row| self.parsed.lines().get(*row))
-                    .map(|line| line_rows(line_chars(line), Some(columns))),
-            ),
-            None => RowHeights::uniform(self.visible.len(), theme::CHECK_LOG_ROW_PX),
-        }
+    pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
+        self.flow.heights(theme::CHECK_LOG_ROW_PX, self.wrap_columns(list_px))
+    }
+
+    pub fn max_hscroll(&self, list_px: f32) -> f32 {
+        self.flow.max_scroll(theme::TYPE_MONO_PX, self.text_width_px(list_px))
     }
 
     pub fn toggle_timestamps(&mut self) {
@@ -266,6 +256,13 @@ impl CheckLog {
             })
             .map(|(row, _)| row)
             .collect();
+        let chars = self
+            .visible
+            .iter()
+            .filter_map(|row| self.parsed.lines().get(*row))
+            .map(|line| self.line_chars(line))
+            .collect();
+        self.flow.set_lines(chars);
     }
 
     pub fn truncated(&self) -> bool {
@@ -358,11 +355,11 @@ impl CheckLog {
         self.hit_rows = self.hits.iter().filter_map(|line| self.parsed.row_of(*line)).collect();
         self.hit_rows.sort_unstable();
         self.hit_rows.dedup();
-        self.longest = self.parsed.lines().iter().map(line_chars).fold(0, usize::max);
         self.rebuild_visible();
         self.fetched = Some(Utc::now());
         if !self.opened {
             self.opened = true;
+            self.flow.reset_scroll();
             self.current_error = None;
             self.step_error(true);
         }

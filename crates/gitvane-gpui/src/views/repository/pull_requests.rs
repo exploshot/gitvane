@@ -178,13 +178,17 @@ impl RepositoryView {
     }
 
     pub(super) fn load_more_pull_requests_when_scrolled(&mut self, cx: &mut Context<Self>) {
+        let scrolled = f32::from(self.pull_requests_scroll.offset().y) < 0.0;
+        if !scrolled || !self.repository_pull_requests.scroll_page_wanted() {
+            return;
+        }
         let total = self.repository_pull_requests.visible_count();
         let window = scrolled_rows(&self.pull_requests_scroll, total, theme::REPO_PR_ROW_HEIGHT_PX);
         let viewport = viewport_rows(&self.pull_requests_scroll, theme::REPO_PR_ROW_HEIGHT_PX);
         if !near_end(total, window.end, viewport) {
             return;
         }
-        if let Some(next) = self.repository_pull_requests.begin_load_more() {
+        if let Some(next) = self.repository_pull_requests.begin_scroll_page() {
             self.spawn_repository_pull_requests_page(next, cx);
         }
     }

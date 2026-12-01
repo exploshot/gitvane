@@ -242,10 +242,6 @@ impl LinkedView {
         self.rows.iter().find(|row| row.number == number)
     }
 
-    pub fn visible_count(&self, filter: &PullRequestFilter) -> usize {
-        self.rows.iter().filter(|row| filter.matches(row)).count()
-    }
-
     pub fn visible(&self, filter: &PullRequestFilter) -> Vec<&PullRequestRowView> {
         let mut rows: Vec<&PullRequestRowView> =
             self.rows.iter().filter(|row| filter.matches(row)).collect();
@@ -363,6 +359,7 @@ impl RepositoryPullRequestsModel {
     pub fn set_query(&mut self, query: String) {
         self.filter.needle = query.to_lowercase();
         self.search_pages_left = search_budget(&query);
+        self.page_failed = false;
         self.filter.query = query;
         self.retain_selection();
     }
@@ -700,9 +697,28 @@ impl RepositoryPullRequestsModel {
 
     pub fn visible_count(&self) -> usize {
         match &self.body {
-            Some(RepositoryPullRequestsBody::Linked(view)) => view.visible_count(&self.filter),
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                view.rows.iter().filter(|row| self.filter.matches(row)).count()
+            }
             _ => 0,
         }
+    }
+
+    pub fn scroll_page_wanted(&self) -> bool {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return false;
+        };
+        view.has_more
+            && !view.paging
+            && !view.loading
+            && !self.page_failed
+            && (self.filter.query.is_empty() || self.search_pages_left > 0)
+    }
+
+    pub fn begin_scroll_page(&mut self) -> Option<(u64, ProviderRepository, u32)> {
+        let next = self.begin_load_more()?;
+        self.search_pages_left = self.search_pages_left.saturating_sub(1);
+        Some(next)
     }
 
     pub fn apply_page(

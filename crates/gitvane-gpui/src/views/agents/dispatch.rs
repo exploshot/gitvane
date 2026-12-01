@@ -3,7 +3,7 @@ use gpui::Context;
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
-use crate::model::{AgentTaskDraft, TaskField, TaskKind};
+use crate::model::AgentTaskDraft;
 use crate::runtime::RuntimeFuture;
 use shared_types::{AgentRun, AgentRunId};
 
@@ -26,7 +26,7 @@ impl AgentsView {
         self.task.as_ref().is_some_and(AgentTaskDraft::is_pending)
     }
 
-    fn update_task(&mut self, update: impl FnOnce(&mut AgentTaskDraft)) {
+    pub(super) fn update_task(&mut self, update: impl FnOnce(&mut AgentTaskDraft)) {
         if let Some(draft) = self.task.as_mut() {
             update(draft);
         }
@@ -34,14 +34,6 @@ impl AgentsView {
 
     pub(super) fn release_task(&mut self) {
         self.update_task(|draft| draft.set_pending(false));
-    }
-
-    pub(super) fn edit_task(&mut self, field: TaskField, text: String) {
-        self.update_task(|draft| draft.set(field, text));
-    }
-
-    pub(super) fn set_task_kind(&mut self, kind: TaskKind) {
-        self.update_task(|draft| draft.set_kind(kind));
     }
 
     pub(super) fn submit_task(&mut self, cx: &mut Context<Self>) {

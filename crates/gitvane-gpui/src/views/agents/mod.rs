@@ -551,8 +551,10 @@ impl AgentsView {
                     self.task = Some(AgentTaskDraft::default());
                 }
             }
-            AgentRunAction::EditTask(field, text) => self.edit_task(field, text),
-            AgentRunAction::SetTaskKind(kind) => self.set_task_kind(kind),
+            AgentRunAction::EditTask(field, text) => {
+                self.update_task(|draft| draft.set(field, text))
+            }
+            AgentRunAction::SetTaskKind(kind) => self.update_task(|draft| draft.set_kind(kind)),
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::CloseTask => {
                 if !self.task_pending() {

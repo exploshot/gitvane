@@ -12,6 +12,7 @@ pub mod github_conversation;
 mod github_graphql;
 mod github_inbox;
 pub mod github_mutations;
+pub mod github_review_comment;
 mod github_signal;
 mod github_sync;
 pub mod gitlab;

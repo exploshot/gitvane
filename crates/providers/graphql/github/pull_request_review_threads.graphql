@@ -8,19 +8,40 @@ query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $
         nodes {
           id
           isResolved
+          isCollapsed
           isOutdated
+          subjectType
           path
           line
+          startLine
           originalLine
           diffSide
+          resolvedBy { login }
+          viewerCanReply
+          viewerCanResolve
+          viewerCanUnresolve
           comments(first: $commentSize) {
-            pageInfo { hasNextPage }
+            pageInfo { hasNextPage endCursor }
             nodes {
+              id
               fullDatabaseId
               author { __typename login }
+              authorAssociation
               body
               createdAt
+              lastEditedAt
+              diffHunk
               originalCommit { oid }
+              pullRequestReview { id state }
+              isMinimized
+              minimizedReason
+              reactionGroups { content viewerHasReacted reactors { totalCount } }
+              viewerCanUpdate
+              viewerCanDelete
+              viewerCanReact
+              viewerCanMinimize
+              viewerCanUnminimize
+              viewerDidAuthor
             }
           }
         }

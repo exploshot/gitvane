@@ -100,10 +100,14 @@ pub fn outgoing_prose(raw: &str, field: &str) -> Result<String> {
     bounded_prose(raw, field, MAX_PROSE_BYTES)
 }
 
+pub fn patch_text(raw: &str, field: &str) -> Result<String> {
+    bounded_prose(raw, field, MAX_PATCH_BYTES)
+}
+
 pub fn optional_patch(value: &Value, field: &str) -> Result<Option<String>> {
     match value.get(field) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(raw)) => bounded_prose(raw, field, MAX_PATCH_BYTES).map(Some),
+        Some(Value::String(raw)) => patch_text(raw, field).map(Some),
         Some(_) => Err(rejected(field)),
     }
 }

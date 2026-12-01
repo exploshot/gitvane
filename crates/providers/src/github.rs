@@ -1542,7 +1542,7 @@ pub fn parse_change_request(
         body: wire::prose(value, "body")?,
         state,
         draft: wire::optional_flag(value, "draft")? == Some(true),
-        author: wire::text(wire::object(value, "user")?, "login")?,
+        author: login_or_ghost(value, "user")?,
         from_fork: source.repository_id != target.repository_id,
         head_oid,
         base_oid: target.commit_oid.clone(),
@@ -1832,7 +1832,7 @@ pub(crate) fn map_write<D, T>(
     }
 }
 
-const GHOST_LOGIN: &str = "ghost";
+pub(crate) const GHOST_LOGIN: &str = "ghost";
 const DIFF_SIDE_LEFT: &str = "LEFT";
 const DIFF_SIDE_RIGHT: &str = "RIGHT";
 

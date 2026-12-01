@@ -6,12 +6,18 @@ use crate::github_mutations::{
     MinimizeClassifier as ReportedContentClassifiers, PullRequestReviewEvent,
     PullRequestReviewState, ReactionContent,
 };
+use crate::github_review_comment::{
+    CommentAuthorAssociation, ThreadDiffSide as DiffSide,
+    ThreadSubjectType as PullRequestReviewThreadSubjectType,
+};
 
 pub(crate) trait ReadQuery: GraphQLQuery {}
 
 impl ReadQuery for PullRequestHoverReview {}
 impl ReadQuery for PullRequestSyncPage {}
 impl ReadQuery for PullRequestInboxPage {}
+impl ReadQuery for PullRequestReviewThreads {}
+impl ReadQuery for ReviewThreadComments {}
 
 #[derive(GraphQLQuery)]
 #[graphql(
@@ -136,6 +142,21 @@ pub(crate) struct PullRequestInboxPage;
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/octokit/schema.graphql",
-    query_path = "graphql/github/pull_request_review_threads.graphql"
+    query_path = "graphql/github/pull_request_review_threads.graphql",
+    extern_enums(
+        "DiffSide",
+        "PullRequestReviewThreadSubjectType",
+        "CommentAuthorAssociation",
+        "ReactionContent",
+        "PullRequestReviewState"
+    )
 )]
 pub(crate) struct PullRequestReviewThreads;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/review_thread_comments.graphql",
+    extern_enums("CommentAuthorAssociation", "ReactionContent", "PullRequestReviewState")
+)]
+pub(crate) struct ReviewThreadComments;

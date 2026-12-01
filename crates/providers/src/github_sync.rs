@@ -21,7 +21,7 @@ use crate::contract::{
     },
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
-use crate::github::GithubAdapter;
+use crate::github::{GHOST_LOGIN, GithubAdapter};
 use crate::github_graphql::{PullRequestHoverReview, pull_request_hover_review};
 use crate::transport::{GitHubHoverReviewRequest, GitHubSyncRequest};
 use crate::wire;
@@ -359,7 +359,11 @@ fn parse_record(value: &Value) -> std::result::Result<PullRequestSyncItem, Parse
     let base_oid = Some(wire::commit_oid_field(value, "baseRefOid")?);
     let author = skippable(
         required_nullable(value, "author")
-            .and_then(|author| author.map(|author| wire::text(author, "login")).transpose()),
+            .and_then(|author| match author {
+                Some(author) => wire::text(author, "login"),
+                None => Ok(GHOST_LOGIN.to_owned()),
+            })
+            .map(Some),
         known,
         SkipReason::Text,
     )?;

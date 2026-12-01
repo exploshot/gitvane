@@ -425,7 +425,8 @@ pub use repository_commands::{
     policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
-    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PullRequestFilter, PullRequestStateFilter,
+    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PrDensity, PullRequestFilter,
+    PullRequestStateFilter,
     RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
     SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome, needs_sync, sync_outcome,
 };

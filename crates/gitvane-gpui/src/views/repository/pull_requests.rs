@@ -26,12 +26,11 @@ use crate::model::{
 };
 use crate::molecules::{QueryBoxActions, pr_query_box};
 use crate::organisms::{
-    PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView, pr_facet_bar,
-    pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
+    PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView, ResultsLine,
+    pr_facet_bar, pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
     repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
-use crate::theme;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use gpui_base::v_flex;
 
@@ -73,6 +72,9 @@ impl RepositoryView {
                 } else {
                     self.walk_repository_pull_request_search(cx);
                 }
+            }
+            RepositoryPullRequestsAction::SetDensity(density) => {
+                self.repository_pull_requests.set_density(density);
             }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
             RepositoryPullRequestsAction::CancelLocal => {
@@ -241,8 +243,9 @@ impl RepositoryView {
             return;
         }
         let total = self.repository_pull_requests.visible_count();
-        let window = scrolled_rows(&self.pull_requests_scroll, total, theme::REPO_PR_ROW_HEIGHT_PX);
-        let viewport = viewport_rows(&self.pull_requests_scroll, theme::REPO_PR_ROW_HEIGHT_PX);
+        let row_height_px = self.repository_pull_requests.density().row_height_px();
+        let window = scrolled_rows(&self.pull_requests_scroll, total, row_height_px);
+        let viewport = viewport_rows(&self.pull_requests_scroll, row_height_px);
         if !near_end(total, window.end, viewport) {
             return;
         }
@@ -484,6 +487,12 @@ impl RepositoryView {
                 selected: model.selected_row().map(|row| row.key.as_str()),
                 local_form: model.local_form(),
                 filter: model.filter(),
+                density: model.density(),
+                results: ResultsLine {
+                    matched: model.visible_count(),
+                    total: model.total_count(),
+                    millis: model.match_millis(),
+                },
                 scroll: &self.pull_requests_scroll,
                 now_seconds,
                 branches: branches

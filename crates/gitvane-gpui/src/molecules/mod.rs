@@ -208,7 +208,7 @@ pub use preview_runtime_hovercard::preview_runtime_hovercard;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
 pub use pull_request_people::{label_badges, reviewer_stack};
-pub use pull_request_row::{author_chip, ci_pill, pull_request_row};
+pub use pull_request_row::{PullRequestRowOptions, author_chip, ci_pill, pull_request_row};
 pub use radio_row::{disabled_radio_row, radio_row};
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,

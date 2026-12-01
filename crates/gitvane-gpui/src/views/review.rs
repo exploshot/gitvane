@@ -27,7 +27,7 @@ use crate::model::{
     OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent,
     ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
     SplitSide, SubmitRoute, canvas_centre, is_browsable, node_file, ownership_window_start,
-    patch_download_name,
+    patch_download_name, sync_outcome,
 };
 use crate::model::{CardNote, CardRows, CardThread, LineAnchor};
 use crate::molecules::{
@@ -57,7 +57,7 @@ pub enum ReviewEvent {
     OpenRepository,
     OpenReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
-    PullRequestsResynced,
+    PullRequestsResynced(ProviderRepository),
 }
 
 fn requires_linked_repository(error: &Error) -> bool {
@@ -1034,10 +1034,23 @@ impl ReviewView {
     }
 
     fn resync_pull_requests(&mut self, repository: ProviderRepository, cx: &mut Context<Self>) {
-        let syncing = self.runtime.sync_repository_pull_requests(repository);
-        self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, |view, outcome, cx| {
+        let syncing = self.runtime.sync_repository_pull_requests(repository.clone());
+        self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(_) => cx.emit(ReviewEvent::PullRequestsResynced),
+                Ok(summary) => {
+                    let outcome = sync_outcome(&summary);
+                    if let Some(line) = outcome.notice {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
+                        });
+                    }
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_skipped_pull_requests(outcome.skipped, cx)
+                    });
+                    if outcome.reload {
+                        cx.emit(ReviewEvent::PullRequestsResynced(repository));
+                    }
+                }
                 Err(error) => view.report(copy::REPO_PR_SYNC_FAILED, &error, cx),
             }
         });

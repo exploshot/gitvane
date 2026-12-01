@@ -61,7 +61,7 @@ use crate::views::{
     SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
-use shared_types::provider::ProviderKind;
+use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHost};
 use shared_types::settings_schema::SettingCategory;
@@ -435,11 +435,13 @@ impl AppShell {
         self.tabs.tabs().iter().filter_map(OpenRepository::view).cloned().collect()
     }
 
-    fn reload_pull_request_lists(&self, cx: &mut Context<Self>) {
+    fn reload_pull_request_lists(&self, repository: &ProviderRepository, cx: &mut Context<Self>) {
         for view in self.open_repository_views() {
-            view.update(cx, |view, cx| view.reload_repository_pull_requests(cx));
+            view.update(cx, |view, cx| view.reload_linked_pull_requests(repository, cx));
         }
-        self.dashboard.read(cx).refresh();
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            panel.update(cx, |panel, cx| panel.sweep(cx));
+        }
     }
 
     fn relink_open_repositories(&self, cx: &mut Context<Self>) {
@@ -591,7 +593,9 @@ impl AppShell {
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, cx)
             }
-            ReviewEvent::PullRequestsResynced => this.reload_pull_request_lists(cx),
+            ReviewEvent::PullRequestsResynced(repository) => {
+                this.reload_pull_request_lists(repository, cx)
+            }
         })
         .detach();
         if let Err(error) = self.push_tab(TabBody::Review { key: review, view }, label) {

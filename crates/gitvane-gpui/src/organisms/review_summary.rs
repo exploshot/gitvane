@@ -44,14 +44,19 @@ fn branch(name: &str, side: BranchSide, header: &ReviewHeader, on_action: &Revie
         BranchSide::Target => (REVIEW_COPY_TARGET_BRANCH_ID, copy::REVIEW_COPY_TARGET_BRANCH),
     };
     let glyph = if copied { IconName::Check } else { IconName::Copy };
-    div().flex().items_center().gap_1().child(badge(name.to_owned(), BadgeTone::Neutral)).child(
-        copy_button(
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .max_w_full()
+        .child(badge(name.to_owned(), BadgeTone::Neutral).flex_shrink().min_w_0().truncate())
+        .child(div().flex_none().child(copy_button(
             SharedString::from(id),
             tooltip.to_owned(),
             glyph,
             action_click(on_action, ReviewAction::CopyBranch(side)),
-        ),
-    )
+        )))
 }
 
 fn size(files: Option<u64>, change: Option<RowChange>) -> Option<Div> {

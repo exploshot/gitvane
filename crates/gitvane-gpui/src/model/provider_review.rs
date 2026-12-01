@@ -32,7 +32,7 @@ use crate::model::review_drafts::line_in;
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
-    ReviewMarksSnapshot, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadWrite,
+    ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadWrite,
     anchored_original, card_thread_block, parse_hunk, place, state_pill,
 };
 
@@ -221,6 +221,7 @@ pub struct ReviewTarget {
     pub number: u64,
     pub title: String,
     pub state: Option<PillView>,
+    pub summary: Option<ReviewSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -256,6 +257,7 @@ impl ReviewTarget {
             number: row.number,
             title: row.title.clone(),
             state: row.detail.state.as_ref().map(state_pill),
+            summary: Some(ReviewSummary::from_detail(&row.detail)),
         }
     }
 
@@ -346,6 +348,20 @@ pub struct ProviderReviewModel {
     threads_status: ReviewThreadsStatus,
     checks: Vec<ReviewCheck>,
     checks_unavailable: bool,
+    copied_branch: Option<CopiedBranch>,
+    branch_copies: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchSide {
+    Source,
+    Target,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CopiedBranch {
+    side: BranchSide,
+    generation: u64,
 }
 
 impl ProviderReviewModel {
@@ -374,7 +390,33 @@ impl ProviderReviewModel {
             threads_status: ReviewThreadsStatus::default(),
             checks: Vec::new(),
             checks_unavailable: false,
+            copied_branch: None,
+            branch_copies: 0,
         }
+    }
+
+    pub fn branch_name(&self, side: BranchSide) -> Result<&str> {
+        let request = self.request.as_ref().ok_or_else(|| Error::Validation {
+            reason: copy::REVIEW_BRANCH_UNAVAILABLE.to_owned(),
+        })?;
+        Ok(match side {
+            BranchSide::Source => &request.source_branch,
+            BranchSide::Target => &request.target_branch,
+        })
+    }
+
+    pub fn mark_branch_copied(&mut self, side: BranchSide) -> u64 {
+        self.branch_copies += 1;
+        self.copied_branch = Some(CopiedBranch { side, generation: self.branch_copies });
+        self.branch_copies
+    }
+
+    pub fn clear_branch_copied(&mut self, generation: u64) -> bool {
+        let expired = self.copied_branch.is_some_and(|copied| copied.generation == generation);
+        if expired {
+            self.copied_branch = None;
+        }
+        expired
     }
 
     pub fn side_tab(&self) -> ReviewSideTab {
@@ -923,6 +965,7 @@ impl ProviderReviewModel {
     pub fn header(&self) -> Option<ReviewHeader> {
         let request = self.request.as_ref()?;
         Some(ReviewHeader {
+            number: request.number,
             heading: SharedString::from(copy::review_heading(request.number, &request.title)),
             author: request.author.clone(),
             source_branch: request.source_branch.clone(),
@@ -936,6 +979,9 @@ impl ProviderReviewModel {
             description: (!request.body.trim().is_empty()).then(|| request.body.clone()),
             web_url: request.web_url.clone(),
             repository: self.target.full_path.clone(),
+            changed_files: request.changed_files,
+            copied_branch: self.copied_branch.map(|copied| copied.side),
+            summary: self.target.summary.clone(),
         })
     }
 }
@@ -943,6 +989,7 @@ impl ProviderReviewModel {
 #[derive(Debug, Clone)]
 pub struct ReviewHeader {
     pub heading: SharedString,
+    pub number: u64,
     pub author: String,
     pub source_branch: String,
     pub target_branch: String,
@@ -955,6 +1002,9 @@ pub struct ReviewHeader {
     pub description: Option<String>,
     pub web_url: String,
     pub repository: String,
+    pub changed_files: Option<u64>,
+    pub copied_branch: Option<BranchSide>,
+    pub summary: Option<ReviewSummary>,
 }
 
 fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {

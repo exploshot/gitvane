@@ -26,8 +26,8 @@ use crate::element_ids::{
     REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewMode,
-    ReviewRow, ReviewSideTab, ReviewVerdict,
+    BranchSide, DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader,
+    ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
@@ -35,11 +35,13 @@ use crate::molecules::{
     review_mark_toggle,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
+use crate::organisms::review_summary::review_summary;
 use crate::theme;
 use gpui_base::v_flex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewAction {
+    CopyBranch(BranchSide),
     Back,
     Refresh,
     OpenProvider,
@@ -402,23 +404,17 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         .h(px(theme::REVIEW_HEADER_META_HEIGHT_PX))
         .child(muted_text(SharedString::from(props.repository.to_owned())));
     match props.header {
-        Some(header) => row
-            .child(muted_text(SharedString::from(copy::review_author(&header.author))))
-            .child(muted_text(SharedString::from(copy::repo_pr_branches(
-                &header.source_branch,
-                &header.target_branch,
-            ))))
-            .child(
-                control_button(
-                    REVIEW_COPY_OID_ID,
-                    IconName::Copy,
-                    Some(SharedString::from(header.head_short.clone())),
-                    copy::REVIEW_COPY_OID.into(),
-                    true,
-                    action_click(on_action, ReviewAction::CopyOid),
-                )
-                .debug_selector(|| REVIEW_COPY_OID_ID.to_owned()),
-            ),
+        Some(header) => row.child(
+            control_button(
+                REVIEW_COPY_OID_ID,
+                IconName::Copy,
+                Some(SharedString::from(header.head_short.clone())),
+                copy::REVIEW_COPY_OID.into(),
+                true,
+                action_click(on_action, ReviewAction::CopyOid),
+            )
+            .debug_selector(|| REVIEW_COPY_OID_ID.to_owned()),
+        ),
         None => row,
     }
 }
@@ -584,13 +580,6 @@ fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Div {
         .child(section_title(copy::REVIEW_SIDE_OVERVIEW))
         .child(section(copy::REVIEW_SIDE_DESCRIPTION, description))
         .child(section(
-            copy::REVIEW_SIDE_BRANCHES,
-            muted_text(SharedString::from(copy::repo_pr_branches(
-                &header.source_branch,
-                &header.target_branch,
-            ))),
-        ))
-        .child(section(
             copy::REVIEW_SIDE_FETCHED,
             muted_text(SharedString::from(copy::review_status_counts(
                 props.file_count,
@@ -688,6 +677,7 @@ fn panes(
             .child(review_side_pane(
                 props.side_width,
                 &props.side,
+                review_summary(header, on_action),
                 overview(props, header),
                 on_action,
             )),

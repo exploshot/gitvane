@@ -372,7 +372,7 @@ pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
-    GroupFile, ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState,
+    BranchSide, GroupFile, ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState,
     ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread,
     ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus, patch_download_name,
 };
@@ -386,10 +386,11 @@ pub use pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
 };
 pub use pull_requests::{
-    PillView, PullRequestBarAction, PullRequestCardState, PullRequestCardView,
-    PullRequestGroupView, PullRequestHead, PullRequestNotice, PullRequestRowDetail,
-    PullRequestRowView, ReviewerView, RowCi, ViewerSignals, filter_label, is_browsable,
-    notice_text, pull_request_notices, state_pill, sync_failure_detail, updated_ago,
+    CiCounts, LabelView, MergeabilityView, PillView, PullRequestBarAction, PullRequestCardState,
+    PullRequestCardView, PullRequestGroupView, PullRequestHead, PullRequestNotice,
+    PullRequestRowDetail, PullRequestRowView, ReviewSummary, ReviewerView, RowChange, RowCi,
+    ViewerSignals, filter_label, is_browsable, notice_text, pull_request_notices, state_pill,
+    sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

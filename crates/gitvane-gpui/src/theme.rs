@@ -959,6 +959,12 @@ pub const ISSUE_UPDATED_WIDTH_PX: f32 = 72.0;
 pub const ISSUE_ACTIONS_WIDTH_PX: f32 = 84.0;
 pub const ISSUE_AVATAR_PX: f32 = 20.0;
 pub const REPO_PR_REVIEWER_AVATARS_MAX: usize = 3;
+pub const REPO_PR_ROW_LABELS_MAX: usize = 2;
+pub const REVIEW_SUMMARY_LABELS_MAX: usize = 4;
+pub const REVIEW_SUMMARY_GAP_PX: f32 = 8.0;
+pub const REVIEW_SUMMARY_PADDING_PX: f32 = 12.0;
+pub const REVIEW_BRANCH_COPIED_DURATION: std::time::Duration =
+    std::time::Duration::from_millis(1400);
 pub const ISSUE_DETAIL_WIDTH_PX: f32 = PANE_ASIDE_DEFAULT_PX;
 pub const REBASE_ACTION_WIDTH_PX: f32 = 80.0;
 pub const REBASE_WHEN_WIDTH_PX: f32 = 120.0;

@@ -18,8 +18,11 @@ use crate::copy;
 use crate::model::TooltipCard;
 use crate::model::pr_list_query::{RowFacts, has_reviewed};
 use crate::model::stack::{CiState, ci_state};
-use crate::model::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
+use crate::model::times::{
+    MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
+};
 use crate::model::{FilterChip, ReviewTarget};
+use crate::theme;
 
 const LABEL_COLOR_HEX_DIGITS: usize = 6;
 const HEX_RADIX: u32 = 16;
@@ -180,16 +183,16 @@ fn row_ci(rollup: String, display: &PullRequestDisplay) -> RowCi {
         .ci_success_count
         .zip(display.ci_failure_count)
         .zip(display.ci_pending_count)
-        .map(|((passed, failed), pending)| (passed, failed, pending));
+        .map(|((passed, failed), pending)| CiCounts { passed, failed, pending });
     let title = TooltipCard::titled(rollup.clone());
     let card = match counts {
-        Some((passed, failed, pending)) => title
+        Some(CiCounts { passed, failed, pending }) => title
             .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
             .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string())
             .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string()),
         None => title,
     };
-    RowCi { tone: ci_tone(&rollup), pill: ci_pill(rollup), card }
+    RowCi { tone: ci_tone(&rollup), pill: ci_pill(rollup), card, counts }
 }
 
 fn label_color(color: &str) -> Option<u32> {
@@ -311,6 +314,26 @@ pub struct RowCi {
     pub pill: PillView,
     pub tone: BadgeTone,
     pub card: TooltipCard,
+    pub counts: Option<CiCounts>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CiCounts {
+    pub passed: i64,
+    pub failed: i64,
+    pub pending: i64,
+}
+
+impl CiCounts {
+    pub fn cells(self) -> [usize; 3] {
+        let parts = [self.passed, self.failed, self.pending].map(|part| part.max(0) as u64);
+        let total: u64 = parts.iter().sum();
+        let cells = theme::STAT_BAR_CELLS as u64;
+        parts.map(|part| match part {
+            0 => 0,
+            _ => ((part * cells + total / 2) / total).max(1) as usize,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,6 +351,7 @@ pub struct PullRequestRowDetail {
     pub labels: Option<Vec<LabelView>>,
     pub reviewers: Option<Vec<ReviewerView>>,
     pub created: Option<String>,
+    pub created_absolute: Option<String>,
     pub mergeability: Option<PillView>,
     pub decision: Option<PillView>,
     pub description: Option<String>,
@@ -345,6 +369,54 @@ impl PullRequestRowDetail {
             || self
                 .change
                 .is_some_and(|change| *pill == change_pill(change.additions, change.deletions))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewSummary {
+    pub created: Option<String>,
+    pub created_absolute: Option<String>,
+    pub mergeability: Option<MergeabilityView>,
+    pub labels: Option<Vec<LabelView>>,
+    pub reviewers: Option<Vec<ReviewerView>>,
+    pub ci: Option<RowCi>,
+    pub change: Option<RowChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeabilityView {
+    pub pill: PillView,
+    pub card: TooltipCard,
+}
+
+impl ReviewSummary {
+    pub fn from_detail(detail: &PullRequestRowDetail) -> Self {
+        Self {
+            created: detail.created.clone(),
+            created_absolute: detail.created_absolute.clone(),
+            mergeability: detail.mergeability.as_ref().map(|pill| MergeabilityView {
+                pill: pill.clone(),
+                card: mergeability_card(detail, pill),
+            }),
+            labels: detail.labels.clone(),
+            reviewers: detail.reviewers.clone(),
+            ci: detail.ci.clone(),
+            change: detail.change,
+        }
+    }
+}
+
+fn mergeability_card(detail: &PullRequestRowDetail, pill: &PillView) -> TooltipCard {
+    let mut card = TooltipCard::titled(pill.label.clone());
+    if detail.draft {
+        card = card.row(copy::REVIEW_MERGE_BLOCKER, copy::REVIEW_MERGE_BLOCKER_DRAFT);
+    }
+    if let Some(failed) = detail.failed_checks.filter(|failed| *failed > 0) {
+        card = card.row(copy::REVIEW_MERGE_BLOCKER, copy::review_merge_blocker_checks(failed));
+    }
+    match detail.decision.as_ref().filter(|pill| pill.tone == BadgeTone::Danger) {
+        Some(decision) => card.row(copy::REVIEW_MERGE_BLOCKER, decision.label.clone()),
+        None => card,
     }
 }
 
@@ -474,6 +546,10 @@ pub(super) fn row_detail(
         || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
     PullRequestRowDetail {
         created: display.created_at.map(|created| updated_ago(now_seconds, created)),
+        created_absolute: display
+            .created_at
+            .and_then(|created| created.checked_mul(MILLIS_PER_SECOND))
+            .and_then(absolute_label),
         mergeability: Some(mergeability_pill(display.mergeability, blocked)),
         state: Some(pull_request.state.clone()),
         checks,

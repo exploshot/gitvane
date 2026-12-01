@@ -5,18 +5,14 @@ use gpui::{
 
 use shared_types::pr_query::PrQueryState;
 
-use crate::atoms::{
-    BadgeTone, IconName, TooltipExt, avatar, badge, icon, label_badge, meta_text, status_dot,
-};
+use crate::atoms::{BadgeTone, IconName, TooltipExt, avatar, badge, icon, meta_text, status_dot};
 use crate::copy;
 use crate::element_ids::{
-    pull_request_author_id, pull_request_ci_id, pull_request_reviewer_id, pull_request_row_id,
-    pull_request_row_selector,
+    pull_request_author_id, pull_request_ci_id, pull_request_row_id, pull_request_row_selector,
 };
-use crate::model::{PullRequestRowView, ReviewerView, RowCi, TooltipCard, initials};
+use crate::model::{PullRequestRowView, RowCi, TooltipCard, initials};
+use crate::molecules::{label_badges, reviewer_stack};
 use crate::theme;
-
-const ROW_LABEL_LIMIT: usize = 2;
 
 fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
     let palette = theme::palette();
@@ -28,30 +24,7 @@ fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
     Some(icon(name, color))
 }
 
-fn reviewer_card(reviewer: &ReviewerView) -> TooltipCard {
-    let card = TooltipCard::titled(reviewer.login.clone());
-    match &reviewer.state {
-        Some(state) => card.row(copy::REPO_PR_REVIEWER_STATE, state.label.clone()),
-        None => card,
-    }
-}
-
-fn reviewer_avatar(key: &str, reviewer: &ReviewerView) -> Stateful<Div> {
-    div()
-        .id(pull_request_reviewer_id(key, reviewer.team, &reviewer.login))
-        .card_hint(reviewer_card(reviewer))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_0p5()
-        .child(
-            avatar(initials(&reviewer.login), theme::ISSUE_AVATAR_PX)
-                .image(reviewer.avatar.clone()),
-        )
-        .children(reviewer.state.as_ref().map(|state| status_dot(state.tone.color())))
-}
-
-fn ci_pill(key: &str, ci: &RowCi) -> Stateful<Div> {
+pub fn ci_pill(key: &str, ci: &RowCi) -> Stateful<Div> {
     div()
         .id(pull_request_ci_id(key))
         .card_hint(ci.card.clone())
@@ -116,16 +89,7 @@ pub fn pull_request_row(
                         .truncate()
                         .child(SharedString::from(row.title.clone())),
                 )
-                .child(
-                    div().flex().flex_none().items_center().gap_1().children(
-                        row.detail
-                            .reviewers
-                            .iter()
-                            .flatten()
-                            .take(theme::REPO_PR_REVIEWER_AVATARS_MAX)
-                            .map(|reviewer| reviewer_avatar(&row.key, reviewer)),
-                    ),
-                )
+                .child(reviewer_stack(&row.key, row.detail.reviewers.as_deref()))
                 .child(
                     div().flex().flex_none().items_center().gap_1().children(
                         row.pills
@@ -155,9 +119,7 @@ pub fn pull_request_row(
                         .self_reviewed
                         .then(|| badge(copy::REPO_PR_SELF_REVIEWED, BadgeTone::Warning)),
                 )
-                .children(row.detail.labels.iter().flatten().take(ROW_LABEL_LIMIT).map(|label| {
-                    div().flex_none().child(label_badge(label.name.clone(), label.color))
-                }))
+                .children(label_badges(row.detail.labels.as_deref(), theme::REPO_PR_ROW_LABELS_MAX))
                 .children(row.detail.ci.as_ref().map(|ci| ci_pill(&row.key, ci)))
                 .children(
                     row.detail

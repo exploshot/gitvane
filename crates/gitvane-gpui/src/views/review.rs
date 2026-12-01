@@ -20,9 +20,9 @@ use crate::element_ids::{
     REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
-use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
+use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_control};
 use crate::model::{
-    AnalysisState, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
+    AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
     ConstellationSession, DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect,
     OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, Rect, ReviewDrafts, ReviewGroups,
     ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict,
@@ -655,6 +655,34 @@ impl ReviewView {
                 }
             }
         });
+    }
+
+    fn copy_branch(&mut self, side: BranchSide, cx: &mut Context<Self>) {
+        let name = match self.model.branch_name(side) {
+            Ok(name) => name.to_owned(),
+            Err(error) => {
+                self.report(copy::REVIEW_BRANCH_COPY_FAILED, &error, cx);
+                return;
+            }
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
+        let generation = self.model.mark_branch_copied(side);
+        let line = copy::review_branch_copied(&escape_control(&name));
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Info, line, None, None, cx)
+        });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(theme::REVIEW_BRANCH_COPIED_DURATION).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.model.clear_branch_copied(generation) {
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     fn retry_ownership_gaps(&mut self, generation: u64, path: PathBuf, cx: &mut Context<Self>) {
@@ -1686,6 +1714,7 @@ impl ReviewView {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.head_oid.clone()));
                 }
             }
+            ReviewAction::CopyBranch(side) => self.copy_branch(side, cx),
             ReviewAction::CopyLink => {
                 self.overflow_open = false;
                 if let Some(request) = self.model.request() {

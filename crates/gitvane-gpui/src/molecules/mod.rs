@@ -69,6 +69,7 @@ mod pr_query_box;
 mod preview_runtime_hovercard;
 mod profile_writer_badge;
 mod pull_request_action_bar;
+mod pull_request_people;
 mod pull_request_row;
 mod query_hint;
 mod radio_row;
@@ -202,7 +203,8 @@ pub use pr_query_box::pr_query_box;
 pub use preview_runtime_hovercard::preview_runtime_hovercard;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
-pub use pull_request_row::{author_chip, pull_request_row};
+pub use pull_request_people::{label_badges, reviewer_stack};
+pub use pull_request_row::{author_chip, ci_pill, pull_request_row};
 pub use radio_row::{disabled_radio_row, radio_row};
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,
@@ -228,7 +230,7 @@ pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{HeaderButton, SidebarHeader, sidebar_header, sidebar_rail};
 pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid};
-pub use stat_bar::stat_summary;
+pub use stat_bar::{change_bar, ci_bar, stat_summary};
 pub use stat_tile::stat_panel;
 pub use suggestion_block::suggestion_block;
 pub use switcher::{

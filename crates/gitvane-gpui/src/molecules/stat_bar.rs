@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::copy;
-use crate::model::LineCounts;
+use crate::model::{CiCounts, LineCounts};
 use crate::theme;
 
 fn cells(count: usize, color: u32) -> impl Iterator<Item = Div> {
@@ -15,15 +15,24 @@ fn cells(count: usize, color: u32) -> impl Iterator<Item = Div> {
     })
 }
 
-fn stat_bar(counts: LineCounts) -> Div {
-    let segments = counts.cells();
-    let palette = theme::palette();
+pub fn segment_bar(segments: &[(usize, u32)]) -> Div {
     div()
         .flex()
         .flex_none()
         .gap(px(theme::STAT_CELL_GAP_PX))
-        .children(cells(segments.additions, palette.success))
-        .children(cells(segments.deletions, palette.danger))
+        .children(segments.iter().flat_map(|(count, color)| cells(*count, *color)))
+}
+
+pub fn ci_bar(counts: CiCounts) -> Div {
+    let palette = theme::palette();
+    let [passed, failed, pending] = counts.cells();
+    segment_bar(&[(passed, palette.success), (failed, palette.danger), (pending, palette.warning)])
+}
+
+pub fn change_bar(counts: LineCounts) -> Div {
+    let segments = counts.cells();
+    let palette = theme::palette();
+    segment_bar(&[(segments.additions, palette.success), (segments.deletions, palette.danger)])
 }
 
 fn summary_text(text: impl Into<SharedString>, color: u32) -> Div {
@@ -53,5 +62,5 @@ pub fn stat_summary(file_count: usize, counts: Option<LineCounts>) -> Div {
         .child(summary_text(copy::detail_files(file_count), palette.text_secondary))
         .child(summary_text(copy::stat_additions(counts.additions), palette.success))
         .child(summary_text(copy::stat_deletions(counts.deletions), palette.danger))
-        .child(stat_bar(counts))
+        .child(change_bar(counts))
 }

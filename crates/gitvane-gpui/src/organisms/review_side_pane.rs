@@ -610,6 +610,7 @@ fn pending_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
 pub fn review_side_pane(
     width: f32,
     props: &ReviewSide<'_>,
+    summary: Div,
     overview: Div,
     on_action: &ReviewHandler,
 ) -> Div {
@@ -627,6 +628,7 @@ pub fn review_side_pane(
     };
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
+        .child(summary)
         .child(tab_bar(props, on_action))
         .child(content)
 }

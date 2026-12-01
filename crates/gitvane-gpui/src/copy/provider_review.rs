@@ -51,7 +51,6 @@ pub const REVIEW_STATUS_REFRESHING: &str = "Refreshing";
 pub const REVIEW_STATUS_UNAVAILABLE: &str = "Unavailable";
 pub const REVIEW_SIDE_OVERVIEW: &str = "Overview";
 pub const REVIEW_SIDE_DESCRIPTION: &str = "Description";
-pub const REVIEW_SIDE_BRANCHES: &str = "Branches";
 pub const REVIEW_SIDE_FETCHED: &str = "Fetched";
 pub const REVIEW_NO_DESCRIPTION: &str = "No description";
 pub const REVIEW_TAB_FILES: &str = "Files";
@@ -106,9 +105,24 @@ pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
     }
 }
 
-pub fn review_author(author: &str) -> String {
-    format!("by {author}")
+pub fn review_opened(ago: &str) -> String {
+    format!("opened {ago}")
 }
+
+pub fn review_merge_blocker_checks(failed: i64) -> String {
+    format!("{failed} failing checks")
+}
+
+pub fn review_branch_copied(branch: &str) -> String {
+    format!("Copied branch {branch}")
+}
+
+pub const REVIEW_MERGE_BLOCKER: &str = "Blocked by";
+pub const REVIEW_MERGE_BLOCKER_DRAFT: &str = "Draft pull request";
+pub const REVIEW_COPY_SOURCE_BRANCH: &str = "Copy source branch name";
+pub const REVIEW_COPY_TARGET_BRANCH: &str = "Copy target branch name";
+pub const REVIEW_BRANCH_COPY_FAILED: &str = "Could not copy the branch name";
+pub const REVIEW_BRANCH_UNAVAILABLE: &str = "The branch name is not available yet";
 
 pub const JOB_SUBMITTING_REVIEW: &str = "Submitting pull request review";
 pub const REVIEW_SUBMIT_FAILED: &str = "Could not submit the review";

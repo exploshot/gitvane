@@ -10,7 +10,7 @@ use crate::element_ids::{
     shortcut_group_selector, shortcut_row_selector,
 };
 use crate::molecules::empty_state;
-use crate::shortcuts::{ReviewFixedRow, ShortcutRegistry};
+use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 
 fn shortcut_row(id: &str, label: &'static str, tokens: Vec<SharedString>) -> Div {
@@ -37,16 +37,6 @@ fn section(group: &'static str, rows: impl Iterator<Item = Div>) -> Div {
         .children(rows)
 }
 
-fn fixed_section(rows: Vec<ReviewFixedRow>) -> Option<Div> {
-    (!rows.is_empty()).then(|| {
-        let rows = rows
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| shortcut_row(&review_fixed_row_id(index), row.label, row.tokens));
-        section(copy::SHORTCUT_GROUP_REVIEW_FIXED, rows)
-    })
-}
-
 pub fn shortcuts_modal(
     registry: &ShortcutRegistry,
     query: &str,
@@ -55,7 +45,13 @@ pub fn shortcuts_modal(
     close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let sections = registry.sections(query);
-    let fixed = fixed_section(registry.review_fixed_rows(query));
+    let fixed = registry.review_fixed_keys(query);
+    let fixed = (!fixed.is_empty()).then(|| {
+        let rows = fixed
+            .into_iter()
+            .map(|row| shortcut_row(&review_fixed_row_id(row.id), row.label, row.tokens()));
+        section(copy::SHORTCUT_GROUP_REVIEW_FIXED, rows)
+    });
     let empty = (sections.is_empty() && fixed.is_none())
         .then(|| empty_state(copy::SHORTCUTS_NO_MATCHES, None, SHORTCUTS_EMPTY_SELECTOR));
     div()

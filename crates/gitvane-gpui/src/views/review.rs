@@ -910,15 +910,11 @@ impl ReviewView {
     }
 
     pub fn accepts(&self, action: &ReviewAction) -> bool {
-        if self.drafts.composer().is_some() || self.model.form().verdict().is_some() {
-            return false;
-        }
-        match action {
-            ReviewAction::ToggleNode | ReviewAction::Zoom(_) | ReviewAction::Fit => {
-                self.mode == ReviewMode::Constellation
-            }
-            _ => true,
-        }
+        let canvas_only =
+            matches!(action, ReviewAction::ToggleNode | ReviewAction::Zoom(_) | ReviewAction::Fit);
+        self.drafts.composer().is_none()
+            && self.model.form().verdict().is_none()
+            && (self.mode == ReviewMode::Constellation || !canvas_only)
     }
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {

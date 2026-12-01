@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, SharedString, actions};
 use shared_errors::{Error, Result, SettingsEditRejection};
@@ -248,371 +249,225 @@ fn action_of<A: Action + Default>() -> Box<dyn Action> {
     Box::new(A::default())
 }
 
-const fn spec(
-    id: &'static str,
-    group: &'static str,
-    label: &'static str,
-    default: Chord,
-    aliases: &'static [Chord],
-    context: Option<&'static str>,
-    action: ActionFactory,
-) -> ShortcutSpec {
-    ShortcutSpec { id, group, label, default, aliases, context, action }
+macro_rules! group_spec {
+    ($name:ident, $group:expr) => {
+        fn $name<A: Action + Default>(
+            id: &'static str,
+            label: &'static str,
+            default: Chord,
+        ) -> ShortcutSpec {
+            ShortcutSpec {
+                id,
+                group: $group,
+                label,
+                default,
+                aliases: &[],
+                context: None,
+                action: action_of::<A>,
+            }
+        }
+    };
 }
 
-const fn review_spec(
-    id: &'static str,
-    label: &'static str,
-    key: &'static str,
-    aliases: &'static [Chord],
-    action: ActionFactory,
-) -> ShortcutSpec {
-    spec(
-        id,
-        copy::SHORTCUT_GROUP_REVIEW,
-        label,
-        Chord::fixed(false, false, false, key),
-        aliases,
-        Some(OUTSIDE_TEXT_FIELD),
-        action,
-    )
+group_spec!(nav, copy::SHORTCUT_GROUP_NAVIGATION);
+group_spec!(workspace, copy::SHORTCUT_GROUP_WORKSPACE);
+group_spec!(repo, copy::SHORTCUT_GROUP_REPO_ACTIONS);
+group_spec!(review, copy::SHORTCUT_GROUP_REVIEW);
+group_spec!(diff, copy::SHORTCUT_GROUP_DIFF);
+group_spec!(issues, copy::SHORTCUT_GROUP_ISSUES);
+
+impl ShortcutSpec {
+    fn aliased(mut self, aliases: &'static [Chord]) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    fn scoped(mut self, context: &'static str) -> Self {
+        self.context = Some(context);
+        self
+    }
+
+    fn outside_text(self) -> Self {
+        self.scoped(OUTSIDE_TEXT_FIELD)
+    }
 }
 
-static NO_ALIASES: [Chord; 0] = [];
-static ZOOM_IN_ALIASES: [Chord; 4] = [
-    Chord::fixed(true, false, false, "+"),
-    Chord::fixed(true, false, true, "="),
-    Chord::fixed(true, false, true, "+"),
-    Chord::fixed(true, false, false, "add"),
-];
-static PALETTE_ALIASES: [Chord; 2] =
-    [Chord::fixed(true, false, false, "k"), Chord::fixed(true, false, false, "p")];
-static ZOOM_OUT_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "subtract")];
-static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
+const fn plain(key: &'static str) -> Chord {
+    Chord::fixed(false, false, false, key)
+}
 
+const fn primary(key: &'static str) -> Chord {
+    Chord::fixed(true, false, false, key)
+}
+
+const fn primary_shift(key: &'static str) -> Chord {
+    Chord::fixed(true, false, true, key)
+}
+
+const fn primary_alt(key: &'static str) -> Chord {
+    Chord::fixed(true, true, false, key)
+}
+
+const fn alt(key: &'static str) -> Chord {
+    Chord::fixed(false, true, false, key)
+}
+
+static ZOOM_IN_ALIASES: [Chord; 4] =
+    [primary("+"), primary_shift("="), primary_shift("+"), primary("add")];
+static PALETTE_ALIASES: [Chord; 2] = [primary("k"), primary("p")];
+static ZOOM_OUT_ALIASES: [Chord; 1] = [primary("subtract")];
+static STAGE_ALIASES: [Chord; 1] = [plain("=")];
 static ISSUE_START_WORK_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "s")];
 static ISSUE_OPEN_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "o")];
+static REVIEW_NEXT_FILE_ALIASES: [Chord; 2] = [plain("j"), plain("n")];
+static REVIEW_PREVIOUS_FILE_ALIASES: [Chord; 1] = [plain("k")];
 
-static REVIEW_NEXT_FILE_ALIASES: [Chord; 2] =
-    [Chord::fixed(false, false, false, "j"), Chord::fixed(false, false, false, "n")];
-static REVIEW_PREVIOUS_FILE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "k")];
-
-struct ReviewFixedKey {
+pub struct ReviewFixedKey {
+    pub id: &'static str,
     keys: &'static [&'static str],
-    label: &'static str,
+    pub label: &'static str,
     action: ActionFactory,
 }
 
-const fn fixed_key(
+impl ReviewFixedKey {
+    pub fn tokens(&self) -> Vec<SharedString> {
+        self.keys.iter().map(|key| display_key(key)).collect()
+    }
+}
+
+const fn fixed_key<A: Action + Default>(
+    id: &'static str,
     keys: &'static [&'static str],
     label: &'static str,
-    action: ActionFactory,
 ) -> ReviewFixedKey {
-    ReviewFixedKey { keys, label, action }
+    ReviewFixedKey { id, keys, label, action: action_of::<A> }
 }
 
 static REVIEW_FIXED_KEYS: [ReviewFixedKey; 5] = [
-    fixed_key(&["}"], copy::SHORTCUT_REVIEW_NEXT_STACK_LABEL, action_of::<ReviewNextStack>),
-    fixed_key(&["{"], copy::SHORTCUT_REVIEW_PREVIOUS_STACK_LABEL, action_of::<ReviewPreviousStack>),
-    fixed_key(&["t"], copy::SHORTCUT_REVIEW_TOGGLE_NODE_LABEL, action_of::<ReviewToggleNode>),
-    fixed_key(&["0", "f"], copy::SHORTCUT_REVIEW_FIT_LABEL, action_of::<ReviewFit>),
-    fixed_key(&["m"], copy::SHORTCUT_REVIEW_MARK_READ_LABEL, action_of::<ReviewMarkRead>),
+    fixed_key::<ReviewNextStack>("next-stack", &["}"], copy::SHORTCUT_REVIEW_NEXT_STACK_LABEL),
+    fixed_key::<ReviewPreviousStack>(
+        "previous-stack",
+        &["{"],
+        copy::SHORTCUT_REVIEW_PREVIOUS_STACK_LABEL,
+    ),
+    fixed_key::<ReviewToggleNode>("toggle-node", &["t"], copy::SHORTCUT_REVIEW_TOGGLE_NODE_LABEL),
+    fixed_key::<ReviewFit>("fit", &["0", "f"], copy::SHORTCUT_REVIEW_FIT_LABEL),
+    fixed_key::<ReviewMarkRead>("mark-read", &["m"], copy::SHORTCUT_REVIEW_MARK_READ_LABEL),
 ];
 
-pub struct ReviewFixedRow {
-    pub label: &'static str,
-    pub tokens: Vec<SharedString>,
-}
-
-static SPECS: [ShortcutSpec; 33] = [
-    spec(
-        OPEN_COMMAND_PALETTE_ID,
-        copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::SHORTCUT_PALETTE_LABEL,
-        Chord::fixed(true, false, true, "p"),
-        &PALETTE_ALIASES,
-        None,
-        action_of::<OpenCommandPalette>,
-    ),
-    spec(
-        NEW_TAB_ID,
-        copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::TAB_NEW,
-        Chord::fixed(true, false, false, "t"),
-        &NO_ALIASES,
-        None,
-        action_of::<NewTab>,
-    ),
-    spec(
-        CLOSE_TAB_ID,
-        copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::SHORTCUT_CLOSE_TAB_LABEL,
-        Chord::fixed(true, false, false, "w"),
-        &NO_ALIASES,
-        None,
-        action_of::<CloseTab>,
-    ),
-    spec(
-        MOVE_TAB_LEFT_ID,
-        copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::SHORTCUT_MOVE_TAB_LEFT_LABEL,
-        Chord::fixed(false, true, false, "left"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<MoveTabLeft>,
-    ),
-    spec(
-        MOVE_TAB_RIGHT_ID,
-        copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::SHORTCUT_MOVE_TAB_RIGHT_LABEL,
-        Chord::fixed(false, true, false, "right"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<MoveTabRight>,
-    ),
-    spec(
-        SHOW_REPOSITORY_ID,
-        copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::PALETTE_ACTION_REPOSITORY,
-        Chord::fixed(false, true, false, "2"),
-        &NO_ALIASES,
-        None,
-        action_of::<ShowRepository>,
-    ),
-    spec(
-        SHOW_PULL_REQUESTS_ID,
-        copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::PALETTE_ACTION_PULL_REQUESTS,
-        Chord::fixed(false, true, false, "3"),
-        &NO_ALIASES,
-        None,
-        action_of::<ShowPullRequests>,
-    ),
-    spec(
-        SHOW_AGENTS_ID,
-        copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::SHORTCUT_SHOW_AGENTS_LABEL,
-        Chord::fixed(false, true, false, "4"),
-        &NO_ALIASES,
-        None,
-        action_of::<ShowAgents>,
-    ),
-    spec(
-        OPEN_SETTINGS_ID,
-        copy::SHORTCUT_GROUP_WORKSPACE,
-        copy::PALETTE_ACTION_SETTINGS,
-        Chord::fixed(true, false, false, ","),
-        &NO_ALIASES,
-        None,
-        action_of::<OpenSettings>,
-    ),
-    spec(
-        OPEN_SHORTCUTS_ID,
-        copy::SHORTCUT_GROUP_WORKSPACE,
-        copy::SHORTCUT_OPEN_LABEL,
-        Chord::fixed(true, false, false, "/"),
-        &NO_ALIASES,
-        None,
-        action_of::<OpenShortcuts>,
-    ),
-    spec(
-        ZOOM_IN_ID,
-        copy::SHORTCUT_GROUP_WORKSPACE,
-        copy::SHORTCUT_ZOOM_IN_LABEL,
-        Chord::fixed(true, false, false, "="),
-        &ZOOM_IN_ALIASES,
-        None,
-        action_of::<ZoomIn>,
-    ),
-    spec(
-        ZOOM_OUT_ID,
-        copy::SHORTCUT_GROUP_WORKSPACE,
-        copy::SHORTCUT_ZOOM_OUT_LABEL,
-        Chord::fixed(true, false, false, "-"),
-        &ZOOM_OUT_ALIASES,
-        None,
-        action_of::<ZoomOut>,
-    ),
-    spec(
-        ZOOM_RESET_ID,
-        copy::SHORTCUT_GROUP_WORKSPACE,
-        copy::SHORTCUT_ZOOM_RESET_LABEL,
-        Chord::fixed(true, false, false, "0"),
-        &NO_ALIASES,
-        None,
-        action_of::<ZoomReset>,
-    ),
-    spec(
-        STAGE_SELECTED_ID,
-        copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        copy::SHORTCUT_STAGE_LABEL,
-        Chord::fixed(false, false, false, "+"),
-        &STAGE_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<StageSelected>,
-    ),
-    spec(
-        UNSTAGE_SELECTED_ID,
-        copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        copy::SHORTCUT_UNSTAGE_LABEL,
-        Chord::fixed(false, false, false, "-"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<UnstageSelected>,
-    ),
-    spec(
-        MOVE_COMMIT_UP_ID,
-        copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        copy::SHORTCUT_MOVE_COMMIT_UP_LABEL,
-        Chord::fixed(false, true, false, "up"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<MoveCommitUp>,
-    ),
-    spec(
-        MOVE_COMMIT_DOWN_ID,
-        copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        copy::SHORTCUT_MOVE_COMMIT_DOWN_LABEL,
-        Chord::fixed(false, true, false, "down"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<MoveCommitDown>,
-    ),
-    spec(
-        COMMIT_STAGED_ID,
-        copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        copy::SHORTCUT_COMMIT_LABEL,
-        Chord::fixed(true, false, false, "enter"),
-        &NO_ALIASES,
-        None,
-        action_of::<CommitStaged>,
-    ),
-    spec(
-        FETCH_REPOSITORY_ID,
-        copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        copy::SHORTCUT_FETCH_LABEL,
-        Chord::fixed(true, false, true, "f"),
-        &NO_ALIASES,
-        None,
-        action_of::<FetchRepository>,
-    ),
-    spec(
-        PULL_REPOSITORY_ID,
-        copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        copy::SHORTCUT_PULL_LABEL,
-        Chord::fixed(true, false, true, "l"),
-        &NO_ALIASES,
-        None,
-        action_of::<PullRepository>,
-    ),
-    spec(
-        PUSH_REPOSITORY_ID,
-        copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        copy::SHORTCUT_PUSH_LABEL,
-        Chord::fixed(true, true, false, "p"),
-        &NO_ALIASES,
-        None,
-        action_of::<PushRepository>,
-    ),
-    spec(
-        FIND_IN_HISTORY_ID,
-        copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        copy::SHORTCUT_FIND_LABEL,
-        Chord::fixed(true, false, false, "f"),
-        &NO_ALIASES,
-        None,
-        action_of::<FindInHistory>,
-    ),
-    spec(
-        REFRESH_REPOSITORY_ID,
-        copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        copy::SHORTCUT_REFRESH_LABEL,
-        Chord::fixed(true, false, false, "r"),
-        &NO_ALIASES,
-        None,
-        action_of::<RefreshRepositories>,
-    ),
-    review_spec(
-        REVIEW_NEXT_FILE_ID,
-        copy::SHORTCUT_REVIEW_NEXT_FILE_LABEL,
-        "]",
-        &REVIEW_NEXT_FILE_ALIASES,
-        action_of::<ReviewNextFile>,
-    ),
-    review_spec(
-        REVIEW_PREVIOUS_FILE_ID,
-        copy::SHORTCUT_REVIEW_PREVIOUS_FILE_LABEL,
-        "[",
-        &REVIEW_PREVIOUS_FILE_ALIASES,
-        action_of::<ReviewPreviousFile>,
-    ),
-    review_spec(
-        REVIEW_SHOW_FILES_ID,
-        copy::SHORTCUT_REVIEW_SHOW_FILES_LABEL,
-        "1",
-        &NO_ALIASES,
-        action_of::<ReviewShowFiles>,
-    ),
-    review_spec(
-        REVIEW_SHOW_CONSTELLATION_ID,
-        copy::SHORTCUT_REVIEW_SHOW_CONSTELLATION_LABEL,
-        "3",
-        &NO_ALIASES,
-        action_of::<ReviewShowConstellation>,
-    ),
-    review_spec(
-        REVIEW_SHORTCUT_SHEET_ID,
-        copy::SHORTCUT_REVIEW_HELP_LABEL,
-        "?",
-        &NO_ALIASES,
-        action_of::<ReviewShortcutHelp>,
-    ),
-    spec(
-        DIFF_PREVIOUS_HUNK_ID,
-        copy::SHORTCUT_GROUP_DIFF,
-        copy::SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL,
-        Chord::fixed(false, true, false, "["),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<DiffPreviousHunk>,
-    ),
-    spec(
-        DIFF_NEXT_HUNK_ID,
-        copy::SHORTCUT_GROUP_DIFF,
-        copy::SHORTCUT_DIFF_NEXT_HUNK_LABEL,
-        Chord::fixed(false, true, false, "]"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<DiffNextHunk>,
-    ),
-    spec(
-        TOGGLE_BLAME_ID,
-        copy::SHORTCUT_GROUP_DIFF,
-        copy::SHORTCUT_TOGGLE_BLAME_LABEL,
-        Chord::fixed(false, false, false, "b"),
-        &NO_ALIASES,
-        Some(OUTSIDE_TEXT_FIELD),
-        action_of::<ToggleBlame>,
-    ),
-    spec(
-        ISSUE_START_WORK_ID,
-        copy::SHORTCUT_GROUP_ISSUES,
-        copy::SHORTCUT_ISSUE_START_WORK_LABEL,
-        Chord::fixed(false, false, false, "s"),
-        &ISSUE_START_WORK_ALIASES,
-        Some(ISSUES_LIST_SCOPE),
-        action_of::<IssueStartWork>,
-    ),
-    spec(
-        ISSUE_OPEN_IN_PROVIDER_ID,
-        copy::SHORTCUT_GROUP_ISSUES,
-        copy::SHORTCUT_ISSUE_OPEN_LABEL,
-        Chord::fixed(false, false, false, "o"),
-        &ISSUE_OPEN_ALIASES,
-        Some(ISSUES_LIST_SCOPE),
-        action_of::<IssueOpenInProvider>,
-    ),
-];
+static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
+    vec![
+        nav::<OpenCommandPalette>(
+            OPEN_COMMAND_PALETTE_ID,
+            copy::SHORTCUT_PALETTE_LABEL,
+            primary_shift("p"),
+        )
+        .aliased(&PALETTE_ALIASES),
+        nav::<NewTab>(NEW_TAB_ID, copy::TAB_NEW, primary("t")),
+        nav::<CloseTab>(CLOSE_TAB_ID, copy::SHORTCUT_CLOSE_TAB_LABEL, primary("w")),
+        nav::<MoveTabLeft>(MOVE_TAB_LEFT_ID, copy::SHORTCUT_MOVE_TAB_LEFT_LABEL, alt("left"))
+            .outside_text(),
+        nav::<MoveTabRight>(MOVE_TAB_RIGHT_ID, copy::SHORTCUT_MOVE_TAB_RIGHT_LABEL, alt("right"))
+            .outside_text(),
+        nav::<ShowRepository>(SHOW_REPOSITORY_ID, copy::PALETTE_ACTION_REPOSITORY, alt("2")),
+        nav::<ShowPullRequests>(
+            SHOW_PULL_REQUESTS_ID,
+            copy::PALETTE_ACTION_PULL_REQUESTS,
+            alt("3"),
+        ),
+        nav::<ShowAgents>(SHOW_AGENTS_ID, copy::SHORTCUT_SHOW_AGENTS_LABEL, alt("4")),
+        workspace::<OpenSettings>(OPEN_SETTINGS_ID, copy::PALETTE_ACTION_SETTINGS, primary(",")),
+        workspace::<OpenShortcuts>(OPEN_SHORTCUTS_ID, copy::SHORTCUT_OPEN_LABEL, primary("/")),
+        workspace::<ZoomIn>(ZOOM_IN_ID, copy::SHORTCUT_ZOOM_IN_LABEL, primary("="))
+            .aliased(&ZOOM_IN_ALIASES),
+        workspace::<ZoomOut>(ZOOM_OUT_ID, copy::SHORTCUT_ZOOM_OUT_LABEL, primary("-"))
+            .aliased(&ZOOM_OUT_ALIASES),
+        workspace::<ZoomReset>(ZOOM_RESET_ID, copy::SHORTCUT_ZOOM_RESET_LABEL, primary("0")),
+        repo::<StageSelected>(STAGE_SELECTED_ID, copy::SHORTCUT_STAGE_LABEL, plain("+"))
+            .aliased(&STAGE_ALIASES)
+            .outside_text(),
+        repo::<UnstageSelected>(UNSTAGE_SELECTED_ID, copy::SHORTCUT_UNSTAGE_LABEL, plain("-"))
+            .outside_text(),
+        repo::<MoveCommitUp>(MOVE_COMMIT_UP_ID, copy::SHORTCUT_MOVE_COMMIT_UP_LABEL, alt("up"))
+            .outside_text(),
+        repo::<MoveCommitDown>(
+            MOVE_COMMIT_DOWN_ID,
+            copy::SHORTCUT_MOVE_COMMIT_DOWN_LABEL,
+            alt("down"),
+        )
+        .outside_text(),
+        repo::<CommitStaged>(COMMIT_STAGED_ID, copy::SHORTCUT_COMMIT_LABEL, primary("enter")),
+        repo::<FetchRepository>(
+            FETCH_REPOSITORY_ID,
+            copy::SHORTCUT_FETCH_LABEL,
+            primary_shift("f"),
+        ),
+        repo::<PullRepository>(PULL_REPOSITORY_ID, copy::SHORTCUT_PULL_LABEL, primary_shift("l")),
+        repo::<PushRepository>(PUSH_REPOSITORY_ID, copy::SHORTCUT_PUSH_LABEL, primary_alt("p")),
+        repo::<FindInHistory>(FIND_IN_HISTORY_ID, copy::SHORTCUT_FIND_LABEL, primary("f")),
+        repo::<RefreshRepositories>(
+            REFRESH_REPOSITORY_ID,
+            copy::SHORTCUT_REFRESH_LABEL,
+            primary("r"),
+        ),
+        review::<ReviewNextFile>(
+            REVIEW_NEXT_FILE_ID,
+            copy::SHORTCUT_REVIEW_NEXT_FILE_LABEL,
+            plain("]"),
+        )
+        .aliased(&REVIEW_NEXT_FILE_ALIASES)
+        .outside_text(),
+        review::<ReviewPreviousFile>(
+            REVIEW_PREVIOUS_FILE_ID,
+            copy::SHORTCUT_REVIEW_PREVIOUS_FILE_LABEL,
+            plain("["),
+        )
+        .aliased(&REVIEW_PREVIOUS_FILE_ALIASES)
+        .outside_text(),
+        review::<ReviewShowFiles>(
+            REVIEW_SHOW_FILES_ID,
+            copy::SHORTCUT_REVIEW_SHOW_FILES_LABEL,
+            plain("1"),
+        )
+        .outside_text(),
+        review::<ReviewShowConstellation>(
+            REVIEW_SHOW_CONSTELLATION_ID,
+            copy::SHORTCUT_REVIEW_SHOW_CONSTELLATION_LABEL,
+            plain("3"),
+        )
+        .outside_text(),
+        review::<ReviewShortcutHelp>(
+            REVIEW_SHORTCUT_SHEET_ID,
+            copy::SHORTCUT_REVIEW_HELP_LABEL,
+            plain("?"),
+        )
+        .outside_text(),
+        diff::<DiffPreviousHunk>(
+            DIFF_PREVIOUS_HUNK_ID,
+            copy::SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL,
+            alt("["),
+        )
+        .outside_text(),
+        diff::<DiffNextHunk>(DIFF_NEXT_HUNK_ID, copy::SHORTCUT_DIFF_NEXT_HUNK_LABEL, alt("]"))
+            .outside_text(),
+        diff::<ToggleBlame>(TOGGLE_BLAME_ID, copy::SHORTCUT_TOGGLE_BLAME_LABEL, plain("b"))
+            .outside_text(),
+        issues::<IssueStartWork>(
+            ISSUE_START_WORK_ID,
+            copy::SHORTCUT_ISSUE_START_WORK_LABEL,
+            plain("s"),
+        )
+        .aliased(&ISSUE_START_WORK_ALIASES)
+        .scoped(ISSUES_LIST_SCOPE),
+        issues::<IssueOpenInProvider>(
+            ISSUE_OPEN_IN_PROVIDER_ID,
+            copy::SHORTCUT_ISSUE_OPEN_LABEL,
+            plain("o"),
+        )
+        .aliased(&ISSUE_OPEN_ALIASES)
+        .scoped(ISSUES_LIST_SCOPE),
+    ]
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rebinding {
@@ -769,15 +624,11 @@ impl ShortcutRegistry {
             .collect()
     }
 
-    pub fn review_fixed_rows(&self, query: &str) -> Vec<ReviewFixedRow> {
+    pub fn review_fixed_keys(&self, query: &str) -> Vec<&'static ReviewFixedKey> {
         let term = query.trim().to_lowercase();
         REVIEW_FIXED_KEYS
             .iter()
-            .map(|fixed| ReviewFixedRow {
-                label: fixed.label,
-                tokens: fixed.keys.iter().map(|key| display_key(key)).collect(),
-            })
-            .filter(|row| term.is_empty() || row.label.to_lowercase().contains(&term))
+            .filter(|fixed| term.is_empty() || fixed.label.to_lowercase().contains(&term))
             .collect()
     }
 

@@ -1761,15 +1761,13 @@ impl AppShell {
         }
     }
 
-    fn review_shortcut(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
-        self.review_or(action, cx, |_, cx| cx.propagate());
-    }
-
     fn review_listener<A: 'static>(
         action: ReviewAction,
         cx: &mut Context<Self>,
     ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
-        cx.listener(move |this, _: &A, _, cx| this.review_shortcut(action.clone(), cx))
+        cx.listener(move |this, _: &A, _, cx| {
+            this.review_or(action.clone(), cx, |_, cx| cx.propagate())
+        })
     }
 
     fn review_or_repository_listener<A: 'static>(
@@ -1778,8 +1776,18 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
         cx.listener(move |this, _: &A, window, cx| match this.shown_review() {
-            Some(_) => this.review_shortcut(review.clone(), cx),
+            Some(_) => this.review_or(review.clone(), cx, |_, cx| cx.propagate()),
             None => this.repository_shortcut(shortcut, window, cx),
+        })
+    }
+
+    fn zoom_listener<A: 'static>(
+        review: ReviewAction,
+        zoom: InterfaceZoom,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &A, _, cx| {
+            this.review_or(review.clone(), cx, |this, cx| this.zoom(zoom, cx))
         })
     }
 
@@ -2298,21 +2306,17 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
             .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(-1, cx)))
             .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_active_tab(1, cx)))
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
-                this.review_or(ReviewAction::Zoom(1), cx, |this, cx| {
-                    this.zoom(InterfaceZoom::In, cx)
-                })
-            }))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
-                this.review_or(ReviewAction::Zoom(-1), cx, |this, cx| {
-                    this.zoom(InterfaceZoom::Out, cx)
-                })
-            }))
-            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
-                this.review_or(ReviewAction::Fit, cx, |this, cx| {
-                    this.zoom(InterfaceZoom::Reset, cx)
-                })
-            }))
+            .on_action(Self::zoom_listener::<ZoomIn>(ReviewAction::Zoom(1), InterfaceZoom::In, cx))
+            .on_action(Self::zoom_listener::<ZoomOut>(
+                ReviewAction::Zoom(-1),
+                InterfaceZoom::Out,
+                cx,
+            ))
+            .on_action(Self::zoom_listener::<ZoomReset>(
+                ReviewAction::Fit,
+                InterfaceZoom::Reset,
+                cx,
+            ))
             .flex()
             .flex_col()
             .size_full()

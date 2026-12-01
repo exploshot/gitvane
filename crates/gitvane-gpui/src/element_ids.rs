@@ -457,8 +457,8 @@ pub fn shortcut_row_selector(id: &str) -> String {
     format!("{SHORTCUT_ROW_PREFIX}{id}")
 }
 
-pub fn review_fixed_row_id(index: usize) -> String {
-    format!("{REVIEW_FIXED_ROW_PREFIX}{index}")
+pub fn review_fixed_row_id(id: &str) -> String {
+    format!("{REVIEW_FIXED_ROW_PREFIX}{id}")
 }
 
 pub fn account_line_selector(index: usize) -> String {

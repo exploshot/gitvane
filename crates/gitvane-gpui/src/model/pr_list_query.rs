@@ -547,8 +547,8 @@ impl QueryTerm {
                 }
             }
             _ => {
-                let text = token.trim_matches(QUOTE).trim_start_matches(REFERENCE_PREFIX);
-                let values = Some(text.to_lowercase()).filter(|text| !text.is_empty());
+                let free = token.trim_matches(QUOTE).trim_start_matches(REFERENCE_PREFIX);
+                let values = Some(free.to_lowercase()).filter(|free| !free.is_empty());
                 Self {
                     text: text.to_owned(),
                     key: TermKey::Text,

@@ -396,6 +396,7 @@ pub struct RepositoryPullRequestsModel {
     filter: PullRequestFilter,
     density: PrDensity,
     match_elapsed: Duration,
+    matched_count: usize,
     suggestions: Vec<Suggestion>,
     suggestions_open: bool,
     highlighted: Option<String>,
@@ -434,6 +435,10 @@ impl RepositoryPullRequestsModel {
         self.match_elapsed.as_secs_f64() * MILLIS_PER_SECOND_F64
     }
 
+    pub fn matched_count(&self) -> usize {
+        self.matched_count
+    }
+
     pub fn total_count(&self) -> usize {
         match &self.body {
             Some(RepositoryPullRequestsBody::Linked(view)) => view.rows.len(),
@@ -443,7 +448,7 @@ impl RepositoryPullRequestsModel {
 
     fn measure_match(&mut self) {
         let started = Instant::now();
-        self.visible_count();
+        self.matched_count = self.visible_count();
         self.match_elapsed = started.elapsed();
     }
 

@@ -83,7 +83,7 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
     );
     items.extend(row.account.clone().map(|account| meta_text(account).into_any_element()));
     items.extend(row.detail.created.clone().map(|created| meta_text(created).into_any_element()));
-    items.extend(options.shows_updated.then(|| row.updated.as_deref()).flatten().map(|updated| {
+    items.extend(row.updated.as_deref().filter(|_| options.shows_updated).map(|updated| {
         meta_text(format!("{}{updated}", copy::REPO_PR_UPDATED_PREFIX)).into_any_element()
     }));
     items.extend(
@@ -113,6 +113,17 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
     items
 }
 
+fn compact_items(row: &PullRequestRowView) -> Vec<AnyElement> {
+    let mut items: Vec<AnyElement> = Vec::new();
+    items.extend(row.detail.ci.as_ref().map(|ci| ci_pill(&row.key, ci).into_any_element()));
+    items.extend(
+        row.detail
+            .change
+            .map(|change| change_stats(change.additions, change.deletions).into_any_element()),
+    );
+    items
+}
+
 pub fn pull_request_row(
     row: &PullRequestRowView,
     options: PullRequestRowOptions,
@@ -123,7 +134,6 @@ pub fn pull_request_row(
     let palette = theme::palette();
     let edge: Hsla = if selected { rgb(palette.accent).into() } else { transparent_black() };
     let compact = options.density == PrDensity::Compact;
-    let meta = meta_items(row, &options);
     let headline = div()
         .flex()
         .items_center()
@@ -165,11 +175,11 @@ pub fn pull_request_row(
         .hover(|hover| hover.bg(rgb(palette.wash_hover)))
         .cursor_pointer()
         .on_click(on_click);
-    let meta_line = div().flex().overflow_hidden().items_center().gap_2().children(meta);
+    let meta_line = div().flex().overflow_hidden().items_center().gap_2();
     if compact {
-        body.child(headline.child(meta_line.flex_none()))
+        body.child(headline.child(meta_line.flex_none().children(compact_items(row))))
     } else {
-        body.child(headline).child(meta_line)
+        body.child(headline).child(meta_line.children(meta_items(row, &options)))
     }
 }
 

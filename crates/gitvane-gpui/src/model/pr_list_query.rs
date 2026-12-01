@@ -718,6 +718,7 @@ impl PrListQuery {
             .iter()
             .filter(|term| term.key == TermKey::Text && !term.negated)
             .flat_map(|term| term.values.iter())
+            .filter(|needle| needle.chars().count() >= MIN_HIGHLIGHT_CHARS)
             .flat_map(|needle| needle_marks(title, needle))
             .collect();
         marks.sort_by_key(|mark| (mark.start, mark.end));
@@ -750,6 +751,8 @@ impl PrListQuery {
         }
     }
 }
+
+const MIN_HIGHLIGHT_CHARS: usize = 2;
 
 fn match_end(text: &str, start: usize, needle: &str) -> Option<usize> {
     let mut wanted = needle.chars();

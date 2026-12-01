@@ -75,6 +75,7 @@ impl RepositoryView {
             }
             RepositoryPullRequestsAction::SetDensity(density) => {
                 self.repository_pull_requests.set_density(density);
+                self.pull_requests_scroll.set_offset(Default::default());
             }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
             RepositoryPullRequestsAction::CancelLocal => {
@@ -489,7 +490,7 @@ impl RepositoryView {
                 filter: model.filter(),
                 density: model.density(),
                 results: ResultsLine {
-                    matched: model.visible_count(),
+                    matched: model.matched_count(),
                     total: model.total_count(),
                     millis: model.match_millis(),
                 },

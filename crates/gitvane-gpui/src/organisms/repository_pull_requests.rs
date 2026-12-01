@@ -54,7 +54,9 @@ pub struct RepositoryPullRequestsView<'a> {
 
 fn repository_list(
     rows: &[&PullRequestRowView],
-    (selected, filter, density): (Option<&str>, &PullRequestFilter, PrDensity),
+    selected: Option<&str>,
+    filter: &PullRequestFilter,
+    density: PrDensity,
     scroll: &ScrollHandle,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Stateful<Div> {
@@ -338,7 +340,7 @@ fn linked(
         } else if visible.is_empty() {
             filtered_out(filter, on_action).into_any_element()
         } else {
-            repository_list(&visible, (selected, filter, density), scroll, on_action)
+            repository_list(&visible, selected, filter, density, scroll, on_action)
                 .into_any_element()
         })
         .children(view.truncated.then(|| muted_text(copy::PR_NOTICE_TRUNCATED)))

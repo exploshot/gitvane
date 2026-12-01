@@ -1590,6 +1590,7 @@ fn fact_refresh_sync_failure_reaches_the_message_centre_through_the_forwarder() 
         PrFactRefreshOutcome::SyncFailed {
             error_code: Some(SYNC_ERROR_CODE.to_owned()),
             reason: None,
+            repository: None,
         },
     );
     let summaries = wait_for_summaries(&mut cx, &harness, |summaries| {
@@ -1613,7 +1614,10 @@ fn fact_refresh_target_listing_failure_reaches_the_message_centre() {
 fn fact_refresh_success_dismisses_the_accounts_earlier_failures() {
     let mut cx = TestAppContext::single();
     let harness = mount_panel(&mut cx);
-    emit_refresh(&harness, PrFactRefreshOutcome::SyncFailed { error_code: None, reason: None });
+    emit_refresh(
+        &harness,
+        PrFactRefreshOutcome::SyncFailed { error_code: None, reason: None, repository: None },
+    );
     let failed = wait_for_summaries(&mut cx, &harness, |summaries| {
         summaries.iter().any(|summary| summary == copy::PR_SYNC_FAILED)
     });

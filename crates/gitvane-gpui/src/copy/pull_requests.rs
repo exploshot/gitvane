@@ -190,6 +190,10 @@ pub fn pr_sync_account(provider: &str, login: &str) -> String {
     format!("{provider} account {login}")
 }
 
+pub fn pr_sync_remote(account: &str, repository: &str) -> String {
+    format!("{account}, {repository}")
+}
+
 pub fn pr_sync_failure_detail(account: &str, reason: &str) -> String {
     format!("{account}: {reason}")
 }

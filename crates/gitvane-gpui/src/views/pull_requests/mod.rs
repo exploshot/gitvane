@@ -26,6 +26,7 @@ use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
+    failure_detail,
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanAction,
@@ -198,7 +199,7 @@ impl PullRequestPanel {
                 deliver_from_task(
                     &initial_messages,
                     copy::PR_RESTORE_FAILED,
-                    Some(error.to_string()),
+                    Some(failure_detail(&error)),
                     cx,
                 );
             }
@@ -243,7 +244,7 @@ impl PullRequestPanel {
                     PollHealth::Failed(error) => messages.push_keyed(
                         key.clone(),
                         copy::PR_POLL_FAILED,
-                        Some(error.to_string()),
+                        Some(failure_detail(&error)),
                         cx,
                     ),
                     PollHealth::Recovered => messages.dismiss_key(&key, cx),
@@ -283,7 +284,7 @@ impl PullRequestPanel {
 
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
         let account = event.provider_account_id;
-        let (kind, code, reason, summary) = match event.outcome {
+        let (kind, code, reason, repository, summary) = match event.outcome {
             PrFactRefreshOutcome::Succeeded { skipped } => {
                 self.messages.update(cx, |messages, cx| {
                     messages.dismiss_group(&account, cx);
@@ -292,16 +293,17 @@ impl PullRequestPanel {
                 self.reload(false, cx);
                 return;
             }
-            PrFactRefreshOutcome::SyncFailed { error_code, reason } => {
-                (MessageKind::SyncFailed, error_code, reason, copy::PR_SYNC_FAILED)
+            PrFactRefreshOutcome::SyncFailed { error_code, reason, repository } => {
+                (MessageKind::SyncFailed, error_code, reason, repository, copy::PR_SYNC_FAILED)
             }
             PrFactRefreshOutcome::TargetListingFailed => {
-                (MessageKind::TargetListingFailed, None, None, copy::PR_TARGET_LISTING_FAILED)
+                (MessageKind::TargetListingFailed, None, None, None, copy::PR_TARGET_LISTING_FAILED)
             }
         };
         let detail = sync_failure_detail(
             self.pull_requests.as_ref(),
             &account,
+            repository.as_deref(),
             code.as_deref(),
             reason.as_deref(),
         );
@@ -352,7 +354,7 @@ impl PullRequestPanel {
             Err(error) => {
                 let key = load_failure_key();
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_keyed(key, copy::PR_LOAD_FAILED, Some(error.to_string()), cx)
+                    messages.push_keyed(key, copy::PR_LOAD_FAILED, Some(failure_detail(&error)), cx)
                 });
                 self.mark_unavailable(cx);
                 false
@@ -364,7 +366,7 @@ impl PullRequestPanel {
         let load_key = load_failure_key();
         let hidden_key = hidden_count_key();
         let hidden_failure = match &loaded.hidden_by_filter {
-            HiddenByFilter::Unavailable(error) => Some(error.to_string()),
+            HiddenByFilter::Unavailable(error) => Some(failure_detail(error)),
             HiddenByFilter::NotFiltered | HiddenByFilter::Count(_) => None,
         };
         let current: Vec<(MessageKey, PullRequestNotice)> = pull_request_notices(&loaded)
@@ -430,7 +432,7 @@ impl PullRequestPanel {
                 Err(error) => {
                     let key = sweep_failure_key();
                     messages.dismiss_key(&key, cx);
-                    messages.push_keyed(key, copy::PR_SYNC_FAILED, Some(error.to_string()), cx)
+                    messages.push_keyed(key, copy::PR_SYNC_FAILED, Some(failure_detail(error)), cx)
                 }
             });
             panel.syncing = false;

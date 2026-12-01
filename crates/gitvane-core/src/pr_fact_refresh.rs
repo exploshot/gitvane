@@ -49,7 +49,7 @@ pub struct PrFactRefreshEvent {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PrFactRefreshOutcome {
     Succeeded { skipped: usize },
-    SyncFailed { error_code: Option<String>, reason: Option<String> },
+    SyncFailed { error_code: Option<String>, reason: Option<String>, repository: Option<String> },
     TargetListingFailed,
 }
 
@@ -60,8 +60,17 @@ impl PrFactRefreshOutcome {
                 Self::Succeeded { skipped: *skipped }
             }
             PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => {
-                Self::SyncFailed { error_code: None, reason: None }
+                Self::SyncFailed { error_code: None, reason: None, repository: None }
             }
+        }
+    }
+
+    pub fn with_repository(self, repository: String) -> Self {
+        match self {
+            Self::SyncFailed { error_code, reason, .. } => {
+                Self::SyncFailed { error_code, reason, repository: Some(repository) }
+            }
+            Self::Succeeded { .. } | Self::TargetListingFailed => self,
         }
     }
 }
@@ -382,8 +391,10 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     Err(error) => PrFactRefreshOutcome::SyncFailed {
                         error_code: Some(error.code().to_owned()),
                         reason: validation_reason(&error),
+                        repository: None,
                     },
-                };
+                }
+                .with_repository(repository.full_path);
                 emit(PrFactRefreshEvent {
                     provider_account_id: provider_account_id.to_owned(),
                     outcome,

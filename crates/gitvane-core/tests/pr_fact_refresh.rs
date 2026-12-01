@@ -1510,12 +1510,12 @@ fn incomplete_or_unsupported_sync_is_not_reported_as_a_successful_fact_refresh()
     for status in [PrSyncStatus::Partial, PrSyncStatus::Failed] {
         assert_eq!(
             PrFactRefreshOutcome::from_sync_summary(&summary(status)),
-            PrFactRefreshOutcome::SyncFailed { error_code: None, reason: None }
+            PrFactRefreshOutcome::SyncFailed { error_code: None, reason: None, repository: None }
         );
     }
     assert_eq!(
         PrFactRefreshOutcome::from_sync_summary(&PrSyncSummary::Unsupported),
-        PrFactRefreshOutcome::SyncFailed { error_code: None, reason: None }
+        PrFactRefreshOutcome::SyncFailed { error_code: None, reason: None, repository: None }
     );
 }
 

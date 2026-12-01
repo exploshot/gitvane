@@ -1588,11 +1588,10 @@ impl AppShell {
         if !is_remote_path(&path) {
             return self.open_repository(path, cx);
         }
-        let uri = self
-            .tabs
-            .entry_for_path(&path)
-            .and_then(OpenRepository::reopen_uri)
-            .map_or_else(|| path.display().to_string(), std::convert::identity);
+        let uri = match self.tabs.entry_for_path(&path).and_then(|open| open.reconnect.clone()) {
+            Some(reconnect) => reconnect,
+            None => path.display().to_string(),
+        };
         match remote_recent_target(&uri) {
             Ok(RemoteRecentTarget::Reconnectable(_)) => {
                 self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
@@ -1661,8 +1660,9 @@ impl AppShell {
         self.sync_dashboard_refresh(cx);
         self.history.record(ShellPage::Workspace);
         let existing = self.tabs.index_of_path(&path);
-        let already_open =
-            self.tabs.entry_for_path(&path).is_some_and(|open| open.view().is_some());
+        let already_open = existing
+            .and_then(|index| self.tabs.get(index))
+            .is_some_and(|open| open.view().is_some());
         if !already_open {
             if let Some(index) = existing {
                 self.retire_tab_messages(index, cx);

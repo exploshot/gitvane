@@ -44,7 +44,7 @@ use shared_types::{
     WorkspaceReview,
 };
 
-const EXPECTED_REVIEW_COMMANDS: usize = 21;
+const EXPECTED_REVIEW_COMMANDS: usize = 28;
 const LINK_LEASE_WAIT: Duration = Duration::from_millis(250);
 const LINK_REMOTE: &str = "git@github.com:owner/repository.git";
 const SUBMISSION_LINK_WAIT: Duration = Duration::from_millis(250);
@@ -165,9 +165,24 @@ fn review_children(group: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn review_command_tree_covers_the_twenty_one_ipc_operations() {
+fn review_command_tree_covers_the_twenty_eight_ipc_operations() {
     let expected: [(&str, &[&str]); 4] = [
-        ("provider", &["show", "page", "submit", "job-log"]),
+        (
+            "provider",
+            &[
+                "show",
+                "page",
+                "submit",
+                "reply",
+                "resolve",
+                "unresolve",
+                "edit",
+                "delete",
+                "react",
+                "minimize",
+                "job-log",
+            ],
+        ),
         ("analysis", &["start", "resolve", "manifest", "page", "rank", "file-diff", "progress"]),
         ("mark", &["set", "clear", "list"]),
         (

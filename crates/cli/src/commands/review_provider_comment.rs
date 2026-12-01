@@ -13,7 +13,8 @@ use shared_types::provider::{
     ProviderResolveThreadRequest,
 };
 
-use super::git::read_bounded;
+use super::git::read_text_file;
+use super::pr_action::{ActionNames, CONFIRM_HELP};
 use super::review::parse_payload;
 use super::review_provider::{
     ProviderWritePreview, confirmation_token, confirmed_provider_write, linked_write_link,
@@ -26,47 +27,62 @@ use crate::views;
 const INVALID_REPOSITORY: &str = "provider review repository is invalid";
 const COMMENT_BODY_UNREADABLE: &str = "the review comment body file could not be read";
 const COMMENT_BODY_EMPTY: &str = "the review comment body is empty";
-const COMMENT_BODY_MAX_BYTES: usize = 262_144;
-const PREVIEW_COMMAND: &str = "review.provider.comment-preview";
-const WRITE_COMMAND: &str = "review.provider.comment";
-const VERB_REPLY: &str = "reply";
-const VERB_RESOLVE: &str = "resolve";
-const VERB_UNRESOLVE: &str = "unresolve";
-const VERB_EDIT: &str = "edit";
-const VERB_DELETE: &str = "delete";
-const VERB_REACT: &str = "react";
-const VERB_UNREACT: &str = "unreact";
-const VERB_MINIMIZE: &str = "minimize";
+const COMMENT_BODY_TOO_LARGE: &str = "the review comment body is too large";
+const COMMENT_BODY_MAX_BYTES: usize = 65_536;
+const REPOSITORY_HELP: &str = "Provider repository as JSON";
+const NUMBER_HELP: &str = "Pull request number";
+const THREAD_ID_HELP: &str = "Provider thread node id";
+const COMMENT_ID_HELP: &str = "Provider comment node id";
+const ROOT_COMMENT_ID_HELP: &str = "Provider root comment node id";
+const EXPECTED_HEAD_HELP: &str = "Commit expected at the pull request head";
+const KIND_HELP: &str = "Kind of comment to act on";
+const BODY_HELP: &str = "Comment text";
+const BODY_FILE_HELP: &str = "Read the comment text from this file";
+const REACTION_HELP: &str = "Reaction to change";
+const REMOVE_HELP: &str = "Remove the reaction instead of adding it";
+const CLASSIFIER_HELP: &str = "Reason for minimizing";
+const REPLY_NAMES: ActionNames =
+    ActionNames { command: "review.provider.reply", preview: "review.provider.reply-preview" };
+const RESOLVE_NAMES: ActionNames =
+    ActionNames { command: "review.provider.resolve", preview: "review.provider.resolve-preview" };
+const UNRESOLVE_NAMES: ActionNames = ActionNames {
+    command: "review.provider.unresolve",
+    preview: "review.provider.unresolve-preview",
+};
+const EDIT_NAMES: ActionNames =
+    ActionNames { command: "review.provider.edit", preview: "review.provider.edit-preview" };
+const DELETE_NAMES: ActionNames =
+    ActionNames { command: "review.provider.delete", preview: "review.provider.delete-preview" };
+const REACT_NAMES: ActionNames =
+    ActionNames { command: "review.provider.react", preview: "review.provider.react-preview" };
+const MINIMIZE_NAMES: ActionNames = ActionNames {
+    command: "review.provider.minimize",
+    preview: "review.provider.minimize-preview",
+};
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct ReviewTargetArgs {
-    #[arg(long, value_parser = crate::parse_text, help = "Provider repository JSON")]
+    #[arg(long, value_parser = crate::parse_text, help = REPOSITORY_HELP)]
     repository: String,
-    #[arg(long, help = "Pull request number")]
+    #[arg(long, help = NUMBER_HELP)]
     number: u64,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct CommentIdArgs {
-    #[arg(long, value_enum, help = "Kind of comment to act on")]
+    #[arg(long, value_enum, help = KIND_HELP)]
     kind: CommentKindArg,
-    #[arg(long, value_parser = crate::parse_text, help = "Provider comment node id")]
+    #[arg(long, value_parser = crate::parse_text, help = COMMENT_ID_HELP)]
     comment_id: String,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
 #[group(required = true, multiple = false)]
 pub struct CommentBodyArgs {
-    #[arg(long, value_parser = crate::parse_text, help = "Comment text")]
+    #[arg(long, value_parser = crate::parse_text, help = BODY_HELP)]
     body: Option<String>,
-    #[arg(long, value_parser = crate::parse_path, help = "Read the comment text from this file")]
+    #[arg(long, value_parser = crate::parse_path, help = BODY_FILE_HELP)]
     body_file: Option<PathBuf>,
-}
-
-#[derive(Debug, Args, PartialEq, Eq)]
-pub struct ConfirmArgs {
-    #[arg(long, value_parser = crate::parse_text, help = "Confirmation token from the preview")]
-    confirm: Option<String>,
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -75,54 +91,54 @@ pub enum CommentWriteCommand {
     Reply {
         #[command(flatten)]
         target: ReviewTargetArgs,
-        #[arg(long, value_parser = crate::parse_text, help = "Provider thread node id")]
+        #[arg(long, value_parser = crate::parse_text, help = THREAD_ID_HELP)]
         thread_id: String,
-        #[arg(long, value_parser = crate::parse_text, help = "Provider root comment node id")]
+        #[arg(long, value_parser = crate::parse_text, help = ROOT_COMMENT_ID_HELP)]
         root_comment_id: String,
-        #[arg(long, value_parser = crate::parse_text, help = "Commit expected at the review head")]
+        #[arg(long, value_parser = crate::parse_text, help = EXPECTED_HEAD_HELP)]
         expected_head: String,
         #[command(flatten)]
         body: CommentBodyArgs,
-        #[command(flatten)]
-        confirm: ConfirmArgs,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
     },
     #[command(about = "Resolve a review thread")]
     Resolve {
         #[command(flatten)]
         target: ReviewTargetArgs,
-        #[arg(long, value_parser = crate::parse_text, help = "Provider thread node id")]
+        #[arg(long, value_parser = crate::parse_text, help = THREAD_ID_HELP)]
         thread_id: String,
-        #[command(flatten)]
-        confirm: ConfirmArgs,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
     },
     #[command(about = "Reopen a resolved review thread")]
     Unresolve {
         #[command(flatten)]
         target: ReviewTargetArgs,
-        #[arg(long, value_parser = crate::parse_text, help = "Provider thread node id")]
+        #[arg(long, value_parser = crate::parse_text, help = THREAD_ID_HELP)]
         thread_id: String,
-        #[command(flatten)]
-        confirm: ConfirmArgs,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
     },
     #[command(about = "Edit a review comment")]
     Edit {
         #[command(flatten)]
         target: ReviewTargetArgs,
-        #[command(flatten)]
-        comment: CommentIdArgs,
+        #[arg(long, value_parser = crate::parse_text, help = COMMENT_ID_HELP)]
+        comment_id: String,
         #[command(flatten)]
         body: CommentBodyArgs,
-        #[command(flatten)]
-        confirm: ConfirmArgs,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
     },
     #[command(about = "Delete a review comment")]
     Delete {
         #[command(flatten)]
         target: ReviewTargetArgs,
-        #[command(flatten)]
-        comment: CommentIdArgs,
-        #[command(flatten)]
-        confirm: ConfirmArgs,
+        #[arg(long, value_parser = crate::parse_text, help = COMMENT_ID_HELP)]
+        comment_id: String,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
     },
     #[command(about = "Add or remove a reaction on a review comment")]
     React {
@@ -130,12 +146,12 @@ pub enum CommentWriteCommand {
         target: ReviewTargetArgs,
         #[command(flatten)]
         comment: CommentIdArgs,
-        #[arg(long, value_enum, help = "Reaction to change")]
+        #[arg(long, value_enum, help = REACTION_HELP)]
         content: ReactionArg,
-        #[arg(long, help = "Remove the reaction instead of adding it")]
+        #[arg(long, help = REMOVE_HELP)]
         remove: bool,
-        #[command(flatten)]
-        confirm: ConfirmArgs,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
     },
     #[command(about = "Minimize a review comment")]
     Minimize {
@@ -143,10 +159,10 @@ pub enum CommentWriteCommand {
         target: ReviewTargetArgs,
         #[command(flatten)]
         comment: CommentIdArgs,
-        #[arg(long, value_enum, help = "Reason for minimizing")]
+        #[arg(long, value_enum, help = CLASSIFIER_HELP)]
         classifier: ClassifierArg,
-        #[command(flatten)]
-        confirm: ConfirmArgs,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
     },
 }
 
@@ -253,16 +269,15 @@ impl CommentWriteRequest {
         }
     }
 
-    fn verb(&self) -> &'static str {
+    fn names(&self) -> ActionNames {
         match self {
-            Self::Reply(_) => VERB_REPLY,
-            Self::Resolve(request) if request.resolved => VERB_RESOLVE,
-            Self::Resolve(_) => VERB_UNRESOLVE,
-            Self::Edit(_) => VERB_EDIT,
-            Self::Delete(_) => VERB_DELETE,
-            Self::React(request) if request.add => VERB_REACT,
-            Self::React(_) => VERB_UNREACT,
-            Self::Minimize(_) => VERB_MINIMIZE,
+            Self::Reply(_) => REPLY_NAMES,
+            Self::Resolve(request) if request.resolved => RESOLVE_NAMES,
+            Self::Resolve(_) => UNRESOLVE_NAMES,
+            Self::Edit(_) => EDIT_NAMES,
+            Self::Delete(_) => DELETE_NAMES,
+            Self::React(_) => REACT_NAMES,
+            Self::Minimize(_) => MINIMIZE_NAMES,
         }
     }
 
@@ -297,8 +312,12 @@ impl CommentWriteRequest {
     }
 
     fn preview_text(&self, token: &str) -> String {
-        let mut text =
-            format!("{}\t#{}\t{}\n", self.verb(), self.number(), views::sanitize(self.target()));
+        let mut text = format!(
+            "{}\t#{}\t{}\n",
+            self.names().command,
+            self.number(),
+            views::sanitize(self.target())
+        );
         if let Some(body) = self.body() {
             text.push_str(&views::sanitize(body));
             text.push('\n');
@@ -312,16 +331,15 @@ fn comment_body(args: CommentBodyArgs) -> Result<String, Failure> {
     let body = match (args.body, args.body_file) {
         (Some(body), _) => body,
         (None, Some(path)) => {
-            let file = std::fs::File::open(path)
-                .map_err(|_| Error::Validation { reason: COMMENT_BODY_UNREADABLE.to_owned() })?;
-            read_bounded(file, COMMENT_BODY_MAX_BYTES)?
+            read_text_file(&path, COMMENT_BODY_MAX_BYTES, COMMENT_BODY_UNREADABLE)?
         }
-        (None, None) => {
-            return Err(Error::Validation { reason: COMMENT_BODY_EMPTY.to_owned() }.into());
-        }
+        (None, None) => String::new(),
     };
     if body.trim().is_empty() {
         return Err(Error::Validation { reason: COMMENT_BODY_EMPTY.to_owned() }.into());
+    }
+    if body.len() > COMMENT_BODY_MAX_BYTES {
+        return Err(Error::Validation { reason: COMMENT_BODY_TOO_LARGE.to_owned() }.into());
     }
     Ok(body)
 }
@@ -342,32 +360,32 @@ impl CommentWriteCommand {
                     body: comment_body(body)?,
                     expected_head,
                 };
-                Ok((CommentWriteRequest::Reply(request), confirm.confirm))
+                Ok((CommentWriteRequest::Reply(request), confirm))
             }
             Self::Resolve { target, thread_id, confirm } => {
-                Ok((resolve_request(&target, thread_id, true)?, confirm.confirm))
+                Ok((resolve_request(&target, thread_id, true)?, confirm))
             }
             Self::Unresolve { target, thread_id, confirm } => {
-                Ok((resolve_request(&target, thread_id, false)?, confirm.confirm))
+                Ok((resolve_request(&target, thread_id, false)?, confirm))
             }
-            Self::Edit { target, comment, body, confirm } => {
+            Self::Edit { target, comment_id, body, confirm } => {
                 let request = ProviderEditCommentRequest {
                     repository: repository(&target)?,
                     number: target.number,
-                    kind: comment.kind.into(),
-                    comment_id: comment.comment_id,
+                    kind: ProviderCommentKind::ReviewThreadComment,
+                    comment_id,
                     body: comment_body(body)?,
                 };
-                Ok((CommentWriteRequest::Edit(request), confirm.confirm))
+                Ok((CommentWriteRequest::Edit(request), confirm))
             }
-            Self::Delete { target, comment, confirm } => {
+            Self::Delete { target, comment_id, confirm } => {
                 let request = ProviderDeleteCommentRequest {
                     repository: repository(&target)?,
                     number: target.number,
-                    kind: comment.kind.into(),
-                    comment_id: comment.comment_id,
+                    kind: ProviderCommentKind::ReviewThreadComment,
+                    comment_id,
                 };
-                Ok((CommentWriteRequest::Delete(request), confirm.confirm))
+                Ok((CommentWriteRequest::Delete(request), confirm))
             }
             Self::React { target, comment, content, remove, confirm } => {
                 let request = ProviderReactRequest {
@@ -378,7 +396,7 @@ impl CommentWriteCommand {
                     content: content.into(),
                     add: !remove,
                 };
-                Ok((CommentWriteRequest::React(request), confirm.confirm))
+                Ok((CommentWriteRequest::React(request), confirm))
             }
             Self::Minimize { target, comment, classifier, confirm } => {
                 let request = ProviderMinimizeRequest {
@@ -388,7 +406,7 @@ impl CommentWriteCommand {
                     comment_id: comment.comment_id,
                     change: ProviderMinimizeChange::Minimize { classifier: classifier.into() },
                 };
-                Ok((CommentWriteRequest::Minimize(request), confirm.confirm))
+                Ok((CommentWriteRequest::Minimize(request), confirm))
             }
         }
     }
@@ -416,13 +434,14 @@ pub async fn run(
     cached: store::ProviderRepositoryRecord,
 ) -> Result<Output, Failure> {
     let (request, confirm) = command.into_request()?;
+    let names = request.names();
     let expected_link =
         linked_write_link(sql, local, linked, &cached, request.repository()).await?;
     let Some(token) = confirm else {
         let confirmation_token = confirmation_token(&request)?;
         let text = request.preview_text(&confirmation_token);
         let preview = ProviderWritePreview { request, confirmation_token };
-        return Output::new(PREVIEW_COMMAND, &preview, text);
+        return Output::new(names.preview, &preview, text);
     };
     require_confirmation(&token, &request)?;
     let receipt = confirmed_provider_write(
@@ -435,5 +454,5 @@ pub async fn run(
         },
     )
     .await?;
-    submission_output(WRITE_COMMAND, receipt)
+    submission_output(names.command, receipt)
 }

@@ -13,7 +13,7 @@ use shared_errors::{Error, ErrorClass, PullRequestStartRejection};
 use shared_types::RemoteBranchReviewUnavailableReason;
 use workspace_runtime::reads::ReadOperation;
 
-use crate::commands::git::read_bounded;
+use crate::commands::git::read_text_file;
 use crate::commands::pr::linked_account;
 use crate::commands::pr_action::{CONFIRM_HELP, DEFAULT_REMOTE_NAME};
 use crate::commands::review_provider::{
@@ -79,9 +79,7 @@ fn body_text(args: &PullRequestCreateArgs) -> Result<String, Failure> {
     let Some(path) = &args.body_file else {
         return Ok(args.body.clone());
     };
-    let file = std::fs::File::open(path)
-        .map_err(|_| Error::Validation { reason: BODY_FILE_UNREADABLE.to_owned() })?;
-    read_bounded(file, BODY_FILE_MAX_BYTES)
+    read_text_file(path, BODY_FILE_MAX_BYTES, BODY_FILE_UNREADABLE)
 }
 
 fn content_digest(title: &str, body: &str) -> String {

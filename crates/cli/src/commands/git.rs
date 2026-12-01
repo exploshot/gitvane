@@ -417,6 +417,16 @@ pub(crate) fn read_bounded(source: impl Read, limit: usize) -> Result<String, Fa
         .map_err(|_| Error::Validation { reason: INPUT_NOT_UTF8.to_owned() }.into())
 }
 
+pub(crate) fn read_text_file(
+    path: &std::path::Path,
+    limit: usize,
+    unreadable: &str,
+) -> Result<String, Failure> {
+    let file = std::fs::File::open(path)
+        .map_err(|_| Error::Validation { reason: unreadable.to_owned() })?;
+    read_bounded(file, limit)
+}
+
 fn confirmed(yes: bool) -> Result<(), Failure> {
     if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
 }

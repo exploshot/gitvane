@@ -879,6 +879,11 @@ impl ProviderReviewModel {
         &self.rows
     }
 
+    pub fn file_with_path(&self, path: &str) -> Option<(usize, &FileEntry)> {
+        let index = self.files.iter().position(|file| file.path == path)?;
+        Some((index, self.entries.get(index)?))
+    }
+
     fn rebuild_rows(&mut self) -> Result<()> {
         self.rows =
             review_rows(&self.files, &self.entries, &self.collapsed, &self.marks, &self.hotspots)?;

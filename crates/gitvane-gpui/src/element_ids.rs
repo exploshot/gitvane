@@ -1997,6 +1997,8 @@ pub const REVIEW_ANALYSIS_EMPTY_SELECTOR: &str = "review-analysis-empty";
 pub const REVIEW_STACK_EMPTY_SELECTOR: &str = "review-stack-empty";
 pub const REVIEW_GROUPS_TOGGLE_ID: &str = "review-groups-toggle";
 const REVIEW_STACK_LAYER_PREFIX: &str = "review-stack-layer-";
+const REVIEW_GROUP_PREFIX: &str = "review-group-";
+const REVIEW_GROUP_FILE_PREFIX: &str = "review-group-file-";
 pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
 const REVIEW_PENDING_EDIT_PREFIX: &str = "review-pending-edit-";
 const REVIEW_PENDING_DELETE_PREFIX: &str = "review-pending-delete-";
@@ -2112,6 +2114,14 @@ pub fn review_pending_delete_id(index: usize) -> SharedString {
 
 pub fn review_pending_recovery_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_PENDING_RECOVERY_PREFIX}{index}"))
+}
+
+pub fn review_group_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_GROUP_PREFIX}{index}"))
+}
+
+pub fn review_group_file_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_GROUP_FILE_PREFIX}{index}"))
 }
 
 pub fn review_stack_layer_id(index: usize) -> SharedString {

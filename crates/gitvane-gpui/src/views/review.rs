@@ -24,12 +24,13 @@ use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
     AnalysisState, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
     ConstellationSession, DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent,
-    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre,
-    is_browsable, node_file, ownership_window_start, patch_download_name, sync_outcome,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, Rect, ReviewDrafts, ReviewGroups,
+    ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict,
+    SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
+    canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
+    sync_outcome,
 };
-use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, LineAnchor};
+use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, FileEntry, LineAnchor};
 use crate::molecules::{
     CardReview, GapAction, ThreadAction, ThreadIntent, hovercard_host, keyed_hover,
     preview_runtime_hovercard,
@@ -95,6 +96,7 @@ pub struct ReviewView {
     canvas_bounds: CanvasBounds,
     canvas_focus: FocusHandle,
     analysis: Option<ReviewIntent>,
+    analysis_groups: ReviewGroups,
     stack: ReviewStackNav,
     ownership: OwnershipGapsModel,
     saving_marks: bool,
@@ -149,6 +151,7 @@ impl ReviewView {
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
             canvas_focus: cx.focus_handle(),
             analysis: None,
+            analysis_groups: ReviewGroups::default(),
             stack: ReviewStackNav::default(),
             ownership: OwnershipGapsModel::default(),
             saving_marks: false,
@@ -797,6 +800,7 @@ impl ReviewView {
         let generation = self.constellation_generation;
         self.constellation.begin_load();
         self.analysis = None;
+        self.analysis_groups = ReviewGroups::default();
         let target = self.model.target();
         let (progress, updates) = watch::channel(None);
         let (pages, mut arrivals) = mpsc::unbounded_channel();
@@ -818,6 +822,7 @@ impl ReviewView {
                     let current = view.constellation_generation == generation;
                     if current {
                         view.constellation.receive(&batch);
+                        batch.iter().for_each(|page| view.analysis_groups.absorb(page));
                         cx.notify();
                     }
                     current
@@ -840,7 +845,10 @@ impl ReviewView {
                     if view.constellation_generation == generation {
                         match outcome {
                             Ok(manifest) => {
-                                view.analysis = Some(ReviewIntent::from_manifest(&manifest));
+                                view.analysis = Some(ReviewIntent::from_manifest(
+                                    &manifest,
+                                    std::mem::take(&mut view.analysis_groups),
+                                ));
                                 view.constellation.finish_load();
                                 view.load_review_marks(false, cx);
                             }
@@ -1766,6 +1774,11 @@ impl ReviewView {
                     analysis.toggle_groups();
                 }
             }
+            ReviewAction::SelectGroup(index) => {
+                if let Some(analysis) = self.analysis.as_mut() {
+                    analysis.select_group(index);
+                }
+            }
             ReviewAction::OpenStackLayer(index) => {
                 if let Some(target) = self.stack.sibling(index, self.model.target()) {
                     cx.emit(ReviewEvent::OpenReview(target));
@@ -1899,6 +1912,12 @@ impl Render for ReviewView {
         let target = self.model.target();
         let verdicts = ReviewVerdict::ALL
             .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
+        let group_files: Vec<(usize, &FileEntry)> = self
+            .analysis
+            .iter()
+            .flat_map(|analysis| analysis.selected_paths())
+            .filter_map(|path| self.model.file_with_path(path))
+            .collect();
         let form = self.model.form();
         let dialog_props = match (&self.thread_compose, self.drafts.composer(), form.verdict()) {
             (Some(compose), _, _) => Some(ReviewSubmitDialog {
@@ -2115,6 +2134,8 @@ impl Render for ReviewView {
                     pending_phase: self.drafts.phase(),
                     pending_controls,
                     analysis: self.analysis.as_ref(),
+                    group_files: &group_files,
+                    selected_file: self.model.selected(),
                     analysis_state: self.constellation.state(),
                     stack: &self.stack,
                     ownership: self.ownership.rows(),

@@ -41,6 +41,7 @@ pub struct ReviewSide<'a> {
     pub threads_status: ReviewThreadsStatus,
     pub checks: &'a [ReviewCheck],
     pub checks_unavailable: bool,
+    pub rerun_in_flight: bool,
     pub ci: Option<&'a CiInsightsBody>,
     pub pending: &'a [PendingRow],
     pub pending_phase: DraftPhase,
@@ -246,7 +247,12 @@ pub(super) fn check_badge(state: ReviewCheckState) -> Div {
     }
 }
 
-fn check_actions(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> Vec<AnyElement> {
+fn check_actions(
+    index: usize,
+    check: &ReviewCheck,
+    rerun_in_flight: bool,
+    on_action: &ReviewHandler,
+) -> Vec<AnyElement> {
     match (&check.job_id, check.state) {
         (Some(job_id), ReviewCheckState::Failed) => [
             text_action(
@@ -265,15 +271,15 @@ fn check_actions(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -
             .into_any_element(),
         ]
         .into_iter()
-        .chain(Some(
+        .chain((!check.outdated).then(|| {
             text_action(
                 review_check_rerun_id(index),
                 copy::REVIEW_CHECK_RERUN,
-                true,
+                !rerun_in_flight,
                 action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
             )
-            .into_any_element(),
-        ))
+            .into_any_element()
+        }))
         .collect(),
         (Some(_), _) => Vec::new(),
         (None, _) => check
@@ -309,7 +315,12 @@ fn check_bar_row(index: usize, check: &ReviewCheck) -> Option<AnyElement> {
     )
 }
 
-fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> AnyElement {
+fn check_row(
+    index: usize,
+    check: &ReviewCheck,
+    rerun_in_flight: bool,
+    on_action: &ReviewHandler,
+) -> AnyElement {
     let failed = check.state == ReviewCheckState::Failed;
     let head = div()
         .flex()
@@ -330,7 +341,7 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
         .into_any_element(),
         _ => head.into_any_element(),
     };
-    let actions = check_actions(index, check, on_action);
+    let actions = check_actions(index, check, rerun_in_flight, on_action);
     let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1() };
     row.child(head)
         .children(check_bar_row(index, check))
@@ -355,9 +366,15 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
             .child(icon_empty_state(IconName::CircleDot, line, REVIEW_CHECKS_EMPTY_SELECTOR))
             .children(trends);
     }
-    body.child(v_flex().gap_2().children(
-        props.checks.iter().enumerate().map(|(index, check)| check_row(index, check, on_action)),
-    ))
+    body.child(
+        v_flex().gap_2().children(
+            props
+                .checks
+                .iter()
+                .enumerate()
+                .map(|(index, check)| check_row(index, check, props.rerun_in_flight, on_action)),
+        ),
+    )
     .children(trends)
 }
 

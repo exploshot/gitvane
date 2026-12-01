@@ -1376,11 +1376,15 @@ impl ReviewView {
     }
 
     fn rerun_check_job(&mut self, job_id: String, cx: &mut Context<Self>) {
+        if !self.model.begin_rerun(&job_id) {
+            return;
+        }
         let Some(repository) = self.repository(copy::PR_RERUN_JOB_FAILED, cx) else {
+            self.model.end_rerun();
             return;
         };
-        let Some(expected_head) = self.model.request().map(|request| request.head_oid.clone())
-        else {
+        let Some(expected_head) = self.current_head() else {
+            self.model.end_rerun();
             let error = Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() };
             self.report(copy::PR_RERUN_JOB_FAILED, &error, cx);
             return;
@@ -1398,15 +1402,36 @@ impl ReviewView {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |view: &mut Self, succeeded, cx| {
+                    view.model.end_rerun();
                     if succeeded {
                         view.ci = None;
                         view.load_ci(cx);
+                        view.reload_checks(cx);
                     }
                 },
                 cx,
             ),
-            Err(error) => self.report(command.failure_summary(), &error, cx),
+            Err(error) => {
+                self.model.end_rerun();
+                self.report(command.failure_summary(), &error, cx);
+            }
         }
+    }
+
+    fn reload_checks(&mut self, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            return;
+        };
+        let loading = self.runtime.provider_review(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW,
+            loading,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(detail) => view.model.refresh_checks(&detail),
+                Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
+            },
+        );
     }
 
     fn refresh_check_log(&mut self, cx: &mut Context<Self>) {
@@ -2217,6 +2242,7 @@ impl Render for ReviewView {
                     threads_status: self.model.threads_status(),
                     checks: self.model.checks(),
                     checks_unavailable: self.model.checks_unavailable(),
+                    rerun_in_flight: self.model.rerun_in_flight(),
                     ci: self.ci.as_ref(),
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),

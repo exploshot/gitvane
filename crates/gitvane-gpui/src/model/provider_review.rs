@@ -362,6 +362,7 @@ pub struct ProviderReviewModel {
     threads_status: ReviewThreadsStatus,
     checks: Vec<ReviewCheck>,
     checks_unavailable: bool,
+    rerunning_job: Option<String>,
     copied_branch: Option<CopiedBranch>,
     branch_copies: u64,
 }
@@ -404,6 +405,7 @@ impl ProviderReviewModel {
             threads_status: ReviewThreadsStatus::default(),
             checks: Vec::new(),
             checks_unavailable: false,
+            rerunning_job: None,
             copied_branch: None,
             branch_copies: 0,
         }
@@ -590,6 +592,22 @@ impl ProviderReviewModel {
 
     pub fn checks_unavailable(&self) -> bool {
         self.checks_unavailable
+    }
+
+    pub fn rerun_in_flight(&self) -> bool {
+        self.rerunning_job.is_some()
+    }
+
+    pub fn begin_rerun(&mut self, job_id: &str) -> bool {
+        if self.rerunning_job.is_some() {
+            return false;
+        }
+        self.rerunning_job = Some(job_id.to_owned());
+        true
+    }
+
+    pub fn end_rerun(&mut self) {
+        self.rerunning_job = None;
     }
 
     pub fn check_running(&self, job_id: &str) -> bool {

@@ -2169,6 +2169,7 @@ pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";
+pub const REPO_PR_QUERY_FIX_ID: &str = "repo-pr-query-fix";
 const REPO_PR_QUERY_SUGGESTION_PREFIX: &str = "repo-pr-query-suggestion-";
 pub const REPO_PR_SHOW_ALL_ID: &str = "repo-pr-show-all";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";

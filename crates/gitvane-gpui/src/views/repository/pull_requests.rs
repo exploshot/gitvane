@@ -88,6 +88,12 @@ impl RepositoryView {
                     self.focus_search(REPO_PR_SEARCH_ID, cx);
                 }
             }
+            RepositoryPullRequestsAction::ReplaceToken { span, fix } => {
+                if self.repository_pull_requests.replace_token(span, &fix) {
+                    self.walk_repository_pull_request_search(cx);
+                    self.focus_search(REPO_PR_SEARCH_ID, cx);
+                }
+            }
             RepositoryPullRequestsAction::CloseSuggestions => {
                 self.repository_pull_requests.close_suggestions();
             }
@@ -458,6 +464,7 @@ impl RepositoryView {
                 model,
                 RepositoryPullRequestsAction::PickSuggestion,
                 RepositoryPullRequestsAction::CloseSuggestions,
+                |span, fix| RepositoryPullRequestsAction::ReplaceToken { span, fix },
                 &handler,
             ),
             &handler,

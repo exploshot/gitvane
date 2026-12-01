@@ -365,8 +365,8 @@ pub use ownership_gaps::{
     ownership_window_start,
 };
 pub use pr_list_query::{
-    Adornment, CiBucket, PrListQuery, PrListSort, QueryTerm, ReviewBucket, RowFacts, Suggestion,
-    TermKey, Validity, suggestions,
+    Adornment, CiBucket, HintProblem, PrListQuery, PrListSort, QueryHint, QueryRun, QueryTerm,
+    ReviewBucket, RowFacts, RunKind, Suggestion, TermKey, TokenFix, Validity, suggestions,
 };
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;

@@ -28,6 +28,7 @@ const VALUE_SEPARATOR: char = ',';
 const QUOTE: char = '"';
 const REFERENCE_PREFIX: char = '#';
 const TEXT_SEPARATOR: &str = " ";
+const VALUE_JOIN: &str = ",";
 
 const KEY_IS: &str = "is";
 const KEY_AUTHOR: &str = "author";
@@ -117,6 +118,14 @@ impl Vocabulary for CiBucket {
 }
 
 impl CiBucket {
+    fn tone(self) -> BadgeTone {
+        match self {
+            Self::Success => BadgeTone::Success,
+            Self::Failure => BadgeTone::Danger,
+            Self::Pending => BadgeTone::Warning,
+        }
+    }
+
     fn of(state: CiState) -> Option<Self> {
         match state {
             CiState::Success => Some(Self::Success),
@@ -447,7 +456,122 @@ fn validity_of(key: TermKey, values: &[String]) -> Validity {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunKind {
+    Plain,
+    Negation,
+    Key,
+    Separator,
+    Value,
+    Ci(BadgeTone),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryRun {
+    pub text: String,
+    pub kind: RunKind,
+    pub invalid: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HintProblem {
+    UnknownQualifier(String),
+    InvalidValue(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenFix {
+    pub span: Range<usize>,
+    pub replacement: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryHint {
+    pub problem: HintProblem,
+    pub fix: Option<TokenFix>,
+}
+
+fn corrected_value(raw: &str, invalid: &str, suggestion: &str) -> String {
+    if raw.starts_with(QUOTE) {
+        return suggestion.to_owned();
+    }
+    raw.split(VALUE_SEPARATOR)
+        .map(|piece| if piece.to_lowercase() == invalid { suggestion } else { piece })
+        .collect::<Vec<&str>>()
+        .join(VALUE_JOIN)
+}
+
+fn push_gap(runs: &mut Vec<QueryRun>, gap: &str) {
+    if !gap.is_empty() {
+        runs.push(QueryRun { text: gap.to_owned(), kind: RunKind::Plain, invalid: false });
+    }
+}
+
 impl QueryTerm {
+    fn unsigned<'a>(&self, token: &'a str) -> Option<&'a str> {
+        if self.negated { token.strip_prefix(NEGATION_PREFIX) } else { Some(token) }
+    }
+
+    fn sign(&self) -> String {
+        if self.negated { NEGATION_PREFIX.to_string() } else { String::new() }
+    }
+
+    fn runs(&self, token: &str) -> Option<Vec<QueryRun>> {
+        let invalid = self.validity != Validity::Valid;
+        let run = |text: &str, kind| QueryRun { text: text.to_owned(), kind, invalid };
+        if self.key == TermKey::Text {
+            return Some(vec![run(token, RunKind::Plain)]);
+        }
+        let (name, raw) = self.unsigned(token)?.split_once(KEY_SEPARATOR)?;
+        let value_kind = match self.key {
+            TermKey::Ci => self
+                .values
+                .first()
+                .and_then(|value| CiBucket::parse(value))
+                .map_or(RunKind::Value, |bucket| RunKind::Ci(bucket.tone())),
+            _ => RunKind::Value,
+        };
+        let mut runs = Vec::new();
+        if self.negated {
+            runs.push(run(&self.sign(), RunKind::Negation));
+        }
+        runs.push(run(name, RunKind::Key));
+        runs.push(run(&KEY_SEPARATOR.to_string(), RunKind::Separator));
+        if !raw.is_empty() {
+            runs.push(run(raw, value_kind));
+        }
+        Some(runs)
+    }
+
+    fn hint(&self, token: &str) -> Option<QueryHint> {
+        let (name, raw) = self.unsigned(token)?.split_once(KEY_SEPARATOR)?;
+        let sign = self.sign();
+        match &self.validity {
+            Validity::Valid => None,
+            Validity::Unknown => {
+                let keys: Vec<&str> = QUALIFIERS.iter().map(|(key, _)| *key).collect();
+                let fix = nearest(&name.to_lowercase(), &keys).map(|key| TokenFix {
+                    span: self.span.clone(),
+                    replacement: format!("{sign}{key}{KEY_SEPARATOR}{raw}"),
+                });
+                Some(QueryHint { problem: HintProblem::UnknownQualifier(name.to_owned()), fix })
+            }
+            Validity::InvalidValue { suggestion } => {
+                let allowed = self.key.allowed()?;
+                let invalid =
+                    self.values.iter().find(|value| !allowed.contains(&value.as_str()))?;
+                let fix = suggestion.as_ref().map(|suggestion| TokenFix {
+                    span: self.span.clone(),
+                    replacement: format!(
+                        "{sign}{name}{KEY_SEPARATOR}{}",
+                        corrected_value(raw, invalid, suggestion)
+                    ),
+                });
+                Some(QueryHint { problem: HintProblem::InvalidValue(invalid.clone()), fix })
+            }
+        }
+    }
+
     fn parse(span: Range<usize>, token: &str) -> Self {
         let (negated, unsigned) = match token.strip_prefix(NEGATION_PREFIX) {
             Some(rest) => (true, rest),
@@ -552,6 +676,23 @@ impl PrListQuery {
             }
         }
         Self { terms, sort, required, excluded }
+    }
+
+    pub fn runs(&self, input: &str) -> Option<Vec<QueryRun>> {
+        let mut runs = Vec::new();
+        let mut cursor = 0;
+        for term in &self.terms {
+            push_gap(&mut runs, input.get(cursor..term.span.start)?);
+            runs.extend(term.runs(input.get(term.span.clone())?)?);
+            cursor = term.span.end;
+        }
+        push_gap(&mut runs, input.get(cursor..)?);
+        Some(runs)
+    }
+
+    pub fn hint(&self, input: &str) -> Option<QueryHint> {
+        let term = self.terms.iter().find(|term| term.validity != Validity::Valid)?;
+        term.hint(input.get(term.span.clone())?)
     }
 
     pub fn has_free_text(&self) -> bool {

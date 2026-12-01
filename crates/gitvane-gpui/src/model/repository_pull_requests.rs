@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::repository_pull_requests::{
@@ -297,6 +298,7 @@ pub enum RepositoryPullRequestsAction {
     Bar(PullRequestBarAction),
     PickSuggestion(String),
     CloseSuggestions,
+    ReplaceToken { span: Range<usize>, fix: String },
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
 }
@@ -440,6 +442,19 @@ impl RepositoryPullRequestsModel {
             HighlightStep::Previous => (current + count - 1) % count,
         };
         self.highlighted = self.suggestions.get(target).map(|item| item.label.clone());
+    }
+
+    pub fn replace_token(&mut self, span: Range<usize>, fix: &str) -> bool {
+        let query = &self.filter.query;
+        let (Some(head), Some(tail)) = (query.get(..span.start), query.get(span.end..)) else {
+            return false;
+        };
+        let applied = format!("{head}{fix}{tail}");
+        let caret = span.start + fix.len();
+        self.edit_query(applied, Some(caret));
+        self.caret_request = Some(caret);
+        self.close_suggestions();
+        true
     }
 
     pub fn accept_suggestion(&mut self, label: &str) -> bool {

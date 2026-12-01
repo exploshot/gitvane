@@ -70,6 +70,7 @@ mod preview_runtime_hovercard;
 mod profile_writer_badge;
 mod pull_request_action_bar;
 mod pull_request_row;
+mod query_hint;
 mod radio_row;
 mod rebase_step_row;
 mod ref_group_rows;

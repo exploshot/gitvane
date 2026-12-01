@@ -1219,7 +1219,12 @@ impl ReviewView {
             self.check_log_scroll.scroll_to_top_of_item(position);
             return;
         }
-        reveal_row(&self.check_log_scroll, position, theme::CHECK_LOG_ROW_PX);
+        if self.check_log_scroll.bounds().size.height > px(0.0) {
+            reveal_row(&self.check_log_scroll, position, theme::CHECK_LOG_ROW_PX);
+        } else {
+            self.check_log_scroll
+                .set_offset(point(px(0.0), px(-(position as f32) * theme::CHECK_LOG_ROW_PX)));
+        }
     }
 
     fn submit_check_log_find(&mut self, forward: bool, cx: &mut Context<Self>) {

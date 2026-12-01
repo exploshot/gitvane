@@ -822,10 +822,10 @@ fn check_state_of(check: &ProviderCheck) -> ReviewCheckState {
 }
 
 fn check_duration(check: &ProviderCheck) -> CheckDuration {
-    let (Some(started), Some(completed)) =
-        (check.started_at.as_deref(), check.completed_at.as_deref())
-    else {
-        return CheckDuration::NotFinished;
+    let (started, completed) = match (check.started_at.as_deref(), check.completed_at.as_deref()) {
+        (Some(started), Some(completed)) => (started, completed),
+        (_, None) => return CheckDuration::NotFinished,
+        (None, Some(_)) => return CheckDuration::Unavailable,
     };
     let elapsed = DateTime::parse_from_rfc3339(started)
         .and_then(|started| {

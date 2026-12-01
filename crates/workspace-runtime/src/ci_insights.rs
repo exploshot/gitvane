@@ -3,19 +3,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::{Error, Result};
 use shared_types::repository_insights::{
     CI_INSIGHT_MAX_ATTEMPTS, CI_INSIGHT_SLOWEST_LIMIT, CI_INSIGHT_TREND_LIMIT,
+    CI_STATUS_ATTEMPT_PREFIX,
 };
 use shared_types::{
-    CiCheckAttempt, CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport,
+    CiCheckAttempt, CiCheckTrend, CiDurationPoint, CiHeadDuration, CiInsights, CiInsightsReport,
     CiInsightsUnavailableReason, CiSlowJob,
 };
 
-const MAX_ID_BYTES: usize = 128;
-const MAX_NAME_BYTES: usize = 256;
 const MAX_BRANCH_BYTES: usize = 256;
 const MAX_REPOSITORY_BYTES: usize = 1024;
 const PERCENT: u32 = 100;
-const SHA1_OID_HEX_BYTES: usize = 40;
-const SHA256_OID_HEX_BYTES: usize = 64;
 const INVALID_SCOPE: &str = "CI insight repository or branch is invalid";
 const INVALID_ATTEMPT: &str = "CI insight check attempt is invalid";
 const TOO_MANY_ATTEMPTS: &str = "CI insight check history exceeds its bound";
@@ -101,10 +98,19 @@ pub fn analyze(
     }
     let mut checks = Vec::with_capacity(by_name.len());
     for (name, heads) in by_name {
+        let newest = heads
+            .values()
+            .flatten()
+            .filter(|attempt| !attempt.id.starts_with(CI_STATUS_ATTEMPT_PREFIX))
+            .max_by(|left, right| (recency(left), &left.id).cmp(&(recency(right), &right.id)));
+        let check_id = newest.map(|attempt| attempt.id.clone());
+        let workflow = newest.and_then(|attempt| attempt.workflow.clone());
         let mut observed_heads = 0_u32;
         let mut flaky_heads = 0_u32;
         let mut points = Vec::new();
+        let mut head_durations = Vec::new();
         for (head_oid, runs) in heads {
+            let head_start = points.len();
             let mut failures = BTreeSet::new();
             let mut successes = BTreeSet::new();
             for run in runs {
@@ -122,8 +128,19 @@ pub fn analyze(
                         head_oid: head_oid.clone(),
                         completed_at_seconds,
                         duration_seconds,
+                        conclusion: run.conclusion.clone(),
+                        attempt: run.attempt,
                     });
                 }
+            }
+            if let Some(longest) =
+                points[head_start..].iter().max_by_key(|point| point.duration_seconds)
+            {
+                head_durations.push(CiHeadDuration {
+                    head_oid: head_oid.clone(),
+                    completed_at_seconds: longest.completed_at_seconds,
+                    duration_seconds: longest.duration_seconds,
+                });
             }
             if !failures.is_empty() || !successes.is_empty() {
                 observed_heads += 1;
@@ -136,9 +153,12 @@ pub fn analyze(
             (left.completed_at_seconds, &left.head_oid)
                 .cmp(&(right.completed_at_seconds, &right.head_oid))
         });
-        if points.len() > CI_INSIGHT_TREND_LIMIT {
-            points.drain(..points.len() - CI_INSIGHT_TREND_LIMIT);
-        }
+        head_durations.sort_by(|left, right| {
+            (left.completed_at_seconds, &left.head_oid)
+                .cmp(&(right.completed_at_seconds, &right.head_oid))
+        });
+        bounded_recent(&mut points);
+        bounded_recent(&mut head_durations);
         let flake_rate_percent = (flaky_heads * PERCENT).checked_div(observed_heads);
         checks.push(CiCheckTrend {
             name,
@@ -146,6 +166,9 @@ pub fn analyze(
             flaky_heads,
             flake_rate_percent,
             duration_trend: points,
+            head_durations,
+            check_id,
+            workflow,
         });
     }
     slowest.sort_by(|left, right| {
@@ -163,23 +186,26 @@ pub fn analyze(
         branch: branch.to_owned(),
         observed_attempts: unique.len() as u32,
         checks,
+        diagnostics: Vec::new(),
         slowest_jobs: slowest.into_iter().map(|(_, job)| job).collect(),
     }))
 }
 
-fn validate(attempt: &CiCheckAttempt) -> Result<()> {
-    let oid = &attempt.head_oid;
-    if attempt.id.is_empty()
-        || attempt.id.len() > MAX_ID_BYTES
-        || attempt.name.is_empty()
-        || attempt.name.len() > MAX_NAME_BYTES
-        || attempt.name.chars().any(char::is_control)
-        || !matches!(oid.len(), SHA1_OID_HEX_BYTES | SHA256_OID_HEX_BYTES)
-        || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(Error::Validation { reason: INVALID_ATTEMPT.to_owned() });
+fn bounded_recent<T>(items: &mut Vec<T>) {
+    if items.len() > CI_INSIGHT_TREND_LIMIT {
+        items.drain(..items.len() - CI_INSIGHT_TREND_LIMIT);
     }
-    Ok(())
+}
+
+fn recency(attempt: &CiCheckAttempt) -> Option<i64> {
+    attempt.completed_at_seconds.max(attempt.started_at_seconds)
+}
+
+fn validate(attempt: &CiCheckAttempt) -> Result<()> {
+    if attempt.is_valid() {
+        return Ok(());
+    }
+    Err(Error::Validation { reason: INVALID_ATTEMPT.to_owned() })
 }
 
 fn duration(attempt: &CiCheckAttempt) -> Option<(i64, u64)> {

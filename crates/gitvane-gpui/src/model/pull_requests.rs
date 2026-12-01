@@ -15,6 +15,7 @@ use shared_types::pull_request_ipc::{
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::TooltipCard;
+use crate::model::pr_list_query::{RowFacts, has_reviewed};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 use crate::model::{FilterChip, ReviewTarget};
@@ -251,12 +252,14 @@ pub struct PullRequestRowView {
     pub head: Option<PullRequestHead>,
     pub detail: PullRequestRowDetail,
     pub viewer: ViewerSignals,
+    pub facts: RowFacts,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ViewerSignals {
     pub review_requested: bool,
     pub authored: bool,
+    pub reviewed: bool,
 }
 
 impl ViewerSignals {
@@ -272,6 +275,11 @@ impl ViewerSignals {
                     && reviewer.state == Some(PullRequestReviewerDisplayState::Requested)
             }),
             authored: pull_request.author.as_deref().is_some_and(is_viewer),
+            reviewed: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
+                reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
+                    && is_viewer(&reviewer.login)
+                    && has_reviewed(reviewer.state)
+            }),
         }
     }
 }
@@ -421,6 +429,7 @@ pub(super) fn row_view(
         repository_web_url: row.repository_web_url.clone(),
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
+        facts: RowFacts::default(),
         detail: row_detail(&inbox.pull_request, now_seconds),
         viewer: ViewerSignals::default(),
     }

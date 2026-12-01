@@ -1741,6 +1741,7 @@ pub fn parse_pipeline(value: &Value, expected_head: &str) -> Result<CheckRun> {
     let (status, conclusion) = check_state(value)?;
     let id = wire::count(value, "id")?.to_string();
     let name = pipeline_name(&id);
+    let run_id = id.clone();
     Ok(CheckRun {
         name: name.clone(),
         id,
@@ -1752,6 +1753,10 @@ pub fn parse_pipeline(value: &Value, expected_head: &str) -> Result<CheckRun> {
         web_url: wire::optional_https_url(value, "web_url")?,
         started_at: Timestamp::optional_from_field(value, "created_at")?,
         completed_at: Timestamp::optional_from_field(value, "updated_at")?,
+        run_id: Some(run_id),
+        run_number: wire::optional_count(value, "iid")?,
+        attempt: None,
+        failure_excerpt: None,
     })
 }
 
@@ -1776,11 +1781,18 @@ pub fn parse_job(value: &Value, expected_head: &str) -> Result<CheckRun> {
         return Err(wire::rejected("job commit SHA"));
     }
     let (status, conclusion) = check_state(value)?;
-    let workflow = value
-        .get("pipeline")
-        .filter(|pipeline| !pipeline.is_null())
-        .map(|pipeline| wire::count(pipeline, "id").map(pipeline_name))
-        .transpose()?;
+    let pipeline = value.get("pipeline").filter(|pipeline| !pipeline.is_null());
+    let pipeline_id = pipeline.map(|pipeline| wire::count(pipeline, "id")).transpose()?;
+    let workflow = pipeline_id.map(pipeline_name);
+    let run_id = pipeline_id.map(|id| id.to_string());
+    let run_number =
+        pipeline.map(|pipeline| wire::optional_count(pipeline, "iid")).transpose()?.flatten();
+    let failure_excerpt = match conclusion {
+        Some(CheckConclusion::Failure) => {
+            wire::optional_raw(value, "failure_reason")?.and_then(failure_excerpt)
+        }
+        _ => None,
+    };
     let id = wire::count(value, "id")?.to_string();
     Ok(CheckRun {
         id: id.clone(),
@@ -1793,6 +1805,10 @@ pub fn parse_job(value: &Value, expected_head: &str) -> Result<CheckRun> {
         web_url: wire::optional_https_url(value, "web_url")?,
         started_at: Timestamp::optional_from_field(value, "started_at")?,
         completed_at: Timestamp::optional_from_field(value, "finished_at")?,
+        run_id,
+        run_number,
+        attempt: None,
+        failure_excerpt,
     })
 }
 
@@ -1813,6 +1829,10 @@ pub fn parse_commit_status(value: &Value, expected_head: &str) -> Result<CheckRu
         web_url: wire::optional_https_url(value, "target_url")?,
         started_at: Timestamp::optional_from_field(value, "started_at")?,
         completed_at: Timestamp::optional_from_field(value, "finished_at")?,
+        run_id: None,
+        run_number: None,
+        attempt: None,
+        failure_excerpt: None,
     })
 }
 

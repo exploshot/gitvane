@@ -48,6 +48,7 @@ pub const REPO_PR_LOAD_MORE_FAILED: &str = "Could not load more pull requests";
 pub const JOB_LOADING_MORE_REPO_PRS: &str = "Loading more pull requests";
 pub const JOB_SYNCING_REPO_PRS: &str = "Syncing repository pull requests";
 pub const JOB_LOADING_CI_INSIGHTS: &str = "Loading CI trends";
+pub const CI_RUN_READ_FAILED: &str = "CI run details could not be read";
 pub const CI_TITLE: &str = "CI trends";
 pub const CI_REFRESH: &str = "Refresh trends";
 pub const CI_SLOWEST_JOBS: &str = "Slowest jobs · last 2 heads";
@@ -87,9 +88,6 @@ pub const REPO_PR_STATE_CLOSED: &str = "Closed";
 pub const REPO_PR_STATE_MERGED: &str = "Merged";
 pub const REPO_PR_STATE_LOCKED: &str = "Locked";
 pub const REPO_PR_STATE_ALL: &str = "All";
-pub const REPO_PR_SORT_NUMBER_DESC: &str = "Sort: Newest number";
-pub const REPO_PR_SORT_NUMBER_ASC: &str = "Sort: Oldest number";
-pub const REPO_PR_SORT_TITLE_ASC: &str = "Sort: Title A-Z";
 pub const REPO_PR_FILTERED_OUT: &str = "No pull requests match your search.";
 pub const REPO_PR_FILTERED_OUT_DETAIL: &str =
     "Clear the search field or choose a different filter.";

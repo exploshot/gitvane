@@ -1523,7 +1523,7 @@ impl Render for SettingsView {
             MouseButton::Left,
             cx.listener(|this, _: &MouseDownEvent, window, cx| {
                 this.commit_editing(cx);
-                window.focus(&this.focus, cx)
+                (!this.focus.contains_focused(window, cx)).then(|| window.focus(&this.focus, cx));
             }),
         )
         .on_key_down(

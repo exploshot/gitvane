@@ -276,13 +276,13 @@ async fn status_only_ci_history_produces_a_ready_insight() {
     assert_eq!(report.observed_attempts, 1);
     assert_eq!(report.checks.len(), 1);
     assert_eq!(report.checks[0].name, "legacy-status");
-    let status_failure = head_attempts(&adapter, &repository, &request)
-        .await
-        .expect_err("status failure must stay typed");
+    let Err(status_failure) = head_attempts(&adapter, &repository, &request).await else {
+        panic!("status failure must stay typed")
+    };
     assert!(matches!(status_failure, CiInsightReadFailure::Error(Error::Validation { .. })));
-    let pipeline_failure = head_attempts(&adapter, &repository, &request)
-        .await
-        .expect_err("pipeline failure must stay typed");
+    let Err(pipeline_failure) = head_attempts(&adapter, &repository, &request).await else {
+        panic!("pipeline failure must stay typed")
+    };
     assert!(matches!(pipeline_failure, CiInsightReadFailure::Error(Error::Validation { .. })));
 }
 

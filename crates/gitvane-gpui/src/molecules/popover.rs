@@ -1,11 +1,11 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
     Anchor, AnyElement, App, Bounds, Deferred, Div, ElementId, FocusHandle, MouseButton,
-    MouseDownEvent, Pixels, Point, Stateful, Window, anchored, canvas, deferred, div, point, px,
+    MouseDownEvent, Pixels, Point, RenderOnce, Stateful, Window, anchored, canvas, deferred, div,
+    point, px,
 };
 
 use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
@@ -101,7 +101,7 @@ pub fn dropdown_host(
 ) -> Div {
     let id = id.into();
     let open = panel.is_some();
-    let focus = focus_of(&id);
+    let focus = Rc::new(RefCell::new(None));
     let (anchor, edge, gap_px) = match align {
         DropdownAlign::Start => (Anchor::TopLeft, div().left_0().bottom_0(), theme::MENU_GAP_PX),
         DropdownAlign::End => (Anchor::TopRight, div().right_0().bottom_0(), theme::MENU_GAP_PX),
@@ -125,13 +125,8 @@ pub fn dropdown_host(
     });
     let dismiss = Rc::new(on_dismiss);
     let dismiss_on_escape = Rc::clone(&dismiss);
-    let (opener_id, escape_id) = (id.clone(), id);
-    let trigger = div()
-        .when_some(focus, |wrapper, focus| wrapper.track_focus(&focus))
-        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-            focus_trigger(&opener_id, window, cx);
-        })
-        .child(trigger);
+    let escape_focus = Rc::clone(&focus);
+    let trigger = TriggerFocus { key: id, slot: focus, trigger: trigger.into_any_element() };
     div()
         .relative()
         .flex_none()
@@ -144,7 +139,10 @@ pub fn dropdown_host(
             .on_key_down(move |event, window, cx| {
                 if event.keystroke.key == KEY_ESCAPE {
                     dismiss_on_escape(&MouseDownEvent::default(), window, cx);
-                    focus_trigger(&escape_id, window, cx);
+                    escape_focus
+                        .borrow()
+                        .iter()
+                        .for_each(|handle| focus_handle(handle, window, cx));
                     cx.stop_propagation();
                 }
             })
@@ -153,20 +151,30 @@ pub fn dropdown_host(
         .children(popover.map(|popover| edge.absolute().child(popover)))
 }
 
-thread_local! {
-    static DROPDOWN_FOCUS: RefCell<HashMap<ElementId, FocusHandle>> = RefCell::new(HashMap::new());
+#[derive(IntoElement)]
+struct TriggerFocus {
+    key: ElementId,
+    slot: Rc<RefCell<Option<FocusHandle>>>,
+    trigger: AnyElement,
 }
 
-fn focus_of(id: &ElementId) -> Option<FocusHandle> {
-    DROPDOWN_FOCUS.with(|registry| registry.borrow().get(id).cloned())
+impl RenderOnce for TriggerFocus {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle =
+            window.use_keyed_state(self.key, cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        *self.slot.borrow_mut() = Some(handle.clone());
+        div()
+            .track_focus(&handle)
+            .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                focus_handle(&handle, window, cx);
+            })
+            .child(self.trigger)
+    }
 }
 
-fn focus_trigger(id: &ElementId, window: &mut Window, cx: &mut App) {
-    let handle = DROPDOWN_FOCUS.with(|registry| {
-        registry.borrow_mut().entry(id.clone()).or_insert_with(|| cx.focus_handle()).clone()
-    });
+fn focus_handle(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
     if !handle.contains_focused(window, cx) {
-        window.focus(&handle, cx);
+        window.focus(handle, cx);
     }
 }
 

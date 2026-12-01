@@ -1273,19 +1273,14 @@ impl ReviewView {
         let Some(log) = self.check_log.as_mut() else {
             return;
         };
-        let wrap = log.wrap();
         let Some(position) = log.take_reveal() else {
             return;
         };
-        if wrap {
-            self.check_log_scroll.scroll_to_top_of_item(position);
-            return;
-        }
+        let heights = log.row_heights(flow_width_px(&self.check_log_scroll));
         if self.check_log_scroll.bounds().size.height <= px(0.0) {
             window.request_animation_frame();
         }
-        self.check_log_scroll
-            .set_offset(point(px(0.0), px(-(position as f32) * theme::CHECK_LOG_ROW_PX)));
+        jump_to_row(&self.check_log_scroll, &heights, position);
     }
 
     fn submit_check_log_find(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -1665,6 +1660,11 @@ impl Render for ReviewView {
             })
         };
         let on_line: LineAction = {
+            let entity = entity.clone();
+            Rc::new(move |anchor, cx: &mut App| {
+                entity.update(cx, |view, cx| view.comment_on(anchor, cx))
+            })
+        };
         let on_wrap: FocusAction = {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| {
@@ -1672,11 +1672,6 @@ impl Render for ReviewView {
                     view.model.diff_mut().toggle_wrap();
                     cx.notify();
                 })
-            })
-        };
-            let entity = entity.clone();
-            Rc::new(move |anchor, cx: &mut App| {
-                entity.update(cx, |view, cx| view.comment_on(anchor, cx))
             })
         };
         let on_thread: ThreadAction = {
@@ -1695,12 +1690,12 @@ impl Render for ReviewView {
                 on_focus: &on_focus,
                 on_close: &on_close,
                 close_focus: &self.close_focus,
-                on_wrap: &on_wrap,
                 on_edit: None,
                 tools: None,
                 on_context: &no_context,
                 on_less_all: &no_less,
                 on_hunk_step: &on_hunk_step,
+                on_wrap: &on_wrap,
                 dependencies: None,
                 agent_markers: None,
                 on_thread: Some(&on_thread),

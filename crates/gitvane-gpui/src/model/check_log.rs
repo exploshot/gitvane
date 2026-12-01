@@ -4,8 +4,18 @@ use shared_types::provider::ProviderJobLog;
 
 use crate::model::times::local_label;
 use crate::model::{
-    CheckLogGroup, CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, next_hit,
+    CheckLogGroup, CheckLogLine, CheckLogLineKind, FindState, HOffset, ParsedCheckLog, RowHeights,
+    char_count, columns_for, line_rows, next_hit,
 };
+use crate::theme;
+
+fn line_chars(line: &CheckLogLine) -> usize {
+    let mark = match line.kind {
+        CheckLogLineKind::GroupStart => theme::CHECK_LOG_GROUP_MARK_CHARS,
+        _ => 0,
+    };
+    line.spans.iter().fold(mark, |total, span| total + char_count(&span.text))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckLogPhase {
@@ -33,6 +43,8 @@ pub struct CheckLog {
     hit_rows: Vec<usize>,
     position: Option<usize>,
     wrap: bool,
+    longest: usize,
+    hscroll: HOffset,
     timestamps: bool,
     current_error: Option<usize>,
     opened: bool,
@@ -65,6 +77,8 @@ impl CheckLog {
             hit_rows: Vec::new(),
             position: None,
             wrap: false,
+            longest: 0,
+            hscroll: HOffset::default(),
             timestamps: true,
             current_error: None,
             opened: false,
@@ -152,6 +166,38 @@ impl CheckLog {
 
     pub fn toggle_wrap(&mut self) {
         self.wrap = !self.wrap;
+        self.hscroll.reset();
+    }
+
+    pub fn hscroll(&self) -> &HOffset {
+        &self.hscroll
+    }
+
+    pub fn longest_line(&self) -> usize {
+        self.longest
+    }
+
+    pub fn text_width_px(&self, list_px: f32) -> f32 {
+        let list_px = if list_px > 0.0 { list_px } else { theme::CHECK_LOG_LIST_FALLBACK_PX };
+        let timestamps = if self.timestamps { theme::CHECK_LOG_TIMESTAMP_WIDTH_PX } else { 0.0 };
+        list_px - theme::CHECK_LOG_NUMBER_WIDTH_PX - theme::CHECK_LOG_RULE_WIDTH_PX - timestamps
+    }
+
+    pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
+        columns_for(self.text_width_px(list_px), theme::TYPE_MONO_PX).filter(|_| self.wrap)
+    }
+
+    pub fn row_heights(&self, list_px: f32) -> RowHeights {
+        match self.wrap_columns(list_px) {
+            Some(columns) => RowHeights::stacked(
+                theme::CHECK_LOG_ROW_PX,
+                self.visible
+                    .iter()
+                    .filter_map(|row| self.parsed.lines().get(*row))
+                    .map(|line| line_rows(line_chars(line), Some(columns))),
+            ),
+            None => RowHeights::uniform(self.visible.len(), theme::CHECK_LOG_ROW_PX),
+        }
     }
 
     pub fn toggle_timestamps(&mut self) {
@@ -312,6 +358,7 @@ impl CheckLog {
         self.hit_rows = self.hits.iter().filter_map(|line| self.parsed.row_of(*line)).collect();
         self.hit_rows.sort_unstable();
         self.hit_rows.dedup();
+        self.longest = self.parsed.lines().iter().map(line_chars).fold(0, usize::max);
         self.rebuild_visible();
         self.fetched = Some(Utc::now());
         if !self.opened {

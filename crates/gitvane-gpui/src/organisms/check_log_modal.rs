@@ -10,8 +10,9 @@ use gpui_base::v_flex;
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, IconButtonKind, IconName, action_click, button, icon_button, input_field,
-    mono_text, pressable, scrolled_rows, secondary_button, section_title, status_dot, virtual_list,
+    ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button, flow_list,
+    flow_width_px, flow_window, icon_button, input_field, mono_text, pressable, secondary_button,
+    section_title, status_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,7 +25,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
-    ReviewCheckState,
+    ReviewCheckState, WrappedText, max_scroll_px,
 };
 use crate::molecules::{FindBarHandlers, empty_state, find_bar};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -336,8 +337,8 @@ fn span_style(span: &CheckLogSpan) -> HighlightStyle {
     }
 }
 
-fn styled_line(line: &CheckLogLine) -> StyledText {
-    let mut text = String::new();
+fn styled_line(line: &CheckLogLine, mark: Option<&str>, columns: Option<usize>) -> StyledText {
+    let mut text = mark.map(str::to_owned).into_iter().collect::<String>();
     let mut marks: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
     for span in &line.spans {
         let start = text.len();
@@ -346,7 +347,10 @@ fn styled_line(line: &CheckLogLine) -> StyledText {
             marks.push((start..text.len(), span_style(span)));
         }
     }
-    StyledText::new(text).with_highlights(marks)
+    let mut wrapped = WrappedText::new(&text, columns);
+    let marks: Vec<_> =
+        marks.into_iter().map(|(range, style)| (wrapped.shift(&range), style)).collect();
+    StyledText::new(wrapped.take_text()).with_highlights(marks)
 }
 
 fn gutter(width_px: f32, text: Option<SharedString>, color: u32) -> Div {
@@ -364,6 +368,7 @@ fn log_row(
     props: &CheckLogModal<'_>,
     row: usize,
     line: &CheckLogLine,
+    flow: LineFlow,
     on_action: &ReviewHandler,
 ) -> AnyElement {
     let palette = theme::palette();
@@ -380,7 +385,6 @@ fn log_row(
         CheckLogLineKind::Warning => rgb(palette.warning).into(),
         _ => transparent_black(),
     };
-    let wrap = log.wrap();
     let mark = match (line.kind, line.group) {
         (CheckLogLineKind::GroupStart, Some(group)) if log.group_collapsed(group) => {
             Some(GROUP_CLOSED_MARK)
@@ -388,18 +392,15 @@ fn log_row(
         (CheckLogLineKind::GroupStart, Some(_)) => Some(GROUP_OPEN_MARK),
         _ => None,
     };
-    let text = div()
-        .flex_1()
-        .min_w_0()
-        .when(!wrap, |text| text.overflow_hidden().whitespace_nowrap())
-        .when(wrap, |text| text.whitespace_normal())
-        .children(mark)
-        .child(styled_line(line));
+    let text =
+        div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(
+            div().flex_none().ml(px(-flow.x_px)).child(styled_line(line, mark, flow.columns)),
+        );
     let frame = div()
         .flex()
         .items_start()
         .w_full()
-        .min_h(px(theme::CHECK_LOG_ROW_PX))
+        .h_full()
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_MONO_PX))
         .line_height(px(theme::CHECK_LOG_ROW_PX))
@@ -436,37 +437,22 @@ fn log_row(
 fn log_view(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
     let log = props.log;
-    let total = log.visible_count();
-    let window = if log.wrap() {
-        0..total
+    let list_px = flow_width_px(props.scroll);
+    let heights = log.row_heights(list_px);
+    let window = flow_window(props.scroll, &heights);
+    let max_px = if log.wrap() {
+        0.0
     } else {
-        scrolled_rows(props.scroll, total, theme::CHECK_LOG_ROW_PX)
+        max_scroll_px(log.longest_line(), theme::TYPE_MONO_PX, log.text_width_px(list_px))
     };
+    let flow = LineFlow { x_px: log.hscroll().clamped(max_px), columns: log.wrap_columns(list_px) };
     let rows: Vec<AnyElement> = window
         .clone()
         .filter_map(|position| log.visible_line(position))
-        .map(|(row, line)| log_row(props, row, line, on_action))
+        .map(|(row, line)| log_row(props, row, line, flow, on_action))
         .collect();
-    let list = if log.wrap() {
-        div()
-            .id(REVIEW_CHECK_LOG_LIST_ID)
-            .track_scroll(props.scroll)
-            .overflow_y_scroll()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .children(rows)
-    } else {
-        virtual_list(
-            REVIEW_CHECK_LOG_LIST_ID,
-            props.scroll,
-            total,
-            window,
-            theme::CHECK_LOG_ROW_PX,
-            rows,
-        )
-    };
+    let hscroll = (!log.wrap()).then(|| HScroll { offset: log.hscroll(), max_px });
+    let list = flow_list(REVIEW_CHECK_LOG_LIST_ID, props.scroll, &heights, window, rows, hscroll);
     v_flex().flex_1().min_w_0().min_h_0().bg(rgb(palette.surface_sunken)).child(list)
 }
 

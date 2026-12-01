@@ -992,6 +992,7 @@ impl ReviewView {
         let Some(repository) = self.repository(copy::REVIEW_SUBMIT_FAILED, cx) else {
             return;
         };
+        let synced_repository = repository.clone();
         let Some(request) = self.model.begin_submit(repository) else {
             return;
         };
@@ -1019,11 +1020,23 @@ impl ReviewView {
             view.drafts.finish_operation();
             view.model.form_mut().finish_submit(outcome.is_ok());
             match outcome {
-                Ok(()) => view.load(cx),
+                Ok(()) => {
+                    view.resync_pull_requests(synced_repository, cx);
+                    view.load(cx);
+                }
                 Err(error) => {
                     view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
                     view.reload_drafts_if_pending(cx);
                 }
+            }
+        });
+    }
+
+    fn resync_pull_requests(&mut self, repository: ProviderRepository, cx: &mut Context<Self>) {
+        let syncing = self.runtime.sync_repository_pull_requests(repository);
+        self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report(copy::REPO_PR_SYNC_FAILED, &error, cx);
             }
         });
     }

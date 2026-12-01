@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
+use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, muted_text,
@@ -8,11 +8,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_BROWSER_ID, REPO_PR_LOAD_MORE_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
-    REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
-    REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
-    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SHOW_ALL_ID, REPO_PR_SORT_ID,
-    REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
+    PR_BROWSER_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID,
+    REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
+    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
+    REPO_PR_SHOW_ALL_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
+    repo_pr_state_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -59,8 +59,6 @@ fn repository_list(
         })
         .collect();
     virtual_list(PR_BROWSER_ID, scroll, rows.len(), window, theme::REPO_PR_ROW_HEIGHT_PX, shown)
-        .flex_none()
-        .h(px(theme::REPO_PR_LIST_ROWS as f32 * theme::REPO_PR_ROW_HEIGHT_PX))
 }
 
 fn local_row(
@@ -240,6 +238,8 @@ fn linked(
 ) -> Div {
     let visible = view.visible(filter);
     v_flex()
+        .flex_1()
+        .min_h_0()
         .gap_1()
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
         .child(filter_toolbar(filter, search, on_action))
@@ -273,14 +273,6 @@ fn linked(
             repository_list(&visible, selected, scroll, on_action).into_any_element()
         })
         .children(view.truncated.then(|| muted_text(copy::PR_NOTICE_TRUNCATED)))
-        .children((view.has_more && !view.loading).then(|| {
-            text_action(
-                REPO_PR_LOAD_MORE_ID,
-                copy::INSIGHTS_LOAD_MORE,
-                !view.paging,
-                action_click(on_action, RepositoryPullRequestsAction::LoadMore),
-            )
-        }))
 }
 
 fn unloaded(

@@ -7,9 +7,10 @@ use gpui::prelude::*;
 use gpui::{App, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div};
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
-use shared_types::{BranchRef, RefKind};
+use shared_types::{BranchRef, RefKind, TrackerIssueOutcome};
 use workspace_runtime::mutations::MutationOperation;
 
+use super::issue_pill::refusal_line;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{reveal_row, scrolled_rows, viewport_rows};
 use crate::copy;
@@ -63,7 +64,9 @@ impl RepositoryView {
             }
             IssuesAction::SelectIssue(index) => {
                 self.issue_card.dismiss();
-                self.issues.select(index);
+                if let Some((generation, issue_id)) = self.issues.select(index) {
+                    self.load_issue_description(generation, issue_id, cx);
+                }
             }
             IssuesAction::CloseDetail => self.issues.deselect(),
             IssuesAction::LoadTransitions => self.start_jira(
@@ -250,12 +253,8 @@ impl RepositoryView {
             move |view, outcome, cx| {
                 match outcome {
                     Ok(page) => {
-                        let applied = view.issues.apply_provider(
-                            generation,
-                            Some((repository, page)),
-                            appended,
-                        );
-                        if applied && view.issues.take_cursor_repeated() {
+                        view.issues.apply_provider(generation, Some((repository, page)), appended);
+                        if view.issues.take_cursor_repeated() {
                             view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
                         }
                     }
@@ -322,13 +321,41 @@ impl RepositoryView {
         if !self.issues.apply(generation, listing, appended) {
             return;
         }
-        if self.issues.report_stale_once(stale) {
+        let (report_stale, fresh) = self.issues.unreported(stale, failures);
+        if report_stale {
             self.warn(copy::ISSUES_STALE, None, cx);
         }
-        let fresh = self.issues.unreported_failures(failures);
         if let Some(detail) = failure_detail(&fresh, &connections) {
             self.warn(copy::ISSUES_LIST_FAILURE, Some(detail), cx);
         }
+    }
+
+    fn load_issue_description(
+        &mut self,
+        generation: u64,
+        issue_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let working = self.runtime.issue_preview(self.path.clone(), issue_id);
+        self.spawn_tracked(copy::ISSUE_DESCRIPTION_JOB, working, cx, move |view, outcome, cx| {
+            let (text, refusal) = match &outcome {
+                Ok(TrackerIssueOutcome::Found { issue }) => {
+                    (issue.description_excerpt.clone(), None)
+                }
+                Ok(refused) => (None, Some(refusal_line(refused))),
+                Err(_) => (None, None),
+            };
+            if view.issues.settle_description(generation, text) {
+                match (outcome, refusal) {
+                    (Err(error), _) if !is_user_cancelled(&error) => {
+                        view.report_read_error(copy::ISSUE_DESCRIPTION_FAILED, &error, cx)
+                    }
+                    (_, Some(line)) => view.warn(line, None, cx),
+                    _ => {}
+                }
+            }
+            cx.notify();
+        });
     }
 
     fn spawn_issue_write<T: 'static>(
@@ -438,6 +465,7 @@ impl RepositoryView {
                 issue,
                 transitions: self.issues.transitions(),
                 jira,
+                describing: self.issues.describing(),
             }),
         };
         let entity = cx.entity();

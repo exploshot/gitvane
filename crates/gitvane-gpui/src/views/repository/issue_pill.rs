@@ -174,7 +174,7 @@ fn provider_reference(key: &str) -> Option<(u64, bool)> {
     })
 }
 
-fn refusal_line(outcome: &TrackerIssueOutcome) -> &'static str {
+pub(super) fn refusal_line(outcome: &TrackerIssueOutcome) -> &'static str {
     match outcome {
         TrackerIssueOutcome::Found { .. } | TrackerIssueOutcome::NotFound { .. } => {
             copy::ISSUE_PILL_NOT_FOUND

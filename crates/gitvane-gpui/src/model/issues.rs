@@ -249,12 +249,51 @@ pub struct IssueTarget {
     pub issue_id: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum LoadStatus {
+#[derive(Debug, Default)]
+struct Paging {
+    gate: LoadGate,
+    busy: bool,
+    failed: bool,
+    cancelled: bool,
+}
+
+impl Paging {
+    fn blocked(&self) -> bool {
+        self.busy || self.failed || self.cancelled
+    }
+
+    fn reset(&mut self) -> u64 {
+        (self.busy, self.failed, self.cancelled) = (false, false, false);
+        self.gate.begin()
+    }
+
+    fn start(&mut self) -> u64 {
+        let generation = self.reset();
+        self.busy = true;
+        generation
+    }
+
+    fn settle(&mut self, generation: u64, cancelled: bool) -> bool {
+        let admitted = self.gate.admits(generation);
+        if admitted {
+            (self.busy, self.failed, self.cancelled) = (false, !cancelled, cancelled);
+        }
+        admitted
+    }
+}
+
+#[derive(Debug, Default)]
+enum Description {
     #[default]
     Idle,
     Loading,
-    Failed,
+    Loaded(String),
+}
+
+fn append_new<T, K: Ord>(current: &mut Vec<T>, mut incoming: Vec<T>, key: impl Fn(&T) -> K) {
+    let mut known: BTreeSet<K> = current.iter().map(&key).collect();
+    incoming.retain(|item| known.insert(key(item)));
+    current.append(&mut incoming);
 }
 
 #[derive(Debug)]
@@ -335,29 +374,26 @@ pub struct IssuesModel {
     filter: IssueFilter,
     branches: Vec<String>,
     provider: ProviderListing,
-    provider_loads: LoadGate,
-    provider_busy: bool,
-    provider_failed: bool,
-    provider_cancelled: bool,
+    provider_paging: Paging,
     provider_failure_reported: bool,
     unavailable: bool,
     cursor_repeated: bool,
     provider_seen: BTreeSet<String>,
     tracker_sent: BTreeSet<IssueSource>,
     stale_reported: bool,
+    description: Description,
+    description_loads: LoadGate,
     failures_reported:
         HashSet<(String, std::result::Result<Discriminant<TrackerIssueListFailure>, String>)>,
     provider_origin: Option<IssueOrigin>,
-    tracker_cancelled: bool,
     cursor: Option<IssueTarget>,
     selected: Option<IssueTarget>,
     transitions: Vec<JiraTransition>,
     comment: String,
     pull_request_url: String,
     pull_request_title: String,
-    status: LoadStatus,
     write_busy: bool,
-    loads: LoadGate,
+    tracker_paging: Paging,
     listing: Option<IssueListing>,
 }
 
@@ -396,23 +432,25 @@ fn source_failure_line(failure: &SourceFailure, connections: &[TrackerConnection
     format!("{source}: {reason}")
 }
 
-pub fn failure_detail(
-    failures: &[SourceFailure],
-    connections: &[TrackerConnection],
-) -> Option<String> {
-    let lines: BTreeSet<String> =
-        failures.iter().map(|failure| source_failure_line(failure, connections)).collect();
+fn joined(lines: impl Iterator<Item = String>) -> Option<String> {
+    let lines: BTreeSet<String> = lines.collect();
     (!lines.is_empty())
         .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
 }
 
+pub fn failure_detail(
+    failures: &[SourceFailure],
+    connections: &[TrackerConnection],
+) -> Option<String> {
+    joined(failures.iter().map(|failure| source_failure_line(failure, connections)))
+}
+
 pub(super) fn lookup_failure_detail(failures: &[TrackerProjectLookupFailure]) -> Option<String> {
-    let lines: BTreeSet<String> = failures
-        .iter()
-        .map(|failure| format!("{}: {}", failure.project_key, failure_line(&failure.reason)))
-        .collect();
-    (!lines.is_empty())
-        .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
+    joined(
+        failures
+            .iter()
+            .map(|failure| format!("{}: {}", failure.project_key, failure_line(&failure.reason))),
+    )
 }
 
 pub fn source_name(source: IssueOrigin) -> &'static str {
@@ -466,12 +504,11 @@ fn mentions(branch: &str, key: &str) -> bool {
 
 impl IssuesModel {
     pub fn close(&mut self) {
-        self.status = LoadStatus::Idle;
-        self.provider_busy = false;
-        self.provider_failed = false;
-        self.clear_cancelled();
-        self.loads.begin();
-        self.provider_loads.begin();
+        self.tracker_paging.reset();
+        self.provider_paging.reset();
+        self.description_loads.begin();
+        self.description = Description::Idle;
+        self.reset_paging_run();
     }
 
     pub fn draft(&self) -> &str {
@@ -480,6 +517,7 @@ impl IssuesModel {
 
     pub fn set_draft(&mut self, draft: String) {
         self.draft = draft;
+        self.unlatch();
     }
 
     pub fn prefix(&self) -> &str {
@@ -548,9 +586,13 @@ impl IssuesModel {
         self.clear_cancelled();
     }
 
+    fn unlatch(&mut self) {
+        self.tracker_paging.cancelled = false;
+        self.provider_paging.cancelled = false;
+    }
+
     fn clear_cancelled(&mut self) {
-        self.tracker_cancelled = false;
-        self.provider_cancelled = false;
+        self.unlatch();
         self.reset_paging_run();
     }
 
@@ -560,12 +602,13 @@ impl IssuesModel {
         self.failures_reported.clear();
     }
 
-    pub fn report_stale_once(&mut self, stale: bool) -> bool {
-        stale && !std::mem::replace(&mut self.stale_reported, true)
-    }
-
-    pub fn unreported_failures(&mut self, failures: Vec<SourceFailure>) -> Vec<SourceFailure> {
-        failures
+    pub fn unreported(
+        &mut self,
+        stale: bool,
+        failures: Vec<SourceFailure>,
+    ) -> (bool, Vec<SourceFailure>) {
+        let stale = stale && !std::mem::replace(&mut self.stale_reported, true);
+        let fresh = failures
             .into_iter()
             .filter(|failure| {
                 let kind = match &failure.reason {
@@ -574,7 +617,8 @@ impl IssuesModel {
                 };
                 self.failures_reported.insert((failure.connection_id.clone(), kind))
             })
-            .collect()
+            .collect();
+        (stale, fresh)
     }
 
     pub fn set_branches(&mut self, branches: Vec<String>) {
@@ -628,7 +672,7 @@ impl IssuesModel {
 
     pub fn begin_provider(&mut self) -> Option<(u64, Option<String>)> {
         (self.wants_provider()
-            && !self.provider_busy
+            && !self.provider_paging.busy
             && (self.provider_refresh || matches!(self.provider, ProviderListing::Unloaded)))
         .then(|| {
             self.provider_refresh = false;
@@ -646,16 +690,12 @@ impl IssuesModel {
             return None;
         };
         let cursor = linked.next.clone()?;
-        let blocked = self.provider_busy || self.provider_failed || self.provider_cancelled;
-        (self.wants_provider() && self.provider_shown() && !blocked)
+        (self.wants_provider() && self.provider_shown() && !self.provider_paging.blocked())
             .then(|| self.start_provider(Some(cursor)))
     }
 
     fn start_provider(&mut self, cursor: Option<String>) -> (u64, Option<String>) {
-        self.provider_busy = true;
-        self.provider_failed = false;
-        self.provider_cancelled = false;
-        (self.provider_loads.begin(), cursor)
+        (self.provider_paging.start(), cursor)
     }
 
     pub fn set_provider_origin(&mut self, kind: ProviderKind) {
@@ -670,7 +710,7 @@ impl IssuesModel {
     }
 
     pub fn provider_current(&self, generation: u64) -> bool {
-        self.provider_loads.admits(generation)
+        self.provider_paging.gate.admits(generation)
     }
 
     pub fn mark_unavailable(&mut self) {
@@ -678,12 +718,7 @@ impl IssuesModel {
     }
 
     pub fn apply_provider_failed(&mut self, generation: u64, cancelled: bool) -> bool {
-        let admitted = self.provider_loads.admits(generation);
-        if admitted {
-            self.provider_busy = false;
-            self.provider_failed = !cancelled;
-            self.provider_cancelled = cancelled;
-        }
+        let admitted = self.provider_paging.settle(generation, cancelled);
         admitted && !cancelled && !std::mem::replace(&mut self.provider_failure_reported, true)
     }
 
@@ -692,15 +727,15 @@ impl IssuesModel {
         generation: u64,
         outcome: Option<(ProviderRepository, ProviderIssuePage)>,
         appended: bool,
-    ) -> bool {
-        if !self.provider_loads.admits(generation) {
-            return false;
+    ) {
+        if !self.provider_paging.gate.admits(generation) {
+            return;
         }
-        self.provider_busy = false;
+        self.provider_paging.busy = false;
         self.provider_failure_reported = false;
         let Some((repository, page)) = outcome else {
             self.provider = ProviderListing::Unlinked;
-            return true;
+            return;
         };
         let repeated = page
             .next_cursor
@@ -708,23 +743,14 @@ impl IssuesModel {
             .is_some_and(|cursor| !self.provider_seen.insert(cursor.clone()));
         self.cursor_repeated |= repeated;
         let next = page.next_cursor.filter(|_| !repeated);
-        let mut incoming: Vec<ProviderEntry> =
+        let incoming =
             page.items.iter().map(|issue| ProviderEntry::new(&repository, issue)).collect();
-        let mut known: BTreeSet<String> = match (&self.provider, appended) {
-            (ProviderListing::Linked(current), true) => {
-                current.entries.iter().map(|entry| entry.preview.issue_id.clone()).collect()
-            }
-            _ => BTreeSet::new(),
+        let mut entries = match (std::mem::take(&mut self.provider), appended) {
+            (ProviderListing::Linked(current), true) => current.entries,
+            _ => Vec::new(),
         };
-        incoming.retain(|entry| known.insert(entry.preview.issue_id.clone()));
-        if let (ProviderListing::Linked(current), true) = (&mut self.provider, appended) {
-            current.entries.extend(incoming);
-            current.next = next;
-            return true;
-        }
-        self.provider =
-            ProviderListing::Linked(ProviderIssues { repository, entries: incoming, next });
-        true
+        append_new(&mut entries, incoming, |entry| entry.preview.issue_id.clone());
+        self.provider = ProviderListing::Linked(ProviderIssues { repository, entries, next });
     }
 
     pub fn set_state(&mut self, state: IssueStateFilter) {
@@ -737,23 +763,18 @@ impl IssuesModel {
     }
 
     pub fn begin_refresh(&mut self) -> u64 {
-        self.status = LoadStatus::Loading;
         self.provider_refresh = true;
-        self.provider_busy = false;
-        self.provider_failed = false;
-        self.clear_cancelled();
-        self.provider_loads.begin();
-        self.loads.begin()
+        self.reset_paging_run();
+        self.provider_paging.reset();
+        self.tracker_paging.start()
     }
 
     pub fn begin_more(&mut self) -> Option<(u64, IssueCursor)> {
-        let blocked = self.status != LoadStatus::Idle || self.tracker_cancelled;
         let cursor: IssueCursor =
             self.shown_cursor().map(|(source, offset)| (source.clone(), *offset)).collect();
-        (self.tracker_shown() && !blocked && !cursor.is_empty()).then(|| {
+        (self.tracker_shown() && !self.tracker_paging.blocked() && !cursor.is_empty()).then(|| {
             self.tracker_sent = cursor.keys().cloned().collect();
-            self.status = LoadStatus::Loading;
-            (self.loads.begin(), cursor)
+            (self.tracker_paging.start(), cursor)
         })
     }
 
@@ -773,30 +794,19 @@ impl IssuesModel {
     }
 
     pub fn apply_failed(&mut self, generation: u64, cancelled: bool) -> bool {
-        let admitted = self.loads.admits(generation);
-        if admitted {
-            self.status = if cancelled { LoadStatus::Idle } else { LoadStatus::Failed };
-            self.tracker_cancelled = cancelled;
-        }
-        admitted && !cancelled
+        self.tracker_paging.settle(generation, cancelled) && !cancelled
     }
 
     pub fn apply(&mut self, generation: u64, mut incoming: IssueListing, appended: bool) -> bool {
-        if !self.loads.admits(generation) {
+        if !self.tracker_paging.gate.admits(generation) {
             return false;
         }
-        self.status = LoadStatus::Idle;
+        self.tracker_paging.busy = false;
         let sent = std::mem::take(&mut self.tracker_sent);
         if let (true, Some(current)) = (appended, self.listing.as_mut()) {
-            let mut known: BTreeSet<(String, String)> = current
-                .issues
-                .iter()
-                .map(|issue| (issue.connection_id.clone(), issue.issue_id.clone()))
-                .collect();
-            incoming.issues.retain(|issue| {
-                known.insert((issue.connection_id.clone(), issue.issue_id.clone()))
+            append_new(&mut current.issues, incoming.issues, |issue| {
+                (issue.connection_id.clone(), issue.issue_id.clone())
             });
-            current.issues.append(&mut incoming.issues);
             current.cursor.retain(|source, _| !sent.contains(source));
             current.cursor.append(&mut incoming.cursor);
         } else {
@@ -841,16 +851,17 @@ impl IssuesModel {
     }
 
     fn provider_pending(&self) -> bool {
-        self.wants_provider() && self.provider_busy
+        self.wants_provider() && self.provider_paging.busy
     }
 
     fn unsettled(&self) -> bool {
         let tracker = self.tracker_shown()
-            && (self.status == LoadStatus::Failed
-                || !self.tracker_cancelled && self.shown_cursor().next().is_some());
+            && (self.tracker_paging.failed
+                || !self.tracker_paging.cancelled && self.shown_cursor().next().is_some());
         let provider = self.wants_provider()
             && self.provider_shown()
-            && (self.provider_failed || !self.provider_cancelled && self.provider_more());
+            && (self.provider_paging.failed
+                || !self.provider_paging.cancelled && self.provider_more());
         self.provider_pending() || tracker || provider
     }
 
@@ -876,8 +887,8 @@ impl IssuesModel {
         }
         match &self.provider {
             ProviderListing::Linked(_) => self.empty(),
-            _ if self.provider_failed => IssuesBody::ProviderUnavailable,
-            _ if self.provider_cancelled => self.empty(),
+            _ if self.provider_paging.failed => IssuesBody::ProviderUnavailable,
+            _ if self.provider_paging.cancelled => self.empty(),
             _ => IssuesBody::Unconnected,
         }
     }
@@ -886,7 +897,7 @@ impl IssuesModel {
         if self.unavailable {
             return IssuesBody::Unavailable;
         }
-        let first_load = self.listing.is_none() && self.status == LoadStatus::Loading
+        let first_load = self.listing.is_none() && self.tracker_paging.busy
             || self.provider_pending() && matches!(self.provider, ProviderListing::Unloaded);
         if first_load && self.tagged().is_empty() {
             return IssuesBody::Loading;
@@ -963,16 +974,54 @@ impl IssuesModel {
         Some(key_prefix(&self.prefix).map(|prefix| (connection.connection_id.clone(), prefix)))
     }
 
-    pub fn select(&mut self, index: usize) {
+    pub fn select(&mut self, index: usize) -> Option<(u64, String)> {
         self.selected = self.target(index);
         self.transitions.clear();
         self.comment.clear();
-        self.pull_request_url.clear();
-        self.pull_request_title.clear();
+        self.clear_pull_request();
+        self.describe()
     }
 
     pub fn deselect(&mut self) {
         self.selected = None;
+        self.describe();
+    }
+
+    fn describe(&mut self) -> Option<(u64, String)> {
+        let generation = self.description_loads.begin();
+        let issue_id = self
+            .selected
+            .as_ref()
+            .filter(|target| {
+                self.origins().any(|(issue, origin)| {
+                    is_target(issue, target) && origin.is_some_and(|origin| !origin.provider())
+                })
+            })
+            .map(|target| target.issue_id.clone());
+        self.description =
+            if issue_id.is_some() { Description::Loading } else { Description::Idle };
+        issue_id.map(|issue_id| (generation, issue_id))
+    }
+
+    pub fn settle_description(&mut self, generation: u64, text: Option<String>) -> bool {
+        let admitted = self.description_loads.admits(generation);
+        if admitted {
+            self.description = text.map_or(Description::Idle, Description::Loaded);
+        }
+        admitted
+    }
+
+    pub fn describing(&self) -> bool {
+        matches!(self.description, Description::Loading)
+    }
+
+    fn description_of(&self, issue: &TrackerIssuePreview) -> Option<String> {
+        match (&self.description, &self.selected) {
+            (Description::Loaded(text), Some(target)) if is_target(issue, target) => {
+                Some(text.clone())
+            }
+            _ => issue.description_excerpt.clone(),
+        }
     }
 
     pub fn index_of(&self, key: &str) -> Option<usize> {
@@ -1019,11 +1068,10 @@ impl IssuesModel {
     pub fn view(&self, index: usize, branches: &[String]) -> Option<IssueView> {
         let issue = *self.visible().get(index)?;
         Some(IssueView {
-            id: issue.issue_id.clone(),
-            summary: issue.summary.clone(),
-            description: issue.description_excerpt.clone(),
+            description: self.description_of(issue),
             branches: mentioning_branches(branches, &issue.issue_id),
             jira: self.origin_of(issue) == Some(IssueOrigin::Jira),
+            ..IssueView::previewed(issue)
         })
     }
 

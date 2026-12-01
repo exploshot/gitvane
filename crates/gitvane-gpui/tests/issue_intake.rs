@@ -192,7 +192,7 @@ fn the_no_connection_notice_waits_for_the_provider_load() {
         panic!("expected a first provider page");
     };
     assert_eq!(model.body(), IssuesBody::Loading);
-    assert!(model.apply_provider(provider_generation, None, false));
+    model.apply_provider(provider_generation, None, false);
     assert_eq!(model.body(), IssuesBody::Unconnected);
 }
 
@@ -323,12 +323,12 @@ fn provider_issues_page_filter_by_source_and_mention() {
     let Some((generation, None)) = model.begin_provider() else {
         panic!("expected a first provider page");
     };
-    assert!(model.apply_provider(generation, provider_batch(&[1, 2], Some("page-2")), false));
+    model.apply_provider(generation, provider_batch(&[1, 2], Some("page-2")), false);
     let Some((generation, Some(cursor))) = model.next_provider_page() else {
         panic!("expected a next provider page");
     };
     assert_eq!(cursor, "page-2");
-    assert!(model.apply_provider(generation, provider_batch(&[3], None), true));
+    model.apply_provider(generation, provider_batch(&[3], None), true);
     assert!(model.next_provider_page().is_none());
     assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)) + 3);
     model.cycle_source();
@@ -346,7 +346,7 @@ fn mentioned_with_first_page(next: &str) -> IssuesModel {
     let Some((generation, None)) = model.begin_provider() else {
         panic!("expected a first provider page");
     };
-    assert!(model.apply_provider(generation, provider_batch(&[1], Some(next)), false));
+    model.apply_provider(generation, provider_batch(&[1], Some(next)), false);
     model
 }
 
@@ -356,7 +356,7 @@ fn a_repeated_provider_cursor_is_reported_once_and_stops_provider_paging() {
     let Some((generation, Some(_))) = model.next_provider_page() else {
         panic!("expected a continuation page");
     };
-    assert!(model.apply_provider(generation, provider_batch(&[2], Some("same")), true));
+    model.apply_provider(generation, provider_batch(&[2], Some("same")), true);
     assert!(model.take_cursor_repeated());
     assert!(!model.take_cursor_repeated());
     assert!(model.next_provider_page().is_none());

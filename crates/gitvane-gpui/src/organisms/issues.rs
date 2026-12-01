@@ -62,6 +62,7 @@ pub struct IssueDetail<'a> {
     pub issue: &'a TrackerIssuePreview,
     pub transitions: &'a [JiraTransition],
     pub jira: JiraInputs,
+    pub describing: bool,
 }
 
 pub struct IssuesPanel<'a> {
@@ -210,7 +211,7 @@ fn jira_section(
 }
 
 fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
-    let IssueDetail { index, view, issue, transitions, jira } = detail;
+    let IssueDetail { index, view, issue, transitions, jira, describing } = detail;
     let palette = theme::palette();
     let mut card = CardView::tracker(view, issue);
     card.sections.retain(|(label, _)| !PILL_FIELDS.contains(label));
@@ -280,6 +281,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
                 .child(priority_pill(issue)),
         )
         .children(view.description.as_ref().map(|text| muted_text(text.clone())))
+        .children(describing.then(|| skeleton_rows(theme::PR_DETAIL_SKELETON_LINES)))
         .child(card_sections(&card))
         .children(view.jira.then(|| jira_section(index, transitions, jira, on_action)))
 }

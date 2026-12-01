@@ -864,6 +864,7 @@ pub const INLINE_THREAD_HEADER_ROWS: usize = 1;
 pub const INLINE_THREAD_LABEL_ROWS: usize = 1;
 pub const INLINE_THREAD_COMMENT_CHROME_ROWS: usize = 2;
 pub const INLINE_THREAD_WRAP_CHARS: usize = 100;
+pub const INLINE_THREAD_CARD_WRAP_CHARS: usize = 64;
 pub const INLINE_THREAD_HUNK_ROWS: usize = 4;
 pub const INLINE_THREAD_INDENT_PX: f32 = 24.0;
 pub const IMAGE_SWIPE_MIN_PERCENT: f32 = 0.0;

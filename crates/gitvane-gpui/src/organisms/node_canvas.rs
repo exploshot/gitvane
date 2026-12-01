@@ -24,8 +24,8 @@ use crate::model::{
     rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{
-    CardActions, CardFold, CardReview, ConstellationCard, LineComment, ResizeBegin,
-    constellation_card, empty_state,
+    CardActions, CardFold, CardReview, ConstellationCard, LineComment, ResizeBegin, ThreadAction,
+    ThreadIntent, constellation_card, empty_state,
 };
 use crate::theme;
 use review_analysis::WalkUnit;
@@ -48,7 +48,9 @@ pub enum CanvasAction {
     ToggleFold(usize),
     ToggleHunk(usize),
     ToggleReviewed(usize),
+    ToggleReviewedFold(usize),
     RevealNotes(usize),
+    Thread(ThreadIntent),
     Comment { unit: usize, line: usize },
     Resize { unit: usize, edge: CardEdge, at: Point2 },
     ResetSize(usize),
@@ -317,8 +319,9 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     Rc::new(move |line, cx| handler(CanvasAction::Comment { unit, line }, cx));
                 comment
             });
-            let lines = constellation?
-                .detailed(unit, level, session.selected())
+            let folded = constellation?.folded(unit)
+                && constellation?.detailed(unit, level, session.selected());
+            let lines = (constellation?.detailed(unit, level, session.selected()) && !folded)
                 .then(|| (props.hunks)(unit))
                 .flatten();
             Some(
@@ -331,14 +334,20 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     rect,
                     fold,
                     lines,
+                    folded,
                     hunk_open: constellation?.hunk_open(unit),
                     actions: CardActions {
                         toggle_hunk: card_action(on_action, CanvasAction::ToggleHunk(unit)),
                         toggle_reviewed: card_action(on_action, CanvasAction::ToggleReviewed(unit)),
+                        toggle_reviewed_fold: card_action(
+                            on_action,
+                            CanvasAction::ToggleReviewedFold(unit),
+                        ),
                         reveal_notes: card_action(on_action, CanvasAction::RevealNotes(unit)),
                         reset_size: card_action(on_action, CanvasAction::ResetSize(unit)),
                         resize: resize_action(on_action, props.bounds, unit),
                         comment,
+                        thread: thread_action(on_action),
                     },
                 })
                 .into_any_element(),
@@ -355,6 +364,11 @@ fn resize_action(on_action: &CanvasHandler, bounds: &CanvasBounds, unit: usize) 
     Rc::new(move |edge, position, cx| {
         handler(CanvasAction::Resize { unit, edge, at: local(&bounds, position) }, cx)
     })
+}
+
+fn thread_action(on_action: &CanvasHandler) -> ThreadAction {
+    let handler = on_action.clone();
+    Rc::new(move |intent, cx| handler(CanvasAction::Thread(intent), cx))
 }
 
 fn card_action(on_action: &CanvasHandler, action: CanvasAction) -> Rc<dyn Fn(&mut gpui::App)> {

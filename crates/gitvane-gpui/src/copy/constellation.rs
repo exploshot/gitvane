@@ -21,6 +21,7 @@ pub const CONSTELLATION_OPEN_REPOSITORY: &str = "Open repository";
 pub const CONSTELLATION_RETRY: &str = "Try again";
 pub const CONSTELLATION_FAILED_DETAIL: &str = "Refresh the review to try again";
 
+pub const CONSTELLATION_REVIEWED_EXPAND: &str = "\u{25b8} Expand";
 pub const CONSTELLATION_FOLD_OPEN: &str = "\u{25be} Collapse";
 
 pub fn constellation_fold_closed(total: usize) -> String {

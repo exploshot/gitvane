@@ -1,16 +1,19 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use gpui::SharedString;
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
 use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 
 use crate::copy;
+use crate::model::ThreadBlock;
 use crate::model::edge_router::{CORNER_RADIUS_PX, route_edges};
 use crate::model::node_canvas::{
     Anchor, CanvasInteraction, CardEdge, Dash, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX,
     MINIMAP_WIDTH_PX, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
 };
+use crate::model::review_drafts::line_in;
 use crate::theme;
 
 pub const ZOOM_MIN: f32 = 0.2;
@@ -132,13 +135,19 @@ pub struct CardNote {
     pub line: i64,
     pub author: SharedString,
     pub body: SharedString,
-    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardThread {
+    pub line: i64,
+    pub block: Arc<ThreadBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardRows {
     pub lines: usize,
     pub notes: usize,
+    pub reviewed: bool,
     pub first_note_row: usize,
 }
 
@@ -148,6 +157,7 @@ pub struct Constellation {
     walk: HunkWalk,
     expanded: Vec<bool>,
     open_hunks: HashSet<usize>,
+    reviewed_open: HashSet<usize>,
     card_rows: HashMap<usize, CardRows>,
     sizes: HashMap<usize, Point2>,
     drawable: HashSet<String>,
@@ -390,8 +400,13 @@ impl Constellation {
 
     pub fn set_card_rows(&mut self, rows: HashMap<usize, CardRows>) -> bool {
         let changed = self.card_rows != rows;
+        self.reviewed_open.retain(|unit| rows.get(unit).is_none_or(|row| row.reviewed));
         self.card_rows = rows;
         changed
+    }
+
+    fn note_height(&self, unit: usize) -> f32 {
+        self.card_rows.get(&unit).map_or(0, |rows| rows.notes) as f32 * theme::DIFF_ROW_HEIGHT_PX
     }
 
     pub fn set_card_size(&mut self, unit: usize, size: Point2) -> bool {
@@ -400,6 +415,30 @@ impl Constellation {
 
     pub fn reset_card_size(&mut self, unit: usize) -> bool {
         self.sizes.remove(&unit).is_some()
+    }
+
+    pub fn card_of_line(&self, path: &str, line: i64) -> Option<usize> {
+        self.walk.units.iter().position(|unit| {
+            unit.path == path && unit.lines.is_some_and(|range| line_in(range, line))
+        })
+    }
+
+    pub fn is_reviewed(&self, unit: usize) -> bool {
+        self.card_rows.get(&unit).is_some_and(|rows| rows.reviewed)
+    }
+
+    pub fn folded(&self, unit: usize) -> bool {
+        self.is_reviewed(unit) && !self.reviewed_open.contains(&unit)
+    }
+
+    pub fn toggle_reviewed_fold(&mut self, unit: usize) -> bool {
+        if !self.is_reviewed(unit) {
+            return false;
+        }
+        if !self.reviewed_open.remove(&unit) {
+            self.reviewed_open.insert(unit);
+        }
+        true
     }
 
     pub fn toggle_hunk(&mut self, unit: usize) {
@@ -429,8 +468,12 @@ impl Constellation {
                 _ => CARD_FAR,
             };
         }
+        if self.folded(unit) {
+            let width = self.sizes.get(&unit).map_or(CARD_NEAR_WIDTH_PX, |size| size.0);
+            return (width, NEAR_HEADER_PX);
+        }
         if let Some(size) = self.sizes.get(&unit) {
-            return *size;
+            return (size.0, size.1 + self.note_height(unit));
         }
         let measured = self.card_rows.get(&unit);
         let total = measured.map_or_else(|| Self::hunk_rows(node), |rows| rows.lines.max(1));
@@ -979,9 +1022,18 @@ impl ConstellationSession {
         self.update_ready(|constellation| constellation.reset_card_size(unit));
     }
 
+    pub fn toggle_reviewed_fold(&mut self, unit: usize) {
+        self.update_ready(|constellation| constellation.toggle_reviewed_fold(unit));
+    }
+
     fn resize_card(&mut self, unit: usize, size: Point2) {
         let max = self.viewport.size;
-        let size = (size.0.min(max.0).max(CARD_MIN_SIZE.0), size.1.min(max.1).max(CARD_MIN_SIZE.1));
+        let notes =
+            self.constellation().map_or(0.0, |constellation| constellation.note_height(unit));
+        let size = (
+            size.0.min(max.0).max(CARD_MIN_SIZE.0),
+            (size.1.min(max.1) - notes).max(CARD_MIN_SIZE.1),
+        );
         self.update_ready(|constellation| constellation.set_card_size(unit, size));
     }
 
@@ -1078,10 +1130,13 @@ impl ConstellationSession {
     }
 
     pub fn reveal_notes(&mut self, unit: usize) {
-        if let AnalysisState::Ready(constellation) = &mut self.state
-            && !constellation.hunk_open(unit)
-        {
-            constellation.toggle_hunk(unit);
+        if let AnalysisState::Ready(constellation) = &mut self.state {
+            if !constellation.hunk_open(unit) {
+                constellation.toggle_hunk(unit);
+            }
+            if constellation.is_reviewed(unit) {
+                constellation.reviewed_open.insert(unit);
+            }
         }
         self.zoom = self.zoom.max(ZOOM_MID);
         self.select(unit);

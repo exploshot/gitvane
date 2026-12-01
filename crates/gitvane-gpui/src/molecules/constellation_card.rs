@@ -10,9 +10,7 @@ use gpui_component::scroll::ScrollableElement;
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::{
-    BadgeTone, IconName, TooltipExt, badge, hover_wash, icon, pressable, scrolling_diff_line,
-};
+use crate::atoms::{IconName, TooltipExt, hover_wash, icon, pressable, scrolling_diff_line};
 use crate::copy;
 use crate::element_ids::{
     CONSTELLATION_CODE_PREFIX, CONSTELLATION_RESIZE_PREFIXES, constellation_card_id,
@@ -20,10 +18,10 @@ use crate::element_ids::{
     constellation_title_id,
 };
 use crate::model::{
-    CARD_GUTTERS, CardEdge, CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES,
+    CARD_GUTTERS, CardEdge, CardNote, CardThread, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES,
     NodeProgress, Rect, diff_text, syntax_language,
 };
-use crate::molecules::{icon_label, review_mark_toggle};
+use crate::molecules::{ThreadAction, icon_label, inline_thread, review_mark_toggle};
 use crate::theme;
 
 const RESIZE_EDGES: [CardEdge; 3] = [CardEdge::Right, CardEdge::Bottom, CardEdge::Corner];
@@ -37,6 +35,7 @@ pub struct CardFold {
 pub struct CardReview {
     pub progress: Option<NodeProgress>,
     pub notes: Vec<CardNote>,
+    pub threads: Vec<CardThread>,
     pub saving: bool,
 }
 
@@ -49,8 +48,10 @@ pub struct CardActions {
     pub reset_size: Rc<dyn Fn(&mut App)>,
     pub toggle_hunk: Rc<dyn Fn(&mut App)>,
     pub toggle_reviewed: Rc<dyn Fn(&mut App)>,
+    pub toggle_reviewed_fold: Rc<dyn Fn(&mut App)>,
     pub reveal_notes: Rc<dyn Fn(&mut App)>,
     pub comment: Option<LineComment>,
+    pub thread: ThreadAction,
 }
 
 pub struct ConstellationCard<'a> {
@@ -62,6 +63,7 @@ pub struct ConstellationCard<'a> {
     pub rect: Rect,
     pub fold: Option<CardFold>,
     pub lines: Option<&'a [DiffLine]>,
+    pub folded: bool,
     pub hunk_open: bool,
     pub actions: CardActions,
 }
@@ -116,7 +118,16 @@ fn note_row(note: &CardNote) -> AnyElement {
         .child(icon(IconName::MessageSquare, palette.text_muted))
         .child(div().flex_none().text_color(rgb(palette.text_muted)).child(note.author.clone()))
         .child(div().flex_1().min_w_0().truncate().child(note.body.clone()))
-        .children(note.resolved.then(|| badge(copy::REVIEW_THREADS_RESOLVED, BadgeTone::Success)))
+        .into_any_element()
+}
+
+fn thread_row(props: &ConstellationCard<'_>, thread: &CardThread) -> AnyElement {
+    div()
+        .flex_none()
+        .h(px(thread.block.rows as f32 * theme::DIFF_ROW_HEIGHT_PX))
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(inline_thread(&thread.block, Some(&props.actions.thread)))
         .into_any_element()
 }
 
@@ -124,8 +135,8 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
     let shown_lines = &lines[..shown];
-    let anchor = |note: &CardNote| {
-        shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note.line))
+    let anchor = |note_line: i64| {
+        shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note_line))
     };
     let rows = shown_lines.iter().enumerate().flat_map(|(position, line)| {
         let text = SharedString::from(diff_text(&line.content).into_owned());
@@ -149,11 +160,20 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
             }
             None => row.into_any_element(),
         };
-        let anchored = props.review.notes.iter().filter(move |note| anchor(note) == Some(position));
-        std::iter::once(row).chain(anchored.map(note_row))
+        let anchored_notes =
+            props.review.notes.iter().filter(move |note| anchor(note.line) == Some(position));
+        let anchored_threads =
+            props.review.threads.iter().filter(move |thread| anchor(thread.line) == Some(position));
+        std::iter::once(row)
+            .chain(anchored_notes.map(note_row))
+            .chain(anchored_threads.map(move |thread| thread_row(props, thread)))
     });
-    let unanchored = props.review.notes.iter().filter(|note| anchor(note).is_none());
-    let rows = rows.chain(unanchored.map(note_row));
+    let unanchored_notes = props.review.notes.iter().filter(|note| anchor(note.line).is_none());
+    let unanchored_threads =
+        props.review.threads.iter().filter(|thread| anchor(thread.line).is_none());
+    let rows = rows
+        .chain(unanchored_notes.map(note_row))
+        .chain(unanchored_threads.map(|thread| thread_row(props, thread)));
     let control = (lines.len() > NEAR_DIFF_LINES).then(|| {
         hunk_control(
             props,
@@ -185,12 +205,26 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
 }
 
 fn fold_chip(fold: &CardFold) -> Div {
-    let toggle = Rc::clone(&fold.on_toggle);
     let label = if fold.view.expanded {
         copy::CONSTELLATION_FOLD_OPEN.to_owned()
     } else {
         copy::constellation_fold_closed(fold.view.hunks)
     };
+    toggle_chip(label, Rc::clone(&fold.on_toggle))
+}
+
+fn reviewed_fold_chip(props: &ConstellationCard<'_>) -> Option<Div> {
+    (reviewed(props) && (props.lines.is_some() || props.folded)).then(|| {
+        let label = if props.folded {
+            copy::CONSTELLATION_REVIEWED_EXPAND
+        } else {
+            copy::CONSTELLATION_FOLD_OPEN
+        };
+        toggle_chip(label.to_owned(), Rc::clone(&props.actions.toggle_reviewed_fold))
+    })
+}
+
+fn toggle_chip(label: String, toggle: Rc<dyn Fn(&mut App)>) -> Div {
     meta_text(div())
         .text_color(rgb(theme::palette().accent))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
@@ -206,7 +240,9 @@ fn meta_text(text: Div) -> Div {
 
 fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
     props.review.progress?;
-    props.lines?;
+    if props.lines.is_none() && !props.folded {
+        return None;
+    }
     let action = Rc::clone(&props.actions.toggle_reviewed);
     Some(
         review_mark_toggle(
@@ -221,7 +257,7 @@ fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
 }
 
 fn notes_mark(props: &ConstellationCard<'_>) -> Option<Div> {
-    let notes = props.review.notes.len();
+    let notes = props.review.notes.len() + props.review.threads.len();
     let reveal = Rc::clone(&props.actions.reveal_notes);
     (notes > 0).then(|| {
         icon_label(icon(IconName::MessageSquare, theme::palette().accent), notes.to_string())
@@ -281,7 +317,8 @@ fn body(props: &ConstellationCard<'_>) -> Div {
                 .then(|| SharedString::from(copy::constellation_linked(node.nodes.len()))),
         )
         .children(notes_mark(props))
-        .children(props.fold.as_ref().map(fold_chip));
+        .children(props.fold.as_ref().map(fold_chip))
+        .children(reviewed_fold_chip(props));
     v_flex()
         .gap(px(theme::CANVAS_CARD_GAP_PX))
         .flex_1()

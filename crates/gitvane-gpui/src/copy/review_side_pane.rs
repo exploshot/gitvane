@@ -1,3 +1,5 @@
+use crate::model::ReviewThreadState;
+
 pub const REVIEW_SIDE_TAB_THREADS: &str = "Threads";
 pub const REVIEW_SIDE_TAB_CHECKS: &str = "Checks";
 pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull request yet";
@@ -10,6 +12,17 @@ pub const REVIEW_THREADS_OUTDATED: &str = "Outdated";
 pub const REVIEW_THREADS_CONVERSATION: &str = "Pull request comments";
 pub const REVIEW_THREAD_GENERAL: &str = "General comment";
 pub const DIFF_OUTDATED_THREADS: &str = "Outdated comments";
+pub fn thread_state_title(state: ReviewThreadState) -> &'static str {
+    match state {
+        ReviewThreadState::Unresolved => REVIEW_THREADS_UNRESOLVED,
+        ReviewThreadState::Resolved => REVIEW_THREADS_RESOLVED,
+        ReviewThreadState::Outdated => REVIEW_THREADS_OUTDATED,
+        ReviewThreadState::Conversation => REVIEW_THREADS_CONVERSATION,
+    }
+}
+pub fn diff_thread_replies(count: usize) -> String {
+    if count == 1 { "1 reply".to_owned() } else { format!("{count} replies") }
+}
 pub const DIFF_THREAD_FILE_LEVEL: &str = "File comment";
 pub const REVIEW_CHECK_FAILED: &str = "Failed";
 pub const REVIEW_CHECK_RUNNING: &str = "Running";

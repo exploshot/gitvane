@@ -144,29 +144,34 @@ pub fn is_open(thread: &ReviewThread, id: usize, flipped: &BTreeSet<usize>) -> b
     (thread.state != ReviewThreadState::Resolved) != flipped.contains(&id)
 }
 
-fn segment_rows(segment: &BodySegment) -> usize {
+fn segment_rows(segment: &BodySegment, wrap_chars: usize) -> usize {
     match segment {
-        BodySegment::Markdown(text) => text
-            .lines()
-            .map(|line| line.chars().count().div_ceil(theme::INLINE_THREAD_WRAP_CHARS).max(1))
-            .sum(),
+        BodySegment::Markdown(text) => {
+            text.lines().map(|line| line.chars().count().div_ceil(wrap_chars).max(1)).sum()
+        }
         BodySegment::Suggestion { original, suggested } => {
             theme::INLINE_THREAD_LABEL_ROWS + original.len() + suggested.len().max(1)
         }
     }
 }
 
-fn comment_rows(comment: &ReviewThreadComment) -> usize {
+fn comment_rows(comment: &ReviewThreadComment, wrap_chars: usize) -> usize {
     theme::INLINE_THREAD_COMMENT_CHROME_ROWS
-        + comment.segments.iter().map(segment_rows).sum::<usize>()
+        + comment.segments.iter().map(|segment| segment_rows(segment, wrap_chars)).sum::<usize>()
 }
 
-pub fn estimated_rows(thread: &ReviewThread, grouped: bool, open: bool) -> usize {
+pub fn estimated_rows(
+    thread: &ReviewThread,
+    grouped: bool,
+    open: bool,
+    wrap_chars: usize,
+) -> usize {
     if !open {
         return theme::INLINE_THREAD_HEADER_ROWS;
     }
     let hunk = thread.hunk.iter().filter(|_| grouped).flat_map(|lines| hunk_tail(lines)).count();
-    let comments: usize = thread.comments.iter().map(comment_rows).sum();
+    let comments: usize =
+        thread.comments.iter().map(|comment| comment_rows(comment, wrap_chars)).sum();
     theme::INLINE_THREAD_HEADER_ROWS + hunk + comments
 }
 

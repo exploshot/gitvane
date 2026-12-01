@@ -25,13 +25,12 @@ use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::review_drafts::line_in;
 use crate::model::{
-    Anchoring, CardNote, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine, LineCounts,
+    Anchoring, CardThread, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine, LineCounts,
     LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks, ReviewMarksSnapshot,
-    StatusCode, ThreadAnchor, anchored_original, parse_hunk, place, state_pill,
+    StatusCode, ThreadAnchor, anchored_original, card_thread_block, parse_hunk, place, state_pill,
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
-const RESOLVED_NOTE_LIMIT: usize = 1;
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
 const KIND_TYPE_CHANGED: &str = "typechanged";
@@ -311,23 +310,17 @@ impl ProviderReviewModel {
         self.threads_status
     }
 
-    pub fn notes_on(&self, path: &str, range: (u32, u32)) -> Vec<CardNote> {
+    pub fn threads_on(&self, path: &str, range: (u32, u32)) -> Vec<CardThread> {
         self.threads
             .iter()
-            .filter(|thread| thread.path.as_deref() == Some(path))
-            .filter(|thread| !thread.outdated)
-            .filter_map(|thread| {
+            .enumerate()
+            .filter(|(_, thread)| thread.path.as_deref() == Some(path))
+            .filter(|(_, thread)| !thread.outdated)
+            .filter_map(|(id, thread)| {
                 let line = i64::try_from(thread.line?).ok().filter(|line| line_in(range, *line))?;
-                let resolved = thread.state == ReviewThreadState::Resolved;
-                let shown = if resolved { RESOLVED_NOTE_LIMIT } else { thread.comments.len() };
-                Some(thread.comments.iter().take(shown).map(move |comment| CardNote {
-                    line,
-                    author: comment.author.clone(),
-                    body: comment.body.clone(),
-                    resolved,
-                }))
+                let block = card_thread_block(id, thread, self.diff.flipped_threads());
+                Some(CardThread { line, block })
             })
-            .flatten()
             .collect()
     }
 

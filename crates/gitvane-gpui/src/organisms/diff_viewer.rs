@@ -200,8 +200,6 @@ fn active_blame<'a>(props: &DiffViewer<'a>) -> Option<DiffTools<'a>> {
     props.tools.filter(|tools| tools.blame.ready())
 }
 
-type Prior = Option<DiffLineOrigin>;
-
 fn line_cell(tools: DiffTools, line: &BlameLine, segment_start: bool) -> Div {
     blame_cell(BlameCell::Line {
         commit: &line.commit,
@@ -212,19 +210,18 @@ fn line_cell(tools: DiffTools, line: &BlameLine, segment_start: bool) -> Div {
     })
 }
 
-fn blame_gutter(view: &DiffLineView, prior: Prior, tools: DiffTools) -> Div {
+fn blame_gutter(view: &DiffLineView, tools: DiffTools) -> Div {
     let line = view
         .new_lineno
         .filter(|_| view.origin != DiffLineOrigin::Deletion)
         .and_then(|number| tools.blame.line(number));
-    let segment_start = prior != Some(view.origin);
     match line {
         Some(line)
             if view.origin == DiffLineOrigin::Addition && line.commit.sha == tools.revision =>
         {
-            blame_cell(if line.first || segment_start { BlameCell::Chip } else { BlameCell::Blank })
+            blame_cell(if line.first || view.run_head { BlameCell::Chip } else { BlameCell::Blank })
         }
-        Some(line) => line_cell(tools, line, segment_start),
+        Some(line) => line_cell(tools, line, view.run_head),
         None => blame_cell(BlameCell::Blank),
     }
 }
@@ -239,7 +236,6 @@ fn body_line(
     origin: Option<DiffLineOrigin>,
     tokens: &[LineToken],
     split_old: Option<bool>,
-    prior: Prior,
     props: &DiffViewer,
 ) -> Div {
     let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor));
@@ -250,7 +246,7 @@ fn body_line(
         decorated_diff_line(numbers, origin, chosen, view.text.clone(), &view.emphasis, decoration)
             .children(agent_marker(view, split_old, props));
     match active_blame(props).filter(|_| split_old != Some(true)) {
-        Some(tools) => gutter_row(blame_gutter(view, prior, tools), content)
+        Some(tools) => gutter_row(blame_gutter(view, tools), content)
             .when(view.origin == DiffLineOrigin::Deletion, |row| {
                 row.opacity(theme::BLAME_DIMMED_OPACITY)
             }),
@@ -258,19 +254,19 @@ fn body_line(
     }
 }
 
-fn line(view: &DiffLineView, old: bool, prior: Prior, props: &DiffViewer) -> AnyElement {
+fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
     let number = if old { view.old_lineno } else { view.new_lineno };
     let origin = match view.origin {
         DiffLineOrigin::Context => None,
         other => Some(other),
     };
     let tokens = if old { Vec::new() } else { line_tokens(view, props) };
-    selectable(body_line(view, &[number], origin, &tokens, Some(old), prior, props), view, props)
+    selectable(body_line(view, &[number], origin, &tokens, Some(old), props), view, props)
 }
 
-fn side(view: &Option<DiffLineView>, old: bool, prior: Prior, props: &DiffViewer) -> AnyElement {
+fn side(view: &Option<DiffLineView>, old: bool, props: &DiffViewer) -> AnyElement {
     match view {
-        Some(view) => line(view, old, prior, props),
+        Some(view) => line(view, old, props),
         None => {
             let blank =
                 diff_line(&[None], None, false, SharedString::default(), &Emphasis::default());
@@ -282,7 +278,7 @@ fn side(view: &Option<DiffLineView>, old: bool, prior: Prior, props: &DiffViewer
     }
 }
 
-fn row(model: &DiffModel, view: &DiffRow, prior: Prior, props: &DiffViewer) -> AnyElement {
+fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
     match view {
         DiffRow::File(file) => file_row(file).into_any_element(),
         DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
@@ -297,7 +293,7 @@ fn row(model: &DiffModel, view: &DiffRow, prior: Prior, props: &DiffViewer) -> A
             let numbers = [body.old_lineno, body.new_lineno];
             let tokens = line_tokens(body, props);
             selectable(
-                body_line(body, &numbers, Some(body.origin), &tokens, None, prior, props),
+                body_line(body, &numbers, Some(body.origin), &tokens, None, props),
                 body,
                 props,
             )
@@ -306,8 +302,8 @@ fn row(model: &DiffModel, view: &DiffRow, prior: Prior, props: &DiffViewer) -> A
             .flex()
             .flex_1()
             .h_full()
-            .child(side(old, true, prior, props))
-            .child(side(new, false, prior, props))
+            .child(side(old, true, props))
+            .child(side(new, false, props))
             .into_any_element(),
         DiffRow::Binary => div()
             .px(px(theme::PANEL_PADDING_X_PX))
@@ -689,25 +685,10 @@ fn diff_body(props: &DiffViewer) -> AnyElement {
         None => {
             let total = model.len();
             let window = scrolled_rows(props.scroll, total, theme::DIFF_ROW_HEIGHT_PX);
-            let from = window.start.saturating_sub(1);
-            let shown = model.visible(from..window.end);
-            let lead = shown.len().min(window.start - from);
-            let rows = shown
+            let rows = model
+                .visible(window.start..window.end)
                 .iter()
-                .enumerate()
-                .skip(lead)
-                .map(|(position, view)| {
-                    let prior = position
-                        .checked_sub(1)
-                        .and_then(|previous| shown.get(previous))
-                        .and_then(|previous| match previous {
-                            DiffRow::Unified(body) => Some(body.origin)
-                                .filter(|origin| *origin != DiffLineOrigin::Deletion),
-                            DiffRow::Split { new, .. } => new.as_ref().map(|new| new.origin),
-                            _ => None,
-                        });
-                    row(model, view, prior, props)
-                })
+                .map(|view| row(model, view, props))
                 .collect();
             let pinned = model.pinned_header(scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX));
             div()

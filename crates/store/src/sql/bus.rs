@@ -1342,16 +1342,19 @@ fn human_message_seqs(snapshot: &Snapshot, human_id: &str) -> Result<BTreeSet<i6
         .into_iter()
         .map(|record| record.value.message_seq)
         .collect();
-    seqs.extend(sent_message_seqs(snapshot, human_id)?);
+    seqs.extend(prefix_seqs(snapshot, &BUS_MESSAGES_BY_IDEMPOTENCY, human_id)?);
     Ok(seqs)
 }
 
-fn sent_message_seqs(snapshot: &Snapshot, sender_id: &str) -> Result<Vec<i64>> {
+fn prefix_seqs(
+    snapshot: &Snapshot,
+    index: &Keyspace<i64>,
+    owner: &str,
+) -> Result<impl Iterator<Item = i64>> {
     Ok(snapshot
-        .scan_prefix(&BUS_MESSAGES_BY_IDEMPOTENCY, &RecordKey::new().text(sender_id))?
+        .scan_prefix(index, &RecordKey::new().text(owner))?
         .into_iter()
-        .map(|(_, index)| index.value)
-        .collect())
+        .map(|(_, record)| record.value))
 }
 
 enum HiddenRow {
@@ -1426,13 +1429,10 @@ pub(crate) fn gui_run_conversation_page(
 ) -> Result<Vec<StoredBusConversationRow>> {
     let snapshot = durable.snapshot()?;
     require_human(&snapshot, human_id)?;
-    let mut seqs: BTreeSet<i64> = snapshot
-        .scan_prefix(&BUS_MESSAGES_BY_THREAD, &RecordKey::new().text(thread_id))?
-        .into_iter()
-        .map(|(_, index)| index.value)
-        .collect();
+    let mut seqs: BTreeSet<i64> =
+        prefix_seqs(&snapshot, &BUS_MESSAGES_BY_THREAD, thread_id)?.collect();
     for sender_id in sender_ids {
-        seqs.extend(sent_message_seqs(&snapshot, sender_id)?);
+        seqs.extend(prefix_seqs(&snapshot, &BUS_MESSAGES_BY_IDEMPOTENCY, sender_id)?);
     }
     conversation_page(&snapshot, human_id, seqs.into_iter().rev(), limit, HiddenRow::Skip)
 }
@@ -1670,11 +1670,9 @@ pub(crate) fn send_context(
         None => None,
     };
     let mut recent_sends = 0_u32;
-    for (_, index) in
-        snapshot.scan_prefix(&BUS_MESSAGES_BY_IDEMPOTENCY, &RecordKey::new().text(sender_id))?
-    {
-        let message = message_by_seq(snapshot, index.value)?
-            .ok_or_else(|| bus_storage_error(DANGLING_INDEX))?;
+    for seq in prefix_seqs(snapshot, &BUS_MESSAGES_BY_IDEMPOTENCY, sender_id)? {
+        let message =
+            message_by_seq(snapshot, seq)?.ok_or_else(|| bus_storage_error(DANGLING_INDEX))?;
         if message.sent_at_ms >= *window_start_ms && message.sent_at_ms <= *now_ms {
             recent_sends =
                 recent_sends.checked_add(1).ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP))?;
@@ -2374,11 +2372,9 @@ pub(crate) fn gui_receipt_states(
             .into_iter()
             .map(|record| (record.value.id.clone(), record.value))
             .collect();
-    for (_, index) in
-        snapshot.scan_prefix(&BUS_MESSAGES_BY_IDEMPOTENCY, &RecordKey::new().text(human_id))?
-    {
-        let message = message_by_seq(&snapshot, index.value)?
-            .ok_or_else(|| bus_storage_error(DANGLING_INDEX))?;
+    for seq in prefix_seqs(&snapshot, &BUS_MESSAGES_BY_IDEMPOTENCY, human_id)? {
+        let message =
+            message_by_seq(&snapshot, seq)?.ok_or_else(|| bus_storage_error(DANGLING_INDEX))?;
         for record in message_deliveries(&snapshot, &message.id)? {
             rows.insert(record.value.id.clone(), record.value);
         }

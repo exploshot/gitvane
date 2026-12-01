@@ -4,13 +4,13 @@ pub mod conditional;
 pub mod diagnostics;
 pub mod headers;
 pub mod jitter;
+mod mutation;
 pub mod origin;
 pub mod pagination;
 pub mod rate_limit;
 pub mod refresh;
 pub mod resource;
 pub mod tracker;
-mod mutation;
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;

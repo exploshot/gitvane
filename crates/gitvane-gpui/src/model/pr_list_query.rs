@@ -18,7 +18,7 @@ use crate::copy;
 pub const MAX_QUERY_TERMS: usize = 32;
 pub const MAX_TOKEN_CHARS: usize = 128;
 pub const SUGGESTION_MAX_DISTANCE: usize = 3;
-pub const MAX_SUGGESTIONS: usize = 12;
+pub const MAX_VALUE_SUGGESTIONS: usize = 8;
 
 const VIEWER_ALIAS: &str = "@me";
 const HANDLE_PREFIX: char = '@';
@@ -706,7 +706,7 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
             .iter()
             .filter_map(|row| row.detail.labels.as_ref())
             .flatten()
-            .find(|label| label.name == value)
+            .find(|label| label.name.to_lowercase() == value)
             .and_then(|label| label.color)
             .map(Adornment::Swatch),
         _ => None,
@@ -732,11 +732,10 @@ pub fn suggestions(
         Some(body) => (NEGATION_PREFIX.len_utf8(), body),
         None => (0, token),
     };
-    let mut items = match body.split_once(KEY_SEPARATOR) {
+    let items = match body.split_once(KEY_SEPARATOR) {
         None => qualifiers(input, &body.to_lowercase(), span.start + negation..span.end)?,
         Some((name, rest)) => values(input, &name.to_lowercase(), rest, span.end, rows)?,
     };
-    items.truncate(MAX_SUGGESTIONS);
     Some(items)
 }
 
@@ -782,5 +781,6 @@ fn values(
         })
         .collect::<Option<Vec<_>>>()?;
     items.sort_by_key(|item| Reverse(item.count));
+    items.truncate(MAX_VALUE_SUGGESTIONS);
     Some(items)
 }

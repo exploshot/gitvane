@@ -223,6 +223,11 @@ impl RepositoryView {
         {
             search.focus(window, cx);
         }
+        if self.repository_pull_requests.suggestions_open()
+            && !self.pull_request_search_focused(window, cx)
+        {
+            self.repository_pull_requests.close_suggestions();
+        }
     }
 
     fn retitle_search(

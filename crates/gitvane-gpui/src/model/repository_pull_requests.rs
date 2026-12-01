@@ -474,8 +474,8 @@ impl RepositoryPullRequestsModel {
             _ => Vec::new(),
         };
         match suggestions(&self.filter.query, self.query_cursor, &rows) {
-            Some(items) => self.suggestions = items,
-            None => self.close_suggestions(),
+            Some(items) if !items.is_empty() => self.suggestions = items,
+            _ => self.close_suggestions(),
         }
     }
 

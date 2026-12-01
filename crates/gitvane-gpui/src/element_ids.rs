@@ -381,6 +381,10 @@ pub fn multiplan_row_selector(key: &str) -> String {
 
 const PR_FILTER_PREFIX: &str = "pull-request-filter-";
 const PR_ROW_PREFIX: &str = "pull-request-row-";
+const PR_REVIEWER_INFIX: &str = "-reviewer-";
+const PR_REVIEWER_TEAM: &str = "team";
+const PR_REVIEWER_USER: &str = "user";
+const PR_CI_SUFFIX: &str = "-ci";
 
 pub fn pull_request_filter_selector(filter: DashboardPullRequestFilter) -> String {
     let name = match filter {
@@ -401,6 +405,15 @@ pub fn pull_request_row_selector(key: &str) -> String {
 
 pub fn pull_request_row_id(key: &str) -> SharedString {
     SharedString::from(pull_request_row_selector(key))
+}
+
+pub fn pull_request_reviewer_id(key: &str, team: bool, login: &str) -> SharedString {
+    let kind = if team { PR_REVIEWER_TEAM } else { PR_REVIEWER_USER };
+    SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_REVIEWER_INFIX}{kind}-{login}"))
+}
+
+pub fn pull_request_ci_id(key: &str) -> SharedString {
+    SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_CI_SUFFIX}"))
 }
 
 pub const FOOTER_JOBS_ID: &str = "footer-jobs";
@@ -1993,6 +2006,19 @@ pub const REVIEW_CHECKS_EMPTY_SELECTOR: &str = "review-checks-empty";
 const REVIEW_THREAD_PREFIX: &str = "review-thread-";
 const REVIEW_COMMENT_BODY_PREFIX: &str = "review-comment-body-";
 const DIFF_THREAD_PREFIX: &str = "diff-thread-";
+const THREAD_CONTROL_DIFF_PREFIX: &str = "diff-thread-control-";
+const THREAD_CONTROL_SIDE_PREFIX: &str = "review-thread-control-";
+const THREAD_CONTROL_EXPAND: &str = "expand";
+const THREAD_CONTROL_HIDE: &str = "hide";
+const THREAD_CONTROL_EDIT: &str = "edit";
+const THREAD_CONTROL_REPLY: &str = "reply";
+const THREAD_CONTROL_RESOLVE: &str = "resolve";
+const THREAD_CONTROL_MINIMIZE: &str = "minimize";
+const THREAD_CONTROL_DELETE: &str = "delete";
+const THREAD_CONTROL_CONFIRM: &str = "confirm";
+const THREAD_CONTROL_CANCEL: &str = "cancel";
+const THREAD_CONTROL_REACT: &str = "react-";
+const THREAD_CONTROL_CLASSIFIER: &str = "classifier-";
 const DIFF_THREAD_BODY_PREFIX: &str = "diff-thread-body-";
 const DIFF_THREAD_FULL_PREFIX: &str = "diff-thread-full-";
 const REVIEW_PENDING_BODY_PREFIX: &str = "review-pending-body-";
@@ -2011,6 +2037,49 @@ pub fn diff_thread_id(thread: usize) -> SharedString {
 
 pub fn diff_thread_body_id(thread: usize, comment: usize) -> SharedString {
     SharedString::from(format!("{DIFF_THREAD_BODY_PREFIX}{thread}-{comment}"))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ThreadControl {
+    Expand,
+    Hide,
+    Edit,
+    Reply,
+    Resolve,
+    Minimize,
+    Delete,
+    Confirm,
+    Cancel,
+    React(usize),
+    Classifier(usize),
+}
+
+impl ThreadControl {
+    fn suffix(self) -> String {
+        match self {
+            Self::Expand => THREAD_CONTROL_EXPAND.to_owned(),
+            Self::Hide => THREAD_CONTROL_HIDE.to_owned(),
+            Self::Edit => THREAD_CONTROL_EDIT.to_owned(),
+            Self::Reply => THREAD_CONTROL_REPLY.to_owned(),
+            Self::Resolve => THREAD_CONTROL_RESOLVE.to_owned(),
+            Self::Minimize => THREAD_CONTROL_MINIMIZE.to_owned(),
+            Self::Delete => THREAD_CONTROL_DELETE.to_owned(),
+            Self::Confirm => THREAD_CONTROL_CONFIRM.to_owned(),
+            Self::Cancel => THREAD_CONTROL_CANCEL.to_owned(),
+            Self::React(slot) => format!("{THREAD_CONTROL_REACT}{slot}"),
+            Self::Classifier(slot) => format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),
+        }
+    }
+}
+
+pub fn thread_control_id(
+    side_pane: bool,
+    thread: usize,
+    comment: usize,
+    control: ThreadControl,
+) -> SharedString {
+    let prefix = if side_pane { THREAD_CONTROL_SIDE_PREFIX } else { THREAD_CONTROL_DIFF_PREFIX };
+    SharedString::from(format!("{prefix}{thread}-{comment}-{}", control.suffix()))
 }
 
 pub fn diff_thread_full_id(thread: usize) -> SharedString {

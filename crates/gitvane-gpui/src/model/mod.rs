@@ -116,6 +116,7 @@ mod tab_drag;
 mod tab_model;
 mod text_flow;
 mod thread_anchor;
+mod thread_ui;
 pub mod times;
 mod tooltip;
 mod working_tree;
@@ -381,8 +382,8 @@ pub use pull_request_preview::{
 pub use pull_requests::{
     PillView, PullRequestBarAction, PullRequestCardState, PullRequestCardView,
     PullRequestGroupView, PullRequestHead, PullRequestNotice, PullRequestRowDetail,
-    PullRequestRowView, ReviewerView, ViewerSignals, filter_label, is_browsable, notice_text,
-    pull_request_notices, state_pill, sync_failure_detail, updated_ago,
+    PullRequestRowView, ReviewerView, RowCi, ViewerSignals, filter_label, is_browsable,
+    notice_text, pull_request_notices, state_pill, sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,
@@ -477,7 +478,11 @@ pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};
 pub use thread_anchor::{
-    HunkLine, ThreadAnchor, ThreadSlot, anchored_original, hunk_tail, is_open, parse_hunk, place,
+    HunkLine, ThreadAnchor, ThreadSlot, anchored_original, hunk_tail, parse_hunk, place,
+};
+pub use thread_ui::{
+    CommentPrompt, CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, ThreadCompose,
+    ThreadComposeKind, ThreadDisplay, ThreadUi, ThreadWrite,
 };
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{

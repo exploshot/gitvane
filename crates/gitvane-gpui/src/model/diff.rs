@@ -17,10 +17,9 @@ use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, ref
 use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
 use crate::model::diff_threads::weave_threads;
 use crate::model::file_tree::PATH_SEPARATOR;
-use crate::model::thread_anchor::is_open;
 use crate::model::{
-    ConsequenceView, LoadGate, ManagementConfirmation, ReviewThread, RowHeights, TextFlow,
-    ThreadBlock, char_count,
+    CommentPrompt, ConsequenceView, LoadGate, ManagementConfirmation, ReviewThread, RowHeights,
+    TextFlow, ThreadBlock, ThreadUi, char_count,
 };
 use crate::theme;
 
@@ -621,7 +620,7 @@ pub struct DiffModel {
     contexts: Vec<Option<Vec<ContextGap>>>,
     context_token: u64,
     threads: Vec<ReviewThread>,
-    flipped_threads: BTreeSet<usize>,
+    thread_ui: ThreadUi,
     flow: TextFlow,
     gutter_px: Cell<f32>,
 }
@@ -643,7 +642,7 @@ impl Default for DiffModel {
             contexts: Vec::new(),
             context_token: 0,
             threads: Vec::new(),
-            flipped_threads: BTreeSet::new(),
+            thread_ui: ThreadUi::default(),
             flow: TextFlow::default(),
             gutter_px: Cell::new(0.0),
         }
@@ -868,33 +867,46 @@ impl DiffModel {
 
     fn laid_out(&self, files: &[DiffFile]) -> Vec<DiffRow> {
         let rows = flatten(files, &self.contexts, self.layout, self.anchoring);
-        weave_threads(rows, files, &self.threads, &self.flipped_threads)
+        weave_threads(rows, files, &self.threads, &self.thread_ui)
     }
 
     pub fn set_threads(&mut self, threads: Vec<ReviewThread>) {
         self.threads = threads;
-        self.flipped_threads.clear();
+        self.thread_ui = ThreadUi::default();
         self.reflow();
     }
 
-    pub fn flipped_threads(&self) -> &BTreeSet<usize> {
-        &self.flipped_threads
+    pub fn thread_ui(&self) -> &ThreadUi {
+        &self.thread_ui
     }
 
     pub fn expand_thread(&mut self, thread: usize) {
         let open = self
             .threads
             .get(thread)
-            .is_some_and(|candidate| is_open(candidate, thread, &self.flipped_threads));
+            .is_some_and(|candidate| self.thread_ui.is_open(candidate, thread));
         if !open {
             self.toggle_thread(thread);
         }
     }
 
     pub fn toggle_thread(&mut self, thread: usize) {
-        if !self.flipped_threads.remove(&thread) {
-            self.flipped_threads.insert(thread);
-        }
+        self.thread_ui.flip(thread);
+        self.reflow();
+    }
+
+    pub fn toggle_minimized(&mut self, thread: usize, comment: usize) {
+        self.thread_ui.toggle_expanded(thread, comment);
+        self.reflow();
+    }
+
+    pub fn ask_comment(&mut self, thread: usize, prompt: CommentPrompt) {
+        self.thread_ui.ask(thread, prompt);
+        self.reflow();
+    }
+
+    pub fn dismiss_prompt(&mut self) {
+        self.thread_ui.dismiss();
         self.reflow();
     }
 

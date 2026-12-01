@@ -33,8 +33,8 @@ mod virtual_list;
 
 pub use avatar::avatar;
 pub use badge::{
-    BadgeTone, badge, badge_scaled, chord_badges, health_dot, icon_badge, outline_chip, soft_badge,
-    tinted_badge,
+    BadgeTone, badge, badge_scaled, chord_badges, health_dot, icon_badge, label_badge,
+    outline_chip, soft_badge, tinted_badge,
 };
 pub use button::{
     ButtonKind, back_action, button, chevron_action, control_button, control_button_bare,

@@ -880,19 +880,40 @@ fn pull_request_pill(node: &StackNode, summary: Option<&StackBranchSummary>) -> 
     }
 }
 
-fn ci_chip(status: &str) -> StackChip {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CiState {
+    Success,
+    Failure,
+    Neutral,
+    Running,
+    Pending,
+    Unknown,
+}
+
+pub(super) fn ci_state(status: &str) -> CiState {
     if CHECK_SUCCESS_STATES.contains(&status) {
-        chip(copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
+        CiState::Success
     } else if CHECK_FAILURE_STATES.contains(&status) {
-        chip(copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
+        CiState::Failure
     } else if CHECK_NEUTRAL_STATES.contains(&status) {
-        chip(copy::REVIEW_CHECK_NEUTRAL, BadgeTone::Neutral)
+        CiState::Neutral
     } else if PIPELINE_RUNNING_STATES.contains(&status) {
-        chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
+        CiState::Running
     } else if PIPELINE_PENDING_STATES.contains(&status) {
-        chip(copy::STACK_CI_PENDING, BadgeTone::Neutral)
+        CiState::Pending
     } else {
-        chip(copy::STACK_CI_UNKNOWN, BadgeTone::Neutral)
+        CiState::Unknown
+    }
+}
+
+fn ci_chip(status: &str) -> StackChip {
+    match ci_state(status) {
+        CiState::Success => chip(copy::REVIEW_CHECK_PASSED, BadgeTone::Success),
+        CiState::Failure => chip(copy::REVIEW_CHECK_FAILED, BadgeTone::Danger),
+        CiState::Neutral => chip(copy::REVIEW_CHECK_NEUTRAL, BadgeTone::Neutral),
+        CiState::Running => chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info),
+        CiState::Pending => chip(copy::STACK_CI_PENDING, BadgeTone::Neutral),
+        CiState::Unknown => chip(copy::STACK_CI_UNKNOWN, BadgeTone::Neutral),
     }
 }
 

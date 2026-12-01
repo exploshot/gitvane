@@ -30,8 +30,9 @@ use crate::model::{
     ReviewRow, ReviewSideTab, ReviewVerdict,
 };
 use crate::molecules::{
-    DropdownAlign, ReviewHeaderControls, changed_file_row, directory_row, dropdown_host,
-    empty_state, keyed_hover, menu_row, mode_pill, review_header_controls, review_mark_toggle,
+    DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
+    dropdown_host, empty_state, keyed_hover, menu_row, mode_pill, review_header_controls,
+    review_mark_toggle,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
@@ -90,6 +91,9 @@ pub enum ReviewAction {
     StackNeighbour(isize),
     ToggleGroups,
     OpenStackLayer(usize),
+    Thread(ThreadIntent),
+    SubmitThreadCompose,
+    CancelThreadCompose,
 }
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;

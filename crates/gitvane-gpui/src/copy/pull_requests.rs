@@ -183,8 +183,16 @@ pub fn pr_file_count(count: i64) -> String {
     format!("{count} {} changed", if count == 1 { "file" } else { "files" })
 }
 
+pub fn pr_additions(additions: i64) -> String {
+    format!("+{additions}")
+}
+
+pub fn pr_deletions(deletions: i64) -> String {
+    format!("−{deletions}")
+}
+
 pub fn pr_change_size(additions: i64, deletions: i64) -> String {
-    format!("+{additions} −{deletions}")
+    format!("{} {}", pr_additions(additions), pr_deletions(deletions))
 }
 
 pub fn pr_sync_account(provider: &str, login: &str) -> String {

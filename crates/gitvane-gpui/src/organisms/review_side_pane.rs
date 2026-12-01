@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
@@ -14,18 +14,18 @@ use crate::element_ids::{
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
     REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id, review_check_id,
-    review_comment_body_id, review_pending_body_id, review_pending_delete_id,
-    review_pending_edit_id, review_pending_recovery_id, review_stack_layer_id, review_thread_id,
+    review_pending_body_id, review_pending_delete_id, review_pending_edit_id,
+    review_pending_recovery_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, OwnershipRows,
     PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewIntent, ReviewSideTab,
     ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState, ReviewThreadsStatus,
-    is_open,
+    ThreadUi,
 };
 use crate::molecules::{
-    CentreTabView, centre_bar, centre_tab, comment_body, empty_state, ownership_section,
-    plain_comment_body,
+    CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, empty_state,
+    ownership_section, plain_comment_body,
 };
 use crate::organisms::ci_insights_content;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -35,7 +35,7 @@ use gpui_base::v_flex;
 pub struct ReviewSide<'a> {
     pub tab: ReviewSideTab,
     pub threads: &'a [ReviewThread],
-    pub flipped_threads: &'a BTreeSet<usize>,
+    pub thread_ui: &'a ThreadUi,
     pub scroll: &'a ScrollHandle,
     pub threads_status: ReviewThreadsStatus,
     pub checks: &'a [ReviewCheck],
@@ -94,23 +94,6 @@ fn group_header(title: &'static str, count: usize) -> Div {
         .child(count_badge(count.to_string()))
 }
 
-fn thread_comment(
-    thread_index: usize,
-    comment_index: usize,
-    comment: &crate::model::ReviewThreadComment,
-) -> Div {
-    v_flex()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(comment.author.clone()))
-                .child(meta_text(comment.created_at.clone())),
-        )
-        .child(comment_body(review_comment_body_id(thread_index, comment_index), &comment.segments))
-}
-
 fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
     let revealable = thread.path.is_some();
     let row = div().flex().items_center().gap_2().child(icon_badge(
@@ -127,8 +110,25 @@ fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandle
     .into_any_element()
 }
 
-fn thread_card(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> Div {
+fn thread_card(
+    index: usize,
+    thread: &ReviewThread,
+    ui: &ThreadUi,
+    on_action: &ReviewHandler,
+) -> Div {
     let palette = theme::palette();
+    let on_thread: ThreadAction = {
+        let handler = on_action.clone();
+        Rc::new(move |intent, cx| handler(ReviewAction::Thread(intent), cx))
+    };
+    let display = ui.view(index);
+    let face = ThreadFace {
+        side_pane: true,
+        id: index,
+        thread,
+        display: &display,
+        on_intent: Some(&on_thread),
+    };
     v_flex()
         .gap_2()
         .p_2()
@@ -137,13 +137,7 @@ fn thread_card(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -
         .border_color(rgb(palette.border))
         .rounded(px(theme::SURFACE_RADIUS_PX))
         .child(thread_location(index, thread, on_action))
-        .children(
-            thread
-                .comments
-                .iter()
-                .enumerate()
-                .map(|(position, comment)| thread_comment(index, position, comment)),
-        )
+        .children(face.comments())
 }
 
 fn collapsed_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
@@ -218,8 +212,8 @@ fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyEle
                 group_header(copy::thread_state_title(*state), members.len()).into_any_element()
             });
             let rows = members.into_iter().map(|(index, thread)| {
-                if is_open(thread, index, props.flipped_threads) {
-                    thread_card(index, thread, on_action).into_any_element()
+                if props.thread_ui.is_open(thread, index) {
+                    thread_card(index, thread, props.thread_ui, on_action).into_any_element()
                 } else {
                     collapsed_line(index, thread, on_action)
                 }

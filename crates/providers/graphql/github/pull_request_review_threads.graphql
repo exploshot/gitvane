@@ -25,7 +25,7 @@ query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $
             nodes {
               id
               fullDatabaseId
-              author { actorType: __typename login }
+              author { __typename login }
               authorAssociation
               body
               createdAt

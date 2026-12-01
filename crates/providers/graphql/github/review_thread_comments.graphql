@@ -7,7 +7,7 @@ query ReviewThreadComments($threadId: ID!, $cursor: String, $commentSize: Int!) 
         nodes {
           id
           fullDatabaseId
-          author { actorType: __typename login }
+          author { __typename login }
           authorAssociation
           body
           createdAt

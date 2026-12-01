@@ -100,10 +100,6 @@ pub fn prose_text(raw: &str, field: &str) -> Result<String> {
     bounded_prose(raw, field, MAX_PROSE_BYTES)
 }
 
-pub fn outgoing_prose(raw: &str, field: &str) -> Result<String> {
-    prose_text(raw, field)
-}
-
 pub fn patch_text(raw: &str, field: &str) -> Result<String> {
     bounded_prose(raw, field, MAX_PATCH_BYTES)
 }

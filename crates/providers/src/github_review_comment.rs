@@ -19,7 +19,6 @@ use crate::wire;
 const ACTOR_USER: &str = "User";
 const ACTOR_BOT: &str = "Bot";
 const ACTOR_MANNEQUIN: &str = "Mannequin";
-const MINIMIZED_WITHOUT_REASON: &str = "unspecified";
 const REST_SUBJECT_LINE: &str = "line";
 const REST_SUBJECT_FILE: &str = "file";
 const REST_REACTIONS: &[(&str, ProviderReaction)] = &[
@@ -97,7 +96,6 @@ pub struct GithubReviewComment {
 pub struct GithubReviewThread {
     pub id: String,
     pub resolved: bool,
-    pub anchor: Option<CommentAnchor>,
     pub detail: GithubThreadDetail,
     pub comments: Vec<GithubReviewComment>,
 }
@@ -111,7 +109,7 @@ pub(crate) struct RawReaction {
 pub(crate) struct RawComment {
     pub full_database_id: Option<String>,
     pub node_id: String,
-    pub author: Option<(String, String)>,
+    pub author: Option<(Option<ProviderActorKind>, String)>,
     pub author_association: CommentAuthorAssociation,
     pub body: String,
     pub created_at: String,
@@ -131,12 +129,27 @@ pub(crate) struct RawComment {
 }
 
 macro_rules! raw_comment {
-    ($node:expr) => {{
+    ($node:expr, $module:ident, $actor:ident) => {{
         let node = $node;
         $crate::github_review_comment::RawComment {
             full_database_id: node.full_database_id,
             node_id: node.id,
-            author: node.author.map(|author| (author.actor_type, author.login)),
+            author: node.author.map(|author| {
+                let kind = match author.on {
+                    $module::$actor::User { .. } => {
+                        Some(shared_types::provider::ProviderActorKind::User)
+                    }
+                    $module::$actor::Bot { .. } => {
+                        Some(shared_types::provider::ProviderActorKind::Bot)
+                    }
+                    $module::$actor::Mannequin { .. } => {
+                        Some(shared_types::provider::ProviderActorKind::Mannequin)
+                    }
+                    $module::$actor::Organization { .. }
+                    | $module::$actor::EnterpriseUserAccount { .. } => None,
+                };
+                (kind, author.login)
+            }),
             author_association: node.author_association,
             body: node.body,
             created_at: node.created_at,
@@ -222,7 +235,6 @@ impl RawThread {
         Ok(GithubReviewThread {
             id: wire::bounded_text(&self.id, "id")?,
             resolved: self.resolved,
-            anchor: Some(anchor),
             detail: GithubThreadDetail {
                 outdated: Some(self.outdated),
                 collapsed: Some(self.collapsed),
@@ -256,9 +268,7 @@ impl RawComment {
         let database_id = self.full_database_id.ok_or_else(|| wire::rejected("fullDatabaseId"))?;
         let id = FullDatabaseId::parse(&Value::String(database_id))?.as_i64().to_string();
         let (author, author_kind) = match &self.author {
-            Some((typename, login)) => {
-                (wire::bounded_text(login, "author.login")?, actor_kind(typename))
-            }
+            Some((kind, login)) => (wire::bounded_text(login, "author.login")?, *kind),
             None => (GHOST_LOGIN.to_owned(), Some(ProviderActorKind::Deleted)),
         };
         let review = match self.review {
@@ -391,17 +401,9 @@ fn association(raw: CommentAuthorAssociation) -> ProviderAuthorAssociation {
 }
 
 fn rest_association(raw: &str) -> Result<ProviderAuthorAssociation> {
-    match raw {
-        "COLLABORATOR" => Ok(ProviderAuthorAssociation::Collaborator),
-        "CONTRIBUTOR" => Ok(ProviderAuthorAssociation::Contributor),
-        "FIRST_TIMER" => Ok(ProviderAuthorAssociation::FirstTimer),
-        "FIRST_TIME_CONTRIBUTOR" => Ok(ProviderAuthorAssociation::FirstTimeContributor),
-        "MANNEQUIN" => Ok(ProviderAuthorAssociation::Mannequin),
-        "MEMBER" => Ok(ProviderAuthorAssociation::Member),
-        "NONE" => Ok(ProviderAuthorAssociation::None),
-        "OWNER" => Ok(ProviderAuthorAssociation::Owner),
-        _ => Err(wire::rejected("author_association")),
-    }
+    serde_json::from_value::<CommentAuthorAssociation>(Value::String(raw.to_owned()))
+        .map(association)
+        .map_err(|_| wire::rejected("author_association"))
 }
 
 fn review_state(state: PullRequestReviewState) -> ProviderReviewState {
@@ -450,9 +452,7 @@ fn minimized_reason(
         return Ok(None);
     }
     let Some(raw) = reason else {
-        return Ok(Some(ProviderMinimizedReason::Other {
-            reason: MINIMIZED_WITHOUT_REASON.to_owned(),
-        }));
+        return Ok(None);
     };
     let classifier = match raw.to_ascii_uppercase().replace('-', "_").as_str() {
         "ABUSE" => Some(ProviderMinimizeClassifier::Abuse),

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 use shared_errors::{Error, Result};
+use shared_types::provider::ProviderKind;
 
 use crate::contract::{
     dto::{ReviewComment, ReviewSummary, ReviewVerdict},
@@ -13,7 +14,8 @@ use crate::github::{
     positive_number,
 };
 use crate::github_graphql::{
-    PullRequestReviewThreads, ReviewThreadComments, review_thread_comments,
+    PullRequestReviewThreads, ReviewThreadComments, pull_request_review_threads,
+    review_thread_comments,
 };
 use crate::github_review_comment::{
     GithubCommentDetail, GithubReviewComment, GithubReviewThread, GithubThreadDetail, RawThread,
@@ -26,7 +28,6 @@ use crate::wire;
 
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for review threads";
 const MAX_CONVERSATION_PAGES: usize = 100;
-const GITHUB_PROVIDER: &str = "github";
 const THREADS_SUBJECT: &str = "review threads";
 const THREAD_COMMENTS_SUBJECT: &str = "review thread comments";
 const CONVERSATION_PAGES_SUBJECT: &str = "conversation pages";
@@ -34,7 +35,7 @@ const THREAD_NODE_FIELD: &str = "thread";
 
 fn truncated(subject: &str, retrieved: usize) -> Error {
     Error::Provider {
-        provider: GITHUB_PROVIDER.to_owned(),
+        provider: ProviderKind::GitHub.label().to_string(),
         detail: format!("conversation truncated: {subject} stopped after {retrieved} items"),
     }
 }
@@ -120,7 +121,11 @@ impl GithubAdapter {
                 let mut raw_comments = Vec::new();
                 for comment in comments.nodes.ok_or_else(|| wire::rejected("comments.nodes"))? {
                     let comment = comment.ok_or_else(|| wire::rejected("comments.nodes"))?;
-                    raw_comments.push(raw_comment!(comment));
+                    raw_comments.push(raw_comment!(
+                        comment,
+                        pull_request_review_threads,
+                        PullRequestReviewThreadsRepositoryPullRequestReviewThreadsNodesCommentsNodesAuthorOn
+                    ));
                 }
                 let comments_cursor = if comments.page_info.has_next_page {
                     Some(
@@ -182,15 +187,19 @@ impl GithubAdapter {
                 .execute_github_query::<ReviewThreadComments>(request.variables()?)
                 .await?;
             let node = data.node.ok_or_else(|| wire::rejected(THREAD_NODE_FIELD))?;
-            let review_thread_comments::ReviewThreadCommentsNodeOn::PullRequestReviewThread(found) =
-                node.on
+            let review_thread_comments::ReviewThreadCommentsNode::PullRequestReviewThread(found) =
+                node
             else {
                 return Err(wire::rejected(THREAD_NODE_FIELD));
             };
             let comments = found.comments;
             for comment in comments.nodes.ok_or_else(|| wire::rejected("comments.nodes"))? {
                 let comment = comment.ok_or_else(|| wire::rejected("comments.nodes"))?;
-                thread.comments.push(raw_comment!(comment));
+                thread.comments.push(raw_comment!(
+                    comment,
+                    review_thread_comments,
+                    ReviewThreadCommentsNodeOnPullRequestReviewThreadCommentsNodesAuthorOn
+                ));
             }
             if comments.page_info.has_next_page {
                 thread.comments_cursor = Some(
@@ -271,7 +280,6 @@ fn group_rest_threads(
                 threads.push(GithubReviewThread {
                     id: id.clone(),
                     resolved: false,
-                    anchor: comment.comment.anchor.clone(),
                     detail: GithubThreadDetail::default(),
                     comments: vec![comment],
                 });

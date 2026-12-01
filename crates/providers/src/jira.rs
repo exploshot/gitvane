@@ -612,7 +612,7 @@ impl JiraClient {
 
     pub async fn comment(&self, issue_id: &str, body: &str) -> Result<()> {
         validate_issue_id(issue_id)?;
-        let body = wire::outgoing_prose(body, "comment")?;
+        let body = wire::prose_text(body, "comment")?;
         let endpoint = format!("rest/api/3/issue/{issue_id}/comment");
         let response =
             self.request(Method::POST, &endpoint, Some(json!({"body": adf_text(&body)}))).await?;
@@ -789,7 +789,7 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
     if output.trim().is_empty() {
         return Ok(EMPTY_ADF_DOCUMENT.to_owned());
     }
-    wire::outgoing_prose(output.trim(), "ADF")
+    wire::prose_text(output.trim(), "ADF")
 }
 
 pub fn parse_search_results(

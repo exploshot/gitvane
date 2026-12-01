@@ -57,6 +57,10 @@ const MARKERS: [(&str, Marker); 7] = [
     ("notice", Marker::Toned(CheckLogTone::Cyan)),
 ];
 const PERCENT: u16 = 100;
+const BARE_MARKER: &str = "command";
+const ERROR_MARKER: &str = "##[error]";
+const WARNING_MARKER: &str = "##[warning]";
+const SGR_PARAMS_MAX: usize = 32;
 const BYTE_ORDER_MARK: char = '\u{feff}';
 const ERROR_WORD: &str = "error";
 const WARNING_WORD: &str = "warning";
@@ -172,11 +176,12 @@ impl Styler {
         self.flush();
         let groups: Vec<Vec<Option<u16>>> = params
             .split(';')
+            .take(SGR_PARAMS_MAX)
             .map(|group| {
                 if group.is_empty() {
                     vec![Some(SGR_RESET)]
                 } else {
-                    group.split(':').map(|code| code.parse().ok()).collect()
+                    group.split(':').take(SGR_PARAMS_MAX).map(|code| code.parse().ok()).collect()
                 }
             })
             .collect();
@@ -198,7 +203,11 @@ impl Styler {
                     let arguments: Vec<Option<u16>> = if colon {
                         group[1..].to_vec()
                     } else {
-                        groups[index..].iter().map(|next| next.first().copied().flatten()).collect()
+                        groups[index..]
+                            .iter()
+                            .take(SGR_EXTENDED_RGB_PARAMS)
+                            .map(|next| next.first().copied().flatten())
+                            .collect()
                     };
                     let (tone, consumed) = extended_color(&arguments, colon);
                     if !colon {
@@ -276,12 +285,14 @@ fn extended_color(rest: &[Option<u16>], colon: bool) -> (Option<CheckLogTone>, u
 }
 
 fn split_marker(body: &str) -> (Option<Marker>, &str) {
-    let candidate = body.trim_start().trim_start_matches(MARKER_HASH);
+    let trimmed = body.trim_start();
+    let candidate = trimmed.trim_start_matches(MARKER_HASH);
+    let hashed = candidate.len() != trimmed.len();
     let named =
         candidate.strip_prefix(MARKER_OPEN).and_then(|inner| inner.split_once(MARKER_CLOSE));
     for (name, marker) in MARKERS {
         if let Some((found, rest)) = named {
-            if found == name {
+            if found == name && (hashed || name == BARE_MARKER) {
                 return (Some(marker), rest.trim_start());
             }
         }
@@ -327,9 +338,15 @@ fn leads_with_word(plain: &str, word: &str) -> bool {
 }
 
 fn classify(plain: &str, marker: Option<Marker>) -> CheckLogLineKind {
-    if marker == Some(Marker::Error) || leads_with_word(plain, ERROR_WORD) {
+    if marker == Some(Marker::Error)
+        || plain.contains(ERROR_MARKER)
+        || leads_with_word(plain, ERROR_WORD)
+    {
         CheckLogLineKind::Error
-    } else if marker == Some(Marker::Warning) || leads_with_word(plain, WARNING_WORD) {
+    } else if marker == Some(Marker::Warning)
+        || plain.contains(WARNING_MARKER)
+        || leads_with_word(plain, WARNING_WORD)
+    {
         CheckLogLineKind::Warning
     } else {
         CheckLogLineKind::Plain

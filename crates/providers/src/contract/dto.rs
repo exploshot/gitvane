@@ -310,6 +310,15 @@ const OVERSIZED_SEARCH_QUERY: &str = "the job log search query exceeds its size 
 const ANSI_ESCAPE: char = '\u{1b}';
 const CSI_FINAL_LOW: u8 = 0x40;
 const CSI_FINAL_HIGH: u8 = 0x7e;
+const CSI_INTRODUCER: char = '[';
+const OSC_INTRODUCER: char = ']';
+const DCS_INTRODUCER: char = 'P';
+const SGR_FINAL: char = 'm';
+const SGR_PARAMETER_SEPARATOR: char = ';';
+const MAX_SGR_PARAMETER_CHARS: usize = 64;
+const C1_CONTROL_LOW: u32 = 0x80;
+const C1_CONTROL_HIGH: u32 = 0x9f;
+const DELETE_CONTROL: char = '\u{7f}';
 const OSC_BEL_TERMINATOR: char = '\u{7}';
 const OSC_ST_TERMINATOR: char = '\\';
 const MAX_UTF8_CONTINUATION_BYTES: usize = 3;
@@ -356,46 +365,82 @@ fn truncate_to_cap(bytes: Vec<u8>, cap: usize) -> (Vec<u8>, bool) {
     (truncated, true)
 }
 
+fn is_stripped_control(character: char) -> bool {
+    let code = character as u32;
+    character == DELETE_CONTROL
+        || (code < ' ' as u32 && character != '\n' && character != '\t')
+        || (C1_CONTROL_LOW..=C1_CONTROL_HIGH).contains(&code)
+}
+
+fn read_control_sequence(
+    characters: &mut std::iter::Peekable<std::str::Chars<'_>>,
+) -> Option<(String, char)> {
+    let mut parameters = String::new();
+    for next in characters.by_ref() {
+        if (CSI_FINAL_LOW as u32..=CSI_FINAL_HIGH as u32).contains(&(next as u32)) {
+            return Some((parameters, next));
+        }
+        parameters.push(next);
+    }
+    None
+}
+
+fn skip_string_sequence(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    while let Some(next) = characters.next() {
+        if next == OSC_BEL_TERMINATOR
+            || (next == ANSI_ESCAPE && characters.next_if_eq(&OSC_ST_TERMINATOR).is_some())
+        {
+            return;
+        }
+    }
+}
+
+fn is_sgr_parameters(parameters: &str) -> bool {
+    parameters.len() <= MAX_SGR_PARAMETER_CHARS
+        && parameters
+            .chars()
+            .all(|character| character.is_ascii_digit() || character == SGR_PARAMETER_SEPARATOR)
+}
+
 fn strip_ansi_escapes(raw: &str) -> (String, bool) {
-    let mut stripped = String::with_capacity(raw.len());
+    let mut kept = String::with_capacity(raw.len());
     let mut present = false;
     let mut characters = raw.chars().peekable();
     while let Some(character) = characters.next() {
         if character != ANSI_ESCAPE {
-            stripped.push(character);
+            if is_stripped_control(character) {
+                present = true;
+            } else {
+                kept.push(character);
+            }
             continue;
         }
-        present = true;
-        match characters.peek() {
-            Some('[') => {
+        match characters.peek().copied() {
+            Some(CSI_INTRODUCER) => {
                 characters.next();
-                for next in characters.by_ref() {
-                    let byte = next as u32;
-                    if (CSI_FINAL_LOW as u32..=CSI_FINAL_HIGH as u32).contains(&byte) {
-                        break;
+                match read_control_sequence(&mut characters) {
+                    Some((parameters, SGR_FINAL)) if is_sgr_parameters(&parameters) => {
+                        kept.push(ANSI_ESCAPE);
+                        kept.push(CSI_INTRODUCER);
+                        kept.push_str(&parameters);
+                        kept.push(SGR_FINAL);
                     }
+                    _ => present = true,
                 }
             }
-            Some(']') => {
+            Some(OSC_INTRODUCER | DCS_INTRODUCER) => {
                 characters.next();
-                while let Some(next) = characters.next() {
-                    if next == OSC_BEL_TERMINATOR
-                        || (next == ANSI_ESCAPE && characters.peek() == Some(&OSC_ST_TERMINATOR))
-                    {
-                        if next == ANSI_ESCAPE {
-                            characters.next();
-                        }
-                        break;
-                    }
-                }
+                skip_string_sequence(&mut characters);
+                present = true;
             }
             Some(_) => {
                 characters.next();
+                present = true;
             }
-            None => {}
+            None => present = true,
         }
     }
-    (stripped, present)
+    (kept, present)
 }
 
 fn split_lines(text: &str) -> Vec<JobLogLine> {

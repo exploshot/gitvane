@@ -3678,9 +3678,9 @@ async fn github_job_log_success_follows_redirect_and_strips_ansi_escapes() {
     };
     assert!(!log.lines.is_empty());
     assert_eq!(log.lines.len(), 2);
-    assert_eq!(log.lines[0].text, "line one");
+    assert_eq!(log.lines[0].text, "\x1b[31mline one\x1b[0m");
     assert_eq!(log.lines[1].text, "line two");
-    assert!(log.ansi_stripped);
+    assert!(!log.ansi_stripped);
     assert!(!log.truncated);
     transport.assert_exhausted(3);
     let requests = transport.requests.lock().unwrap();
@@ -3746,7 +3746,7 @@ async fn github_job_log_search_hits_are_bounded() {
 }
 
 #[tokio::test]
-async fn gitlab_job_log_success_reads_trace_and_strips_ansi_escapes() {
+async fn gitlab_job_log_success_reads_trace_and_keeps_sgr_colour() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![text_response(
         StatusCode::OK,
@@ -3759,8 +3759,8 @@ async fn gitlab_job_log_success_reads_trace_and_strips_ansi_escapes() {
     };
     assert!(!log.lines.is_empty());
     assert_eq!(log.lines.len(), 2);
-    assert_eq!(log.lines[0].text, "line one");
-    assert!(log.ansi_stripped);
+    assert_eq!(log.lines[0].text, "\x1b[31mline one\x1b[0m");
+    assert!(!log.ansi_stripped);
     assert!(!log.truncated);
     transport.assert_exhausted(1);
 }

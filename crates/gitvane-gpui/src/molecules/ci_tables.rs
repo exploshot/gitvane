@@ -77,7 +77,7 @@ fn slow_row(row: &CiSlowRow) -> Div {
         .rounded_full()
         .bg(rgb(palette.surface_sunken))
         .children(row.previous.map(|previous| bar(previous, palette.control_border)))
-        .child(bar(row.current, palette.accent));
+        .children(row.current.map(|current| bar(current, palette.accent)));
     div()
         .debug_selector(|| CI_SLOW_SELECTOR.to_owned())
         .flex()
@@ -116,11 +116,11 @@ fn axis_row(ticks: &[String]) -> Div {
 }
 
 pub fn ci_slow_rows(card: &CiCard) -> Div {
-    v_flex()
-        .gap_1()
-        .children(card.slow.iter().map(slow_row))
-        .children((!card.slow.is_empty()).then(|| axis_row(&card.axis)))
-        .children(card.slow.is_empty().then(|| muted_text(copy::CI_NO_DURATIONS)))
+    if card.slow.is_empty() {
+        v_flex().child(muted_text(copy::CI_NO_DURATIONS))
+    } else {
+        v_flex().gap_1().children(card.slow.iter().map(slow_row)).child(axis_row(&card.axis))
+    }
 }
 
 pub fn ci_slow_table(card: &CiCard) -> Div {

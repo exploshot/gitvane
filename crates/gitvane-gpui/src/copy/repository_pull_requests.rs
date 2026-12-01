@@ -58,6 +58,7 @@ pub const CI_NO_RUNS: &str = "no completed runs";
 pub const CI_NO_DURATIONS: &str = "No completed job durations are available.";
 pub const CI_PERCENT_SUFFIX: &str = "%";
 pub const CI_SECONDS_SUFFIX: &str = "s";
+pub const CI_MINUTES_SUFFIX: &str = "m";
 pub const CI_UNAVAILABLE_REPOSITORY: &str = "CI trends are unavailable for this repository.";
 pub const CI_UNAVAILABLE_REMOTE_SESSION: &str =
     "The remote session is unavailable. Reconnect to load CI trends.";

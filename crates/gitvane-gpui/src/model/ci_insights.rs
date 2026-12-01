@@ -1,17 +1,16 @@
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
 
 use shared_types::{
     CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
-    CiSlowJob,
 };
 
 use crate::copy;
 use crate::jobs::JobOutcome;
+use crate::model::short_oid;
 
 const SPARK_RUNS: usize = 8;
 const AXIS_STEPS: u64 = 3;
-const SHORT_OID_CHARS: usize = 7;
+const SECONDS_PER_MINUTE: u64 = 60;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CiRuns {
@@ -30,7 +29,7 @@ pub struct CiCheckRow {
 pub struct CiSlowRow {
     pub label: String,
     pub short_oid: String,
-    pub current: f32,
+    pub current: Option<f32>,
     pub previous: Option<f32>,
     pub duration: String,
 }
@@ -45,16 +44,10 @@ pub struct CiCard {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct CiInsightsReady {
-    pub report: CiInsightsReport,
-    pub card: CiCard,
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub enum CiInsightsBody {
     Loading,
     Unavailable,
-    Ready(CiInsightsReady),
+    Ready(CiCard),
 }
 
 pub fn ci_unavailable_line(reason: CiInsightsUnavailableReason) -> &'static str {
@@ -73,10 +66,6 @@ pub fn ci_percent(percent: u32) -> String {
 
 pub fn ci_seconds(seconds: u64) -> String {
     format!("{seconds}{}", copy::CI_SECONDS_SUFFIX)
-}
-
-fn short_oid(oid: &str) -> String {
-    oid.chars().take(SHORT_OID_CHARS).collect()
 }
 
 fn fraction(seconds: u64, peak: u64) -> f32 {
@@ -104,74 +93,81 @@ fn check_row(check: &CiCheckTrend, peak: u64) -> CiCheckRow {
 }
 
 fn newest_heads(checks: &[CiCheckTrend]) -> Option<(&str, Option<&str>)> {
-    let mut points: Vec<&CiDurationPoint> =
-        checks.iter().flat_map(|check| check.duration_trend.iter()).collect();
-    points.sort_by_key(|point| Reverse(point.completed_at_seconds));
-    let current = points.first()?.head_oid.as_str();
-    let previous =
-        points.iter().find(|point| point.head_oid != current).map(|point| point.head_oid.as_str());
+    let points = || checks.iter().flat_map(|check| check.duration_trend.iter());
+    let current = points().max_by_key(|point| point.completed_at_seconds)?.head_oid.as_str();
+    let previous = points()
+        .filter(|point| point.head_oid != current)
+        .max_by_key(|point| point.completed_at_seconds)
+        .map(|point| point.head_oid.as_str());
     Some((current, previous))
 }
 
 struct SlowPair<'a> {
     name: &'a str,
+    shown_seconds: u64,
+    shown_head: &'a str,
     current: Option<u64>,
     previous: Option<u64>,
 }
 
-fn longest(jobs: &[CiSlowJob], name: &str, head: Option<&str>) -> Option<u64> {
-    let head = head?;
-    jobs.iter()
-        .filter(|job| job.name == name && job.head_oid == head)
-        .map(|job| job.duration_seconds)
+fn longest_on<'a>(check: &'a CiCheckTrend, head: &'a str) -> Option<(u64, &'a str)> {
+    check
+        .duration_trend
+        .iter()
+        .filter(|point| point.head_oid == head)
+        .map(|point| point.duration_seconds)
         .max()
+        .map(|seconds| (seconds, head))
 }
 
-fn slow_pairs<'a>(
-    jobs: &'a [CiSlowJob],
-    current: &str,
-    previous: Option<&str>,
-) -> Vec<SlowPair<'a>> {
-    let names: BTreeSet<&str> = jobs
-        .iter()
-        .filter(|job| job.head_oid == current || Some(job.head_oid.as_str()) == previous)
-        .map(|job| job.name.as_str())
-        .collect();
-    let mut pairs: Vec<SlowPair<'a>> = names
-        .into_iter()
-        .map(|name| SlowPair {
-            name,
-            current: longest(jobs, name, Some(current)),
-            previous: longest(jobs, name, previous),
-        })
-        .collect();
-    pairs.sort_by_key(|pair| Reverse(pair.current.max(pair.previous)));
-    pairs
+fn slow_pair<'a>(
+    check: &'a CiCheckTrend,
+    current: &'a str,
+    previous: Option<&'a str>,
+) -> Option<SlowPair<'a>> {
+    let current_run = longest_on(check, current);
+    let previous_run = previous.and_then(|head| longest_on(check, head));
+    let (shown_seconds, shown_head) = current_run.or(previous_run)?;
+    Some(SlowPair {
+        name: &check.name,
+        shown_seconds,
+        shown_head,
+        current: current_run.map(|run| run.0),
+        previous: previous_run.map(|run| run.0),
+    })
+}
+
+fn axis_tick(seconds: u64) -> String {
+    if seconds >= SECONDS_PER_MINUTE {
+        format!("{}{}", seconds / SECONDS_PER_MINUTE, copy::CI_MINUTES_SUFFIX)
+    } else {
+        ci_seconds(seconds)
+    }
 }
 
 fn slow_section(
-    jobs: &[CiSlowJob],
+    checks: &[CiCheckTrend],
     current: &str,
     previous: Option<&str>,
 ) -> (Vec<CiSlowRow>, Vec<String>) {
-    let pairs = slow_pairs(jobs, current, previous);
+    let mut pairs: Vec<SlowPair> =
+        checks.iter().filter_map(|check| slow_pair(check, current, previous)).collect();
+    pairs.sort_by_key(|pair| (Reverse(pair.current.max(pair.previous)), pair.name));
     let peak =
         pairs.iter().flat_map(|pair| [pair.current, pair.previous]).flatten().fold(1, u64::max);
     let rows = pairs
         .iter()
-        .filter_map(|pair| {
-            let (seconds, head) =
-                pair.current.map(|seconds| (seconds, current)).or(pair.previous.zip(previous))?;
-            Some(CiSlowRow {
-                label: pair.name.to_owned(),
-                short_oid: short_oid(head),
-                current: pair.current.map_or(0.0, |seconds| fraction(seconds, peak)),
-                previous: pair.previous.map(|seconds| fraction(seconds, peak)),
-                duration: ci_seconds(seconds),
-            })
+        .map(|pair| CiSlowRow {
+            label: pair.name.to_owned(),
+            short_oid: short_oid(pair.shown_head),
+            current: pair.current.map(|seconds| fraction(seconds, peak)),
+            previous: pair.previous.map(|seconds| fraction(seconds, peak)),
+            duration: ci_seconds(pair.shown_seconds),
         })
         .collect();
-    let axis = (0..=AXIS_STEPS).map(|step| ci_seconds(peak * step / AXIS_STEPS)).collect();
+    let mut axis: Vec<String> =
+        (0..=AXIS_STEPS).map(|step| axis_tick(peak * step / AXIS_STEPS)).collect();
+    axis.dedup();
     (rows, axis)
 }
 
@@ -185,7 +181,7 @@ impl CiCard {
             .fold(1, u64::max);
         let heads = newest_heads(&report.checks);
         let (slow, axis) = heads.map_or((Vec::new(), Vec::new()), |(current, previous)| {
-            slow_section(&report.slowest_jobs, current, previous)
+            slow_section(&report.checks, current, previous)
         });
         Self {
             head: heads
@@ -201,9 +197,7 @@ impl CiCard {
 impl CiInsightsBody {
     pub fn from_insights(insights: CiInsights) -> Self {
         match insights {
-            CiInsights::Ready(report) => {
-                Self::Ready(CiInsightsReady { card: CiCard::build(&report), report })
-            }
+            CiInsights::Ready(report) => Self::Ready(CiCard::build(&report)),
             CiInsights::Unavailable { .. } => Self::Unavailable,
         }
     }

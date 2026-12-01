@@ -1,19 +1,17 @@
-use gpui::prelude::*;
-use gpui::{AnyElement, deferred};
+use gpui::AnyElement;
 
 use crate::atoms::{ActionHandler, action_click};
 use crate::copy;
 use crate::element_ids::FLOW_DECISION_CONFIRMATION;
 use crate::model::{FlowAction, FlowLibraryModel};
-use crate::organisms::{discard_confirmation, modal_frame};
-use crate::theme;
+use crate::organisms::{discard_confirmation, scrim_modal};
 
 pub fn flow_decision_confirmation(
     model: &FlowLibraryModel,
     on_action: &ActionHandler<FlowAction>,
 ) -> Option<AnyElement> {
     let (execution, decision) = model.runs().pending_decision()?;
-    let dialog = discard_confirmation(
+    Some(scrim_modal(discard_confirmation(
         FLOW_DECISION_CONFIRMATION,
         decision.label(),
         &execution.package.title,
@@ -21,10 +19,5 @@ pub fn flow_decision_confirmation(
         decision.label(),
         Box::new(action_click(on_action, FlowAction::ConfirmDecision)),
         Box::new(action_click(on_action, FlowAction::DismissDecision)),
-    );
-    Some(
-        deferred(modal_frame(dialog).bg(theme::MODAL_SCRIM.rgba()))
-            .with_priority(1)
-            .into_any_element(),
-    )
+    )))
 }

@@ -154,7 +154,9 @@ pub use management::{
     management_page, management_panel, management_toolbar,
 };
 pub use message_list::message_list;
-pub use modal_overlay::{FocusTrap, dismissable_overlay, modal_frame, modal_frame_sized};
+pub use modal_overlay::{
+    FocusTrap, dismissable_overlay, modal_frame, modal_frame_sized, scrim_modal,
+};
 pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};

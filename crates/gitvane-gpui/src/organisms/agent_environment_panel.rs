@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, deferred, div};
+use gpui::{AnyElement, Div, div};
 
 use crate::atoms::{ActionHandler, BadgeTone, ButtonKind, IconName, action_click, badge, button};
 use crate::copy;
@@ -7,81 +7,37 @@ use crate::element_ids::{
     AGENT_ENV_APPROVAL, AGENT_ENV_APPROVE_ID, AGENT_ENV_PANEL_SELECTOR, AGENT_ENV_PRUNE_ID,
     AGENT_ENV_REBUILD_ID, AGENT_ENV_REFRESH_ID,
 };
-use crate::model::{
-    AgentEnvironmentModel, ConsequenceView, EnvironmentAction, EnvironmentReady, EnvironmentView,
-    ManagementConfirmation,
-};
+use crate::model::{AgentEnvironmentModel, EnvironmentAction as Action, EnvironmentView};
 use crate::molecules::{
     centred_empty_state, inspector_field_row, inspector_mono_field_row, titled_section,
 };
-use crate::organisms::{consequence_confirmation, modal_frame};
+use crate::organisms::{consequence_confirmation, scrim_modal};
 use crate::theme;
 use gpui_base::v_flex;
 
-type Handler = ActionHandler<EnvironmentAction>;
+type Handler = ActionHandler<Action>;
 
 fn toolbar(model: &AgentEnvironmentModel, on_action: &Handler) -> Div {
-    let enabled = !model.busy();
     let buttons = [
-        (
-            ButtonKind::Secondary,
-            AGENT_ENV_REFRESH_ID,
-            copy::REFRESH,
-            enabled,
-            EnvironmentAction::Refresh,
-        ),
-        (
-            ButtonKind::Secondary,
-            AGENT_ENV_REBUILD_ID,
-            copy::AGENT_ENV_REBUILD,
-            enabled && model.configured(),
-            EnvironmentAction::Rebuild,
-        ),
-        (
-            ButtonKind::Danger,
-            AGENT_ENV_PRUNE_ID,
-            copy::AGENT_ENV_PRUNE,
-            enabled,
-            EnvironmentAction::Prune,
-        ),
+        (ButtonKind::Secondary, AGENT_ENV_REFRESH_ID, copy::REFRESH, Action::Refresh),
+        (ButtonKind::Secondary, AGENT_ENV_REBUILD_ID, copy::AGENT_ENV_REBUILD, Action::Rebuild),
+        (ButtonKind::Danger, AGENT_ENV_PRUNE_ID, copy::AGENT_ENV_PRUNE, Action::Prune),
     ];
-    div().flex().gap_2().children(buttons.map(|(kind, id, label, enabled, action)| {
-        button(kind, id, label, enabled, action_click(on_action, action))
+    div().flex().gap_2().children(buttons.map(|(kind, id, label, action)| {
+        button(kind, id, label, model.enabled(action), action_click(on_action, action))
     }))
 }
 
-fn hosts(model: &AgentEnvironmentModel, ready: &EnvironmentReady, on_action: &Handler) -> Div {
-    let tone = if ready.approved { BadgeTone::Success } else { BadgeTone::Warning };
-    let approve = ready.approvable.then(|| {
-        button(
-            ButtonKind::Primary,
-            AGENT_ENV_APPROVE_ID,
-            copy::CONSENT_APPROVE,
-            !model.busy(),
-            action_click(on_action, EnvironmentAction::RequestApproval),
-        )
-        .into_any_element()
+fn badges(model: &AgentEnvironmentModel, approved: bool, on_action: &Handler) -> Vec<AnyElement> {
+    let tone = if approved { BadgeTone::Success } else { BadgeTone::Warning };
+    let approve = model.approval_digest().map(|_| {
+        let enabled = model.enabled(Action::RequestApproval);
+        let click = action_click(on_action, Action::RequestApproval);
+        button(ButtonKind::Primary, AGENT_ENV_APPROVE_ID, copy::CONSENT_APPROVE, enabled, click)
+            .into_any_element()
     });
-    titled_section(
-        copy::AGENT_ENV_HOSTS_TITLE,
-        [badge(copy::agent_env_approval(ready.approved), tone).into_any_element()]
-            .into_iter()
-            .chain(approve),
-        ready.hosts.iter().map(|&(label, ref host)| inspector_mono_field_row(label, host.clone())),
-        copy::AGENT_ENV_NO_HOSTS,
-    )
-}
-
-fn ready_body(model: &AgentEnvironmentModel, ready: &EnvironmentReady, on_action: &Handler) -> Div {
-    v_flex()
-        .gap_2()
-        .children(
-            ready
-                .facts
-                .iter()
-                .map(|&(label, ref value)| inspector_field_row(label, value.clone(), None)),
-        )
-        .child(hosts(model, ready, on_action))
+    let state = badge(copy::agent_env_approval(approved), tone).into_any_element();
+    [state].into_iter().chain(approve).collect()
 }
 
 pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handler) -> AnyElement {
@@ -93,7 +49,17 @@ pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handle
             copy::AGENT_ENV_NOT_CONFIGURED,
             AGENT_ENV_PANEL_SELECTOR,
         ),
-        EnvironmentView::Ready(ready) => ready_body(model, &ready, on_action),
+        EnvironmentView::Ready { facts, hosts, approved } => v_flex()
+            .gap_2()
+            .children(
+                facts.into_iter().map(|(label, value)| inspector_field_row(label, value, None)),
+            )
+            .child(titled_section(
+                copy::AGENT_ENV_HOSTS_TITLE,
+                badges(model, approved, on_action),
+                hosts.into_iter().map(|(label, host)| inspector_mono_field_row(label, host)),
+                copy::AGENT_ENV_NO_HOSTS,
+            )),
     };
     v_flex()
         .debug_selector(|| AGENT_ENV_PANEL_SELECTOR.to_owned())
@@ -107,28 +73,12 @@ pub fn agent_environment_confirmation(
     model: &AgentEnvironmentModel,
     on_action: &Handler,
 ) -> Option<AnyElement> {
-    let (digest, lines) = model.pending_approval()?;
-    let text = ManagementConfirmation {
-        title: copy::AGENT_ENV_APPROVE_TITLE,
-        warning: copy::AGENT_ENV_APPROVE_WARNING,
-        confirm: copy::CONSENT_APPROVE,
-        subject: digest,
-    };
-    let consequence = ConsequenceView {
-        lines: lines.into_iter().map(SharedString::from).collect(),
-        blockers: Vec::new(),
-        confirmable: true,
-    };
-    let dialog = consequence_confirmation(
+    let (text, consequence) = model.pending_approval()?;
+    Some(scrim_modal(consequence_confirmation(
         AGENT_ENV_APPROVAL,
         &text,
         &consequence,
-        Box::new(action_click(on_action, EnvironmentAction::ConfirmApproval)),
-        Box::new(action_click(on_action, EnvironmentAction::DismissApproval)),
-    );
-    Some(
-        deferred(modal_frame(dialog).bg(theme::MODAL_SCRIM.rgba()))
-            .with_priority(1)
-            .into_any_element(),
-    )
+        Box::new(action_click(on_action, Action::ConfirmApproval)),
+        Box::new(action_click(on_action, Action::DismissApproval)),
+    )))
 }

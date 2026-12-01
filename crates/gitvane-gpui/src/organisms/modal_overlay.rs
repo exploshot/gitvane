@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    App, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, Window, div, px,
+    AnyElement, App, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, Window, deferred, div, px,
 };
 
 use crate::element_ids::KEY_ESCAPE;
@@ -14,6 +14,10 @@ fn backdrop() -> Div {
 
 pub fn modal_frame(content: Div) -> Div {
     modal_frame_sized(content, theme::CONFIRM_MODAL_WIDTH_PX)
+}
+
+pub fn scrim_modal(content: Div) -> AnyElement {
+    deferred(modal_frame(content).bg(theme::MODAL_SCRIM.rgba())).with_priority(1).into_any_element()
 }
 
 pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {

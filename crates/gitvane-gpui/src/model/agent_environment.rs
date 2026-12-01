@@ -1,9 +1,9 @@
 use shared_types::account_registry::AccountRegistry;
 use workspace_runtime::agent_environment::{AgentEnvironmentStatus, AgentHostApprovalStatus};
 
-use super::ManagedRow;
 use super::load_gate::{Begin, PanelGate};
 use super::managed::row;
+use super::{ConsequenceView, ManagedRow, ManagementConfirmation};
 use crate::copy;
 use crate::messages::escape_control;
 
@@ -21,38 +21,24 @@ pub enum EnvironmentAction {
     DismissApproval,
 }
 
-type HostRows = Vec<(&'static str, String)>;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EnvironmentReady {
-    pub facts: Vec<(&'static str, String)>,
-    pub hosts: HostRows,
-    pub approved: bool,
-    pub approvable: bool,
-}
+type Rows = Vec<(&'static str, String)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnvironmentView {
     Waiting,
     NotConfigured,
-    Ready(EnvironmentReady),
-}
-
-#[derive(Debug)]
-pub struct PoolSnapshot {
-    pub concurrency: usize,
-    pub rows: Vec<ManagedRow>,
+    Ready { facts: Rows, hosts: Rows, approved: bool },
 }
 
 #[derive(Debug, Default)]
 pub struct AgentEnvironmentModel {
     environment: PanelGate<(AgentEnvironmentStatus, AgentHostApprovalStatus), ()>,
-    pub pool: PanelGate<PoolSnapshot, ()>,
+    pub pool: PanelGate<(usize, Vec<ManagedRow>), ()>,
     busy: bool,
     approving: bool,
 }
 
-fn host_rows(approval: &AgentHostApprovalStatus) -> HostRows {
+fn host_rows(approval: &AgentHostApprovalStatus) -> Rows {
     let rows = |label, hosts: &[String]| {
         hosts.iter().map(|host| (label, escape_control(host))).collect::<Vec<_>>()
     };
@@ -104,7 +90,7 @@ impl AgentEnvironmentModel {
                 )
             })
             .collect();
-        self.pool.apply(Some(()), (), PoolSnapshot { concurrency, rows });
+        self.pool.apply(Some(()), (), (concurrency, rows));
     }
 
     pub fn fail_pool(&mut self) {
@@ -119,8 +105,9 @@ impl AgentEnvironmentModel {
         self.busy = busy;
     }
 
-    pub fn configured(&self) -> bool {
-        matches!(self.environment.ready(), Some((status, _)) if status.configured)
+    pub fn enabled(&self, action: EnvironmentAction) -> bool {
+        let configured = matches!(self.environment.ready(), Some((status, _)) if status.configured);
+        !self.busy() && (action != EnvironmentAction::Rebuild || configured)
     }
 
     pub fn request_approval(&mut self) {
@@ -138,14 +125,20 @@ impl AgentEnvironmentModel {
         }
     }
 
-    pub fn pending_approval(&self) -> Option<(String, Vec<String>)> {
-        let digest = self.approval_digest().filter(|_| self.approving)?;
+    pub fn pending_approval(&self) -> Option<(ManagementConfirmation, ConsequenceView)> {
+        let subject = self.approval_digest().filter(|_| self.approving)?;
         let (_, approval) = self.environment.ready()?;
         let lines = host_rows(approval)
             .iter()
-            .map(|(label, host)| copy::agent_env_host_line(label, host))
+            .map(|(label, host)| copy::agent_env_host_line(label, host).into())
             .collect();
-        Some((digest, lines))
+        let text = ManagementConfirmation {
+            title: copy::AGENT_ENV_APPROVE_TITLE,
+            warning: copy::AGENT_ENV_APPROVE_WARNING,
+            confirm: copy::CONSENT_APPROVE,
+            subject,
+        };
+        Some((text, ConsequenceView { lines, ..ConsequenceView::none() }))
     }
 
     pub fn environment_view(&self) -> EnvironmentView {
@@ -164,12 +157,8 @@ impl AgentEnvironmentModel {
                 if let Some(digest) = &approval.host_set_digest {
                     facts.push((copy::AGENT_ENV_FACT_DIGEST, escape_control(digest)));
                 }
-                EnvironmentView::Ready(EnvironmentReady {
-                    facts,
-                    hosts: host_rows(approval),
-                    approved: approval.approved,
-                    approvable: self.approval_digest().is_some(),
-                })
+                let (hosts, approved) = (host_rows(approval), approval.approved);
+                EnvironmentView::Ready { facts, hosts, approved }
             }
         }
     }

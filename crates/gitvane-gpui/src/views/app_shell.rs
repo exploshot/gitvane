@@ -435,6 +435,13 @@ impl AppShell {
         self.tabs.tabs().iter().filter_map(OpenRepository::view).cloned().collect()
     }
 
+    fn reload_pull_request_lists(&self, cx: &mut Context<Self>) {
+        for view in self.open_repository_views() {
+            view.update(cx, |view, cx| view.reload_repository_pull_requests(cx));
+        }
+        self.dashboard.read(cx).refresh();
+    }
+
     fn relink_open_repositories(&self, cx: &mut Context<Self>) {
         for view in self.open_repository_views() {
             view.update(cx, |view, cx| view.provider_accounts_changed(cx));
@@ -584,6 +591,7 @@ impl AppShell {
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, cx)
             }
+            ReviewEvent::PullRequestsResynced => this.reload_pull_request_lists(cx),
         })
         .detach();
         if let Err(error) = self.push_tab(TabBody::Review { key: review, view }, label) {

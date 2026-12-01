@@ -57,6 +57,7 @@ pub enum ReviewEvent {
     OpenRepository,
     OpenReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
+    PullRequestsResynced,
 }
 
 fn requires_linked_repository(error: &Error) -> bool {
@@ -1035,8 +1036,9 @@ impl ReviewView {
     fn resync_pull_requests(&mut self, repository: ProviderRepository, cx: &mut Context<Self>) {
         let syncing = self.runtime.sync_repository_pull_requests(repository);
         self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, |view, outcome, cx| {
-            if let Err(error) = outcome {
-                view.report(copy::REPO_PR_SYNC_FAILED, &error, cx);
+            match outcome {
+                Ok(_) => cx.emit(ReviewEvent::PullRequestsResynced),
+                Err(error) => view.report(copy::REPO_PR_SYNC_FAILED, &error, cx),
             }
         });
     }

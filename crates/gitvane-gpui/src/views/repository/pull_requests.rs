@@ -110,7 +110,7 @@ impl RepositoryView {
         self.spawn_repository_pull_requests_load(generation, auto_sync, cx);
     }
 
-    pub(super) fn reload_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
+    pub fn reload_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
         let generation = self.repository_pull_requests.begin_reload();
         self.spawn_repository_pull_requests_load(generation, false, cx);
     }

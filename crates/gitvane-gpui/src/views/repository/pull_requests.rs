@@ -9,7 +9,7 @@ use shared_types::{BranchRef, RefKind};
 
 use super::operations::push_failure;
 use super::{RepositoryEvent, RepositoryView};
-use crate::atoms::{SearchKey, search_key, typing_in_field};
+use crate::atoms::{SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REPO_PR_SEARCH_ID};
 use crate::jobs::retry_superseded;
@@ -18,7 +18,7 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     CardMove, EscapeStep, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect,
     PullRequestCommand, PullRequestKey, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositorySettingsTab, RepositorySubview, escape_step, sync_outcome,
+    RepositorySettingsTab, RepositorySubview, escape_step, near_end, sync_outcome,
 };
 use crate::organisms::{
     PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
@@ -26,6 +26,7 @@ use crate::organisms::{
     repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
+use crate::theme;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 
 impl RepositoryView {
@@ -41,7 +42,6 @@ impl RepositoryView {
                     self.sync_repository_pull_requests(repository, cx);
                 }
             }
-            RepositoryPullRequestsAction::LoadMore => self.load_more_repository_pull_requests(cx),
             RepositoryPullRequestsAction::Select(number) => {
                 if let Some((repository, number)) = self.repository_pull_requests.select(number) {
                     self.load_ci_insights(repository, number, cx);
@@ -177,7 +177,13 @@ impl RepositoryView {
         }
     }
 
-    fn load_more_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_more_pull_requests_when_scrolled(&mut self, cx: &mut Context<Self>) {
+        let total = self.repository_pull_requests.visible_count();
+        let window = scrolled_rows(&self.pull_requests_scroll, total, theme::REPO_PR_ROW_HEIGHT_PX);
+        let viewport = viewport_rows(&self.pull_requests_scroll, theme::REPO_PR_ROW_HEIGHT_PX);
+        if !near_end(total, window.end, viewport) {
+            return;
+        }
         if let Some(next) = self.repository_pull_requests.begin_load_more() {
             self.spawn_repository_pull_requests_page(next, cx);
         }

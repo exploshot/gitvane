@@ -242,6 +242,10 @@ impl LinkedView {
         self.rows.iter().find(|row| row.number == number)
     }
 
+    pub fn visible_count(&self, filter: &PullRequestFilter) -> usize {
+        self.rows.iter().filter(|row| filter.matches(row)).count()
+    }
+
     pub fn visible(&self, filter: &PullRequestFilter) -> Vec<&PullRequestRowView> {
         let mut rows: Vec<&PullRequestRowView> =
             self.rows.iter().filter(|row| filter.matches(row)).collect();
@@ -270,7 +274,6 @@ pub enum RepositoryPullRequestsBody {
 pub enum RepositoryPullRequestsAction {
     Refresh,
     Sync,
-    LoadMore,
     Select(u64),
     RefreshCi,
     EditLocal(LocalPullRequestField, String),
@@ -332,6 +335,7 @@ pub struct RepositoryPullRequestsModel {
     sync_wanted: bool,
     sync_backoff: bool,
     search_pages_left: u32,
+    page_failed: bool,
     resync: bool,
     selected: Option<u64>,
     ci: Option<CiInsightsBody>,
@@ -387,6 +391,7 @@ impl RepositoryPullRequestsModel {
             self.state_views.insert(previous_state, previous);
             self.selected = None;
             self.ci = None;
+            self.page_failed = false;
         }
         changed
     }
@@ -552,6 +557,7 @@ impl RepositoryPullRequestsModel {
         self.sync_wanted = false;
         self.sync_backoff = false;
         self.search_pages_left = 0;
+        self.page_failed = false;
         self.resync = false;
         self.deselect();
         self.filter = PullRequestFilter::default();
@@ -589,6 +595,7 @@ impl RepositoryPullRequestsModel {
             return Ok(());
         }
         self.loading = false;
+        self.page_failed = false;
         self.repository = None;
         self.sync_wanted = false;
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
@@ -662,7 +669,7 @@ impl RepositoryPullRequestsModel {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body else {
             return None;
         };
-        if !view.has_more || view.paging || view.loading {
+        if !view.has_more || view.paging || view.loading || self.page_failed {
             return None;
         }
         view.paging = true;
@@ -687,6 +694,14 @@ impl RepositoryPullRequestsModel {
             (self.gate.admits(generation), &mut self.body)
         {
             view.paging = false;
+            self.page_failed = true;
+        }
+    }
+
+    pub fn visible_count(&self) -> usize {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => view.visible_count(&self.filter),
+            _ => 0,
         }
     }
 

@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Deferred, Div, ElementId, FocusHandle, MouseDownEvent, Pixels,
-    Point, Stateful, Window, anchored, canvas, deferred, div, point, px,
+    Anchor, AnyElement, App, Bounds, Deferred, Div, ElementId, FocusHandle, MouseButton,
+    MouseDownEvent, Pixels, Point, Stateful, Window, anchored, canvas, deferred, div, point, px,
 };
 
 use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
@@ -98,7 +98,6 @@ pub fn dropdown_host(
     align: DropdownAlign,
     on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let id = id.into();
     let open = panel.is_some();
     let focus = Rc::new(RefCell::new(None));
     let (anchor, edge, gap_px) = match align {
@@ -124,8 +123,8 @@ pub fn dropdown_host(
     });
     let dismiss = Rc::new(on_dismiss);
     let dismiss_on_escape = Rc::clone(&dismiss);
-    let trigger =
-        TriggerFocus { key: id, slot: Rc::clone(&focus), trigger: trigger.into_any_element() };
+    let slot = Rc::clone(&focus);
+    let trigger = TriggerFocus { key: id.into(), slot, trigger: trigger.into_any_element() };
     div()
         .relative()
         .flex_none()
@@ -138,11 +137,7 @@ pub fn dropdown_host(
             .on_key_down(move |event, window, cx| {
                 if event.keystroke.key == KEY_ESCAPE {
                     dismiss_on_escape(&MouseDownEvent::default(), window, cx);
-                    if let Some(handle) = focus.borrow().as_ref() {
-                        if !handle.contains_focused(window, cx) {
-                            window.focus(handle, cx);
-                        }
-                    }
+                    focus.borrow().iter().for_each(|handle| focus_handle(handle, window, cx));
                     cx.stop_propagation();
                 }
             })
@@ -163,7 +158,16 @@ impl RenderOnce for TriggerFocus {
         let handle =
             window.use_keyed_state(self.key, cx, |_, cx| cx.focus_handle()).read(cx).clone();
         *self.slot.borrow_mut() = Some(handle.clone());
-        div().track_focus(&handle).child(self.trigger)
+        div()
+            .track_focus(&handle)
+            .on_mouse_up(MouseButton::Left, move |_, window, cx| focus_handle(&handle, window, cx))
+            .child(self.trigger)
+    }
+}
+
+fn focus_handle(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if !handle.contains_focused(window, cx) {
+        window.focus(handle, cx);
     }
 }
 

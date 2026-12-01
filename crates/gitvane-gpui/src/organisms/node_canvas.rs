@@ -48,6 +48,7 @@ pub enum CanvasAction {
     ToggleFold(usize),
     ToggleHunk(usize),
     ToggleReviewed(usize),
+    ToggleReviewedFold(usize),
     RevealNotes(usize),
     Comment { unit: usize, line: usize },
     Resize { unit: usize, edge: CardEdge, at: Point2 },
@@ -317,8 +318,9 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     Rc::new(move |line, cx| handler(CanvasAction::Comment { unit, line }, cx));
                 comment
             });
-            let lines = constellation?
-                .detailed(unit, level, session.selected())
+            let folded = constellation?.folded(unit)
+                && constellation?.detailed(unit, level, session.selected());
+            let lines = (constellation?.detailed(unit, level, session.selected()) && !folded)
                 .then(|| (props.hunks)(unit))
                 .flatten();
             Some(
@@ -331,10 +333,15 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     rect,
                     fold,
                     lines,
+                    folded,
                     hunk_open: constellation?.hunk_open(unit),
                     actions: CardActions {
                         toggle_hunk: card_action(on_action, CanvasAction::ToggleHunk(unit)),
                         toggle_reviewed: card_action(on_action, CanvasAction::ToggleReviewed(unit)),
+                        toggle_reviewed_fold: card_action(
+                            on_action,
+                            CanvasAction::ToggleReviewedFold(unit),
+                        ),
                         reveal_notes: card_action(on_action, CanvasAction::RevealNotes(unit)),
                         reset_size: card_action(on_action, CanvasAction::ResetSize(unit)),
                         resize: resize_action(on_action, props.bounds, unit),

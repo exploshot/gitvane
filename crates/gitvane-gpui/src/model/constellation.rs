@@ -148,6 +148,8 @@ pub struct Constellation {
     walk: HunkWalk,
     expanded: Vec<bool>,
     open_hunks: HashSet<usize>,
+    reviewed: HashSet<usize>,
+    reviewed_open: HashSet<usize>,
     card_rows: HashMap<usize, CardRows>,
     sizes: HashMap<usize, Point2>,
     drawable: HashSet<String>,
@@ -402,6 +404,37 @@ impl Constellation {
         self.sizes.remove(&unit).is_some()
     }
 
+    pub fn is_reviewed(&self, unit: usize) -> bool {
+        self.reviewed.contains(&unit)
+    }
+
+    pub fn folded(&self, unit: usize) -> bool {
+        self.is_reviewed(unit) && !self.reviewed_open.contains(&unit)
+    }
+
+    pub fn set_reviewed(&mut self, units: HashSet<usize>) -> bool {
+        let changed = self.reviewed != units;
+        self.reviewed_open.retain(|unit| units.contains(unit));
+        self.reviewed = units;
+        changed
+    }
+
+    pub fn toggle_reviewed_fold(&mut self, unit: usize) -> bool {
+        if !self.is_reviewed(unit) {
+            return false;
+        }
+        if !self.reviewed_open.remove(&unit) {
+            self.reviewed_open.insert(unit);
+        }
+        true
+    }
+
+    fn unfold_reviewed(&mut self, unit: usize) {
+        if self.is_reviewed(unit) {
+            self.reviewed_open.insert(unit);
+        }
+    }
+
     pub fn toggle_hunk(&mut self, unit: usize) {
         if !self.open_hunks.remove(&unit) {
             self.open_hunks.insert(unit);
@@ -428,6 +461,10 @@ impl Constellation {
                 DetailLevel::Mid => CARD_MID,
                 _ => CARD_FAR,
             };
+        }
+        if self.folded(unit) {
+            let width = self.sizes.get(&unit).map_or(CARD_NEAR_WIDTH_PX, |size| size.0);
+            return (width, NEAR_HEADER_PX);
         }
         if let Some(size) = self.sizes.get(&unit) {
             return *size;
@@ -979,6 +1016,14 @@ impl ConstellationSession {
         self.update_ready(|constellation| constellation.reset_card_size(unit));
     }
 
+    pub fn set_reviewed(&mut self, units: HashSet<usize>) {
+        self.update_ready(|constellation| constellation.set_reviewed(units));
+    }
+
+    pub fn toggle_reviewed_fold(&mut self, unit: usize) {
+        self.update_ready(|constellation| constellation.toggle_reviewed_fold(unit));
+    }
+
     fn resize_card(&mut self, unit: usize, size: Point2) {
         let max = self.viewport.size;
         let size = (size.0.min(max.0).max(CARD_MIN_SIZE.0), size.1.min(max.1).max(CARD_MIN_SIZE.1));
@@ -1082,6 +1127,9 @@ impl ConstellationSession {
             && !constellation.hunk_open(unit)
         {
             constellation.toggle_hunk(unit);
+        }
+        if let AnalysisState::Ready(constellation) = &mut self.state {
+            constellation.unfold_reviewed(unit);
         }
         self.zoom = self.zoom.max(ZOOM_MID);
         self.select(unit);

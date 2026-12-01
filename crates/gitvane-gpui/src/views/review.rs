@@ -941,6 +941,7 @@ impl ReviewView {
             CanvasAction::ToggleFold(unit) => self.constellation.toggle_fold(unit),
             CanvasAction::ToggleHunk(unit) => self.constellation.toggle_hunk(unit),
             CanvasAction::ToggleReviewed(unit) => self.toggle_card_reviewed(unit, cx),
+            CanvasAction::ToggleReviewedFold(unit) => self.constellation.toggle_reviewed_fold(unit),
             CanvasAction::RevealNotes(unit) => self.constellation.reveal_notes(unit),
             CanvasAction::Comment { unit, line } => self.comment_on_card(unit, line, cx),
             CanvasAction::Resize { unit, edge, at } => {
@@ -1769,6 +1770,16 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.canvas_action(action, cx))
             })
         };
+        let reviewed_units: HashSet<usize> = self
+            .constellation
+            .constellation()
+            .filter(|_| self.model.marks_available())
+            .into_iter()
+            .flat_map(|constellation| constellation.nodes().iter().enumerate())
+            .filter(|(_, node)| self.model.marks().progress(&node.nodes).complete())
+            .map(|(unit, _)| unit)
+            .collect();
+        self.constellation.set_reviewed(reviewed_units);
         let (level, selected) = (self.constellation.level(), self.constellation.selected());
         let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, Vec<DiffLine>>) = self
             .constellation

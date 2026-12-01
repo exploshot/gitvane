@@ -49,6 +49,7 @@ pub struct CardActions {
     pub reset_size: Rc<dyn Fn(&mut App)>,
     pub toggle_hunk: Rc<dyn Fn(&mut App)>,
     pub toggle_reviewed: Rc<dyn Fn(&mut App)>,
+    pub toggle_reviewed_fold: Rc<dyn Fn(&mut App)>,
     pub reveal_notes: Rc<dyn Fn(&mut App)>,
     pub comment: Option<LineComment>,
 }
@@ -62,6 +63,7 @@ pub struct ConstellationCard<'a> {
     pub rect: Rect,
     pub fold: Option<CardFold>,
     pub lines: Option<&'a [DiffLine]>,
+    pub folded: bool,
     pub hunk_open: bool,
     pub actions: CardActions,
 }
@@ -185,12 +187,26 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
 }
 
 fn fold_chip(fold: &CardFold) -> Div {
-    let toggle = Rc::clone(&fold.on_toggle);
     let label = if fold.view.expanded {
         copy::CONSTELLATION_FOLD_OPEN.to_owned()
     } else {
         copy::constellation_fold_closed(fold.view.hunks)
     };
+    toggle_chip(label, Rc::clone(&fold.on_toggle))
+}
+
+fn reviewed_fold_chip(props: &ConstellationCard<'_>) -> Option<Div> {
+    (reviewed(props) && (props.lines.is_some() || props.folded)).then(|| {
+        let label = if props.folded {
+            copy::CONSTELLATION_REVIEWED_EXPAND
+        } else {
+            copy::CONSTELLATION_FOLD_OPEN
+        };
+        toggle_chip(label.to_owned(), Rc::clone(&props.actions.toggle_reviewed_fold))
+    })
+}
+
+fn toggle_chip(label: String, toggle: Rc<dyn Fn(&mut App)>) -> Div {
     meta_text(div())
         .text_color(rgb(theme::palette().accent))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
@@ -206,7 +222,9 @@ fn meta_text(text: Div) -> Div {
 
 fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
     props.review.progress?;
-    props.lines?;
+    if props.lines.is_none() && !props.folded {
+        return None;
+    }
     let action = Rc::clone(&props.actions.toggle_reviewed);
     Some(
         review_mark_toggle(
@@ -281,7 +299,8 @@ fn body(props: &ConstellationCard<'_>) -> Div {
                 .then(|| SharedString::from(copy::constellation_linked(node.nodes.len()))),
         )
         .children(notes_mark(props))
-        .children(props.fold.as_ref().map(fold_chip));
+        .children(props.fold.as_ref().map(fold_chip))
+        .children(reviewed_fold_chip(props));
     v_flex()
         .gap(px(theme::CANVAS_CARD_GAP_PX))
         .flex_1()

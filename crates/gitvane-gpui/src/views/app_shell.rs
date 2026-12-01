@@ -26,11 +26,11 @@ use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
     RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
-    RepositoryShortcut, RepositorySurface, RepositoryTarget, ReviewMode, ReviewTarget, RunDraft,
-    SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
-    SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect,
-    TabStatus, palette_entries, repository_display, shell_entries, unavailable_line,
-    unavailable_reason,
+    RepositoryShortcut, RepositorySurface, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget,
+    RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation,
+    ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey,
+    TabModel, TabRect, TabStatus, palette_entries, repository_display, shell_entries,
+    unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -77,21 +77,24 @@ const LOCAL_REVIEW_SURFACE_PREFIX: &str = "localReview:";
 const TAB_ID_PREFIX: &str = "tab-";
 
 enum ReviewOrigin {
-    Tab(PathBuf),
+    Tab(TabKey),
     Page(ShellPage),
 }
 
 enum TabContent {
     Open(Entity<RepositoryView>),
-    Review(Entity<ReviewView>),
     Deferred,
     Restoring,
     Unavailable(Option<RepositoryUnavailableReason>, Option<SharedString>),
 }
 
+enum TabBody {
+    Repository { path: PathBuf, content: TabContent },
+    Review { key: ReviewKey, view: Entity<ReviewView> },
+}
+
 struct OpenRepository {
-    content: TabContent,
-    path: PathBuf,
+    body: TabBody,
     reconnect: Option<String>,
     label: SharedString,
     id: String,
@@ -108,11 +111,13 @@ fn tab_status(
     health: &RemoteHealthBoard,
     mut observe: impl FnMut(&str, &Result<String, Error>),
 ) -> TabStatus {
-    let status = match open.content {
+    let TabBody::Repository { path, content } = &open.body else {
+        return TabStatus::Review;
+    };
+    let status = match content {
         TabContent::Restoring => TabStatus::Restoring,
         TabContent::Unavailable(..) => TabStatus::Unavailable,
-        TabContent::Review(_) => TabStatus::Review,
-        TabContent::Open(_) | TabContent::Deferred => TabStatus::for_path(&open.path, |endpoint| {
+        TabContent::Open(_) | TabContent::Deferred => TabStatus::for_path(path, |endpoint| {
             let host = match remote {
                 Some(remote) => remote.host_name(endpoint),
                 None => Err(Error::RemoteSessionUnavailable),
@@ -121,7 +126,7 @@ fn tab_status(
             host
         }),
     };
-    status.observed(health.health(&open.path))
+    status.observed(health.health(path))
 }
 
 fn shown_repository(
@@ -144,28 +149,49 @@ fn shown_repository(
 }
 
 impl OpenRepository {
-    fn reopen_uri(&self) -> String {
-        self.reconnect.as_ref().map_or_else(|| self.path.display().to_string(), Clone::clone)
+    fn reopen_uri(&self, path: &Path) -> String {
+        match &self.reconnect {
+            Some(uri) => uri.clone(),
+            None => path.display().to_string(),
+        }
+    }
+
+    fn path(&self) -> Option<&Path> {
+        match &self.body {
+            TabBody::Repository { path, .. } => Some(path),
+            TabBody::Review { .. } => None,
+        }
     }
 
     fn view(&self) -> Option<&Entity<RepositoryView>> {
-        match &self.content {
-            TabContent::Open(view) => Some(view),
+        match &self.body {
+            TabBody::Repository { content: TabContent::Open(view), .. } => Some(view),
             _ => None,
         }
     }
 
     fn review(&self) -> Option<&Entity<ReviewView>> {
-        match &self.content {
-            TabContent::Review(review) => Some(review),
-            _ => None,
+        match &self.body {
+            TabBody::Review { view, .. } => Some(view),
+            TabBody::Repository { .. } => None,
         }
     }
 }
 
 impl TabEntry for OpenRepository {
-    fn path(&self) -> &Path {
-        &self.path
+    fn key(&self) -> TabKey {
+        match &self.body {
+            TabBody::Repository { path, .. } => TabKey::Repository(path.clone()),
+            TabBody::Review { key, .. } => TabKey::Review(key.clone()),
+        }
+    }
+
+    fn is(&self, key: &TabKey) -> bool {
+        match (&self.body, key) {
+            (TabBody::Repository { path, .. }, TabKey::Repository(other)) => path == other,
+            (TabBody::Review { key, .. }, TabKey::Review(other)) => key == other,
+            _ => false,
+        }
     }
 }
 
@@ -184,7 +210,7 @@ pub struct AppShell {
     foreign: Vec<(usize, WorkspaceTab)>,
     foreign_active: Option<String>,
     last_repository: Option<PathBuf>,
-    review_origins: HashMap<PathBuf, ReviewOrigin>,
+    review_origins: HashMap<TabKey, ReviewOrigin>,
     session_save_failed: bool,
     window_observers: Option<(Subscription, Subscription, Subscription)>,
     drafts: Rc<RefCell<CommitDrafts>>,
@@ -526,12 +552,12 @@ impl AppShell {
     }
 
     fn open_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
-        let path = target.tab_key();
-        let origin = self.review_origin(&path);
-        if let Some(index) = self.tabs.index_of(&path) {
-            if let Some(origin) = origin {
-                self.review_origins.insert(path, origin);
-            }
+        let review = target.key();
+        let key = TabKey::Review(review.clone());
+        if let Some(origin) = self.review_origin(&key) {
+            self.review_origins.insert(key.clone(), origin);
+        }
+        if let Some(index) = self.tabs.index_of(&key) {
             return self.select_tab(index, cx);
         }
         let Some(runtime) = self.repository_runtime.clone() else {
@@ -542,10 +568,6 @@ impl AppShell {
         let messages = self.messages.clone();
         let label = SharedString::from(target.footer_label());
         let view = cx.new(|cx| ReviewView::new(runtime, target, messages, jobs, cx));
-        let key = path.clone();
-        if let Some(origin) = origin {
-            self.review_origins.insert(path.clone(), origin);
-        }
         cx.subscribe(&view, move |this, _, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => {
                 this.close_tab_for(&key, cx);
@@ -565,7 +587,7 @@ impl AppShell {
             }
         })
         .detach();
-        if let Err(error) = self.push_tab(TabContent::Review(view), path, label) {
+        if let Err(error) = self.push_tab(TabBody::Review { key: review, view }, label) {
             return self.report(copy::REVIEW_LOAD_FAILED, error, cx);
         }
         self.select_page(ShellPage::Workspace, cx);
@@ -576,7 +598,8 @@ impl AppShell {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
-        let tabs = self.tabs.tabs().iter().map(|tab| tab.path.clone()).collect();
+        let tabs =
+            self.tabs.tabs().iter().filter_map(|tab| tab.path().map(Path::to_path_buf)).collect();
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let resolving = runtime.review_preview_tab(linked, tabs);
@@ -597,7 +620,7 @@ impl AppShell {
     }
 
     fn open_preview_tab(&mut self, path: &Path, number: u64, cx: &mut Context<Self>) {
-        let Some(index) = self.tabs.index_of(path) else {
+        let Some(index) = self.tabs.index_of_path(path) else {
             return self.messages.update(cx, |messages, cx| {
                 messages.push(copy::REVIEW_PREVIEW_REPOSITORY_CLOSED, None, cx)
             });
@@ -681,7 +704,9 @@ impl AppShell {
                 path.display().to_string(),
                 move |cx| {
                     if let Some(shell) = shell.upgrade() {
-                        shell.update(cx, |shell, cx| shell.close_tab_for(&path, cx));
+                        shell.update(cx, |shell, cx| {
+                            shell.close_tab_for(&TabKey::Repository(path), cx)
+                        });
                     }
                 },
                 cx,
@@ -689,8 +714,8 @@ impl AppShell {
         });
     }
 
-    fn close_tab_for(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if let Some(index) = self.tabs.index_of(path) {
+    fn close_tab_for(&mut self, key: &TabKey, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.index_of(key) {
             self.close_tab(index, cx);
         }
     }
@@ -746,8 +771,8 @@ impl AppShell {
 
     fn show_tabs(&mut self, cx: &mut Context<Self>) {
         self.tab_drag = None;
-        self.last_repository = self.shown_repository().map(|open| open.path.clone());
-        let open = self.repository_tabs().map(|tab| tab.path.clone()).collect();
+        self.last_repository = self.shown_repository().map(|(_, path)| path.to_path_buf());
+        let open = self.repository_tabs().map(|(_, path)| path.to_path_buf()).collect();
         self.dashboard.update(cx, |dashboard, cx| dashboard.set_open_tabs(open, cx));
         self.sync_agent_repositories(cx);
         self.report_host_lookups(cx);
@@ -756,22 +781,22 @@ impl AppShell {
         self.show_page(cx);
     }
 
-    fn review_origin(&self, key: &Path) -> Option<ReviewOrigin> {
+    fn review_origin(&self, key: &TabKey) -> Option<ReviewOrigin> {
         if self.navigation.page() != ShellPage::Workspace {
             return Some(ReviewOrigin::Page(self.navigation.page()));
         }
-        let active = self.tabs.active().filter(|open| open.path != key)?;
-        Some(ReviewOrigin::Tab(active.path.clone()))
+        let active = self.tabs.active().map(TabEntry::key).filter(|active| active != key)?;
+        Some(ReviewOrigin::Tab(active))
     }
 
-    fn repository_tabs(&self) -> impl Iterator<Item = &OpenRepository> {
-        self.tabs.tabs().iter().filter(|tab| tab.review().is_none())
+    fn repository_tabs(&self) -> impl Iterator<Item = (&OpenRepository, &Path)> {
+        self.tabs.tabs().iter().filter_map(|tab| tab.path().map(|path| (tab, path)))
     }
 
-    fn shown_repository(&self) -> Option<&OpenRepository> {
-        let last = self.last_repository.as_ref();
-        let active = self.tabs.active().filter(|open| open.review().is_none());
-        active.or_else(|| self.repository_tabs().find(|tab| Some(&tab.path) == last))
+    fn shown_repository(&self) -> Option<(&OpenRepository, &Path)> {
+        let last = self.last_repository.as_deref();
+        let active = self.tabs.active().and_then(|open| open.path().map(|path| (open, path)));
+        active.or_else(|| self.repository_tabs().find(|(_, path)| Some(*path) == last))
     }
 
     fn sync_agent_repositories(&mut self, cx: &mut Context<Self>) {
@@ -780,9 +805,12 @@ impl AppShell {
         };
         let choices = self
             .repository_tabs()
-            .map(|tab| RepositoryChoice { path: tab.path.clone(), label: tab.label.to_string() })
+            .map(|(tab, path)| RepositoryChoice {
+                path: path.to_path_buf(),
+                label: tab.label.to_string(),
+            })
             .collect();
-        let active = self.shown_repository().map(|tab| tab.path.clone());
+        let active = self.shown_repository().map(|(_, path)| path.to_path_buf());
         agents.update(cx, |view, cx| view.set_repositories(choices, active.as_deref(), cx));
     }
 
@@ -790,19 +818,21 @@ impl AppShell {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
-        let Some(open) =
-            self.tabs.active().filter(|open| matches!(open.content, TabContent::Deferred))
+        let Some(TabBody::Repository { path, content: TabContent::Deferred }) =
+            self.tabs.active().map(|open| &open.body)
         else {
             return;
         };
-        let path = open.path.clone();
+        let path = path.clone();
         let display = match repository_display(&path, runtime.remote().map(|remote| &**remote)) {
             Ok(display) => display,
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
         let view = self.build_view(runtime, path, display, cx);
-        if let Some(open) = self.tabs.active_mut() {
-            open.content = TabContent::Open(view);
+        if let Some(TabBody::Repository { content, .. }) =
+            self.tabs.active_mut().map(|open| &mut open.body)
+        {
+            *content = TabContent::Open(view);
         }
     }
 
@@ -837,16 +867,10 @@ impl AppShell {
         });
     }
 
-    fn push_tab(
-        &mut self,
-        content: TabContent,
-        path: PathBuf,
-        label: SharedString,
-    ) -> Result<(), Error> {
+    fn push_tab(&mut self, body: TabBody, label: SharedString) -> Result<(), Error> {
         let surface = WORKSPACE_TAB_SURFACE.to_owned();
-        self.fresh_tab_id().map(|id| {
-            self.tabs.open(OpenRepository { content, path, reconnect: None, label, id, surface })
-        })
+        self.fresh_tab_id()
+            .map(|id| self.tabs.open(OpenRepository { body, reconnect: None, label, id, surface }))
     }
 
     fn fresh_tab_id(&self) -> Result<String, Error> {
@@ -867,20 +891,20 @@ impl AppShell {
     fn session_snapshot(&self) -> Result<WorkspaceSession, Error> {
         let mut tabs = self
             .repository_tabs()
-            .map(|open| {
+            .map(|(open, path)| {
                 Ok(WorkspaceTab {
                     id: open.id.clone(),
                     title: open.label.to_string(),
                     repository_path: Some(match &open.reconnect {
                         Some(reconnect) => reconnect.clone(),
-                        None => path_text(&open.path)?.to_owned(),
+                        None => path_text(path)?.to_owned(),
                     }),
                     surface: open.surface.clone(),
                     review: None,
                 })
             })
             .collect::<Result<Vec<_>, Error>>()?;
-        let shown_active = self.shown_repository().map(|open| open.id.clone());
+        let shown_active = self.shown_repository().map(|(open, _)| open.id.clone());
         for (position, tab) in &self.foreign {
             tabs.insert((*position).min(tabs.len()), tab.clone());
         }
@@ -948,17 +972,19 @@ impl AppShell {
             }
         };
         let mut failures = Vec::new();
-        for open in
-            self.tabs.iter_mut().filter(|open| matches!(open.content, TabContent::Restoring))
-        {
-            open.content = match granted.then(|| runtime.common_directory(&open.path)) {
-                Some(Ok(_)) => TabContent::Deferred,
-                Some(Err(error)) => {
-                    failures.push(format!("{}: {error}", open.path.display()));
-                    TabContent::Unavailable(unavailable_reason(&error), None)
-                }
-                None => TabContent::Unavailable(None, None),
-            };
+        for open in self.tabs.iter_mut() {
+            if let TabBody::Repository { path, content } = &mut open.body
+                && matches!(content, TabContent::Restoring)
+            {
+                *content = match granted.then(|| runtime.common_directory(path)) {
+                    Some(Ok(_)) => TabContent::Deferred,
+                    Some(Err(error)) => {
+                        failures.push(format!("{}: {error}", path.display()));
+                        TabContent::Unavailable(unavailable_reason(&error), None)
+                    }
+                    None => TabContent::Unavailable(None, None),
+                };
+            }
         }
         if !failures.is_empty() {
             self.report_lines(copy::TAB_RESTORE_UNAVAILABLE, &failures, cx);
@@ -983,14 +1009,13 @@ impl AppShell {
                     None
                 }
             };
-            match shown.filter(|(path, _)| self.tabs.index_of(path).is_none()) {
+            match shown.filter(|(path, _)| self.tabs.index_of_path(path).is_none()) {
                 Some((path, label)) => {
                     if active_id.as_deref() == Some(tab.id.as_str()) {
                         active_shown = Some(self.tabs.len());
                     }
                     self.tabs.open(OpenRepository {
-                        content: TabContent::Restoring,
-                        path,
+                        body: TabBody::Repository { path, content: TabContent::Restoring },
                         reconnect: None,
                         label,
                         id: tab.id,
@@ -1454,7 +1479,7 @@ impl AppShell {
     }
 
     fn open_path(&self) -> Option<&Path> {
-        self.tabs.active().filter(|open| open.view().is_some()).map(|open| open.path.as_path())
+        self.tabs.active().filter(|open| open.view().is_some()).and_then(OpenRepository::path)
     }
 
     fn sync_dashboard_refresh(&self, cx: &Context<Self>) {
@@ -1542,7 +1567,7 @@ impl AppShell {
     ) {
         let child = self
             .tabs
-            .index_of(path)
+            .index_of_path(path)
             .and_then(|index| self.tabs.get(index))
             .and_then(OpenRepository::view)
             .cloned();
@@ -1568,8 +1593,14 @@ impl AppShell {
 
     fn set_reopen_failure(&mut self, uri: &str, detail: Option<String>) {
         let failure = detail.map(SharedString::from);
-        for open in self.tabs.iter_mut().filter(|open| open.reopen_uri() == uri) {
-            if let TabContent::Unavailable(_, slot) = &mut open.content {
+        for open in self
+            .tabs
+            .iter_mut()
+            .filter(|open| open.path().is_some_and(|path| open.reopen_uri(path) == uri))
+        {
+            if let TabBody::Repository { content: TabContent::Unavailable(_, slot), .. } =
+                &mut open.body
+            {
                 slot.clone_from(&failure);
             }
         }
@@ -1581,9 +1612,9 @@ impl AppShell {
         }
         let uri = self
             .tabs
-            .index_of(&path)
+            .index_of_path(&path)
             .and_then(|index| self.tabs.get(index))
-            .map_or_else(|| path.display().to_string(), OpenRepository::reopen_uri);
+            .map_or_else(|| path.display().to_string(), |open| open.reopen_uri(&path));
         match remote_recent_target(&uri) {
             Ok(RemoteRecentTarget::Reconnectable(_)) => {
                 self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
@@ -1609,29 +1640,32 @@ impl AppShell {
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
         let stale = |open: &OpenRepository| {
-            matches!(open.content, TabContent::Unavailable(..))
-                && open
-                    .path
-                    .to_str()
-                    .map(remote_recent_target)
-                    .is_some_and(|target| matches!(target, Ok(RemoteRecentTarget::Session)))
-                && *open.label == *name
+            matches!(
+                &open.body,
+                TabBody::Repository { path, content: TabContent::Unavailable(..) }
+                    if path
+                        .to_str()
+                        .map(remote_recent_target)
+                        .is_some_and(|target| matches!(target, Ok(RemoteRecentTarget::Session)))
+            ) && *open.label == *name
         };
         let replaced = self.tabs.tabs().iter().position(|open| {
             open.reconnect.as_deref() == Some(reconnect.as_str())
-                || open.path.to_str() == Some(reconnect.as_str())
+                || open.path().and_then(Path::to_str) == Some(reconnect.as_str())
                 || stale(open)
         });
-        let occupied = self.tabs.index_of(&endpoint).is_some();
+        let occupied = self.tabs.index_of_path(&endpoint).is_some();
         if let Some(index) = replaced.filter(|_| !occupied) {
             self.retire_tab_messages(index, cx);
             if let Some(open) = self.tabs.get_mut(index) {
-                open.path = endpoint.clone();
-                open.content = TabContent::Deferred;
+                open.body =
+                    TabBody::Repository { path: endpoint.clone(), content: TabContent::Deferred };
             }
         }
         self.open_repository(endpoint.clone(), cx);
-        if let Some(open) = self.tabs.iter_mut().find(|open| open.path == endpoint) {
+        if let Some(open) =
+            self.tabs.iter_mut().find(|open| open.path() == Some(endpoint.as_path()))
+        {
             open.reconnect = Some(reconnect);
         }
     }
@@ -1648,7 +1682,7 @@ impl AppShell {
         self.navigation.reveal(ShellPage::Workspace);
         self.sync_dashboard_refresh(cx);
         self.history.record(ShellPage::Workspace);
-        let existing = self.tabs.index_of(&path);
+        let existing = self.tabs.index_of_path(&path);
         let already_open = existing
             .and_then(|index| self.tabs.get(index))
             .is_some_and(|open| open.view().is_some());
@@ -1656,15 +1690,16 @@ impl AppShell {
             match existing {
                 Some(index) => {
                     self.retire_tab_messages(index, cx);
-                    let view = self.build_view(runtime, path, display, cx);
+                    let view = self.build_view(runtime, path.clone(), display, cx);
                     if let Some(slot) = self.tabs.get_mut(index) {
-                        slot.content = TabContent::Open(view);
+                        slot.body = TabBody::Repository { path, content: TabContent::Open(view) };
                         slot.label = label;
                     }
                 }
                 None => {
                     let view = self.build_view(runtime, path.clone(), display, cx);
-                    if let Err(error) = self.push_tab(TabContent::Open(view), path, label) {
+                    let body = TabBody::Repository { path, content: TabContent::Open(view) };
+                    if let Err(error) = self.push_tab(body, label) {
                         return self.report(copy::OPEN_FAILED, error, cx);
                     }
                 }
@@ -1899,24 +1934,26 @@ impl AppShell {
             .filter(|_| self.navigation.page() == ShellPage::Workspace)
     }
 
-    fn recovery_body(&self, open: &OpenRepository, cx: &mut Context<Self>) -> AnyElement {
-        let (unavailable, failure) = match &open.content {
+    fn recovery_body(
+        &self,
+        label: &SharedString,
+        path: &Path,
+        content: &TabContent,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (unavailable, failure) = match content {
             TabContent::Unavailable(reason, failure) => (*reason, failure.clone()),
             _ => (None, None),
         };
-        let path = open.path.clone();
         let shell = cx.entity();
-        let reopen = (shell.clone(), path.clone());
-        let remove = (shell.clone(), path.clone());
-        let title = if is_remote_path(&open.path) {
-            open.label.to_string()
-        } else {
-            path.display().to_string()
-        };
+        let reopen = (shell.clone(), path.to_path_buf());
+        let remove = (shell.clone(), path.to_path_buf());
+        let title =
+            if is_remote_path(path) { label.to_string() } else { path.display().to_string() };
         repository_recovery(
             title,
             None,
-            !is_remote_path(&open.path),
+            !is_remote_path(path),
             Some(RecoveryNotice {
                 line: copy::TAB_UNAVAILABLE_BODY,
                 detail: failure
@@ -1974,15 +2011,17 @@ impl Render for AppShell {
                         None => self.dashboard.clone().into_any_element(),
                     }
                 }
-                (ShellPage::Workspace, _, _, Some(open)) => match &open.content {
-                    TabContent::Open(view) => view.clone().into_any_element(),
-                    TabContent::Review(review) => review.clone().into_any_element(),
-                    TabContent::Restoring => div()
+                (ShellPage::Workspace, _, _, Some(open)) => match &open.body {
+                    TabBody::Review { view, .. } => view.clone().into_any_element(),
+                    TabBody::Repository { content: TabContent::Open(view), .. } => {
+                        view.clone().into_any_element()
+                    }
+                    TabBody::Repository { content: TabContent::Restoring, .. } => div()
                         .size_full()
                         .debug_selector(|| TAB_RESTORING_BODY_ID.to_owned())
                         .into_any_element(),
-                    TabContent::Unavailable(..) | TabContent::Deferred => {
-                        self.recovery_body(open, cx)
+                    TabBody::Repository { path, content } => {
+                        self.recovery_body(&open.label, path, content, cx)
                     }
                 },
                 _ => self.dashboard.clone().into_any_element(),

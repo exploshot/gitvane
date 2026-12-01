@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use gitvane_gpui::model::{HostLookupReports, TabEntry, TabModel};
+use gitvane_gpui::model::{HostLookupReports, TabEntry, TabKey, TabModel};
 
 #[derive(Debug, Clone, PartialEq)]
 struct NamedTab(PathBuf);
 
 impl TabEntry for NamedTab {
-    fn path(&self) -> &Path {
-        &self.0
+    fn key(&self) -> TabKey {
+        TabKey::Repository(self.0.clone())
     }
 }
 
@@ -88,7 +88,7 @@ fn moving_a_tab_reorders_and_the_active_tab_follows_it() {
     assert!(!model.move_tab(2, 2));
     assert!(!model.move_tab(9, 0));
     assert!(!model.move_tab(2, 99));
-    assert_eq!(model.index_of(Path::new("/work/c")), Some(1));
+    assert_eq!(model.index_of_path(Path::new("/work/c")), Some(1));
 }
 
 #[test]

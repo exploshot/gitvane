@@ -15,6 +15,7 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::github_conversation::GithubConversation;
+use providers::github_review_comment::{GithubCommentDetail, GithubThreadDetail};
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
@@ -695,7 +696,11 @@ fn conversation_dtos(
     let mut items = Vec::new();
     for thread in conversation.threads {
         for comment in thread.comments {
-            items.push(comment_dto(comment, Some(thread.id.clone()), Some(thread.resolved)));
+            let mut item =
+                comment_dto(comment.comment, Some(thread.id.clone()), Some(thread.resolved));
+            apply_comment_detail(&mut item, comment.detail);
+            apply_thread_detail(&mut item, &thread.detail);
+            items.push(item);
         }
     }
     for review in conversation.reviews {
@@ -715,10 +720,36 @@ fn conversation_dtos(
         items.push(item);
     }
     for comment in conversation.issue_comments {
-        let thread_id = format!("{ISSUE_COMMENT_THREAD_PREFIX}{}", comment.id);
-        items.push(comment_dto(comment, Some(thread_id), None));
+        let thread_id = format!("{ISSUE_COMMENT_THREAD_PREFIX}{}", comment.comment.id);
+        let mut item = comment_dto(comment.comment, Some(thread_id), None);
+        apply_comment_detail(&mut item, comment.detail);
+        items.push(item);
     }
     Ok(items)
+}
+
+fn apply_comment_detail(item: &mut ProviderReviewComment, detail: GithubCommentDetail) {
+    item.node_id = detail.node_id;
+    item.author.kind = detail.author_kind;
+    item.author_association = detail.author_association;
+    item.review_id = detail.review_id;
+    item.review_state = detail.review_state;
+    item.last_edited_at = detail.last_edited_at;
+    item.diff_hunk = detail.diff_hunk;
+    item.start_line = detail.start_line;
+    item.original_line = detail.original_line;
+    item.subject = detail.subject;
+    item.minimized = detail.minimized;
+    item.reactions = detail.reactions;
+    item.permissions = detail.permissions;
+}
+
+fn apply_thread_detail(item: &mut ProviderReviewComment, detail: &GithubThreadDetail) {
+    item.outdated = detail.outdated;
+    item.collapsed = detail.collapsed;
+    item.resolved_by = detail.resolved_by.clone();
+    item.viewer_can_resolve = detail.viewer_can_resolve;
+    item.viewer_can_reply = detail.viewer_can_reply;
 }
 
 fn diff_side_dto(side: domain::DiffSide) -> DiffSide {

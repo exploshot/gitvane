@@ -36,9 +36,8 @@ use crate::contract::{
     time::{Clock, Sleeper, SystemClock, Timestamp, TokioSleeper},
 };
 use crate::github_graphql::{
-    PullRequestInboxPage, PullRequestReviewThreads, PullRequestSyncPage, ReadQuery,
-    pull_request_hover_review, pull_request_inbox_page, pull_request_review_threads,
-    pull_request_sync_page,
+    PullRequestInboxPage, PullRequestSyncPage, ReadQuery, pull_request_hover_review,
+    pull_request_inbox_page, pull_request_review_threads, pull_request_sync_page,
 };
 use crate::wire::invalid;
 use backoff::{
@@ -225,7 +224,6 @@ const REQUEST_NOT_ENCODABLE: &str = "provider request could not be encoded";
 const RESPONSE_NOT_DECODABLE: &str = "provider response could not be decoded";
 const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
 const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
-const GRAPHQL_REVIEW_THREADS_OPERATION: &str = "PullRequestReviewThreads";
 const REVIEW_THREADS_PAGE_SIZE: usize = 50;
 const REVIEW_THREAD_COMMENTS_PAGE_SIZE: usize = 100;
 const GITLAB_REVIEWERS_OPERATION: &str = "GitLabMergeRequestReviewerStates";
@@ -293,6 +291,17 @@ pub struct GitHubReviewThreadsRequest {
 }
 
 impl GitHubReviewThreadsRequest {
+    pub(crate) fn variables(&self) -> Result<pull_request_review_threads::Variables> {
+        Ok(pull_request_review_threads::Variables {
+            owner: self.repository.owner().to_owned(),
+            name: self.repository.name().to_owned(),
+            number: i64::from(self.number),
+            cursor: self.repository.cursor().map(str::to_owned),
+            thread_size: to_graphql_int(REVIEW_THREADS_PAGE_SIZE)?,
+            comment_size: to_graphql_int(REVIEW_THREAD_COMMENTS_PAGE_SIZE)?,
+        })
+    }
+
     pub(crate) fn new(owner: &str, name: &str, number: u64, cursor: Option<&str>) -> Result<Self> {
         Ok(Self {
             repository: GitHubSyncRequest::new(owner, name, cursor)?,
@@ -385,7 +394,6 @@ impl GitHubInboxRequest {
 pub enum GitHubGraphQlRequest {
     Sync(GitHubSyncRequest),
     Inbox(GitHubInboxRequest),
-    ReviewThreads(GitHubReviewThreadsRequest),
 }
 
 impl GitHubGraphQlRequest {
@@ -393,7 +401,6 @@ impl GitHubGraphQlRequest {
         match self {
             Self::Sync(_) => GRAPHQL_SYNC_OPERATION,
             Self::Inbox(_) => GRAPHQL_INBOX_OPERATION,
-            Self::ReviewThreads(_) => GRAPHQL_REVIEW_THREADS_OPERATION,
         }
     }
 
@@ -422,16 +429,6 @@ impl GitHubGraphQlRequest {
                     reviewer_size,
                 },
             )),
-            Self::ReviewThreads(request) => serde_json::to_value(
-                PullRequestReviewThreads::build_query(pull_request_review_threads::Variables {
-                    owner: request.repository.owner().to_owned(),
-                    name: request.repository.name().to_owned(),
-                    number: i64::from(request.number),
-                    cursor: request.repository.cursor().map(str::to_owned),
-                    thread_size: to_graphql_int(REVIEW_THREADS_PAGE_SIZE)?,
-                    comment_size: to_graphql_int(REVIEW_THREAD_COMMENTS_PAGE_SIZE)?,
-                }),
-            ),
         };
         encoded.map_err(|_| invalid(REQUEST_NOT_ENCODABLE))
     }

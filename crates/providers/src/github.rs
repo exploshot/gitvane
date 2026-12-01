@@ -1828,7 +1828,7 @@ pub(crate) fn map_write<D, T>(
     }
 }
 
-const GHOST_LOGIN: &str = "ghost";
+pub(crate) const GHOST_LOGIN: &str = "ghost";
 const DIFF_SIDE_LEFT: &str = "LEFT";
 const DIFF_SIDE_RIGHT: &str = "RIGHT";
 

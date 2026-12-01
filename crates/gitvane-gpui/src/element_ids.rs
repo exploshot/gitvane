@@ -41,7 +41,6 @@ pub const FOOTER_MESSAGES_SELECTOR: &str = "footer-messages";
 pub const FOOTER_SHORTCUTS_ID: &str = "footer-shortcuts";
 pub const FOOTER_SHORTCUTS_SELECTOR: &str = "footer-shortcuts";
 pub const KEY_ESCAPE: &str = "escape";
-pub const KEY_F8: &str = "f8";
 pub const TOOLBAR_COMPACT_COMMANDS_ID: &str = "toolbar-compact-commands";
 pub const HOVERCARD_BRIDGE_ID: &str = "hovercard-bridge";
 pub const KEY_ENTER: &str = "enter";

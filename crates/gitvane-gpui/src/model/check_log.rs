@@ -24,9 +24,12 @@ pub enum CheckLogPhase {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CollapsedGroup {
-    pub lines: usize,
+pub const GROUP_SUFFIX_SEPARATOR: &str = "  ";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupHeader {
+    pub mark: &'static str,
+    pub suffix: Option<String>,
     pub failing: bool,
 }
 
@@ -163,16 +166,6 @@ impl CheckLog {
         !self.collapsed.is_empty() && self.collapsed.iter().all(|collapsed| *collapsed)
     }
 
-    pub fn collapsed_group(&self, line: &CheckLogLine) -> Option<CollapsedGroup> {
-        match (line.kind, line.group) {
-            (CheckLogLineKind::GroupStart, Some(group)) if self.group_collapsed(group) => {
-                let entry = self.parsed.groups().get(group)?;
-                Some(CollapsedGroup { lines: entry.lines, failing: entry.errors > 0 })
-            }
-            _ => None,
-        }
-    }
-
     pub fn plain_text(&self) -> Result<String, Error> {
         if self.parsed.lines().is_empty() {
             return Err(Error::Validation { reason: copy::REVIEW_CHECK_LOG_COPY_EMPTY.to_owned() });
@@ -190,19 +183,27 @@ impl CheckLog {
         self.fetched.map(local_label)
     }
 
-    pub fn group_mark(&self, line: &CheckLogLine) -> Option<&'static str> {
-        match (line.kind, line.group) {
-            (CheckLogLineKind::GroupStart, Some(group)) if self.group_collapsed(group) => {
-                Some(GROUP_CLOSED_MARK)
-            }
-            (CheckLogLineKind::GroupStart, Some(_)) => Some(GROUP_OPEN_MARK),
-            _ => None,
-        }
+    pub fn group_header(&self, line: &CheckLogLine) -> Option<GroupHeader> {
+        let (CheckLogLineKind::GroupStart, Some(group)) = (line.kind, line.group) else {
+            return None;
+        };
+        let entry = self.parsed.groups().get(group)?;
+        let collapsed = self.group_collapsed(group);
+        Some(GroupHeader {
+            mark: if collapsed { GROUP_CLOSED_MARK } else { GROUP_OPEN_MARK },
+            suffix: collapsed.then(|| copy::review_check_log_lines(entry.lines)),
+            failing: entry.errors > 0,
+        })
     }
 
     fn line_chars(&self, line: &CheckLogLine) -> usize {
-        let mark = self.group_mark(line).map_or(0, char_count);
-        line.spans.iter().fold(mark, |total, span| total + char_count(&span.text))
+        let header = self.group_header(line).map_or(0, |header| {
+            char_count(header.mark)
+                + header
+                    .suffix
+                    .map_or(0, |suffix| char_count(GROUP_SUFFIX_SEPARATOR) + char_count(&suffix))
+        });
+        line.spans.iter().fold(header, |total, span| total + char_count(&span.text))
     }
 
     pub fn flow(&self) -> &TextFlow {

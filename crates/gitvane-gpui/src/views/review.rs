@@ -687,11 +687,8 @@ impl ReviewView {
                 return;
             }
         };
-        self.copy_to_clipboard(
-            name.clone(),
-            copy::review_branch_copied(&escape_control(&name)),
-            cx,
-        );
+        let announcement = copy::review_branch_copied(&escape_control(&name));
+        self.copy_to_clipboard(name, announcement, cx);
         let generation = self.model.mark_branch_copied(side);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(theme::REVIEW_BRANCH_COPIED_DURATION).await;

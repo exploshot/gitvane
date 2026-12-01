@@ -16,16 +16,16 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ESCAPE, KEY_F8, REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID,
-    REVIEW_CHECK_LOG_COPY_ID, REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FIND_ID,
-    REVIEW_CHECK_LOG_FOLD_ID, REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_MODAL_SELECTOR,
-    REVIEW_CHECK_LOG_NEXT_ERROR_ID, REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID,
-    REVIEW_CHECK_LOG_REFRESH_ID, REVIEW_CHECK_LOG_STEPS_ID, REVIEW_CHECK_LOG_TIMESTAMPS_ID,
-    REVIEW_CHECK_LOG_WRAP_ID, review_check_log_group_id, review_check_log_step_id,
+    KEY_ESCAPE, REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID, REVIEW_CHECK_LOG_COPY_ID,
+    REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FIND_ID, REVIEW_CHECK_LOG_FOLD_ID,
+    REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_MODAL_SELECTOR, REVIEW_CHECK_LOG_NEXT_ERROR_ID,
+    REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_REFRESH_ID, REVIEW_CHECK_LOG_STEPS_ID,
+    REVIEW_CHECK_LOG_TIMESTAMPS_ID, REVIEW_CHECK_LOG_WRAP_ID, review_check_log_group_id,
+    review_check_log_step_id,
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
-    ReviewCheckState,
+    GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState,
 };
 use crate::molecules::{FindBarHandlers, empty_state, find_bar};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -46,7 +46,6 @@ pub struct CheckLogModal<'a> {
 pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> AnyElement {
     let palette = theme::palette();
     let close = Rc::clone(on_action);
-    let step = Rc::clone(on_action);
     let panel = v_flex()
         .debug_selector(|| REVIEW_CHECK_LOG_MODAL_SELECTOR.to_owned())
         .h(px(theme::CHECK_LOG_MODAL_HEIGHT_PX))
@@ -64,18 +63,7 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
         modal_frame_sized(panel, theme::CHECK_LOG_MODAL_WIDTH_PX)
             .bg(theme::MODAL_SCRIM.rgba())
             .trap_focus(props.focus)
-            .on_escape(move |_: &KeyDownEvent, _, cx| close(ReviewAction::CloseCheckLog, cx))
-            .on_key_down(move |event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == KEY_F8 {
-                    let action = if event.keystroke.modifiers.shift {
-                        ReviewAction::PreviousCheckLogError
-                    } else {
-                        ReviewAction::NextCheckLogError
-                    };
-                    step(action, cx);
-                    cx.stop_propagation();
-                }
-            }),
+            .on_escape(move |_: &KeyDownEvent, _, cx| close(ReviewAction::CloseCheckLog, cx)),
     )
     .with_priority(MODAL_PRIORITY)
     .into_any_element()
@@ -334,9 +322,13 @@ fn span_style(span: &CheckLogSpan) -> HighlightStyle {
     }
 }
 
-fn styled_line(line: &CheckLogLine, mark: Option<&str>, columns: Option<usize>) -> StyledText {
+fn styled_line(
+    line: &CheckLogLine,
+    header: Option<&GroupHeader>,
+    columns: Option<usize>,
+) -> StyledText {
     let mut text = String::new();
-    text.extend(mark);
+    text.extend(header.map(|header| header.mark));
     let mut marks: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
     for span in &line.spans {
         let start = text.len();
@@ -344,6 +336,16 @@ fn styled_line(line: &CheckLogLine, mark: Option<&str>, columns: Option<usize>) 
         if span.tone.is_some() || span.bold {
             marks.push((start..text.len(), span_style(span)));
         }
+    }
+    if let Some(suffix) = header.and_then(|header| header.suffix.as_deref()) {
+        let start = text.len();
+        text.push_str(GROUP_SUFFIX_SEPARATOR);
+        text.push_str(suffix);
+        let muted = HighlightStyle {
+            color: Some(rgb(theme::palette().text_faint).into()),
+            ..HighlightStyle::default()
+        };
+        marks.push((start..text.len(), muted));
     }
     wrapped_styled(SharedString::from(text), marks, columns).0
 }
@@ -380,13 +382,15 @@ fn log_row(
         CheckLogLineKind::Warning => rgb(palette.warning).into(),
         _ => transparent_black(),
     };
-    let mark = log.group_mark(line);
-    let collapsed = log.collapsed_group(line);
-    let failing = collapsed.is_some_and(|group| group.failing);
-    let text =
-        div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(
-            div().flex_none().ml(px(-flow.x_px)).child(styled_line(line, mark, flow.columns)),
-        );
+    let header = log.group_header(line);
+    let failing = header.as_ref().is_some_and(|header| header.failing);
+    let text = div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(
+        div().flex_none().ml(px(-flow.x_px)).child(styled_line(
+            line,
+            header.as_ref(),
+            flow.columns,
+        )),
+    );
     let frame = div()
         .flex()
         .items_start()
@@ -412,15 +416,7 @@ fn log_row(
                 palette.ansi_dim,
             ))
         })
-        .child(text)
-        .children(collapsed.map(|group| {
-            div()
-                .flex_none()
-                .px_2()
-                .whitespace_nowrap()
-                .text_color(rgb(if group.failing { palette.danger } else { palette.text_muted }))
-                .child(copy::review_check_log_lines(group.lines))
-        }));
+        .child(text);
     match line.group {
         Some(group) if line.kind == CheckLogLineKind::GroupStart => pressable(
             frame,

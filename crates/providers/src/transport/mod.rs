@@ -216,6 +216,9 @@ const GRAPHQL_ERROR_EXECUTION_MESSAGE: &str = "something went wrong while execut
 const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
 const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
 const GRAPHQL_HOVER_REVIEW_OPERATION: &str = "PullRequestHoverReview";
+const GRAPHQL_REVIEW_THREADS_OPERATION: &str = "PullRequestReviewThreads";
+const REVIEW_THREADS_PAGE_SIZE: usize = 50;
+const REVIEW_THREAD_COMMENTS_PAGE_SIZE: usize = 100;
 const GITLAB_REVIEWERS_OPERATION: &str = "GitLabMergeRequestReviewerStates";
 const GITLAB_BASE_REFS_OPERATION: &str = "GitLabMergeRequestBaseRefs";
 const GRAPHQL_INBOX_SEARCH_PATH: &str = "search";
@@ -261,6 +264,21 @@ impl GitHubHoverReviewRequest {
     pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
         Ok(Self {
             repository: GitHubSyncRequest::new(owner, name, None)?,
+            number: crate::contract::sync::checked_pr_number(number)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubReviewThreadsRequest {
+    repository: GitHubSyncRequest,
+    number: u32,
+}
+
+impl GitHubReviewThreadsRequest {
+    pub(crate) fn new(owner: &str, name: &str, number: u64, cursor: Option<&str>) -> Result<Self> {
+        Ok(Self {
+            repository: GitHubSyncRequest::new(owner, name, cursor)?,
             number: crate::contract::sync::checked_pr_number(number)?,
         })
     }
@@ -350,6 +368,7 @@ pub enum GitHubGraphQlRequest {
     Sync(GitHubSyncRequest),
     Inbox(GitHubInboxRequest),
     HoverReview(GitHubHoverReviewRequest),
+    ReviewThreads(GitHubReviewThreadsRequest),
 }
 
 impl GitHubGraphQlRequest {
@@ -358,6 +377,7 @@ impl GitHubGraphQlRequest {
             Self::Sync(_) => GRAPHQL_SYNC_OPERATION,
             Self::Inbox(_) => GRAPHQL_INBOX_OPERATION,
             Self::HoverReview(_) => GRAPHQL_HOVER_REVIEW_OPERATION,
+            Self::ReviewThreads(_) => GRAPHQL_REVIEW_THREADS_OPERATION,
         }
     }
 
@@ -396,9 +416,51 @@ impl GitHubGraphQlRequest {
                     "number": request.number,
                 }
             }),
+            Self::ReviewThreads(request) => serde_json::json!({
+                "query": REVIEW_THREADS_QUERY,
+                "variables": {
+                    "owner": request.repository.owner(),
+                    "name": request.repository.name(),
+                    "number": request.number,
+                    "cursor": request.repository.cursor(),
+                    "threadSize": REVIEW_THREADS_PAGE_SIZE,
+                    "commentSize": REVIEW_THREAD_COMMENTS_PAGE_SIZE,
+                }
+            }),
         }
     }
 }
+
+const REVIEW_THREADS_QUERY: &str = r#"query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $cursor: String, $threadSize: Int!, $commentSize: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequest(number: $number) {
+      number
+      reviewThreads(first: $threadSize, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          originalLine
+          diffSide
+          comments(first: $commentSize) {
+            pageInfo { hasNextPage }
+            nodes {
+              databaseId
+              author { login }
+              body
+              createdAt
+              originalCommit { oid }
+            }
+          }
+        }
+      }
+    }
+  }
+}"#;
 
 const HOVER_REVIEW_QUERY: &str = r#"query PullRequestHoverReview($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {

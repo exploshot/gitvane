@@ -29,6 +29,7 @@ pub struct CheckLog {
     url: Option<String>,
     running: bool,
     duration: Option<SharedString>,
+    attempt: Option<u32>,
     phase: CheckLogPhase,
     parsed: ParsedCheckLog,
     collapsed: Vec<bool>,
@@ -54,6 +55,7 @@ impl CheckLog {
         url: Option<String>,
         running: bool,
         duration: Option<SharedString>,
+        attempt: Option<u32>,
     ) -> Self {
         Self {
             job_id,
@@ -61,6 +63,7 @@ impl CheckLog {
             url,
             running,
             duration,
+            attempt,
             phase: CheckLogPhase::Loading,
             parsed: ParsedCheckLog::default(),
             collapsed: Vec::new(),
@@ -98,6 +101,10 @@ impl CheckLog {
 
     pub fn duration(&self) -> Option<&SharedString> {
         self.duration.as_ref()
+    }
+
+    pub fn attempt(&self) -> Option<u32> {
+        self.attempt
     }
 
     pub fn runner(&self) -> Option<&SharedString> {

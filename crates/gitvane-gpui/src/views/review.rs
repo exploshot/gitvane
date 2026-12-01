@@ -1369,6 +1369,7 @@ impl ReviewView {
             check.url.clone(),
             running,
             check.duration.label(),
+            check.attempt,
         ));
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
         self.check_log_focus_pending = true;
@@ -2241,6 +2242,7 @@ impl Render for ReviewView {
                     scroll: &self.side_scroll,
                     threads_status: self.model.threads_status(),
                     checks: self.model.checks(),
+                    check_runs: self.model.check_runs(),
                     checks_unavailable: self.model.checks_unavailable(),
                     rerun_in_flight: self.model.rerun_in_flight(),
                     ci: self.ci.as_ref(),

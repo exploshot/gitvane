@@ -82,10 +82,12 @@ fn state_color(state: Option<ReviewCheckState>) -> u32 {
 fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
     let log = props.log;
-    let facts = [
-        log.duration().map(|duration| duration.to_string()),
-        log.runner().map(|runner| copy::review_check_log_runner(runner)),
-    ];
+    let facts = copy::review_check_log_facts(
+        log.attempt(),
+        log.duration().map(|duration| &**duration),
+        props.state == Some(ReviewCheckState::Failed),
+        log.runner().map(|runner| &**runner),
+    );
     div()
         .flex()
         .items_center()
@@ -97,7 +99,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .child(status_dot(state_color(props.state)))
         .child(section_title(log.name().clone()))
         .children(props.state.map(check_badge))
-        .children(facts.into_iter().flatten().map(|fact| mono_text(fact, palette.text_muted)))
+        .children((!facts.is_empty()).then(|| mono_text(facts, palette.text_muted)))
         .child(div().flex_1())
         .child(button(
             ButtonKind::Secondary,

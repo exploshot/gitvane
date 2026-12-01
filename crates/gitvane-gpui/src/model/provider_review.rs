@@ -1,9 +1,10 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::DateTime;
+use chrono::{DateTime, FixedOffset, Utc};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -22,6 +23,7 @@ use workspace_runtime::file_hotspots::FileHotspot;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::messages::escape_control;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::provider_card::{
@@ -35,7 +37,7 @@ use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
     ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadWrite,
-    anchored_original, card_thread_block, parse_hunk, place, state_pill,
+    anchored_original, card_thread_block, parse_hunk, place, state_pill, updated_ago,
 };
 use crate::theme;
 
@@ -193,6 +195,21 @@ pub struct ReviewCheck {
     pub outdated: bool,
     pub duration: CheckDuration,
     pub bar: Option<CheckBar>,
+    pub run_id: Option<String>,
+    pub run_number: Option<u64>,
+    pub attempt: Option<u32>,
+    pub failure_excerpt: Option<SharedString>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRun {
+    pub header: Option<SharedString>,
+    pub rows: Range<usize>,
+}
+
+struct CheckRows {
+    rows: Vec<ReviewCheck>,
+    runs: Vec<CheckRun>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,6 +378,7 @@ pub struct ProviderReviewModel {
     threads: Vec<ReviewThread>,
     threads_status: ReviewThreadsStatus,
     checks: Vec<ReviewCheck>,
+    check_runs: Vec<CheckRun>,
     checks_unavailable: bool,
     rerunning_job: Option<String>,
     copied_branch: Option<CopiedBranch>,
@@ -404,6 +422,7 @@ impl ProviderReviewModel {
             threads: Vec::new(),
             threads_status: ReviewThreadsStatus::default(),
             checks: Vec::new(),
+            check_runs: Vec::new(),
             checks_unavailable: false,
             rerunning_job: None,
             copied_branch: None,
@@ -588,6 +607,10 @@ impl ProviderReviewModel {
 
     pub fn checks(&self) -> &[ReviewCheck] {
         &self.checks
+    }
+
+    pub fn check_runs(&self) -> &[CheckRun] {
+        &self.check_runs
     }
 
     pub fn checks_unavailable(&self) -> bool {
@@ -866,10 +889,12 @@ impl ProviderReviewModel {
     }
 
     pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) {
-        self.checks = check_rows(
+        let CheckRows { rows, runs } = check_rows(
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
+        self.checks = rows;
+        self.check_runs = runs;
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
@@ -885,7 +910,7 @@ impl ProviderReviewModel {
             &ReviewMarks::default(),
             &HashMap::new(),
         )?;
-        let checks = check_rows(
+        let CheckRows { rows: checks, runs: check_runs } = check_rows(
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
@@ -896,6 +921,7 @@ impl ProviderReviewModel {
             )
         });
         self.checks = checks;
+        self.check_runs = check_runs;
         self.files_unavailable = detail
             .diagnostics
             .iter()
@@ -1191,32 +1217,84 @@ fn check_duration(check: &ProviderCheck) -> CheckDuration {
     }
 }
 
-fn check_rows<'a>(
-    checks: impl Iterator<Item = &'a ProviderCheck>,
-    head_oid: &str,
-) -> Vec<ReviewCheck> {
-    let mut rows: Vec<ReviewCheck> = checks
-        .map(|check| ReviewCheck {
-            job_id: check.job_id.clone(),
-            name: SharedString::from(check.name.clone()),
-            state: check_state_of(check),
-            workflow: check.workflow.clone().map(SharedString::from),
-            url: check.web_url.clone(),
-            outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
-            duration: check_duration(check),
-            bar: None,
+fn check_rows<'a>(checks: impl Iterator<Item = &'a ProviderCheck>, head_oid: &str) -> CheckRows {
+    let mut pairs: Vec<(ReviewCheck, &ProviderCheck)> = checks
+        .map(|check| {
+            let row = ReviewCheck {
+                job_id: check.job_id.clone(),
+                name: SharedString::from(check.name.clone()),
+                state: check_state_of(check),
+                workflow: check.workflow.clone().map(SharedString::from),
+                url: check.web_url.clone(),
+                outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
+                duration: check_duration(check),
+                bar: None,
+                run_id: check.run_id.as_deref().map(escape_control),
+                run_number: check.run_number,
+                attempt: check.attempt,
+                failure_excerpt: check
+                    .failure_excerpt
+                    .as_deref()
+                    .filter(|excerpt| !excerpt.trim().is_empty())
+                    .map(|excerpt| SharedString::from(escape_control(excerpt))),
+            };
+            (row, check)
         })
         .collect();
-    rows.sort_by(|left, right| {
-        left.state.cmp(&right.state).then_with(|| natural(&left.name, &right.name))
+    pairs.sort_by(|(left, _), (right, _)| {
+        left.run_id
+            .is_none()
+            .cmp(&right.run_id.is_none())
+            .then_with(|| right.run_number.cmp(&left.run_number))
+            .then_with(|| left.run_id.cmp(&right.run_id))
+            .then_with(|| left.state.cmp(&right.state))
+            .then_with(|| natural(&left.name, &right.name))
     });
-    let longest = rows.iter().filter_map(|row| row.duration.span()).max();
-    for row in &mut rows {
+    let longest = pairs.iter().filter_map(|(row, _)| row.duration.span()).max();
+    for (row, _) in &mut pairs {
         row.bar = longest
             .zip(row.duration.span())
             .and_then(|(longest, span)| check_bar(row.duration.label()?, span, longest));
     }
-    rows
+    let now_seconds = Utc::now().timestamp();
+    let mut runs = Vec::new();
+    let mut start = 0;
+    for chunk in pairs.chunk_by(|(left, _), (right, _)| left.run_id == right.run_id) {
+        let end = start + chunk.len();
+        runs.push(CheckRun { header: run_header(chunk, now_seconds), rows: start..end });
+        start = end;
+    }
+    CheckRows { rows: pairs.into_iter().map(|(row, _)| row).collect(), runs }
+}
+
+fn instant(value: Option<&str>) -> Option<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(value?).ok()
+}
+
+fn run_header(chunk: &[(ReviewCheck, &ProviderCheck)], now_seconds: i64) -> Option<SharedString> {
+    let first = &chunk.first()?.0;
+    let run_id = first.run_id.as_ref()?;
+    let number = match first.run_number {
+        Some(number) => number.to_string(),
+        None => run_id.clone(),
+    };
+    let earliest = chunk.iter().filter_map(|(_, check)| instant(check.started_at.as_deref())).min();
+    let ago = earliest.map(|started| updated_ago(now_seconds, started.timestamp()));
+    let attempt = chunk.iter().filter_map(|(row, _)| row.attempt).max();
+    let total = chunk
+        .iter()
+        .map(|(_, check)| instant(check.completed_at.as_deref()))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|ends| ends.into_iter().max())
+        .zip(earliest)
+        .and_then(|(end, start)| end.signed_duration_since(start).to_std().ok())
+        .map(copy::elapsed_label);
+    Some(SharedString::from(copy::review_check_run_header(
+        &number,
+        ago.as_deref(),
+        attempt,
+        total.as_deref(),
+    )))
 }
 
 fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<CheckBar> {

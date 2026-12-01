@@ -39,6 +39,24 @@ pub const REVIEW_CHECK_RERUN: &str = "Re-run";
 pub const REVIEW_CHECK_OUTDATED: &str = "Outdated";
 pub const REVIEW_CHECK_OPEN_LOG: &str = "Open log";
 pub const REVIEW_CHECK_JUMP_TO_ERROR: &str = "Jump to error";
+pub const REVIEW_FACT_SEPARATOR: &str = " \u{b7} ";
+pub fn review_check_run_header(
+    number: &str,
+    ago: Option<&str>,
+    attempt: Option<u32>,
+    total: Option<&str>,
+) -> String {
+    [
+        Some(format!("Run #{number}")),
+        ago.map(str::to_owned),
+        attempt.map(|attempt| format!("attempt {attempt}")),
+        total.map(str::to_owned),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(REVIEW_FACT_SEPARATOR)
+}
 pub fn review_check_bar_hint(duration: &str, longest: &str) -> String {
     format!("{duration} of {longest} longest job")
 }
@@ -107,6 +125,26 @@ pub fn review_check_log_lines(count: usize) -> String {
 }
 pub fn review_check_log_fetched(label: &str) -> String {
     format!("Fetched {label}")
+}
+pub fn review_check_log_facts(
+    attempt: Option<u32>,
+    duration: Option<&str>,
+    failed: bool,
+    runner: Option<&str>,
+) -> String {
+    [
+        attempt.map(|attempt| format!("Attempt {attempt}")),
+        duration.map(
+            |duration| {
+                if failed { format!("failed after {duration}") } else { duration.to_owned() }
+            },
+        ),
+        runner.map(review_check_log_runner),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(REVIEW_FACT_SEPARATOR)
 }
 pub fn review_check_log_runner(runner: &str) -> String {
     format!("Runner {runner}")

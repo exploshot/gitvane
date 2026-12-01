@@ -5,7 +5,7 @@ use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, TooltipExt, action_click, badge, button, count_badge,
-    icon_badge, meta_text, pressable, section_title, text_action, toned_bar,
+    icon_badge, meta_text, muted_text, pressable, section_title, text_action, toned_bar,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,10 +19,10 @@ use crate::element_ids::{
     review_pending_recovery_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, GroupFile,
-    OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewGroupRow,
-    ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
-    ReviewThreadsStatus, ThreadUi,
+    AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
+    GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
+    ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread,
+    ReviewThreadState, ReviewThreadsStatus, ThreadUi,
 };
 use crate::molecules::{
     CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row, empty_state,
@@ -40,6 +40,7 @@ pub struct ReviewSide<'a> {
     pub scroll: &'a ScrollHandle,
     pub threads_status: ReviewThreadsStatus,
     pub checks: &'a [ReviewCheck],
+    pub check_runs: &'a [CheckRun],
     pub checks_unavailable: bool,
     pub rerun_in_flight: bool,
     pub ci: Option<&'a CiInsightsBody>,
@@ -92,7 +93,7 @@ fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     centre_bar(tabs, Vec::new())
 }
 
-fn group_header(title: &'static str, count: usize) -> Div {
+fn group_header(title: impl Into<SharedString>, count: usize) -> Div {
     div()
         .flex()
         .items_center()
@@ -315,6 +316,10 @@ fn check_bar_row(index: usize, check: &ReviewCheck) -> Option<AnyElement> {
     )
 }
 
+fn failure_excerpt(excerpt: SharedString) -> Div {
+    muted_text(excerpt).font_family(theme::MONO_FONT_FAMILY).min_w_0().truncate()
+}
+
 fn check_row(
     index: usize,
     check: &ReviewCheck,
@@ -345,6 +350,7 @@ fn check_row(
     let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1() };
     row.child(head)
         .children(check_bar_row(index, check))
+        .children(check.failure_excerpt.clone().filter(|_| failed).map(failure_excerpt))
         .children(
             (!actions.is_empty()).then(|| div().flex().items_center().gap_3().children(actions)),
         )
@@ -366,16 +372,22 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
             .child(icon_empty_state(IconName::CircleDot, line, REVIEW_CHECKS_EMPTY_SELECTOR))
             .children(trends);
     }
-    body.child(
-        v_flex().gap_2().children(
-            props
-                .checks
-                .iter()
-                .enumerate()
-                .map(|(index, check)| check_row(index, check, props.rerun_in_flight, on_action)),
-        ),
-    )
-    .children(trends)
+    body.children(props.check_runs.iter().map(|run| check_run_section(run, props, on_action)))
+        .children(trends)
+}
+
+fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
+    let rows = props
+        .checks
+        .iter()
+        .enumerate()
+        .skip(run.rows.start)
+        .take(run.rows.len())
+        .map(|(index, check)| check_row(index, check, props.rerun_in_flight, on_action));
+    v_flex()
+        .gap_2()
+        .children(run.header.clone().map(|header| group_header(header, run.rows.len())))
+        .child(v_flex().gap_2().children(rows))
 }
 
 fn intent_section(intent: &ReviewIntent) -> Div {

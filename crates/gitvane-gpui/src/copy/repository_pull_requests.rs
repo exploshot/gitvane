@@ -198,3 +198,17 @@ pub const REPO_PR_UPDATED_PREFIX: &str = "upd ";
 pub fn repo_pr_stack_badge(position: i64) -> String {
     format!("stack #{position}")
 }
+pub const PR_FACET_CI_SUCCESS: &str = "Passing";
+pub const PR_FACET_CI_FAILURE: &str = "Failing";
+pub const PR_FACET_CI_PENDING: &str = "Pending";
+pub const PR_FACET_REVIEW_NONE: &str = "No reviews";
+pub const PR_FACET_REVIEW_REQUIRED: &str = "Review required";
+pub const PR_FACET_REVIEW_CHANGES: &str = "Changes requested";
+pub const PR_FACET_REVIEW_APPROVED: &str = "Approved";
+pub const PR_FACET_REVIEWED_BY_YOU: &str = "Reviewed by you";
+pub const PR_FACET_AWAITING_YOUR_REVIEW: &str = "Awaiting your review";
+pub const PR_FACET_SORT_NEWEST: &str = "Newest";
+pub const PR_FACET_SORT_OLDEST: &str = "Oldest";
+pub const PR_FACET_SORT_UPDATED: &str = "Recently updated";
+pub const PR_FACET_SORT_COMMENTS: &str = "Most commented";
+pub const PR_FACET_SORT_SIZE: &str = "Largest diff";

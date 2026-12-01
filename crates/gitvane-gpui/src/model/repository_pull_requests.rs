@@ -19,7 +19,8 @@ use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::menu_highlight::HighlightStep;
 use super::pr_list_query::{
-    FacetOption, PrFacet, PrListQuery, RowFacts, Suggestion, splice_token, suggestions,
+    FacetKey, FacetOption, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey, splice_token,
+    suggestions,
 };
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
@@ -304,8 +305,7 @@ pub enum RepositoryPullRequestsAction {
     RemoveTerm { span: Range<usize>, original: String },
     SetQuery(String),
     SetFacetMenu(Option<PrFacet>),
-    EditFacetFilter(String),
-    ToggleFacet(PrFacet, String),
+    ToggleFacet(FacetKey, String),
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
 }
@@ -528,12 +528,12 @@ impl RepositoryPullRequestsModel {
         self.refresh_facet();
     }
 
-    pub fn toggle_facet(&mut self, facet: PrFacet, value: &str) -> bool {
-        let Some(applied) = self.filter.parsed.toggled(&self.filter.query, facet, value) else {
+    pub fn toggle_facet(&mut self, option: FacetKey, value: &str) -> bool {
+        let Some(applied) = self.filter.parsed.toggled(&self.filter.query, option, value) else {
             return false;
         };
         self.set_query(applied);
-        if facet.single_select() {
+        if option.key == TermKey::Sort {
             self.set_facet_menu(None);
         }
         true
@@ -793,6 +793,7 @@ impl RepositoryPullRequestsModel {
         self.viewers.clear();
         self.provider_kinds.clear();
         self.clear_preview();
+        self.set_facet_menu(None);
     }
 
     pub fn finish_sync(&mut self) -> Option<ProviderRepository> {

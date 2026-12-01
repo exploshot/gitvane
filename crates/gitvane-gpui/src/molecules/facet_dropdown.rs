@@ -1,13 +1,12 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Role, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, FocusHandle, SharedString, div, px};
 
-use super::switcher::{SwitcherChoice, SwitcherPanel, choice_row, switcher_dropdown};
-use crate::atoms::{
-    ActionHandler, IconName, IconSize, action_click, control_chrome, count_badge, icon_sized,
-    named, pressable,
+use super::switcher::{
+    Switcher, SwitcherChoice, SwitcherPanel, choice_row, switcher_button, switcher_dropdown,
 };
+use crate::atoms::{ActionHandler, IconName, IconSize, action_click, icon_sized};
 use crate::molecules::DropdownAlign;
 use crate::theme;
 
@@ -59,13 +58,14 @@ fn option_row<A: Clone + 'static>(
         title: label,
         detail: None,
         meta: count.map(|count| SharedString::from(count.to_string())),
-        highlighted: selected,
+        highlighted: false,
         on_click: Box::new(action_click(on_action, on_click)),
     })
 }
 
 pub fn facet_dropdown<A: Clone + 'static>(
     facet: FacetDropdown<A>,
+    focus: &FocusHandle,
     on_action: &ActionHandler<A>,
 ) -> Div {
     let FacetDropdown {
@@ -80,31 +80,19 @@ pub fn facet_dropdown<A: Clone + 'static>(
         open_action,
         close_action,
     } = facet;
-    let palette = theme::palette();
     let toggle = if open { close_action.clone() } else { open_action };
-    let trigger = control_chrome(
-        named(
-            pressable(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::CONTROL_BUTTON_GAP_PX))
-                    .h(px(theme::CENTRE_TAB_HEIGHT_PX))
-                    .px(px(theme::CONTROL_BUTTON_PADDING_X_PX))
-                    .rounded(px(theme::CONTROL_BUTTON_RADIUS_PX))
-                    .text_size(px(theme::TOOLBAR_TEXT_PX))
-                    .text_color(rgb(palette.text))
-                    .child(label.clone())
-                    .children(badge.map(|count| count_badge(count.to_string())))
-                    .child(icon_sized(IconName::ChevronDown, IconSize::Chip, palette.text_muted)),
-                id.clone(),
-                true,
-                action_click(on_action, toggle),
-            ),
-            Role::Button,
-            label,
-        ),
-        true,
+    let trigger = switcher_button(
+        Switcher {
+            id: id.clone(),
+            glyph: None,
+            label: Some(label),
+            tooltip: SharedString::from(title),
+            accent: false,
+            enabled: true,
+            badge,
+        },
+        focus,
+        Box::new(action_click(on_action, toggle)),
     );
     let panel = open.then(|| SwitcherPanel {
         title,

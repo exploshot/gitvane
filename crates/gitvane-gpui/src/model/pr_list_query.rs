@@ -118,6 +118,14 @@ impl Vocabulary for CiBucket {
 }
 
 impl CiBucket {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Success => copy::PR_FACET_CI_SUCCESS,
+            Self::Failure => copy::PR_FACET_CI_FAILURE,
+            Self::Pending => copy::PR_FACET_CI_PENDING,
+        }
+    }
+
     fn of(state: CiState) -> Option<Self> {
         match state {
             CiState::Success => Some(Self::Success),
@@ -151,6 +159,15 @@ impl Vocabulary for ReviewBucket {
 }
 
 impl ReviewBucket {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Approved => copy::PR_FACET_REVIEW_APPROVED,
+            Self::Changes => copy::PR_FACET_REVIEW_CHANGES,
+            Self::Required => copy::PR_FACET_REVIEW_REQUIRED,
+            Self::Unreviewed => copy::PR_FACET_REVIEW_NONE,
+        }
+    }
+
     fn of(
         decision: Option<PrReviewDecision>,
         reviewer_states: &[Option<PullRequestReviewerDisplayState>],
@@ -185,6 +202,18 @@ pub enum PrListSort {
     Updated,
     Comments,
     Size,
+}
+
+impl PrListSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Newest => copy::PR_FACET_SORT_NEWEST,
+            Self::Oldest => copy::PR_FACET_SORT_OLDEST,
+            Self::Updated => copy::PR_FACET_SORT_UPDATED,
+            Self::Comments => copy::PR_FACET_SORT_COMMENTS,
+            Self::Size => copy::PR_FACET_SORT_SIZE,
+        }
+    }
 }
 
 impl Vocabulary for PrListSort {
@@ -828,6 +857,21 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
 pub const MAX_FACET_OPTIONS: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FacetKey {
+    pub key: TermKey,
+    pub name: &'static str,
+}
+
+const AUTHOR_FACET: FacetKey = FacetKey { key: TermKey::Author, name: KEY_AUTHOR };
+const LABEL_FACET: FacetKey = FacetKey { key: TermKey::Label, name: KEY_LABEL };
+const REVIEW_FACET: FacetKey = FacetKey { key: TermKey::Review, name: KEY_REVIEW };
+const REVIEWED_BY_FACET: FacetKey = FacetKey { key: TermKey::ReviewedBy, name: KEY_REVIEWED_BY };
+const REVIEW_REQUESTED_FACET: FacetKey =
+    FacetKey { key: TermKey::ReviewRequested, name: KEY_REVIEW_REQUESTED };
+const CI_FACET: FacetKey = FacetKey { key: TermKey::Ci, name: KEY_CI };
+const SORT_FACET: FacetKey = FacetKey { key: TermKey::Sort, name: KEY_SORT };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrFacet {
     Author,
     Label,
@@ -839,18 +883,24 @@ pub enum PrFacet {
 impl PrFacet {
     pub const ALL: [Self; 5] = [Self::Author, Self::Label, Self::Reviews, Self::Ci, Self::Sort];
 
-    fn name(self) -> &'static str {
+    fn keys(self) -> &'static [FacetKey] {
         match self {
-            Self::Author => KEY_AUTHOR,
-            Self::Label => KEY_LABEL,
-            Self::Reviews => KEY_REVIEW,
-            Self::Ci => KEY_CI,
-            Self::Sort => KEY_SORT,
+            Self::Author => &[AUTHOR_FACET],
+            Self::Label => &[LABEL_FACET],
+            Self::Reviews => &[REVIEW_FACET, REVIEWED_BY_FACET, REVIEW_REQUESTED_FACET],
+            Self::Ci => &[CI_FACET],
+            Self::Sort => &[SORT_FACET],
         }
     }
 
-    fn key(self) -> TermKey {
-        TermKey::from_name(self.name())
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Author => copy::PR_FACET_AUTHOR,
+            Self::Label => copy::PR_FACET_LABEL,
+            Self::Reviews => copy::PR_FACET_REVIEWS,
+            Self::Ci => copy::PR_FACET_CI,
+            Self::Sort => copy::PR_FACET_SORT,
+        }
     }
 
     pub fn filterable(self) -> bool {
@@ -864,6 +914,7 @@ impl PrFacet {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FacetOption {
+    pub key: FacetKey,
     pub value: String,
     pub label: String,
     pub selected: bool,
@@ -897,21 +948,37 @@ fn append_token(input: &str, name: &str, value: &str) -> String {
     format!("{head}{separator}{name}{KEY_SEPARATOR}{value}")
 }
 
-fn capitalised(value: &str) -> String {
-    let mut characters = value.chars();
-    match characters.next() {
-        Some(first) => first.to_uppercase().chain(characters).collect(),
-        None => String::new(),
+fn option_label(option: FacetKey, value: &str) -> Option<String> {
+    match (option.key, value) {
+        (TermKey::ReviewedBy, VIEWER_ALIAS) => Some(copy::PR_FACET_REVIEWED_BY_YOU.to_owned()),
+        (TermKey::ReviewRequested, VIEWER_ALIAS) => {
+            Some(copy::PR_FACET_AWAITING_YOUR_REVIEW.to_owned())
+        }
+        (TermKey::Ci, _) => CiBucket::parse(value).map(|bucket| bucket.label().to_owned()),
+        (TermKey::Review, _) => ReviewBucket::parse(value).map(|bucket| bucket.label().to_owned()),
+        (TermKey::Sort, _) => PrListSort::parse(value).map(|sort| sort.label().to_owned()),
+        _ => Some(escape_control(&value.chars().take(MAX_TOKEN_CHARS).collect::<String>())),
+    }
+}
+
+fn value_removal(term: &QueryTerm, position: usize) -> Option<Range<usize>> {
+    let span = term.value_spans.get(position)?;
+    if term.values.len() == 1 {
+        return Some(term.span.clone());
+    }
+    match position.checked_sub(1).and_then(|previous| term.value_spans.get(previous)) {
+        Some(previous) => Some(previous.end..span.end),
+        None => Some(span.start..term.value_spans.get(1)?.start),
     }
 }
 
 impl PrListQuery {
-    fn selects(&self, facet: PrFacet, value: &str) -> bool {
-        if facet.single_select() {
+    fn selects(&self, option: FacetKey, value: &str) -> bool {
+        if option.key == TermKey::Sort {
             return self.sort.value() == value;
         }
         self.terms.iter().any(|term| {
-            term.key == facet.key()
+            term.key == option.key
                 && !term.negated
                 && term.validity == Validity::Valid
                 && term.values.iter().any(|held| held == value)
@@ -922,15 +989,13 @@ impl PrListQuery {
         self.terms
             .iter()
             .filter(|term| {
-                term.key == facet.key() && !term.negated && term.validity == Validity::Valid
+                facet.keys().iter().any(|option| option.key == term.key)
+                    && !term.negated
+                    && term.validity == Validity::Valid
             })
-            .flat_map(|term| term.values.iter())
+            .flat_map(|term| term.values.iter().map(|value| (term.name.as_str(), value.as_str())))
             .collect::<BTreeSet<_>>()
             .len()
-    }
-
-    pub fn sort_label(&self) -> String {
-        capitalised(self.sort.value())
     }
 
     pub fn facet_options(
@@ -939,26 +1004,27 @@ impl PrListQuery {
         filter: &str,
         rows: &[&PullRequestRowView],
     ) -> Vec<FacetOption> {
-        let key = facet.key();
         let needle = filter.to_lowercase();
-        let mut options: Vec<FacetOption> = value_candidates(key, rows)
-            .into_iter()
-            .filter(|value| is_plain_value(value) && value.contains(&needle))
-            .map(|value| {
-                let shown: String = value.chars().take(MAX_TOKEN_CHARS).collect();
-                FacetOption {
-                    selected: self.selects(facet, &value),
-                    label: escape_control(&if facet.filterable() {
-                        shown
-                    } else {
-                        capitalised(&shown)
-                    }),
-                    count: occurrences(key, &value, rows),
-                    adornment: adornment_of(key, &value, rows),
-                    value,
+        let mut options = Vec::new();
+        for (index, key) in facet.keys().iter().copied().enumerate() {
+            for value in value_candidates(key.key, rows) {
+                let alias_only = index > 0 && value != VIEWER_ALIAS;
+                if alias_only || !is_plain_value(&value) || !value.contains(&needle) {
+                    continue;
                 }
-            })
-            .collect();
+                let Some(label) = option_label(key, &value) else {
+                    continue;
+                };
+                options.push(FacetOption {
+                    key,
+                    selected: self.selects(key, &value),
+                    label,
+                    count: occurrences(key.key, &value, rows),
+                    adornment: adornment_of(key.key, &value, rows),
+                    value,
+                });
+            }
+        }
         if facet.filterable() {
             options.sort_by_key(|option| Reverse(option.count));
         }
@@ -966,46 +1032,32 @@ impl PrListQuery {
         options
     }
 
-    pub fn toggled(&self, input: &str, facet: PrFacet, value: &str) -> Option<String> {
-        let key = facet.key();
+    pub fn toggled(&self, input: &str, option: FacetKey, value: &str) -> Option<String> {
         let named: Vec<&QueryTerm> =
-            self.terms.iter().filter(|term| term.key == key && !term.negated).collect();
-        if facet.single_select() {
-            let mut applied = input.to_owned();
+            self.terms.iter().filter(|term| term.key == option.key && !term.negated).collect();
+        let mut applied = input.to_owned();
+        if option.key == TermKey::Sort {
             for term in named.iter().rev() {
                 applied = splice_token(&applied, term.span.clone(), "")?.query;
             }
-            if self.sort.value() != value {
-                applied = append_token(&applied, facet.name(), value);
-            }
-            return Some(applied);
+            return Some(if value == PrListSort::default().value() {
+                applied
+            } else {
+                append_token(&applied, option.name, value)
+            });
         }
-        let holders: Vec<&&QueryTerm> = named
-            .iter()
-            .filter(|term| {
-                term.validity == Validity::Valid && term.values.iter().any(|held| held == value)
+        let holders: Vec<(&QueryTerm, usize)> = named
+            .into_iter()
+            .filter(|term| term.validity == Validity::Valid)
+            .filter_map(|term| {
+                term.values.iter().position(|held| held == value).map(|position| (term, position))
             })
             .collect();
         if holders.is_empty() {
-            return Some(append_token(input, facet.name(), value));
+            return Some(append_token(input, option.name, value));
         }
-        let mut applied = input.to_owned();
-        for term in holders.iter().rev() {
-            let remaining: Vec<&str> =
-                term.values.iter().map(String::as_str).filter(|held| *held != value).collect();
-            if !remaining.iter().all(|held| is_plain_value(held)) {
-                return None;
-            }
-            let fix = if remaining.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "{}{KEY_SEPARATOR}{}",
-                    term.name,
-                    remaining.join(&VALUE_SEPARATOR.to_string())
-                )
-            };
-            applied = splice_token(&applied, term.span.clone(), &fix)?.query;
+        for (term, position) in holders.into_iter().rev() {
+            applied = splice_token(&applied, value_removal(term, position)?, "")?.query;
         }
         Some(applied)
     }

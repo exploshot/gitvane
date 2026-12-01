@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, mono_text,
+    ActionHandler, ButtonKind, FocusWire, TooltipExt, action_click, button, edit_action, mono_text,
     muted_text, pressable, scrolled_rows, secondary_button, section_title, status_dot, text_action,
     text_input, virtual_list,
 };
@@ -396,19 +396,10 @@ pub fn repository_pull_requests_panel(
         })
 }
 
-fn facet_title(facet: PrFacet) -> &'static str {
-    match facet {
-        PrFacet::Author => copy::PR_FACET_AUTHOR,
-        PrFacet::Label => copy::PR_FACET_LABEL,
-        PrFacet::Reviews => copy::PR_FACET_REVIEWS,
-        PrFacet::Ci => copy::PR_FACET_CI,
-        PrFacet::Sort => copy::PR_FACET_SORT,
-    }
-}
-
 pub fn pr_facet_bar(
     model: &RepositoryPullRequestsModel,
     filter_input: Div,
+    (ring, cx): FocusWire<'_>,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let parsed = &model.filter().parsed;
@@ -418,9 +409,9 @@ pub fn pr_facet_bar(
         |(index, facet)| {
             let is_open = open == Some(facet);
             let label = if facet.single_select() {
-                SharedString::from(format!("{}{}", copy::PR_FACET_SORT_PREFIX, parsed.sort_label()))
+                SharedString::from(format!("{}{}", copy::PR_FACET_SORT_PREFIX, parsed.sort.label()))
             } else {
-                SharedString::from(facet_title(facet))
+                SharedString::from(facet.title())
             };
             let options = if is_open {
                 model
@@ -434,7 +425,7 @@ pub fn pr_facet_bar(
                         selected: option.selected,
                         count: option.count,
                         on_click: RepositoryPullRequestsAction::ToggleFacet(
-                            facet,
+                            option.key,
                             option.value.clone(),
                         ),
                     })
@@ -442,11 +433,12 @@ pub fn pr_facet_bar(
             } else {
                 Vec::new()
             };
+            let id = repo_pr_facet_id(index);
             facet_dropdown(
                 FacetDropdown {
-                    id: repo_pr_facet_id(index),
+                    id: id.clone(),
                     label,
-                    title: facet_title(facet),
+                    title: facet.title(),
                     badge: Some(parsed.active_count(facet))
                         .filter(|count| !facet.single_select() && *count > 0),
                     open: is_open,
@@ -459,6 +451,7 @@ pub fn pr_facet_bar(
                     open_action: RepositoryPullRequestsAction::SetFacetMenu(Some(facet)),
                     close_action: RepositoryPullRequestsAction::SetFacetMenu(None),
                 },
+                &ring.handle(&id, cx),
                 on_action,
             )
         },

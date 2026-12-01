@@ -108,11 +108,8 @@ impl RepositoryView {
                     self.focus_search(REPO_PR_FACET_FILTER_ID, cx);
                 }
             }
-            RepositoryPullRequestsAction::EditFacetFilter(text) => {
-                self.repository_pull_requests.edit_facet_filter(text);
-            }
-            RepositoryPullRequestsAction::ToggleFacet(facet, value) => {
-                if self.repository_pull_requests.toggle_facet(facet, &value) {
+            RepositoryPullRequestsAction::ToggleFacet(option, value) => {
+                if self.repository_pull_requests.toggle_facet(option, &value) {
                     self.walk_repository_pull_request_search(cx);
                 }
             }
@@ -514,7 +511,12 @@ impl RepositoryView {
                     },
                     &handler,
                 ))
-                .child(pr_facet_bar(model, self.search_field(REPO_PR_FACET_FILTER_ID), &handler)),
+                .child(pr_facet_bar(
+                    model,
+                    self.search_field(REPO_PR_FACET_FILTER_ID),
+                    (&self.toolbar_focus, &**cx),
+                    &handler,
+                )),
             &handler,
         )
         .track_focus(&self.pull_requests_focus)

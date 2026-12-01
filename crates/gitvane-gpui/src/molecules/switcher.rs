@@ -5,8 +5,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ClickHandler, FocusWire, IconName, IconSize, TooltipExt, control_chrome, focus_ring,
-    icon_sized, muted_text, named, pressable, section_title, toolbar_tab,
+    ClickHandler, FocusWire, IconName, IconSize, TooltipExt, control_chrome, count_badge,
+    focus_ring, icon_sized, muted_text, named, pressable, section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
@@ -29,6 +29,7 @@ pub struct Switcher {
     pub tooltip: SharedString,
     pub accent: bool,
     pub enabled: bool,
+    pub badge: Option<usize>,
 }
 
 pub struct SwitcherChoice {
@@ -100,7 +101,7 @@ pub fn switcher_button(
     on_click: ClickHandler,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let Switcher { id, glyph, label, tooltip, accent, enabled } = switcher;
+    let Switcher { id, glyph, label, tooltip, accent, enabled, badge } = switcher;
     let selector = id.clone();
     let color = if accent { palette.teal } else { palette.text };
     let button = control_chrome(
@@ -119,6 +120,7 @@ pub fn switcher_button(
                 .children(label.map(|label| {
                     div().max_w(px(theme::SWITCHER_LABEL_MAX_WIDTH_PX)).truncate().child(label)
                 }))
+                .children(badge.map(|count| count_badge(count.to_string())))
                 .child(icon_sized(IconName::ChevronDown, IconSize::Chip, palette.text_muted)),
             id,
             enabled,

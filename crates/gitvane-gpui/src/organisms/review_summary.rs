@@ -50,7 +50,7 @@ fn branch(name: &str, side: BranchSide, header: &ReviewHeader, on_action: &Revie
         .gap_1()
         .min_w_0()
         .max_w_full()
-        .child(badge(name.to_owned(), BadgeTone::Neutral).flex_shrink().min_w_0().truncate())
+        .child(badge(name.to_owned(), BadgeTone::Neutral).flex_shrink_1().min_w_0().truncate())
         .child(div().flex_none().child(copy_button(
             SharedString::from(id),
             tooltip.to_owned(),

@@ -720,6 +720,15 @@ impl AgentsView {
         }
     }
 
+    fn edit(
+        &mut self,
+        cx: &mut Context<Self>,
+        op: impl FnOnce(&mut FlowLibraryModel) -> shared_errors::Result<()>,
+    ) {
+        let result = op(&mut self.model);
+        self.report_edit(result, cx);
+    }
+
     fn validate(&mut self, cx: &mut Context<Self>) {
         match self.model.validate() {
             Ok(()) => self
@@ -907,8 +916,7 @@ impl AgentsView {
             self.model.close_more();
         }
         if !matches!(action, FlowAction::Focus(_) | FlowAction::Edit(..)) {
-            let committed = self.model.blur_step_text();
-            self.report_edit(committed, cx);
+            self.edit(cx, FlowLibraryModel::blur_step_text);
         }
         if action.needs_saved_draft()
             && let Some(name) = self.model.unsaved_name()
@@ -926,8 +934,7 @@ impl AgentsView {
             | FlowAction::SetArchived { .. }
                 if self.model.pending() => {}
             FlowAction::Focus(field) => {
-                let committed = self.model.focus(Some(field));
-                self.report_edit(committed, cx);
+                self.edit(cx, |model| model.focus(Some(field)));
             }
             FlowAction::Edit(field, text) => self.edit_flow_text(field, text, cx),
             FlowAction::OpenNew => self.model.open_new(),
@@ -944,41 +951,26 @@ impl AgentsView {
             FlowAction::SelectStep(id) => self.model.select_step(id),
             FlowAction::AddNode(kind) => {
                 let centre = self.canvas.viewport().to_world(canvas_centre(&self.canvas_bounds));
-                let result = self.model.add_node(kind, centre);
-                self.report_edit(result, cx);
+                self.edit(cx, |model| model.add_node(kind, centre));
             }
-            FlowAction::DeleteSelected => {
-                let result = self.model.delete_selected();
-                self.report_edit(result, cx);
-            }
+            FlowAction::DeleteSelected => self.edit(cx, FlowLibraryModel::delete_selected),
             FlowAction::SaveDraft => self.save_draft(cx),
             FlowAction::SaveVersion => self.save_version(cx),
             FlowAction::Validate => self.validate(cx),
-            FlowAction::Discard => {
-                let discarded = self.model.discard();
-                self.report_edit(discarded, cx);
-            }
-            FlowAction::CycleProvider => {
-                let result = self.model.cycle_provider();
-                self.report_edit(result, cx);
-            }
+            FlowAction::Discard => self.edit(cx, FlowLibraryModel::discard),
+            FlowAction::CycleProvider => self.edit(cx, FlowLibraryModel::cycle_provider),
             FlowAction::Adjust { stepper, increase } => {
-                let result = self.model.adjust(stepper, increase);
-                self.report_edit(result, cx);
+                self.edit(cx, |model| model.adjust(stepper, increase))
             }
             FlowAction::Disconnect { from, outcome } => {
-                let result = self.model.disconnect(&from, &outcome);
-                self.report_edit(result, cx);
+                self.edit(cx, |model| model.disconnect(&from, &outcome))
             }
             FlowAction::ShowRun(id) => self.model.show_run(&id),
             FlowAction::ToggleInspector => self.model.panes_mut().toggle_inspector(),
             FlowAction::ToggleMore => self.model.toggle_more(),
             FlowAction::CloseMore => self.model.close_more(),
             FlowAction::ToggleSection(section) => self.model.toggle_section(section),
-            FlowAction::OpenRun => {
-                let opened = self.model.open_run();
-                self.report_edit(opened, cx);
-            }
+            FlowAction::OpenRun => self.edit(cx, FlowLibraryModel::open_run),
             FlowAction::CloseRun => self.model.close_run(),
             FlowAction::TogglePlan => self.model.toggle_plan(),
             FlowAction::SelectRepository(index) => self.model.select_repository(index),
@@ -1103,8 +1095,7 @@ impl AgentsView {
         let node_field = matches!(field, FlowField::NodeLabel | FlowField::NodeRole);
         match event.keystroke.key.as_str() {
             KEY_ENTER | KEY_TAB | KEY_ESCAPE if node_field => {
-                let committed = self.model.blur_step_text();
-                self.report_edit(committed, cx);
+                self.edit(cx, FlowLibraryModel::blur_step_text);
             }
             KEY_ESCAPE if self.model.run().is_open() => self.model.close_run(),
             KEY_ESCAPE if self.model.creating() => self.model.close_new(),

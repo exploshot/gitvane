@@ -309,17 +309,24 @@ fn parse_reviewer_display(value: &Value) -> Result<Vec<PullRequestReviewerDispla
     }
     Ok(reviewers
         .into_iter()
-        .map(|((kind, login), (avatar_url, state))| PullRequestReviewerDisplay {
-            kind: Some(match kind {
+        .map(|((kind, login), (avatar_url, state))| {
+            let display_kind = match kind {
                 PullRequestReviewerKind::User => PullRequestReviewerDisplayKind::User,
                 PullRequestReviewerKind::Team => PullRequestReviewerDisplayKind::Team,
-            }),
-            login,
-            avatar_url,
-            state: Some(state.into()),
+            };
+            actor_display(display_kind, login, avatar_url, Some(state))
         })
         .collect())
 }
+fn actor_display(
+    kind: PullRequestReviewerDisplayKind,
+    login: String,
+    avatar_url: Option<String>,
+    state: Option<PullRequestReviewerState>,
+) -> PullRequestReviewerDisplay {
+    PullRequestReviewerDisplay { kind: Some(kind), login, avatar_url, state: state.map(Into::into) }
+}
+
 fn parse_assignee_display(value: &Value) -> Result<Option<Vec<PullRequestReviewerDisplay>>> {
     if value.get("assignees").is_none() {
         return Ok(None);
@@ -327,12 +334,12 @@ fn parse_assignee_display(value: &Value) -> Result<Option<Vec<PullRequestReviewe
     bounded_connection_nodes(value, "assignees", MAX_SYNC_REVIEWERS)?
         .iter()
         .map(|node| {
-            Ok(PullRequestReviewerDisplay {
-                kind: Some(PullRequestReviewerDisplayKind::User),
-                login: wire::text(node, "login")?,
-                avatar_url: wire::optional_text(node, "avatarUrl")?,
-                state: None,
-            })
+            Ok(actor_display(
+                PullRequestReviewerDisplayKind::User,
+                wire::text(node, "login")?,
+                wire::optional_text(node, "avatarUrl")?,
+                None,
+            ))
         })
         .collect::<Result<Vec<_>>>()
         .map(Some)
@@ -418,7 +425,7 @@ fn parse_record(value: &Value) -> std::result::Result<PullRequestSyncItem, Parse
     let reviewers = Some(skippable(parse_reviewers(value), known, SkipReason::Reviewer)?);
     let reviewer_display =
         Some(skippable(parse_reviewer_display(value), known, SkipReason::Reviewer)?);
-    let assignee_display = parse_assignee_display(value)?;
+    let assignee_display = skippable(parse_assignee_display(value), known, SkipReason::Reviewer)?;
     let assignees = assignee_display
         .as_ref()
         .map(|nodes| nodes.iter().map(|assignee| assignee.login.clone()).collect());

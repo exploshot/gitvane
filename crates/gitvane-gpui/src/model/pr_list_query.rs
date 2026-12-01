@@ -409,13 +409,7 @@ impl TermKey {
             Self::Review => ReviewBucket::parse(value) == Some(facts.review),
             Self::Base => same(&facts.base),
             Self::Head => same(&facts.head),
-            Self::Stack => {
-                same(&facts.stack)
-                    || row
-                        .detail
-                        .stack_position
-                        .is_some_and(|position| value.parse::<i64>() == Ok(position))
-            }
+            Self::Stack => same(&facts.stack),
             Self::Text => facts.search_text.contains(value),
             Self::Sort | Self::Unknown => false,
         }

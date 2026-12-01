@@ -678,9 +678,16 @@ fn parse_gitlab_record(
     };
     let (labels, label_display) = skippable(parse_gitlab_labels(value), known, SkipReason::Label)?;
     let reviewers = skippable(parse_gitlab_reviewers(value), known, SkipReason::Reviewer)?;
-    let reviewer_display =
-        skippable(parse_gitlab_reviewer_display(value), known, SkipReason::Reviewer)?;
-    let assignee_display = parse_gitlab_assignee_display(value)?;
+    let reviewer_display = skippable(
+        parse_gitlab_actor_display(value, "reviewers", Some(PullRequestReviewerState::Requested)),
+        known,
+        SkipReason::Reviewer,
+    )?;
+    let assignee_display = skippable(
+        parse_gitlab_actor_display(value, "assignees", None),
+        known,
+        SkipReason::Reviewer,
+    )?;
     let assignees = assignee_display
         .as_ref()
         .map(|nodes| nodes.iter().map(|assignee| assignee.login.clone()).collect());
@@ -842,8 +849,12 @@ fn parse_gitlab_labels(
     }
 }
 
-fn parse_gitlab_reviewer_display(value: &Value) -> Result<Option<Vec<PullRequestReviewerDisplay>>> {
-    match value.get("reviewers") {
+fn parse_gitlab_actor_display(
+    value: &Value,
+    key: &'static str,
+    state: Option<PullRequestReviewerState>,
+) -> Result<Option<Vec<PullRequestReviewerDisplay>>> {
+    match value.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => nodes
             .iter()
@@ -852,31 +863,12 @@ fn parse_gitlab_reviewer_display(value: &Value) -> Result<Option<Vec<PullRequest
                     kind: Some(PullRequestReviewerDisplayKind::User),
                     login: wire::text(node, "username")?,
                     avatar_url: wire::optional_text(node, "avatar_url")?,
-                    state: Some(PullRequestReviewerState::Requested.into()),
+                    state: state.map(Into::into),
                 })
             })
             .collect::<Result<Vec<_>>>()
             .map(Some),
-        _ => Err(wire::rejected("reviewers")),
-    }
-}
-
-fn parse_gitlab_assignee_display(value: &Value) -> Result<Option<Vec<PullRequestReviewerDisplay>>> {
-    match value.get("assignees") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => nodes
-            .iter()
-            .map(|node| {
-                Ok(PullRequestReviewerDisplay {
-                    kind: Some(PullRequestReviewerDisplayKind::User),
-                    login: wire::text(node, "username")?,
-                    avatar_url: wire::optional_text(node, "avatar_url")?,
-                    state: None,
-                })
-            })
-            .collect::<Result<Vec<_>>>()
-            .map(Some),
-        _ => Err(wire::rejected("assignees")),
+        _ => Err(wire::rejected(key)),
     }
 }
 

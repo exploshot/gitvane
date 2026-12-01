@@ -1993,6 +1993,7 @@ const REVIEW_THREAD_PREFIX: &str = "review-thread-";
 const REVIEW_COMMENT_BODY_PREFIX: &str = "review-comment-body-";
 const DIFF_THREAD_PREFIX: &str = "diff-thread-";
 const DIFF_THREAD_BODY_PREFIX: &str = "diff-thread-body-";
+const DIFF_THREAD_FULL_PREFIX: &str = "diff-thread-full-";
 const REVIEW_PENDING_BODY_PREFIX: &str = "review-pending-body-";
 const LOCAL_REVIEW_COMMENT_BODY_PREFIX: &str = "local-review-comment-body-";
 const LOCAL_REVIEW_SUGGESTION_BODY_PREFIX: &str = "local-review-suggestion-body-";
@@ -2009,6 +2010,10 @@ pub fn diff_thread_id(thread: usize) -> SharedString {
 
 pub fn diff_thread_body_id(thread: usize, comment: usize) -> SharedString {
     SharedString::from(format!("{DIFF_THREAD_BODY_PREFIX}{thread}-{comment}"))
+}
+
+pub fn diff_thread_full_id(thread: usize) -> SharedString {
+    SharedString::from(format!("{DIFF_THREAD_FULL_PREFIX}{thread}"))
 }
 
 pub fn review_pending_body_id(index: usize) -> SharedString {

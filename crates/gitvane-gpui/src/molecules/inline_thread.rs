@@ -1,39 +1,56 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{App, Div, SharedString, div, px, rgb};
+use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, IconName, badge, diff_line, icon, meta_text, pressable};
+use crate::atoms::{
+    ActionHandler, BadgeTone, IconName, action_click, badge, diff_line, icon, meta_text, pressable,
+};
 use crate::copy;
-use crate::element_ids::{diff_thread_body_id, diff_thread_id};
-use crate::model::{Emphasis, ReviewThreadState, ThreadBlock, ThreadSlot, diff_text, hunk_tail};
+use crate::element_ids::{diff_thread_body_id, diff_thread_full_id, diff_thread_id};
+use crate::model::{Emphasis, ReviewThreadState, ThreadBlock, ThreadSlot, hunk_tail};
 use crate::molecules::comment_body;
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
 
-pub type ThreadAction = Rc<dyn Fn(usize, &mut App)>;
+#[derive(Clone, Copy)]
+pub enum ThreadIntent {
+    Toggle(usize),
+    ShowFull(usize),
+}
+
+pub type ThreadAction = ActionHandler<ThreadIntent>;
 
 fn row() -> Div {
     h_flex().h(px(theme::DIFF_ROW_HEIGHT_PX)).items_center().gap_2().px_2()
 }
 
-fn header(block: &ThreadBlock, on_toggle: Option<&ThreadAction>) -> Div {
+fn clickable(
+    content: Div,
+    id: SharedString,
+    intent: ThreadIntent,
+    on_intent: Option<&ThreadAction>,
+) -> Div {
+    match on_intent {
+        Some(action) => div().child(pressable(content, id, true, action_click(action, intent))),
+        None => content,
+    }
+}
+
+fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
     let palette = theme::palette();
     let thread = &block.thread;
-    let range = match thread.anchor.as_ref().map(|anchor| &anchor.slot) {
-        Some(ThreadSlot::Line { start: Some(start), .. }) => thread
-            .line
-            .and_then(|line| u32::try_from(line).ok())
-            .map(|end| SharedString::from(copy::diff_thread_range(*start, end))),
+    let slot = thread.anchor.as_ref().map(|anchor| anchor.slot);
+    let range = match slot {
+        Some(ThreadSlot::Line { first, line, .. }) if first < line => {
+            Some(copy::diff_thread_range(first, line))
+        }
         _ => None,
     };
+    let file_level = matches!(slot, Some(ThreadSlot::File)).then_some(copy::DIFF_THREAD_FILE_LEVEL);
     let author = thread.comments.first().map(|comment| comment.author.clone());
-    let content = row()
-        .bg(rgb(palette.surface_raised))
-        .border_y_1()
-        .border_color(rgb(palette.border))
+    let summary = row()
         .child(icon(IconName::MessageSquare, palette.text_muted))
         .child(meta_text(thread.location.clone()))
+        .children(file_level.map(meta_text))
         .children(range.map(meta_text))
         .children(author.map(meta_text))
         .children(
@@ -43,15 +60,26 @@ fn header(block: &ThreadBlock, on_toggle: Option<&ThreadAction>) -> Div {
         .children(
             thread.outdated.then(|| badge(copy::REVIEW_THREADS_OUTDATED, BadgeTone::Warning)),
         );
-    match on_toggle {
-        Some(action) => {
-            let action = Rc::clone(action);
-            let id = block.id;
-            div()
-                .child(pressable(content, diff_thread_id(id), true, move |_, _, cx| action(id, cx)))
-        }
-        None => content,
-    }
+    let full = (block.open && block.truncated)
+        .then(|| row().child(meta_text(copy::DIFF_THREAD_SHOW_FULL)));
+    h_flex()
+        .bg(rgb(palette.surface_raised))
+        .border_y_1()
+        .border_color(rgb(palette.border))
+        .child(clickable(
+            summary,
+            diff_thread_id(block.id),
+            ThreadIntent::Toggle(block.id),
+            on_intent,
+        ))
+        .children(full.map(|full| {
+            clickable(
+                full,
+                diff_thread_full_id(block.id),
+                ThreadIntent::ShowFull(block.id),
+                on_intent,
+            )
+        }))
 }
 
 fn hunk_rows(block: &ThreadBlock) -> Vec<Div> {
@@ -68,16 +96,16 @@ fn hunk_rows(block: &ThreadBlock) -> Vec<Div> {
                 &[line.old_lineno, line.new_lineno],
                 Some(line.origin),
                 false,
-                SharedString::from(diff_text(&line.text).into_owned()),
+                line.text.clone(),
                 &emphasis,
             ))
         })
         .collect()
 }
 
-pub fn inline_thread(block: &ThreadBlock, on_toggle: Option<&ThreadAction>) -> Div {
+pub fn inline_thread(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
     let palette = theme::palette();
-    let mut body = v_flex().w_full().child(header(block, on_toggle));
+    let mut body = v_flex().w_full().child(header(block, on_intent));
     if block.open {
         body = body.children(hunk_rows(block));
         for (index, comment) in block.thread.comments.iter().enumerate() {

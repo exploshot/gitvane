@@ -163,7 +163,7 @@ pub use hunk_actions::hunk_actions;
 pub use hunk_header::{hunk_band, hunk_header};
 pub use hunk_stepper::{HunkStep, HunkStepper, hunk_stepper};
 pub use image_compare::image_compare;
-pub use inline_thread::{ThreadAction, inline_thread};
+pub use inline_thread::{ThreadAction, ThreadIntent, inline_thread};
 pub use insight_charts::{
     BarKind, InsightsHandler, bar_chart, churn_legend, commit_lines, heat_calendar, heat_legend,
     punch_grid,

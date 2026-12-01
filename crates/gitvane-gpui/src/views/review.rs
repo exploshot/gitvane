@@ -29,7 +29,8 @@ use crate::model::{
 };
 use crate::model::{CardNote, CardRows, LineAnchor};
 use crate::molecules::{
-    CardReview, GapAction, ThreadAction, hovercard_host, keyed_hover, preview_runtime_hovercard,
+    CardReview, GapAction, ThreadAction, ThreadIntent, hovercard_host, keyed_hover,
+    preview_runtime_hovercard,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, DiffViewer, FocusAction,
@@ -1067,9 +1068,17 @@ impl ReviewView {
         }
     }
 
-    fn toggle_thread(&mut self, id: usize, cx: &mut Context<Self>) {
-        self.model.diff_mut().toggle_thread(id);
-        cx.notify();
+    fn thread_intent(&mut self, intent: ThreadIntent, cx: &mut Context<Self>) {
+        match intent {
+            ThreadIntent::Toggle(id) => {
+                self.model.diff_mut().toggle_thread(id);
+                cx.notify();
+            }
+            ThreadIntent::ShowFull(id) => {
+                self.model.set_side_tab(ReviewSideTab::Threads);
+                self.reveal_thread(id, cx);
+            }
+        }
     }
 
     fn load_ci(&mut self, cx: &mut Context<Self>) {
@@ -1656,8 +1665,8 @@ impl Render for ReviewView {
         };
         let on_thread: ThreadAction = {
             let entity = entity.clone();
-            Rc::new(move |id: usize, cx: &mut App| {
-                entity.update(cx, |view, cx| view.toggle_thread(id, cx))
+            Rc::new(move |intent: ThreadIntent, cx: &mut App| {
+                entity.update(cx, |view, cx| view.thread_intent(intent, cx))
             })
         };
         let diff = diff_viewer(

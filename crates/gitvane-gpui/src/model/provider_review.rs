@@ -832,7 +832,7 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 .as_ref()
                 .zip(hunk.as_deref())
                 .filter(|_| !outdated)
-                .and_then(|(anchor, hunk)| anchored_original(anchor, hunk));
+                .and_then(|(anchor, hunk)| anchored_original(anchor, hunk, head.original_line));
             ReviewThread {
                 state,
                 location: SharedString::from(location),

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use shared_types::{DiffFile, DiffSide};
 
-use crate::model::thread_anchor::{block_rows, is_open};
+use crate::model::thread_anchor::{block_rows, estimated_rows, is_open};
 use crate::model::{DiffRow, ReviewThread, ThreadSlot};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -12,6 +12,8 @@ pub struct ThreadBlock {
     pub thread: ReviewThread,
     pub open: bool,
     pub grouped: bool,
+    pub rows: usize,
+    pub truncated: bool,
 }
 
 #[derive(Default)]
@@ -74,11 +76,15 @@ fn block(
     grouped: bool,
     flipped: &BTreeSet<usize>,
 ) -> Arc<ThreadBlock> {
+    let open = is_open(thread, id, flipped);
+    let estimated = estimated_rows(thread, grouped, open);
     Arc::new(ThreadBlock {
         id,
         thread: thread.clone(),
-        open: is_open(thread, id, flipped),
+        open,
         grouped,
+        rows: block_rows(estimated),
+        truncated: estimated > block_rows(estimated),
     })
 }
 
@@ -121,8 +127,7 @@ impl Placement {
 }
 
 fn push_block(rows: &mut Vec<DiffRow>, block: &Arc<ThreadBlock>) {
-    let height = block_rows(&block.thread, block.grouped, block.open);
-    rows.extend((0..height).map(|slice| DiffRow::Thread { slice, block: Arc::clone(block) }));
+    rows.extend((0..block.rows).map(|slice| DiffRow::Thread { slice, block: Arc::clone(block) }));
 }
 
 fn push_file_group(rows: &mut Vec<DiffRow>, placement: &Placement, file: usize) {

@@ -1,10 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use gpui::SharedString;
 use shared_types::provider::{ProviderReviewComment, ProviderThreadSubject};
 use shared_types::{DiffLineOrigin, DiffSide};
 
-use crate::model::{BodySegment, ReviewThread, ReviewThreadComment, ReviewThreadState};
+use crate::model::{BodySegment, ReviewThread, ReviewThreadComment, ReviewThreadState, diff_text};
 use crate::theme;
 
 pub const HUNK_LINE_LIMIT: usize = 500;
@@ -13,15 +13,10 @@ const HUNK_HEADER_MIDDLE: &str = " +";
 const HUNK_HEADER_SUFFIX: &str = " @@";
 const HUNK_RANGE_SEPARATOR: char = ',';
 const NO_NEWLINE_MARK: char = '\\';
-const HUNK_MARKS: [(char, DiffLineOrigin); 3] = [
-    (' ', DiffLineOrigin::Context),
-    ('+', DiffLineOrigin::Addition),
-    ('-', DiffLineOrigin::Deletion),
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadSlot {
-    Line { side: DiffSide, line: u32, start: Option<u32> },
+    Line { side: DiffSide, first: u32, line: u32 },
     Outdated,
     File,
 }
@@ -53,11 +48,13 @@ pub fn place(comment: &ProviderReviewComment, outdated: bool) -> Option<ThreadAn
 fn line_slot(comment: &ProviderReviewComment) -> ThreadSlot {
     let number = |value: Option<u64>| value.and_then(|value| u32::try_from(value).ok());
     match (comment.side, number(comment.line)) {
-        (Some(side), Some(line)) => ThreadSlot::Line {
-            side,
-            line,
-            start: number(comment.start_line).filter(|start| *start < line),
-        },
+        (Some(side), Some(line)) => {
+            let first = match number(comment.start_line) {
+                Some(start) if start < line => start,
+                _ => line,
+            };
+            ThreadSlot::Line { side, first, line }
+        }
         _ => ThreadSlot::Outdated,
     }
 }
@@ -76,18 +73,23 @@ fn split_mark(line: &str) -> Option<(DiffLineOrigin, &str)> {
     if line.is_empty() {
         return Some((DiffLineOrigin::Context, line));
     }
-    HUNK_MARKS
-        .into_iter()
-        .find_map(|(mark, origin)| line.strip_prefix(mark).map(|text| (origin, text)))
+    let mut chars = line.chars();
+    let origin = match chars.next()? {
+        ' ' => DiffLineOrigin::Context,
+        '+' => DiffLineOrigin::Addition,
+        '-' => DiffLineOrigin::Deletion,
+        _ => return None,
+    };
+    Some((origin, chars.as_str()))
 }
 
 pub fn parse_hunk(hunk: &str) -> Option<Vec<HunkLine>> {
     let mut lines = hunk.lines();
     let (mut old, mut new) = header_starts(lines.next()?)?;
-    let mut parsed = Vec::new();
+    let mut parsed = VecDeque::new();
     for line in lines.filter(|line| !line.starts_with(NO_NEWLINE_MARK)) {
-        if parsed.len() >= HUNK_LINE_LIMIT {
-            return None;
+        if parsed.len() == HUNK_LINE_LIMIT {
+            parsed.pop_front();
         }
         let (origin, text) = split_mark(line)?;
         let old_lineno = (origin != DiffLineOrigin::Addition).then_some(old);
@@ -98,39 +100,40 @@ pub fn parse_hunk(hunk: &str) -> Option<Vec<HunkLine>> {
         if new_lineno.is_some() {
             new = new.checked_add(1)?;
         }
-        parsed.push(HunkLine {
+        parsed.push_back(HunkLine {
             origin,
             old_lineno,
             new_lineno,
-            text: SharedString::from(text.to_owned()),
+            text: SharedString::from(diff_text(text).into_owned()),
         });
     }
-    (!parsed.is_empty()).then_some(parsed)
+    (!parsed.is_empty()).then(|| Vec::from(parsed))
 }
 
-pub fn anchored_original(anchor: &ThreadAnchor, hunk: &[HunkLine]) -> Option<Vec<String>> {
-    let ThreadSlot::Line { side, line, start } = anchor.slot else {
+pub fn anchored_original(
+    anchor: &ThreadAnchor,
+    hunk: &[HunkLine],
+    original_line: Option<u64>,
+) -> Option<Vec<String>> {
+    let ThreadSlot::Line { side, first, line } = anchor.slot else {
         return None;
     };
-    let first = start.unwrap_or(line);
-    let count = usize::try_from(line.checked_sub(first)?).ok()?.checked_add(1)?;
-    if count > HUNK_LINE_LIMIT {
+    let end = u32::try_from(original_line?).ok()?;
+    let count = u32::try_from(line.checked_sub(first)?).ok()?.checked_add(1)?;
+    if usize::try_from(count).ok()? > HUNK_LINE_LIMIT {
         return None;
     }
+    let begin = end.checked_add(1)?.checked_sub(count)?;
     let numbered = |hunk_line: &HunkLine| match (side, hunk_line.origin) {
         (DiffSide::Old, DiffLineOrigin::Context | DiffLineOrigin::Deletion) => hunk_line.old_lineno,
         (DiffSide::New, DiffLineOrigin::Context | DiffLineOrigin::Addition) => hunk_line.new_lineno,
         _ => None,
     };
-    let covered: Vec<(u32, &HunkLine)> = hunk
-        .iter()
-        .filter_map(|hunk_line| Some((numbered(hunk_line)?, hunk_line)))
-        .filter(|(number, _)| (first..=line).contains(number))
-        .collect();
-    let contiguous =
-        covered.iter().zip(first..=line).all(|((number, _), expected)| *number == expected);
-    (covered.len() == count && contiguous)
-        .then(|| covered.iter().map(|(_, hunk_line)| hunk_line.text.to_string()).collect())
+    let on_side: Vec<(u32, &HunkLine)> =
+        hunk.iter().filter_map(|hunk_line| Some((numbered(hunk_line)?, hunk_line))).collect();
+    let tail = on_side.get(on_side.len().checked_sub(usize::try_from(count).ok()?)?..)?;
+    let matches = tail.iter().zip(begin..=end).all(|((number, _), expected)| *number == expected);
+    matches.then(|| tail.iter().map(|(_, hunk_line)| hunk_line.text.to_string()).collect())
 }
 
 pub fn hunk_tail(lines: &[HunkLine]) -> &[HunkLine] {
@@ -138,7 +141,7 @@ pub fn hunk_tail(lines: &[HunkLine]) -> &[HunkLine] {
 }
 
 pub fn is_open(thread: &ReviewThread, id: usize, flipped: &BTreeSet<usize>) -> bool {
-    (thread.state == ReviewThreadState::Resolved) != flipped.contains(&id)
+    (thread.state != ReviewThreadState::Resolved) != flipped.contains(&id)
 }
 
 fn segment_rows(segment: &BodySegment) -> usize {
@@ -148,20 +151,25 @@ fn segment_rows(segment: &BodySegment) -> usize {
             .map(|line| line.chars().count().div_ceil(theme::INLINE_THREAD_WRAP_CHARS).max(1))
             .sum(),
         BodySegment::Suggestion { original, suggested } => {
-            1 + original.len() + suggested.len().max(1)
+            theme::INLINE_THREAD_LABEL_ROWS + original.len() + suggested.len().max(1)
         }
     }
 }
 
 fn comment_rows(comment: &ReviewThreadComment) -> usize {
-    1 + comment.segments.iter().map(segment_rows).sum::<usize>() + 1
+    theme::INLINE_THREAD_COMMENT_CHROME_ROWS
+        + comment.segments.iter().map(segment_rows).sum::<usize>()
 }
 
-pub fn block_rows(thread: &ReviewThread, grouped: bool, open: bool) -> usize {
+pub fn estimated_rows(thread: &ReviewThread, grouped: bool, open: bool) -> usize {
     if !open {
-        return 1;
+        return theme::INLINE_THREAD_HEADER_ROWS;
     }
-    let hunk = thread.hunk.as_deref().filter(|_| grouped).map_or(0, |lines| hunk_tail(lines).len());
+    let hunk = thread.hunk.iter().filter(|_| grouped).flat_map(|lines| hunk_tail(lines)).count();
     let comments: usize = thread.comments.iter().map(comment_rows).sum();
-    (1 + hunk + comments).min(theme::INLINE_THREAD_MAX_ROWS)
+    theme::INLINE_THREAD_HEADER_ROWS + hunk + comments
+}
+
+pub fn block_rows(estimated: usize) -> usize {
+    estimated.min(theme::INLINE_THREAD_MAX_ROWS)
 }

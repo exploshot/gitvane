@@ -1473,7 +1473,6 @@ impl Render for ReviewView {
         if let Some(log) = &self.check_log {
             check_log_find.sync(log.find().query(), window, cx);
         }
-        self.apply_check_log_reveal(window);
         if std::mem::take(&mut self.check_log_focus_pending) {
             window.focus(&self.check_log_focus, cx);
         }
@@ -1481,6 +1480,7 @@ impl Render for ReviewView {
             check_log_find.focus(window, cx);
         }
         let check_log_find = check_log_find.state().clone();
+        self.apply_check_log_reveal(window);
         let entity = cx.entity();
         let on_action: ReviewHandler = {
             let entity = entity.clone();

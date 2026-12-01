@@ -15,7 +15,7 @@ query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $sta
         baseRefOid
         headRefName
         baseRefName
-        author { login }
+        author { __typename login }
         assignees(first: $reviewerSize) {
           nodes { login }
           pageInfo { hasNextPage }
@@ -53,7 +53,7 @@ query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $sta
         latestReviews(first: $reviewerSize) {
           nodes {
             state
-            author { login avatarUrl }
+            author { __typename login avatarUrl }
           }
           pageInfo { hasNextPage }
         }

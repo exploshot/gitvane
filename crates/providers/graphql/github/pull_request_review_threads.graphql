@@ -17,7 +17,7 @@ query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $
             pageInfo { hasNextPage }
             nodes {
               fullDatabaseId
-              author { login }
+              author { __typename login }
               body
               createdAt
               originalCommit { oid }

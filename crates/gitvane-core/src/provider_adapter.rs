@@ -37,9 +37,10 @@ use shared_errors::Error;
 use shared_types::provider::{
     ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
     ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
-    ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile, ProviderPullRequestAction,
-    ProviderPullRequestActionReceipt, ProviderReplyRequest, ProviderRepository,
-    ProviderResolveThreadRequest, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
+    ProviderDeleteCommentRequest, ProviderEditCommentRequest, ProviderFilePage, ProviderIssue,
+    ProviderKind, ProviderProfile, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
+    ProviderReplyRequest, ProviderRepository, ProviderResolveThreadRequest, ProviderReviewComment,
+    ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -58,6 +59,8 @@ const REVIEW_SUMMARY_THREAD_PREFIX: &str = "review-summary:";
 const ISSUE_COMMENT_THREAD_PREFIX: &str = "issue-comment:";
 const GITHUB_REVIEW_SCOPE: &str = "repo";
 const GITLAB_REVIEW_SCOPE: &str = "api";
+const REVIEW_COMMENT_KIND_UNSUPPORTED: &str =
+    "Only review thread comments can be changed through the provider.";
 const READ_ONLY_OAUTH: &str = "This account is connected with read-only OAuth permissions.";
 const GITLAB_APPROVAL_BODY_UNSUPPORTED: &str =
     "GitLab approvals do not include comments. Send the comment separately.";
@@ -1046,6 +1049,8 @@ pub async fn pull_request_action(
 pub enum ProviderCommentWrite {
     Reply(ProviderReplyRequest),
     Resolve(ProviderResolveThreadRequest),
+    Edit(ProviderEditCommentRequest),
+    Delete(ProviderDeleteCommentRequest),
 }
 
 impl ProviderCommentWrite {
@@ -1053,6 +1058,8 @@ impl ProviderCommentWrite {
         match self {
             Self::Reply(request) => &request.repository,
             Self::Resolve(request) => &request.repository,
+            Self::Edit(request) => &request.repository,
+            Self::Delete(request) => &request.repository,
         }
     }
 
@@ -1060,6 +1067,8 @@ impl ProviderCommentWrite {
         match self {
             Self::Reply(_) => Capability::ReviewCommentReply,
             Self::Resolve(_) => Capability::ReviewThreadResolve,
+            Self::Edit(_) => Capability::ReviewCommentEdit,
+            Self::Delete(_) => Capability::ReviewCommentDelete,
         }
     }
 }
@@ -1077,6 +1086,15 @@ pub async fn write_review_comment(
         Adapter::GitLab(_) => return Err(gitlab_unsupported()),
     };
     adapter.capabilities().require(write.capability())?;
+    match &write {
+        ProviderCommentWrite::Edit(ProviderEditCommentRequest { kind, .. })
+        | ProviderCommentWrite::Delete(ProviderDeleteCommentRequest { kind, .. })
+            if *kind != ProviderCommentKind::ReviewThreadComment =>
+        {
+            return Err(invalid(REVIEW_COMMENT_KIND_UNSUPPORTED));
+        }
+        _ => {}
+    }
     match write {
         ProviderCommentWrite::Reply(request) => {
             github.reply_to_review_thread(&request.thread_id, &request.body, None).await
@@ -1086,6 +1104,12 @@ pub async fn write_review_comment(
         }
         ProviderCommentWrite::Resolve(request) => {
             github.unresolve_review_thread(&request.thread_id).await
+        }
+        ProviderCommentWrite::Edit(request) => {
+            github.edit_review_comment(&request.comment_id, &request.body).await
+        }
+        ProviderCommentWrite::Delete(request) => {
+            github.delete_review_comment(&request.comment_id).await
         }
     }
 }

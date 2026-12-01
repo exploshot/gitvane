@@ -8,7 +8,7 @@ use gpui::{
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind};
 
-use super::operations::push_failure;
+use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows};
 use crate::copy;
@@ -111,6 +111,8 @@ impl RepositoryView {
             RepositoryPullRequestsAction::ToggleFacet(option, value) => {
                 if self.repository_pull_requests.toggle_facet(option, &value) {
                     self.walk_repository_pull_request_search(cx);
+                } else {
+                    push_note(&self.messages, copy::PR_FACET_EDIT_REFUSED, None, cx);
                 }
             }
         }

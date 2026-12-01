@@ -212,3 +212,5 @@ pub const PR_FACET_SORT_OLDEST: &str = "Oldest";
 pub const PR_FACET_SORT_UPDATED: &str = "Recently updated";
 pub const PR_FACET_SORT_COMMENTS: &str = "Most commented";
 pub const PR_FACET_SORT_SIZE: &str = "Largest diff";
+pub const PR_FACET_EDIT_REFUSED: &str =
+    "This filter is too long to edit from the menu; edit it in the query box.";

@@ -72,11 +72,9 @@ pub fn flow_header(
         ))
     });
     let edit_enabled = model.record().is_some() && !model.pending();
-    div()
+    h_flex()
         .debug_selector(|| FLOW_SELECTED_SELECTOR.to_owned())
-        .flex()
         .flex_none()
-        .items_center()
         .justify_between()
         .gap(px(theme::FLOW_HEADER_GAP_PX))
         .child(

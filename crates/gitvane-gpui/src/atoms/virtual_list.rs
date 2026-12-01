@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use gpui::{AnyElement, Div, ElementId, ScrollHandle, Stateful, point, px};
 
-use crate::atoms::flow_list::{flow_list, flow_top, flow_window};
+use crate::atoms::flow_list::{flow_list, flow_window};
 use crate::model::{RowHeights, scroll_into_view};
 use crate::theme;
 
@@ -11,7 +11,7 @@ pub fn visible_rows(row_px: f32, offset_px: f32, viewport_px: f32, total: usize)
 }
 
 pub fn scrolled_top(handle: &ScrollHandle, row_px: f32) -> usize {
-    flow_top(handle, &RowHeights::uniform(u32::MAX as usize, row_px))
+    (-f32::from(handle.offset().y).min(0.0) / row_px) as usize
 }
 
 pub fn viewport_rows(handle: &ScrollHandle, row_px: f32) -> usize {

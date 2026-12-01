@@ -130,11 +130,12 @@ pub fn gutter_background(origin: Option<DiffLineOrigin>) -> u32 {
     }
 }
 
-fn gutter(number: Option<u32>, origin: Option<DiffLineOrigin>) -> Div {
+fn gutter(number: Option<u32>, origin: Option<DiffLineOrigin>, wrapped: bool) -> Div {
     div()
         .debug_selector(|| DIFF_GUTTER_SELECTOR.to_owned())
         .h_full()
-        .items_start()
+        .when(wrapped, Styled::items_start)
+        .when(!wrapped, Styled::items_center)
         .bg(rgb(gutter_background(origin)))
         .w(px(theme::DIFF_GUTTER_WIDTH_PX))
         .flex_none()
@@ -289,6 +290,7 @@ fn diff_line_row(
         .when(flow.columns.is_some(), |row| {
             row.items_start().line_height(px(theme::DIFF_ROW_HEIGHT_PX))
         })
+        .when(flow.columns.is_none(), Styled::items_center)
         .whitespace_nowrap()
         .when(!flow.scroll, |row| row.min_w_0().overflow_hidden())
         .font_family(theme::MONO_FONT_FAMILY)
@@ -297,7 +299,9 @@ fn diff_line_row(
         .border_l(px(theme::DIFF_BAR_WIDTH_PX))
         .border_color(line_bar(origin, selected))
         .text_color(rgb(line_foreground(origin)))
-        .children(numbers.iter().copied().map(|number| gutter(number, origin)))
+        .children(
+            numbers.iter().copied().map(|number| gutter(number, origin, flow.columns.is_some())),
+        )
         .child(
             div()
                 .debug_selector(|| DIFF_MARKER_SELECTOR.to_owned())

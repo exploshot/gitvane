@@ -158,8 +158,8 @@ impl RowHeights {
     }
 
     pub fn window(&self, offset_px: f32, viewport_px: f32, overscan: usize) -> Range<usize> {
-        if self.count == 0 {
-            return 0..0;
+        if self.count == 0 || offset_px >= self.total_px() {
+            return self.count..self.count;
         }
         let first = self.index_at(offset_px);
         let last = self.index_at(offset_px + viewport_px);

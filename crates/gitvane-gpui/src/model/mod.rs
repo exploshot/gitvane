@@ -366,7 +366,7 @@ pub use pull_request_actions::{
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, escape_step};
 pub use pull_request_preview::{
-    PreviewAction, PreviewModel, PreviewOpenRefusal, PreviewPanelView, PreviewSide, PreviewTarget,
+    PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
 };
 pub use pull_requests::{
     PillView, PullRequestBarAction, PullRequestCardState, PullRequestCardView,

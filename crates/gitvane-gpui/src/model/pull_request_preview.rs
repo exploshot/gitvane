@@ -21,21 +21,6 @@ pub struct PreviewTarget {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PreviewOpenRefusal {
-    Busy,
-    Missing,
-}
-
-impl PreviewOpenRefusal {
-    pub fn summary(self) -> &'static str {
-        match self {
-            Self::Busy => copy::PREVIEW_BUSY,
-            Self::Missing => copy::REVIEW_PREVIEW_TARGET_MISSING,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewSide {
     Head,
     Base,
@@ -233,14 +218,11 @@ impl PreviewModel {
         self.sequence
     }
 
-    pub fn begin_open(
-        &mut self,
-        number: u64,
-    ) -> std::result::Result<PreviewTarget, PreviewOpenRefusal> {
+    pub fn begin_open(&mut self, number: u64) -> std::result::Result<PreviewTarget, &'static str> {
         if self.busy {
-            return Err(PreviewOpenRefusal::Busy);
+            return Err(copy::PREVIEW_BUSY);
         }
-        let target = self.target(number).ok_or(PreviewOpenRefusal::Missing)?.clone();
+        let target = self.target(number).ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)?.clone();
         self.number = Some(number);
         self.body = Some(PreviewBody::Opening);
         self.busy = true;

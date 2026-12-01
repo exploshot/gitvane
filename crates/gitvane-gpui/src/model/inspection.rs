@@ -131,10 +131,6 @@ impl InspectionModel {
         self.rows.is_empty()
     }
 
-    pub fn row(&self, index: usize) -> Option<&InspectionRow> {
-        self.rows.get(index)
-    }
-
     pub fn visible(&self, window: Range<usize>) -> &[InspectionRow] {
         let end = window.end.min(self.rows.len());
         let start = window.start.min(end);

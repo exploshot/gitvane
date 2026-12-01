@@ -12,8 +12,7 @@ use crate::copy;
 use crate::element_ids::SPLIT_HANDLE_ID;
 use crate::jobs::track;
 use crate::model::{
-    Listing, ManagementAction, RefSectionKind, RemoteHostState, RemoteHostView, SplitSide,
-    StashDropStep,
+    Listing, ManagementAction, RemoteHostState, RemoteHostView, SplitSide, StashDropStep,
 };
 use crate::molecules::BranchDropWiring;
 use crate::organisms::{SidebarActions, SidebarFrame, repository_sidebar};
@@ -79,10 +78,7 @@ impl RepositoryView {
         let actions = SidebarActions {
             select: Rc::new(|_: &str, _: &mut App| {}),
             context: Rc::new(|_: &str, _: Point<Pixels>, _: &mut App| {}),
-            toggle: Rc::new({
-                let entity = entity.clone();
-                move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_sidebar(cx))
-            }),
+            toggle: Self::view_action(&entity, Self::toggle_sidebar),
             new_branch: Rc::new(|_: &mut App| {}),
             toggle_folder: Rc::new(|_: &str, _: &mut App| {}),
             fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
@@ -95,18 +91,8 @@ impl RepositoryView {
                 can_drop: Rc::new(|_: &str, _: &str, _: &App| false),
                 on_drop: Rc::new(|_: &str, _: &str, _: Point<Pixels>, _: &mut App| {}),
             },
-            toggle_section: Rc::new({
-                let entity = entity.clone();
-                move |kind: RefSectionKind, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.toggle_section(kind, cx))
-                }
-            }),
-            open_section: Rc::new({
-                let entity = entity.clone();
-                move |kind: RefSectionKind, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.open_section(kind, cx))
-                }
-            }),
+            toggle_section: Self::bind(&entity, Self::toggle_section),
+            open_section: Self::bind(&entity, Self::open_section),
         };
         let sections: Vec<_> = self.host.section().into_iter().collect();
         let sidebar = repository_sidebar(

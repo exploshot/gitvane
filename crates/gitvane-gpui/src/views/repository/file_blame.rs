@@ -12,7 +12,7 @@ use crate::atoms::ClickHandler;
 use crate::copy;
 use crate::model::times::epoch_seconds;
 use crate::model::{Before, DiffMode, InspectionEffect};
-use crate::molecules::{BlameHovercard, blame_hovercard, hovercard_host, keyed_hover};
+use crate::molecules::{blame_hovercard, hovercard_host, keyed_hover};
 use crate::organisms::DetailIntent;
 use crate::theme;
 
@@ -135,7 +135,6 @@ impl RepositoryView {
         let commit = self.detail.blame().commit(&sha)?;
         let entity = cx.entity();
         let on_hover = keyed_hover(&Self::hover_action(&entity, Self::hover_blame_card), &sha);
-        let (on_copy, on_issue, on_issue_hover) = self.card_actions(&entity);
         let on_show: ClickHandler = {
             let entity = entity.clone();
             Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -151,18 +150,10 @@ impl RepositoryView {
                 entity.update(cx, |this, cx| this.blame_before(before.clone(), cx))
             })
         });
-        let panel = blame_hovercard(BlameHovercard {
-            commit,
-            issue_binding: self.settings.issue_binding(),
-            on_copy: &on_copy,
-            on_issue: &on_issue,
-            on_issue_hover: &on_issue_hover,
-            on_show,
-            on_before,
-        })
-        .into_any_element();
+        let actions = self.card_actions(&entity);
         Some(hovercard_host(
-            panel,
+            blame_hovercard(commit, self.settings.issue_binding(), &actions, on_show, on_before)
+                .into_any_element(),
             theme::COMMIT_CARD_WIDTH_PX,
             self.blame_card.anchor(),
             on_hover,

@@ -118,6 +118,7 @@ pub struct DiffLineView {
     pub origin: DiffLineOrigin,
     pub text: SharedString,
     pub emphasis: Emphasis,
+    pub run_head: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,6 +398,7 @@ fn line_view(
         new_lineno: line.new_lineno,
         origin: line.origin,
         text: SharedString::from(line_text(line).to_owned()),
+        run_head: false,
     }
 }
 
@@ -567,7 +569,21 @@ pub fn flatten(
         }
         push_gap_at(&mut rows, entry.hunks.len());
     }
+    mark_runs(&mut rows);
     rows
+}
+
+fn mark_runs(rows: &mut [DiffRow]) {
+    let mut prior = None;
+    for row in rows {
+        prior = match row {
+            DiffRow::Unified(view) | DiffRow::Split { new: Some(view), .. } => {
+                view.run_head = prior != Some(view.origin);
+                Some(view.origin).filter(|origin| *origin != DiffLineOrigin::Deletion)
+            }
+            _ => None,
+        };
+    }
 }
 
 pub struct DiffModel {

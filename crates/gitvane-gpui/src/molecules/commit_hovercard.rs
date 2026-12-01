@@ -18,6 +18,8 @@ use crate::molecules::{
 use crate::theme;
 use gpui_base::v_flex;
 
+pub type CardActions = (HashAction, IssueOpen, IssueHover);
+
 pub struct CommitHovercard<'a> {
     pub card: &'a CommitCardView,
     pub pinned: bool,

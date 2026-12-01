@@ -13,7 +13,7 @@ use crate::model::{
     BranchCardView, CardKey, CardMove, CardTimer, CommitCard, CommitCardView, DetailRow,
     GraphRowKey, SelectionGesture, TokenPointer, cursor_target,
 };
-use crate::molecules::{HashAction, IssueHover, IssueOpen};
+use crate::molecules::{CardActions, IssueHover};
 use crate::theme;
 
 pub(super) type CardOpened = fn(&mut RepositoryView, &str, &mut Context<RepositoryView>);
@@ -179,10 +179,7 @@ impl RepositoryView {
         })
     }
 
-    pub(super) fn card_actions(
-        &self,
-        entity: &Entity<Self>,
-    ) -> (HashAction, IssueOpen, IssueHover) {
+    pub(super) fn card_actions(&self, entity: &Entity<Self>) -> CardActions {
         let copy_entity = entity.clone();
         let open_entity = entity.clone();
         (

@@ -94,7 +94,7 @@ use crate::molecules::{
     switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
-    AgentMarkers, AuthorFields, BinPick, CardHover, ChoiceAction, CloseAction, CodeSearchHandlers,
+    AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
     CommandPanelState, CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph,
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
     DetailActions, DetailIntent, DiffTools, DiffViewer, FileAction, FileText, FocusAction,
@@ -3851,10 +3851,6 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn inspector_intent(&self, cx: &mut Context<Self>) -> IntentAction {
-        Self::bind(&cx.entity(), Self::detail_intent)
-    }
-
     fn split_handle(
         &self,
         id: &'static str,
@@ -4287,26 +4283,13 @@ impl RepositoryView {
         let on_blame = Self::view_action(&entity, Self::toggle_blame);
         let on_blame_hover = Self::hover_action(&entity, Self::hover_blame_card);
         let blame_card = self.blame_card_host(cx);
-        let on_navigate: ChoiceAction<String> = {
-            let entity = entity.clone();
-            Rc::new(move |sha: String, cx: &mut App| {
-                entity.update(cx, |view, cx| view.detail_intent(DetailIntent::Navigate(sha), cx))
-            })
-        };
+        let on_navigate: IntentAction = Self::bind(&entity, Self::detail_intent);
         let on_whitespace = Self::view_action(&entity, Self::toggle_whitespace);
         let on_less_all = Self::view_action(&entity, Self::less_all_context);
         let on_token = self.dependency_token_hover(cx);
-        let on_open_agent_tab: FocusAction = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| {
-                entity.update(cx, |view, cx| {
-                    view.local_review_action(
-                        LocalReviewAction::SelectTab(LocalReviewTab::Agent),
-                        cx,
-                    )
-                })
-            })
-        };
+        let on_open_agent_tab = Self::view_action(&entity, |view, cx| {
+            view.local_review_action(LocalReviewAction::SelectTab(LocalReviewTab::Agent), cx)
+        });
         let dependency_card = self.dependency_card_host(cx);
         let on_hunk_step: HunkStepAction = Self::bind(&entity, Self::step_diff_hunk);
         let viewer = DiffViewer {
@@ -5005,7 +4988,7 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.open_file_menu(index, position, cx));
             })
         };
-        let on_intent = self.inspector_intent(cx);
+        let on_intent: IntentAction = Self::bind(&cx.entity(), Self::detail_intent);
         let detail = if let Some(inspector) = self.shown_submodule_inspector(data, cx) {
             inspector_panel(
                 &self.inspector,

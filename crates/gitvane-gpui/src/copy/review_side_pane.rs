@@ -111,7 +111,14 @@ pub const REVIEW_CHECK_LOG_TIMESTAMPS: &str = "Timestamps";
 pub const REVIEW_CHECK_LOG_WRAP: &str = "Wrap";
 pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
 pub const REVIEW_CHECK_LOG_EXPAND_ALL: &str = "Expand all";
-pub const REVIEW_CHECK_LOG_OUTLINE: &str = "Groups";
+pub const REVIEW_CHECK_LOG_COPY: &str = "Copy log";
+pub const REVIEW_CHECK_LOG_COPY_FAILED: &str = "Could not copy the check log";
+pub const REVIEW_CHECK_LOG_COPY_EMPTY: &str = "The check log has no lines to copy";
+pub const REVIEW_CHECK_LOG_COPIED: &str = "Copied the check log";
+pub const REVIEW_CHECK_LOG_HINT: &str =
+    "Passing steps start folded \u{b7} Esc closes \u{b7} F8 next error";
+pub const REVIEW_CHECK_LOG_STEP_FAILED_MARK: &str = "\u{2717}";
+pub const REVIEW_CHECK_LOG_STEP_PASSED_MARK: &str = "\u{2713}";
 pub const REVIEW_CHECK_DURATION_UNAVAILABLE: &str = "Duration unavailable";
 pub const REVIEW_CHECK_LOG_NO_ERRORS: &str = "No errors";
 pub const REVIEW_CHECK_LOG_SANITISED: &str = "Control characters stripped";
@@ -123,6 +130,11 @@ pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
 }
 pub fn review_check_log_lines(count: usize) -> String {
     format!("{count} lines")
+}
+pub fn review_check_log_step(failing: bool, name: &str) -> String {
+    let mark =
+        if failing { REVIEW_CHECK_LOG_STEP_FAILED_MARK } else { REVIEW_CHECK_LOG_STEP_PASSED_MARK };
+    format!("{mark} {name}")
 }
 pub fn review_check_log_fetched(label: &str) -> String {
     format!("Fetched {label}")

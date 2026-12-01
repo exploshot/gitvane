@@ -261,14 +261,20 @@ fn check_actions(
                 review_check_open_log_id(index),
                 copy::REVIEW_CHECK_OPEN_LOG,
                 true,
-                action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+                action_click(
+                    on_action,
+                    ReviewAction::OpenCheck { job_id: job_id.clone(), at_error: false },
+                ),
             )
             .into_any_element(),
             text_action(
                 review_check_jump_id(index),
                 copy::REVIEW_CHECK_JUMP_TO_ERROR,
                 true,
-                action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+                action_click(
+                    on_action,
+                    ReviewAction::OpenCheck { job_id: job_id.clone(), at_error: true },
+                ),
             )
             .into_any_element(),
         ]
@@ -342,7 +348,10 @@ fn check_row(
             head,
             review_check_id(index),
             true,
-            action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+            action_click(
+                on_action,
+                ReviewAction::OpenCheck { job_id: job_id.clone(), at_error: false },
+            ),
         )
         .into_any_element(),
         _ => head.into_any_element(),

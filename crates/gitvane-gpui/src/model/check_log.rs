@@ -2,8 +2,10 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
+use shared_errors::Error;
 use shared_types::provider::ProviderJobLog;
 
+use crate::copy;
 use crate::model::times::local_label;
 use crate::model::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, RowHeights, TextFlow,
@@ -22,6 +24,12 @@ pub enum CheckLogPhase {
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CollapsedGroup {
+    pub lines: usize,
+    pub failing: bool,
+}
+
 #[derive(Debug)]
 pub struct CheckLog {
     job_id: String,
@@ -30,6 +38,7 @@ pub struct CheckLog {
     running: bool,
     duration: Option<SharedString>,
     attempt: Option<u32>,
+    at_error: bool,
     phase: CheckLogPhase,
     parsed: ParsedCheckLog,
     collapsed: Vec<bool>,
@@ -56,6 +65,7 @@ impl CheckLog {
         running: bool,
         duration: Option<SharedString>,
         attempt: Option<u32>,
+        at_error: bool,
     ) -> Self {
         Self {
             job_id,
@@ -64,6 +74,7 @@ impl CheckLog {
             running,
             duration,
             attempt,
+            at_error,
             phase: CheckLogPhase::Loading,
             parsed: ParsedCheckLog::default(),
             collapsed: Vec::new(),
@@ -150,6 +161,29 @@ impl CheckLog {
 
     pub fn all_collapsed(&self) -> bool {
         !self.collapsed.is_empty() && self.collapsed.iter().all(|collapsed| *collapsed)
+    }
+
+    pub fn collapsed_group(&self, line: &CheckLogLine) -> Option<CollapsedGroup> {
+        match (line.kind, line.group) {
+            (CheckLogLineKind::GroupStart, Some(group)) if self.group_collapsed(group) => {
+                let entry = self.parsed.groups().get(group)?;
+                Some(CollapsedGroup { lines: entry.lines, failing: entry.errors > 0 })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn plain_text(&self) -> Result<String, Error> {
+        if self.parsed.lines().is_empty() {
+            return Err(Error::Validation { reason: copy::REVIEW_CHECK_LOG_COPY_EMPTY.to_owned() });
+        }
+        let lines: Vec<String> = self
+            .parsed
+            .lines()
+            .iter()
+            .map(|line| line.spans.iter().map(|span| &*span.text).collect())
+            .collect();
+        Ok(lines.join("\n"))
     }
 
     pub fn fetched_label(&self) -> Option<String> {
@@ -368,7 +402,9 @@ impl CheckLog {
             self.opened = true;
             self.flow.reset_scroll();
             self.current_error = None;
-            self.step_error(true);
+            if self.at_error {
+                self.step_error(true);
+            }
         }
         self.current_error = self.current_error.filter(|rank| *rank < self.parsed.errors().len());
         if self.searched != searched {

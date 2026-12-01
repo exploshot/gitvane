@@ -661,6 +661,24 @@ impl ReviewView {
         });
     }
 
+    fn copy_to_clipboard(&self, text: String, announcement: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Info, announcement, None, None, cx)
+        });
+    }
+
+    fn copy_check_log(&mut self, cx: &mut Context<Self>) {
+        let copied = self.check_log.as_ref().map(CheckLog::plain_text);
+        match copied {
+            Some(Ok(text)) => {
+                self.copy_to_clipboard(text, copy::REVIEW_CHECK_LOG_COPIED.to_owned(), cx)
+            }
+            Some(Err(error)) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
+            None => {}
+        }
+    }
+
     fn copy_branch(&mut self, side: BranchSide, cx: &mut Context<Self>) {
         let name = match self.model.branch_name(side) {
             Ok(name) => name.to_owned(),
@@ -669,12 +687,12 @@ impl ReviewView {
                 return;
             }
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
+        self.copy_to_clipboard(
+            name.clone(),
+            copy::review_branch_copied(&escape_control(&name)),
+            cx,
+        );
         let generation = self.model.mark_branch_copied(side);
-        let line = copy::review_branch_copied(&escape_control(&name));
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Info, line, None, None, cx)
-        });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(theme::REVIEW_BRANCH_COPIED_DURATION).await;
             if let Some(view) = this.upgrade() {
@@ -1355,7 +1373,7 @@ impl ReviewView {
         );
     }
 
-    fn open_check(&mut self, job_id: &str, cx: &mut Context<Self>) {
+    fn open_check(&mut self, job_id: &str, at_error: bool, cx: &mut Context<Self>) {
         let Some(check) = self.model.check_by_job(job_id) else {
             let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
@@ -1370,6 +1388,7 @@ impl ReviewView {
             running,
             check.duration.label(),
             check.attempt,
+            at_error,
         ));
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
         self.check_log_focus_pending = true;
@@ -1819,7 +1838,8 @@ impl ReviewView {
                 }
             }
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
-            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, cx),
+            ReviewAction::OpenCheck { job_id, at_error } => self.open_check(&job_id, at_error, cx),
+            ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::CloseCheckLog => self.check_log = None,
             ReviewAction::OpenCheckUrl(url) => self.open_check_url(&url, cx),
             ReviewAction::RerunCheckJob(job_id) => self.rerun_check_job(job_id, cx),

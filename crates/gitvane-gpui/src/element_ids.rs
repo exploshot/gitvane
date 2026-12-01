@@ -41,6 +41,7 @@ pub const FOOTER_MESSAGES_SELECTOR: &str = "footer-messages";
 pub const FOOTER_SHORTCUTS_ID: &str = "footer-shortcuts";
 pub const FOOTER_SHORTCUTS_SELECTOR: &str = "footer-shortcuts";
 pub const KEY_ESCAPE: &str = "escape";
+pub const KEY_F8: &str = "f8";
 pub const TOOLBAR_COMPACT_COMMANDS_ID: &str = "toolbar-compact-commands";
 pub const HOVERCARD_BRIDGE_ID: &str = "hovercard-bridge";
 pub const KEY_ENTER: &str = "enter";
@@ -2002,7 +2003,8 @@ pub const REVIEW_MARK_BAR_SELECTOR: &str = "review-mark-bar";
 pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
 pub const REVIEW_CHECK_LOG_LIST_ID: &str = "review-check-log-list";
 pub const REVIEW_CHECK_LOG_CLOSE_ID: &str = "review-check-log-close";
-pub const REVIEW_CHECK_LOG_OUTLINE_ID: &str = "review-check-log-outline";
+pub const REVIEW_CHECK_LOG_STEPS_ID: &str = "review-check-log-steps";
+pub const REVIEW_CHECK_LOG_COPY_ID: &str = "review-check-log-copy";
 pub const REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID: &str = "review-check-log-previous-error";
 pub const REVIEW_CHECK_LOG_NEXT_ERROR_ID: &str = "review-check-log-next-error";
 pub const REVIEW_CHECK_LOG_TIMESTAMPS_ID: &str = "review-check-log-timestamps";
@@ -2010,7 +2012,7 @@ pub const REVIEW_CHECK_LOG_WRAP_ID: &str = "review-check-log-wrap";
 pub const REVIEW_CHECK_LOG_FOLD_ID: &str = "review-check-log-fold";
 pub const REVIEW_CHECK_LOG_MODAL_SELECTOR: &str = "review-check-log-modal";
 const REVIEW_CHECK_LOG_GROUP_PREFIX: &str = "review-check-log-group-";
-const REVIEW_CHECK_LOG_OUTLINE_ROW_PREFIX: &str = "review-check-log-outline-row-";
+const REVIEW_CHECK_LOG_STEP_PREFIX: &str = "review-check-log-step-";
 pub const REVIEW_CHECK_LOG_REFRESH_ID: &str = "review-check-log-refresh";
 pub const REVIEW_CHECK_LOG_FIND_ID: &str = "review-check-log-find";
 pub const REVIEW_CHECK_LOG_BROWSER_ID: &str = "review-check-log-browser";
@@ -2183,8 +2185,8 @@ pub fn review_check_log_group_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_CHECK_LOG_GROUP_PREFIX}{index}"))
 }
 
-pub fn review_check_log_outline_row_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_CHECK_LOG_OUTLINE_ROW_PREFIX}{index}"))
+pub fn review_check_log_step_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_CHECK_LOG_STEP_PREFIX}{index}"))
 }
 
 pub fn review_check_id(index: usize) -> SharedString {

@@ -44,15 +44,11 @@ fn by_multiplan_key(multiplan_id: &str, pr_id: &str, id: &str) -> RecordKey {
     RecordKey::new().text(multiplan_id).text(pr_id).text(id)
 }
 
-pub(crate) fn within_execution_cap(json: &str) -> Result<()> {
-    (json.len() <= MAX_EXECUTION_JSON_BYTES)
-        .then_some(())
-        .ok_or_else(|| rejected(FlowRejection::Size))
-}
-
 fn execution_json(execution: &FlowExecution) -> Result<String> {
     let json = serde_json::to_string(execution).map_err(|_| rejected(FlowRejection::Size))?;
-    within_execution_cap(&json)?;
+    if json.len() > MAX_EXECUTION_JSON_BYTES {
+        return Err(rejected(FlowRejection::Size));
+    }
     Ok(json)
 }
 
@@ -67,7 +63,9 @@ fn stored_of(execution: &FlowExecution) -> Result<StoredFlowExecution> {
 }
 
 fn decode_execution(stored: &StoredFlowExecution) -> Result<FlowExecution> {
-    within_execution_cap(&stored.execution_json)?;
+    if stored.execution_json.len() > MAX_EXECUTION_JSON_BYTES {
+        return Err(rejected(FlowRejection::Size));
+    }
     let execution: FlowExecution =
         serde_json::from_str(&stored.execution_json).map_err(|_| rejected(FlowRejection::Yaml))?;
     if execution.id != stored.id

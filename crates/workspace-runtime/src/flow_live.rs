@@ -602,36 +602,6 @@ impl LiveFlowRunner {
         Ok(())
     }
 
-    async fn discard_unsubmitted(
-        &self,
-        progress: &dyn FlowProgress,
-        execution: &mut FlowExecution,
-        run_ids: impl IntoIterator<Item = AgentRunId>,
-    ) -> Result<()> {
-        for run_id in run_ids {
-            let missing = matches!(
-                self.runs.get(run_id).await,
-                Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
-            );
-            if missing {
-                progress.discard_run(execution, run_id.to_hex()).await?;
-            }
-        }
-        Ok(())
-    }
-
-    async fn abandon_authors(
-        &self,
-        progress: &dyn FlowProgress,
-        execution: &mut FlowExecution,
-        submissions: &[AuthorSubmission],
-    ) -> Result<()> {
-        if let Err(cleanup_error) = self.cancel_authors(submissions).await {
-            eprintln!("flow author cleanup failed: {cleanup_error}");
-        }
-        self.discard_unsubmitted(progress, execution, submissions.iter().map(|s| s.run_id)).await
-    }
-
     async fn cancel_authors(&self, submissions: &[AuthorSubmission]) -> Result<()> {
         let settled = join_all(submissions.iter().map(|submission| {
             self.wait_for_author_terminal(submission.run_id, submission.submitted.clone())
@@ -838,9 +808,6 @@ impl LiveFlowRunner {
                 LiveCancellation::Agent(run_id),
             )
             .await;
-        if reviewed.is_err() {
-            self.discard_unsubmitted(progress, execution, [run_id]).await?;
-        }
         let output = match reviewed {
             Ok(Some(output)) => output,
             Ok(None) => {
@@ -982,53 +949,44 @@ impl LiveFlowRunner {
             .cloned();
         let mut requests = Vec::new();
         let mut submissions = Vec::new();
-        let recorded = async {
-            for index in round.next..execution.plan.len() {
-                progress.ensure_active()?;
-                let task = execution.plan.get(index).ok_or_else(unavailable)?;
-                let prior = match round.latest.get(index).ok_or_else(unavailable)? {
-                    Some(id) => Some(
-                        self.open_pull_requests(execution, std::slice::from_ref(id))?
-                            .into_iter()
-                            .next()
-                            .ok_or_else(unavailable)?,
+        for index in round.next..execution.plan.len() {
+            progress.ensure_active()?;
+            let task = execution.plan.get(index).ok_or_else(unavailable)?;
+            let prior = match round.latest.get(index).ok_or_else(unavailable)? {
+                Some(id) => Some(
+                    self.open_pull_requests(execution, std::slice::from_ref(id))?
+                        .into_iter()
+                        .next()
+                        .ok_or_else(unavailable)?,
+                ),
+                None => None,
+            };
+            let task_ref = match prior {
+                Some(prior) => format!(
+                    "local-pr:{}:{}:{}",
+                    prior.id.as_str(),
+                    prior.revision_oid,
+                    prior.head_oid
+                ),
+                None => match &execution.package.multiplan_approval {
+                    Some(_) => format!(
+                        "{}{id}:{base}:{}",
+                        crate::agent_author::MULTIPLAN_AUTHOR_PREFIX,
+                        execution.package.title,
+                        id = crate::multiplan::multiplan_build_local_pr_id(execution)?,
                     ),
-                    None => None,
-                };
-                let task_ref = match prior {
-                    Some(prior) => format!(
-                        "local-pr:{}:{}:{}",
-                        prior.id.as_str(),
-                        prior.revision_oid,
-                        prior.head_oid
-                    ),
-                    None => match &execution.package.multiplan_approval {
-                        Some(_) => format!(
-                            "{}{id}:{base}:{}",
-                            crate::agent_author::MULTIPLAN_AUTHOR_PREFIX,
-                            execution.package.title,
-                            id = crate::multiplan::multiplan_build_local_pr_id(execution)?,
-                        ),
-                        None => format!("author:{base}:{}", execution.package.title),
-                    },
-                };
-                let prompt =
-                    flow_author_prompt(&execution.package.brief, role, task, feedback.as_deref());
-                let request =
-                    self.run_request(execution, RunKind::Author, task_ref, prompt, provider)?;
-                let run_id = request.run_id;
-                let (submitted, submission) = watch::channel(false);
-                submissions.push(AuthorSubmission { run_id, submitted: submission });
-                progress.record_run(execution, run_id.to_hex(), FlowNodeRunRole::Author).await?;
-                requests.push((run_id, request, submitted));
-            }
-            Ok::<(), Error>(())
-        }
-        .await;
-        if let Err(error) = recorded {
-            self.discard_unsubmitted(progress, execution, submissions.iter().map(|s| s.run_id))
-                .await?;
-            return Err(error);
+                    None => format!("author:{base}:{}", execution.package.title),
+                },
+            };
+            let prompt =
+                flow_author_prompt(&execution.package.brief, role, task, feedback.as_deref());
+            let request =
+                self.run_request(execution, RunKind::Author, task_ref, prompt, provider)?;
+            let run_id = request.run_id;
+            progress.record_run(execution, run_id.to_hex(), FlowNodeRunRole::Author).await?;
+            let (submitted, submission) = watch::channel(false);
+            submissions.push(AuthorSubmission { run_id, submitted: submission });
+            requests.push((run_id, request, submitted));
         }
         let snapshot = execution.clone();
         let mut work = stream::iter(requests)
@@ -1048,7 +1006,9 @@ impl LiveFlowRunner {
                 }
                 Err(error) => {
                     drop(work);
-                    self.abandon_authors(progress, execution, &submissions).await?;
+                    if let Err(cleanup_error) = self.cancel_authors(&submissions).await {
+                        eprintln!("flow author cleanup failed: {cleanup_error}");
+                    }
                     return Err(error);
                 }
             };
@@ -1061,7 +1021,9 @@ impl LiveFlowRunner {
                 .await;
             if let Err(error) = recorded.and(self.ensure_author_active(run_id, progress).await) {
                 drop(work);
-                self.abandon_authors(progress, execution, &submissions).await?;
+                if let Err(cleanup_error) = self.cancel_authors(&submissions).await {
+                    eprintln!("flow author cleanup failed: {cleanup_error}");
+                }
                 return Err(error);
             }
         }
@@ -1212,9 +1174,6 @@ impl LiveFlowRunner {
                     LiveCancellation::Agent(run_id),
                 )
                 .await;
-            if reviewed.is_err() {
-                self.discard_unsubmitted(progress, execution, [run_id]).await?;
-            }
             let run_settled = match &reviewed {
                 Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
                     return Err(error.clone());

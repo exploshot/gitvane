@@ -2709,10 +2709,7 @@ impl RunServices {
                 } else {
                     self.cli_for_run(run.kind, None)?
                 };
-                crate::agent_run_accounts::model_family(crate::agent_run_accounts::tool_for_cli(
-                    cli,
-                ))
-                .to_owned()
+                crate::agent_run_accounts::model_family_for_cli(cli)
             }
             None => return Ok(None),
         };
@@ -3043,11 +3040,9 @@ impl RunServices {
         };
         let tool = crate::agent_run_accounts::tool_for_cli(cli);
         let registry = self.store.load_configured_account_registry()?;
-        Ok(registry
-            .accounts()
-            .iter()
-            .find(|profile| &profile.id == pin && profile.tool == tool)
-            .map(|profile| profile.id.clone()))
+        let bound =
+            registry.accounts().iter().any(|profile| &profile.id == pin && profile.tool == tool);
+        Ok(bound.then(|| pin.clone()))
     }
 
     fn validate_micro_vm_model(&self, cli: AgentCli, input: Option<&AgentRunInput>) -> Result<()> {

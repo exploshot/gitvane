@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, rgb};
 
 use super::pull_request_preview_panel::{lines, pr_preview_panel};
-use crate::atoms::{ButtonKind, action_click, button, muted_text, section_title};
+use crate::atoms::{action_click, muted_text, secondary_button, section_title};
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_COMPARE_CLOSE_ID, PR_PREVIEW_COMPARE_ID, PR_PREVIEW_COMPARISON_SELECTOR,
@@ -10,22 +10,16 @@ use crate::element_ids::{
 use crate::model::{ComparisonAction, ComparisonView, PreviewSide, RepositoryPullRequestsAction};
 use crate::organisms::RepositoryPullRequestsHandler;
 use crate::theme;
-
-fn control(
-    id: &'static str,
-    label: &'static str,
-    action: ComparisonAction,
-    on_action: &RepositoryPullRequestsHandler,
-) -> impl IntoElement {
-    let action = RepositoryPullRequestsAction::Comparison(action);
-    button(ButtonKind::Secondary, id, label, true, action_click(on_action, action))
-}
+use gpui_base::h_flex;
 
 pub fn preview_comparison_panel(
     view: &ComparisonView,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    let pin = ComparisonAction::Pin(view.number);
+    let control = |id: &'static str, label: &'static str, action: ComparisonAction| {
+        let action = RepositoryPullRequestsAction::Comparison(action);
+        secondary_button(id, label, action_click(on_action, action))
+    };
     div()
         .debug_selector(|| PR_PREVIEW_COMPARISON_SELECTOR.to_owned())
         .flex()
@@ -36,28 +30,21 @@ pub fn preview_comparison_panel(
         .border_color(rgb(theme::palette().border))
         .child(section_title(copy::PREVIEW_COMPARE_TITLE))
         .child(
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .gap_2()
                 .children(view.can_pin.then(|| {
-                    control(
-                        PR_PREVIEW_COMPARE_ID,
-                        if view.can_close {
-                            copy::PREVIEW_COMPARE_REFRESH
-                        } else {
-                            copy::PREVIEW_COMPARE
-                        },
-                        pin,
-                        on_action,
-                    )
+                    let label = if view.can_close {
+                        copy::PREVIEW_COMPARE_REFRESH
+                    } else {
+                        copy::PREVIEW_COMPARE
+                    };
+                    control(PR_PREVIEW_COMPARE_ID, label, ComparisonAction::Pin(view.number))
                 }))
                 .children(view.can_close.then(|| {
                     control(
                         PR_PREVIEW_COMPARE_CLOSE_ID,
                         copy::PREVIEW_COMPARE_CLOSE,
                         ComparisonAction::Close,
-                        on_action,
                     )
                 })),
         )

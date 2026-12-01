@@ -416,14 +416,14 @@ impl RepositoryPullRequestsModel {
     pub fn preview_side(&self, side: PreviewSide) -> &PreviewModel {
         match side {
             PreviewSide::Head => &self.preview,
-            PreviewSide::Base => self.comparison.base(),
+            PreviewSide::Base => &self.comparison.base,
         }
     }
 
     pub fn preview_side_mut(&mut self, side: PreviewSide) -> &mut PreviewModel {
         match side {
             PreviewSide::Head => &mut self.preview,
-            PreviewSide::Base => self.comparison.base_mut(),
+            PreviewSide::Base => &mut self.comparison.base,
         }
     }
 
@@ -443,7 +443,7 @@ impl RepositoryPullRequestsModel {
     fn clear_preview(&mut self) {
         self.preview.set_targets(HashMap::new());
         self.comparison.close();
-        self.comparison.set_bases(HashMap::new());
+        self.comparison.bases.clear();
     }
 
     pub fn close(&mut self) {
@@ -643,7 +643,7 @@ impl RepositoryPullRequestsModel {
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&linked.page.items)?;
         self.preview.set_targets(targets);
-        self.comparison.set_bases(bases);
+        self.comparison.bases = bases;
         self.repository = Some(linked.repository.clone());
         self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(LinkedView {
@@ -716,7 +716,7 @@ impl RepositoryPullRequestsModel {
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         self.preview.extend_targets(targets);
-        self.comparison.extend_bases(bases);
+        self.comparison.bases.extend(bases);
         view.rows.extend(rows);
         view.page = page.page;
         view.has_more = has_more(page);

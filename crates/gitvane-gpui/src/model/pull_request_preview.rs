@@ -178,6 +178,7 @@ pub struct PreviewModel {
     busy: bool,
     sequence: u64,
     requested: Option<u64>,
+    reveal: bool,
 }
 
 impl PreviewModel {
@@ -203,6 +204,7 @@ impl PreviewModel {
         self.number = None;
         self.body = None;
         self.busy = false;
+        self.reveal = false;
         self.sequence += 1;
     }
 
@@ -210,8 +212,19 @@ impl PreviewModel {
         self.requested = Some(number);
     }
 
+    pub fn take_reveal(&mut self) -> bool {
+        let reveal = std::mem::take(&mut self.reveal);
+        reveal && self.opened().is_some()
+    }
+
     pub fn take_requested(&mut self) -> Option<u64> {
-        self.requested.take()
+        let number = self.requested.take();
+        self.reveal = number.is_some();
+        number
+    }
+
+    pub fn cancel_request(&mut self) {
+        self.requested = None;
     }
 
     pub fn sequence(&self) -> u64 {
@@ -219,10 +232,12 @@ impl PreviewModel {
     }
 
     pub fn begin_open(&mut self, number: u64) -> std::result::Result<PreviewTarget, &'static str> {
-        if self.busy {
-            return Err(copy::PREVIEW_BUSY);
-        }
-        let target = self.target(number).ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)?.clone();
+        let checked = if self.busy {
+            Err(copy::PREVIEW_BUSY)
+        } else {
+            self.target(number).cloned().ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)
+        };
+        let target = checked.inspect_err(|_| self.reveal = false)?;
         self.number = Some(number);
         self.body = Some(PreviewBody::Opening);
         self.busy = true;

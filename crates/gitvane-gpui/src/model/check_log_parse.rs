@@ -1,0 +1,345 @@
+use chrono::DateTime;
+use gpui::SharedString;
+use shared_types::provider::ProviderJobLogLine;
+
+use crate::messages::needs_escape;
+use crate::theme;
+
+const ESCAPE: char = '\u{1b}';
+const BELL: char = '\u{7}';
+const CSI_INTRODUCER: char = '[';
+const OSC_INTRODUCER: char = ']';
+const STRING_TERMINATOR: char = '\\';
+const SGR_FINAL: char = 'm';
+const CSI_FINAL_RANGE: std::ops::RangeInclusive<char> = '@'..='~';
+const CSI_PARAMS_MAX_CHARS: usize = 64;
+const SGR_RESET: u16 = 0;
+const SGR_BOLD: u16 = 1;
+const SGR_DIM: u16 = 2;
+const SGR_NORMAL_INTENSITY: u16 = 22;
+const SGR_DEFAULT_FOREGROUND: u16 = 39;
+const SGR_EXTENDED_FOREGROUND: u16 = 38;
+const SGR_EXTENDED_BACKGROUND: u16 = 48;
+const SGR_EXTENDED_INDEXED: u16 = 5;
+const SGR_EXTENDED_INDEXED_PARAMS: usize = 2;
+const SGR_EXTENDED_RGB_PARAMS: usize = 4;
+const SGR_FOREGROUND_BASE: u16 = 30;
+const SGR_BRIGHT_BASE: u16 = 90;
+const SGR_BASE_COUNT: u16 = 8;
+const FOREGROUND_TONES: [Option<CheckLogTone>; 8] = [
+    Some(CheckLogTone::Dim),
+    Some(CheckLogTone::Red),
+    Some(CheckLogTone::Green),
+    Some(CheckLogTone::Yellow),
+    Some(CheckLogTone::Blue),
+    None,
+    Some(CheckLogTone::Cyan),
+    None,
+];
+const GROUP_MARKER: &str = "##[group]";
+const END_GROUP_MARKER: &str = "##[endgroup]";
+const ERROR_MARKER: &str = "##[error]";
+const WARNING_MARKER: &str = "##[warning]";
+const ERROR_WORD: &str = "error";
+const WARNING_WORD: &str = "warning";
+const RUNNER_MARKER: &str = "Runner name: '";
+const RUNNER_END: char = '\'';
+const TIMESTAMP_TIME_START: usize = 11;
+const TIMESTAMP_SHOWN_CHARS: usize = 12;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckLogTone {
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Cyan,
+    Dim,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckLogSpan {
+    pub text: SharedString,
+    pub tone: Option<CheckLogTone>,
+    pub bold: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckLogLineKind {
+    Plain,
+    Error,
+    Warning,
+    GroupStart,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckLogLine {
+    pub number: u64,
+    pub timestamp: Option<SharedString>,
+    pub kind: CheckLogLineKind,
+    pub group: Option<usize>,
+    pub spans: Vec<CheckLogSpan>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckLogGroup {
+    pub name: SharedString,
+    pub header: usize,
+    pub errors: usize,
+    pub lines: usize,
+}
+
+#[derive(Debug, Default)]
+pub struct ParsedCheckLog {
+    lines: Vec<CheckLogLine>,
+    groups: Vec<CheckLogGroup>,
+    errors: Vec<usize>,
+    row_of: Vec<usize>,
+    runner: Option<SharedString>,
+}
+
+struct Styler {
+    spans: Vec<CheckLogSpan>,
+    run: String,
+    plain: String,
+    tone: Option<CheckLogTone>,
+    bold: bool,
+    taken: usize,
+}
+
+impl Styler {
+    fn new() -> Self {
+        Self {
+            spans: Vec::new(),
+            run: String::new(),
+            plain: String::new(),
+            tone: None,
+            bold: false,
+            taken: 0,
+        }
+    }
+
+    fn push(&mut self, character: char) {
+        if self.taken >= theme::CHECK_LOG_LINE_MAX_CHARS {
+            return;
+        }
+        self.taken += 1;
+        self.run.push(character);
+        self.plain.push(character);
+    }
+
+    fn flush(&mut self) {
+        if self.run.is_empty() {
+            return;
+        }
+        self.spans.push(CheckLogSpan {
+            text: std::mem::take(&mut self.run).into(),
+            tone: self.tone,
+            bold: self.bold,
+        });
+    }
+
+    fn select_graphic_rendition(&mut self, params: &str) {
+        self.flush();
+        let codes: Vec<Option<u16>> = params
+            .split([';', ':'])
+            .map(|code| if code.is_empty() { Some(SGR_RESET) } else { code.parse().ok() })
+            .collect();
+        let mut index = 0;
+        while index < codes.len() {
+            let code = codes[index];
+            index += 1;
+            match code {
+                Some(SGR_RESET) => {
+                    self.tone = None;
+                    self.bold = false;
+                }
+                Some(SGR_BOLD) => self.bold = true,
+                Some(SGR_DIM) => self.tone = Some(CheckLogTone::Dim),
+                Some(SGR_NORMAL_INTENSITY) => self.bold = false,
+                Some(SGR_DEFAULT_FOREGROUND) => self.tone = None,
+                Some(SGR_EXTENDED_FOREGROUND | SGR_EXTENDED_BACKGROUND) => {
+                    index += match codes.get(index).copied().flatten() {
+                        Some(SGR_EXTENDED_INDEXED) => SGR_EXTENDED_INDEXED_PARAMS,
+                        Some(_) => SGR_EXTENDED_RGB_PARAMS,
+                        None => 0,
+                    };
+                }
+                Some(code) => {
+                    if let Some(tone) = foreground_tone(code) {
+                        self.tone = tone;
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+fn foreground_tone(code: u16) -> Option<Option<CheckLogTone>> {
+    let offset = [SGR_FOREGROUND_BASE, SGR_BRIGHT_BASE]
+        .into_iter()
+        .find(|base| (*base..*base + SGR_BASE_COUNT).contains(&code))
+        .map(|base| code - base)?;
+    FOREGROUND_TONES.get(usize::from(offset)).copied()
+}
+
+fn skip_operating_system_command(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    while let Some(character) = characters.next() {
+        let terminated = character == BELL
+            || (character == ESCAPE && characters.next_if_eq(&STRING_TERMINATOR).is_some());
+        if terminated {
+            return;
+        }
+    }
+}
+
+fn read_control_sequence(
+    characters: &mut std::iter::Peekable<std::str::Chars<'_>>,
+) -> (String, char) {
+    let mut params = String::new();
+    for character in characters.by_ref() {
+        if CSI_FINAL_RANGE.contains(&character) {
+            return (params, character);
+        }
+        if params.chars().count() < CSI_PARAMS_MAX_CHARS {
+            params.push(character);
+        }
+    }
+    (params, ESCAPE)
+}
+
+fn style(body: &str) -> Styler {
+    let mut styler = Styler::new();
+    let mut characters = body.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character != ESCAPE {
+            styler.push(if needs_escape(character) { ' ' } else { character });
+            continue;
+        }
+        match characters.next() {
+            Some(CSI_INTRODUCER) => {
+                let (params, final_byte) = read_control_sequence(&mut characters);
+                if final_byte == SGR_FINAL {
+                    styler.select_graphic_rendition(&params);
+                }
+            }
+            Some(OSC_INTRODUCER) => skip_operating_system_command(&mut characters),
+            _ => {}
+        }
+    }
+    styler.flush();
+    styler
+}
+
+fn split_timestamp(text: &str) -> (Option<SharedString>, &str) {
+    let Some((token, rest)) = text.split_once(' ') else {
+        return (None, text);
+    };
+    if DateTime::parse_from_rfc3339(token).is_err() {
+        return (None, text);
+    }
+    let shown = token.get(TIMESTAMP_TIME_START..).map(|time| {
+        time.trim_end_matches('Z').chars().take(TIMESTAMP_SHOWN_CHARS).collect::<String>()
+    });
+    (shown.map(SharedString::from), rest)
+}
+
+fn leads_with_word(plain: &str, word: &str) -> bool {
+    let trimmed = plain.trim_start();
+    trimmed.get(..word.len()).is_some_and(|head| head.eq_ignore_ascii_case(word))
+        && !trimmed[word.len()..].chars().next().is_some_and(char::is_alphanumeric)
+}
+
+fn classify(plain: &str) -> CheckLogLineKind {
+    if plain.contains(ERROR_MARKER) || leads_with_word(plain, ERROR_WORD) {
+        CheckLogLineKind::Error
+    } else if plain.contains(WARNING_MARKER) || leads_with_word(plain, WARNING_WORD) {
+        CheckLogLineKind::Warning
+    } else {
+        CheckLogLineKind::Plain
+    }
+}
+
+fn runner_name(plain: &str) -> Option<SharedString> {
+    let (_, after) = plain.split_once(RUNNER_MARKER)?;
+    let (name, _) = after.split_once(RUNNER_END)?;
+    (!name.is_empty()).then(|| SharedString::from(name.to_owned()))
+}
+
+impl ParsedCheckLog {
+    pub fn parse(source: &[ProviderJobLogLine]) -> Self {
+        let mut parsed = Self::default();
+        let mut current: Option<usize> = None;
+        for line in source {
+            let (timestamp, body) = split_timestamp(&line.text);
+            let styler = style(body);
+            if styler.plain.trim_start().starts_with(END_GROUP_MARKER) {
+                current = None;
+                parsed.row_of.push(parsed.lines.len().saturating_sub(1));
+                continue;
+            }
+            parsed.row_of.push(parsed.lines.len());
+            if parsed.runner.is_none() {
+                parsed.runner = runner_name(&styler.plain);
+            }
+            match styler.plain.trim_start().strip_prefix(GROUP_MARKER) {
+                Some(name) => {
+                    let name = SharedString::from(name.trim().to_owned());
+                    parsed.groups.push(CheckLogGroup {
+                        name: name.clone(),
+                        header: parsed.lines.len(),
+                        errors: 0,
+                        lines: 0,
+                    });
+                    current = Some(parsed.groups.len() - 1);
+                    parsed.lines.push(CheckLogLine {
+                        number: line.number,
+                        timestamp,
+                        kind: CheckLogLineKind::GroupStart,
+                        group: current,
+                        spans: vec![CheckLogSpan { text: name, tone: None, bold: true }],
+                    });
+                }
+                None => {
+                    let kind = classify(&styler.plain);
+                    if let Some(group) = current.and_then(|index| parsed.groups.get_mut(index)) {
+                        group.lines += 1;
+                        group.errors += usize::from(kind == CheckLogLineKind::Error);
+                    }
+                    if kind == CheckLogLineKind::Error {
+                        parsed.errors.push(parsed.lines.len());
+                    }
+                    parsed.lines.push(CheckLogLine {
+                        number: line.number,
+                        timestamp,
+                        kind,
+                        group: current,
+                        spans: styler.spans,
+                    });
+                }
+            }
+        }
+        parsed
+    }
+
+    pub fn lines(&self) -> &[CheckLogLine] {
+        &self.lines
+    }
+
+    pub fn groups(&self) -> &[CheckLogGroup] {
+        &self.groups
+    }
+
+    pub fn errors(&self) -> &[usize] {
+        &self.errors
+    }
+
+    pub fn runner(&self) -> Option<&SharedString> {
+        self.runner.as_ref()
+    }
+
+    pub fn row_of(&self, original: u64) -> Option<usize> {
+        self.row_of.get(usize::try_from(original).ok()?).copied()
+    }
+}

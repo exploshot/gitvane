@@ -16,8 +16,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
-    PullRequestFilter, PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody, SyncIndicator, updated_ago,
+    NO_COUNTS, PullRequestFilter, PullRequestRowView, PullRequestStateFilter,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, updated_ago,
 };
 use crate::molecules::{
     SelectState, empty_state, filter_tabs, labeled_input, panel_frame, pull_request_row, select_row,
@@ -206,11 +206,13 @@ fn local_list(
 
 fn filter_toolbar(
     filter: &PullRequestFilter,
+    counts: &[Option<String>],
     search: Div,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     v_flex().gap_2().child(search).child(
         h_flex()
+            .flex_wrap()
             .gap_2()
             .children(filter_tabs(
                 PullRequestStateFilter::ORDERED,
@@ -219,6 +221,7 @@ fn filter_toolbar(
                 PullRequestStateFilter::label,
                 on_action,
                 RepositoryPullRequestsAction::SetStateFilter,
+                counts,
             ))
             .child(secondary_button(
                 REPO_PR_SORT_ID,
@@ -226,6 +229,15 @@ fn filter_toolbar(
                 action_click(on_action, RepositoryPullRequestsAction::CycleSort),
             )),
     )
+}
+
+fn filtered_out(filter: &PullRequestFilter) -> Div {
+    let (title, detail) = if filter.query.is_empty() {
+        (copy::REPO_PR_FILTERED_OUT_STATE, copy::REPO_PR_FILTERED_OUT_STATE_DETAIL)
+    } else {
+        (copy::REPO_PR_FILTERED_OUT, copy::REPO_PR_FILTERED_OUT_DETAIL)
+    };
+    empty_state(title, Some(detail), REPO_PR_NOTICE_SELECTOR)
 }
 
 fn linked(
@@ -242,8 +254,8 @@ fn linked(
         .min_h_0()
         .gap_1()
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
-        .child(filter_toolbar(filter, search, on_action))
-        .child(if view.loading && visible.is_empty() {
+        .child(filter_toolbar(filter, &view.counts, search, on_action))
+        .child(if (view.loading || view.paging) && visible.is_empty() {
             skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
@@ -263,12 +275,7 @@ fn linked(
                 }))
                 .into_any_element()
         } else if visible.is_empty() {
-            empty_state(
-                copy::REPO_PR_FILTERED_OUT,
-                Some(copy::REPO_PR_FILTERED_OUT_DETAIL),
-                REPO_PR_NOTICE_SELECTOR,
-            )
-            .into_any_element()
+            filtered_out(filter).into_any_element()
         } else {
             repository_list(&visible, selected, scroll, on_action).into_any_element()
         })
@@ -282,7 +289,7 @@ fn unloaded(
 ) -> Div {
     v_flex()
         .gap_1()
-        .child(filter_toolbar(filter, search, on_action))
+        .child(filter_toolbar(filter, &NO_COUNTS, search, on_action))
         .child(skeleton_rows(theme::PR_SKELETON_ROWS))
 }
 

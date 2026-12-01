@@ -46,9 +46,10 @@ use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FindInHistory, FocusNext, FocusPrev, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ReviewFit, ReviewMarkRead, ReviewNextFile,
-    ReviewNextStack, ReviewPreviousFile, ReviewPreviousStack, ReviewShortcutHelp,
-    ReviewShowConstellation, ReviewShowFiles, ReviewToggleNode, ShortcutRegistry, ShowAgents,
+    PullRepository, PushRepository, RefreshRepositories, ReviewFit, ReviewMarkRead,
+    ReviewNextCheckError, ReviewNextFile, ReviewNextStack, ReviewPreviousCheckError,
+    ReviewPreviousFile, ReviewPreviousStack, ReviewShortcutHelp, ReviewShowConstellation,
+    ReviewShowFiles, ReviewToggleCheckWrap, ReviewToggleNode, ShortcutRegistry, ShowAgents,
     ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame,
     UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
@@ -622,9 +623,14 @@ impl AppShell {
             });
         };
         if self.tabs.get(index).is_some_and(|tab| tab.view().is_none()) {
+            let previous = self.tabs.active_index();
             self.open_repository(path, cx);
+            if let Some(previous) = previous
+                && self.tabs.activate(previous)
+            {
+                self.tab_changed(cx);
+            }
         }
-        self.select_tab(index, cx);
         if let Some(view) = self.tabs.get(index).and_then(OpenRepository::view).cloned() {
             view.update(cx, |view, cx| view.open_preview(number, cx));
         }
@@ -716,13 +722,22 @@ impl AppShell {
         }
     }
 
+    fn tab_of_view(&self, view: EntityId) -> Option<usize> {
+        self.tabs
+            .tabs()
+            .iter()
+            .position(|open| open.view().is_some_and(|candidate| candidate.entity_id() == view))
+    }
+
     fn close_view(&mut self, view: EntityId, cx: &mut Context<Self>) {
-        let index =
-            self.tabs.tabs().iter().position(|open| {
-                open.view().is_some_and(|candidate| candidate.entity_id() == view)
-            });
-        if let Some(index) = index {
+        if let Some(index) = self.tab_of_view(view) {
             self.close_tab(index, cx);
+        }
+    }
+
+    fn reveal_preview(&mut self, view: EntityId, cx: &mut Context<Self>) {
+        if let Some(index) = self.tab_of_view(view) {
+            self.select_tab(index, cx);
         }
     }
 
@@ -1534,6 +1549,7 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            RepositoryEvent::PreviewOpened => this.reveal_preview(view.entity_id(), cx),
             RepositoryEvent::OpenSavedPullRequestView(id) => this
                 .update_pull_requests(cx, |panel, cx| {
                     panel.saved_action(SavedAction::Apply(SavedKind::View, id.clone()), cx)
@@ -2202,7 +2218,11 @@ impl Render for AppShell {
                     this.dashboard.read(cx).refresh()
                 }),
             )
-            .on_action(Self::shortcut_listener::<FindInHistory>(RepositoryShortcut::ToggleFind, cx))
+            .on_action(cx.listener(|this, _: &FindInHistory, window, cx| {
+                this.review_or(ReviewAction::OpenCheckLogFind, cx, |this, cx| {
+                    this.repository_shortcut(RepositoryShortcut::ToggleFind, window, cx)
+                })
+            }))
             .on_action(Self::shortcut_listener::<ToggleBlame>(RepositoryShortcut::ToggleBlame, cx))
             .on_action(Self::shortcut_listener::<FetchRepository>(
                 RepositoryShortcut::Run(CommandKind::Fetch),
@@ -2260,6 +2280,18 @@ impl Render for AppShell {
             .on_action(Self::review_listener::<ReviewToggleNode>(ReviewAction::ToggleNode, cx))
             .on_action(Self::review_listener::<ReviewFit>(ReviewAction::Fit, cx))
             .on_action(Self::review_listener::<ReviewMarkRead>(ReviewAction::MarkRead, cx))
+            .on_action(Self::review_listener::<ReviewNextCheckError>(
+                ReviewAction::NextCheckLogError,
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewPreviousCheckError>(
+                ReviewAction::PreviousCheckLogError,
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewToggleCheckWrap>(
+                ReviewAction::ToggleCheckLogWrap,
+                cx,
+            ))
             .on_action(cx.listener(|this, _: &ReviewShortcutHelp, window, cx| {
                 match this.shown_review() {
                     Some(_) => this.toggle_shortcuts(window, cx),

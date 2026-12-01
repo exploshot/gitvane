@@ -63,6 +63,7 @@ mod overflow_menu;
 mod ownership_panel;
 mod panel_header;
 mod popover;
+mod preview_runtime_hovercard;
 mod profile_writer_badge;
 mod pull_request_action_bar;
 mod pull_request_row;
@@ -104,7 +105,7 @@ pub use branch_chip::{branch_chip, identified_branch_chip};
 pub use branch_hovercard::branch_hovercard;
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, labelled_action, tab_track};
 pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};
-pub use ci_tables::{ci_check_rows, ci_check_table, ci_slow_rows, ci_slow_table};
+pub use ci_tables::{ci_check_rows, ci_slow_rows, ci_slow_table};
 pub use code_search_hit::code_search_hit;
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
@@ -118,7 +119,8 @@ pub use commit_row::{
 };
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use constellation_card::{
-    CardActions, CardFold, CardReview, ConstellationCard, LineComment, constellation_card,
+    CardActions, CardFold, CardReview, ConstellationCard, LineComment, ResizeBegin,
+    constellation_card,
 };
 pub use context_gap::{GapAction, context_gap};
 pub use dashboard_panel::{
@@ -188,6 +190,7 @@ pub use popover::{
     DismissHandler, DropdownAlign, dropdown_host, hovercard_host, keyed_hover, open_on_arrows,
     popover_host,
 };
+pub use preview_runtime_hovercard::preview_runtime_hovercard;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
 pub use pull_request_row::{author_chip, pull_request_row};

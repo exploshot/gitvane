@@ -1,121 +1,134 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, relative, rgb};
 
-use crate::atoms::{muted_text, section_title};
+use crate::atoms::{caps_title, meta_text, mono_text, muted_text, spark_bars};
 use crate::copy;
 use crate::element_ids::{CI_CHECK_SELECTOR, CI_SLOW_SELECTOR};
-use crate::model::{ci_flake_rate, ci_latest, ci_seconds};
+use crate::model::{CiCard, CiCheckRow, CiRuns, CiSlowRow};
 use crate::theme;
 use gpui_base::v_flex;
-use shared_types::{CiCheckTrend, CiDurationPoint, CiSlowJob};
 
-fn cell(text: impl Into<SharedString>) -> Div {
-    div().w(px(theme::CI_COLUMN_WIDTH_PX)).flex_none().text_right().child(text.into())
+fn duration_cell(text: impl Into<SharedString>) -> Div {
+    div()
+        .w(px(theme::CI_COLUMN_WIDTH_PX))
+        .flex_none()
+        .text_right()
+        .child(mono_text(text, theme::palette().text_secondary))
 }
 
 fn name_cell(text: impl Into<SharedString>) -> Div {
-    div().flex_1().min_w_0().truncate().child(text.into())
+    div().flex_1().min_w_0().truncate().text_sm().child(text.into())
 }
 
-fn header(labels: &[&'static str]) -> Div {
-    div().flex().gap_2().pb_1().border_b_1().border_color(rgb(theme::palette().border)).children(
-        labels.iter().enumerate().map(|(index, label)| {
-            let column = if index == 0 { name_cell(*label) } else { cell(*label) };
-            column.text_xs().text_color(rgb(theme::palette().text_muted))
-        }),
-    )
-}
-
-fn peak_seconds(seconds: impl Iterator<Item = u64>) -> u64 {
-    seconds.fold(1, u64::max)
-}
-
-fn trend_bars(trend: &[CiDurationPoint]) -> Div {
-    let peak = peak_seconds(trend.iter().map(|point| point.duration_seconds));
+fn runs_cells(runs: &CiRuns) -> Div {
+    let palette = theme::palette();
     div()
-        .w(px(theme::CI_TREND_WIDTH_PX))
-        .h(px(theme::INSIGHTS_SPARK_HEIGHT_PX))
-        .flex_none()
         .flex()
-        .items_end()
-        .gap(px(theme::INSIGHTS_SPARK_GAP_PX))
-        .children(trend.iter().map(|point| {
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(theme::CI_TREND_WIDTH_PX))
+                .h(px(theme::CI_SPARK_HEIGHT_PX))
+                .flex_none()
+                .child(spark_bars(&runs.bars, palette.control_border, palette.accent)),
+        )
+        .child(duration_cell(runs.latest.clone()))
+}
+
+fn check_row(row: &CiCheckRow) -> Div {
+    let palette = theme::palette();
+    let name = v_flex().flex_1().min_w_0().child(name_cell(row.name.clone())).children(
+        row.flaky.clone().map(|flaky| {
+            div()
+                .text_size(px(theme::INSIGHTS_LEGEND_PX))
+                .text_color(rgb(palette.warning))
+                .child(flaky)
+        }),
+    );
+    div()
+        .debug_selector(|| CI_CHECK_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(theme::CI_ROW_HEIGHT_PX))
+        .child(name)
+        .child(match &row.runs {
+            Some(runs) => runs_cells(runs),
+            None => meta_text(copy::CI_NO_RUNS),
+        })
+}
+
+pub fn ci_check_rows(rows: &[CiCheckRow]) -> Div {
+    v_flex().children(rows.iter().map(check_row))
+}
+
+fn bar(fraction: f32, color: u32) -> Div {
+    div().absolute().top_0().left_0().h_full().w(relative(fraction)).rounded_full().bg(rgb(color))
+}
+
+fn slow_row(row: &CiSlowRow) -> Div {
+    let palette = theme::palette();
+    let track = div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h(px(theme::CI_BAR_HEIGHT_PX))
+        .rounded_full()
+        .bg(rgb(palette.surface_sunken))
+        .children(row.previous.map(|previous| bar(previous, palette.control_border)))
+        .children(row.current.map(|current| bar(current, palette.accent)));
+    div()
+        .debug_selector(|| CI_SLOW_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(theme::CI_NAME_WIDTH_PX))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(name_cell(row.label.clone()))
+                .child(
+                    div().flex_none().child(mono_text(row.short_oid.clone(), palette.text_faint)),
+                ),
+        )
+        .child(track)
+        .child(duration_cell(row.duration.clone()))
+}
+
+fn axis_row(ticks: &[String]) -> Div {
+    let palette = theme::palette();
+    div()
+        .flex()
+        .gap_2()
+        .child(div().w(px(theme::CI_NAME_WIDTH_PX)).flex_none())
+        .child(
             div()
                 .flex_1()
-                .min_w_0()
-                .h(relative(point.duration_seconds as f32 / peak as f32))
-                .min_h(px(theme::INSIGHTS_SPARK_MIN_PX))
-                .rounded_sm()
-                .bg(rgb(theme::palette().accent))
-        }))
+                .flex()
+                .justify_between()
+                .children(ticks.iter().map(|tick| mono_text(tick.clone(), palette.text_faint))),
+        )
+        .child(div().w(px(theme::CI_COLUMN_WIDTH_PX)).flex_none())
 }
 
-pub fn ci_check_rows(rows: &[CiCheckTrend]) -> Div {
+pub fn ci_slow_rows(card: &CiCard) -> Div {
+    if card.slow.is_empty() {
+        v_flex().child(muted_text(copy::CI_NO_DURATIONS))
+    } else {
+        v_flex().gap_1().children(card.slow.iter().map(slow_row)).child(axis_row(&card.axis))
+    }
+}
+
+pub fn ci_slow_table(card: &CiCard) -> Div {
     v_flex()
         .gap_1()
-        .child(header(&[
-            copy::CI_CHECK,
-            copy::CI_FLAKE_RATE,
-            copy::CI_OBSERVED_HEADS,
-            copy::CI_DURATION_TREND,
-            copy::CI_LATEST,
-        ]))
-        .children(rows.iter().map(|row| {
-            div()
-                .debug_selector(|| CI_CHECK_SELECTOR.to_owned())
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .child(name_cell(row.name.clone()))
-                .child(cell(ci_flake_rate(row)))
-                .child(cell(row.observed_heads.to_string()))
-                .child(
-                    div()
-                        .w(px(theme::CI_COLUMN_WIDTH_PX))
-                        .flex_none()
-                        .flex()
-                        .justify_end()
-                        .child(trend_bars(&row.duration_trend)),
-                )
-                .child(cell(ci_latest(row)))
-        }))
-}
-
-pub fn ci_slow_rows(rows: &[CiSlowJob]) -> Div {
-    let peak = peak_seconds(rows.iter().map(|row| row.duration_seconds));
-    v_flex()
-        .gap_1()
-        .children(rows.iter().map(|row| {
-            div()
-                .debug_selector(|| CI_SLOW_SELECTOR.to_owned())
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .child(name_cell(row.name.clone()).max_w(px(theme::CI_NAME_WIDTH_PX)))
-                .child(
-                    div().flex_1().min_w_0().child(
-                        div()
-                            .h(px(theme::CI_BAR_HEIGHT_PX))
-                            .w(relative(row.duration_seconds as f32 / peak as f32))
-                            .rounded_sm()
-                            .bg(rgb(theme::palette().accent)),
-                    ),
-                )
-                .child(cell(ci_seconds(row.duration_seconds)))
-        }))
-        .children(rows.is_empty().then(|| muted_text(copy::CI_NO_DURATIONS)))
-}
-
-fn titled(title: &'static str, rows: Div) -> Div {
-    v_flex().gap_1().child(section_title(title)).child(rows)
-}
-
-pub fn ci_check_table(rows: &[CiCheckTrend]) -> Div {
-    titled(copy::CI_FLAKY_CHECKS, ci_check_rows(rows))
-}
-
-pub fn ci_slow_table(rows: &[CiSlowJob]) -> Div {
-    titled(copy::CI_SLOWEST_JOBS, ci_slow_rows(rows))
+        .pt_2()
+        .border_t_1()
+        .border_color(rgb(theme::palette().panel_border))
+        .child(caps_title(copy::CI_SLOWEST_JOBS))
+        .child(ci_slow_rows(card))
 }

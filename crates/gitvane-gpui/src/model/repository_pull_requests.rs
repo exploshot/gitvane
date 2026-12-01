@@ -6,7 +6,7 @@ use gitvane_core::repository_pull_requests::{
 };
 use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
-use shared_types::provider::ProviderRepository;
+use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
     PrSyncSummary,
@@ -22,8 +22,8 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    PillView, PullRequestBarAction, PullRequestRowView, author_text, ci_pill, decision_pill,
-    row_detail, row_head, updated_ago,
+    PillView, PullRequestBarAction, PullRequestRowView, ViewerSignals, author_text, ci_pill,
+    decision_pill, row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -32,8 +32,16 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 
 pub const SEARCH_WALK_MAX_PAGES: u32 = 8;
 
-fn search_budget(query: &str) -> u32 {
-    if query.is_empty() { 0 } else { SEARCH_WALK_MAX_PAGES }
+fn search_budget(query: &str, state: PullRequestStateFilter) -> u32 {
+    if query.is_empty() && !state.is_client_side() { 0 } else { SEARCH_WALK_MAX_PAGES }
+}
+
+fn count_text(count: usize, partial: bool) -> String {
+    if partial {
+        format!("{count}{}", copy::REPO_PR_COUNT_PARTIAL_SUFFIX)
+    } else {
+        count.to_string()
+    }
 }
 
 pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
@@ -63,12 +71,17 @@ fn stale_remote_line(stale: &StaleRemoteUrl) -> String {
 fn linked_row(
     pull_request: &NormalizedPullRequest,
     repository: &ProviderRepository,
+    viewer: Option<&str>,
     now_seconds: i64,
 ) -> Result<PullRequestRowView> {
     let number = u64::try_from(pull_request.number)
         .ok()
         .filter(|number| *number > 0)
         .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
+    let signals = ViewerSignals::of(pull_request, viewer);
+    let requested = signals
+        .review_requested
+        .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
     let draft = (pull_request.display.draft == Some(true))
         .then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
     let decision = pull_request.review_decision.map(decision_pill);
@@ -86,7 +99,7 @@ fn linked_row(
         repository: repository.full_path.clone(),
         number,
         reference: format!("{} #{number}", repository.full_path),
-        pills: [draft, decision, ci, size].into_iter().flatten().collect(),
+        pills: [requested, draft, decision, ci, size].into_iter().flatten().collect(),
         author: Some(author_text(pull_request.author.as_deref())),
         account: None,
         account_unavailable: false,
@@ -96,6 +109,7 @@ fn linked_row(
         repository_can_write: Some(repository.can_write),
         head: row_head(pull_request),
         detail: row_detail(pull_request, now_seconds),
+        viewer: signals,
     })
 }
 
@@ -124,17 +138,49 @@ pub struct LocalRowView {
 pub enum PullRequestStateFilter {
     #[default]
     Open,
+    ReviewRequested,
+    Mine,
     Closed,
     Merged,
     All,
 }
 
+pub const STATE_FILTER_COUNT: usize = 6;
+
+pub type StateCounts = [Option<String>; STATE_FILTER_COUNT];
+
+const NO_COUNT: Option<String> = None;
+
+pub const NO_COUNTS: StateCounts = [NO_COUNT; STATE_FILTER_COUNT];
+
 impl PullRequestStateFilter {
-    pub const ORDERED: [Self; 4] = [Self::Open, Self::Closed, Self::Merged, Self::All];
+    pub const ORDERED: [Self; STATE_FILTER_COUNT] =
+        [Self::Open, Self::ReviewRequested, Self::Mine, Self::Closed, Self::Merged, Self::All];
+
+    fn view_key(self) -> Self {
+        match self {
+            Self::ReviewRequested | Self::Mine => Self::Open,
+            other => other,
+        }
+    }
+
+    fn is_client_side(self) -> bool {
+        self != self.view_key()
+    }
+
+    fn admits(self, row: &PullRequestRowView) -> bool {
+        match self {
+            Self::ReviewRequested => row.viewer.review_requested,
+            Self::Mine => row.viewer.authored,
+            Self::Open | Self::Closed | Self::Merged | Self::All => true,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Open => copy::REPO_PR_STATE_OPEN,
+            Self::ReviewRequested => copy::REPO_PR_STATE_REVIEW_REQUESTED,
+            Self::Mine => copy::REPO_PR_STATE_MINE,
             Self::Closed => copy::REPO_PR_STATE_CLOSED,
             Self::Merged => copy::REPO_PR_STATE_MERGED,
             Self::All => copy::REPO_PR_STATE_ALL,
@@ -150,7 +196,7 @@ impl PullRequestStateFilter {
 
     pub fn query_state(self) -> Option<PrQueryState> {
         match self {
-            Self::Open => Some(PrQueryState::Open),
+            Self::Open | Self::ReviewRequested | Self::Mine => Some(PrQueryState::Open),
             Self::Closed => Some(PrQueryState::Closed),
             Self::Merged => Some(PrQueryState::Merged),
             Self::All => None,
@@ -195,8 +241,9 @@ pub struct PullRequestFilter {
 impl PullRequestFilter {
     fn matches(&self, row: &PullRequestRowView) -> bool {
         let needle = &self.needle;
-        row.title.to_lowercase().contains(needle)
-            || row.author.as_ref().is_some_and(|author| author.to_lowercase().contains(needle))
+        self.state.admits(row)
+            && (row.title.to_lowercase().contains(needle)
+                || row.author.as_ref().is_some_and(|author| author.to_lowercase().contains(needle)))
     }
 }
 
@@ -235,6 +282,7 @@ pub struct LinkedView {
     pub page: u32,
     pub has_more: bool,
     pub paging: bool,
+    pub counts: StateCounts,
 }
 
 impl LinkedView {
@@ -341,6 +389,7 @@ pub struct RepositoryPullRequestsModel {
     comparison: PreviewComparison,
     filter: PullRequestFilter,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
+    viewers: HashMap<String, String>,
 }
 
 impl RepositoryPullRequestsModel {
@@ -358,18 +407,18 @@ impl RepositoryPullRequestsModel {
 
     pub fn set_query(&mut self, query: String) {
         self.filter.needle = query.to_lowercase();
-        self.search_pages_left = search_budget(&query);
+        self.search_pages_left = search_budget(&query, self.filter.state);
         self.page_failed = false;
         self.filter.query = query;
         self.retain_selection();
     }
 
     pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
-        let previous_state = self.filter.state;
-        let changed = previous_state != state;
+        let previous_state = self.filter.state.view_key();
+        let changed = previous_state != state.view_key();
         self.filter.state = state;
         if let (true, Some(RepositoryPullRequestsBody::Linked(view))) = (changed, &mut self.body) {
-            let mut next = match self.state_views.remove(&state) {
+            let mut next = match self.state_views.remove(&state.view_key()) {
                 Some(cached) => cached,
                 None => LinkedView {
                     rows: Vec::new(),
@@ -380,6 +429,7 @@ impl RepositoryPullRequestsModel {
                     page: 0,
                     has_more: false,
                     paging: false,
+                    counts: NO_COUNTS,
                 },
             };
             next.loading = true;
@@ -390,7 +440,35 @@ impl RepositoryPullRequestsModel {
             self.ci = None;
             self.page_failed = false;
         }
+        self.search_pages_left = search_budget(&self.filter.query, state);
+        self.page_failed = false;
+        self.refresh_counts();
+        if !changed {
+            self.retain_selection();
+        }
         changed
+    }
+
+    fn refresh_counts(&mut self) {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body else {
+            return;
+        };
+        let active = self.filter.state.view_key();
+        view.counts = PullRequestStateFilter::ORDERED.map(|option| {
+            let key = option.view_key();
+            let source = if key == active { Some(&*view) } else { self.state_views.get(&key) };
+            source.filter(|source| !source.loading).map(|source| {
+                let count = source.rows.iter().filter(|row| option.admits(row)).count();
+                count_text(count, source.has_more)
+            })
+        });
+    }
+
+    pub fn set_viewers(&mut self, accounts: &[ProviderAccount]) {
+        self.viewers = accounts
+            .iter()
+            .map(|account| (account.connection_id.clone(), account.login.clone()))
+            .collect();
     }
 
     pub fn cycle_sort(&mut self) {
@@ -559,6 +637,7 @@ impl RepositoryPullRequestsModel {
         self.deselect();
         self.filter = PullRequestFilter::default();
         self.state_views.clear();
+        self.viewers.clear();
         self.clear_preview();
     }
 
@@ -577,6 +656,7 @@ impl RepositoryPullRequestsModel {
             if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
                 view.loading = false;
             }
+            self.refresh_counts();
             self.retain_selection();
         }
         admitted
@@ -617,7 +697,8 @@ impl RepositoryPullRequestsModel {
             }
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
-        self.search_pages_left = search_budget(&self.filter.query);
+        self.search_pages_left = search_budget(&self.filter.query, self.filter.state);
+        self.refresh_counts();
         self.retain_selection();
         Ok(())
     }
@@ -639,11 +720,12 @@ impl RepositoryPullRequestsModel {
         linked: &LinkedPullRequests,
         now_seconds: i64,
     ) -> Result<RepositoryPullRequestsBody> {
+        let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
         let rows = linked
             .page
             .items
             .iter()
-            .map(|item| linked_row(item, &linked.repository, now_seconds))
+            .map(|item| linked_row(item, &linked.repository, viewer, now_seconds))
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&linked.page.items)?;
         self.preview.set_targets(targets);
@@ -659,6 +741,7 @@ impl RepositoryPullRequestsModel {
             page: linked.page.page,
             has_more: has_more(&linked.page),
             paging: false,
+            counts: NO_COUNTS,
         }))
     }
 
@@ -712,7 +795,8 @@ impl RepositoryPullRequestsModel {
             && !view.paging
             && !view.loading
             && !self.page_failed
-            && (self.filter.query.is_empty() || self.search_pages_left > 0)
+            && ((self.filter.query.is_empty() && !self.filter.state.is_client_side())
+                || self.search_pages_left > 0)
     }
 
     pub fn begin_scroll_page(&mut self) -> Option<(u64, ProviderRepository, u32)> {
@@ -741,9 +825,10 @@ impl RepositoryPullRequestsModel {
             .iter()
             .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
             .collect();
+        let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
         let rows = fresh
             .iter()
-            .map(|item| linked_row(item, repository, now_seconds))
+            .map(|item| linked_row(item, repository, viewer, now_seconds))
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         self.preview.extend_targets(targets);
@@ -752,6 +837,7 @@ impl RepositoryPullRequestsModel {
         view.page = page.page;
         view.has_more = has_more(page);
         view.truncated |= page.truncated;
+        self.refresh_counts();
         Ok(())
     }
 

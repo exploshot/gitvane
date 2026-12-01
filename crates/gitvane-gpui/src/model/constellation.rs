@@ -400,7 +400,7 @@ impl Constellation {
 
     pub fn set_card_rows(&mut self, rows: HashMap<usize, CardRows>) -> bool {
         let changed = self.card_rows != rows;
-        self.reviewed_open.retain(|unit| rows.get(unit).is_some_and(|row| row.reviewed));
+        self.reviewed_open.retain(|unit| rows.get(unit).is_none_or(|row| row.reviewed));
         self.card_rows = rows;
         changed
     }
@@ -1032,7 +1032,7 @@ impl ConstellationSession {
             self.constellation().map_or(0.0, |constellation| constellation.note_height(unit));
         let size = (
             size.0.min(max.0).max(CARD_MIN_SIZE.0),
-            (size.1 - notes).min(max.1).max(CARD_MIN_SIZE.1),
+            (size.1.min(max.1) - notes).max(CARD_MIN_SIZE.1),
         );
         self.update_ready(|constellation| constellation.set_card_size(unit, size));
     }

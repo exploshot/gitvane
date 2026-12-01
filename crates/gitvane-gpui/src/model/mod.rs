@@ -7,6 +7,7 @@ mod agent_runs;
 mod agent_task_draft;
 mod blame;
 mod check_log;
+mod check_log_parse;
 mod ci_insights;
 mod code_search;
 mod command_palette;
@@ -148,6 +149,9 @@ pub use agent_task_draft::{
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use check_log::{CheckLog, CheckLogPhase};
+pub use check_log_parse::{
+    CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
+};
 pub use ci_insights::{
     CiCard, CiCheckRow, CiInsightsBody, CiRuns, CiSlowRow, ci_job_outcome, ci_percent, ci_seconds,
     ci_unavailable_line,

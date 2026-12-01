@@ -759,7 +759,7 @@ impl RepositoryPullRequestsModel {
         self.select(number)
     }
 
-    pub fn apply_ci(&mut self, number: u64, insights: &CiInsights) {
+    pub fn apply_ci(&mut self, number: u64, insights: CiInsights) {
         if self.selected == Some(number) {
             self.ci = Some(CiInsightsBody::from_insights(insights));
         }

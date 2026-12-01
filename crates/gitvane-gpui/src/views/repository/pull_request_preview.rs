@@ -176,16 +176,10 @@ impl RepositoryView {
         self.spawn_tracked(job, request, cx, move |view, outcome, cx| {
             let model = view.repository_pull_requests.preview_side_mut(run.side);
             let current = model.is_current(sequence);
-            let error = match outcome {
-                Ok(value) => {
-                    apply(model, sequence, value);
-                    None
-                }
-                Err(error) => {
-                    model.fail(sequence);
-                    Some(error)
-                }
-            };
+            let error = outcome
+                .map(|value| apply(model, sequence, value))
+                .inspect_err(|_| model.fail(sequence))
+                .err();
             if current {
                 view.sync_preview_message(run.side, cx);
             }

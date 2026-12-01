@@ -4,9 +4,10 @@ use gpui::{Div, SharedString, div, px, relative, rgb};
 use crate::atoms::{muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{CI_CHECK_SELECTOR, CI_SLOW_SELECTOR};
-use crate::model::{CiCheckRow, CiSlowRow, CiTrendPoint};
+use crate::model::{ci_flake_rate, ci_latest, ci_seconds};
 use crate::theme;
 use gpui_base::v_flex;
+use shared_types::{CiCheckTrend, CiDurationPoint, CiSlowJob};
 
 fn cell(text: impl Into<SharedString>) -> Div {
     div().w(px(theme::CI_COLUMN_WIDTH_PX)).flex_none().text_right().child(text.into())
@@ -29,8 +30,8 @@ fn peak_seconds(seconds: impl Iterator<Item = u64>) -> u64 {
     seconds.fold(1, u64::max)
 }
 
-fn trend_bars(trend: &[CiTrendPoint]) -> Div {
-    let peak = peak_seconds(trend.iter().map(|point| point.seconds));
+fn trend_bars(trend: &[CiDurationPoint]) -> Div {
+    let peak = peak_seconds(trend.iter().map(|point| point.duration_seconds));
     div()
         .w(px(theme::CI_TREND_WIDTH_PX))
         .h(px(theme::INSIGHTS_SPARK_HEIGHT_PX))
@@ -42,18 +43,14 @@ fn trend_bars(trend: &[CiTrendPoint]) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .h(relative(point.seconds as f32 / peak as f32))
+                .h(relative(point.duration_seconds as f32 / peak as f32))
                 .min_h(px(theme::INSIGHTS_SPARK_MIN_PX))
                 .rounded_sm()
                 .bg(rgb(theme::palette().accent))
         }))
 }
 
-fn latest(row: &CiCheckRow) -> String {
-    row.trend.last().map_or(copy::CI_NO_DURATION_CELL.to_owned(), |point| point.duration.clone())
-}
-
-pub fn ci_check_rows(rows: &[CiCheckRow]) -> Div {
+pub fn ci_check_rows(rows: &[CiCheckTrend]) -> Div {
     v_flex()
         .gap_1()
         .child(header(&[
@@ -71,22 +68,22 @@ pub fn ci_check_rows(rows: &[CiCheckRow]) -> Div {
                 .gap_2()
                 .text_sm()
                 .child(name_cell(row.name.clone()))
-                .child(cell(row.flake_rate.clone()))
-                .child(cell(row.observed_heads.clone()))
+                .child(cell(ci_flake_rate(row)))
+                .child(cell(row.observed_heads.to_string()))
                 .child(
                     div()
                         .w(px(theme::CI_COLUMN_WIDTH_PX))
                         .flex_none()
                         .flex()
                         .justify_end()
-                        .child(trend_bars(&row.trend)),
+                        .child(trend_bars(&row.duration_trend)),
                 )
-                .child(cell(latest(row)))
+                .child(cell(ci_latest(row)))
         }))
 }
 
-pub fn ci_slow_rows(rows: &[CiSlowRow]) -> Div {
-    let peak = peak_seconds(rows.iter().map(|row| row.seconds));
+pub fn ci_slow_rows(rows: &[CiSlowJob]) -> Div {
+    let peak = peak_seconds(rows.iter().map(|row| row.duration_seconds));
     v_flex()
         .gap_1()
         .children(rows.iter().map(|row| {
@@ -101,12 +98,12 @@ pub fn ci_slow_rows(rows: &[CiSlowRow]) -> Div {
                     div().flex_1().min_w_0().child(
                         div()
                             .h(px(theme::CI_BAR_HEIGHT_PX))
-                            .w(relative(row.seconds as f32 / peak as f32))
+                            .w(relative(row.duration_seconds as f32 / peak as f32))
                             .rounded_sm()
                             .bg(rgb(theme::palette().accent)),
                     ),
                 )
-                .child(cell(row.duration.clone()))
+                .child(cell(ci_seconds(row.duration_seconds)))
         }))
         .children(rows.is_empty().then(|| muted_text(copy::CI_NO_DURATIONS)))
 }
@@ -115,10 +112,10 @@ fn titled(title: &'static str, rows: Div) -> Div {
     v_flex().gap_1().child(section_title(title)).child(rows)
 }
 
-pub fn ci_check_table(rows: &[CiCheckRow]) -> Div {
+pub fn ci_check_table(rows: &[CiCheckTrend]) -> Div {
     titled(copy::CI_FLAKY_CHECKS, ci_check_rows(rows))
 }
 
-pub fn ci_slow_table(rows: &[CiSlowRow]) -> Div {
+pub fn ci_slow_table(rows: &[CiSlowJob]) -> Div {
     titled(copy::CI_SLOWEST_JOBS, ci_slow_rows(rows))
 }

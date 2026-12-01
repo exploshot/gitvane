@@ -260,17 +260,14 @@ fn ci_insights_render_sample_checks_and_slowest_jobs() {
     load(&mut model, &linked(false, false));
     let number = FIRST_KEY;
     let _ = model.select(number);
-    model.apply_ci(number, &report());
+    model.apply_ci(number, report());
     let Some(CiInsightsBody::Ready(view)) = model.ci() else {
         panic!("ready ci body expected");
     };
-    assert!(view.sample.contains(&OBSERVED_ATTEMPTS.to_string()) && view.sample.contains(BRANCH));
+    assert_eq!(CiInsights::Ready(view.clone()), report());
     assert_eq!(view.checks.len(), 1);
-    assert!(view.checks[0].flake_rate.contains(&FLAKE_PERCENT.to_string()));
-    assert_eq!(view.checks[0].trend.len(), 1);
-    assert_eq!(view.slowest.len(), 1);
-    assert!(view.slowest[0].duration.contains(&JOB_SECONDS.to_string()));
-    model.apply_ci(number + 1, &report());
+    assert_eq!(view.slowest_jobs.len(), 1);
+    model.apply_ci(number + 1, report());
     assert!(matches!(model.ci(), Some(CiInsightsBody::Ready(_))));
 }
 
@@ -281,7 +278,7 @@ fn ci_unavailable_reasons_have_distinct_copy() {
     assert!(!reasons.is_empty());
     assert_eq!(lines.len(), reasons.len());
     assert!(reasons.iter().all(|reason| {
-        CiInsightsBody::from_insights(&CiInsights::Unavailable { reason: *reason })
+        CiInsightsBody::from_insights(CiInsights::Unavailable { reason: *reason })
             == CiInsightsBody::Unavailable
     }));
 }

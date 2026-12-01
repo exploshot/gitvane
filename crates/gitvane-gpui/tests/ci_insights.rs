@@ -1,5 +1,7 @@
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{CiInsightsBody, CiReadyView, ci_attempts, ci_percent, ci_seconds};
+use gitvane_gpui::model::{
+    CiInsightsBody, ci_attempts, ci_flake_rate, ci_latest, ci_percent, ci_seconds,
+};
 use shared_types::{CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiSlowJob};
 
 const BRANCH: &str = "feature";
@@ -45,8 +47,8 @@ fn report() -> CiInsightsReport {
     }
 }
 
-fn ready(source: &CiInsightsReport) -> CiReadyView {
-    match CiInsightsBody::from_insights(&CiInsights::Ready(source.clone())) {
+fn ready(source: &CiInsightsReport) -> CiInsightsReport {
+    match CiInsightsBody::from_insights(CiInsights::Ready(source.clone())) {
         CiInsightsBody::Ready(view) => view,
         other => panic!("expected a ready body, got {other:?}"),
     }
@@ -57,26 +59,21 @@ fn ready_report_renders_one_row_per_check_and_slow_job() {
     let source = report();
     let view = ready(&source);
     assert!(!source.checks.is_empty() && !source.slowest_jobs.is_empty());
-    assert_eq!(view.checks.len(), source.checks.len());
-    assert_eq!(view.slowest.len(), source.slowest_jobs.len());
-    assert_eq!(view.sample, ci_attempts(OBSERVED_ATTEMPTS, BRANCH));
-    assert_eq!(view.checks[0].flake_rate, ci_percent(FLAKE_PERCENT));
-    assert_eq!(view.checks[0].observed_heads, "4");
-    assert_eq!(view.slowest[0].duration, ci_seconds(SLOW_SECONDS));
+    assert_eq!(view, source);
+    assert!(ci_attempts(&view).ends_with(BRANCH));
+    assert_eq!(ci_flake_rate(&view.checks[0]), ci_percent(FLAKE_PERCENT));
 }
 
 #[test]
-fn trend_lists_every_run_with_time_and_seconds() {
+fn latest_duration_is_the_last_run() {
     let view = ready(&report());
-    let durations: Vec<&str> =
-        view.checks[0].trend.iter().map(|point| point.duration.as_str()).collect();
-    assert_eq!(durations, vec![ci_seconds(FAST_SECONDS), ci_seconds(SLOW_SECONDS)]);
-    assert!(view.checks[0].trend.iter().all(|point| !point.completed_at.is_empty()));
+    assert!(!view.checks[0].duration_trend.is_empty());
+    assert_eq!(ci_latest(&view.checks[0]), ci_seconds(SLOW_SECONDS));
 }
 
 #[test]
 fn a_check_without_samples_has_no_trend_and_an_unknown_rate() {
     let view = ready(&report());
-    assert_eq!(view.checks[1].flake_rate, copy::CI_FLAKE_RATE_UNKNOWN);
-    assert!(view.checks[1].trend.is_empty());
+    assert_eq!(ci_flake_rate(&view.checks[1]), copy::CI_FLAKE_RATE_UNKNOWN);
+    assert_eq!(ci_latest(&view.checks[1]), copy::CI_NO_DURATION_CELL);
 }

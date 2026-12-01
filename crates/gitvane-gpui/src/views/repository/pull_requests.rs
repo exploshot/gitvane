@@ -355,7 +355,7 @@ impl RepositoryView {
             loading,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(insights) => view.repository_pull_requests.apply_ci(number, &insights),
+                Ok(insights) => view.repository_pull_requests.apply_ci(number, insights),
                 Err(error) => {
                     view.repository_pull_requests.fail_ci(number);
                     view.report_operation_error(copy::REPO_PR_CI_FAILED, &error, cx);

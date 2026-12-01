@@ -30,7 +30,6 @@ const CUBE_LEVEL_STEP: u16 = 40;
 const GREY_FIRST_INDEX: u16 = 232;
 const GREY_BASE: u16 = 8;
 const GREY_STEP: u16 = 10;
-const BRIGHT_FIRST_INDEX: u16 = 8;
 const INDEXED_LAST: u16 = 255;
 const SGR_FOREGROUND_BASE: u16 = 30;
 const SGR_BRIGHT_BASE: u16 = 90;
@@ -45,15 +44,19 @@ const ANSI_TONES: [CheckLogTone; 8] = [
     CheckLogTone::Cyan,
     CheckLogTone::White,
 ];
-const GROUP_MARKER: &str = "##[group]";
-const END_GROUP_MARKER: &str = "##[endgroup]";
-const ERROR_MARKER: &str = "##[error]";
-const WARNING_MARKER: &str = "##[warning]";
-const COMMAND_MARKERS: [(&str, CheckLogTone); 3] = [
-    ("##[command]", CheckLogTone::Blue),
-    ("##[debug]", CheckLogTone::Dim),
-    ("##[notice]", CheckLogTone::Cyan),
+const MARKER_HASH: char = '#';
+const MARKER_OPEN: char = '[';
+const MARKER_CLOSE: char = ']';
+const MARKERS: [(&str, Marker); 7] = [
+    ("group", Marker::Group),
+    ("endgroup", Marker::EndGroup),
+    ("error", Marker::Error),
+    ("warning", Marker::Warning),
+    ("command", Marker::Toned(CheckLogTone::Blue)),
+    ("debug", Marker::Toned(CheckLogTone::Dim)),
+    ("notice", Marker::Toned(CheckLogTone::Cyan)),
 ];
+const PERCENT: u16 = 100;
 const BYTE_ORDER_MARK: char = '\u{feff}';
 const ERROR_WORD: &str = "error";
 const WARNING_WORD: &str = "warning";
@@ -61,6 +64,15 @@ const RUNNER_MARKER: &str = "Runner name: '";
 const RUNNER_END: char = '\'';
 const TIMESTAMP_TIME_START: usize = 11;
 const TIMESTAMP_SHOWN_CHARS: usize = 12;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Marker {
+    Group,
+    EndGroup,
+    Error,
+    Warning,
+    Toned(CheckLogTone),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckLogTone {
@@ -158,15 +170,21 @@ impl Styler {
 
     fn select_graphic_rendition(&mut self, params: &str) {
         self.flush();
-        let codes: Vec<Option<u16>> = params
-            .split([';', ':'])
-            .map(|code| if code.is_empty() { Some(SGR_RESET) } else { code.parse().ok() })
+        let groups: Vec<Vec<Option<u16>>> = params
+            .split(';')
+            .map(|group| {
+                if group.is_empty() {
+                    vec![Some(SGR_RESET)]
+                } else {
+                    group.split(':').map(|code| code.parse().ok()).collect()
+                }
+            })
             .collect();
         let mut index = 0;
-        while index < codes.len() {
-            let code = codes[index];
+        while index < groups.len() {
+            let group = &groups[index];
             index += 1;
-            match code {
+            match group.first().copied().flatten() {
                 Some(SGR_RESET) => {
                     self.tone = None;
                     self.bold = false;
@@ -176,15 +194,21 @@ impl Styler {
                 Some(SGR_NORMAL_INTENSITY) => self.bold = false,
                 Some(SGR_DEFAULT_FOREGROUND) => self.tone = None,
                 Some(extended @ (SGR_EXTENDED_FOREGROUND | SGR_EXTENDED_BACKGROUND)) => {
-                    let (tone, consumed) = extended_color(&codes[index..]);
-                    index += consumed;
+                    let colon = group.len() > 1;
+                    let arguments: Vec<Option<u16>> = if colon {
+                        group[1..].to_vec()
+                    } else {
+                        groups[index..].iter().map(|next| next.first().copied().flatten()).collect()
+                    };
+                    let (tone, consumed) = extended_color(&arguments, colon);
+                    if !colon {
+                        index += consumed;
+                    }
                     if extended == SGR_EXTENDED_FOREGROUND {
                         self.tone = tone.or(self.tone);
                     }
                 }
-                Some(code) => {
-                    self.tone = foreground_tone(code).or(self.tone);
-                }
+                Some(code) => self.tone = foreground_tone(code).or(self.tone),
                 None => {}
             }
         }
@@ -199,51 +223,49 @@ fn foreground_tone(code: u16) -> Option<CheckLogTone> {
     ANSI_TONES.get(usize::from(offset)).copied()
 }
 
-fn rgb_tone(red: u16, green: u16, blue: u16) -> Option<CheckLogTone> {
+fn rgb_tone(red: u16, green: u16, blue: u16) -> CheckLogTone {
     let (red, green, blue) = (red.min(CHANNEL_MAX), green.min(CHANNEL_MAX), blue.min(CHANNEL_MAX));
     let top = red.max(green).max(blue);
     let bottom = red.min(green).min(blue);
     if top - bottom < RGB_SATURATION_MIN {
         let grey = if top < RGB_GREY_SPLIT { CheckLogTone::Dim } else { CheckLogTone::White };
-        return Some(grey);
+        return grey;
     }
-    let lit = |channel: u16| usize::from(channel * 100 >= top * RGB_LIT_PERCENT);
-    ANSI_TONES.get(lit(red) | lit(green) << 1 | lit(blue) << 2).copied()
+    let lit = |channel: u16| usize::from(channel * PERCENT >= top * RGB_LIT_PERCENT);
+    ANSI_TONES[lit(red) | lit(green) << 1 | lit(blue) << 2]
 }
 
 fn indexed_tone(index: u16) -> Option<CheckLogTone> {
     match index {
-        0..BRIGHT_FIRST_INDEX => ANSI_TONES.get(usize::from(index)).copied(),
-        BRIGHT_FIRST_INDEX..CUBE_FIRST_INDEX => {
-            ANSI_TONES.get(usize::from(index - BRIGHT_FIRST_INDEX)).copied()
-        }
+        0..CUBE_FIRST_INDEX => ANSI_TONES.get(usize::from(index % SGR_BASE_COUNT)).copied(),
         CUBE_FIRST_INDEX..GREY_FIRST_INDEX => {
             let cube = index - CUBE_FIRST_INDEX;
             let level =
                 |step: u16| if step == 0 { 0 } else { CUBE_LEVEL_BASE + step * CUBE_LEVEL_STEP };
-            rgb_tone(
+            Some(rgb_tone(
                 level(cube / (CUBE_SIDE * CUBE_SIDE)),
                 level(cube / CUBE_SIDE % CUBE_SIDE),
                 level(cube % CUBE_SIDE),
-            )
+            ))
         }
         GREY_FIRST_INDEX..=INDEXED_LAST => {
             let grey = GREY_BASE + (index - GREY_FIRST_INDEX) * GREY_STEP;
-            rgb_tone(grey, grey, grey)
+            Some(rgb_tone(grey, grey, grey))
         }
         _ => None,
     }
 }
 
-fn extended_color(rest: &[Option<u16>]) -> (Option<CheckLogTone>, usize) {
+fn extended_color(rest: &[Option<u16>], colon: bool) -> (Option<CheckLogTone>, usize) {
     let argument = |at: usize| rest.get(at).copied().flatten();
     match argument(0) {
         Some(SGR_EXTENDED_INDEXED) => {
             (argument(1).and_then(indexed_tone), SGR_EXTENDED_INDEXED_PARAMS)
         }
         Some(SGR_EXTENDED_RGB) => {
-            let tone = match (argument(1), argument(2), argument(3)) {
-                (Some(red), Some(green), Some(blue)) => rgb_tone(red, green, blue),
+            let first = if colon { rest.len().saturating_sub(3).max(1) } else { 1 };
+            let tone = match (argument(first), argument(first + 1), argument(first + 2)) {
+                (Some(red), Some(green), Some(blue)) => Some(rgb_tone(red, green, blue)),
                 _ => None,
             };
             (tone, SGR_EXTENDED_RGB_PARAMS)
@@ -253,11 +275,15 @@ fn extended_color(rest: &[Option<u16>]) -> (Option<CheckLogTone>, usize) {
     }
 }
 
-fn split_command(body: &str) -> (Option<CheckLogTone>, &str) {
-    let trimmed = body.trim_start();
-    for (marker, tone) in COMMAND_MARKERS {
-        if let Some(rest) = trimmed.strip_prefix(marker) {
-            return (Some(tone), rest.trim_start());
+fn split_marker(body: &str) -> (Option<Marker>, &str) {
+    let candidate = body.trim_start().trim_start_matches(MARKER_HASH);
+    let named =
+        candidate.strip_prefix(MARKER_OPEN).and_then(|inner| inner.split_once(MARKER_CLOSE));
+    for (name, marker) in MARKERS {
+        if let Some((found, rest)) = named {
+            if found == name {
+                return (Some(marker), rest.trim_start());
+            }
         }
     }
     (None, body)
@@ -300,10 +326,10 @@ fn leads_with_word(plain: &str, word: &str) -> bool {
         && !trimmed[word.len()..].chars().next().is_some_and(char::is_alphanumeric)
 }
 
-fn classify(plain: &str) -> CheckLogLineKind {
-    if plain.contains(ERROR_MARKER) || leads_with_word(plain, ERROR_WORD) {
+fn classify(plain: &str, marker: Option<Marker>) -> CheckLogLineKind {
+    if marker == Some(Marker::Error) || leads_with_word(plain, ERROR_WORD) {
         CheckLogLineKind::Error
-    } else if plain.contains(WARNING_MARKER) || leads_with_word(plain, WARNING_WORD) {
+    } else if marker == Some(Marker::Warning) || leads_with_word(plain, WARNING_WORD) {
         CheckLogLineKind::Warning
     } else {
         CheckLogLineKind::Plain
@@ -322,9 +348,13 @@ impl ParsedCheckLog {
         let mut current: Option<usize> = None;
         for line in source {
             let (timestamp, body) = split_timestamp(line.text.trim_start_matches(BYTE_ORDER_MARK));
-            let (command_tone, body) = split_command(body);
-            let styler = style(body, command_tone);
-            if styler.plain.trim_start().starts_with(END_GROUP_MARKER) {
+            let (marker, body) = split_marker(body);
+            let tone = match marker {
+                Some(Marker::Toned(tone)) => Some(tone),
+                _ => None,
+            };
+            let styler = style(body, tone);
+            if marker == Some(Marker::EndGroup) {
                 current = None;
                 parsed.row_of.push(parsed.lines.len().saturating_sub(1));
                 continue;
@@ -333,9 +363,9 @@ impl ParsedCheckLog {
             if parsed.runner.is_none() {
                 parsed.runner = runner_name(&styler.plain);
             }
-            match styler.plain.trim_start().strip_prefix(GROUP_MARKER) {
-                Some(name) => {
-                    let name = SharedString::from(name.trim().to_owned());
+            match marker {
+                Some(Marker::Group) => {
+                    let name = SharedString::from(styler.plain.trim().to_owned());
                     parsed.groups.push(CheckLogGroup {
                         name: name.clone(),
                         header: parsed.lines.len(),
@@ -351,8 +381,8 @@ impl ParsedCheckLog {
                         spans: vec![CheckLogSpan { text: name, tone: None, bold: true }],
                     });
                 }
-                None => {
-                    let kind = classify(&styler.plain);
+                _ => {
+                    let kind = classify(&styler.plain, marker);
                     if let Some(group) = current.and_then(|index| parsed.groups.get_mut(index)) {
                         group.lines += 1;
                         group.errors += usize::from(kind == CheckLogLineKind::Error);

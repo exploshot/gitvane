@@ -32,6 +32,7 @@ mod directory_row;
 mod ecosystem_editor;
 mod empty_state;
 mod file_selector;
+mod filter_chip;
 mod filter_row;
 mod find_bar;
 mod flow_node_card;
@@ -150,6 +151,7 @@ pub use empty_state::{
     searched_empty_state,
 };
 pub use file_selector::{RowContext, file_selector};
+pub use filter_chip::{ChipFlags, filter_chip};
 pub use filter_row::filter_tabs;
 pub use find_bar::{FindBarHandlers, FindKey, find_bar, find_key};
 pub use flow_node_card::{FlowNodeCard, flow_node_card};

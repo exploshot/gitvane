@@ -462,6 +462,15 @@ pub enum HintProblem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryChip {
+    pub span: Range<usize>,
+    pub original: String,
+    pub label: String,
+    pub negated: bool,
+    pub invalid: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenFix {
     pub span: Range<usize>,
     pub original: String,
@@ -629,6 +638,26 @@ impl PrListQuery {
     pub fn hint(&self, input: &str) -> Option<QueryHint> {
         let term = self.terms.iter().find(|term| term.validity != Validity::Valid)?;
         term.hint(input)
+    }
+
+    pub fn chips(&self, input: &str) -> Vec<QueryChip> {
+        self.terms
+            .iter()
+            .filter_map(|term| {
+                let original = input.get(term.span.clone())?;
+                Some(QueryChip {
+                    span: term.span.clone(),
+                    original: original.to_owned(),
+                    label: original
+                        .chars()
+                        .filter(|character| !is_bidi_control(*character))
+                        .take(MAX_TOKEN_CHARS)
+                        .collect(),
+                    negated: term.negated,
+                    invalid: term.validity != Validity::Valid,
+                })
+            })
+            .collect()
     }
 
     pub fn has_free_text(&self) -> bool {

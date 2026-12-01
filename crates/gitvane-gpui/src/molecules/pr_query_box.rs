@@ -2,15 +2,22 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, px};
-use gpui_base::v_flex;
+use gpui::{AnyElement, Div, SharedString, div, px};
+use gpui_base::{h_flex, v_flex};
 
+use super::filter_chip::{ChipFlags, filter_chip};
 use super::popover::{DropdownAlign, dropdown_host};
 use super::query_hint::query_hint;
 use super::switcher::{SwitcherChoice, choice_row};
-use crate::atoms::{ActionHandler, action_click, avatar, color_swatch, status_dot};
-use crate::element_ids::{REPO_PR_QUERY_SUGGESTIONS_ID, repo_pr_query_suggestion_id};
-use crate::model::{Adornment, RepositoryPullRequestsModel, Suggestion};
+use crate::atoms::{
+    ActionHandler, action_click, avatar, color_swatch, muted_text, status_dot, text_action,
+};
+use crate::copy;
+use crate::element_ids::{
+    REPO_PR_QUERY_CLEAR_ID, REPO_PR_QUERY_NO_FILTERS_SELECTOR, REPO_PR_QUERY_SUGGESTIONS_ID,
+    repo_pr_query_chip_id, repo_pr_query_suggestion_id,
+};
+use crate::model::{Adornment, PullRequestFilter, RepositoryPullRequestsModel, Suggestion};
 use crate::theme;
 
 fn adornment_element(adornment: &Adornment) -> AnyElement {
@@ -44,12 +51,45 @@ fn suggestion_row<A: Clone + 'static>(
     })
 }
 
+fn chip_row<A: Clone + 'static>(
+    filter: &PullRequestFilter,
+    remove: fn(Range<usize>, String) -> A,
+    clear: A,
+    on_action: &ActionHandler<A>,
+) -> Div {
+    let chips = filter.parsed.chips(&filter.query);
+    let row = h_flex().flex_wrap().items_center().gap(px(theme::PR_QUERY_HINT_GAP_PX));
+    if chips.is_empty() {
+        return row.child(
+            div()
+                .debug_selector(|| REPO_PR_QUERY_NO_FILTERS_SELECTOR.to_owned())
+                .child(muted_text(copy::PR_QUERY_NO_FILTERS)),
+        );
+    }
+    row.children(chips.iter().enumerate().map(|(index, chip)| {
+        filter_chip(
+            repo_pr_query_chip_id(index),
+            &chip.label,
+            ChipFlags { negated: chip.negated, invalid: chip.invalid },
+            action_click(on_action, remove(chip.span.clone(), chip.original.clone())),
+        )
+    }))
+    .child(text_action(
+        REPO_PR_QUERY_CLEAR_ID,
+        copy::PR_QUERY_CLEAR_ALL,
+        true,
+        action_click(on_action, clear),
+    ))
+}
+
 pub fn pr_query_box<A: Clone + 'static>(
     search: Div,
     model: &RepositoryPullRequestsModel,
     pick: fn(String) -> A,
     dismiss: A,
     replace: fn(Range<usize>, String, String) -> A,
+    remove: fn(Range<usize>, String) -> A,
+    clear: A,
     on_action: &ActionHandler<A>,
 ) -> Div {
     let highlighted = model.highlighted_suggestion();
@@ -74,5 +114,6 @@ pub fn pr_query_box<A: Clone + 'static>(
     v_flex()
         .gap(px(theme::PR_QUERY_HINT_GAP_PX))
         .child(host)
+        .child(chip_row(filter, remove, clear, on_action))
         .children(hint.map(|hint| query_hint(&hint, replace, on_action)))
 }

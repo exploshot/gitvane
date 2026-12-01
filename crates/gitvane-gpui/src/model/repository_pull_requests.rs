@@ -299,6 +299,8 @@ pub enum RepositoryPullRequestsAction {
     PickSuggestion(String),
     CloseSuggestions,
     ReplaceToken { span: Range<usize>, original: String, fix: String },
+    RemoveTerm { span: Range<usize>, original: String },
+    SetQuery(String),
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
 }

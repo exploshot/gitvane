@@ -1397,6 +1397,10 @@ pub fn repo_pr_query_suggestion_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_QUERY_SUGGESTION_PREFIX}{index}"))
 }
 
+pub fn repo_pr_query_chip_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_QUERY_CHIP_PREFIX}{index}"))
+}
+
 pub fn local_pull_request_row_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_LOCAL_ROW_PREFIX}{index}"))
 }
@@ -2170,6 +2174,11 @@ pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";
 pub const REPO_PR_QUERY_FIX_ID: &str = "repo-pr-query-fix";
+pub const REPO_PR_QUERY_CLEAR_ID: &str = "repo-pr-query-clear";
+pub const REPO_PR_QUERY_NO_FILTERS_SELECTOR: &str = "repo-pr-query-no-filters";
+const REPO_PR_QUERY_CHIP_PREFIX: &str = "repo-pr-query-chip-";
+pub const REPO_PR_CLEAR_FILTERS_ID: &str = "repo-pr-clear-filters";
+pub const REPO_PR_SHOW_OPEN_ONLY_ID: &str = "repo-pr-show-open-only";
 const REPO_PR_QUERY_SUGGESTION_PREFIX: &str = "repo-pr-query-suggestion-";
 pub const REPO_PR_SHOW_ALL_ID: &str = "repo-pr-show-all";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";

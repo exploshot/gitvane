@@ -131,10 +131,8 @@ pub fn agent_run_list(
                 .child(input_field(search).id(AGENT_RUNS_SEARCH_ID)),
         )
         .child(
-            div()
+            v_flex()
                 .id(AGENT_RUNS_LIST_ID)
-                .flex()
-                .flex_col()
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()

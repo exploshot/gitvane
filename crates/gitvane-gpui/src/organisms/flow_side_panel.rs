@@ -40,10 +40,8 @@ fn run_body(
             action_click(on_action, FlowAction::Decide(decision)),
         )
     });
-    div()
+    v_flex()
         .debug_selector(|| FLOW_RUNS_DETAILS_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .gap_3()
         .child(
             h_flex()

@@ -12,6 +12,7 @@ use crate::element_ids::{
 use crate::model::{FlowAction, FlowField, FlowLibraryModel};
 use crate::molecules::labeled_input;
 use crate::theme;
+use gpui_base::v_flex;
 
 fn cancel_button(action: FlowAction, on_action: &ActionHandler<FlowAction>) -> Stateful<Div> {
     secondary_button(
@@ -22,10 +23,8 @@ fn cancel_button(action: FlowAction, on_action: &ActionHandler<FlowAction>) -> S
 }
 
 fn dialog(input: Div, actions: impl IntoIterator<Item = Stateful<Div>>) -> Div {
-    div()
+    v_flex()
         .debug_selector(|| FLOW_DIALOG_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_none()
         .gap_2()
         .child(input)

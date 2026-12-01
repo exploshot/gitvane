@@ -57,26 +57,19 @@ pub fn flow_runs(
         empty(model, has_version)
     } else {
         v_flex().flex_1().min_h_0().child(flow_run_header()).child(
-            div()
-                .id(FLOW_RUNS_LIST_ID)
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(rows.iter().map(|row| {
+            v_flex().id(FLOW_RUNS_LIST_ID).flex_1().min_h_0().overflow_y_scroll().children(
+                rows.iter().map(|row| {
                     flow_run_row(
                         row,
                         action_click(on_action, FlowAction::SelectExecution(row.id.clone())),
                     )
-                })),
+                }),
+            ),
         )
     };
-    div()
+    v_flex()
         .id(FLOW_RUNS_SELECTOR)
         .debug_selector(|| FLOW_RUNS_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_1()
         .min_h_0()
         .gap_2()

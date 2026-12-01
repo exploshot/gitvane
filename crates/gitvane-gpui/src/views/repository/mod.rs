@@ -5293,6 +5293,9 @@ impl Render for RepositoryView {
             if self.subview == RepositorySubview::Issues {
                 self.load_more_issues_when_scrolled(cx);
             }
+            if self.subview == RepositorySubview::PullRequests {
+                self.load_more_pull_requests_when_scrolled(cx);
+            }
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
         self.views_menu_open &= compact;

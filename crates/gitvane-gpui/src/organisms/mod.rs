@@ -133,7 +133,9 @@ pub use diff_viewer::{
     HunkAction, HunkStepAction, LayoutAction, LineAction, ModeAction, RangeAction, RangeGesture,
     diff_viewer, step_hunk,
 };
-pub use discard_confirmation::{consequence_confirmation, danger_panel, discard_confirmation};
+pub use discard_confirmation::{
+    consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
+};
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;
 pub use flow_designer::{FlowDesigner, flow_designer};

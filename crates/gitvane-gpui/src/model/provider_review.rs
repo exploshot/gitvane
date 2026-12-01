@@ -37,12 +37,13 @@ use crate::model::{
     ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadWrite,
     anchored_original, card_thread_block, parse_hunk, place, state_pill,
 };
+use crate::theme;
 
 fn thread_write_unavailable() -> Error {
     Error::Validation { reason: copy::THREAD_WRITE_UNAVAILABLE.to_owned() }
 }
 
-const CHECK_BAR_FULL_PERCENT: u128 = 100;
+const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
 const DIRECTORY_SEPARATOR: char = '/';
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
@@ -191,7 +192,13 @@ pub struct ReviewCheck {
     pub url: Option<String>,
     pub outdated: bool,
     pub duration: CheckDuration,
-    pub bar_percent: Option<u8>,
+    pub bar: Option<CheckBar>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckBar {
+    pub percent: u8,
+    pub hint: SharedString,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1179,7 +1186,7 @@ fn check_rows<'a>(
             url: check.web_url.clone(),
             outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
             duration: check_duration(check),
-            bar_percent: None,
+            bar: None,
         })
         .collect();
     rows.sort_by(|left, right| {
@@ -1187,16 +1194,25 @@ fn check_rows<'a>(
     });
     let longest = rows.iter().filter_map(|row| row.duration.span()).max();
     for row in &mut rows {
-        row.bar_percent =
-            longest.zip(row.duration.span()).and_then(|(longest, span)| bar_percent(span, longest));
+        row.bar = longest
+            .zip(row.duration.span())
+            .and_then(|(longest, span)| check_bar(row.duration.label()?, span, longest));
     }
     rows
 }
 
-fn bar_percent(span: Duration, longest: Duration) -> Option<u8> {
-    let percent =
-        span.as_millis().checked_mul(CHECK_BAR_FULL_PERCENT)?.checked_div(longest.as_millis())?;
-    u8::try_from(percent).ok()
+fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<CheckBar> {
+    (!longest.is_zero()).then(|| {
+        let percent = (span.div_duration_f32(longest) * theme::PROGRESS_FULL_PERCENT)
+            .clamp(CHECK_BAR_MIN_PERCENT, theme::PROGRESS_FULL_PERCENT);
+        CheckBar {
+            percent: percent as u8,
+            hint: SharedString::from(copy::review_check_bar_hint(
+                &label,
+                &copy::elapsed_label(longest),
+            )),
+        }
+    })
 }
 
 fn review_rows(

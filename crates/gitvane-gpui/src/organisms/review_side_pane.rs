@@ -28,8 +28,8 @@ use crate::molecules::{
     CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row, empty_state,
     icon_empty_state, ownership_section, plain_comment_body,
 };
-use crate::organisms::ci_insights_content;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
+use crate::organisms::{ci_insights_content, danger_tint_panel};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -282,17 +282,20 @@ fn check_actions(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -
     }
 }
 
-fn check_duration_line(index: usize, check: &ReviewCheck) -> Option<Div> {
-    let label = check.duration.label()?;
-    let bar = check.bar_percent.map(|percent| {
-        let color = if check.state == ReviewCheckState::Failed {
-            theme::palette().danger
-        } else {
-            theme::palette().accent
-        };
-        toned_bar(percent, color).id(review_check_bar_id(index)).hint(copy::REVIEW_CHECK_BAR_HINT)
-    });
-    Some(div().flex().items_center().gap_2().child(meta_text(label)).children(bar))
+fn check_bar_row(index: usize, check: &ReviewCheck) -> Option<AnyElement> {
+    let bar = check.bar.as_ref()?;
+    let palette = theme::palette();
+    let color = if check.state == ReviewCheckState::Failed {
+        palette.danger
+    } else {
+        palette.control_border
+    };
+    Some(
+        toned_bar(bar.percent, color)
+            .id(review_check_bar_id(index))
+            .hint(bar.hint.clone())
+            .into_any_element(),
+    )
 }
 
 fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> AnyElement {
@@ -304,7 +307,8 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
         .child(check_badge(check.state))
         .child(div().flex_1().min_w_0().truncate().child(check.name.clone()))
         .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
-        .children(check.workflow.clone().map(meta_text));
+        .children(check.workflow.clone().map(meta_text))
+        .children(check.duration.label().map(meta_text));
     let head = match (&check.job_id, failed) {
         (Some(job_id), false) => pressable(
             head,
@@ -315,21 +319,14 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
         .into_any_element(),
         _ => head.into_any_element(),
     };
-    let palette = theme::palette();
     let actions = check_actions(index, check, on_action);
-    let row = v_flex().gap_1().child(head).children(check_duration_line(index, check)).children(
-        (!actions.is_empty()).then(|| div().flex().items_center().gap_3().children(actions)),
-    );
-    if failed {
-        row.p_2()
-            .border_1()
-            .border_color(rgb(palette.danger))
-            .rounded(px(theme::SURFACE_RADIUS_PX))
-            .bg(palette.failed_bg.rgba())
-            .into_any_element()
-    } else {
-        row.into_any_element()
-    }
+    let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1() };
+    row.child(head)
+        .children(check_bar_row(index, check))
+        .children(
+            (!actions.is_empty()).then(|| div().flex().items_center().gap_3().children(actions)),
+        )
+        .into_any_element()
 }
 
 fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {

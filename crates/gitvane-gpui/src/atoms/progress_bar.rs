@@ -22,11 +22,11 @@ fn percent_fraction(percent: u8) -> f32 {
 }
 
 pub fn progress_bar(percent: u8) -> Div {
-    toned_bar(percent, theme::palette().accent)
+    track().child(fill(percent_fraction(percent), theme::palette().accent))
 }
 
 pub fn toned_bar(percent: u8, color: u32) -> Div {
-    track().child(fill(percent_fraction(percent), color))
+    track().w_full().child(fill(percent_fraction(percent), color))
 }
 
 pub fn progress_bar_indeterminate() -> Div {

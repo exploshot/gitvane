@@ -320,6 +320,35 @@ fn parse_reviewer_display(value: &Value) -> Result<Vec<PullRequestReviewerDispla
         })
         .collect())
 }
+fn parse_assignee_display(value: &Value) -> Result<Option<Vec<PullRequestReviewerDisplay>>> {
+    if value.get("assignees").is_none() {
+        return Ok(None);
+    }
+    bounded_connection_nodes(value, "assignees", MAX_SYNC_REVIEWERS)?
+        .iter()
+        .map(|node| {
+            Ok(PullRequestReviewerDisplay {
+                kind: Some(PullRequestReviewerDisplayKind::User),
+                login: wire::text(node, "login")?,
+                avatar_url: wire::optional_text(node, "avatarUrl")?,
+                state: None,
+            })
+        })
+        .collect::<Result<Vec<_>>>()
+        .map(Some)
+}
+
+fn parse_stack_name(value: &Value) -> Result<Option<String>> {
+    let Some(stack) = value.get("stackEntry").and_then(|entry| entry.get("stack")) else {
+        return Ok(None);
+    };
+    match stack {
+        Value::Null => Ok(None),
+        Value::Object(_) => Ok(optional_count(stack, "number")?.map(|number| number.to_string())),
+        _ => Err(wire::rejected("stackEntry.stack")),
+    }
+}
+
 pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
     match parse_pull_request(value)? {
         ParsedPullRequest::Synced(item) => Ok(*item),
@@ -389,15 +418,10 @@ fn parse_record(value: &Value) -> std::result::Result<PullRequestSyncItem, Parse
     let reviewers = Some(skippable(parse_reviewers(value), known, SkipReason::Reviewer)?);
     let reviewer_display =
         Some(skippable(parse_reviewer_display(value), known, SkipReason::Reviewer)?);
-    let assignees = match value.get("assignees") {
-        Some(_) => Some(
-            bounded_connection_nodes(value, "assignees", MAX_SYNC_REVIEWERS)?
-                .iter()
-                .map(|node| wire::text(node, "login"))
-                .collect::<Result<Vec<_>>>()?,
-        ),
-        None => None,
-    };
+    let assignee_display = parse_assignee_display(value)?;
+    let assignees = assignee_display
+        .as_ref()
+        .map(|nodes| nodes.iter().map(|assignee| assignee.login.clone()).collect());
     let ci_status = parse_ci_status(value)?;
     let (ci_success_count, ci_failure_count, ci_pending_count) = parse_ci_counts(value)?;
     let has_conflict = match value.get("mergeable") {
@@ -496,6 +520,7 @@ fn parse_record(value: &Value) -> std::result::Result<PullRequestSyncItem, Parse
             ci_failure_count,
             ci_pending_count,
             reviewers: reviewer_display,
+            assignees: assignee_display,
             comment_count: optional_count(value, "totalCommentsCount")?,
             additions,
             deletions,
@@ -517,6 +542,7 @@ fn parse_record(value: &Value) -> std::result::Result<PullRequestSyncItem, Parse
                 None | Some(Value::Null) => None,
                 Some(_) => return Err(wire::rejected("stackEntry").into()),
             },
+            stack_name: parse_stack_name(value)?,
             created_at,
             mergeability,
         },

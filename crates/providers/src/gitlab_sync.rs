@@ -680,13 +680,10 @@ fn parse_gitlab_record(
     let reviewers = skippable(parse_gitlab_reviewers(value), known, SkipReason::Reviewer)?;
     let reviewer_display =
         skippable(parse_gitlab_reviewer_display(value), known, SkipReason::Reviewer)?;
-    let assignees = match value.get("assignees") {
-        Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => Some(
-            nodes.iter().map(|node| wire::text(node, "username")).collect::<Result<Vec<_>>>()?,
-        ),
-        None | Some(Value::Null) => None,
-        _ => return Err(wire::rejected("assignees").into()),
-    };
+    let assignee_display = parse_gitlab_assignee_display(value)?;
+    let assignees = assignee_display
+        .as_ref()
+        .map(|nodes| nodes.iter().map(|assignee| assignee.login.clone()).collect());
     let ci_status = match value.get("head_pipeline") {
         Some(pipeline @ Value::Object(_)) => {
             let status = wire::text(pipeline, "status")?;
@@ -790,6 +787,7 @@ fn parse_gitlab_record(
             ci_failure_count: None,
             ci_pending_count: None,
             reviewers: reviewer_display,
+            assignees: assignee_display,
             comment_count: match value.get("user_notes_count") {
                 None | Some(Value::Null) => None,
                 Some(_) => Some(
@@ -809,6 +807,7 @@ fn parse_gitlab_record(
                 Some(_) => return Err(wire::rejected("description").into()),
             },
             stack_position: None,
+            stack_name: None,
             created_at: facts.created_at,
             mergeability: PullRequestMergeability::from_conflict(facts.has_conflict),
         },
@@ -859,6 +858,25 @@ fn parse_gitlab_reviewer_display(value: &Value) -> Result<Option<Vec<PullRequest
             .collect::<Result<Vec<_>>>()
             .map(Some),
         _ => Err(wire::rejected("reviewers")),
+    }
+}
+
+fn parse_gitlab_assignee_display(value: &Value) -> Result<Option<Vec<PullRequestReviewerDisplay>>> {
+    match value.get("assignees") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => nodes
+            .iter()
+            .map(|node| {
+                Ok(PullRequestReviewerDisplay {
+                    kind: Some(PullRequestReviewerDisplayKind::User),
+                    login: wire::text(node, "username")?,
+                    avatar_url: wire::optional_text(node, "avatar_url")?,
+                    state: None,
+                })
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Some),
+        _ => Err(wire::rejected("assignees")),
     }
 }
 

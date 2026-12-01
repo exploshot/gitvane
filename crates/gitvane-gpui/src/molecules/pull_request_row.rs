@@ -127,11 +127,12 @@ pub fn pull_request_row(
                         .map(|change| change_stats(change.additions, change.deletions)),
                 )
                 .children(row.detail.comments.clone().map(meta_text))
-                .children(
-                    row.detail.stack_position.map(|position| {
-                        badge(copy::repo_pr_stack_badge(position), BadgeTone::Accent)
-                    }),
-                ),
+                .children(row.detail.stack_position.map(|position| {
+                    badge(
+                        copy::repo_pr_stack_badge(row.detail.stack_name.as_deref(), position),
+                        BadgeTone::Accent,
+                    )
+                })),
         )
 }
 

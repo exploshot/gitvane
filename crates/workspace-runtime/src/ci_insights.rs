@@ -2,20 +2,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, Result};
 use shared_types::repository_insights::{
-    CI_INSIGHT_MAX_ATTEMPTS, CI_INSIGHT_MAX_NAME_BYTES, CI_INSIGHT_SLOWEST_LIMIT,
-    CI_INSIGHT_TREND_LIMIT, CI_STATUS_ATTEMPT_PREFIX,
+    CI_INSIGHT_MAX_ATTEMPTS, CI_INSIGHT_SLOWEST_LIMIT, CI_INSIGHT_TREND_LIMIT,
+    CI_STATUS_ATTEMPT_PREFIX,
 };
 use shared_types::{
     CiCheckAttempt, CiCheckTrend, CiDurationPoint, CiHeadDuration, CiInsights, CiInsightsReport,
     CiInsightsUnavailableReason, CiSlowJob,
 };
 
-const MAX_ID_BYTES: usize = 128;
 const MAX_BRANCH_BYTES: usize = 256;
 const MAX_REPOSITORY_BYTES: usize = 1024;
 const PERCENT: u32 = 100;
-const SHA1_OID_HEX_BYTES: usize = 40;
-const SHA256_OID_HEX_BYTES: usize = 64;
 const INVALID_SCOPE: &str = "CI insight repository or branch is invalid";
 const INVALID_ATTEMPT: &str = "CI insight check attempt is invalid";
 const TOO_MANY_ATTEMPTS: &str = "CI insight check history exceeds its bound";
@@ -205,21 +202,10 @@ fn recency(attempt: &CiCheckAttempt) -> Option<i64> {
 }
 
 fn validate(attempt: &CiCheckAttempt) -> Result<()> {
-    let oid = &attempt.head_oid;
-    if attempt.id.is_empty()
-        || attempt.id.len() > MAX_ID_BYTES
-        || attempt.name.is_empty()
-        || attempt.name.len() > CI_INSIGHT_MAX_NAME_BYTES
-        || attempt.name.chars().any(char::is_control)
-        || attempt.workflow.as_ref().is_some_and(|workflow| {
-            workflow.len() > CI_INSIGHT_MAX_NAME_BYTES || workflow.chars().any(char::is_control)
-        })
-        || !matches!(oid.len(), SHA1_OID_HEX_BYTES | SHA256_OID_HEX_BYTES)
-        || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(Error::Validation { reason: INVALID_ATTEMPT.to_owned() });
+    if attempt.is_valid() {
+        return Ok(());
     }
-    Ok(())
+    Err(Error::Validation { reason: INVALID_ATTEMPT.to_owned() })
 }
 
 fn duration(attempt: &CiCheckAttempt) -> Option<(i64, u64)> {

@@ -1,5 +1,8 @@
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::repository_insights::CI_INSIGHT_MAX_NAME_BYTES;
+
+use crate::contract::dto::is_bidi_control;
 
 pub const MAX_TEXT_BYTES: usize = 8_192;
 pub const MAX_PROSE_BYTES: usize = 262_144;
@@ -80,11 +83,22 @@ pub fn bounded_text(raw: &str, field: &str) -> Result<String> {
     Ok(raw.to_owned())
 }
 
-pub fn ci_name(name: String, field: &str) -> Result<String> {
-    if name.len() > shared_types::repository_insights::CI_INSIGHT_MAX_NAME_BYTES {
-        return Err(rejected(field));
+pub fn optional_ci_name(value: &Value, field: &str) -> Result<Option<String>> {
+    let Some(raw) = optional_raw(value, field)? else {
+        return Ok(None);
+    };
+    let mut name = String::new();
+    for character in raw.chars().filter(|c| !c.is_control() && !is_bidi_control(*c)) {
+        if name.len() + character.len_utf8() > CI_INSIGHT_MAX_NAME_BYTES {
+            break;
+        }
+        name.push(character);
     }
-    Ok(name)
+    Ok(Some(name).filter(|name| !name.is_empty()))
+}
+
+pub fn ci_name(value: &Value, field: &str) -> Result<String> {
+    optional_ci_name(value, field)?.ok_or_else(|| rejected(field))
 }
 
 pub fn optional_text(value: &Value, field: &str) -> Result<Option<String>> {

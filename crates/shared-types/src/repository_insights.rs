@@ -390,6 +390,9 @@ pub struct RepositoryPrInsights {
 
 pub const CI_INSIGHT_MAX_ATTEMPTS: usize = 512;
 pub const CI_INSIGHT_MAX_NAME_BYTES: usize = 256;
+pub const CI_INSIGHT_MAX_ID_BYTES: usize = 128;
+const SHA1_OID_HEX_BYTES: usize = 40;
+const SHA256_OID_HEX_BYTES: usize = 64;
 pub const CI_INSIGHT_TREND_LIMIT: usize = 30;
 pub const CI_INSIGHT_SLOWEST_LIMIT: usize = 10;
 pub const CI_STATUS_ATTEMPT_PREFIX: &str = "status:";
@@ -407,6 +410,21 @@ pub struct CiCheckAttempt {
     pub attempt: Option<u32>,
     #[serde(default)]
     pub workflow: Option<String>,
+}
+
+impl CiCheckAttempt {
+    pub fn is_valid(&self) -> bool {
+        let bounded = |text: &str| {
+            text.len() <= CI_INSIGHT_MAX_NAME_BYTES && !text.chars().any(char::is_control)
+        };
+        !self.id.is_empty()
+            && self.id.len() <= CI_INSIGHT_MAX_ID_BYTES
+            && !self.name.is_empty()
+            && bounded(&self.name)
+            && self.workflow.as_deref().is_none_or(bounded)
+            && matches!(self.head_oid.len(), SHA1_OID_HEX_BYTES | SHA256_OID_HEX_BYTES)
+            && self.head_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

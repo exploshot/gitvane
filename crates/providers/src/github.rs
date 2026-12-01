@@ -76,7 +76,7 @@ struct WorkflowRun {
 
 impl WorkflowRun {
     fn parse(value: &Value) -> Result<Self> {
-        let name = wire::ci_name(wire::text(value, "name")?, "name")?;
+        let name = wire::ci_name(value, "name")?;
         let number = match wire::optional_count(value, "run_number")? {
             Some(0) => return Err(wire::rejected("run_number")),
             other => other,
@@ -761,7 +761,7 @@ impl GithubAdapter {
             let Some(run) = runs.get(&run_id).ok_or_else(|| wire::rejected("workflow"))? else {
                 continue;
             };
-            if wire::optional_text(value, "workflow_name")?.is_none() {
+            if wire::optional_ci_name(value, "workflow_name")?.is_none() {
                 check.workflow = Some(run.name.clone());
             }
             check.run_number = run.number;
@@ -1806,8 +1806,8 @@ fn github_actions_job(value: &Value) -> Result<(Option<String>, Option<String>, 
     let Some((run_id, job_id)) = github_actions_run_job(value)? else {
         return Ok((None, None, None));
     };
-    let workflow = match wire::optional_text(value, "workflow_name")? {
-        Some(name) => Some(wire::ci_name(name, "workflow_name")?),
+    let workflow = match wire::optional_ci_name(value, "workflow_name")? {
+        Some(name) => Some(name),
         None => check_suite_app_name(value)?,
     };
     Ok((workflow, Some(run_id), Some(job_id)))
@@ -1818,10 +1818,10 @@ fn check_suite_app_name(value: &Value) -> Result<Option<String>> {
         .into_iter()
         .flatten()
     {
-        if let Some(name) = wire::optional_text(app, "name")? {
+        if let Some(name) = wire::optional_ci_name(app, "name")? {
             return Ok(Some(name));
         }
-        if let Some(slug) = wire::optional_text(app, "slug")? {
+        if let Some(slug) = wire::optional_ci_name(app, "slug")? {
             return Ok(Some(slug));
         }
     }

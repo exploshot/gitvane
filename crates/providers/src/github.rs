@@ -790,12 +790,7 @@ impl GithubAdapter {
         {
             return Err(wire::rejected("review head changed"));
         }
-        let event = match draft.verdict {
-            ReviewVerdict::Approved => "APPROVE",
-            ReviewVerdict::ChangesRequested => "REQUEST_CHANGES",
-            ReviewVerdict::Commented => "COMMENT",
-            _ => return Err(wire::rejected("review verdict")),
-        };
+        let event = crate::github_mutations::review_event(draft.verdict)?;
         let comments = draft.comments.iter().map(|comment| {
             if comment.line == 0 { return Err(wire::rejected("comment line")); }
             let path = wire::repository_relative_path(&comment.path, "comment path")?;

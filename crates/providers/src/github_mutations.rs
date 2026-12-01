@@ -1,81 +1,47 @@
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
 
-use crate::contract::dto::WriteOutcome;
-use crate::github::GithubAdapter;
+use crate::contract::dto::{ReviewVerdict, WriteOutcome};
+use crate::github::{GithubAdapter, map_write};
 use crate::wire;
 
 const MAX_NODE_ID_BYTES: usize = 256;
 const NODE_ID_EXTRA_BYTES: &[u8] = b"_-=";
 const INVALID_INPUT_SUFFIX: &str = "is not a valid mutation input";
 
-const REPLY_OPERATION: &str = "AddPullRequestReviewThreadReply";
-const RESOLVE_OPERATION: &str = "ResolveReviewThread";
-const UNRESOLVE_OPERATION: &str = "UnresolveReviewThread";
-const UPDATE_COMMENT_OPERATION: &str = "UpdatePullRequestReviewComment";
-const DELETE_COMMENT_OPERATION: &str = "DeletePullRequestReviewComment";
-const ADD_REACTION_OPERATION: &str = "AddReaction";
-const REMOVE_REACTION_OPERATION: &str = "RemoveReaction";
-const MINIMIZE_OPERATION: &str = "MinimizeComment";
-const ADD_REVIEW_OPERATION: &str = "AddPullRequestReview";
-const SUBMIT_REVIEW_OPERATION: &str = "SubmitPullRequestReview";
-const DELETE_REVIEW_OPERATION: &str = "DeletePullRequestReview";
-const UPDATE_REVIEW_OPERATION: &str = "UpdatePullRequestReview";
-const DISMISS_REVIEW_OPERATION: &str = "DismissPullRequestReview";
+struct Spec {
+    operation: &'static str,
+    selection: &'static str,
+}
 
-const REPLY_FIELD: &str = "addPullRequestReviewThreadReply";
-const RESOLVE_FIELD: &str = "resolveReviewThread";
-const UNRESOLVE_FIELD: &str = "unresolveReviewThread";
-const UPDATE_COMMENT_FIELD: &str = "updatePullRequestReviewComment";
-const DELETE_COMMENT_FIELD: &str = "deletePullRequestReviewComment";
-const ADD_REACTION_FIELD: &str = "addReaction";
-const REMOVE_REACTION_FIELD: &str = "removeReaction";
-const MINIMIZE_FIELD: &str = "minimizeComment";
-const ADD_REVIEW_FIELD: &str = "addPullRequestReview";
-const SUBMIT_REVIEW_FIELD: &str = "submitPullRequestReview";
-const DELETE_REVIEW_FIELD: &str = "deletePullRequestReview";
-const UPDATE_REVIEW_FIELD: &str = "updatePullRequestReview";
-const DISMISS_REVIEW_FIELD: &str = "dismissPullRequestReview";
-
-const REPLY_QUERY: &str = r#"mutation AddPullRequestReviewThreadReply($input: AddPullRequestReviewThreadReplyInput!) {
-  addPullRequestReviewThreadReply(input: $input) { comment { id } }
-}"#;
-const RESOLVE_QUERY: &str = r#"mutation ResolveReviewThread($input: ResolveReviewThreadInput!) {
-  resolveReviewThread(input: $input) { thread { id isResolved } }
-}"#;
-const UNRESOLVE_QUERY: &str = r#"mutation UnresolveReviewThread($input: UnresolveReviewThreadInput!) {
-  unresolveReviewThread(input: $input) { thread { id isResolved } }
-}"#;
-const UPDATE_COMMENT_QUERY: &str = r#"mutation UpdatePullRequestReviewComment($input: UpdatePullRequestReviewCommentInput!) {
-  updatePullRequestReviewComment(input: $input) { pullRequestReviewComment { id } }
-}"#;
-const DELETE_COMMENT_QUERY: &str = r#"mutation DeletePullRequestReviewComment($input: DeletePullRequestReviewCommentInput!) {
-  deletePullRequestReviewComment(input: $input) { pullRequestReview { id } }
-}"#;
-const ADD_REACTION_QUERY: &str = r#"mutation AddReaction($input: AddReactionInput!) {
-  addReaction(input: $input) { reaction { id content } subject { id } }
-}"#;
-const REMOVE_REACTION_QUERY: &str = r#"mutation RemoveReaction($input: RemoveReactionInput!) {
-  removeReaction(input: $input) { reaction { id content } subject { id } }
-}"#;
-const MINIMIZE_QUERY: &str = r#"mutation MinimizeComment($input: MinimizeCommentInput!) {
-  minimizeComment(input: $input) { minimizedComment { isMinimized } }
-}"#;
-const ADD_REVIEW_QUERY: &str = r#"mutation AddPullRequestReview($input: AddPullRequestReviewInput!) {
-  addPullRequestReview(input: $input) { pullRequestReview { id state } }
-}"#;
-const SUBMIT_REVIEW_QUERY: &str = r#"mutation SubmitPullRequestReview($input: SubmitPullRequestReviewInput!) {
-  submitPullRequestReview(input: $input) { pullRequestReview { id state } }
-}"#;
-const DELETE_REVIEW_QUERY: &str = r#"mutation DeletePullRequestReview($input: DeletePullRequestReviewInput!) {
-  deletePullRequestReview(input: $input) { pullRequestReview { id state } }
-}"#;
-const UPDATE_REVIEW_QUERY: &str = r#"mutation UpdatePullRequestReview($input: UpdatePullRequestReviewInput!) {
-  updatePullRequestReview(input: $input) { pullRequestReview { id state } }
-}"#;
-const DISMISS_REVIEW_QUERY: &str = r#"mutation DismissPullRequestReview($input: DismissPullRequestReviewInput!) {
-  dismissPullRequestReview(input: $input) { pullRequestReview { id state } }
-}"#;
+const REPLY: Spec =
+    Spec { operation: "AddPullRequestReviewThreadReply", selection: "comment { id }" };
+const RESOLVE: Spec =
+    Spec { operation: "ResolveReviewThread", selection: "thread { id isResolved }" };
+const UNRESOLVE: Spec =
+    Spec { operation: "UnresolveReviewThread", selection: "thread { id isResolved }" };
+const UPDATE_COMMENT: Spec = Spec {
+    operation: "UpdatePullRequestReviewComment",
+    selection: "pullRequestReviewComment { id }",
+};
+const DELETE_COMMENT: Spec =
+    Spec { operation: "DeletePullRequestReviewComment", selection: "pullRequestReview { id }" };
+const ADD_REACTION: Spec =
+    Spec { operation: "AddReaction", selection: "reaction { id content } subject { id }" };
+const REMOVE_REACTION: Spec =
+    Spec { operation: "RemoveReaction", selection: "reaction { id content } subject { id }" };
+const MINIMIZE: Spec =
+    Spec { operation: "MinimizeComment", selection: "minimizedComment { isMinimized }" };
+const ADD_REVIEW: Spec =
+    Spec { operation: "AddPullRequestReview", selection: "pullRequestReview { id state }" };
+const SUBMIT_REVIEW: Spec =
+    Spec { operation: "SubmitPullRequestReview", selection: "pullRequestReview { id state }" };
+const DELETE_REVIEW: Spec =
+    Spec { operation: "DeletePullRequestReview", selection: "pullRequestReview { id state }" };
+const UPDATE_REVIEW: Spec =
+    Spec { operation: "UpdatePullRequestReview", selection: "pullRequestReview { id state }" };
+const DISMISS_REVIEW: Spec =
+    Spec { operation: "DismissPullRequestReview", selection: "pullRequestReview { id state }" };
 
 const THREAD_ID_FIELD: &str = "thread id";
 const COMMENT_ID_FIELD: &str = "comment id";
@@ -84,6 +50,9 @@ const SUBJECT_ID_FIELD: &str = "subject id";
 const PULL_REQUEST_ID_FIELD: &str = "pull request id";
 const BODY_FIELD: &str = "body";
 const MESSAGE_FIELD: &str = "message";
+const MUTATED_ID_FIELD: &str = "mutated node id";
+const REVIEW_STATE_FIELD: &str = "review state";
+const REVIEW_VERDICT_FIELD: &str = "review verdict";
 const COMMIT_OID_FIELD: &str = "commit oid";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,28 +107,10 @@ impl MinimizeClassifier {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewEvent {
-    Approve,
-    RequestChanges,
-    Comment,
-}
-
-impl ReviewEvent {
-    fn graphql_name(self) -> &'static str {
-        match self {
-            Self::Approve => "APPROVE",
-            Self::RequestChanges => "REQUEST_CHANGES",
-            Self::Comment => "COMMENT",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitHubMutation {
     operation: &'static str,
-    query: &'static str,
-    result_field: &'static str,
+    selection: &'static str,
     input: Value,
 }
 
@@ -168,185 +119,56 @@ impl GitHubMutation {
         self.operation
     }
 
-    pub(crate) fn result_field(&self) -> &'static str {
-        self.result_field
+    pub(crate) fn result_field(&self) -> String {
+        let (first, rest) = self.operation.split_at(1);
+        format!("{}{rest}", first.to_ascii_lowercase())
     }
 
     pub(crate) fn payload(&self) -> Value {
-        json!({ "query": self.query, "variables": { "input": self.input } })
+        let operation = self.operation;
+        let field = self.result_field();
+        let selection = self.selection;
+        let query = format!(
+            "mutation {operation}($input: {operation}Input!) {{ {field}(input: $input) {{ {selection} }} }}"
+        );
+        json!({ "query": query, "variables": { "input": self.input } })
     }
+}
 
-    fn new(
-        operation: &'static str,
-        query: &'static str,
-        result_field: &'static str,
-        input: Value,
-    ) -> Self {
-        Self { operation, query, result_field, input }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MutatedNode {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewReceipt {
+    pub id: String,
+    pub state: ReviewVerdict,
+}
+
+pub(crate) fn review_event(verdict: ReviewVerdict) -> Result<&'static str> {
+    match verdict {
+        ReviewVerdict::Approved => Ok("APPROVE"),
+        ReviewVerdict::ChangesRequested => Ok("REQUEST_CHANGES"),
+        ReviewVerdict::Commented => Ok("COMMENT"),
+        _ => Err(wire::rejected(REVIEW_VERDICT_FIELD)),
     }
+}
 
-    fn reply_to_thread(thread_id: &str, body: &str, review_id: Option<&str>) -> Result<Self> {
-        let review_id = review_id.map(|id| node_id(id, REVIEW_ID_FIELD)).transpose()?;
-        Ok(Self::new(
-            REPLY_OPERATION,
-            REPLY_QUERY,
-            REPLY_FIELD,
-            json!({
-                "pullRequestReviewThreadId": node_id(thread_id, THREAD_ID_FIELD)?,
-                "body": comment_body(body, BODY_FIELD)?,
-                "pullRequestReviewId": review_id,
-            }),
-        ))
-    }
-
-    fn resolve_thread(thread_id: &str) -> Result<Self> {
-        Ok(Self::new(
-            RESOLVE_OPERATION,
-            RESOLVE_QUERY,
-            RESOLVE_FIELD,
-            json!({ "threadId": node_id(thread_id, THREAD_ID_FIELD)? }),
-        ))
-    }
-
-    fn unresolve_thread(thread_id: &str) -> Result<Self> {
-        Ok(Self::new(
-            UNRESOLVE_OPERATION,
-            UNRESOLVE_QUERY,
-            UNRESOLVE_FIELD,
-            json!({ "threadId": node_id(thread_id, THREAD_ID_FIELD)? }),
-        ))
-    }
-
-    fn update_review_comment(comment_id: &str, body: &str) -> Result<Self> {
-        Ok(Self::new(
-            UPDATE_COMMENT_OPERATION,
-            UPDATE_COMMENT_QUERY,
-            UPDATE_COMMENT_FIELD,
-            json!({
-                "pullRequestReviewCommentId": node_id(comment_id, COMMENT_ID_FIELD)?,
-                "body": comment_body(body, BODY_FIELD)?,
-            }),
-        ))
-    }
-
-    fn delete_review_comment(comment_id: &str) -> Result<Self> {
-        Ok(Self::new(
-            DELETE_COMMENT_OPERATION,
-            DELETE_COMMENT_QUERY,
-            DELETE_COMMENT_FIELD,
-            json!({ "id": node_id(comment_id, COMMENT_ID_FIELD)? }),
-        ))
-    }
-
-    fn add_reaction(subject_id: &str, content: ReactionContent) -> Result<Self> {
-        Ok(Self::new(
-            ADD_REACTION_OPERATION,
-            ADD_REACTION_QUERY,
-            ADD_REACTION_FIELD,
-            json!({
-                "subjectId": node_id(subject_id, SUBJECT_ID_FIELD)?,
-                "content": content.graphql_name(),
-            }),
-        ))
-    }
-
-    fn remove_reaction(subject_id: &str, content: ReactionContent) -> Result<Self> {
-        Ok(Self::new(
-            REMOVE_REACTION_OPERATION,
-            REMOVE_REACTION_QUERY,
-            REMOVE_REACTION_FIELD,
-            json!({
-                "subjectId": node_id(subject_id, SUBJECT_ID_FIELD)?,
-                "content": content.graphql_name(),
-            }),
-        ))
-    }
-
-    fn minimize_comment(subject_id: &str, classifier: MinimizeClassifier) -> Result<Self> {
-        Ok(Self::new(
-            MINIMIZE_OPERATION,
-            MINIMIZE_QUERY,
-            MINIMIZE_FIELD,
-            json!({
-                "subjectId": node_id(subject_id, SUBJECT_ID_FIELD)?,
-                "classifier": classifier.graphql_name(),
-            }),
-        ))
-    }
-
-    fn add_pending_review(
-        pull_request_id: &str,
-        body: Option<&str>,
-        commit_oid: Option<&str>,
-    ) -> Result<Self> {
-        let body = body.map(|body| outgoing_text(body, BODY_FIELD)).transpose()?;
-        let commit_oid = commit_oid
-            .map(|oid| {
-                wire::commit_oid(oid, COMMIT_OID_FIELD).map_err(|_| invalid_input(COMMIT_OID_FIELD))
-            })
-            .transpose()?;
-        Ok(Self::new(
-            ADD_REVIEW_OPERATION,
-            ADD_REVIEW_QUERY,
-            ADD_REVIEW_FIELD,
-            json!({
-                "pullRequestId": node_id(pull_request_id, PULL_REQUEST_ID_FIELD)?,
-                "body": body,
-                "commitOID": commit_oid,
-            }),
-        ))
-    }
-
-    fn submit_review(review_id: &str, event: ReviewEvent, body: Option<&str>) -> Result<Self> {
-        let body = body.map(|body| outgoing_text(body, BODY_FIELD)).transpose()?;
-        Ok(Self::new(
-            SUBMIT_REVIEW_OPERATION,
-            SUBMIT_REVIEW_QUERY,
-            SUBMIT_REVIEW_FIELD,
-            json!({
-                "pullRequestReviewId": node_id(review_id, REVIEW_ID_FIELD)?,
-                "event": event.graphql_name(),
-                "body": body,
-            }),
-        ))
-    }
-
-    fn delete_review(review_id: &str) -> Result<Self> {
-        Ok(Self::new(
-            DELETE_REVIEW_OPERATION,
-            DELETE_REVIEW_QUERY,
-            DELETE_REVIEW_FIELD,
-            json!({ "pullRequestReviewId": node_id(review_id, REVIEW_ID_FIELD)? }),
-        ))
-    }
-
-    fn update_review(review_id: &str, body: &str) -> Result<Self> {
-        Ok(Self::new(
-            UPDATE_REVIEW_OPERATION,
-            UPDATE_REVIEW_QUERY,
-            UPDATE_REVIEW_FIELD,
-            json!({
-                "pullRequestReviewId": node_id(review_id, REVIEW_ID_FIELD)?,
-                "body": outgoing_text(body, BODY_FIELD)?,
-            }),
-        ))
-    }
-
-    fn dismiss_review(review_id: &str, message: &str) -> Result<Self> {
-        Ok(Self::new(
-            DISMISS_REVIEW_OPERATION,
-            DISMISS_REVIEW_QUERY,
-            DISMISS_REVIEW_FIELD,
-            json!({
-                "pullRequestReviewId": node_id(review_id, REVIEW_ID_FIELD)?,
-                "message": comment_body(message, MESSAGE_FIELD)?,
-            }),
-        ))
+fn review_state(raw: &str) -> Result<ReviewVerdict> {
+    match raw {
+        "APPROVED" => Ok(ReviewVerdict::Approved),
+        "CHANGES_REQUESTED" => Ok(ReviewVerdict::ChangesRequested),
+        "COMMENTED" => Ok(ReviewVerdict::Commented),
+        "PENDING" => Ok(ReviewVerdict::Pending),
+        "DISMISSED" => Ok(ReviewVerdict::Dismissed),
+        _ => Err(wire::rejected(REVIEW_STATE_FIELD)),
     }
 }
 
 fn invalid_input(field: &str) -> Error {
     Error::Validation { reason: format!("{field} {INVALID_INPUT_SUFFIX}") }
+        .with_dispatch_phase(DispatchPhase::PreSend)
 }
 
 fn node_id(raw: &str, field: &str) -> Result<String> {
@@ -369,17 +191,61 @@ fn comment_body(raw: &str, field: &str) -> Result<String> {
     outgoing_text(raw, field)
 }
 
-fn pre_send<T>(result: Result<T>) -> Result<T> {
-    result.map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))
+fn confirmed_node(
+    value: &Value,
+    container: &str,
+    expected_id: Option<&str>,
+) -> Result<MutatedNode> {
+    let id = wire::text(wire::object(value, container)?, "id")?;
+    match expected_id {
+        Some(expected) if expected != id => Err(wire::rejected(MUTATED_ID_FIELD)),
+        _ => Ok(MutatedNode { id }),
+    }
+}
+
+fn thread_resolution(value: &Value, thread_id: &str, resolved: bool) -> Result<MutatedNode> {
+    let node = confirmed_node(value, "thread", Some(thread_id))?;
+    if wire::flag(wire::object(value, "thread")?, "isResolved")? == resolved {
+        Ok(node)
+    } else {
+        Err(wire::rejected("isResolved"))
+    }
+}
+
+fn reaction_receipt(
+    value: &Value,
+    subject_id: &str,
+    content: ReactionContent,
+) -> Result<MutatedNode> {
+    let matches = wire::text(wire::object(value, "reaction")?, "content")?
+        == content.graphql_name()
+        && wire::text(wire::object(value, "subject")?, "id")? == subject_id;
+    if matches { confirmed_node(value, "reaction", None) } else { Err(wire::rejected("reaction")) }
+}
+
+fn review_receipt(
+    value: &Value,
+    expected_id: Option<&str>,
+    expected_state: Option<ReviewVerdict>,
+) -> Result<ReviewReceipt> {
+    let state = review_state(&wire::text(wire::object(value, "pullRequestReview")?, "state")?)?;
+    if expected_state.is_some_and(|expected| expected != state) {
+        return Err(wire::rejected(REVIEW_STATE_FIELD));
+    }
+    let node = confirmed_node(value, "pullRequestReview", expected_id)?;
+    Ok(ReviewReceipt { id: node.id, state })
 }
 
 impl GithubAdapter {
-    async fn write_mutation(
+    async fn write_mutation<T>(
         &self,
-        mutation: Result<GitHubMutation>,
-    ) -> Result<WriteOutcome<Value>> {
-        let mutation = pre_send(mutation)?;
-        self.client().execute_github_mutation(&mutation).await
+        spec: Spec,
+        input: Value,
+        parse: impl FnOnce(&Value) -> Result<T>,
+    ) -> Result<WriteOutcome<T>> {
+        let mutation =
+            GitHubMutation { operation: spec.operation, selection: spec.selection, input };
+        map_write(self.client().execute_github_mutation(&mutation).await?, parse)
     }
 
     pub async fn reply_to_review_thread(
@@ -387,52 +253,103 @@ impl GithubAdapter {
         thread_id: &str,
         body: &str,
         review_id: Option<&str>,
-    ) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::reply_to_thread(thread_id, body, review_id)).await
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let review_id = review_id.map(|id| node_id(id, REVIEW_ID_FIELD)).transpose()?;
+        let input = json!({
+            "pullRequestReviewThreadId": node_id(thread_id, THREAD_ID_FIELD)?,
+            "body": comment_body(body, BODY_FIELD)?,
+            "pullRequestReviewId": review_id,
+        });
+        self.write_mutation(REPLY, input, |value| confirmed_node(value, "comment", None)).await
     }
 
-    pub async fn resolve_review_thread(&self, thread_id: &str) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::resolve_thread(thread_id)).await
+    pub async fn resolve_review_thread(
+        &self,
+        thread_id: &str,
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let input = json!({ "threadId": node_id(thread_id, THREAD_ID_FIELD)? });
+        self.write_mutation(RESOLVE, input, |value| thread_resolution(value, thread_id, true)).await
     }
 
-    pub async fn unresolve_review_thread(&self, thread_id: &str) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::unresolve_thread(thread_id)).await
+    pub async fn unresolve_review_thread(
+        &self,
+        thread_id: &str,
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let input = json!({ "threadId": node_id(thread_id, THREAD_ID_FIELD)? });
+        self.write_mutation(UNRESOLVE, input, |value| thread_resolution(value, thread_id, false))
+            .await
     }
 
     pub async fn edit_review_comment(
         &self,
         comment_id: &str,
         body: &str,
-    ) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::update_review_comment(comment_id, body)).await
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let input = json!({
+            "pullRequestReviewCommentId": node_id(comment_id, COMMENT_ID_FIELD)?,
+            "body": comment_body(body, BODY_FIELD)?,
+        });
+        self.write_mutation(UPDATE_COMMENT, input, |value| {
+            confirmed_node(value, "pullRequestReviewComment", Some(comment_id))
+        })
+        .await
     }
 
-    pub async fn delete_review_comment(&self, comment_id: &str) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::delete_review_comment(comment_id)).await
+    pub async fn delete_review_comment(
+        &self,
+        comment_id: &str,
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let input = json!({ "id": node_id(comment_id, COMMENT_ID_FIELD)? });
+        self.write_mutation(DELETE_COMMENT, input, |value| {
+            confirmed_node(value, "pullRequestReview", None)
+        })
+        .await
     }
 
     pub async fn add_comment_reaction(
         &self,
         subject_id: &str,
         content: ReactionContent,
-    ) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::add_reaction(subject_id, content)).await
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let input = json!({
+            "subjectId": node_id(subject_id, SUBJECT_ID_FIELD)?,
+            "content": content.graphql_name(),
+        });
+        self.write_mutation(ADD_REACTION, input, |value| {
+            reaction_receipt(value, subject_id, content)
+        })
+        .await
     }
 
     pub async fn remove_comment_reaction(
         &self,
         subject_id: &str,
         content: ReactionContent,
-    ) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::remove_reaction(subject_id, content)).await
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let input = json!({
+            "subjectId": node_id(subject_id, SUBJECT_ID_FIELD)?,
+            "content": content.graphql_name(),
+        });
+        self.write_mutation(REMOVE_REACTION, input, |value| {
+            reaction_receipt(value, subject_id, content)
+        })
+        .await
     }
 
     pub async fn minimize_comment(
         &self,
         subject_id: &str,
         classifier: MinimizeClassifier,
-    ) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::minimize_comment(subject_id, classifier)).await
+    ) -> Result<WriteOutcome<()>> {
+        let input = json!({
+            "subjectId": node_id(subject_id, SUBJECT_ID_FIELD)?,
+            "classifier": classifier.graphql_name(),
+        });
+        self.write_mutation(MINIMIZE, input, |value| {
+            let minimized = wire::flag(wire::object(value, "minimizedComment")?, "isMinimized")?;
+            if minimized { Ok(()) } else { Err(wire::rejected("isMinimized")) }
+        })
+        .await
     }
 
     pub async fn create_pending_review(
@@ -440,37 +357,82 @@ impl GithubAdapter {
         pull_request_id: &str,
         body: Option<&str>,
         commit_oid: Option<&str>,
-    ) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::add_pending_review(pull_request_id, body, commit_oid))
-            .await
+    ) -> Result<WriteOutcome<ReviewReceipt>> {
+        let body = body.map(|body| outgoing_text(body, BODY_FIELD)).transpose()?;
+        let commit_oid = commit_oid
+            .map(|oid| {
+                wire::commit_oid(oid, COMMIT_OID_FIELD).map_err(|_| invalid_input(COMMIT_OID_FIELD))
+            })
+            .transpose()?;
+        let input = json!({
+            "pullRequestId": node_id(pull_request_id, PULL_REQUEST_ID_FIELD)?,
+            "body": body,
+            "commitOID": commit_oid,
+        });
+        self.write_mutation(ADD_REVIEW, input, |value| {
+            review_receipt(value, None, Some(ReviewVerdict::Pending))
+        })
+        .await
     }
 
     pub async fn submit_pending_review(
         &self,
         review_id: &str,
-        event: ReviewEvent,
+        verdict: ReviewVerdict,
         body: Option<&str>,
-    ) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::submit_review(review_id, event, body)).await
+    ) -> Result<WriteOutcome<ReviewReceipt>> {
+        let event = review_event(verdict)
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let body = body.map(|body| outgoing_text(body, BODY_FIELD)).transpose()?;
+        let input = json!({
+            "pullRequestReviewId": node_id(review_id, REVIEW_ID_FIELD)?,
+            "event": event,
+            "body": body,
+        });
+        self.write_mutation(SUBMIT_REVIEW, input, |value| {
+            review_receipt(value, Some(review_id), Some(verdict))
+        })
+        .await
     }
 
-    pub async fn delete_pending_review(&self, review_id: &str) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::delete_review(review_id)).await
+    pub async fn delete_pending_review(
+        &self,
+        review_id: &str,
+    ) -> Result<WriteOutcome<ReviewReceipt>> {
+        let input = json!({ "pullRequestReviewId": node_id(review_id, REVIEW_ID_FIELD)? });
+        self.write_mutation(DELETE_REVIEW, input, |value| {
+            review_receipt(value, Some(review_id), None)
+        })
+        .await
     }
 
     pub async fn update_review_body(
         &self,
         review_id: &str,
         body: &str,
-    ) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::update_review(review_id, body)).await
+    ) -> Result<WriteOutcome<ReviewReceipt>> {
+        let input = json!({
+            "pullRequestReviewId": node_id(review_id, REVIEW_ID_FIELD)?,
+            "body": outgoing_text(body, BODY_FIELD)?,
+        });
+        self.write_mutation(UPDATE_REVIEW, input, |value| {
+            review_receipt(value, Some(review_id), None)
+        })
+        .await
     }
 
     pub async fn dismiss_review(
         &self,
         review_id: &str,
         message: &str,
-    ) -> Result<WriteOutcome<Value>> {
-        self.write_mutation(GitHubMutation::dismiss_review(review_id, message)).await
+    ) -> Result<WriteOutcome<ReviewReceipt>> {
+        let input = json!({
+            "pullRequestReviewId": node_id(review_id, REVIEW_ID_FIELD)?,
+            "message": comment_body(message, MESSAGE_FIELD)?,
+        });
+        self.write_mutation(DISMISS_REVIEW, input, |value| {
+            review_receipt(value, Some(review_id), Some(ReviewVerdict::Dismissed))
+        })
+        .await
     }
 }

@@ -4,8 +4,9 @@ use shared_errors::{DispatchPhase, Error, Result};
 
 use super::diagnostics::{BodyExpectation, WriteDelivery};
 use super::{
-    ApiClient, GRAPHQL_ERROR_RATE_LIMITED, MAX_REQUEST_BYTES, confirmed_outcome,
-    graphql_error_category, uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
+    ApiClient, GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND, GRAPHQL_ERROR_RATE_LIMITED,
+    GRAPHQL_SEGMENT, MAX_REQUEST_BYTES, confirmed_outcome, graphql_error_category,
+    uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
 };
 use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},
@@ -14,9 +15,6 @@ use crate::contract::{
 use crate::github_mutations::GitHubMutation;
 use crate::wire::invalid;
 
-const GRAPHQL_SEGMENT: &str = "graphql";
-const ERROR_TYPE_FORBIDDEN: &str = "FORBIDDEN";
-const ERROR_TYPE_NOT_FOUND: &str = "NOT_FOUND";
 const ERROR_TYPE_UNPROCESSABLE: &str = "UNPROCESSABLE";
 const NOT_FOUND_STATUS: u16 = 404;
 const UNPROCESSABLE_STATUS: u16 = 422;
@@ -25,8 +23,6 @@ const MUTATION_NOT_ENCODABLE: &str = "provider mutation could not be encoded";
 const MUTATION_TOO_LARGE: &str = "provider mutation exceeds its size limit";
 const MUTATION_NOT_FOUND: &str = "the provider could not find the mutation target";
 const MUTATION_UNPROCESSABLE: &str = "the provider refused the mutation as unprocessable";
-const MUTATION_ERRORS_UNCATEGORISED: &str =
-    "the provider reported GraphQL errors the mutation could not categorise";
 const MUTATION_RESULT_MISSING: &str = "the provider response carried no mutation result";
 
 fn pre_send(error: Error) -> Error {
@@ -38,16 +34,16 @@ fn post_send(error: Error) -> Error {
 }
 
 fn typed_mutation_error(error: &Value, provider: &str) -> Option<Error> {
-    match error.get("type").and_then(Value::as_str) {
-        Some(ERROR_TYPE_FORBIDDEN) => {
+    match (graphql_error_category(error), error.get("type").and_then(Value::as_str)) {
+        (GRAPHQL_ERROR_FORBIDDEN, _) => {
             Some(Error::ProviderPermissionDenied { provider: provider.to_owned() })
         }
-        Some(ERROR_TYPE_NOT_FOUND) => Some(Error::ProviderResponse {
+        (GRAPHQL_ERROR_NOT_FOUND, _) => Some(Error::ProviderResponse {
             provider: provider.to_owned(),
             status_code: NOT_FOUND_STATUS,
             detail: MUTATION_NOT_FOUND.to_owned(),
         }),
-        Some(ERROR_TYPE_UNPROCESSABLE) => Some(Error::ProviderRefused {
+        (_, Some(ERROR_TYPE_UNPROCESSABLE)) => Some(Error::ProviderRefused {
             provider: provider.to_owned(),
             status_code: UNPROCESSABLE_STATUS,
             detail: MUTATION_UNPROCESSABLE.to_owned(),
@@ -57,7 +53,8 @@ fn typed_mutation_error(error: &Value, provider: &str) -> Option<Error> {
 }
 
 impl ApiClient {
-    // see NGG-3416: mutations are POST, classified POST so they never retry.
+    // see NGG-3416: mutations are POST; only NeverSent or Rejected deliveries
+    // retry, an unconfirmed send is reported Uncertain.
     pub(crate) async fn execute_github_mutation(
         &self,
         mutation: &GitHubMutation,
@@ -137,13 +134,9 @@ impl ApiClient {
                 return Ok(Some(typed));
             }
         }
-        let refusal =
-            match validate_graphql_envelope(value, operation, kind, &self.clock.now()?, || {
-                self.response_reset_at(headers)
-            }) {
-                Err(error) => error,
-                Ok(()) => invalid(MUTATION_ERRORS_UNCATEGORISED),
-            };
-        Ok(Some(refusal))
+        Ok(validate_graphql_envelope(value, operation, kind, &self.clock.now()?, || {
+            self.response_reset_at(headers)
+        })
+        .err())
     }
 }

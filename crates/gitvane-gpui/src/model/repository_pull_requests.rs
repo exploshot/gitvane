@@ -18,7 +18,9 @@ use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::menu_highlight::HighlightStep;
-use super::pr_list_query::{PrListQuery, RowFacts, Suggestion, suggestions};
+use super::pr_list_query::{
+    FacetOption, PrFacet, PrListQuery, RowFacts, Suggestion, splice_token, suggestions,
+};
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
@@ -301,6 +303,9 @@ pub enum RepositoryPullRequestsAction {
     ReplaceToken { span: Range<usize>, original: String, fix: String },
     RemoveTerm { span: Range<usize>, original: String },
     SetQuery(String),
+    SetFacetMenu(Option<PrFacet>),
+    EditFacetFilter(String),
+    ToggleFacet(PrFacet, String),
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
 }
@@ -365,6 +370,9 @@ pub struct RepositoryPullRequestsModel {
     highlighted: Option<String>,
     query_cursor: usize,
     caret_request: Option<usize>,
+    facet_open: Option<PrFacet>,
+    facet_filter: String,
+    facet_options: Vec<FacetOption>,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
     viewers: HashMap<String, String>,
     provider_kinds: HashMap<String, ProviderKind>,
@@ -396,6 +404,7 @@ impl RepositoryPullRequestsModel {
         self.page_failed = false;
         self.filter.query = query;
         self.retain_selection();
+        self.refresh_facet();
     }
 
     pub fn edit_query(&mut self, query: String, cursor: Option<usize>) {
@@ -451,18 +460,11 @@ impl RepositoryPullRequestsModel {
         if query.get(span.clone()) != Some(original) {
             return false;
         }
-        let (Some(head), Some(tail)) = (query.get(..span.start), query.get(span.end..)) else {
+        let Some(edit) = splice_token(query, span, fix) else {
             return false;
         };
-        let (applied, caret) = if fix.is_empty() {
-            let (head, tail) = (head.trim_end(), tail.trim_start());
-            let separator = usize::from(!head.is_empty() && !tail.is_empty());
-            (format!("{head}{}{tail}", " ".repeat(separator)), head.len() + separator)
-        } else {
-            (format!("{head}{fix}{tail}"), span.start + fix.len())
-        };
-        self.edit_query(applied, None);
-        self.caret_request = Some(caret);
+        self.edit_query(edit.query, None);
+        self.caret_request = Some(edit.caret);
         true
     }
 
@@ -496,14 +498,55 @@ impl RepositoryPullRequestsModel {
         if !self.suggestions_open {
             return;
         }
-        let rows: Vec<&PullRequestRowView> = match &self.body {
-            Some(RepositoryPullRequestsBody::Linked(view)) => view.rows.iter().collect(),
-            _ => Vec::new(),
-        };
+        let rows = loaded_rows(self.body.as_ref());
         match suggestions(&self.filter.query, self.query_cursor, &rows) {
             Some(items) if !items.is_empty() => self.suggestions = items,
             _ => self.close_suggestions(),
         }
+    }
+
+    pub fn facet_open(&self) -> Option<PrFacet> {
+        self.facet_open
+    }
+
+    pub fn facet_filter(&self) -> &str {
+        &self.facet_filter
+    }
+
+    pub fn facet_options(&self) -> &[FacetOption] {
+        &self.facet_options
+    }
+
+    pub fn set_facet_menu(&mut self, facet: Option<PrFacet>) {
+        self.facet_open = facet;
+        self.facet_filter.clear();
+        self.refresh_facet();
+    }
+
+    pub fn edit_facet_filter(&mut self, text: String) {
+        self.facet_filter = text;
+        self.refresh_facet();
+    }
+
+    pub fn toggle_facet(&mut self, facet: PrFacet, value: &str) -> bool {
+        let Some(applied) = self.filter.parsed.toggled(&self.filter.query, facet, value) else {
+            return false;
+        };
+        self.set_query(applied);
+        if facet.single_select() {
+            self.set_facet_menu(None);
+        }
+        true
+    }
+
+    fn refresh_facet(&mut self) {
+        self.facet_options = match self.facet_open {
+            Some(facet) => {
+                let rows = loaded_rows(self.body.as_ref());
+                self.filter.parsed.facet_options(facet, &self.facet_filter, &rows)
+            }
+            None => Vec::new(),
+        };
     }
 
     pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
@@ -556,6 +599,7 @@ impl RepositoryPullRequestsModel {
             })
         });
         self.refresh_suggestions();
+        self.refresh_facet();
     }
 
     pub fn set_viewers(&mut self, accounts: &[ProviderAccount]) {
@@ -999,5 +1043,12 @@ impl RepositoryPullRequestsModel {
         if self.selected == Some(number) {
             self.ci = None;
         }
+    }
+}
+
+fn loaded_rows(body: Option<&RepositoryPullRequestsBody>) -> Vec<&PullRequestRowView> {
+    match body {
+        Some(RepositoryPullRequestsBody::Linked(view)) => view.rows.iter().collect(),
+        _ => Vec::new(),
     }
 }

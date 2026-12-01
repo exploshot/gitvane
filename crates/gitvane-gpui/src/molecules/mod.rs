@@ -31,6 +31,7 @@ mod derivation_editor;
 mod directory_row;
 mod ecosystem_editor;
 mod empty_state;
+mod facet_dropdown;
 mod file_selector;
 mod filter_chip;
 mod filter_row;
@@ -151,6 +152,7 @@ pub use empty_state::{
     agent_no_repository, centred_empty_state, centred_notice_state, empty_state, icon_empty_state,
     searched_empty_state,
 };
+pub use facet_dropdown::{FacetDropdown, FacetOptionItem, facet_dropdown};
 pub use file_selector::{RowContext, file_selector};
 pub use filter_chip::{ChipFlags, filter_chip};
 pub use filter_row::filter_tabs;
@@ -201,7 +203,7 @@ pub use popover::{
     DismissHandler, DropdownAlign, dropdown_host, hovercard_host, keyed_hover, open_on_arrows,
     popover_host,
 };
-pub use pr_query_box::{QueryBoxActions, pr_query_box};
+pub use pr_query_box::{QueryBoxActions, adornment_element, pr_query_box};
 pub use preview_runtime_hovercard::preview_runtime_hovercard;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};

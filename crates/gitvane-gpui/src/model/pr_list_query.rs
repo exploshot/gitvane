@@ -804,6 +804,10 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
     }
 }
 
+fn occurrences(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Option<usize> {
+    (key != TermKey::Sort).then(|| rows.iter().filter(|row| key.matches(value, row)).count())
+}
+
 fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Option<Adornment> {
     match key {
         TermKey::Author | TermKey::ReviewRequested | TermKey::ReviewedBy => {
@@ -818,6 +822,192 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
             .and_then(|label| label.color)
             .map(Adornment::Swatch),
         _ => None,
+    }
+}
+
+pub const MAX_FACET_OPTIONS: usize = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrFacet {
+    Author,
+    Label,
+    Reviews,
+    Ci,
+    Sort,
+}
+
+impl PrFacet {
+    pub const ALL: [Self; 5] = [Self::Author, Self::Label, Self::Reviews, Self::Ci, Self::Sort];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Author => KEY_AUTHOR,
+            Self::Label => KEY_LABEL,
+            Self::Reviews => KEY_REVIEW,
+            Self::Ci => KEY_CI,
+            Self::Sort => KEY_SORT,
+        }
+    }
+
+    fn key(self) -> TermKey {
+        TermKey::from_name(self.name())
+    }
+
+    pub fn filterable(self) -> bool {
+        matches!(self, Self::Author | Self::Label)
+    }
+
+    pub fn single_select(self) -> bool {
+        self == Self::Sort
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FacetOption {
+    pub value: String,
+    pub label: String,
+    pub selected: bool,
+    pub count: Option<usize>,
+    pub adornment: Option<Adornment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryEdit {
+    pub query: String,
+    pub caret: usize,
+}
+
+pub fn splice_token(input: &str, span: Range<usize>, fix: &str) -> Option<QueryEdit> {
+    input.get(span.clone())?;
+    let head = input.get(..span.start)?;
+    let tail = input.get(span.end..)?;
+    if fix.is_empty() {
+        let (head, tail) = (head.trim_end(), tail.trim_start());
+        let separator = usize::from(!head.is_empty() && !tail.is_empty());
+        let query = format!("{head}{}{tail}", TEXT_SEPARATOR.repeat(separator));
+        Some(QueryEdit { query, caret: head.len() + separator })
+    } else {
+        Some(QueryEdit { query: format!("{head}{fix}{tail}"), caret: span.start + fix.len() })
+    }
+}
+
+fn append_token(input: &str, name: &str, value: &str) -> String {
+    let head = input.trim_end();
+    let separator = if head.is_empty() { "" } else { TEXT_SEPARATOR };
+    format!("{head}{separator}{name}{KEY_SEPARATOR}{value}")
+}
+
+fn capitalised(value: &str) -> String {
+    let mut characters = value.chars();
+    match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => String::new(),
+    }
+}
+
+impl PrListQuery {
+    fn selects(&self, facet: PrFacet, value: &str) -> bool {
+        if facet.single_select() {
+            return self.sort.value() == value;
+        }
+        self.terms.iter().any(|term| {
+            term.key == facet.key()
+                && !term.negated
+                && term.validity == Validity::Valid
+                && term.values.iter().any(|held| held == value)
+        })
+    }
+
+    pub fn active_count(&self, facet: PrFacet) -> usize {
+        self.terms
+            .iter()
+            .filter(|term| {
+                term.key == facet.key() && !term.negated && term.validity == Validity::Valid
+            })
+            .flat_map(|term| term.values.iter())
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
+    pub fn sort_label(&self) -> String {
+        capitalised(self.sort.value())
+    }
+
+    pub fn facet_options(
+        &self,
+        facet: PrFacet,
+        filter: &str,
+        rows: &[&PullRequestRowView],
+    ) -> Vec<FacetOption> {
+        let key = facet.key();
+        let needle = filter.to_lowercase();
+        let mut options: Vec<FacetOption> = value_candidates(key, rows)
+            .into_iter()
+            .filter(|value| is_plain_value(value) && value.contains(&needle))
+            .map(|value| {
+                let shown: String = value.chars().take(MAX_TOKEN_CHARS).collect();
+                FacetOption {
+                    selected: self.selects(facet, &value),
+                    label: escape_control(&if facet.filterable() {
+                        shown
+                    } else {
+                        capitalised(&shown)
+                    }),
+                    count: occurrences(key, &value, rows),
+                    adornment: adornment_of(key, &value, rows),
+                    value,
+                }
+            })
+            .collect();
+        if facet.filterable() {
+            options.sort_by_key(|option| Reverse(option.count));
+        }
+        options.truncate(MAX_FACET_OPTIONS);
+        options
+    }
+
+    pub fn toggled(&self, input: &str, facet: PrFacet, value: &str) -> Option<String> {
+        let key = facet.key();
+        let named: Vec<&QueryTerm> =
+            self.terms.iter().filter(|term| term.key == key && !term.negated).collect();
+        if facet.single_select() {
+            let mut applied = input.to_owned();
+            for term in named.iter().rev() {
+                applied = splice_token(&applied, term.span.clone(), "")?.query;
+            }
+            if self.sort.value() != value {
+                applied = append_token(&applied, facet.name(), value);
+            }
+            return Some(applied);
+        }
+        let holders: Vec<&&QueryTerm> = named
+            .iter()
+            .filter(|term| {
+                term.validity == Validity::Valid && term.values.iter().any(|held| held == value)
+            })
+            .collect();
+        if holders.is_empty() {
+            return Some(append_token(input, facet.name(), value));
+        }
+        let mut applied = input.to_owned();
+        for term in holders.iter().rev() {
+            let remaining: Vec<&str> =
+                term.values.iter().map(String::as_str).filter(|held| *held != value).collect();
+            if !remaining.iter().all(|held| is_plain_value(held)) {
+                return None;
+            }
+            let fix = if remaining.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "{}{KEY_SEPARATOR}{}",
+                    term.name,
+                    remaining.join(&VALUE_SEPARATOR.to_string())
+                )
+            };
+            applied = splice_token(&applied, term.span.clone(), &fix)?.query;
+        }
+        Some(applied)
     }
 }
 
@@ -879,8 +1069,7 @@ fn values(
         .filter(|value| value.starts_with(&prefix) && is_plain_value(value))
         .map(|value| {
             let adornment = adornment_of(key, &value, rows);
-            let count = (key != TermKey::Sort)
-                .then(|| rows.iter().filter(|row| key.matches(&value, row)).count());
+            let count = occurrences(key, &value, rows);
             splice.suggestion(value, true).map(|suggestion| Suggestion {
                 count,
                 adornment,

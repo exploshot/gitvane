@@ -1397,6 +1397,14 @@ pub fn repo_pr_query_suggestion_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_QUERY_SUGGESTION_PREFIX}{index}"))
 }
 
+pub fn repo_pr_facet_id(facet: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_FACET_PREFIX}{facet}"))
+}
+
+pub fn repo_pr_facet_option_id(facet: usize, option: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_FACET_PREFIX}{facet}-option-{option}"))
+}
+
 pub fn repo_pr_query_chip_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_QUERY_CHIP_PREFIX}{index}"))
 }
@@ -2186,6 +2194,8 @@ const REPO_PR_QUERY_CHIP_PREFIX: &str = "repo-pr-query-chip-";
 pub const REPO_PR_CLEAR_FILTERS_ID: &str = "repo-pr-clear-filters";
 pub const REPO_PR_SHOW_OPEN_ONLY_ID: &str = "repo-pr-show-open-only";
 const REPO_PR_QUERY_SUGGESTION_PREFIX: &str = "repo-pr-query-suggestion-";
+pub const REPO_PR_FACET_FILTER_ID: &str = "repo-pr-facet-filter";
+const REPO_PR_FACET_PREFIX: &str = "repo-pr-facet-";
 pub const REPO_PR_SHOW_ALL_ID: &str = "repo-pr-show-all";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";
 pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";

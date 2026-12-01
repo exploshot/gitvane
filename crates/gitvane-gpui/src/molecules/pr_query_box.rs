@@ -20,7 +20,7 @@ use crate::element_ids::{
 use crate::model::{Adornment, PullRequestFilter, RepositoryPullRequestsModel, Suggestion};
 use crate::theme;
 
-fn adornment_element(adornment: &Adornment) -> AnyElement {
+pub fn adornment_element(adornment: &Adornment) -> AnyElement {
     match adornment {
         Adornment::Initials(initials) => {
             avatar(initials.clone(), theme::PR_QUERY_SUGGESTION_AVATAR_PX).into_any_element()

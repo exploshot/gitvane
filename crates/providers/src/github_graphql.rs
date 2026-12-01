@@ -1,14 +1,11 @@
+use std::string::{String as BigInt, String as DateTime, String as GitObjectID, String as URI};
+
 use graphql_client::GraphQLQuery;
 
 use crate::github_mutations::{
     MinimizeClassifier as ReportedContentClassifiers, PullRequestReviewEvent,
     PullRequestReviewState, ReactionContent,
 };
-
-type BigInt = String;
-type DateTime = String;
-type GitObjectID = String;
-type URI = String;
 
 pub(crate) trait ReadQuery: GraphQLQuery {}
 

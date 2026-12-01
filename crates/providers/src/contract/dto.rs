@@ -423,17 +423,26 @@ fn is_sgr_parameters(parameters: &str) -> bool {
 fn strip_ansi_escapes(raw: &str) -> (String, bool) {
     let mut kept = String::with_capacity(raw.len());
     let mut present = false;
+    let mut overwrite_end: Option<usize> = None;
     let mut characters = raw.chars().peekable();
     while let Some(character) = characters.next() {
         if character != ANSI_ESCAPE {
             if character == CARRIAGE_RETURN {
                 present = true;
                 if characters.peek() != Some(&NEWLINE) {
-                    kept.truncate(kept.rfind(NEWLINE).map_or(0, |index| index + 1));
+                    overwrite_end = Some(kept.len());
                 }
             } else if is_stripped_control(character) {
                 present = true;
             } else {
+                if character == NEWLINE {
+                    overwrite_end = None;
+                }
+                if let Some(end) = overwrite_end.take() {
+                    let line_start =
+                        kept.rfind(NEWLINE).map_or(0, |index| index + NEWLINE.len_utf8());
+                    kept.drain(line_start..end);
+                }
                 kept.push(character);
             }
             continue;

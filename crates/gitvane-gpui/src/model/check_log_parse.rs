@@ -187,13 +187,10 @@ fn style(body: &str) -> Styler {
             styler.push(if needs_escape(character) { ' ' } else { character });
             continue;
         }
-        match characters.next() {
-            Some(CSI_INTRODUCER) => {
-                let params: String =
-                    characters.by_ref().take_while(|next| *next != SGR_FINAL).collect();
-                styler.select_graphic_rendition(&params);
-            }
-            _ => {}
+        if characters.next() == Some(CSI_INTRODUCER) {
+            let params: String =
+                characters.by_ref().take_while(|next| *next != SGR_FINAL).collect();
+            styler.select_graphic_rendition(&params);
         }
     }
     styler.flush();

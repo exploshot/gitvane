@@ -2,9 +2,9 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TooltipExt, action_click, button, count_badge, edit_action,
-    muted_text, pressable, scrolled_rows, secondary_button, section_title, status_dot, tab_pill,
-    text_action, text_input, virtual_list,
+    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, muted_text,
+    pressable, scrolled_rows, secondary_button, section_title, status_dot, text_action, text_input,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -17,11 +17,10 @@ use crate::element_ids::{
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
     NO_COUNTS, PullRequestFilter, PullRequestRowView, PullRequestStateFilter,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, StateCounts, SyncIndicator,
-    updated_ago,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, updated_ago,
 };
 use crate::molecules::{
-    SelectState, empty_state, labeled_input, panel_frame, pull_request_row, select_row,
+    SelectState, empty_state, filter_tabs, labeled_input, panel_frame, pull_request_row, select_row,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
@@ -205,41 +204,40 @@ fn local_list(
         .child(local_form(form, branches, on_action))
 }
 
-fn state_chips<'a>(
-    filter: &'a PullRequestFilter,
-    counts: &'a StateCounts,
-    on_action: &'a RepositoryPullRequestsHandler,
-) -> impl Iterator<Item = Div> + 'a {
-    PullRequestStateFilter::ORDERED.into_iter().zip(counts).enumerate().map(
-        move |(index, (option, count))| {
-            let click =
-                action_click(on_action, RepositoryPullRequestsAction::SetStateFilter(option));
-            tab_pill(
-                h_flex()
-                    .gap_1()
-                    .child(text_action(repo_pr_state_id(index), option.label(), true, click))
-                    .children(count.map(|count| count_badge(count.to_string()))),
-                filter.state == option,
-            )
-        },
-    )
-}
-
 fn filter_toolbar(
     filter: &PullRequestFilter,
-    counts: &StateCounts,
+    counts: &[Option<String>],
     search: Div,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     v_flex().gap_2().child(search).child(
-        h_flex().flex_wrap().gap_2().children(state_chips(filter, counts, on_action)).child(
-            secondary_button(
+        h_flex()
+            .flex_wrap()
+            .gap_2()
+            .children(filter_tabs(
+                PullRequestStateFilter::ORDERED,
+                filter.state,
+                repo_pr_state_id,
+                PullRequestStateFilter::label,
+                on_action,
+                RepositoryPullRequestsAction::SetStateFilter,
+                counts,
+            ))
+            .child(secondary_button(
                 REPO_PR_SORT_ID,
                 filter.sort.label(),
                 action_click(on_action, RepositoryPullRequestsAction::CycleSort),
-            ),
-        ),
+            )),
     )
+}
+
+fn filtered_out(filter: &PullRequestFilter) -> Div {
+    let (title, detail) = if filter.query.is_empty() {
+        (copy::REPO_PR_FILTERED_OUT_STATE, copy::REPO_PR_FILTERED_OUT_STATE_DETAIL)
+    } else {
+        (copy::REPO_PR_FILTERED_OUT, copy::REPO_PR_FILTERED_OUT_DETAIL)
+    };
+    empty_state(title, Some(detail), REPO_PR_NOTICE_SELECTOR)
 }
 
 fn linked(
@@ -257,7 +255,7 @@ fn linked(
         .gap_1()
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
         .child(filter_toolbar(filter, &view.counts, search, on_action))
-        .child(if view.loading && visible.is_empty() {
+        .child(if (view.loading || view.paging) && visible.is_empty() {
             skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
@@ -277,12 +275,7 @@ fn linked(
                 }))
                 .into_any_element()
         } else if visible.is_empty() {
-            empty_state(
-                copy::REPO_PR_FILTERED_OUT,
-                Some(copy::REPO_PR_FILTERED_OUT_DETAIL),
-                REPO_PR_NOTICE_SELECTOR,
-            )
-            .into_any_element()
+            filtered_out(filter).into_any_element()
         } else {
             repository_list(&visible, selected, scroll, on_action).into_any_element()
         })

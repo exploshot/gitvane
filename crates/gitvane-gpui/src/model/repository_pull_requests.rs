@@ -32,8 +32,16 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 
 pub const SEARCH_WALK_MAX_PAGES: u32 = 8;
 
-fn search_budget(query: &str) -> u32 {
-    if query.is_empty() { 0 } else { SEARCH_WALK_MAX_PAGES }
+fn search_budget(query: &str, state: PullRequestStateFilter) -> u32 {
+    if query.is_empty() && !state.is_client_side() { 0 } else { SEARCH_WALK_MAX_PAGES }
+}
+
+fn count_text(count: usize, partial: bool) -> String {
+    if partial {
+        format!("{count}{}", copy::REPO_PR_COUNT_PARTIAL_SUFFIX)
+    } else {
+        count.to_string()
+    }
 }
 
 pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
@@ -139,9 +147,11 @@ pub enum PullRequestStateFilter {
 
 pub const STATE_FILTER_COUNT: usize = 6;
 
-pub type StateCounts = [Option<usize>; STATE_FILTER_COUNT];
+pub type StateCounts = [Option<String>; STATE_FILTER_COUNT];
 
-pub const NO_COUNTS: StateCounts = [None; STATE_FILTER_COUNT];
+const NO_COUNT: Option<String> = None;
+
+pub const NO_COUNTS: StateCounts = [NO_COUNT; STATE_FILTER_COUNT];
 
 impl PullRequestStateFilter {
     pub const ORDERED: [Self; STATE_FILTER_COUNT] =
@@ -152,6 +162,10 @@ impl PullRequestStateFilter {
             Self::ReviewRequested | Self::Mine => Self::Open,
             other => other,
         }
+    }
+
+    fn is_client_side(self) -> bool {
+        self != self.view_key()
     }
 
     fn admits(self, row: &PullRequestRowView) -> bool {
@@ -393,7 +407,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn set_query(&mut self, query: String) {
         self.filter.needle = query.to_lowercase();
-        self.search_pages_left = search_budget(&query);
+        self.search_pages_left = search_budget(&query, self.filter.state);
         self.page_failed = false;
         self.filter.query = query;
         self.retain_selection();
@@ -426,6 +440,8 @@ impl RepositoryPullRequestsModel {
             self.ci = None;
             self.page_failed = false;
         }
+        self.search_pages_left = search_budget(&self.filter.query, state);
+        self.page_failed = false;
         self.refresh_counts();
         if !changed {
             self.retain_selection();
@@ -441,9 +457,10 @@ impl RepositoryPullRequestsModel {
         view.counts = PullRequestStateFilter::ORDERED.map(|option| {
             let key = option.view_key();
             let source = if key == active { Some(&*view) } else { self.state_views.get(&key) };
-            source
-                .filter(|source| !source.loading)
-                .map(|source| source.rows.iter().filter(|row| option.admits(row)).count())
+            source.filter(|source| !source.loading).map(|source| {
+                let count = source.rows.iter().filter(|row| option.admits(row)).count();
+                count_text(count, source.has_more)
+            })
         });
     }
 
@@ -680,7 +697,7 @@ impl RepositoryPullRequestsModel {
             }
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
-        self.search_pages_left = search_budget(&self.filter.query);
+        self.search_pages_left = search_budget(&self.filter.query, self.filter.state);
         self.refresh_counts();
         self.retain_selection();
         Ok(())
@@ -778,7 +795,8 @@ impl RepositoryPullRequestsModel {
             && !view.paging
             && !view.loading
             && !self.page_failed
-            && (self.filter.query.is_empty() || self.search_pages_left > 0)
+            && ((self.filter.query.is_empty() && !self.filter.state.is_client_side())
+                || self.search_pages_left > 0)
     }
 
     pub fn begin_scroll_page(&mut self) -> Option<(u64, ProviderRepository, u32)> {

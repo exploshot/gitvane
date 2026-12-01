@@ -64,6 +64,8 @@ impl RepositoryView {
             RepositoryPullRequestsAction::SetStateFilter(state) => {
                 if self.repository_pull_requests.set_state_filter(state) {
                     self.reload_repository_pull_requests(cx);
+                } else {
+                    self.walk_repository_pull_request_search(cx);
                 }
             }
             RepositoryPullRequestsAction::CycleSort => self.repository_pull_requests.cycle_sort(),
@@ -126,10 +128,16 @@ impl RepositoryView {
             runtime.repository_pull_requests(path.clone(), state.query_state())
         });
         let accounts = self.runtime.provider_accounts();
-        let work = async move { Ok((loading.await?, accounts.await?, now_seconds()?)) };
+        let work = async move { Ok((loading.await?, accounts.await, now_seconds()?)) };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(loaded, accounts, now)| {
-                view.repository_pull_requests.set_viewers(&accounts);
+                match &accounts {
+                    Ok(viewers) => view.repository_pull_requests.set_viewers(viewers),
+                    Err(error) => {
+                        view.repository_pull_requests.set_viewers(&[]);
+                        view.report_operation_error(copy::REPO_PR_VIEWER_UNAVAILABLE, error, cx);
+                    }
+                }
                 view.repository_pull_requests.apply_loaded(generation, &loaded, now)
             });
             match applied {

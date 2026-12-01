@@ -212,13 +212,7 @@ impl ViewerSignals {
             review_requested: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
                 reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
                     && is_viewer(&reviewer.login)
-                    && matches!(
-                        reviewer.state,
-                        Some(
-                            PullRequestReviewerDisplayState::Requested
-                                | PullRequestReviewerDisplayState::Pending
-                        )
-                    )
+                    && reviewer.state == Some(PullRequestReviewerDisplayState::Requested)
             }),
             authored: pull_request.author.as_deref().is_some_and(is_viewer),
         }

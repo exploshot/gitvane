@@ -793,9 +793,12 @@ class GateSupervisorTests(unittest.TestCase):
             source.mkdir()
 
             def archive(command, **options):
-                self.assertEqual(command, ['git', 'archive', '--format=tar', 'captured-revision'])
                 self.assertEqual(options['cwd'], gate.ROOT)
                 self.assertTrue(options['check'])
+                if command[1] == 'ls-tree':
+                    self.assertEqual(command, ['git', 'ls-tree', '-r', '-z', 'captured-revision'])
+                    return subprocess.CompletedProcess(command, 0, b'100644 blob 0\trevision.txt\0', b'')
+                self.assertEqual(command, ['git', 'archive', '--format=tar', 'captured-revision'])
                 content = b'captured tree'
                 entry = tarfile.TarInfo('revision.txt')
                 entry.size = len(content)
@@ -804,8 +807,38 @@ class GateSupervisorTests(unittest.TestCase):
 
             with mock.patch.object(gate, 'probe_command', side_effect=archive) as runner:
                 gate.export_revision('captured-revision', source)
-            runner.assert_called_once()
+            self.assertEqual(runner.call_count, 2)
             self.assertEqual((source / 'revision.txt').read_bytes(), b'captured tree')
+
+    def test_export_revision_extracts_gitlinked_submodule_at_its_commit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'source'
+            source.mkdir()
+            module = 'crates/providers/graphql/octokit'
+            listings = {gate.ROOT: f'160000 commit pinned\t{module}\0'.encode(),
+                        gate.ROOT / module: b'100644 blob 0\tschema.graphql\0'}
+
+            def archive(command, **options):
+                if command[1] == 'ls-tree':
+                    return subprocess.CompletedProcess(command, 0, listings[options['cwd']], b'')
+                with tarfile.open(fileobj=options['stdout'], mode='w') as output:
+                    if options['cwd'] == gate.ROOT:
+                        self.assertEqual(command, ['git', 'archive', '--format=tar', 'captured-revision'])
+                        directory = tarfile.TarInfo(module)
+                        directory.type = tarfile.DIRTYPE
+                        output.addfile(directory)
+                        return
+                    self.assertEqual(options['cwd'], gate.ROOT / module)
+                    self.assertEqual(command, ['git', 'archive', '--format=tar',
+                                               f'--prefix={module}/', 'pinned'])
+                    entry = tarfile.TarInfo(f'{module}/schema.graphql')
+                    entry.size = len(b'schema')
+                    output.addfile(entry, io.BytesIO(b'schema'))
+
+            with mock.patch.object(gate, 'probe_command', side_effect=archive) as runner:
+                gate.export_revision('captured-revision', source)
+            self.assertEqual(runner.call_count, 4)
+            self.assertEqual((source / module / 'schema.graphql').read_bytes(), b'schema')
 
     def test_export_revision_times_out_closed(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1098,7 +1131,9 @@ class GateSupervisorTests(unittest.TestCase):
             source = Path(temporary) / 'source'
             source.mkdir()
 
-            def archive(_command, **options):
+            def archive(command, **options):
+                if command[1] == 'ls-tree':
+                    return subprocess.CompletedProcess(command, 0, b'', b'')
                 content = b'captured tree'
                 entry = tarfile.TarInfo('revision.txt')
                 entry.size = len(content)

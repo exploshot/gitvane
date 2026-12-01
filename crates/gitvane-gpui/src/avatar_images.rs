@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AsyncApp, Context, Entity, Global, Image, ImageFormat, RenderImage, SvgRenderer,
-    WeakEntity,
+    App, AppContext, AsyncApp, Context, Entity, Global, Image, ImageFormat, RenderImage,
+    SvgRenderer, WeakEntity,
 };
 use providers::avatar::{AvatarFetch, AvatarFetcher, AvatarHosts, AvatarImage, AvatarOrigin};
 use shared_errors::{Error, Result};

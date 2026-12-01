@@ -543,8 +543,11 @@ impl RepositoryPullRequestsModel {
             accounts.iter().map(|account| (account.connection_id.clone(), account.kind)).collect();
     }
 
-    fn avatar_origin(&self, repository: &ProviderRepository) -> AvatarOrigin {
-        match self.provider_kinds.get(&repository.connection_id) {
+    fn avatar_origin(
+        provider_kinds: &HashMap<String, ProviderKind>,
+        repository: &ProviderRepository,
+    ) -> AvatarOrigin {
+        match provider_kinds.get(&repository.connection_id) {
             Some(kind) => AvatarOrigin::for_connection(*kind, &repository.web_url),
             None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
         }
@@ -805,7 +808,7 @@ impl RepositoryPullRequestsModel {
         now_seconds: i64,
     ) -> Result<RepositoryPullRequestsBody> {
         let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
-        let origin = self.avatar_origin(&linked.repository);
+        let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
         let rows = linked
             .page
             .items
@@ -911,7 +914,7 @@ impl RepositoryPullRequestsModel {
             .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
             .collect();
         let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
-        let origin = self.avatar_origin(repository);
+        let origin = Self::avatar_origin(&self.provider_kinds, repository);
         let rows = fresh
             .iter()
             .map(|item| linked_row(item, repository, viewer, &origin, now_seconds))

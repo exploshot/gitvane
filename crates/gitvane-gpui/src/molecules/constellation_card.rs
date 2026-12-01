@@ -1,20 +1,24 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, MouseButton, ScrollEvent, SharedString, div, px, rgb};
+use gpui::{
+    AnyElement, App, Div, MouseButton, Pixels, Point, ScrollEvent, SharedString, div, px, rgb,
+};
 use gpui_component::scroll::ScrollableElement;
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::{IconName, TooltipExt, hover_wash, icon, pressable, scrolling_diff_line};
+use crate::atoms::{
+    IconName, TooltipExt, hover_wash, icon, on_double_click, pressable, scrolling_diff_line,
+};
 use crate::copy;
 use crate::element_ids::{
     constellation_card_id, constellation_code_id, constellation_line_id, constellation_location_id,
-    constellation_reviewed_id, constellation_title_id,
+    constellation_resize_id, constellation_reviewed_id, constellation_title_id,
 };
 use crate::model::{
-    CARD_GUTTERS, CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect,
-    diff_text, syntax_language,
+    CARD_GUTTERS, CardEdge, CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES,
+    NodeProgress, Rect, diff_text, syntax_language,
 };
 use crate::molecules::{icon_label, review_mark_toggle};
 use crate::theme;
@@ -34,7 +38,11 @@ pub struct CardReview {
 
 pub type LineComment = Rc<dyn Fn(usize, &mut App)>;
 
+pub type ResizeBegin = Rc<dyn Fn(CardEdge, Point<Pixels>, &mut App)>;
+
 pub struct CardActions {
+    pub resize: ResizeBegin,
+    pub reset_size: Rc<dyn Fn(&mut App)>,
     pub toggle_hunk: Rc<dyn Fn(&mut App)>,
     pub toggle_reviewed: Rc<dyn Fn(&mut App)>,
     pub reveal_notes: Rc<dyn Fn(&mut App)>,
@@ -280,6 +288,27 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .children(props.lines.map(|lines| diff_block(props, lines)))
 }
 
+fn resize_handle(props: &ConstellationCard<'_>, edge: CardEdge) -> impl IntoElement + use<> {
+    let begin = Rc::clone(&props.actions.resize);
+    let reset = Rc::clone(&props.actions.reset_size);
+    let thickness = px(theme::CANVAS_RESIZE_HANDLE_PX);
+    let handle = div().id(constellation_resize_id(props.index, edge as usize)).absolute();
+    let handle = match edge {
+        CardEdge::Right => handle.top_0().bottom_0().right_0().w(thickness).cursor_ew_resize(),
+        CardEdge::Bottom => handle.left_0().right_0().bottom_0().h(thickness).cursor_ns_resize(),
+        CardEdge::Corner => {
+            handle.right_0().bottom_0().w(thickness).h(thickness).cursor_nwse_resize()
+        }
+    };
+    on_double_click(
+        handle.on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            begin(edge, event.position, cx);
+            cx.stop_propagation();
+        }),
+        move |cx| reset(cx),
+    )
+}
+
 pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {
     let palette = theme::palette();
     let selector = constellation_card_id(props.index);
@@ -301,4 +330,8 @@ pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {
             div().flex().flex_1().min_h_0().p(px(theme::CANVAS_CARD_PADDING_PX)).child(body(props)),
         )
         .child(progress_bar(props.review.progress))
+        .children(props.lines.map(|_| {
+            [CardEdge::Right, CardEdge::Bottom, CardEdge::Corner]
+                .map(|edge| resize_handle(props, edge))
+        }))
 }

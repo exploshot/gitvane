@@ -173,8 +173,9 @@ pub use conflicts::{
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
-    AnalysisState, CARD_GUTTERS, CardNote, CardRows, Constellation, ConstellationSession,
-    DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress, ReviewMode, diff_text,
+    AnalysisState, CARD_GUTTERS, CARD_MIN_SIZE, CardNote, CardRows, Constellation,
+    ConstellationSession, DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress,
+    ReviewMode, diff_text,
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
@@ -334,9 +335,9 @@ pub use multiplan_panel::{
     QuestionAction, RepositoryAction,
 };
 pub use node_canvas::{
-    Anchor, CULL_MARGIN_PX, CanvasBounds, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom, Point2,
-    Rect, Scene, SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test, minimap_frame,
-    route_bounds, step_target, visible_indices,
+    Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom,
+    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test,
+    minimap_frame, route_bounds, step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

@@ -10,6 +10,17 @@ use crate::theme;
 const GROUP: &str = "split-handle";
 const RESET_CLICK_COUNT: usize = 2;
 
+pub fn on_double_click(
+    handle: Stateful<Div>,
+    action: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    handle.on_click(move |event: &ClickEvent, _, cx| {
+        if event.click_count() == RESET_CLICK_COUNT {
+            action(cx);
+        }
+    })
+}
+
 pub fn split_pane_handle(
     id: impl Into<SharedString>,
     active: bool,

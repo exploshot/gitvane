@@ -88,6 +88,22 @@ fn block(
     })
 }
 
+pub fn card_thread_block(
+    id: usize,
+    thread: &ReviewThread,
+    flipped: &BTreeSet<usize>,
+) -> Arc<ThreadBlock> {
+    let open = is_open(thread, id, flipped);
+    Arc::new(ThreadBlock {
+        id,
+        thread: thread.clone(),
+        open,
+        grouped: false,
+        rows: estimated_rows(thread, false, open),
+        truncated: false,
+    })
+}
+
 impl Placement {
     fn of(
         rows: &[DiffRow],

@@ -11,7 +11,7 @@ use crate::molecules::comment_body;
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadIntent {
     Toggle(usize),
     ShowFull(usize),
@@ -46,6 +46,12 @@ fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
         _ => None,
     };
     let file_level = matches!(slot, Some(ThreadSlot::File)).then_some(copy::DIFF_THREAD_FILE_LEVEL);
+    let replies = thread
+        .comments
+        .len()
+        .checked_sub(1)
+        .filter(|count| *count > 0)
+        .map(copy::diff_thread_replies);
     let author = thread.comments.first().map(|comment| comment.author.clone());
     let summary = row()
         .child(icon(IconName::MessageSquare, palette.text_muted))
@@ -53,10 +59,13 @@ fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
         .children(file_level.map(meta_text))
         .children(range.map(meta_text))
         .children(author.map(meta_text))
-        .children(
-            (thread.state == ReviewThreadState::Resolved)
-                .then(|| badge(copy::REVIEW_THREADS_RESOLVED, BadgeTone::Success)),
-        )
+        .child(match thread.state {
+            ReviewThreadState::Resolved => badge(copy::REVIEW_THREADS_RESOLVED, BadgeTone::Success),
+            ReviewThreadState::Unresolved => {
+                badge(copy::REVIEW_THREADS_UNRESOLVED, BadgeTone::Neutral)
+            }
+        })
+        .children(replies.map(meta_text))
         .children(
             thread.outdated.then(|| badge(copy::REVIEW_THREADS_OUTDATED, BadgeTone::Warning)),
         );

@@ -20,10 +20,10 @@ use crate::element_ids::{
     constellation_title_id,
 };
 use crate::model::{
-    CARD_GUTTERS, CardEdge, CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES,
+    CARD_GUTTERS, CardEdge, CardNote, CardThread, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES,
     NodeProgress, Rect, diff_text, syntax_language,
 };
-use crate::molecules::{icon_label, review_mark_toggle};
+use crate::molecules::{ThreadAction, icon_label, inline_thread, review_mark_toggle};
 use crate::theme;
 
 const RESIZE_EDGES: [CardEdge; 3] = [CardEdge::Right, CardEdge::Bottom, CardEdge::Corner];
@@ -37,6 +37,7 @@ pub struct CardFold {
 pub struct CardReview {
     pub progress: Option<NodeProgress>,
     pub notes: Vec<CardNote>,
+    pub threads: Vec<CardThread>,
     pub saving: bool,
 }
 
@@ -52,6 +53,7 @@ pub struct CardActions {
     pub toggle_reviewed_fold: Rc<dyn Fn(&mut App)>,
     pub reveal_notes: Rc<dyn Fn(&mut App)>,
     pub comment: Option<LineComment>,
+    pub thread: ThreadAction,
 }
 
 pub struct ConstellationCard<'a> {
@@ -122,12 +124,22 @@ fn note_row(note: &CardNote) -> AnyElement {
         .into_any_element()
 }
 
+fn thread_row(props: &ConstellationCard<'_>, thread: &CardThread) -> AnyElement {
+    div()
+        .flex_none()
+        .h(px(thread.block.rows as f32 * theme::DIFF_ROW_HEIGHT_PX))
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(inline_thread(&thread.block, Some(&props.actions.thread)))
+        .into_any_element()
+}
+
 fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
     let shown_lines = &lines[..shown];
-    let anchor = |note: &CardNote| {
-        shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note.line))
+    let anchor = |note_line: i64| {
+        shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note_line))
     };
     let rows = shown_lines.iter().enumerate().flat_map(|(position, line)| {
         let text = SharedString::from(diff_text(&line.content).into_owned());
@@ -151,11 +163,20 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
             }
             None => row.into_any_element(),
         };
-        let anchored = props.review.notes.iter().filter(move |note| anchor(note) == Some(position));
-        std::iter::once(row).chain(anchored.map(note_row))
+        let anchored_notes =
+            props.review.notes.iter().filter(move |note| anchor(note.line) == Some(position));
+        let anchored_threads =
+            props.review.threads.iter().filter(move |thread| anchor(thread.line) == Some(position));
+        std::iter::once(row)
+            .chain(anchored_notes.map(note_row))
+            .chain(anchored_threads.map(move |thread| thread_row(props, thread)))
     });
-    let unanchored = props.review.notes.iter().filter(|note| anchor(note).is_none());
-    let rows = rows.chain(unanchored.map(note_row));
+    let unanchored_notes = props.review.notes.iter().filter(|note| anchor(note.line).is_none());
+    let unanchored_threads =
+        props.review.threads.iter().filter(|thread| anchor(thread.line).is_none());
+    let rows = rows
+        .chain(unanchored_notes.map(note_row))
+        .chain(unanchored_threads.map(|thread| thread_row(props, thread)));
     let control = (lines.len() > NEAR_DIFF_LINES).then(|| {
         hunk_control(
             props,

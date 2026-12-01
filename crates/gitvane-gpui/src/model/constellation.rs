@@ -1,16 +1,19 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use gpui::SharedString;
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
 use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 
 use crate::copy;
+use crate::model::ThreadBlock;
 use crate::model::edge_router::{CORNER_RADIUS_PX, route_edges};
 use crate::model::node_canvas::{
     Anchor, CanvasInteraction, CardEdge, Dash, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX,
     MINIMAP_WIDTH_PX, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
 };
+use crate::model::review_drafts::line_in;
 use crate::theme;
 
 pub const ZOOM_MIN: f32 = 0.2;
@@ -133,6 +136,12 @@ pub struct CardNote {
     pub author: SharedString,
     pub body: SharedString,
     pub resolved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardThread {
+    pub line: i64,
+    pub block: Arc<ThreadBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,6 +411,12 @@ impl Constellation {
 
     pub fn reset_card_size(&mut self, unit: usize) -> bool {
         self.sizes.remove(&unit).is_some()
+    }
+
+    pub fn card_of_line(&self, path: &str, line: i64) -> Option<usize> {
+        self.walk.units.iter().position(|unit| {
+            unit.path == path && unit.lines.is_some_and(|range| line_in(range, line))
+        })
     }
 
     pub fn is_reviewed(&self, unit: usize) -> bool {

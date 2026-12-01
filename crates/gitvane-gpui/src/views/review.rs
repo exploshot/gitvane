@@ -27,7 +27,7 @@ use crate::model::{
     SplitSide, SubmitRoute, canvas_centre, is_browsable, node_file, ownership_window_start,
     patch_download_name,
 };
-use crate::model::{CardNote, CardRows, LineAnchor};
+use crate::model::{CardNote, CardRows, CardThread, LineAnchor};
 use crate::molecules::{
     CardReview, GapAction, ThreadAction, ThreadIntent, hovercard_host, keyed_hover,
     preview_runtime_hovercard,
@@ -334,9 +334,14 @@ impl ReviewView {
         let Some(range) = unit.lines else {
             return Vec::new();
         };
-        let mut notes = self.model.notes_on(&unit.path, range);
-        notes.extend(self.drafts.notes_on(&unit.path, range));
-        notes
+        self.drafts.notes_on(&unit.path, range)
+    }
+
+    fn card_threads(&self, unit: &WalkUnit) -> Vec<CardThread> {
+        match unit.lines {
+            Some(range) => self.model.threads_on(&unit.path, range),
+            None => Vec::new(),
+        }
     }
 
     fn card_review(&self, unit: &WalkUnit) -> CardReview {
@@ -346,6 +351,7 @@ impl ReviewView {
                 .marks_available()
                 .then(|| self.model.marks().progress(&unit.nodes)),
             notes: self.card_notes(unit),
+            threads: self.card_threads(unit),
             saving: self.saving_marks,
         }
     }
@@ -942,6 +948,7 @@ impl ReviewView {
             CanvasAction::ToggleHunk(unit) => self.constellation.toggle_hunk(unit),
             CanvasAction::ToggleReviewed(unit) => self.toggle_card_reviewed(unit, cx),
             CanvasAction::ToggleReviewedFold(unit) => self.constellation.toggle_reviewed_fold(unit),
+            CanvasAction::Thread(intent) => self.thread_intent(intent, cx),
             CanvasAction::RevealNotes(unit) => self.constellation.reveal_notes(unit),
             CanvasAction::Comment { unit, line } => self.comment_on_card(unit, line, cx),
             CanvasAction::Resize { unit, edge, at } => {
@@ -1060,7 +1067,29 @@ impl ReviewView {
         cx.notify();
     }
 
+    fn reveal_thread_card(&mut self, index: usize) {
+        let Some((path, line)) = self
+            .model
+            .threads()
+            .get(index)
+            .and_then(|thread| Some((thread.path.clone()?, i64::try_from(thread.line?).ok()?)))
+        else {
+            return;
+        };
+        let card = self
+            .constellation
+            .constellation()
+            .and_then(|constellation| constellation.card_of_line(&path, line));
+        if let Some(unit) = card {
+            self.model.diff_mut().expand_thread(index);
+            self.constellation.reveal_notes(unit);
+        }
+    }
+
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.mode == ReviewMode::Constellation {
+            self.reveal_thread_card(index);
+        }
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.reveal_thread(index) {
             Ok(Some(row)) => self
@@ -1793,9 +1822,20 @@ impl Render for ReviewView {
                     .filter_map(|(unit, node)| {
                         let lines = self.model.hunk_lines(&node.path, node.lines)?;
                         let notes = self.card_notes(node);
-                        let first_note_row = first_note_row(&lines, &notes);
-                        let rows =
-                            CardRows { lines: lines.len(), notes: notes.len(), first_note_row };
+                        let threads = self.card_threads(node);
+                        let anchors: Vec<i64> = notes
+                            .iter()
+                            .map(|note| note.line)
+                            .chain(threads.iter().map(|thread| thread.line))
+                            .collect();
+                        let first_note_row = first_note_row(&lines, &anchors);
+                        let thread_rows: usize =
+                            threads.iter().map(|thread| thread.block.rows).sum();
+                        let rows = CardRows {
+                            lines: lines.len(),
+                            notes: notes.len() + thread_rows,
+                            first_note_row,
+                        };
                         Some(((unit, rows), (unit, lines)))
                     })
                     .collect::<Vec<_>>()
@@ -1928,9 +1968,9 @@ impl Render for ReviewView {
     }
 }
 
-fn first_note_row(lines: &[DiffLine], notes: &[CardNote]) -> usize {
+fn first_note_row(lines: &[DiffLine], anchors: &[i64]) -> usize {
     for (offset, line) in lines.iter().enumerate() {
-        if notes.iter().any(|note| line.new_lineno.map(i64::from) == Some(note.line)) {
+        if anchors.iter().any(|anchor| line.new_lineno.map(i64::from) == Some(*anchor)) {
             return offset;
         }
     }

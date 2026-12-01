@@ -10,6 +10,9 @@ pub const REVIEW_THREADS_OUTDATED: &str = "Outdated";
 pub const REVIEW_THREADS_CONVERSATION: &str = "Pull request comments";
 pub const REVIEW_THREAD_GENERAL: &str = "General comment";
 pub const DIFF_OUTDATED_THREADS: &str = "Outdated comments";
+pub fn diff_thread_replies(count: usize) -> String {
+    if count == 1 { "1 reply".to_owned() } else { format!("{count} replies") }
+}
 pub const DIFF_THREAD_FILE_LEVEL: &str = "File comment";
 pub const REVIEW_CHECK_FAILED: &str = "Failed";
 pub const REVIEW_CHECK_RUNNING: &str = "Running";

@@ -13,12 +13,10 @@ use super::flow_canvas::flow_card_height;
 use super::flow_runs::{execution_state_label, execution_tone};
 use super::multiplan::column_rect;
 use super::node_canvas::{
-    CanvasBounds, MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame,
-    hit_test,
+    CanvasBounds, MULTIPLAN_FIT_MAX_SCALE, PanZoom, Rect, Scene, SceneEdge, SceneFrame, hit_test,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::element_ids::AGENT_MAP_SELECTOR;
 use crate::messages::escape_control;
 use crate::theme;
 
@@ -318,10 +316,6 @@ impl AgentMapSession {
         let scene =
             Scene::new((0..rects.len()).collect(), rects, edges, frames).with_routes(routes);
         AgentMap { nodes, scene }
-    }
-
-    pub fn settle(&mut self, size: Point2, map: &AgentMap) {
-        self.canvas.settle(AGENT_MAP_SELECTOR, size, map.scene.bounds);
     }
 
     pub fn end_drag<'a>(&mut self, map: &'a AgentMap) -> Option<&'a MapTarget> {

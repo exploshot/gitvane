@@ -27,7 +27,11 @@ pub const REVIEW_DRAFT_NOT_FOUND: &str = "The pending comment no longer exists";
 pub const REVIEW_DRAFT_COMPOSER_NEW: &str = "Add a pending comment";
 pub const REVIEW_DRAFT_COMPOSER_EDIT: &str = "Edit the pending comment";
 
-pub fn review_pending_location(path: &str, first: u32, last: u32) -> String {
+pub fn review_pending_location<T: std::fmt::Display + PartialOrd>(
+    path: &str,
+    first: T,
+    last: T,
+) -> String {
     if first < last {
         format!("{path} {}", diff_thread_range(first, last))
     } else {

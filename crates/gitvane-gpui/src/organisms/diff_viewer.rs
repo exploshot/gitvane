@@ -52,6 +52,7 @@ pub enum RangeGesture {
     Begin { anchor: LineAnchor, extend: bool },
     Drag(LineAnchor),
     Finish(LineAnchor),
+    Activate(LineAnchor),
 }
 pub type HunkStepAction = Rc<dyn Fn(bool, &mut App)>;
 
@@ -203,7 +204,7 @@ fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> 
     let on_up = Rc::clone(action);
     pressable(body, diff_line_id(anchor), true, move |event, _, cx| {
         if event.is_keyboard() {
-            on_key(RangeGesture::Finish(anchor), cx);
+            on_key(RangeGesture::Activate(anchor), cx);
         }
     })
     .debug_selector(|| diff_line_selector(anchor))

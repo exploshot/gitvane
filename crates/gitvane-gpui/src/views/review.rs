@@ -318,9 +318,18 @@ impl ReviewView {
             RangeGesture::Begin { anchor, extend } => {
                 self.model.diff_mut().begin_range(anchor, extend);
             }
-            RangeGesture::Drag(anchor) => self.model.diff_mut().extend_range(anchor),
+            RangeGesture::Drag(anchor) => {
+                if self.model.diff_mut().extend_range(anchor) {
+                    cx.notify();
+                }
+                return;
+            }
             RangeGesture::Finish(anchor) => {
                 let target = self.model.diff_mut().finish_range(anchor);
+                self.compose(target, cx);
+            }
+            RangeGesture::Activate(anchor) => {
+                let target = self.model.diff_mut().activate_range(anchor);
                 self.compose(target, cx);
             }
         }
@@ -462,7 +471,6 @@ impl ReviewView {
     fn drafts_changed(&mut self) {
         let optional = self.drafts.count() > 0;
         self.model.form_mut().set_summary_optional(optional);
-        self.model.diff_mut().set_draft_spans(self.drafts.spans());
     }
 
     fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
@@ -2163,6 +2171,7 @@ impl Render for ReviewView {
             MouseButton::Left,
             cx.listener(|this, _: &MouseUpEvent, _, cx| {
                 this.drag = None;
+                this.model.diff_mut().release_range();
                 cx.notify()
             }),
         )

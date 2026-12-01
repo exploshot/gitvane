@@ -8,7 +8,7 @@ use shared_types::review_draft_ipc::{
 
 use crate::copy;
 use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
-use crate::model::{CardNote, CommentTarget, DraftSpan, ReviewVerdict};
+use crate::model::{CardNote, CommentTarget, ReviewVerdict};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftBinding {
@@ -230,19 +230,6 @@ impl ReviewDrafts {
             .collect()
     }
 
-    pub fn spans(&self) -> Vec<DraftSpan> {
-        self.draft
-            .iter()
-            .flat_map(|draft| draft.comments.iter())
-            .map(|comment| DraftSpan {
-                path: comment.path.clone(),
-                side: comment.side,
-                first: comment.line_start.unsigned_abs(),
-                last: comment.line_end.unsigned_abs(),
-            })
-            .collect()
-    }
-
     pub fn rows(&self) -> Vec<PendingRow> {
         self.draft
             .iter()
@@ -250,8 +237,8 @@ impl ReviewDrafts {
             .map(|comment| PendingRow {
                 location: copy::review_pending_location(
                     &comment.path,
-                    comment.line_start.unsigned_abs(),
-                    comment.line_end.unsigned_abs(),
+                    comment.line_start,
+                    comment.line_end,
                 ),
                 body: comment.body.clone(),
                 stale: comment.anchor_state == AnchorStateDto::Stale,
@@ -376,11 +363,7 @@ impl ReviewDrafts {
         self.composer = Some(DraftComposer {
             title: copy::review_draft_composer_title(
                 copy::REVIEW_DRAFT_COMPOSER_EDIT,
-                &copy::review_pending_location(
-                    &comment.path,
-                    comment.line_start.unsigned_abs(),
-                    comment.line_end.unsigned_abs(),
-                ),
+                &copy::review_pending_location(&comment.path, comment.line_start, comment.line_end),
             ),
             subject: ComposerSubject::Existing(comment.id.clone()),
             body: comment.body.clone(),

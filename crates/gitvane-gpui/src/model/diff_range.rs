@@ -4,14 +4,6 @@ use shared_types::{DiffLine, DiffLineOrigin, DiffSide};
 
 use crate::model::LineAnchor;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DraftSpan {
-    pub path: String,
-    pub side: DiffSide,
-    pub first: u32,
-    pub last: u32,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RangeSelection {
     anchor: LineAnchor,

@@ -62,7 +62,7 @@ pub fn review_thread_location(path: &str, line: Option<u64>) -> String {
     }
 }
 
-pub fn diff_thread_range(start: u32, end: u32) -> String {
+pub fn diff_thread_range(start: impl std::fmt::Display, end: impl std::fmt::Display) -> String {
     format!("Lines {start}-{end}")
 }
 

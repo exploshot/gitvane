@@ -3,7 +3,8 @@ use std::ops::Range;
 
 use shared_types::pr_query::PrQueryState;
 use shared_types::pull_request_ipc::{
-    NormalizedPullRequest, PrReviewDecision, PullRequestReviewerDisplayState,
+    NormalizedPullRequest, PrReviewDecision, PullRequestReviewerDisplayKind,
+    PullRequestReviewerDisplayState,
 };
 
 use super::pull_requests::PullRequestRowView;

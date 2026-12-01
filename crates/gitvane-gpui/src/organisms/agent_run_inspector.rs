@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ScrollHandle, SharedString, deferred, div, px, rgb};
+use gpui::{AnyElement, Div, ScrollHandle, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, SurfaceVariant, action_click, badge, button, muted_text,
@@ -21,7 +21,7 @@ use crate::molecules::{
     LogLine, agent_no_repository, centred_empty_state, inspector_field_row,
     inspector_mono_field_row, labelled_row, log_box, selectable_tab, timeline_rows,
 };
-use crate::organisms::{discard_confirmation, modal_frame};
+use crate::organisms::{discard_confirmation, scrim_modal};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -321,7 +321,7 @@ pub fn agent_run_inspector(
 
 pub fn agent_run_confirmation(model: &AgentRunsModel, on_action: &Handler) -> Option<AnyElement> {
     let pending = model.pending_confirmation()?;
-    let dialog = discard_confirmation(
+    Some(scrim_modal(discard_confirmation(
         AGENT_RUN_CONFIRMATION,
         copy::AGENT_RUNS_CONFIRM_TITLE,
         &pending.subject,
@@ -329,10 +329,5 @@ pub fn agent_run_confirmation(model: &AgentRunsModel, on_action: &Handler) -> Op
         RunControl::Cancel.label(),
         Box::new(action_click(on_action, AgentRunAction::ConfirmControl)),
         Box::new(action_click(on_action, AgentRunAction::DismissConfirm)),
-    );
-    Some(
-        deferred(modal_frame(dialog).bg(theme::MODAL_SCRIM.rgba()))
-            .with_priority(1)
-            .into_any_element(),
-    )
+    )))
 }

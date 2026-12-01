@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, deferred, div};
+use gpui::{AnyElement, Div, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, SurfaceVariant, action_click, button, edit_action, muted_text,
@@ -13,7 +13,7 @@ use crate::element_ids::{
 };
 use crate::model::{FlowAction, FlowField, FlowLibraryModel, RunField};
 use crate::molecules::labeled_input;
-use crate::organisms::modal_frame;
+use crate::organisms::scrim_modal;
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -150,9 +150,5 @@ pub fn flow_run_dialog(
     model: &FlowLibraryModel,
     on_action: &ActionHandler<FlowAction>,
 ) -> Option<AnyElement> {
-    model.run().is_open().then(|| {
-        deferred(modal_frame(run_panel(model, on_action)).bg(theme::MODAL_SCRIM.rgba()))
-            .with_priority(1)
-            .into_any_element()
-    })
+    model.run().is_open().then(|| scrim_modal(run_panel(model, on_action)))
 }

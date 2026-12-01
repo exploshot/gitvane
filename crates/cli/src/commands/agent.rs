@@ -30,8 +30,8 @@ use std::sync::Arc;
 use store::{AccountRegistryMutation, SqlStore};
 use workspace_runtime::agent_author::publish_author_run;
 use workspace_runtime::agent_environment::{
-    AgentHostApprovalStatus, approve_environment_hosts, environment_host_approval,
-    environment_status, environment_target, prune_environment, rebuild_environment,
+    EnvironmentTarget, environment_host_approval, environment_status, environment_target,
+    prune_environment, rebuild_environment,
 };
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_ownership::{
@@ -279,11 +279,15 @@ pub enum AgentEnvCommand {
 
 fn host_approval_output(
     name: &'static str,
-    approval: &AgentHostApprovalStatus,
+    environment: &EnvironmentTarget,
+    app_data: &Path,
+    approve: Option<&str>,
 ) -> Result<Output, Failure> {
+    let approvals = store::open_peer_sql_store(app_data)?;
+    let approval = environment_host_approval(environment, app_data, &approvals, approve)?;
     Output::new(
         name,
-        approval,
+        &approval,
         format!(
             "approved={} digest={:?} setup_hosts={} agent_hosts={}",
             approval.approved,
@@ -324,15 +328,10 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
             Output::new(ENV_REBUILD_COMMAND, &key, format!("snapshot {key} invalidated"))
         }
         AgentEnvCommand::Hosts => {
-            let approval_store = store::open_peer_sql_store(&app_data)?;
-            let approval = environment_host_approval(&environment, &app_data, &approval_store)?;
-            host_approval_output(ENV_HOSTS_COMMAND, &approval)
+            host_approval_output(ENV_HOSTS_COMMAND, &environment, &app_data, None)
         }
         AgentEnvCommand::ApproveHosts { digest } => {
-            let approval_store = store::open_peer_sql_store(&app_data)?;
-            let approval =
-                approve_environment_hosts(&environment, &app_data, &approval_store, &digest)?;
-            host_approval_output(ENV_APPROVE_HOSTS_COMMAND, &approval)
+            host_approval_output(ENV_APPROVE_HOSTS_COMMAND, &environment, &app_data, Some(&digest))
         }
         AgentEnvCommand::Prune => Err(command_unsupported()),
     }

@@ -133,7 +133,7 @@ pub use agent_channels::{
 };
 pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction,
-    EnvironmentReady, EnvironmentView,
+    EnvironmentView,
 };
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
 pub use agent_metrics::{

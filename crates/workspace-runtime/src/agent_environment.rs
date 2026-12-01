@@ -489,34 +489,15 @@ pub fn prune_environment(data_dir: &Path) -> Result<usize> {
 pub fn environment_host_approval(
     target: &EnvironmentTarget,
     data_dir: &Path,
-    approval_store: &store::SqlStore,
-) -> Result<AgentHostApprovalStatus> {
-    let status = agent_host_approval_status(
-        &target.path,
-        &target.revision,
-        &target.repository_id,
-        data_dir,
-        approval_store,
-    )?;
-    store::AgentEnvironmentCache::open(data_dir)?;
-    Ok(status)
-}
-
-pub fn approve_environment_hosts(
-    target: &EnvironmentTarget,
-    data_dir: &Path,
-    approval_store: &store::SqlStore,
-    digest: &str,
+    approvals: &store::SqlStore,
+    approve: Option<&str>,
 ) -> Result<AgentHostApprovalStatus> {
     store::AgentEnvironmentCache::open(data_dir)?;
-    approve_agent_host_set(
-        &target.path,
-        &target.revision,
-        &target.repository_id,
-        data_dir,
-        approval_store,
-        digest,
-    )
+    let (path, revision, id) = (&target.path, &target.revision, &target.repository_id);
+    match approve {
+        Some(digest) => approve_agent_host_set(path, revision, id, data_dir, approvals, digest),
+        None => agent_host_approval_status(path, revision, id, data_dir, approvals),
+    }
 }
 
 pub fn enabled_pool_concurrency(

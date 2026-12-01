@@ -20,9 +20,9 @@ use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{author_run_request, review_run_request};
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService, steer_thread};
 use workspace_runtime::agent_environment::{
-    AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, approve_environment_hosts,
-    enabled_pool_concurrency, environment_host_approval, environment_status, environment_target,
-    prune_environment, rebuild_environment,
+    AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, enabled_pool_concurrency,
+    environment_host_approval, environment_status, environment_target, prune_environment,
+    rebuild_environment,
 };
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
@@ -374,7 +374,7 @@ impl AgentRunBackend {
         self.with_target(path, |store, data_dir, target| {
             Ok((
                 environment_status(target, data_dir)?,
-                environment_host_approval(target, data_dir, store)?,
+                environment_host_approval(target, data_dir, store, None)?,
             ))
         })
     }
@@ -393,7 +393,7 @@ impl AgentRunBackend {
         digest: String,
     ) -> RuntimeFuture<AgentHostApprovalStatus> {
         self.with_target(path, move |store, data_dir, target| {
-            approve_environment_hosts(target, data_dir, store, &digest)
+            environment_host_approval(target, data_dir, store, Some(&digest))
         })
     }
 

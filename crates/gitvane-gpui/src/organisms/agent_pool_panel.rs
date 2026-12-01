@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, SharedString, div};
+use gpui::{AnyElement, div};
 
 use crate::atoms::{ButtonKind, IconName, button, muted_text};
 use crate::copy;
@@ -23,24 +23,24 @@ fn settings_button() -> impl IntoElement {
 pub fn agent_pool_panel(model: &AgentEnvironmentModel) -> AnyElement {
     let body = match model.pool.ready() {
         None => div(),
-        Some(pool) if pool.rows.is_empty() => centred_empty_state(
+        Some((_, rows)) if rows.is_empty() => centred_empty_state(
             IconName::Bot,
             copy::AGENT_POOL_EMPTY_TITLE,
             copy::AGENT_POOL_EMPTY,
             AGENT_POOL_PANEL_SELECTOR,
         )
         .child(settings_button()),
-        Some(pool) => v_flex()
+        Some((concurrency, rows)) => v_flex()
             .gap_2()
             .child(inspector_field_row(
                 copy::AGENT_POOL_FACT_CONCURRENCY,
-                SharedString::from(pool.concurrency.to_string()),
+                concurrency.to_string(),
                 None,
             ))
             .child(titled_section(
                 copy::AGENT_POOL_ACCOUNTS_TITLE,
                 [],
-                pool.rows.iter().map(value_row),
+                rows.iter().map(value_row),
                 copy::AGENT_POOL_EMPTY,
             ))
             .child(muted_text(copy::AGENT_POOL_READ_ONLY))

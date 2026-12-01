@@ -6,9 +6,7 @@ use gpui::{
     App, AsyncApp, Context, Entity, Global, Image, ImageFormat, RenderImage, SvgRenderer,
     WeakEntity,
 };
-use providers::avatar::{
-    AvatarFetch, AvatarFetcher, AvatarFormat, AvatarHosts, AvatarImage, AvatarOrigin,
-};
+use providers::avatar::{AvatarFetch, AvatarFetcher, AvatarHosts, AvatarImage, AvatarOrigin};
 use shared_errors::{Error, Result};
 use tokio::runtime::Handle;
 
@@ -16,7 +14,10 @@ use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::runtime::run_on;
+use crate::theme;
 
+const AVATAR_PIXEL_RATIO: f32 = 2.0;
+const AVATAR_MAX_EDGE_PX: u32 = (AVATAR_PIXEL_RATIO * theme::ACCOUNT_AVATAR_PX) as u32;
 const SLOT_BYTE_LIMIT: usize = 16 * 1024 * 1024;
 const OTHER_SLOT_LIMIT: usize = 512;
 const MAX_ATTEMPTS: u32 = 3;
@@ -163,7 +164,7 @@ impl AvatarImages {
         let fetching = {
             let (url, hosts) = (url.clone(), hosts.clone());
             run_on(&self.handle, async move {
-                match fetcher.fetch(&url, &hosts).await? {
+                match fetcher.fetch(&url, &hosts, AVATAR_MAX_EDGE_PX).await? {
                     AvatarFetch::Unavailable(_) => Ok(Fetched::Unavailable),
                     AvatarFetch::Image(fetched) => decode(fetched, renderer).await,
                 }
@@ -255,12 +256,8 @@ impl AvatarImages {
 }
 
 async fn decode(fetched: AvatarImage, renderer: SvgRenderer) -> Result<Fetched> {
-    let format = match fetched.format {
-        AvatarFormat::Png => ImageFormat::Png,
-        AvatarFormat::Jpeg => ImageFormat::Jpeg,
-    };
     let decoded = tokio::task::spawn_blocking(move || {
-        Image::from_bytes(format, fetched.bytes).to_image_data(renderer)
+        Image::from_bytes(ImageFormat::Png, fetched.png_bytes).to_image_data(renderer)
     })
     .await
     .map_err(|_| Error::Ipc { detail: copy::AVATAR_DECODE_FAILED.to_owned() })?;

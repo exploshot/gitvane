@@ -291,10 +291,11 @@ fn split_marker(body: &str) -> (Option<Marker>, &str) {
     let named =
         candidate.strip_prefix(MARKER_OPEN).and_then(|inner| inner.split_once(MARKER_CLOSE));
     for (name, marker) in MARKERS {
-        if let Some((found, rest)) = named {
-            if found == name && (hashed || name == BARE_MARKER) {
-                return (Some(marker), rest.trim_start());
-            }
+        if let Some((found, rest)) = named
+            && found == name
+            && (hashed || name == BARE_MARKER)
+        {
+            return (Some(marker), rest.trim_start());
         }
     }
     (None, body)

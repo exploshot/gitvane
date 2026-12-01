@@ -422,16 +422,16 @@ impl GitHubGraphQlRequest {
                     reviewer_size,
                 },
             )),
-            Self::ReviewThreads(request) => serde_json::to_value(PullRequestReviewThreads::build_query(
-                pull_request_review_threads::Variables {
+            Self::ReviewThreads(request) => serde_json::to_value(
+                PullRequestReviewThreads::build_query(pull_request_review_threads::Variables {
                     owner: request.repository.owner().to_owned(),
                     name: request.repository.name().to_owned(),
                     number: i64::from(request.number),
                     cursor: request.repository.cursor().map(str::to_owned),
                     thread_size: to_graphql_int(REVIEW_THREADS_PAGE_SIZE)?,
                     comment_size: to_graphql_int(REVIEW_THREAD_COMMENTS_PAGE_SIZE)?,
-                },
-            )),
+                }),
+            ),
         };
         encoded.map_err(|_| invalid(REQUEST_NOT_ENCODABLE))
     }

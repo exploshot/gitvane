@@ -10,7 +10,6 @@ use crate::github_mutations::{
 pub(crate) trait ReadQuery: GraphQLQuery {}
 
 impl ReadQuery for PullRequestHoverReview {}
-impl ReadQuery for PullRequestReviewThreads {}
 impl ReadQuery for PullRequestSyncPage {}
 impl ReadQuery for PullRequestInboxPage {}
 

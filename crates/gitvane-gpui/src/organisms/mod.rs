@@ -126,9 +126,8 @@ pub use dependency_insights::{
 pub use dependency_policy_form::{PolicyHost, PolicyTyped};
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
-    AgentMarkers, ChoiceAction, CloseAction, DependencyLens, DiffTools, DiffViewer, FileText,
-    FocusAction, HunkAction, HunkStepAction, LayoutAction, LineAction, ModeAction, diff_viewer,
-    step_hunk,
+    AgentMarkers, CloseAction, DependencyLens, DiffTools, DiffViewer, FileText, FocusAction,
+    HunkAction, HunkStepAction, LayoutAction, LineAction, ModeAction, diff_viewer, step_hunk,
 };
 pub use discard_confirmation::{consequence_confirmation, danger_panel, discard_confirmation};
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};

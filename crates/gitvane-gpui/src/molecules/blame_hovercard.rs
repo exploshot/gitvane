@@ -10,14 +10,15 @@ use crate::element_ids::{
 };
 use crate::model::BlameCommit;
 use crate::molecules::{
-    CardActions, copy_target, hovercard_frame, hovercard_header, identity, issue_key, issue_pill,
+    HovercardActions, copy_target, hovercard_frame, hovercard_header, identity, issue_key,
+    issue_pill,
 };
 use crate::theme;
 
 pub fn blame_hovercard(
     commit: &BlameCommit,
     issue_binding: ReferenceBinding,
-    (on_copy, on_issue, on_issue_hover): &CardActions,
+    (on_copy, on_issue, on_issue_hover): &HovercardActions,
     on_show: ClickHandler,
     on_before: Option<ClickHandler>,
 ) -> impl IntoElement {

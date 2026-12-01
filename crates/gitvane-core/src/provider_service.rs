@@ -8,7 +8,6 @@ use providers::contract::{
     capability::CapabilityOutcome,
     dto as domain, identity,
 };
-use providers::github_mutations::MutatedNode;
 use providers::oauth::attempt::SignInCompletion;
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::OAuthSession;
@@ -217,7 +216,7 @@ impl ProviderCommandConnection for Connection {
     fn write_review_comment<'a>(
         &'a self,
         write: ProviderCommentWrite,
-    ) -> ProviderFuture<'a, domain::WriteOutcome<MutatedNode>> {
+    ) -> ProviderFuture<'a, ProviderReviewReceipt> {
         Box::pin(write_review_comment(&self.adapter, self.can_review(), write))
     }
 }

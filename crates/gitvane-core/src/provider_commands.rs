@@ -4,7 +4,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use providers::contract::{capability::CapabilityOutcome, dto as domain, identity};
-use providers::github_mutations::MutatedNode;
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     origin::InstanceOrigin,
@@ -120,7 +119,7 @@ pub trait ProviderCommandConnection: Send + Sync {
     fn write_review_comment<'a>(
         &'a self,
         write: ProviderCommentWrite,
-    ) -> ProviderFuture<'a, domain::WriteOutcome<MutatedNode>>;
+    ) -> ProviderFuture<'a, ProviderReviewReceipt>;
 }
 
 pub trait ProviderCommandSource: Send + Sync {
@@ -214,7 +213,6 @@ const PROVIDER_REPOSITORY_PATH_CHANGED: &str = "Provider returned a different re
 const REVIEW_PAGE_NUMBER_INVALID: &str = "Pull request page number is invalid";
 const LINKED_REMOTE_ID_UNKNOWN: &str = "Linked provider repository is not cached";
 const LINKED_REMOTE_ID_NOT_LINKED: &str = "Provider repository is not linked to a local repository";
-const REVIEW_HEAD_CHANGED: &str = "The review head changed. Refresh before replying.";
 const REVIEW_REPOSITORY_IDENTITY_CHANGED: &str = "Provider review repository identity changed";
 const GITHUB_PULL_REQUEST_PATH: &str = "pull";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
@@ -1092,16 +1090,8 @@ pub async fn submit_provider_review_impl(
 pub async fn write_provider_review_comment_impl(
     source: &impl ProviderCommandSource,
     write: ProviderCommentWrite,
-) -> Result<domain::WriteOutcome<MutatedNode>, Error> {
-    let (connection, repository) =
-        resolve_current_provider_repository(source, write.repository()).await?;
-    if let ProviderCommentWrite::Reply(reply) = &write {
-        let identity = repository_identity(connection.scope(), &repository)?;
-        let current = connection.request(&identity, reply.number).await?;
-        if current.head_oid != reply.expected_head {
-            return Err(invalid(REVIEW_HEAD_CHANGED));
-        }
-    }
+) -> Result<ProviderReviewReceipt, Error> {
+    let connection = source.connection(&write.repository().connection_id).await?;
     connection.write_review_comment(write).await
 }
 

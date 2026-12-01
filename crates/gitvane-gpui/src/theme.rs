@@ -761,7 +761,6 @@ pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
 pub const COMMIT_MIN_VISIBLE_ROWS: usize = 12;
 pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;
 pub const REPO_PR_ROW_HEIGHT_PX: f32 = ROW_H_THREE_PX;
-pub const REPO_PR_LIST_ROWS: usize = 10;
 pub const PR_GROUP_CAPTION_HEIGHT_PX: f32 = CAPTION_H_PX;
 pub const PR_NAV_NODE_HEIGHT_PX: f32 = ROW_H_PX;
 pub const PR_NAV_NODE_PADDING_X_PX: f32 = 8.0;

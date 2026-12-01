@@ -273,6 +273,7 @@ pub struct ReviewDraft {
 pub struct DraftComment {
     pub path: String,
     pub side: DiffSide,
+    pub start_line: Option<u64>,
     pub line: u64,
     pub body: String,
 }

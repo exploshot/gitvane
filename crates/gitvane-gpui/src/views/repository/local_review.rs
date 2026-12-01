@@ -371,10 +371,17 @@ impl RepositoryView {
         if self.local_review.is_open() {
             return self.local_review_workspace(cx);
         }
-        let panel = Self::subview_body(self.subview, self.pull_requests_panel(branches, cx));
+        let linked =
+            matches!(self.pull_requests_body(), Some(RepositoryPullRequestsBody::Linked(_)));
+        let panel = self.pull_requests_panel(branches, cx);
+        let panel = if linked {
+            Self::fixed_subview_body(self.subview, panel.flex_1().min_h_0())
+        } else {
+            Self::subview_body(self.subview, panel)
+        };
         let list = v_flex().flex_1().min_w_0().min_h_0().child(panel);
         let layout = div().flex().flex_1().min_h_0().child(list);
-        if !matches!(self.pull_requests_body(), Some(RepositoryPullRequestsBody::Linked(_))) {
+        if !linked {
             return layout;
         }
         let handle = self.split_handle(REPO_PR_DETAIL_SPLIT_HANDLE_ID, SplitSide::PullRequest, cx);

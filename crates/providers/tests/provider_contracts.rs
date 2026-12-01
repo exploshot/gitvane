@@ -1720,6 +1720,7 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
         comments: vec![DraftComment {
             path: "src/main.rs".into(),
             side: DiffSide::Modified,
+            start_line: None,
             line: 7,
             body: "note".into(),
         }],
@@ -1785,6 +1786,7 @@ async fn ghes_fork_pr_diff_review_checks_and_submission_use_documented_paths() {
         comments: vec![DraftComment {
             path: "src/main.rs".into(),
             side: DiffSide::Modified,
+            start_line: None,
             line: 1,
             body: "note".into(),
         }],
@@ -2597,6 +2599,7 @@ fn gitlab_renamed_inline_note() -> GitlabDraftNote {
     let comment = DraftComment {
         path: "src/new.rs".into(),
         side: DiffSide::Modified,
+        start_line: None,
         line: 7,
         body: "note".into(),
     };

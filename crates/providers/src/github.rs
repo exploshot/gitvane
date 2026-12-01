@@ -796,12 +796,30 @@ impl GithubAdapter {
             ReviewVerdict::Commented => "COMMENT",
             _ => return Err(wire::rejected("review verdict")),
         };
-        let comments = draft.comments.iter().map(|comment| {
-            if comment.line == 0 { return Err(wire::rejected("comment line")); }
-            let path = wire::repository_relative_path(&comment.path, "comment path")?;
-            Ok(json!({"path":path, "body":comment.body, "line":comment.line,
-                "side":match comment.side { DiffSide::Original => "LEFT", DiffSide::Modified => "RIGHT" }}))
-        }).collect::<Result<Vec<_>>>()?;
+        let comments = draft
+            .comments
+            .iter()
+            .map(|comment| {
+                if comment.line == 0 {
+                    return Err(wire::rejected("comment line"));
+                }
+                let path = wire::repository_relative_path(&comment.path, "comment path")?;
+                let side = match comment.side {
+                    DiffSide::Original => "LEFT",
+                    DiffSide::Modified => "RIGHT",
+                };
+                let mut payload =
+                    json!({"path":path, "body":comment.body, "line":comment.line, "side":side});
+                if let Some(start_line) = comment.start_line {
+                    if start_line == 0 || start_line >= comment.line {
+                        return Err(wire::rejected("comment range"));
+                    }
+                    payload["start_line"] = json!(start_line);
+                    payload["start_side"] = json!(side);
+                }
+                Ok(payload)
+            })
+            .collect::<Result<Vec<_>>>()?;
         let mut path = self.repository_path(repository).await?;
         path.extend(["pulls".into(), positive_number(number)?, "reviews".into()]);
         let outcome = self.client.post(&borrow_path(&path),

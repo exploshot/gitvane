@@ -85,7 +85,7 @@ impl RepositoryView {
             cx.notify();
             return;
         }
-        let working = self.runtime.issue_preview(self.path.clone(), key.clone());
+        let working = self.runtime.issue_preview(self.path.clone(), key.clone(), None);
         self.spawn_tracked(
             copy::ISSUE_PILL_JOB,
             working,

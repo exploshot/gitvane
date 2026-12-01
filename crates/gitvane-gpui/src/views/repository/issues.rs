@@ -21,7 +21,8 @@ use crate::element_ids::{
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable, near_end,
+    CardKey, IssueTarget, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable,
+    near_end,
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
@@ -64,8 +65,8 @@ impl RepositoryView {
             }
             IssuesAction::SelectIssue(index) => {
                 self.issue_card.dismiss();
-                if let Some((generation, issue_id)) = self.issues.select(index) {
-                    self.load_issue_description(generation, issue_id, cx);
+                if let Some((generation, target)) = self.issues.select(index) {
+                    self.load_issue_description(generation, target, cx);
                 }
             }
             IssuesAction::CloseDetail => self.issues.deselect(),
@@ -230,7 +231,6 @@ impl RepositoryView {
                     view.provider_read_failed(generation, copy::PROVIDER_LINK_FAILURE, &error, cx);
                 }
             }
-            cx.notify();
         });
     }
 
@@ -250,22 +250,20 @@ impl RepositoryView {
             copy::JOB_LOADING_PROVIDER_ISSUES,
             reading,
             cx,
-            move |view, outcome, cx| {
-                match outcome {
-                    Ok(page) => {
+            move |view, outcome, cx| match outcome {
+                Ok(page) => {
+                    let repeated =
                         view.issues.apply_provider(generation, Some((repository, page)), appended);
-                        if view.issues.take_cursor_repeated() {
-                            view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
-                        }
+                    if repeated {
+                        view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
                     }
-                    Err(error) => view.provider_read_failed(
-                        generation,
-                        copy::ISSUES_PROVIDER_LOAD_FAILED,
-                        &error,
-                        cx,
-                    ),
                 }
-                cx.notify();
+                Err(error) => view.provider_read_failed(
+                    generation,
+                    copy::ISSUES_PROVIDER_LOAD_FAILED,
+                    &error,
+                    cx,
+                ),
             },
         );
     }
@@ -304,7 +302,6 @@ impl RepositoryView {
                     }
                 }
             }
-            cx.notify();
         });
     }
 
@@ -333,10 +330,14 @@ impl RepositoryView {
     fn load_issue_description(
         &mut self,
         generation: u64,
-        issue_id: String,
+        target: IssueTarget,
         cx: &mut Context<Self>,
     ) {
-        let working = self.runtime.issue_preview(self.path.clone(), issue_id);
+        let working = self.runtime.issue_preview(
+            self.path.clone(),
+            target.issue_id,
+            Some(target.connection_id),
+        );
         self.spawn_tracked(copy::ISSUE_DESCRIPTION_JOB, working, cx, move |view, outcome, cx| {
             let (text, refusal) = match &outcome {
                 Ok(TrackerIssueOutcome::Found { issue }) => {
@@ -354,7 +355,6 @@ impl RepositoryView {
                     _ => {}
                 }
             }
-            cx.notify();
         });
     }
 
@@ -373,7 +373,6 @@ impl RepositoryView {
                 Ok(value) => on_done(view, value, cx),
                 Err(error) => view.report_operation_error(failure, &error, cx),
             }
-            cx.notify();
         });
     }
 

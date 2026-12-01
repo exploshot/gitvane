@@ -93,29 +93,25 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
 fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div> {
     let palette = theme::palette();
     let selector = uncommitted_open_selector(path);
-    hover_reveal(
-        pressable(
-            div()
-                .debug_selector(move || selector)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(theme::GRAPH_WIP_OPEN_GAP_PX))
-                .text_size(px(theme::GRAPH_WIP_TEXT_PX))
-                .text_color(rgb(palette.accent))
-                .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
-                .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
-            uncommitted_open_id(path),
-            true,
-            move |event, window, cx| {
-                cx.stop_propagation();
-                if !pending {
-                    on_open(event, window, cx)
-                }
-            },
-        ),
-        OPEN_GROUP,
-        false,
+    pressable(
+        hover_reveal(div(), OPEN_GROUP, false)
+            .debug_selector(move || selector)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(theme::GRAPH_WIP_OPEN_GAP_PX))
+            .text_size(px(theme::GRAPH_WIP_TEXT_PX))
+            .text_color(rgb(palette.accent))
+            .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
+            .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
+        uncommitted_open_id(path),
+        true,
+        move |event, window, cx| {
+            cx.stop_propagation();
+            if !pending {
+                on_open(event, window, cx)
+            }
+        },
     )
     .when(pending, |button| {
         button

@@ -356,8 +356,6 @@ fn a_repeated_provider_cursor_is_reported_once_and_stops_provider_paging() {
     let Some((generation, Some(_))) = model.next_provider_page() else {
         panic!("expected a continuation page");
     };
-    model.apply_provider(generation, provider_batch(&[2], Some("same")), true);
-    assert!(model.take_cursor_repeated());
-    assert!(!model.take_cursor_repeated());
+    assert!(model.apply_provider(generation, provider_batch(&[2], Some("same")), true));
     assert!(model.next_provider_page().is_none());
 }

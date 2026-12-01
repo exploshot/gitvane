@@ -262,15 +262,9 @@ impl Paging {
         self.busy || self.failed || self.cancelled
     }
 
-    fn reset(&mut self) -> u64 {
-        (self.busy, self.failed, self.cancelled) = (false, false, false);
+    fn reset(&mut self, busy: bool) -> u64 {
+        (self.busy, self.failed, self.cancelled) = (busy, false, false);
         self.gate.begin()
-    }
-
-    fn start(&mut self) -> u64 {
-        let generation = self.reset();
-        self.busy = true;
-        generation
     }
 
     fn settle(&mut self, generation: u64, cancelled: bool) -> bool {
@@ -377,7 +371,6 @@ pub struct IssuesModel {
     provider_paging: Paging,
     provider_failure_reported: bool,
     unavailable: bool,
-    cursor_repeated: bool,
     provider_seen: BTreeSet<String>,
     tracker_sent: BTreeSet<IssueSource>,
     stale_reported: bool,
@@ -432,25 +425,23 @@ fn source_failure_line(failure: &SourceFailure, connections: &[TrackerConnection
     format!("{source}: {reason}")
 }
 
-fn joined(lines: impl Iterator<Item = String>) -> Option<String> {
-    let lines: BTreeSet<String> = lines.collect();
-    (!lines.is_empty())
-        .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
-}
-
 pub fn failure_detail(
     failures: &[SourceFailure],
     connections: &[TrackerConnection],
 ) -> Option<String> {
-    joined(failures.iter().map(|failure| source_failure_line(failure, connections)))
+    let lines: BTreeSet<String> =
+        failures.iter().map(|failure| source_failure_line(failure, connections)).collect();
+    (!lines.is_empty())
+        .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
 }
 
 pub(super) fn lookup_failure_detail(failures: &[TrackerProjectLookupFailure]) -> Option<String> {
-    joined(
-        failures
-            .iter()
-            .map(|failure| format!("{}: {}", failure.project_key, failure_line(&failure.reason))),
-    )
+    let lines: BTreeSet<String> = failures
+        .iter()
+        .map(|failure| format!("{}: {}", failure.project_key, failure_line(&failure.reason)))
+        .collect();
+    (!lines.is_empty())
+        .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
 }
 
 pub fn source_name(source: IssueOrigin) -> &'static str {
@@ -504,10 +495,8 @@ fn mentions(branch: &str, key: &str) -> bool {
 
 impl IssuesModel {
     pub fn close(&mut self) {
-        self.tracker_paging.reset();
-        self.provider_paging.reset();
-        self.description_loads.begin();
-        self.description = Description::Idle;
+        self.tracker_paging.reset(false);
+        self.provider_paging.reset(false);
         self.reset_paging_run();
     }
 
@@ -681,10 +670,6 @@ impl IssuesModel {
         })
     }
 
-    pub fn take_cursor_repeated(&mut self) -> bool {
-        std::mem::take(&mut self.cursor_repeated)
-    }
-
     pub fn next_provider_page(&mut self) -> Option<(u64, Option<String>)> {
         let ProviderListing::Linked(linked) = &self.provider else {
             return None;
@@ -695,7 +680,7 @@ impl IssuesModel {
     }
 
     fn start_provider(&mut self, cursor: Option<String>) -> (u64, Option<String>) {
-        (self.provider_paging.start(), cursor)
+        (self.provider_paging.reset(true), cursor)
     }
 
     pub fn set_provider_origin(&mut self, kind: ProviderKind) {
@@ -727,21 +712,20 @@ impl IssuesModel {
         generation: u64,
         outcome: Option<(ProviderRepository, ProviderIssuePage)>,
         appended: bool,
-    ) {
+    ) -> bool {
         if !self.provider_paging.gate.admits(generation) {
-            return;
+            return false;
         }
         self.provider_paging.busy = false;
         self.provider_failure_reported = false;
         let Some((repository, page)) = outcome else {
             self.provider = ProviderListing::Unlinked;
-            return;
+            return false;
         };
         let repeated = page
             .next_cursor
             .as_ref()
             .is_some_and(|cursor| !self.provider_seen.insert(cursor.clone()));
-        self.cursor_repeated |= repeated;
         let next = page.next_cursor.filter(|_| !repeated);
         let incoming =
             page.items.iter().map(|issue| ProviderEntry::new(&repository, issue)).collect();
@@ -751,6 +735,7 @@ impl IssuesModel {
         };
         append_new(&mut entries, incoming, |entry| entry.preview.issue_id.clone());
         self.provider = ProviderListing::Linked(ProviderIssues { repository, entries, next });
+        repeated
     }
 
     pub fn set_state(&mut self, state: IssueStateFilter) {
@@ -765,8 +750,8 @@ impl IssuesModel {
     pub fn begin_refresh(&mut self) -> u64 {
         self.provider_refresh = true;
         self.reset_paging_run();
-        self.provider_paging.reset();
-        self.tracker_paging.start()
+        self.provider_paging.reset(false);
+        self.tracker_paging.reset(true)
     }
 
     pub fn begin_more(&mut self) -> Option<(u64, IssueCursor)> {
@@ -774,7 +759,7 @@ impl IssuesModel {
             self.shown_cursor().map(|(source, offset)| (source.clone(), *offset)).collect();
         (self.tracker_shown() && !self.tracker_paging.blocked() && !cursor.is_empty()).then(|| {
             self.tracker_sent = cursor.keys().cloned().collect();
-            (self.tracker_paging.start(), cursor)
+            (self.tracker_paging.reset(true), cursor)
         })
     }
 
@@ -974,12 +959,14 @@ impl IssuesModel {
         Some(key_prefix(&self.prefix).map(|prefix| (connection.connection_id.clone(), prefix)))
     }
 
-    pub fn select(&mut self, index: usize) -> Option<(u64, String)> {
-        self.selected = self.target(index);
+    pub fn select(&mut self, index: usize) -> Option<(u64, IssueTarget)> {
+        let target = self.target(index);
+        let reopened = target == self.selected && !matches!(self.description, Description::Idle);
+        self.selected = target;
         self.transitions.clear();
         self.comment.clear();
         self.clear_pull_request();
-        self.describe()
+        if reopened { None } else { self.describe() }
     }
 
     pub fn deselect(&mut self) {
@@ -987,20 +974,15 @@ impl IssuesModel {
         self.describe();
     }
 
-    fn describe(&mut self) -> Option<(u64, String)> {
+    fn describe(&mut self) -> Option<(u64, IssueTarget)> {
         let generation = self.description_loads.begin();
-        let issue_id = self
-            .selected
-            .as_ref()
-            .filter(|target| {
-                self.origins().any(|(issue, origin)| {
-                    is_target(issue, target) && origin.is_some_and(|origin| !origin.provider())
-                })
+        let target = self.selected.clone().filter(|target| {
+            self.origins().any(|(issue, origin)| {
+                is_target(issue, target) && origin == Some(IssueOrigin::YouTrack)
             })
-            .map(|target| target.issue_id.clone());
-        self.description =
-            if issue_id.is_some() { Description::Loading } else { Description::Idle };
-        issue_id.map(|issue_id| (generation, issue_id))
+        });
+        self.description = if target.is_some() { Description::Loading } else { Description::Idle };
+        target.map(|target| (generation, target))
     }
 
     pub fn settle_description(&mut self, generation: u64, text: Option<String>) -> bool {

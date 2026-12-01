@@ -6,13 +6,8 @@ use crate::messages::needs_escape;
 use crate::theme;
 
 const ESCAPE: char = '\u{1b}';
-const BELL: char = '\u{7}';
 const CSI_INTRODUCER: char = '[';
-const OSC_INTRODUCER: char = ']';
-const STRING_TERMINATOR: char = '\\';
 const SGR_FINAL: char = 'm';
-const CSI_FINAL_RANGE: std::ops::RangeInclusive<char> = '@'..='~';
-const CSI_PARAMS_MAX_CHARS: usize = 64;
 const SGR_RESET: u16 = 0;
 const SGR_BOLD: u16 = 1;
 const SGR_DIM: u16 = 2;
@@ -184,34 +179,9 @@ fn foreground_tone(code: u16) -> Option<Option<CheckLogTone>> {
     FOREGROUND_TONES.get(usize::from(offset)).copied()
 }
 
-fn skip_operating_system_command(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) {
-    while let Some(character) = characters.next() {
-        let terminated = character == BELL
-            || (character == ESCAPE && characters.next_if_eq(&STRING_TERMINATOR).is_some());
-        if terminated {
-            return;
-        }
-    }
-}
-
-fn read_control_sequence(
-    characters: &mut std::iter::Peekable<std::str::Chars<'_>>,
-) -> (String, char) {
-    let mut params = String::new();
-    for character in characters.by_ref() {
-        if CSI_FINAL_RANGE.contains(&character) {
-            return (params, character);
-        }
-        if params.chars().count() < CSI_PARAMS_MAX_CHARS {
-            params.push(character);
-        }
-    }
-    (params, ESCAPE)
-}
-
 fn style(body: &str) -> Styler {
     let mut styler = Styler::new();
-    let mut characters = body.chars().peekable();
+    let mut characters = body.chars();
     while let Some(character) = characters.next() {
         if character != ESCAPE {
             styler.push(if needs_escape(character) { ' ' } else { character });
@@ -219,12 +189,10 @@ fn style(body: &str) -> Styler {
         }
         match characters.next() {
             Some(CSI_INTRODUCER) => {
-                let (params, final_byte) = read_control_sequence(&mut characters);
-                if final_byte == SGR_FINAL {
-                    styler.select_graphic_rendition(&params);
-                }
+                let params: String =
+                    characters.by_ref().take_while(|next| *next != SGR_FINAL).collect();
+                styler.select_graphic_rendition(&params);
             }
-            Some(OSC_INTRODUCER) => skip_operating_system_command(&mut characters),
             _ => {}
         }
     }

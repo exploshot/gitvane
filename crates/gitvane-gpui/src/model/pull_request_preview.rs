@@ -204,6 +204,7 @@ impl PreviewModel {
         self.number = None;
         self.body = None;
         self.busy = false;
+        self.reveal = false;
         self.sequence += 1;
     }
 

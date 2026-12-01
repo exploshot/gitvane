@@ -11,7 +11,7 @@ use gpui::{
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
-use crate::atoms::{HoverHandler, SearchInput, action_click, split_pane_handle};
+use crate::atoms::{SearchInput, action_click, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION,
@@ -28,7 +28,9 @@ use crate::model::{
     patch_download_name,
 };
 use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines, visible_rows};
-use crate::molecules::{CardReview, GapAction, hovercard_host, preview_runtime_hovercard};
+use crate::molecules::{
+    CardReview, GapAction, hovercard_host, keyed_hover, preview_runtime_hovercard,
+};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CloseAction, DiffViewer, FocusAction, HunkStepAction,
     LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
@@ -1261,26 +1263,26 @@ impl ReviewView {
         cx.notify();
     }
 
-    fn hover_preview_card(
-        &mut self,
-        key: &str,
-        entered: bool,
-        pointer: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        drive_hover_card(self, |view| &mut view.preview_card, key, (entered, pointer), None, cx);
+    fn preview_card_hover(cx: &mut Context<Self>) -> CardHover {
+        let entity = cx.entity();
+        Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+            entity.update(cx, |view, cx| {
+                drive_hover_card(
+                    view,
+                    |view| &mut view.preview_card,
+                    key,
+                    (entered, pointer),
+                    None,
+                    cx,
+                )
+            })
+        })
     }
 
     fn preview_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
         self.preview_card.open()?;
-        let hover = cx.entity();
+        let on_hover = keyed_hover(&Self::preview_card_hover(cx), REVIEW_PREVIEW_CARD_KEY);
         let install = cx.entity();
-        let on_hover: HoverHandler = Box::new(move |entered, window, cx| {
-            let pointer = window.mouse_position();
-            hover.update(cx, |view, cx| {
-                view.hover_preview_card(REVIEW_PREVIEW_CARD_KEY, *entered, pointer, cx)
-            })
-        });
         let panel = preview_runtime_hovercard(
             self.preview_runtime,
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -1615,12 +1617,7 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
-        let on_preview_hover: CardHover = {
-            let entity = entity.clone();
-            Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_preview_card(key, entered, pointer, cx))
-            })
-        };
+        let on_preview_hover = Self::preview_card_hover(cx);
         let install_dialog = self.install_confirm.then(|| {
             scrim_modal(discard_confirmation(
                 REVIEW_PREVIEW_INSTALL_CONFIRMATION,

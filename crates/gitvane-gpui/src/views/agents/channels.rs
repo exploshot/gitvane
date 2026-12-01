@@ -86,7 +86,7 @@ impl AgentsView {
             load_job(label).failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
             work,
             move |view, snapshot, cx| {
-                if view.channels.model.apply_bus(run, snapshot) {
+                if view.channels.model.bus.apply(view.channels.model.run, run, snapshot) {
                     view.channel_tab_opened(cx);
                 }
             },
@@ -111,7 +111,7 @@ impl AgentsView {
                 .failing(|view| view.channels.model.tooling.fail(view.selected_run_id())),
             work,
             move |view, snapshot, cx| {
-                if view.channels.model.apply_tooling(run, snapshot) {
+                if view.channels.model.tooling.apply(view.channels.model.run, run, snapshot) {
                     view.channel_tab_opened(cx);
                 }
             },

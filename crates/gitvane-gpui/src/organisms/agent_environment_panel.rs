@@ -7,7 +7,8 @@ use crate::element_ids::{
     AGENT_ENV_APPROVAL, AGENT_ENV_APPROVE_ID, AGENT_ENV_PANEL_SELECTOR, AGENT_ENV_PRUNE_ID,
     AGENT_ENV_REBUILD_ID, AGENT_ENV_REFRESH_ID,
 };
-use crate::model::{AgentEnvironmentModel, EnvironmentAction as Action, EnvironmentView};
+use crate::messages::escape_control;
+use crate::model::{AgentEnvironmentModel, EnvironmentAction as Action, host_rows};
 use crate::molecules::{
     centred_empty_state, inspector_field_row, inspector_mono_field_row, titled_section,
 };
@@ -41,25 +42,40 @@ fn badges(model: &AgentEnvironmentModel, approved: bool, on_action: &Handler) ->
 }
 
 pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handler) -> AnyElement {
-    let body = match model.environment_view() {
-        EnvironmentView::Waiting => div(),
-        EnvironmentView::NotConfigured => centred_empty_state(
+    let body = match model.environment.ready() {
+        None => div(),
+        Some((status, _)) if !status.configured => centred_empty_state(
             IconName::Info,
             copy::AGENT_ENV_NOT_CONFIGURED_TITLE,
             copy::AGENT_ENV_NOT_CONFIGURED,
             AGENT_ENV_PANEL_SELECTOR,
         ),
-        EnvironmentView::Ready { facts, hosts, approved } => v_flex()
-            .gap_2()
-            .children(
-                facts.into_iter().map(|(label, value)| inspector_field_row(label, value, None)),
-            )
-            .child(titled_section(
-                copy::AGENT_ENV_HOSTS_TITLE,
-                badges(model, approved, on_action),
-                hosts.into_iter().map(|(label, host)| inspector_mono_field_row(label, host)),
-                copy::AGENT_ENV_NO_HOSTS,
-            )),
+        Some((status, approval)) => {
+            let mut facts = vec![
+                (copy::AGENT_ENV_FACT_CACHED, copy::agent_env_yes_no(status.cached).to_owned()),
+                (copy::AGENT_ENV_FACT_ENTRIES, status.cache.entries.to_string()),
+                (copy::AGENT_ENV_FACT_SIZE, copy::consent_bytes(status.cache.bytes)),
+            ];
+            if let Some(key) = &status.snapshot_key {
+                facts.insert(0, (copy::AGENT_ENV_FACT_SNAPSHOT, escape_control(key)));
+            }
+            if let Some(digest) = &approval.host_set_digest {
+                facts.push((copy::AGENT_ENV_FACT_DIGEST, escape_control(digest)));
+            }
+            v_flex()
+                .gap_2()
+                .children(
+                    facts.into_iter().map(|(label, value)| inspector_field_row(label, value, None)),
+                )
+                .child(titled_section(
+                    copy::AGENT_ENV_HOSTS_TITLE,
+                    badges(model, approval.approved, on_action),
+                    host_rows(approval)
+                        .into_iter()
+                        .map(|(label, host)| inspector_mono_field_row(label, host)),
+                    copy::AGENT_ENV_NO_HOSTS,
+                ))
+        }
     };
     v_flex()
         .debug_selector(|| AGENT_ENV_PANEL_SELECTOR.to_owned())

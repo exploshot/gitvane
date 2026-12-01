@@ -21,15 +21,6 @@ pub enum EnvironmentAction {
     DismissApproval,
 }
 
-type Rows = Vec<(&'static str, String)>;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EnvironmentView {
-    Waiting,
-    NotConfigured,
-    Ready { facts: Rows, hosts: Rows, approved: bool },
-}
-
 #[derive(Debug, Default)]
 pub struct AgentEnvironmentModel {
     pub environment: PanelGate<(AgentEnvironmentStatus, AgentHostApprovalStatus), ()>,
@@ -38,7 +29,7 @@ pub struct AgentEnvironmentModel {
     approving: bool,
 }
 
-fn host_rows(approval: &AgentHostApprovalStatus) -> Rows {
+pub fn host_rows(approval: &AgentHostApprovalStatus) -> Vec<(&'static str, String)> {
     let rows = |label, hosts: &[String]| {
         hosts.iter().map(|host| (label, escape_control(host))).collect::<Vec<_>>()
     };
@@ -115,27 +106,5 @@ impl AgentEnvironmentModel {
             subject,
         };
         Some((text, ConsequenceView { lines, ..ConsequenceView::none() }))
-    }
-
-    pub fn environment_view(&self) -> EnvironmentView {
-        match self.environment.ready() {
-            None => EnvironmentView::Waiting,
-            Some((status, _)) if !status.configured => EnvironmentView::NotConfigured,
-            Some((status, approval)) => {
-                let mut facts = vec![
-                    (copy::AGENT_ENV_FACT_CACHED, copy::agent_env_yes_no(status.cached).to_owned()),
-                    (copy::AGENT_ENV_FACT_ENTRIES, status.cache.entries.to_string()),
-                    (copy::AGENT_ENV_FACT_SIZE, copy::consent_bytes(status.cache.bytes)),
-                ];
-                if let Some(key) = &status.snapshot_key {
-                    facts.insert(0, (copy::AGENT_ENV_FACT_SNAPSHOT, escape_control(key)));
-                }
-                if let Some(digest) = &approval.host_set_digest {
-                    facts.push((copy::AGENT_ENV_FACT_DIGEST, escape_control(digest)));
-                }
-                let (hosts, approved) = (host_rows(approval), approval.approved);
-                EnvironmentView::Ready { facts, hosts, approved }
-            }
-        }
     }
 }

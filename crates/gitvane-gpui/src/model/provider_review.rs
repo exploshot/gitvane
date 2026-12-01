@@ -620,13 +620,12 @@ impl ProviderReviewModel {
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
-        let reported = |kinds: &[ProviderReviewDiagnosticKind]| {
-            detail.diagnostics.iter().any(|diagnostic| kinds.contains(&diagnostic.kind))
-        };
-        self.checks_unavailable = reported(&[
-            ProviderReviewDiagnosticKind::Checks,
-            ProviderReviewDiagnosticKind::Statuses,
-        ]);
+        self.checks_unavailable = detail.diagnostics.iter().any(|diagnostic| {
+            matches!(
+                diagnostic.kind,
+                ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses
+            )
+        });
         self.checks = checks;
         self.files_unavailable = detail
             .diagnostics

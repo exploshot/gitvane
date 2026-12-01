@@ -178,6 +178,7 @@ pub struct PreviewModel {
     busy: bool,
     sequence: u64,
     requested: Option<u64>,
+    reveal: bool,
 }
 
 impl PreviewModel {
@@ -208,6 +209,12 @@ impl PreviewModel {
 
     pub fn request(&mut self, number: u64) {
         self.requested = Some(number);
+        self.reveal = true;
+    }
+
+    pub fn take_reveal(&mut self) -> bool {
+        let reveal = std::mem::take(&mut self.reveal);
+        reveal && self.opened().is_some()
     }
 
     pub fn take_requested(&mut self) -> Option<u64> {

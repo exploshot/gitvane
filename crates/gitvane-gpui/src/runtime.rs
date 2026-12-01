@@ -144,8 +144,8 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest,
-    PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RepositoryData,
-    ReviewMarksSnapshot, StackOutcome, StackPlan,
+    PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
+    RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
@@ -1399,13 +1399,19 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn preview_guest_available(&self) -> RuntimeFuture<bool> {
+    pub fn preview_guest_available(&self) -> RuntimeFuture<PreviewRuntimeState> {
         let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             match host?.service(&dashboard)? {
-                Some(service) => preview_host::guest_available(service).await,
-                None => Ok(false),
+                Some(service) => preview_host::guest_available(service).await.map(|available| {
+                    if available {
+                        PreviewRuntimeState::Available
+                    } else {
+                        PreviewRuntimeState::Missing
+                    }
+                }),
+                None => Ok(PreviewRuntimeState::UnavailableInBuild),
             }
         })
     }

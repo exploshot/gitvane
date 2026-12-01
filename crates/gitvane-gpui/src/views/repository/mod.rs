@@ -193,6 +193,7 @@ pub enum RepositoryEvent {
     OpenAccountSettings,
     PrepareAgentFlow(RunDraft),
     OpenReview(ReviewTarget),
+    PreviewOpened,
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,
 }

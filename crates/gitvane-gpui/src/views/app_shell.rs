@@ -622,9 +622,14 @@ impl AppShell {
             });
         };
         if self.tabs.get(index).is_some_and(|tab| tab.view().is_none()) {
+            let previous = self.tabs.active_index();
             self.open_repository(path, cx);
+            if let Some(previous) = previous
+                && self.tabs.activate(previous)
+            {
+                self.tab_changed(cx);
+            }
         }
-        self.select_tab(index, cx);
         if let Some(view) = self.tabs.get(index).and_then(OpenRepository::view).cloned() {
             view.update(cx, |view, cx| view.open_preview(number, cx));
         }
@@ -723,6 +728,16 @@ impl AppShell {
             });
         if let Some(index) = index {
             self.close_tab(index, cx);
+        }
+    }
+
+    fn reveal_preview(&mut self, view: EntityId, cx: &mut Context<Self>) {
+        let index =
+            self.tabs.tabs().iter().position(|open| {
+                open.view().is_some_and(|candidate| candidate.entity_id() == view)
+            });
+        if let Some(index) = index {
+            self.select_tab(index, cx);
         }
     }
 
@@ -1534,6 +1549,7 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            RepositoryEvent::PreviewOpened => this.reveal_preview(view.entity_id(), cx),
             RepositoryEvent::OpenSavedPullRequestView(id) => this
                 .update_pull_requests(cx, |panel, cx| {
                     panel.saved_action(SavedAction::Apply(SavedKind::View, id.clone()), cx)

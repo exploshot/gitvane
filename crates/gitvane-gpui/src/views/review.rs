@@ -1227,8 +1227,7 @@ impl ReviewView {
         self.spawn_tracked(copy::JOB_PROBING_PREVIEW_RUNTIME, probing, cx, |view, outcome, cx| {
             view.preview_card.dismiss();
             view.preview_runtime = match outcome {
-                Ok(true) => PreviewRuntimeState::Available,
-                Ok(false) => PreviewRuntimeState::Missing,
+                Ok(state) => state,
                 Err(error) => {
                     view.report(copy::REVIEW_PREVIEW_PROBE_FAILED, &error, cx);
                     PreviewRuntimeState::Missing
@@ -1282,7 +1281,7 @@ impl ReviewView {
             })
         });
         let panel = preview_runtime_hovercard(
-            self.preview_runtime == PreviewRuntimeState::Installing,
+            self.preview_runtime,
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 install.update(cx, |view, cx| {
                     view.preview_card.dismiss();

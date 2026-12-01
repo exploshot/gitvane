@@ -154,7 +154,6 @@ impl RepositoryView {
 
     pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
         self.repository_pull_requests.preview_mut().request(number);
-        self.show_subview(RepositorySubview::PullRequests, cx);
         self.start_requested_preview(cx);
     }
 

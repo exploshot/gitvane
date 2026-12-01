@@ -28,14 +28,6 @@ impl RunsJob {
         Self { failed: Some(failed), ..self }
     }
 
-    pub fn refreshing(label: Option<&'static str>) -> Self {
-        Self::new(label, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_METRICS_GROUP)
-    }
-
-    pub fn reloading(self) -> Self {
-        Self { reload: true, ..self }
-    }
-
     pub fn flow(label: &'static str, failure: &'static str, group: &'static str) -> Self {
         Self { flow: true, ..Self::new(Some(label), failure, group) }
     }

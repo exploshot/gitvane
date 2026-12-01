@@ -261,7 +261,7 @@ impl AgentsView {
             Ok((page, metrics, leases, stats))
         });
         self.runs_job(
-            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUNS)).reloading(),
+            RunsJob { reload: true, ..RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUNS)) },
             work,
             move |view, (page, metrics, leases, stats), cx| {
                 view.dismiss_run_load_failures(cx);
@@ -288,7 +288,7 @@ impl AgentsView {
         let work = self.runs_backend.metrics(key, run_ids);
         let ticket = self.runs.next_metrics_ticket();
         self.runs_job(
-            RunsJob::refreshing(None),
+            RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_METRICS_GROUP),
             work,
             move |view, metrics, _| view.runs.merge_metrics(ticket, metrics),
             cx,
@@ -1119,63 +1119,53 @@ impl Render for AgentsView {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             );
         let row = || div().flex().size_full();
+        let pane = |row: Div| div().flex_1().min_h_0().child(row);
         let body = match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
                 let mut panels = self.channel_panels(window, cx);
                 panels.extend(self.environment_panels(cx));
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        row()
-                            .child(agent_run_list(&self.runs, &on_run_action, &run_search, width))
-                            .child(split_gutter(Some(rail_handle)))
-                            .child(agent_run_inspector(
-                                &self.runs,
-                                now,
-                                &self.console_scroll,
-                                &on_run_action,
-                                panels,
-                            )),
-                    )
-                    .children(agent_run_confirmation(&self.runs, &on_run_action))
-                    .children(agent_task_dialog(
-                        self.task.as_ref().zip(self.repository.as_deref()),
-                        &self.task_focus,
-                        &on_run_action,
-                    ))
-                    .children(self.environment_confirmation(cx))
+                pane(
+                    row()
+                        .child(agent_run_list(&self.runs, &on_run_action, &run_search, width))
+                        .child(split_gutter(Some(rail_handle)))
+                        .child(agent_run_inspector(
+                            &self.runs,
+                            now,
+                            &self.console_scroll,
+                            &on_run_action,
+                            panels,
+                        )),
+                )
+                .children(agent_run_confirmation(&self.runs, &on_run_action))
+                .children(agent_task_dialog(
+                    self.task.as_ref().zip(self.repository.as_deref()),
+                    &self.task_focus,
+                    &on_run_action,
+                ))
+                .children(self.environment_confirmation(cx))
             }
-            AgentsMode::Map => div().flex_1().min_h_0().child(row().child(self.map_surface(cx))),
-            AgentsMode::Metrics => div()
-                .flex_1()
-                .min_h_0()
-                .child(row().child(agent_metrics(&metrics_view(&self.runs)))),
+            AgentsMode::Map => pane(row().child(self.map_surface(cx))),
+            AgentsMode::Metrics => pane(row().child(agent_metrics(&metrics_view(&self.runs)))),
             AgentsMode::Flows => {
                 let panel = flow_side_panel(&self.model, now, &on_action);
                 let panel_handle = (panel.is_some()
                     && !self.model.panes().inspector().is_collapsed())
                 .then(|| self.split(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        row()
-                            .child(flow_rail(&self.model, now, &flow_search, &on_action))
-                            .child(split_gutter(Some(rail_handle)))
-                            .child(flow_workspace(&self.model, now, &designer, &on_action))
-                            .children(
-                                panel
-                                    .map(|panel| {
-                                        [split_gutter(panel_handle), panel.into_any_element()]
-                                    })
-                                    .into_iter()
-                                    .flatten(),
-                            ),
-                    )
-                    .children(flow_run_dialog(&self.model, &on_action))
-                    .children(flow_decision_confirmation(&self.model, &on_action))
+                pane(
+                    row()
+                        .child(flow_rail(&self.model, now, &flow_search, &on_action))
+                        .child(split_gutter(Some(rail_handle)))
+                        .child(flow_workspace(&self.model, now, &designer, &on_action))
+                        .children(
+                            panel
+                                .map(|panel| [split_gutter(panel_handle), panel.into_any_element()])
+                                .into_iter()
+                                .flatten(),
+                        ),
+                )
+                .children(flow_run_dialog(&self.model, &on_action))
+                .children(flow_decision_confirmation(&self.model, &on_action))
             }
         };
         layout.child(agent_mode_header(&self.runs, &on_run_action)).child(body)

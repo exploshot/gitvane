@@ -40,6 +40,7 @@ pub const REVIEW_SIDE_TAB_ANALYSIS: &str = "Analysis";
 pub const REVIEW_ANALYSIS_INTENT: &str = "Intent";
 pub const REVIEW_ANALYSIS_GROUPS: &str = "Change groups";
 pub const REVIEW_ANALYSIS_EMPTY: &str = "No review analysis is stored for this pull request";
+pub const REVIEW_GROUP_FILE_UNLOADED: &str = "Not loaded";
 pub const REVIEW_STACK_TITLE: &str = "Stack";
 pub const REVIEW_STACK_CURRENT: &str = "This review";
 pub const REVIEW_STACK_UNBOUND: &str = "No pull request";

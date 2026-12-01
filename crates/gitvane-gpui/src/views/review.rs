@@ -30,7 +30,7 @@ use crate::model::{
     canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
     sync_outcome,
 };
-use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, FileEntry, LineAnchor};
+use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile, LineAnchor};
 use crate::molecules::{
     CardReview, GapAction, ThreadAction, ThreadIntent, hovercard_host, keyed_hover,
     preview_runtime_hovercard,
@@ -1912,11 +1912,11 @@ impl Render for ReviewView {
         let target = self.model.target();
         let verdicts = ReviewVerdict::ALL
             .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
-        let group_files: Vec<(usize, &FileEntry)> = self
+        let group_files: Vec<GroupFile<'_>> = self
             .analysis
             .iter()
             .flat_map(|analysis| analysis.selected_paths())
-            .filter_map(|path| self.model.file_with_path(path))
+            .map(|path| self.model.group_file(path))
             .collect();
         let form = self.model.form();
         let dialog_props = match (&self.thread_compose, self.drafts.composer(), form.verdict()) {

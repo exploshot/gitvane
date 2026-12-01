@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use shared_types::stack::{Stack, StackNode};
 use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
@@ -14,24 +14,22 @@ pub struct ReviewGroupRow {
     pub order: u32,
     pub title: String,
     pub why: String,
-    pub file_ids: Vec<String>,
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReviewGroups {
-    rows: Vec<ReviewGroupRow>,
-    paths: HashMap<String, String>,
+    rows: BTreeMap<u32, ReviewGroupRow>,
 }
 
 impl ReviewGroups {
     pub fn absorb(&mut self, page: &ReviewAnalysisPage) {
-        self.rows.push(ReviewGroupRow {
+        self.rows.entry(page.ordinal).or_insert_with(|| ReviewGroupRow {
             order: page.ordinal.saturating_add(1),
             title: page.stack.title.clone(),
             why: page.stack.explanation.clone(),
-            file_ids: page.stack.file_ids.clone(),
+            paths: page.files.iter().map(|file| file.path.clone()).collect(),
         });
-        self.paths.extend(page.files.iter().map(|file| (file.id.clone(), file.path.clone())));
     }
 }
 
@@ -41,24 +39,21 @@ pub struct ReviewIntent {
     pub summary: String,
     pub confidence: Option<u8>,
     pub groups: Vec<ReviewGroupRow>,
-    paths: HashMap<String, String>,
     selected_group: Option<usize>,
     pub all_groups: bool,
 }
 
 impl ReviewIntent {
     pub fn from_manifest(manifest: &ReviewAnalysisManifest, groups: ReviewGroups) -> Self {
-        let ReviewGroups { mut rows, paths } = groups;
-        rows.sort_by_key(|row| row.order);
+        let groups: Vec<ReviewGroupRow> = groups.rows.into_values().collect();
         Self {
             intent: manifest.intent.clone(),
             summary: manifest.summary.clone(),
             confidence: manifest
                 .confidence
                 .map(|confidence| (confidence * PERCENT_SCALE).round() as u8),
-            groups: rows,
-            paths,
-            selected_group: None,
+            selected_group: (!groups.is_empty()).then_some(0),
+            groups,
             all_groups: false,
         }
     }
@@ -93,8 +88,7 @@ impl ReviewIntent {
         self.selected_group
             .and_then(|index| self.groups.get(index))
             .into_iter()
-            .flat_map(|group| group.file_ids.iter())
-            .filter_map(|id| self.paths.get(id))
+            .flat_map(|group| group.paths.iter())
             .map(String::as_str)
     }
 }

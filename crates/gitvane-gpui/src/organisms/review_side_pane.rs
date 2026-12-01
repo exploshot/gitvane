@@ -18,7 +18,7 @@ use crate::element_ids::{
     review_pending_recovery_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, FileEntry,
+    AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, GroupFile,
     OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewGroupRow,
     ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
     ReviewThreadsStatus, ThreadUi,
@@ -45,7 +45,7 @@ pub struct ReviewSide<'a> {
     pub pending_phase: DraftPhase,
     pub pending_controls: PendingControls,
     pub analysis: Option<&'a ReviewIntent>,
-    pub group_files: &'a [(usize, &'a FileEntry)],
+    pub group_files: &'a [GroupFile<'a>],
     pub selected_file: Option<usize>,
     pub analysis_state: &'a AnalysisState,
     pub stack: &'a ReviewStackNav,
@@ -327,8 +327,8 @@ fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<Any
     props
         .group_files
         .iter()
-        .map(|(index, entry)| {
-            div()
+        .map(|file| match file {
+            GroupFile::Loaded(index, entry) => div()
                 .h(px(theme::REF_ROW_HEIGHT_PX))
                 .child(changed_file_row(
                     review_group_file_id(*index),
@@ -339,7 +339,17 @@ fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<Any
                     None,
                     action_click(on_action, ReviewAction::SelectFile(*index)),
                 ))
-                .into_any_element()
+                .into_any_element(),
+            GroupFile::Unloaded(path) => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(theme::REF_ROW_HEIGHT_PX))
+                .px(px(theme::PANEL_PADDING_X_PX))
+                .text_sm()
+                .child(div().flex_1().min_w_0().truncate().child(SharedString::from(*path)))
+                .child(meta_text(copy::REVIEW_GROUP_FILE_UNLOADED))
+                .into_any_element(),
         })
         .collect()
 }
@@ -371,7 +381,7 @@ fn group_card(
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(SharedString::from(group.title.clone())),
                 )
-                .child(meta_text(copy::changed_files(group.file_ids.len()))),
+                .child(meta_text(copy::changed_files(group.paths.len()))),
         )
         .child(meta_text(SharedString::from(group.why.clone())));
     v_flex()

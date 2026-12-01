@@ -2423,11 +2423,9 @@ pub fn constellation_location_id(index: usize) -> SharedString {
     format!("{CONSTELLATION_LOCATION_PREFIX}-{index}").into()
 }
 
-pub const CONSTELLATION_CLIP_PREFIX: &str = "constellation-clip";
-
-pub fn constellation_clip_id(index: usize, line: usize) -> SharedString {
-    format!("{CONSTELLATION_CLIP_PREFIX}-{index}-{line}").into()
-}
+pub const CONSTELLATION_RESIZE_PREFIXES: [&str; 3] =
+    ["constellation-resize-right", "constellation-resize-bottom", "constellation-resize-corner"];
+pub const CONSTELLATION_CODE_PREFIX: &str = "constellation-code";
 
 pub fn constellation_title_id(index: usize) -> SharedString {
     format!("{CONSTELLATION_TITLE_PREFIX}-{index}").into()

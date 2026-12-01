@@ -41,7 +41,7 @@ pub use button::{
 pub use count_badge::count_badge;
 pub use diff_line::{
     LineDecoration, TokenHover, decorated_diff_line, diff_line, gutter_background, line_background,
-    line_bar, line_foreground, wrapped_diff_line,
+    line_bar, line_foreground, scrolling_diff_line,
 };
 pub use icon::{
     IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,

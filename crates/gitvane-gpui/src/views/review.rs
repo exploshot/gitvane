@@ -23,7 +23,7 @@ use crate::model::{
     ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
     canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
 };
-use crate::model::{CardNote, CardRows, LineAnchor, RowedLine, rowed_lines, visible_rows};
+use crate::model::{CardNote, CardRows, LineAnchor};
 use crate::molecules::{CardReview, GapAction};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CheckLogModal, CloseAction, DiffViewer, FocusAction,
@@ -39,7 +39,7 @@ use crate::views::spawn_ci_insights;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::ProviderRepository;
-use shared_types::{ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
+use shared_types::{DiffLine, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, watch};
 
 pub enum ReviewEvent {
@@ -903,6 +903,10 @@ impl ReviewView {
             CanvasAction::ToggleReviewed(unit) => self.toggle_card_reviewed(unit, cx),
             CanvasAction::RevealNotes(unit) => self.constellation.reveal_notes(unit),
             CanvasAction::Comment { unit, line } => self.comment_on_card(unit, line, cx),
+            CanvasAction::Resize { unit, edge, at } => {
+                self.constellation.begin_resize(unit, edge, at)
+            }
+            CanvasAction::ResetSize(unit) => self.constellation.reset_card_size(unit),
             CanvasAction::Delete => {}
         }
         cx.notify();
@@ -1610,7 +1614,7 @@ impl Render for ReviewView {
             })
         };
         let (level, selected) = (self.constellation.level(), self.constellation.selected());
-        let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, Vec<RowedLine>>) = self
+        let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, Vec<DiffLine>>) = self
             .constellation
             .constellation()
             .map(|constellation| {
@@ -1620,11 +1624,11 @@ impl Render for ReviewView {
                     .enumerate()
                     .filter(|(unit, _)| constellation.detailed(*unit, level, selected))
                     .filter_map(|(unit, node)| {
-                        let lines = rowed_lines(self.model.hunk_lines(&node.path, node.lines)?);
-                        let rows = lines.iter().map(|rowed| rowed.rows).collect();
+                        let lines = self.model.hunk_lines(&node.path, node.lines)?;
                         let notes = self.card_notes(node);
                         let first_note_row = first_note_row(&lines, &notes);
-                        let rows = CardRows { rows, notes: notes.len(), first_note_row };
+                        let rows =
+                            CardRows { lines: lines.len(), notes: notes.len(), first_note_row };
                         Some(((unit, rows), (unit, lines)))
                     })
                     .collect::<Vec<_>>()
@@ -1742,15 +1746,11 @@ impl Render for ReviewView {
     }
 }
 
-fn first_note_row(lines: &[RowedLine], notes: &[CardNote]) -> usize {
-    let mut offset = 0;
-    for rowed in lines {
-        let anchored =
-            notes.iter().any(|note| rowed.line.new_lineno.map(i64::from) == Some(note.line));
-        if anchored {
+fn first_note_row(lines: &[DiffLine], notes: &[CardNote]) -> usize {
+    for (offset, line) in lines.iter().enumerate() {
+        if notes.iter().any(|note| line.new_lineno.map(i64::from) == Some(note.line)) {
             return offset;
         }
-        offset += visible_rows(rowed.rows);
     }
-    offset
+    lines.len()
 }

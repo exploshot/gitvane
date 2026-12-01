@@ -429,19 +429,25 @@ fn is_key_name(name: &str) -> bool {
 }
 
 fn value_pieces(raw: &str) -> Vec<(String, Range<usize>)> {
-    let mut offset = 0;
-    let mut pieces = Vec::new();
-    let raws: Vec<&str> =
-        if raw.starts_with(QUOTE) { vec![raw] } else { raw.split(VALUE_SEPARATOR).collect() };
-    for piece in raws {
-        let start = offset + piece.len() - piece.trim_start_matches(QUOTE).len();
-        let trimmed = piece.trim_matches(QUOTE);
-        if !trimmed.is_empty() {
-            pieces.push((trimmed.to_lowercase(), start..start + trimmed.len()));
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+    for (index, ch) in raw.char_indices() {
+        if ch == QUOTE {
+            quoted = !quoted;
+        } else if ch == VALUE_SEPARATOR && !quoted {
+            ranges.push(start..index);
+            start = index + VALUE_SEPARATOR.len_utf8();
         }
-        offset += piece.len() + VALUE_SEPARATOR.len_utf8();
     }
-    pieces
+    ranges.push(start..raw.len());
+    ranges
+        .into_iter()
+        .filter_map(|range| {
+            let value = raw.get(range.clone())?.trim_matches(QUOTE);
+            (!value.is_empty()).then(|| (value.to_lowercase(), range))
+        })
+        .collect()
 }
 
 fn edit_distance(left: &str, right: &str) -> Option<usize> {
@@ -975,24 +981,23 @@ fn labelled_candidates(option: FacetKey, rows: &[&PullRequestRowView]) -> Vec<(S
     }
 }
 
-fn token_value(value: &str) -> String {
-    if is_plain_value(value) { value.to_owned() } else { format!("{QUOTE}{value}{QUOTE}") }
-}
-
 fn without_value(input: &str, term: &QueryTerm, value: &str) -> Option<String> {
-    let mut remaining: Vec<&str> =
-        term.values.iter().map(String::as_str).filter(|held| *held != value).collect();
-    remaining.sort_by_key(|held| !is_plain_value(held));
+    if term.text.chars().count() > MAX_TOKEN_CHARS {
+        return None;
+    }
+    let first = term.value_spans.first()?;
+    let prefix = input.get(term.span.start..first.start)?;
+    let remaining = term
+        .values
+        .iter()
+        .zip(&term.value_spans)
+        .filter(|(held, _)| held.as_str() != value)
+        .map(|(_, span)| input.get(span.clone()))
+        .collect::<Option<Vec<&str>>>()?;
     let fix = if remaining.is_empty() {
         String::new()
     } else {
-        let values: Vec<String> = remaining.into_iter().map(token_value).collect();
-        let negation: String = term.negated.then_some(NEGATION_PREFIX).into_iter().collect();
-        format!(
-            "{negation}{}{KEY_SEPARATOR}{}",
-            term.name,
-            values.join(&VALUE_SEPARATOR.to_string())
-        )
+        format!("{prefix}{}", remaining.join(&VALUE_SEPARATOR.to_string()))
     };
     Some(splice_token(input, term.span.clone(), &fix)?.query)
 }

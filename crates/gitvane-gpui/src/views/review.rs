@@ -14,7 +14,7 @@ use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureReject
 use crate::atoms::{SearchInput, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
-use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
+use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
     AnalysisState, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, ConstellationSession,
@@ -198,56 +198,47 @@ impl ReviewView {
             return;
         };
         let loading = self.runtime.provider_review(repository, self.model.target().number);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_REVIEW, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.model.admits(generation) {
-                        view.loading = false;
-                        view.credential_pending = matches!(
-                            &outcome,
-                            Err(Error::CredentialStoreUnavailable {
-                                reason: CredentialStoreUnavailableReason::PromptPending
-                            })
-                        );
-                    }
-                    match outcome {
-                        Ok(detail) => {
-                            let diagnostics: Vec<String> = detail
-                                .diagnostics
-                                .iter()
-                                .map(|diagnostic| diagnostic.message.clone())
-                                .collect();
-                            let applied = view.model.apply(generation, detail);
-                            if !matches!(applied, Ok(false)) {
-                                view.report_diagnostics(&diagnostics, cx);
-                            }
-                            match applied {
-                                Ok(true) => {
-                                    view.select(0, cx);
-                                    view.absorb_files(cx);
-                                    view.reconcile_constellation_head(cx);
-                                    view.load_remaining_files(generation, cx);
-                                    view.load_review_marks(false, cx);
-                                    view.load_linked_repository(cx);
-                                }
-                                Ok(false) => {}
-                                Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
-                            }
-                        }
-                        Err(error) => {
-                            if view.model.fail(generation) {
-                                view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
-                            }
-                        }
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW, loading, cx, move |view, outcome, cx| {
+            if view.model.admits(generation) {
+                view.loading = false;
+                view.credential_pending = matches!(
+                    &outcome,
+                    Err(Error::CredentialStoreUnavailable {
+                        reason: CredentialStoreUnavailableReason::PromptPending
+                    })
+                );
             }
-        })
-        .detach();
+            match outcome {
+                Ok(detail) => {
+                    let diagnostics: Vec<String> = detail
+                        .diagnostics
+                        .iter()
+                        .map(|diagnostic| diagnostic.message.clone())
+                        .collect();
+                    let applied = view.model.apply(generation, detail);
+                    if !matches!(applied, Ok(false)) {
+                        view.report_diagnostics(&diagnostics, cx);
+                    }
+                    match applied {
+                        Ok(true) => {
+                            view.select(0, cx);
+                            view.absorb_files(cx);
+                            view.reconcile_constellation_head(cx);
+                            view.load_remaining_files(generation, cx);
+                            view.load_review_marks(false, cx);
+                            view.load_linked_repository(cx);
+                        }
+                        Ok(false) => {}
+                        Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+                    }
+                }
+                Err(error) => {
+                    if view.model.fail(generation) {
+                        view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
+                    }
+                }
+            }
+        });
         cx.notify();
     }
 
@@ -257,34 +248,37 @@ impl ReviewView {
         }
     }
 
+    fn spawn_tracked<T: 'static>(
+        &self,
+        label: impl Into<Option<&'static str>>,
+        work: impl Future<Output = shared_errors::Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        spawn_tracked(self.jobs.clone(), self.messages.clone(), label.into(), work, cx, apply);
+    }
+
     fn load_drafts(&mut self, cx: &mut Context<Self>) {
         let Some(generation) = self.drafts.begin_load() else {
             return;
         };
         let loading = self.runtime.load_review_drafts(self.model.target().workspace_review());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_DRAFTS, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(snapshot) => {
-                            view.drafts.apply(generation, snapshot);
-                            view.draft_summary_optional();
-                        }
-                        Err(error) => {
-                            if view.drafts.fail(generation) {
-                                view.report(copy::REVIEW_DRAFTS_LOAD_FAILED, &error, cx);
-                            }
-                        }
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_DRAFTS,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(snapshot) => {
+                    view.drafts.apply(generation, snapshot);
+                    view.draft_summary_optional();
+                }
+                Err(error) => {
+                    if view.drafts.fail(generation) {
+                        view.report(copy::REVIEW_DRAFTS_LOAD_FAILED, &error, cx);
                     }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                }
+            },
+        );
         cx.notify();
     }
 
@@ -348,22 +342,13 @@ impl ReviewView {
         };
         let saving =
             self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_SAVING_REVIEW_DRAFT, saving, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if let Err(error) = view.drafts.finish_save(outcome) {
-                        view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
-                    }
-                    view.draft_summary_optional();
-                    view.reload_drafts_if_pending(cx);
-                    cx.notify();
-                });
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, |view, outcome, cx| {
+            if let Err(error) = view.drafts.finish_save(outcome) {
+                view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
             }
-        })
-        .detach();
+            view.draft_summary_optional();
+            view.reload_drafts_if_pending(cx);
+        });
     }
 
     fn delete_draft_comment(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -371,23 +356,18 @@ impl ReviewView {
             return;
         };
         let deleting = self.runtime.delete_review_draft_comment(id.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_DELETING_REVIEW_DRAFT, deleting, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if let Err(error) = view.drafts.finish_delete(&id, outcome) {
-                        view.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx);
-                    }
-                    view.draft_summary_optional();
-                    view.reload_drafts_if_pending(cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_DELETING_REVIEW_DRAFT,
+            deleting,
+            cx,
+            move |view, outcome, cx| {
+                if let Err(error) = view.drafts.finish_delete(&id, outcome) {
+                    view.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx);
+                }
+                view.draft_summary_optional();
+                view.reload_drafts_if_pending(cx);
+            },
+        );
     }
 
     fn edit_draft_comment(&mut self, index: usize) {
@@ -409,32 +389,27 @@ impl ReviewView {
             return;
         };
         let recovering = self.runtime.recover_review_draft(request);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_RECOVERING_REVIEW_DRAFT, recovering, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.drafts.finish_operation();
-                    match outcome {
-                        Ok(Some(detail)) => view.messages.update(cx, |messages, cx| {
-                            messages.push_lines(
-                                MessageSeverity::Info,
-                                copy::REVIEW_DRAFT_RECONCILED,
-                                &[detail],
-                                cx,
-                            )
-                        }),
-                        Ok(None) => {}
-                        Err(error) => view.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx),
-                    }
-                    view.reload_drafts_if_pending(cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_RECOVERING_REVIEW_DRAFT,
+            recovering,
+            cx,
+            |view, outcome, cx| {
+                view.drafts.finish_operation();
+                match outcome {
+                    Ok(Some(detail)) => view.messages.update(cx, |messages, cx| {
+                        messages.push_lines(
+                            MessageSeverity::Info,
+                            copy::REVIEW_DRAFT_RECONCILED,
+                            &[detail],
+                            cx,
+                        )
+                    }),
+                    Ok(None) => {}
+                    Err(error) => view.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx),
+                }
+                view.reload_drafts_if_pending(cx);
+            },
+        );
     }
 
     fn draft_summary_optional(&mut self) {
@@ -544,70 +519,60 @@ impl ReviewView {
     fn load_linked_repository(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.review_repository_path(self.model.target().workspace_review());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_REPOSITORY, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.model.admits(generation) {
-                        match outcome {
-                            Ok(Some(path)) => {
-                                view.linked_path = Some(path.clone());
-                                view.load_review_hotspots(path.clone(), cx);
-                                view.load_review_stack(path.clone(), cx);
-                                view.load_ownership_gaps(path, cx);
-                            }
-                            Ok(None) => {
-                                view.linked_path = None;
-                                view.stack = ReviewStackNav::Unlinked;
-                                view.ownership.reset();
-                            }
-                            Err(error) => {
-                                view.linked_path = None;
-                                view.stack = ReviewStackNav::Failed;
-                                view.ownership.reset();
-                                view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
-                            }
-                        }
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_REPOSITORY,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(Some(path)) => {
+                        view.linked_path = Some(path.clone());
+                        view.load_review_hotspots(path.clone(), cx);
+                        view.load_review_stack(path.clone(), cx);
+                        view.load_ownership_gaps(path, cx);
                     }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                    Ok(None) => {
+                        view.linked_path = None;
+                        view.stack = ReviewStackNav::Unlinked;
+                        view.ownership.reset();
+                    }
+                    Err(error) => {
+                        view.linked_path = None;
+                        view.stack = ReviewStackNav::Failed;
+                        view.ownership.reset();
+                        view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
     }
 
     fn load_review_stack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.read_stack_listing(path);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_STACK, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.model.admits(generation) {
-                        match outcome {
-                            Ok(listing) => {
-                                view.stack = ReviewStackNav::from_stacks(
-                                    &listing.stacks,
-                                    view.model.target(),
-                                );
-                            }
-                            Err(error) => {
-                                view.stack = ReviewStackNav::Failed;
-                                view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
-                            }
-                        }
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_STACK,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(listing) => {
+                        view.stack =
+                            ReviewStackNav::from_stacks(&listing.stacks, view.model.target());
                     }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                    Err(error) => {
+                        view.stack = ReviewStackNav::Failed;
+                        view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
     }
 
     fn load_ownership_gaps(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -623,30 +588,16 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) {
         let loading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = if tracked {
-                track(&jobs, &messages, copy::JOB_LOADING_OWNERSHIP, loading, cx).await
-            } else {
-                loading.await
-            };
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match view.ownership.apply(generation, outcome) {
-                        OwnershipEffect::Stale | OwnershipEffect::Settled => {}
-                        OwnershipEffect::Building => {
-                            view.retry_ownership_gaps(generation, path, cx);
-                        }
-                        OwnershipEffect::Failed(error) => {
-                            view.report(copy::OWNERSHIP_UNAVAILABLE, &error, cx);
-                        }
-                    }
-                    cx.notify();
-                });
+        let label = tracked.then_some(copy::JOB_LOADING_OWNERSHIP);
+        self.spawn_tracked(label, loading, cx, move |view, outcome, cx| {
+            match view.ownership.apply(generation, outcome) {
+                OwnershipEffect::Stale | OwnershipEffect::Settled => {}
+                OwnershipEffect::Building => view.retry_ownership_gaps(generation, path, cx),
+                OwnershipEffect::Failed(error) => {
+                    view.report(copy::OWNERSHIP_UNAVAILABLE, &error, cx);
+                }
             }
-        })
-        .detach();
+        });
     }
 
     fn retry_ownership_gaps(&mut self, generation: u64, path: PathBuf, cx: &mut Context<Self>) {
@@ -666,48 +617,35 @@ impl ReviewView {
     fn load_review_hotspots(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.load_review_hotspots(path);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_HOTSPOTS, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.model.admits(generation)
-                        && let Err(error) =
-                            outcome.and_then(|hotspots| view.model.apply_hotspots(hotspots))
-                    {
-                        view.report(copy::REVIEW_HOTSPOTS_LOAD_FAILED, &error, cx);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_HOTSPOTS,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if view.model.admits(generation)
+                    && let Err(error) =
+                        outcome.and_then(|hotspots| view.model.apply_hotspots(hotspots))
+                {
+                    view.report(copy::REVIEW_HOTSPOTS_LOAD_FAILED, &error, cx);
+                }
+            },
+        );
     }
 
     fn load_review_marks(&mut self, release_saving: bool, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.review_marks_snapshot(self.model.target().workspace_review());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = loading.await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if release_saving {
-                        view.saving_marks = false;
-                    }
-                    if view.model.admits(generation) {
-                        match outcome.and_then(|snapshot| view.model.apply_marks_snapshot(snapshot))
-                        {
-                            Ok(()) => {}
-                            Err(error) => view.report(copy::REVIEW_MARKS_LOAD_FAILED, &error, cx),
-                        }
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(Option::<&str>::None, loading, cx, move |view, outcome, cx| {
+            if release_saving {
+                view.saving_marks = false;
             }
-        })
-        .detach();
+            if view.model.admits(generation)
+                && let Err(error) =
+                    outcome.and_then(|snapshot| view.model.apply_marks_snapshot(snapshot))
+            {
+                view.report(copy::REVIEW_MARKS_LOAD_FAILED, &error, cx);
+            }
+        });
     }
 
     fn toggle_reviewed(&mut self, cx: &mut Context<Self>) {
@@ -756,29 +694,20 @@ impl ReviewView {
         let generation = self.model.generation();
         let saving =
             self.runtime.set_review_marks(self.model.target().workspace_review(), scope, changes);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_SAVING_REVIEW_MARK, saving, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    let mut reloading = false;
-                    if view.model.admits(generation) {
-                        match outcome.and_then(|marks| view.model.apply_mark_set(&marks)) {
-                            Ok(()) => view.advance_after_mark(advance),
-                            Err(error) => {
-                                view.report(copy::REVIEW_MARK_FAILED, &error, cx);
-                                view.load_review_marks(true, cx);
-                                reloading = true;
-                            }
-                        }
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_MARK, saving, cx, move |view, outcome, cx| {
+            let mut reloading = false;
+            if view.model.admits(generation) {
+                match outcome.and_then(|marks| view.model.apply_mark_set(&marks)) {
+                    Ok(()) => view.advance_after_mark(advance),
+                    Err(error) => {
+                        view.report(copy::REVIEW_MARK_FAILED, &error, cx);
+                        view.load_review_marks(true, cx);
+                        reloading = true;
                     }
-                    view.saving_marks = reloading;
-                    cx.notify();
-                });
+                }
             }
-        })
-        .detach();
+            view.saving_marks = reloading;
+        });
     }
 
     fn advance_after_mark(&mut self, advance: Option<usize>) {
@@ -1010,36 +939,24 @@ impl ReviewView {
                 return;
             }
         };
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_SUBMITTING_REVIEW, submitting, cx)
-                .await
-                .and_then(|confirmed| {
-                    if confirmed {
-                        Ok(())
-                    } else {
-                        Err(Error::Validation {
-                            reason: copy::REVIEW_SUBMIT_UNCONFIRMED.to_owned(),
-                        })
-                    }
-                });
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.drafts.finish_operation();
-                    view.model.form_mut().finish_submit(outcome.is_ok());
-                    match outcome {
-                        Ok(()) => view.load(cx),
-                        Err(error) => {
-                            view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
-                            view.reload_drafts_if_pending(cx);
-                        }
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(copy::JOB_SUBMITTING_REVIEW, submitting, cx, |view, outcome, cx| {
+            let outcome = outcome.and_then(|confirmed| {
+                if confirmed {
+                    Ok(())
+                } else {
+                    Err(Error::Validation { reason: copy::REVIEW_SUBMIT_UNCONFIRMED.to_owned() })
+                }
+            });
+            view.drafts.finish_operation();
+            view.model.form_mut().finish_submit(outcome.is_ok());
+            match outcome {
+                Ok(()) => view.load(cx),
+                Err(error) => {
+                    view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                    view.reload_drafts_if_pending(cx);
+                }
             }
-        })
-        .detach();
+        });
     }
 
     fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -1164,32 +1081,23 @@ impl ReviewView {
                 other => other.map(Some),
             }
         };
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CHECK_LOG, loading, cx).await;
-            let Some(view) = this.upgrade() else {
+        self.spawn_tracked(copy::JOB_LOADING_CHECK_LOG, loading, cx, move |view, outcome, cx| {
+            if view.check_log_generation != generation {
                 return;
-            };
-            view.update(cx, |view, cx| {
-                if view.check_log_generation == generation {
-                    match (view.check_log.as_mut(), outcome) {
-                        (Some(log), Ok(Some(job_log))) => log.apply(searched, job_log),
-                        (Some(log), Ok(None)) => log.pend(),
-                        (Some(log), Err(error)) => {
-                            log.fail();
-                            view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
-                        }
-                        (None, _) => {}
-                    }
-                    if view.check_log.as_ref().is_some_and(CheckLog::running) {
-                        view.schedule_check_log_tick(generation, cx);
-                    }
+            }
+            match (view.check_log.as_mut(), outcome) {
+                (Some(log), Ok(Some(job_log))) => log.apply(searched, job_log),
+                (Some(log), Ok(None)) => log.pend(),
+                (Some(log), Err(error)) => {
+                    log.fail();
+                    view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                (None, _) => {}
+            }
+            if view.check_log.as_ref().is_some_and(CheckLog::running) {
+                view.schedule_check_log_tick(generation, cx);
+            }
+        });
         cx.notify();
     }
 

@@ -3,7 +3,7 @@ use shared_errors::Result;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::jobs::{JobOutcome, discard, is_cancelled, settle, track};
+use crate::jobs::{JobOutcome, discard, is_cancelled, settle, spawn_tracked};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum LoadKind {
@@ -33,22 +33,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
     ) {
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        let label = label.into();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = match label {
-                Some(label) => track(&jobs, &messages, label, work, cx).await,
-                None => work.await,
-            };
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    apply(view, outcome, cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        spawn_tracked(self.jobs.clone(), self.messages.clone(), label.into(), work, cx, apply);
     }
 
     pub(super) fn spawn_single_flight<T: 'static>(

@@ -424,12 +424,8 @@ impl PullRequestPanel {
         self.syncing = true;
         cx.notify();
         let sweeping = self.runtime.sweep();
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_SYNCING_PULL_REQUESTS, sweeping, cx).await;
-            messages.update(cx, |messages, cx| match &outcome {
+        self.spawn_tracked(copy::JOB_SYNCING_PULL_REQUESTS, sweeping, cx, |panel, outcome, cx| {
+            panel.messages.update(cx, |messages, cx| match &outcome {
                 Ok(_) => messages.dismiss_group(PR_SWEEP_GROUP, cx),
                 Err(error) => {
                     let key = sweep_failure_key();
@@ -437,14 +433,9 @@ impl PullRequestPanel {
                     messages.push_keyed(key, copy::PR_SYNC_FAILED, Some(error.to_string()), cx)
                 }
             });
-            if let Some(panel) = this.upgrade() {
-                panel.update(cx, |panel, cx| {
-                    panel.syncing = false;
-                    panel.reload(false, cx);
-                });
-            }
-        })
-        .detach();
+            panel.syncing = false;
+            panel.reload(false, cx);
+        });
     }
 
     pub fn account_lines(&self) -> Vec<(ProviderKind, String)> {

@@ -2,8 +2,8 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, WeakEntity, Window,
+    App, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, Window,
 };
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind};
@@ -12,7 +12,7 @@ use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{SearchKey, search_key, typing_in_field};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REPO_PR_SEARCH_ID};
-use crate::jobs::{retry_superseded, track};
+use crate::jobs::retry_superseded;
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -125,47 +125,31 @@ impl RepositoryView {
         let loading = retry_superseded(move || {
             runtime.repository_pull_requests(path.clone(), state.query_state())
         });
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(
-                &jobs,
-                &messages,
-                copy::JOB_LOADING_REPO_PRS,
-                async move { Ok((loading.await?, now_seconds()?)) },
-                cx,
-            )
-            .await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    let applied = outcome.and_then(|(loaded, now)| {
-                        view.repository_pull_requests.apply_loaded(generation, &loaded, now)
-                    });
-                    match applied {
-                        Err(error) => {
-                            if view.repository_pull_requests.fail_load(generation) {
-                                view.repository_pull_requests.preview_mut().take_requested();
-                                view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
-                            }
-                        }
-                        Ok(()) => {
-                            view.sync_context_review(cx);
-                            view.start_requested_preview(cx);
-                            if auto_sync
-                                && view.subview == RepositorySubview::PullRequests
-                                && let Some(repository) =
-                                    view.repository_pull_requests.begin_auto_sync()
-                            {
-                                view.sync_repository_pull_requests(repository, cx);
-                            }
-                            view.walk_repository_pull_request_search(cx);
-                        }
+        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(loaded, now)| {
+                view.repository_pull_requests.apply_loaded(generation, &loaded, now)
+            });
+            match applied {
+                Err(error) => {
+                    if view.repository_pull_requests.fail_load(generation) {
+                        view.repository_pull_requests.preview_mut().take_requested();
+                        view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
-                    cx.notify();
-                });
+                }
+                Ok(()) => {
+                    view.sync_context_review(cx);
+                    view.start_requested_preview(cx);
+                    if auto_sync
+                        && view.subview == RepositorySubview::PullRequests
+                        && let Some(repository) = view.repository_pull_requests.begin_auto_sync()
+                    {
+                        view.sync_repository_pull_requests(repository, cx);
+                    }
+                    view.walk_repository_pull_request_search(cx);
+                }
             }
-        })
-        .detach();
+        });
     }
 
     pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
@@ -212,34 +196,19 @@ impl RepositoryView {
     ) {
         let state = self.repository_pull_requests.filter().state.query_state();
         let loading = self.runtime.repository_pull_requests_page(repository, state, page);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(
-                &jobs,
-                &messages,
-                copy::JOB_LOADING_MORE_REPO_PRS,
-                async move { Ok((loading.await?, now_seconds()?)) },
-                cx,
-            )
-            .await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    let applied = outcome.and_then(|(loaded, now)| {
-                        view.repository_pull_requests.apply_page(generation, &loaded, now)
-                    });
-                    match applied {
-                        Ok(()) => view.walk_repository_pull_request_search(cx),
-                        Err(error) => {
-                            view.repository_pull_requests.fail_page(generation);
-                            view.report_operation_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
-                        }
-                    }
-                    cx.notify();
-                });
+        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        self.spawn_tracked(copy::JOB_LOADING_MORE_REPO_PRS, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(loaded, now)| {
+                view.repository_pull_requests.apply_page(generation, &loaded, now)
+            });
+            match applied {
+                Ok(()) => view.walk_repository_pull_request_search(cx),
+                Err(error) => {
+                    view.repository_pull_requests.fail_page(generation);
+                    view.report_operation_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
+                }
             }
-        })
-        .detach();
+        });
     }
 
     fn sync_repository_pull_requests(

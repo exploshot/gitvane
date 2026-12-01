@@ -11,8 +11,7 @@ use crate::element_ids::{
     PR_BROWSER_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID,
     REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
     REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
-    REPO_PR_SHOW_ALL_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
-    repo_pr_state_id,
+    REPO_PR_SHOW_ALL_ID, REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -210,25 +209,15 @@ fn filter_toolbar(
     search: Div,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    v_flex().gap_2().child(search).child(
-        h_flex()
-            .flex_wrap()
-            .gap_2()
-            .children(filter_tabs(
-                PullRequestStateFilter::ORDERED,
-                filter.state,
-                repo_pr_state_id,
-                PullRequestStateFilter::label,
-                on_action,
-                RepositoryPullRequestsAction::SetStateFilter,
-                counts,
-            ))
-            .child(secondary_button(
-                REPO_PR_SORT_ID,
-                filter.sort.label(),
-                action_click(on_action, RepositoryPullRequestsAction::CycleSort),
-            )),
-    )
+    v_flex().gap_2().child(search).child(h_flex().flex_wrap().gap_2().children(filter_tabs(
+        PullRequestStateFilter::ORDERED,
+        filter.state,
+        repo_pr_state_id,
+        PullRequestStateFilter::label,
+        on_action,
+        RepositoryPullRequestsAction::SetStateFilter,
+        counts,
+    )))
 }
 
 fn filtered_out(filter: &PullRequestFilter) -> Div {

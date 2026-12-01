@@ -68,7 +68,6 @@ impl RepositoryView {
                     self.walk_repository_pull_request_search(cx);
                 }
             }
-            RepositoryPullRequestsAction::CycleSort => self.repository_pull_requests.cycle_sort(),
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
             RepositoryPullRequestsAction::CancelLocal => {
                 self.repository_pull_requests.local_form_mut().clear();

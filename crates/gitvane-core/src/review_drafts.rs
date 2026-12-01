@@ -65,6 +65,7 @@ const RELOCATED_LINE_START: &str = "relocated line_start is not representable as
 const RELOCATED_LINE_END: &str = "relocated line_end is not representable as a stored line";
 const UNREPRESENTABLE_PROVIDER_LINE: &str =
     "comment line number is not representable as an unsigned line index";
+const INVERTED_COMMENT_RANGE: &str = "comment range ends before it starts";
 const MISSING_PREVIOUS_TEXT: &str = "anchor source text is unavailable at the anchor head";
 const MISSING_ANCHOR_RESOLUTION: &str =
     "the repository anchor pass returned fewer resolutions than the plan requested";
@@ -503,11 +504,18 @@ fn provider_comments(
     stored_comments
         .into_iter()
         .map(|stored| -> Result<_, Error> {
+            let line_start = u64::try_from(stored.comment.line_start)
+                .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?;
+            let line_end = u64::try_from(stored.comment.line_end)
+                .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?;
+            if line_end < line_start {
+                return Err(invalid_line(INVERTED_COMMENT_RANGE));
+            }
             Ok(providers::contract::dto::DraftComment {
                 path: stored.comment.path.as_str().to_string(),
                 side: provider_side(stored.comment.side),
-                line: u64::try_from(stored.comment.line_start)
-                    .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?,
+                start_line: (line_start < line_end).then_some(line_start),
+                line: line_end,
                 body: stored.comment.body,
             })
         })

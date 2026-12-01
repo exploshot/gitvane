@@ -116,6 +116,18 @@ pub fn tinted_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     .child(label.into())
 }
 
+pub fn label_badge(name: impl Into<SharedString>, color: Option<u32>) -> Div {
+    match color {
+        Some(color) => frame_with(PillColors {
+            text: color,
+            border: theme::tint(color, theme::DEPENDENCY_PILL_BORDER_PERCENT).rgba(),
+            background: theme::tint(color, theme::DEPENDENCY_PILL_BACKGROUND_PERCENT).rgba(),
+        })
+        .child(name.into()),
+        None => badge(name, BadgeTone::Info),
+    }
+}
+
 pub fn soft_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     let color = tone.color();
     let background = theme::tint(color, theme::SOFT_BADGE_BACKGROUND_PERCENT).rgba();

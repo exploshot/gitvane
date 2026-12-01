@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, deferred, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge,
-    caps_title, icon_button, markdown_text, meta_text, muted_text, surface,
+    ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge, caps_title,
+    icon_button, label_badge, markdown_text, meta_text, muted_text, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -171,11 +171,9 @@ fn sections(
         labels.map(|labels| {
             section(
                 copy::REPO_PR_SECTION_LABELS,
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(labels.iter().map(|label| badge(label.clone(), BadgeTone::Info))),
+                div().flex().flex_wrap().gap_2().children(
+                    labels.iter().map(|label| label_badge(label.name.clone(), label.color)),
+                ),
             )
         }),
         reviewers.map(|reviewers| {

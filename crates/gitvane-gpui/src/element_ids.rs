@@ -381,6 +381,8 @@ pub fn multiplan_row_selector(key: &str) -> String {
 
 const PR_FILTER_PREFIX: &str = "pull-request-filter-";
 const PR_ROW_PREFIX: &str = "pull-request-row-";
+const PR_REVIEWER_INFIX: &str = "-reviewer-";
+const PR_CI_SUFFIX: &str = "-ci";
 
 pub fn pull_request_filter_selector(filter: DashboardPullRequestFilter) -> String {
     let name = match filter {
@@ -401,6 +403,14 @@ pub fn pull_request_row_selector(key: &str) -> String {
 
 pub fn pull_request_row_id(key: &str) -> SharedString {
     SharedString::from(pull_request_row_selector(key))
+}
+
+pub fn pull_request_reviewer_id(key: &str, login: &str) -> SharedString {
+    SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_REVIEWER_INFIX}{login}"))
+}
+
+pub fn pull_request_ci_id(key: &str) -> SharedString {
+    SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_CI_SUFFIX}"))
 }
 
 pub const FOOTER_JOBS_ID: &str = "footer-jobs";

@@ -381,8 +381,8 @@ pub use pull_request_preview::{
 pub use pull_requests::{
     PillView, PullRequestBarAction, PullRequestCardState, PullRequestCardView,
     PullRequestGroupView, PullRequestHead, PullRequestNotice, PullRequestRowDetail,
-    PullRequestRowView, ReviewerView, ViewerSignals, filter_label, is_browsable, notice_text,
-    pull_request_notices, state_pill, sync_failure_detail, updated_ago,
+    PullRequestRowView, ReviewerView, RowCi, ViewerSignals, filter_label, is_browsable,
+    notice_text, pull_request_notices, state_pill, sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

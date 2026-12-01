@@ -11,7 +11,7 @@ use gpui::{
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
-use crate::atoms::{SearchInput, reveal_row, split_pane_handle};
+use crate::atoms::{SearchInput, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
@@ -1207,7 +1207,7 @@ impl ReviewView {
         }
     }
 
-    fn apply_check_log_reveal(&mut self) {
+    fn apply_check_log_reveal(&mut self, window: &mut Window) {
         let Some(log) = self.check_log.as_mut() else {
             return;
         };
@@ -1219,12 +1219,11 @@ impl ReviewView {
             self.check_log_scroll.scroll_to_top_of_item(position);
             return;
         }
-        if self.check_log_scroll.bounds().size.height > px(0.0) {
-            reveal_row(&self.check_log_scroll, position, theme::CHECK_LOG_ROW_PX);
-        } else {
-            self.check_log_scroll
-                .set_offset(point(px(0.0), px(-(position as f32) * theme::CHECK_LOG_ROW_PX)));
+        if self.check_log_scroll.bounds().size.height <= px(0.0) {
+            window.request_animation_frame();
         }
+        self.check_log_scroll
+            .set_offset(point(px(0.0), px(-(position as f32) * theme::CHECK_LOG_ROW_PX)));
     }
 
     fn submit_check_log_find(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -1474,7 +1473,7 @@ impl Render for ReviewView {
         if let Some(log) = &self.check_log {
             check_log_find.sync(log.find().query(), window, cx);
         }
-        self.apply_check_log_reveal();
+        self.apply_check_log_reveal(window);
         if std::mem::take(&mut self.check_log_focus_pending) {
             window.focus(&self.check_log_focus, cx);
         }

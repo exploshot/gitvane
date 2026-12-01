@@ -427,7 +427,6 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
             review_draft_id: draft_id.as_str().to_owned(),
             path: REVIEW_PATH.to_owned(),
             side: shared_types::DiffSide::New,
-            subject: shared_types::provider::ProviderThreadSubject::Line,
             line_start: COMMENT_LINE,
             line_end: COMMENT_LINE,
             context_hash: "context".to_owned(),

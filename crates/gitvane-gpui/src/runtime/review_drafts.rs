@@ -19,7 +19,6 @@ use gitvane_core::stack_journal::block_on;
 use providers::contract::time::SystemClock;
 use shared_errors::{Error, Result};
 use shared_types::WorkspaceReview;
-use shared_types::provider::ProviderThreadSubject;
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentDto, ReviewDraftDto, ReviewDraftStateDto,
     ReviewDraftVerdictDto, SaveReviewDraftRequest, SubmitReviewDraftRequest,
@@ -84,7 +83,6 @@ async fn anchored_comment(
         review_draft_id: draft_id.to_owned(),
         path: target.path,
         side: target.side,
-        subject: ProviderThreadSubject::Line,
         line_start: line_number,
         line_end: line_number,
         context_hash,

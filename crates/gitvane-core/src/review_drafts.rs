@@ -8,7 +8,7 @@ use crate::provider_adapter::{ReviewPresence, ReviewSubmission};
 use providers::contract::dto::ReviewVerdict;
 use providers::contract::time::Clock;
 use shared_errors::{Error, ReviewAnchorRejection};
-use shared_types::provider::{ProviderRepository, ProviderReviewReceipt, ProviderThreadSubject};
+use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
     ReconcileReviewDraftAnchorsResponse, ReconcileReviewDraftSubmissionOutcome, ReviewDraftDto,
@@ -57,7 +57,6 @@ fn missing_record(table: &'static str, detail: String) -> Error {
     Error::RecordNotFound { table, detail }
 }
 
-const FILE_LEVEL_DRAFT_UNSUPPORTED: &str = "file-level draft comments are not persisted yet";
 const UNREPRESENTABLE_LINE_START: &str =
     "comment line_start is not representable as an unsigned line index";
 const UNREPRESENTABLE_LINE_END: &str =
@@ -177,7 +176,6 @@ fn draft_comment_dto(stored: store::StoredDraftComment) -> DraftCommentDto {
         review_draft_id: stored.comment.review_draft_id.as_str().to_string(),
         path: stored.comment.path.as_str().to_string(),
         side: anchor_side(stored.comment.side),
-        subject: ProviderThreadSubject::Line,
         line_start: stored.comment.line_start,
         line_end: stored.comment.line_end,
         context_hash: stored.comment.context_hash,
@@ -243,9 +241,6 @@ pub async fn save_review_draft_impl(
     };
     let mut comments = Vec::with_capacity(draft.comments.len());
     for comment in draft.comments {
-        if comment.subject != ProviderThreadSubject::Line {
-            return Err(Error::Validation { reason: FILE_LEVEL_DRAFT_UNSUPPORTED.to_string() });
-        }
         comments.push(store::DraftCommentRecord {
             id: store::RecordId::parse(&comment.id)?,
             review_draft_id: store::RecordId::parse(&comment.review_draft_id)?,

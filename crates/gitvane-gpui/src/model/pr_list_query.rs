@@ -948,28 +948,44 @@ fn append_token(input: &str, name: &str, value: &str) -> String {
     format!("{head}{separator}{name}{KEY_SEPARATOR}{value}")
 }
 
-fn option_label(option: FacetKey, value: &str) -> Option<String> {
-    match (option.key, value) {
-        (TermKey::ReviewedBy, VIEWER_ALIAS) => Some(copy::PR_FACET_REVIEWED_BY_YOU.to_owned()),
-        (TermKey::ReviewRequested, VIEWER_ALIAS) => {
-            Some(copy::PR_FACET_AWAITING_YOUR_REVIEW.to_owned())
-        }
-        (TermKey::Ci, _) => CiBucket::parse(value).map(|bucket| bucket.label().to_owned()),
-        (TermKey::Review, _) => ReviewBucket::parse(value).map(|bucket| bucket.label().to_owned()),
-        (TermKey::Sort, _) => PrListSort::parse(value).map(|sort| sort.label().to_owned()),
-        _ => Some(escape_control(&value.chars().take(MAX_TOKEN_CHARS).collect::<String>())),
+fn labelled<V: Vocabulary>(label: fn(V) -> &'static str) -> Vec<(String, String)> {
+    V::ALL.iter().map(|value| (value.value().to_owned(), label(*value).to_owned())).collect()
+}
+
+fn labelled_candidates(option: FacetKey, rows: &[&PullRequestRowView]) -> Vec<(String, String)> {
+    match option.key {
+        TermKey::Ci => labelled(CiBucket::label),
+        TermKey::Review => labelled(ReviewBucket::label),
+        TermKey::Sort => labelled(PrListSort::label),
+        key => value_candidates(key, rows)
+            .into_iter()
+            .map(|value| {
+                let label = match (key, value.as_str()) {
+                    (TermKey::ReviewedBy, VIEWER_ALIAS) => {
+                        copy::PR_FACET_REVIEWED_BY_YOU.to_owned()
+                    }
+                    (TermKey::ReviewRequested, VIEWER_ALIAS) => {
+                        copy::PR_FACET_AWAITING_YOUR_REVIEW.to_owned()
+                    }
+                    _ => escape_control(&value.chars().take(MAX_TOKEN_CHARS).collect::<String>()),
+                };
+                (value, label)
+            })
+            .collect(),
     }
 }
 
-fn value_removal(term: &QueryTerm, position: usize) -> Option<Range<usize>> {
+fn without_value(input: &str, term: &QueryTerm, position: usize) -> Option<String> {
     let span = term.value_spans.get(position)?;
     if term.values.len() == 1 {
-        return Some(term.span.clone());
+        return Some(splice_token(input, term.span.clone(), "")?.query);
     }
-    match position.checked_sub(1).and_then(|previous| term.value_spans.get(previous)) {
-        Some(previous) => Some(previous.end..span.end),
-        None => Some(span.start..term.value_spans.get(1)?.start),
-    }
+    let removal = match position.checked_sub(1).and_then(|previous| term.value_spans.get(previous))
+    {
+        Some(previous) => previous.end..span.end,
+        None => span.start..term.value_spans.get(1)?.start,
+    };
+    Some(format!("{}{}", input.get(..removal.start)?, input.get(removal.end..)?))
 }
 
 impl PrListQuery {
@@ -1007,14 +1023,11 @@ impl PrListQuery {
         let needle = filter.to_lowercase();
         let mut options = Vec::new();
         for (index, key) in facet.keys().iter().copied().enumerate() {
-            for value in value_candidates(key.key, rows) {
+            for (value, label) in labelled_candidates(key, rows) {
                 let alias_only = index > 0 && value != VIEWER_ALIAS;
                 if alias_only || !is_plain_value(&value) || !value.contains(&needle) {
                     continue;
                 }
-                let Some(label) = option_label(key, &value) else {
-                    continue;
-                };
                 options.push(FacetOption {
                     key,
                     selected: self.selects(key, &value),
@@ -1057,7 +1070,7 @@ impl PrListQuery {
             return Some(append_token(input, option.name, value));
         }
         for (term, position) in holders.into_iter().rev() {
-            applied = splice_token(&applied, value_removal(term, position)?, "")?.query;
+            applied = without_value(&applied, term, position)?;
         }
         Some(applied)
     }

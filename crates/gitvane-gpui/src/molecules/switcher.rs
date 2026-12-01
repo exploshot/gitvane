@@ -105,26 +105,30 @@ pub fn switcher_button(
     let selector = id.clone();
     let color = if accent { palette.teal } else { palette.text };
     let button = control_chrome(
-        pressable(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::CONTROL_BUTTON_GAP_PX))
-                .h(px(theme::CENTRE_TAB_HEIGHT_PX))
-                .px(px(theme::CONTROL_BUTTON_PADDING_X_PX))
-                .rounded(px(theme::CONTROL_BUTTON_RADIUS_PX))
-                .text_size(px(theme::TOOLBAR_TEXT_PX))
-                .text_color(rgb(color))
-                .when(!accent, |item| item.font_weight(FontWeight::SEMIBOLD))
-                .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, color)))
-                .children(label.map(|label| {
-                    div().max_w(px(theme::SWITCHER_LABEL_MAX_WIDTH_PX)).truncate().child(label)
-                }))
-                .children(badge.map(|count| count_badge(count.to_string())))
-                .child(icon_sized(IconName::ChevronDown, IconSize::Chip, palette.text_muted)),
-            id,
-            enabled,
-            on_click,
+        named(
+            pressable(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::CONTROL_BUTTON_GAP_PX))
+                    .h(px(theme::CENTRE_TAB_HEIGHT_PX))
+                    .px(px(theme::CONTROL_BUTTON_PADDING_X_PX))
+                    .rounded(px(theme::CONTROL_BUTTON_RADIUS_PX))
+                    .text_size(px(theme::TOOLBAR_TEXT_PX))
+                    .text_color(rgb(color))
+                    .when(!accent, |item| item.font_weight(FontWeight::SEMIBOLD))
+                    .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, color)))
+                    .children(label.map(|label| {
+                        div().max_w(px(theme::SWITCHER_LABEL_MAX_WIDTH_PX)).truncate().child(label)
+                    }))
+                    .children(badge.map(|count| count_badge(count.to_string())))
+                    .child(icon_sized(IconName::ChevronDown, IconSize::Chip, palette.text_muted)),
+                id,
+                enabled,
+                on_click,
+            ),
+            Role::Button,
+            tooltip.clone(),
         ),
         enabled,
     )

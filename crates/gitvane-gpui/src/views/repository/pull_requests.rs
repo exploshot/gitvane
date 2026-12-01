@@ -16,11 +16,12 @@ use crate::jobs::retry_superseded;
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardMove, EscapeStep, HighlightStep, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestCommand, PullRequestKey, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositorySettingsTab, RepositorySubview, escape_step, near_end, sync_outcome,
+    CardMove, EscapeStep, HighlightStep, PreviewAction, PreviewSide, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestCommand, PullRequestKey, RepositoryPullRequestsAction,
+    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
+    sync_outcome,
 };
-use crate::molecules::{QuerySuggestionsView, pr_query_box};
+use crate::molecules::pr_query_box;
 use crate::organisms::{
     PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
     pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
@@ -81,8 +82,8 @@ impl RepositoryView {
             }
             RepositoryPullRequestsAction::Bar(action) => self.pull_request_bar_action(action, cx),
             RepositoryPullRequestsAction::OpenLocal(id) => self.open_local_review(id, cx),
-            RepositoryPullRequestsAction::PickSuggestion(index) => {
-                if self.repository_pull_requests.accept_suggestion(index) {
+            RepositoryPullRequestsAction::PickSuggestion(label) => {
+                if self.repository_pull_requests.accept_suggestion(&label) {
                     self.walk_repository_pull_request_search(cx);
                     self.focus_search(REPO_PR_SEARCH_ID, cx);
                 }
@@ -454,11 +455,7 @@ impl RepositoryView {
             },
             pr_query_box(
                 self.search_field(REPO_PR_SEARCH_ID),
-                &QuerySuggestionsView {
-                    suggestions: model.suggestions(),
-                    open: model.suggestions_open(),
-                    highlighted: model.highlighted_suggestion(),
-                },
+                model,
                 RepositoryPullRequestsAction::PickSuggestion,
                 RepositoryPullRequestsAction::CloseSuggestions,
                 &handler,

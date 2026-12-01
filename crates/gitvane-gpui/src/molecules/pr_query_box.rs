@@ -4,34 +4,20 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString};
 use gpui_base::v_flex;
 
-use super::menu_row::{menu_highlight, rich_menu_row};
 use super::popover::{DropdownAlign, dropdown_host};
-use crate::atoms::{ActionHandler, action_click, avatar, status_dot};
+use super::switcher::{SwitcherChoice, choice_row};
+use crate::atoms::{ActionHandler, action_click, avatar, color_swatch, status_dot};
 use crate::element_ids::{REPO_PR_QUERY_SUGGESTIONS_ID, repo_pr_query_suggestion_id};
-use crate::model::{Adornment, CiBucket, QuerySuggestions, Suggestion};
+use crate::model::{Adornment, RepositoryPullRequestsModel, Suggestion};
 use crate::theme;
-
-pub struct QuerySuggestionsView<'a> {
-    pub suggestions: &'a QuerySuggestions,
-    pub open: bool,
-    pub highlighted: Option<usize>,
-}
-
-fn ci_colour(bucket: CiBucket) -> u32 {
-    let palette = theme::palette();
-    match bucket {
-        CiBucket::Success => palette.success,
-        CiBucket::Failure => palette.danger,
-        CiBucket::Pending => palette.warning,
-    }
-}
 
 fn adornment_element(adornment: &Adornment) -> AnyElement {
     match adornment {
-        Adornment::Initial(initial) => {
-            avatar(initial.to_string(), theme::PR_QUERY_SUGGESTION_AVATAR_PX).into_any_element()
+        Adornment::Initials(initials) => {
+            avatar(initials.clone(), theme::PR_QUERY_SUGGESTION_AVATAR_PX).into_any_element()
         }
-        Adornment::Ci(bucket) => status_dot(ci_colour(*bucket)).into_any_element(),
+        Adornment::Ci(tone) => status_dot(tone.color()).into_any_element(),
+        Adornment::Swatch(color) => color_swatch(*color, false).into_any_element(),
     }
 }
 
@@ -39,33 +25,35 @@ fn suggestion_row<A: Clone + 'static>(
     index: usize,
     suggestion: &Suggestion,
     highlighted: bool,
-    pick: fn(usize) -> A,
+    pick: fn(String) -> A,
     on_action: &ActionHandler<A>,
-) -> impl IntoElement {
-    menu_highlight(
-        rich_menu_row(
-            repo_pr_query_suggestion_id(index),
-            suggestion.adornment.as_ref().map(adornment_element),
-            suggestion.label.clone(),
-            suggestion.description.map(SharedString::from),
-            suggestion.count.map(|count| SharedString::from(count.to_string())),
-            action_click(on_action, pick(index)),
-        ),
+) -> AnyElement {
+    let label = SharedString::from(suggestion.label.clone());
+    let detail = suggestion.description.map(SharedString::from);
+    choice_row(SwitcherChoice {
+        id: repo_pr_query_suggestion_id(index),
+        leading: suggestion.adornment.as_ref().map(adornment_element),
+        title: label.clone(),
+        tooltip: label,
+        detail,
+        meta: suggestion.count.map(|count| SharedString::from(count.to_string())),
         highlighted,
-    )
+        on_click: Box::new(action_click(on_action, pick(suggestion.label.clone()))),
+    })
 }
 
 pub fn pr_query_box<A: Clone + 'static>(
     search: Div,
-    view: &QuerySuggestionsView,
-    pick: fn(usize) -> A,
+    model: &RepositoryPullRequestsModel,
+    pick: fn(String) -> A,
     dismiss: A,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    let panel = view.open.then(|| {
+    let highlighted = model.highlighted_suggestion();
+    let panel = model.suggestions_open().then(|| {
         v_flex()
-            .children(view.suggestions.items().iter().enumerate().map(|(index, suggestion)| {
-                suggestion_row(index, suggestion, view.highlighted == Some(index), pick, on_action)
+            .children(model.suggestions().iter().enumerate().map(|(index, suggestion)| {
+                suggestion_row(index, suggestion, highlighted == Some(index), pick, on_action)
             }))
             .into_any_element()
     });

@@ -33,11 +33,11 @@ pub struct Switcher {
 
 pub struct SwitcherChoice {
     pub id: SharedString,
-    pub glyph: Option<IconName>,
+    pub leading: Option<AnyElement>,
     pub title: SharedString,
     pub detail: Option<SharedString>,
     pub tooltip: SharedString,
-    pub meta: Option<&'static str>,
+    pub meta: Option<SharedString>,
     pub highlighted: bool,
     pub on_click: ClickHandler,
 }
@@ -137,7 +137,8 @@ pub fn switcher_item_id(trigger_id: &SharedString, index: usize) -> SharedString
 
 pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
     let palette = theme::palette();
-    let SwitcherChoice { id, glyph, title, detail, tooltip, meta, highlighted, on_click } = choice;
+    let SwitcherChoice { id, leading, title, detail, tooltip, meta, highlighted, on_click } =
+        choice;
     let selector = id.clone();
     pressable(
         div()
@@ -150,7 +151,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
             .text_sm()
             .text_color(rgb(palette.text))
             .when(highlighted, |row| row.bg(palette.accent_bg.rgba()))
-            .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, palette.text_muted)))
+            .children(leading)
             .child(
                 v_flex()
                     .flex_1()

@@ -181,7 +181,7 @@ pub use log_box::{LogLine, log_box};
 pub use managed_row::{managed_row, value_row};
 pub use menu_row::{
     ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,
-    menu_separator, reason_menu_row, rich_menu_row,
+    menu_separator, reason_menu_row,
 };
 pub use message_card::{
     MessageCardProps, message_card, message_detail, message_dismiss, message_text, repeat_badge,
@@ -197,7 +197,7 @@ pub use popover::{
     DismissHandler, DropdownAlign, dropdown_host, hovercard_host, keyed_hover, open_on_arrows,
     popover_host,
 };
-pub use pr_query_box::{QuerySuggestionsView, pr_query_box};
+pub use pr_query_box::pr_query_box;
 pub use preview_runtime_hovercard::preview_runtime_hovercard;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};

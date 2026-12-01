@@ -131,6 +131,10 @@ impl SearchInput {
         self.state.read(cx).selected_range().end
     }
 
+    pub fn place_caret(&self, offset: usize, cx: &mut App) {
+        self.state.update(cx, |state, cx| state.set_selected_range(offset..offset, cx));
+    }
+
     pub fn set_value(&self, value: &str, window: &mut Window, cx: &mut App) {
         self.state.update(cx, |state, cx| state.set_value(value, window, cx));
     }

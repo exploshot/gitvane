@@ -28,10 +28,10 @@ use workspace_runtime::repository_watch_hub::HubSubscription;
 
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
-    ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, SearchInput,
-    SurfaceVariant, TextInput, flow_width_px, icon_button, jump_to_row, keep_top, muted_text,
-    reveal_row, scrolled_rows, scrolled_top, secondary_button, split_gutter, split_pane_handle,
-    surface, text_action, text_input, toolbar_divider, viewport_rows,
+    ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
+    SearchInput, SurfaceVariant, TextInput, flow_width_px, icon_button, icon_sized, jump_to_row,
+    keep_top, muted_text, reveal_row, scrolled_rows, scrolled_top, secondary_button, split_gutter,
+    split_pane_handle, surface, text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -3038,11 +3038,14 @@ impl RepositoryView {
                 let SwitcherEntry { glyph, title, detail, tooltip, meta, pick } = entry;
                 choice_row(SwitcherChoice {
                     id: switcher_item_id(&spec.trigger.into(), index),
-                    glyph: Some(glyph),
+                    leading: Some(
+                        icon_sized(glyph, IconSize::Branch, theme::palette().text_muted)
+                            .into_any_element(),
+                    ),
                     title,
                     detail,
                     tooltip,
-                    meta,
+                    meta: meta.map(SharedString::from),
                     highlighted: active == Some(index),
                     on_click: Self::switcher_click(cx, move |this, cx| this.choose(&pick, cx)),
                 })

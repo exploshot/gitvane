@@ -9,16 +9,19 @@ use shared_types::pull_request_ipc::{
     PullRequestReviewerDisplayState,
 };
 
-use super::pull_requests::PullRequestRowView;
+use super::detail::initials;
+use super::pull_requests::{PullRequestRowView, ci_tone};
 use super::stack::{CiState, ci_state};
+use crate::atoms::BadgeTone;
 use crate::copy;
 
 pub const MAX_QUERY_TERMS: usize = 32;
 pub const MAX_TOKEN_CHARS: usize = 128;
 pub const SUGGESTION_MAX_DISTANCE: usize = 3;
-pub const MAX_SUGGESTIONS: usize = 8;
+pub const MAX_SUGGESTIONS: usize = 12;
 
 const VIEWER_ALIAS: &str = "@me";
+const HANDLE_PREFIX: char = '@';
 const NEGATION_PREFIX: char = '-';
 const KEY_SEPARATOR: char = ':';
 const VALUE_SEPARATOR: char = ',';
@@ -596,8 +599,9 @@ const QUALIFIERS: [(&str, &str); 12] = [
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Adornment {
-    Initial(char),
-    Ci(CiBucket),
+    Initials(String),
+    Ci(BadgeTone),
+    Swatch(u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -606,22 +610,34 @@ pub struct Suggestion {
     pub description: Option<&'static str>,
     pub count: Option<usize>,
     pub adornment: Option<Adornment>,
-    replace: Range<usize>,
-    insert: String,
-    completes_term: bool,
+    pub applied: String,
+    pub caret: usize,
+    pub completes_term: bool,
 }
 
-impl Suggestion {
-    pub fn apply(&self, text: &str) -> Option<(String, usize)> {
-        let head = text.get(..self.replace.start)?;
-        let tail = text.get(self.replace.end..)?;
-        let spacer = if self.completes_term && !tail.starts_with(char::is_whitespace) {
+struct Splice<'a> {
+    input: &'a str,
+    replace: Range<usize>,
+}
+
+impl Splice<'_> {
+    fn suggestion(&self, label: String, completes_term: bool) -> Option<Suggestion> {
+        let head = self.input.get(..self.replace.start)?;
+        let tail = self.input.get(self.replace.end..)?;
+        let spacer = if completes_term && !tail.starts_with(char::is_whitespace) {
             TEXT_SEPARATOR
         } else {
             ""
         };
-        let cursor = self.replace.start + self.insert.len() + spacer.len();
-        Some((format!("{head}{}{spacer}{tail}", self.insert), cursor))
+        Some(Suggestion {
+            applied: format!("{head}{label}{spacer}{tail}"),
+            caret: self.replace.start + label.len() + spacer.len(),
+            label,
+            description: None,
+            count: None,
+            adornment: None,
+            completes_term,
+        })
     }
 }
 
@@ -638,6 +654,10 @@ fn is_plain_value(value: &str) -> bool {
 
 fn distinct(values: impl Iterator<Item = String>) -> Vec<String> {
     values.collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+fn vocabulary_names<V: Vocabulary>() -> Vec<String> {
+    V::names().into_iter().map(str::to_owned).collect()
 }
 
 fn reviewer_logins(
@@ -657,10 +677,10 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
     let facts = || rows.iter().map(|row| &row.facts);
     let viewer = || std::iter::once(VIEWER_ALIAS.to_owned());
     match key {
-        TermKey::Is => IsValue::names().into_iter().map(str::to_owned).collect(),
-        TermKey::Ci => CiBucket::names().into_iter().map(str::to_owned).collect(),
-        TermKey::Review => ReviewBucket::names().into_iter().map(str::to_owned).collect(),
-        TermKey::Sort => PrListSort::names().into_iter().map(str::to_owned).collect(),
+        TermKey::Is => vocabulary_names::<IsValue>(),
+        TermKey::Ci => vocabulary_names::<CiBucket>(),
+        TermKey::Review => vocabulary_names::<ReviewBucket>(),
+        TermKey::Sort => vocabulary_names::<PrListSort>(),
         TermKey::Author => {
             viewer().chain(distinct(facts().filter_map(|fact| fact.author.clone()))).collect()
         }
@@ -676,104 +696,91 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
     }
 }
 
-fn adornment_of(key: TermKey, value: &str) -> Option<Adornment> {
+fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Option<Adornment> {
     match key {
         TermKey::Author | TermKey::ReviewRequested | TermKey::ReviewedBy => {
-            value.chars().flat_map(char::to_uppercase).next().map(Adornment::Initial)
+            Some(Adornment::Initials(initials(value.trim_start_matches(HANDLE_PREFIX))))
         }
-        TermKey::Ci => CiBucket::parse(value).map(Adornment::Ci),
+        TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),
+        TermKey::Label => rows
+            .iter()
+            .filter_map(|row| row.detail.labels.as_ref())
+            .flatten()
+            .find(|label| label.name == value)
+            .and_then(|label| label.color)
+            .map(Adornment::Swatch),
         _ => None,
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct QuerySuggestions {
-    items: Vec<Suggestion>,
+pub fn suggestions(
+    input: &str,
+    cursor: usize,
+    rows: &[&PullRequestRowView],
+) -> Option<Vec<Suggestion>> {
+    if !input.is_char_boundary(cursor) {
+        return None;
+    }
+    let span =
+        match token_spans(input).into_iter().find(|span| (span.start..=span.end).contains(&cursor))
+        {
+            Some(span) => span,
+            None => cursor..cursor,
+        };
+    let token = input.get(span.clone())?;
+    let (negation, body) = match token.strip_prefix(NEGATION_PREFIX) {
+        Some(body) => (NEGATION_PREFIX.len_utf8(), body),
+        None => (0, token),
+    };
+    let mut items = match body.split_once(KEY_SEPARATOR) {
+        None => qualifiers(input, &body.to_lowercase(), span.start + negation..span.end)?,
+        Some((name, rest)) => values(input, &name.to_lowercase(), rest, span.end, rows)?,
+    };
+    items.truncate(MAX_SUGGESTIONS);
+    Some(items)
 }
 
-impl QuerySuggestions {
-    pub fn items(&self) -> &[Suggestion] {
-        &self.items
-    }
+fn qualifiers(input: &str, prefix: &str, replace: Range<usize>) -> Option<Vec<Suggestion>> {
+    let splice = Splice { input, replace };
+    QUALIFIERS
+        .iter()
+        .filter(|(name, _)| name.starts_with(prefix))
+        .map(|(name, description)| {
+            splice
+                .suggestion(format!("{name}{KEY_SEPARATOR}"), false)
+                .map(|suggestion| Suggestion { description: Some(description), ..suggestion })
+        })
+        .collect()
+}
 
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+fn values(
+    input: &str,
+    name: &str,
+    rest: &str,
+    end: usize,
+    rows: &[&PullRequestRowView],
+) -> Option<Vec<Suggestion>> {
+    let key = TermKey::from_name(name);
+    let typed = rest.rsplit_once(VALUE_SEPARATOR).map_or(rest, |(_, last)| last);
+    if typed.starts_with(QUOTE) {
+        return Some(Vec::new());
     }
-
-    pub fn compute(input: &str, cursor: usize, rows: &[&PullRequestRowView]) -> Self {
-        if !input.is_char_boundary(cursor) {
-            return Self::default();
-        }
-        let found =
-            token_spans(input).into_iter().find(|span| (span.start..=span.end).contains(&cursor));
-        match found {
-            Some(span) => Self::for_token(input, span, rows),
-            None => Self::for_token(input, cursor..cursor, rows),
-        }
-    }
-
-    fn for_token(input: &str, span: Range<usize>, rows: &[&PullRequestRowView]) -> Self {
-        let Some(token) = input.get(span.clone()) else {
-            return Self::default();
-        };
-        let (negation, body) = match token.strip_prefix(NEGATION_PREFIX) {
-            Some(body) => (NEGATION_PREFIX.len_utf8(), body),
-            None => (0, token),
-        };
-        let start = span.start + negation;
-        match body.split_once(KEY_SEPARATOR) {
-            None => Self::qualifiers(&body.to_lowercase(), start..span.end),
-            Some((name, rest)) => Self::values(&name.to_lowercase(), rest, span.end, rows),
-        }
-    }
-
-    fn qualifiers(prefix: &str, replace: Range<usize>) -> Self {
-        let items = QUALIFIERS
-            .iter()
-            .copied()
-            .filter(|(name, _)| name.starts_with(prefix))
-            .map(|(name, description)| {
-                let label = format!("{name}{KEY_SEPARATOR}");
-                Suggestion {
-                    insert: label.clone(),
-                    label,
-                    description: Some(description),
-                    count: None,
-                    adornment: None,
-                    replace: replace.clone(),
-                    completes_term: false,
-                }
+    let splice = Splice { input, replace: end - typed.len()..end };
+    let prefix = typed.to_lowercase();
+    let mut items = value_candidates(key, rows)
+        .into_iter()
+        .filter(|value| value.starts_with(&prefix) && is_plain_value(value))
+        .map(|value| {
+            let adornment = adornment_of(key, &value, rows);
+            let count = (key != TermKey::Sort)
+                .then(|| rows.iter().filter(|row| key.matches(&value, row)).count());
+            splice.suggestion(value, true).map(|suggestion| Suggestion {
+                count,
+                adornment,
+                ..suggestion
             })
-            .collect();
-        Self { items }
-    }
-
-    fn values(name: &str, rest: &str, end: usize, rows: &[&PullRequestRowView]) -> Self {
-        let key = TermKey::from_name(name);
-        let Some(typed) = rest.rsplit(VALUE_SEPARATOR).next() else {
-            return Self::default();
-        };
-        if typed.starts_with(QUOTE) {
-            return Self::default();
-        }
-        let prefix = typed.to_lowercase();
-        let replace = end - typed.len()..end;
-        let mut items: Vec<Suggestion> = value_candidates(key, rows)
-            .into_iter()
-            .filter(|value| value.starts_with(&prefix) && is_plain_value(value))
-            .map(|value| Suggestion {
-                count: (key != TermKey::Sort)
-                    .then(|| rows.iter().filter(|row| key.matches(&value, row)).count()),
-                adornment: adornment_of(key, &value),
-                label: value.clone(),
-                description: None,
-                replace: replace.clone(),
-                insert: value,
-                completes_term: true,
-            })
-            .collect();
-        items.sort_by_key(|item| Reverse(item.count));
-        items.truncate(MAX_SUGGESTIONS);
-        Self { items }
-    }
+        })
+        .collect::<Option<Vec<_>>>()?;
+    items.sort_by_key(|item| Reverse(item.count));
+    Some(items)
 }

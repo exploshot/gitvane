@@ -50,6 +50,7 @@ pub mod review_lifecycle;
 pub mod review_local;
 pub mod review_mark;
 pub mod review_provider;
+pub mod review_provider_comment;
 pub mod revision;
 pub mod schema;
 pub mod show;

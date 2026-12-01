@@ -16,25 +16,45 @@ const SGR_DEFAULT_FOREGROUND: u16 = 39;
 const SGR_EXTENDED_FOREGROUND: u16 = 38;
 const SGR_EXTENDED_BACKGROUND: u16 = 48;
 const SGR_EXTENDED_INDEXED: u16 = 5;
+const SGR_EXTENDED_RGB: u16 = 2;
 const SGR_EXTENDED_INDEXED_PARAMS: usize = 2;
 const SGR_EXTENDED_RGB_PARAMS: usize = 4;
+const CHANNEL_MAX: u16 = 255;
+const RGB_SATURATION_MIN: u16 = 48;
+const RGB_GREY_SPLIT: u16 = 128;
+const RGB_LIT_PERCENT: u16 = 60;
+const CUBE_FIRST_INDEX: u16 = 16;
+const CUBE_SIDE: u16 = 6;
+const CUBE_LEVEL_BASE: u16 = 55;
+const CUBE_LEVEL_STEP: u16 = 40;
+const GREY_FIRST_INDEX: u16 = 232;
+const GREY_BASE: u16 = 8;
+const GREY_STEP: u16 = 10;
+const BRIGHT_FIRST_INDEX: u16 = 8;
+const INDEXED_LAST: u16 = 255;
 const SGR_FOREGROUND_BASE: u16 = 30;
 const SGR_BRIGHT_BASE: u16 = 90;
 const SGR_BASE_COUNT: u16 = 8;
-const FOREGROUND_TONES: [Option<CheckLogTone>; 8] = [
-    Some(CheckLogTone::Dim),
-    Some(CheckLogTone::Red),
-    Some(CheckLogTone::Green),
-    Some(CheckLogTone::Yellow),
-    Some(CheckLogTone::Blue),
-    None,
-    Some(CheckLogTone::Cyan),
-    None,
+const ANSI_TONES: [CheckLogTone; 8] = [
+    CheckLogTone::Dim,
+    CheckLogTone::Red,
+    CheckLogTone::Green,
+    CheckLogTone::Yellow,
+    CheckLogTone::Blue,
+    CheckLogTone::Magenta,
+    CheckLogTone::Cyan,
+    CheckLogTone::White,
 ];
 const GROUP_MARKER: &str = "##[group]";
 const END_GROUP_MARKER: &str = "##[endgroup]";
 const ERROR_MARKER: &str = "##[error]";
 const WARNING_MARKER: &str = "##[warning]";
+const COMMAND_MARKERS: [(&str, CheckLogTone); 3] = [
+    ("##[command]", CheckLogTone::Blue),
+    ("##[debug]", CheckLogTone::Dim),
+    ("##[notice]", CheckLogTone::Cyan),
+];
+const BYTE_ORDER_MARK: char = '\u{feff}';
 const ERROR_WORD: &str = "error";
 const WARNING_WORD: &str = "warning";
 const RUNNER_MARKER: &str = "Runner name: '";
@@ -48,7 +68,9 @@ pub enum CheckLogTone {
     Green,
     Yellow,
     Blue,
+    Magenta,
     Cyan,
+    White,
     Dim,
 }
 
@@ -103,12 +125,12 @@ struct Styler {
 }
 
 impl Styler {
-    fn new() -> Self {
+    fn new(tone: Option<CheckLogTone>) -> Self {
         Self {
             spans: Vec::new(),
             run: String::new(),
             plain: String::new(),
-            tone: None,
+            tone,
             bold: false,
             taken: 0,
         }
@@ -153,17 +175,15 @@ impl Styler {
                 Some(SGR_DIM) => self.tone = Some(CheckLogTone::Dim),
                 Some(SGR_NORMAL_INTENSITY) => self.bold = false,
                 Some(SGR_DEFAULT_FOREGROUND) => self.tone = None,
-                Some(SGR_EXTENDED_FOREGROUND | SGR_EXTENDED_BACKGROUND) => {
-                    index += match codes.get(index).copied().flatten() {
-                        Some(SGR_EXTENDED_INDEXED) => SGR_EXTENDED_INDEXED_PARAMS,
-                        Some(_) => SGR_EXTENDED_RGB_PARAMS,
-                        None => 0,
-                    };
+                Some(extended @ (SGR_EXTENDED_FOREGROUND | SGR_EXTENDED_BACKGROUND)) => {
+                    let (tone, consumed) = extended_color(&codes[index..]);
+                    index += consumed;
+                    if extended == SGR_EXTENDED_FOREGROUND {
+                        self.tone = tone.or(self.tone);
+                    }
                 }
                 Some(code) => {
-                    if let Some(tone) = foreground_tone(code) {
-                        self.tone = tone;
-                    }
+                    self.tone = foreground_tone(code).or(self.tone);
                 }
                 None => {}
             }
@@ -171,16 +191,80 @@ impl Styler {
     }
 }
 
-fn foreground_tone(code: u16) -> Option<Option<CheckLogTone>> {
+fn foreground_tone(code: u16) -> Option<CheckLogTone> {
     let offset = [SGR_FOREGROUND_BASE, SGR_BRIGHT_BASE]
         .into_iter()
         .find(|base| (*base..*base + SGR_BASE_COUNT).contains(&code))
         .map(|base| code - base)?;
-    FOREGROUND_TONES.get(usize::from(offset)).copied()
+    ANSI_TONES.get(usize::from(offset)).copied()
 }
 
-fn style(body: &str) -> Styler {
-    let mut styler = Styler::new();
+fn rgb_tone(red: u16, green: u16, blue: u16) -> Option<CheckLogTone> {
+    let (red, green, blue) = (red.min(CHANNEL_MAX), green.min(CHANNEL_MAX), blue.min(CHANNEL_MAX));
+    let top = red.max(green).max(blue);
+    let bottom = red.min(green).min(blue);
+    if top - bottom < RGB_SATURATION_MIN {
+        let grey = if top < RGB_GREY_SPLIT { CheckLogTone::Dim } else { CheckLogTone::White };
+        return Some(grey);
+    }
+    let lit = |channel: u16| usize::from(channel * 100 >= top * RGB_LIT_PERCENT);
+    ANSI_TONES.get(lit(red) | lit(green) << 1 | lit(blue) << 2).copied()
+}
+
+fn indexed_tone(index: u16) -> Option<CheckLogTone> {
+    match index {
+        0..BRIGHT_FIRST_INDEX => ANSI_TONES.get(usize::from(index)).copied(),
+        BRIGHT_FIRST_INDEX..CUBE_FIRST_INDEX => {
+            ANSI_TONES.get(usize::from(index - BRIGHT_FIRST_INDEX)).copied()
+        }
+        CUBE_FIRST_INDEX..GREY_FIRST_INDEX => {
+            let cube = index - CUBE_FIRST_INDEX;
+            let level =
+                |step: u16| if step == 0 { 0 } else { CUBE_LEVEL_BASE + step * CUBE_LEVEL_STEP };
+            rgb_tone(
+                level(cube / (CUBE_SIDE * CUBE_SIDE)),
+                level(cube / CUBE_SIDE % CUBE_SIDE),
+                level(cube % CUBE_SIDE),
+            )
+        }
+        GREY_FIRST_INDEX..=INDEXED_LAST => {
+            let grey = GREY_BASE + (index - GREY_FIRST_INDEX) * GREY_STEP;
+            rgb_tone(grey, grey, grey)
+        }
+        _ => None,
+    }
+}
+
+fn extended_color(rest: &[Option<u16>]) -> (Option<CheckLogTone>, usize) {
+    let argument = |at: usize| rest.get(at).copied().flatten();
+    match argument(0) {
+        Some(SGR_EXTENDED_INDEXED) => {
+            (argument(1).and_then(indexed_tone), SGR_EXTENDED_INDEXED_PARAMS)
+        }
+        Some(SGR_EXTENDED_RGB) => {
+            let tone = match (argument(1), argument(2), argument(3)) {
+                (Some(red), Some(green), Some(blue)) => rgb_tone(red, green, blue),
+                _ => None,
+            };
+            (tone, SGR_EXTENDED_RGB_PARAMS)
+        }
+        Some(_) => (None, SGR_EXTENDED_RGB_PARAMS),
+        None => (None, 0),
+    }
+}
+
+fn split_command(body: &str) -> (Option<CheckLogTone>, &str) {
+    let trimmed = body.trim_start();
+    for (marker, tone) in COMMAND_MARKERS {
+        if let Some(rest) = trimmed.strip_prefix(marker) {
+            return (Some(tone), rest.trim_start());
+        }
+    }
+    (None, body)
+}
+
+fn style(body: &str, tone: Option<CheckLogTone>) -> Styler {
+    let mut styler = Styler::new(tone);
     let mut characters = body.chars();
     while let Some(character) = characters.next() {
         if character != ESCAPE {
@@ -237,8 +321,9 @@ impl ParsedCheckLog {
         let mut parsed = Self::default();
         let mut current: Option<usize> = None;
         for line in source {
-            let (timestamp, body) = split_timestamp(&line.text);
-            let styler = style(body);
+            let (timestamp, body) = split_timestamp(line.text.trim_start_matches(BYTE_ORDER_MARK));
+            let (command_tone, body) = split_command(body);
+            let styler = style(body, command_tone);
             if styler.plain.trim_start().starts_with(END_GROUP_MARKER) {
                 current = None;
                 parsed.row_of.push(parsed.lines.len().saturating_sub(1));

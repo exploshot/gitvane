@@ -15,6 +15,7 @@ use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, ref
 use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
 use crate::model::diff_threads::weave_threads;
 use crate::model::file_tree::PATH_SEPARATOR;
+use crate::model::thread_anchor::is_open;
 use crate::model::{ConsequenceView, LoadGate, ManagementConfirmation, ReviewThread, ThreadBlock};
 use crate::theme;
 
@@ -812,6 +813,20 @@ impl DiffModel {
         self.threads = threads;
         self.flipped_threads.clear();
         self.reflow();
+    }
+
+    pub fn flipped_threads(&self) -> &BTreeSet<usize> {
+        &self.flipped_threads
+    }
+
+    pub fn expand_thread(&mut self, thread: usize) {
+        let open = self
+            .threads
+            .get(thread)
+            .is_some_and(|candidate| is_open(candidate, thread, &self.flipped_threads));
+        if !open {
+            self.toggle_thread(thread);
+        }
     }
 
     pub fn toggle_thread(&mut self, thread: usize) {

@@ -37,7 +37,7 @@ use crate::organisms::{
     HunkStepAction, LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters,
     ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
     check_log_modal, diff_viewer, discard_confirmation, node_canvas, review_submit_dialog,
-    review_workspace, scrim_modal, step_hunk,
+    review_workspace, scrim_modal, step_hunk, thread_slot,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
@@ -73,6 +73,7 @@ pub struct ReviewView {
     drafts: ReviewDrafts,
     scroll: ScrollHandle,
     tree_scroll: ScrollHandle,
+    side_scroll: ScrollHandle,
     close_focus: FocusHandle,
     diff_focused: bool,
     submit_focus: FocusHandle,
@@ -125,6 +126,7 @@ impl ReviewView {
             drafts: ReviewDrafts::default(),
             scroll: ScrollHandle::new(),
             tree_scroll: ScrollHandle::new(),
+            side_scroll: ScrollHandle::new(),
             close_focus: cx.focus_handle(),
             diff_focused: false,
             submit_focus: cx.focus_handle(),
@@ -1075,8 +1077,12 @@ impl ReviewView {
                 cx.notify();
             }
             ThreadIntent::ShowFull(id) => {
+                self.model.diff_mut().expand_thread(id);
                 self.model.set_side_tab(ReviewSideTab::Threads);
-                self.reveal_thread(id, cx);
+                if let Some(slot) = thread_slot(self.model.threads(), id) {
+                    self.side_scroll.scroll_to_top_of_item(slot);
+                }
+                cx.notify();
             }
         }
     }
@@ -1876,6 +1882,8 @@ impl Render for ReviewView {
                 side: ReviewSide {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),
+                    flipped_threads: self.model.diff().flipped_threads(),
+                    scroll: &self.side_scroll,
                     threads_status: self.model.threads_status(),
                     checks: self.model.checks(),
                     checks_unavailable: self.model.checks_unavailable(),

@@ -119,7 +119,7 @@ pub fn anchored_original(
         return None;
     };
     let end = u32::try_from(original_line?).ok()?;
-    let count = u32::try_from(line.checked_sub(first)?).ok()?.checked_add(1)?;
+    let count = line.checked_sub(first)?.checked_add(1)?;
     if usize::try_from(count).ok()? > HUNK_LINE_LIMIT {
         return None;
     }

@@ -474,7 +474,7 @@ pub use stash_preview::{StashPart, StashPreview};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use thread_anchor::{
-    HunkLine, ThreadAnchor, ThreadSlot, anchored_original, hunk_tail, parse_hunk, place,
+    HunkLine, ThreadAnchor, ThreadSlot, anchored_original, hunk_tail, is_open, parse_hunk, place,
 };
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{

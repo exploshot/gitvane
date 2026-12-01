@@ -24,11 +24,11 @@ use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_
 use crate::model::{
     AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
     ConstellationSession, DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, Rect, ReviewDrafts, ReviewGroups,
-    ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict,
-    SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
-    canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
-    sync_outcome,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, Rect,
+    ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav,
+    ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
+    ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file, ownership_window_start,
+    patch_download_name, sync_outcome,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -46,10 +46,14 @@ use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
-use crate::views::{drive_hover_card, spawn_ci_insights};
+use crate::views::{
+    drive_hover_card, pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
+};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
-use shared_types::provider::ProviderRepository;
+use shared_types::provider::{
+    ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
+};
 use shared_types::{DiffLine, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, watch};
 
@@ -1371,6 +1375,40 @@ impl ReviewView {
         self.reload_check_log(None, cx);
     }
 
+    fn rerun_check_job(&mut self, job_id: String, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::PR_RERUN_JOB_FAILED, cx) else {
+            return;
+        };
+        let Some(expected_head) = self.model.request().map(|request| request.head_oid.clone())
+        else {
+            let error = Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() };
+            self.report(copy::PR_RERUN_JOB_FAILED, &error, cx);
+            return;
+        };
+        let command = PullRequestCommand::Action(ProviderPullRequestActionRequest {
+            repository,
+            number: self.model.target().number,
+            expected_head,
+            action: ProviderPullRequestAction::RerunJob { job_id },
+        });
+        match pull_request_command_work(&self.runtime, None, command.clone()) {
+            Ok(work) => spawn_pull_request_command(
+                &command,
+                work,
+                self.jobs.clone(),
+                self.messages.clone(),
+                |view: &mut Self, succeeded, cx| {
+                    if succeeded {
+                        view.ci = None;
+                        view.load_ci(cx);
+                    }
+                },
+                cx,
+            ),
+            Err(error) => self.report(command.failure_summary(), &error, cx),
+        }
+    }
+
     fn refresh_check_log(&mut self, cx: &mut Context<Self>) {
         let query = self.check_log.as_ref().and_then(CheckLog::search_query);
         self.reload_check_log(query, cx);
@@ -1758,6 +1796,7 @@ impl ReviewView {
             ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, cx),
             ReviewAction::CloseCheckLog => self.check_log = None,
             ReviewAction::OpenCheckUrl(url) => self.open_check_url(&url, cx),
+            ReviewAction::RerunCheckJob(job_id) => self.rerun_check_job(job_id, cx),
             ReviewAction::RefreshCheckLog => self.refresh_check_log(cx),
             ReviewAction::OpenCheckLogUrl => {
                 let url = self.check_log.as_ref().and_then(CheckLog::url);

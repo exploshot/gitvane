@@ -35,6 +35,7 @@ pub const REVIEW_CHECK_PASSED: &str = "Passed";
 pub const REVIEW_CHECK_NEUTRAL: &str = "Skipped";
 pub const REVIEW_THREAD_REVEAL_FAILED: &str = "Could not show the commented file";
 pub const REVIEW_CHECK_OPEN_FAILED: &str = "Could not open the check in the browser";
+pub const REVIEW_CHECK_RERUN: &str = "Re-run";
 pub const REVIEW_CHECK_OUTDATED: &str = "Outdated";
 pub const REVIEW_SIDE_TAB_ANALYSIS: &str = "Analysis";
 pub const REVIEW_ANALYSIS_INTENT: &str = "Intent";

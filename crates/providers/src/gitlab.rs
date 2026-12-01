@@ -109,6 +109,7 @@ const GITLAB_STATE_EVENT_REOPEN: &str = "reopen";
 const GITLAB_MERGE_SEGMENT: &str = "merge";
 const GITLAB_PIPELINES_SEGMENT: &str = "pipelines";
 const GITLAB_RETRY_SEGMENT: &str = "retry";
+const GITLAB_JOBS_SEGMENT: &str = "jobs";
 const GITLAB_USERS_SEGMENT: &str = "users";
 const GITLAB_USERNAME_QUERY_KEY: &str = "username";
 const MAX_GITLAB_ACTION_REVIEWERS: usize = 100;
@@ -1254,6 +1255,9 @@ impl GitlabAdapter {
             ProviderPullRequestAction::RerunFailedChecks => {
                 self.rerun_checks_action(repository, &current, &expected_head)
             }
+            ProviderPullRequestAction::RerunJob { job_id } => {
+                self.rerun_job_action(repository, &current, job_id, &expected_head).await
+            }
             ProviderPullRequestAction::RequestReviewers { reviewers } => {
                 self.request_reviewers_action(path, &current, reviewers).await
             }
@@ -1267,12 +1271,7 @@ impl GitlabAdapter {
         current: &Value,
         expected_head: &str,
     ) -> Result<PreparedAction> {
-        let pipeline = wire::optional_object(current, "head_pipeline")?
-            .ok_or_else(|| Error::Validation { reason: GITLAB_NO_HEAD_PIPELINE.to_owned() })?;
-        let id = positive_id(wire::count(pipeline, "id")?, "head pipeline id")?;
-        if wire::commit_oid_field(pipeline, "sha")? != expected_head {
-            return Err(wire::rejected("pipeline SHA"));
-        }
+        let id = head_pipeline_id(current, expected_head)?;
         let mut path = self.repository_path(repository)?;
         path.extend([GITLAB_PIPELINES_SEGMENT.into(), id.to_string(), GITLAB_RETRY_SEGMENT.into()]);
         Ok(PreparedAction {
@@ -1283,6 +1282,35 @@ impl GitlabAdapter {
                     Ok(())
                 } else {
                     Err(wire::rejected("pipeline id"))
+                }
+            }),
+        })
+    }
+
+    async fn rerun_job_action(
+        &self,
+        repository: &RepositoryIdentity,
+        current: &Value,
+        job_id: &str,
+        expected_head: &str,
+    ) -> Result<PreparedAction> {
+        let job_id = wire::positive_number_field(job_id, "job_id")?;
+        let pipeline_id = head_pipeline_id(current, expected_head)?;
+        let mut path = self.repository_path(repository)?;
+        path.extend([GITLAB_JOBS_SEGMENT.into(), job_id]);
+        let job = self.client.get(&borrow_path(&path)).await?;
+        if job_pipeline_id(&job)? != pipeline_id {
+            return Err(wire::rejected("job pipeline"));
+        }
+        path.push(GITLAB_RETRY_SEGMENT.into());
+        Ok(PreparedAction {
+            path,
+            request: ActionRequest::PostEmpty,
+            confirm: Box::new(move |value| {
+                if job_pipeline_id(value)? == pipeline_id {
+                    Ok(())
+                } else {
+                    Err(wire::rejected("job pipeline"))
                 }
             }),
         })
@@ -1373,6 +1401,20 @@ fn state_confirmation(expected: &'static str) -> impl FnOnce(&Value) -> Result<(
             Err(wire::rejected("merge request state"))
         }
     }
+}
+
+fn head_pipeline_id(current: &Value, expected_head: &str) -> Result<u64> {
+    let pipeline = wire::optional_object(current, "head_pipeline")?
+        .ok_or_else(|| Error::Validation { reason: GITLAB_NO_HEAD_PIPELINE.to_owned() })?;
+    let id = positive_id(wire::count(pipeline, "id")?, "head pipeline id")?;
+    if wire::commit_oid_field(pipeline, "sha")? != expected_head {
+        return Err(wire::rejected("pipeline SHA"));
+    }
+    Ok(id)
+}
+
+fn job_pipeline_id(job: &Value) -> Result<u64> {
+    positive_id(wire::count(wire::object(job, "pipeline")?, "id")?, "job pipeline id")
 }
 
 fn positive_id(id: u64, field: &str) -> Result<u64> {

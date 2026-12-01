@@ -13,9 +13,9 @@ use crate::element_ids::{
     REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
-    REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id, review_check_id, review_group_file_id,
-    review_group_id, review_pending_body_id, review_pending_delete_id, review_pending_edit_id,
-    review_pending_recovery_id, review_stack_layer_id, review_thread_id,
+    REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id, review_check_id, review_check_rerun_id,
+    review_group_file_id, review_group_id, review_pending_body_id, review_pending_delete_id,
+    review_pending_edit_id, review_pending_recovery_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, GroupFile,
@@ -261,13 +261,25 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
         .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
         .children(check.workflow.clone().map(meta_text));
     match &check.job_id {
-        Some(job_id) => pressable(
-            row,
-            review_check_id(index),
-            true,
-            action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
-        )
-        .into_any_element(),
+        Some(job_id) => div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(pressable(
+                row.flex_1().min_w_0(),
+                review_check_id(index),
+                true,
+                action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+            ))
+            .children((check.state == ReviewCheckState::Failed).then(|| {
+                text_action(
+                    review_check_rerun_id(index),
+                    copy::REVIEW_CHECK_RERUN,
+                    true,
+                    action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
+                )
+            }))
+            .into_any_element(),
         None => row
             .children(check.url.clone().map(|url| {
                 text_action(

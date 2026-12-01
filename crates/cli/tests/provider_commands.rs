@@ -69,6 +69,7 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "pr", "ready"],
         &["gv", "pr", "checkout"],
         &["gv", "pr", "rerun-checks"],
+        &["gv", "pr", "rerun-job"],
         &["gv", "pr", "request-reviewers"],
         &["gv", "pr", "labels"],
         &["gv", "pr", "create"],

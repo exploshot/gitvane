@@ -66,6 +66,7 @@ pub enum ReviewAction {
     RevealThread(usize),
     OpenCheck(String),
     OpenCheckUrl(String),
+    RerunCheckJob(String),
     CloseCheckLog,
     RefreshCheckLog,
     OpenCheckLogUrl,

@@ -84,6 +84,7 @@ const CONFIRMED_CLOSE_DETAIL: &str = "The provider confirmed the pull request is
 const CONFIRMED_REOPEN_DETAIL: &str = "The provider confirmed the pull request is reopened";
 const CONFIRMED_MARK_READY_DETAIL: &str = "The provider confirmed the pull request is ready";
 const CONFIRMED_RERUN_DETAIL: &str = "The provider confirmed the failed checks were rerun";
+const CONFIRMED_RERUN_JOB_DETAIL: &str = "The provider confirmed the job was rerun";
 const CONFIRMED_REVIEWERS_DETAIL: &str = "The provider confirmed the requested reviewers";
 const CONFIRMED_LABELS_DETAIL: &str = "The provider confirmed the labels";
 const GITLAB_REVIEW_PATH_MISSING: &str = "Review comment path is absent from the GitLab diff";
@@ -1247,6 +1248,7 @@ fn action_confirmed_detail(action: &ProviderPullRequestAction) -> &'static str {
         ProviderPullRequestAction::Reopen => CONFIRMED_REOPEN_DETAIL,
         ProviderPullRequestAction::MarkReady => CONFIRMED_MARK_READY_DETAIL,
         ProviderPullRequestAction::RerunFailedChecks => CONFIRMED_RERUN_DETAIL,
+        ProviderPullRequestAction::RerunJob { .. } => CONFIRMED_RERUN_JOB_DETAIL,
         ProviderPullRequestAction::RequestReviewers { .. } => CONFIRMED_REVIEWERS_DETAIL,
         ProviderPullRequestAction::SetLabels { .. } => CONFIRMED_LABELS_DETAIL,
     }

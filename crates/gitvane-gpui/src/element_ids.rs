@@ -2055,6 +2055,7 @@ const LOCAL_REVIEW_COMMENT_BODY_PREFIX: &str = "local-review-comment-body-";
 const LOCAL_REVIEW_SUGGESTION_BODY_PREFIX: &str = "local-review-suggestion-body-";
 const REVIEW_CHECK_PREFIX: &str = "review-check-";
 const REVIEW_CHECK_BROWSER_PREFIX: &str = "review-check-browser-";
+const REVIEW_CHECK_RERUN_PREFIX: &str = "review-check-rerun-";
 
 pub fn review_comment_body_id(thread: usize, comment: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_COMMENT_BODY_PREFIX}{thread}-{comment}"))
@@ -2157,6 +2158,10 @@ pub fn review_stack_layer_id(index: usize) -> SharedString {
 
 pub fn review_check_browser_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_CHECK_BROWSER_PREFIX}{index}"))
+}
+
+pub fn review_check_rerun_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_CHECK_RERUN_PREFIX}{index}"))
 }
 
 pub fn review_check_log_group_id(index: usize) -> SharedString {

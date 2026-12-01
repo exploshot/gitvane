@@ -7,6 +7,7 @@ use crate::element_ids::blame_cell_id;
 use crate::model::BlameCommit;
 use crate::molecules::{IssueHover, keyed_hover};
 use crate::theme;
+use gpui_base::h_flex;
 
 pub enum BlameCell<'a> {
     Blank,
@@ -26,11 +27,9 @@ fn accent(opacity: f32) -> Hsla {
 
 fn annotation(commit: &BlameCommit) -> Div {
     let palette = theme::palette();
-    div()
-        .flex()
+    h_flex()
         .flex_1()
         .min_w_0()
-        .items_center()
         .gap(px(theme::BLAME_GAP_PX))
         .text_size(px(theme::BLAME_TEXT_PX))
         .child(
@@ -55,19 +54,15 @@ fn annotation(commit: &BlameCommit) -> Div {
 }
 
 fn shell(chip: Option<&'static str>) -> Div {
-    div()
-        .flex()
+    h_flex()
         .flex_none()
-        .items_center()
         .h_full()
         .w(px(theme::BLAME_GUTTER_WIDTH_PX))
         .pr(px(theme::BLAME_PADDING_RIGHT_PX))
         .gap(px(theme::BLAME_GAP_PX))
         .child(
-            div()
-                .flex()
+            h_flex()
                 .flex_1()
-                .items_center()
                 .pl(px(theme::BLAME_HEAT_WIDTH_PX))
                 .children(chip.map(|label| soft_badge(label, BadgeTone::Accent))),
         )
@@ -79,11 +74,9 @@ pub fn blame_cell(cell: BlameCell) -> Div {
         BlameCell::Chip => shell(Some(copy::BLAME_THIS_COMMIT)),
         BlameCell::Line { commit, first, highlighted, line, hover } => {
             let hover = keyed_hover(hover, &commit.sha);
-            let body = div()
+            let body = h_flex()
                 .id(blame_cell_id(line))
-                .flex()
                 .flex_1()
-                .items_center()
                 .h_full()
                 .gap(px(theme::BLAME_GAP_PX))
                 .when(highlighted, |cell| cell.bg(accent(theme::BLAME_HIGHLIGHT_OPACITY)))

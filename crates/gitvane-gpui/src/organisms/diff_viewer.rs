@@ -33,7 +33,7 @@ use crate::molecules::{
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 pub type ChoiceAction<T> = Rc<dyn Fn(T, &mut App)>;
 pub type LayoutAction = ChoiceAction<DiffLayout>;
@@ -446,9 +446,7 @@ fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAct
 }
 
 fn inspect_toggles(tools: DiffTools) -> Div {
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
         .child(toggle(DIFF_BLAME_ID, copy::DETAIL_BLAME, tools.blame.enabled(), tools.on_blame))
         .child(toggle(
@@ -691,10 +689,8 @@ fn diff_body(props: &DiffViewer) -> AnyElement {
                 .map(|view| row(model, view, props))
                 .collect();
             let pinned = model.pinned_header(scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX));
-            div()
+            v_flex()
                 .relative()
-                .flex()
-                .flex_col()
                 .flex_1()
                 .min_h_0()
                 .child(

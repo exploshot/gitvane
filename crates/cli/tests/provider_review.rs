@@ -733,6 +733,16 @@ impl ProviderCommandConnection for FakeSubmissionConnection {
     ) -> ProviderFuture<'a, JobLog> {
         unavailable()
     }
+
+    fn write_review_comment<'a>(
+        &'a self,
+        _write: gitvane_core::provider_adapter::ProviderCommentWrite,
+    ) -> ProviderFuture<
+        'a,
+        providers::contract::dto::WriteOutcome<providers::github_mutations::MutatedNode>,
+    > {
+        unavailable()
+    }
 }
 
 impl ProviderCommandSource for FakeSubmissionSource {

@@ -8,6 +8,7 @@ use providers::contract::{
     capability::CapabilityOutcome,
     dto as domain, identity,
 };
+use providers::github_mutations::MutatedNode;
 use providers::oauth::attempt::SignInCompletion;
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::OAuthSession;
@@ -28,10 +29,10 @@ use crate::pr_fact_refresh::{
 };
 use crate::provider_accounts::persist_pat_profile_with_credential;
 use crate::provider_adapter::{
-    Adapter, AdapterCredential, ProviderTransportFactory, RestoredAdapter, ReviewPresence,
-    ReviewSubmission, SessionDependencies, SystemProviderTransportFactory, account_registration,
-    pull_request_action, reconcile_review, restore_adapter_with_transport, review_permitted,
-    scope_identity, server_clock_seconds, submit_review,
+    Adapter, AdapterCredential, ProviderCommentWrite, ProviderTransportFactory, RestoredAdapter,
+    ReviewPresence, ReviewSubmission, SessionDependencies, SystemProviderTransportFactory,
+    account_registration, pull_request_action, reconcile_review, restore_adapter_with_transport,
+    review_permitted, scope_identity, server_clock_seconds, submit_review, write_review_comment,
 };
 use crate::provider_commands::{
     self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
@@ -211,6 +212,13 @@ impl ProviderCommandConnection for Connection {
         search_query: Option<&'a str>,
     ) -> ProviderFuture<'a, domain::JobLog> {
         Box::pin(self.adapter.job_log(repository, check_id, search_query))
+    }
+
+    fn write_review_comment<'a>(
+        &'a self,
+        write: ProviderCommentWrite,
+    ) -> ProviderFuture<'a, domain::WriteOutcome<MutatedNode>> {
+        Box::pin(write_review_comment(&self.adapter, self.can_review(), write))
     }
 }
 

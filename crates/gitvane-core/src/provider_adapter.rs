@@ -15,6 +15,7 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::github_conversation::GithubConversation;
+use providers::github_mutations::MutatedNode;
 use providers::github_review_comment::{GithubCommentDetail, GithubThreadDetail};
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
@@ -37,8 +38,8 @@ use shared_types::provider::{
     ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
     ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
     ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile, ProviderPullRequestAction,
-    ProviderPullRequestActionReceipt, ProviderRepository, ProviderReviewComment,
-    ProviderReviewReceipt, ProviderTokenKind,
+    ProviderPullRequestActionReceipt, ProviderReplyRequest, ProviderRepository,
+    ProviderResolveThreadRequest, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -1040,6 +1041,53 @@ pub async fn pull_request_action(
         }
     };
     Ok(action_receipt(outcome, action_confirmed_detail(action)))
+}
+
+pub enum ProviderCommentWrite {
+    Reply(ProviderReplyRequest),
+    Resolve(ProviderResolveThreadRequest),
+}
+
+impl ProviderCommentWrite {
+    pub fn repository(&self) -> &ProviderRepository {
+        match self {
+            Self::Reply(request) => &request.repository,
+            Self::Resolve(request) => &request.repository,
+        }
+    }
+
+    fn capability(&self) -> Capability {
+        match self {
+            Self::Reply(_) => Capability::ReviewCommentReply,
+            Self::Resolve(_) => Capability::ReviewThreadResolve,
+        }
+    }
+}
+
+pub async fn write_review_comment(
+    adapter: &Adapter,
+    can_write: bool,
+    write: ProviderCommentWrite,
+) -> Result<domain::WriteOutcome<MutatedNode>, Error> {
+    if !can_write {
+        return Err(invalid(READ_ONLY_OAUTH));
+    }
+    let github = match adapter {
+        Adapter::GitHub(github) => github,
+        Adapter::GitLab(_) => return Err(gitlab_unsupported()),
+    };
+    adapter.capabilities().require(write.capability())?;
+    match write {
+        ProviderCommentWrite::Reply(request) => {
+            github.reply_to_review_thread(&request.thread_id, &request.body, None).await
+        }
+        ProviderCommentWrite::Resolve(request) if request.resolved => {
+            github.resolve_review_thread(&request.thread_id).await
+        }
+        ProviderCommentWrite::Resolve(request) => {
+            github.unresolve_review_thread(&request.thread_id).await
+        }
+    }
 }
 
 fn action_confirmed_detail(action: &ProviderPullRequestAction) -> &'static str {

@@ -603,11 +603,11 @@ impl AppShell {
         let resolving = runtime.review_preview_tab(common, tabs);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_REPOSITORY, resolving, cx).await;
+                track(&jobs, &messages, copy::JOB_RESOLVING_PREVIEW_TAB, resolving, cx).await;
             if let Some(shell) = this.upgrade() {
                 shell.update(cx, |shell, cx| match outcome {
                     Ok(tab) => shell.open_preview_tab(tab, number, cx),
-                    Err(error) => shell.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, error, cx),
+                    Err(error) => shell.report(copy::REVIEW_PREVIEW_TAB_FAILED, error, cx),
                 });
             }
         })

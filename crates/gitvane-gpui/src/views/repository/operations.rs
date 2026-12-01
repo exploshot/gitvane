@@ -35,8 +35,8 @@ pub(super) fn push_note<C: AppContext>(
     summary: impl Into<SharedString>,
     detail: Option<String>,
     cx: &mut C,
-) -> C::Result<()> {
-    messages.update(cx, |messages, cx| messages.push(summary, detail, cx))
+) {
+    messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
 }
 
 pub(super) fn push_failure<C: AppContext>(
@@ -44,8 +44,8 @@ pub(super) fn push_failure<C: AppContext>(
     summary: impl Into<SharedString>,
     error: &Error,
     cx: &mut C,
-) -> C::Result<()> {
-    messages.update(cx, |messages, cx| messages.push_error(summary, error, cx))
+) {
+    messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
 }
 
 impl RepositoryView {

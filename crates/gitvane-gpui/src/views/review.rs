@@ -26,10 +26,10 @@ use crate::model::{
     ConstellationSession, DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect,
     OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent,
     ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, SubmitRoute, canvas_centre, is_browsable, node_file, ownership_window_start,
-    patch_download_name,
+    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre,
+    is_browsable, node_file, ownership_window_start, patch_download_name,
 };
-use crate::model::{CardNote, CardRows, CardThread, LineAnchor};
+use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, LineAnchor};
 use crate::molecules::{
     CardReview, GapAction, ThreadAction, ThreadIntent, hovercard_host, keyed_hover,
     preview_runtime_hovercard,
@@ -73,6 +73,7 @@ pub struct ReviewView {
     jobs: Entity<BackgroundJobs>,
     model: ProviderReviewModel,
     drafts: ReviewDrafts,
+    thread_compose: Option<ThreadCompose>,
     scroll: ScrollHandle,
     tree_scroll: ScrollHandle,
     side_scroll: ScrollHandle,
@@ -126,6 +127,7 @@ impl ReviewView {
             jobs,
             model: ProviderReviewModel::new(target),
             drafts: ReviewDrafts::default(),
+            thread_compose: None,
             scroll: ScrollHandle::new(),
             tree_scroll: ScrollHandle::new(),
             side_scroll: ScrollHandle::new(),
@@ -1032,7 +1034,9 @@ impl ReviewView {
         if event.keystroke.key != KEY_ESCAPE {
             return;
         }
-        if self.drafts.composer().is_some() {
+        if self.thread_compose.is_some() {
+            self.cancel_thread_compose();
+        } else if self.drafts.composer().is_some() {
             self.drafts.close_composer();
         } else if !self.model.form().submitting() {
             self.model.form_mut().close();
@@ -1041,7 +1045,9 @@ impl ReviewView {
     }
 
     fn type_body(&mut self, body: String) {
-        if let Some(composer) = self.drafts.composer_mut() {
+        if let Some(compose) = self.thread_compose.as_mut() {
+            compose.set_body(body);
+        } else if let Some(composer) = self.drafts.composer_mut() {
             if !composer.saving() {
                 composer.set_body(body);
             }
@@ -1105,18 +1111,113 @@ impl ReviewView {
 
     fn thread_intent(&mut self, intent: ThreadIntent, cx: &mut Context<Self>) {
         match intent {
-            ThreadIntent::Toggle(id) => {
-                self.model.diff_mut().toggle_thread(id);
-                cx.notify();
-            }
+            ThreadIntent::Toggle(id) => self.model.diff_mut().toggle_thread(id),
             ThreadIntent::ShowFull(id) => {
                 self.model.diff_mut().expand_thread(id);
                 self.model.set_side_tab(ReviewSideTab::Threads);
                 if let Some(slot) = thread_slot(self.model.threads(), id) {
                     self.side_scroll.scroll_to_top_of_item(slot);
                 }
-                cx.notify();
             }
+            ThreadIntent::Expand(at) => {
+                self.model.diff_mut().toggle_minimized(at.thread, at.comment)
+            }
+            ThreadIntent::Ask(at, kind) => self
+                .model
+                .diff_mut()
+                .ask_comment(at.thread, CommentPrompt { comment: at.comment, kind }),
+            ThreadIntent::Dismiss => self.model.diff_mut().dismiss_prompt(),
+            ThreadIntent::Reply(thread) => {
+                self.open_thread_compose(ThreadComposeKind::Reply(thread), String::new())
+            }
+            ThreadIntent::Edit(at) => {
+                let body = self
+                    .model
+                    .threads()
+                    .get(at.thread)
+                    .and_then(|thread| thread.comments.get(at.comment))
+                    .map(|comment| comment.body.to_string());
+                if let Some(body) = body {
+                    self.open_thread_compose(ThreadComposeKind::Edit(at), body);
+                }
+            }
+            ThreadIntent::Resolve(thread) => self.write_thread(ThreadWrite::Resolve { thread }, cx),
+            ThreadIntent::React(at, reaction) => {
+                self.write_thread(ThreadWrite::React(at, reaction), cx)
+            }
+            ThreadIntent::Delete(at) => self.write_thread(ThreadWrite::Delete(at), cx),
+            ThreadIntent::Minimize(at, classifier) => {
+                self.write_thread(ThreadWrite::Minimize(at, classifier), cx)
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_thread_compose(&mut self, kind: ThreadComposeKind, body: String) {
+        if self.thread_compose.as_ref().is_none_or(|compose| !compose.saving()) {
+            self.thread_compose = Some(ThreadCompose::new(kind, body));
+        }
+    }
+
+    fn submit_thread_compose(&mut self, cx: &mut Context<Self>) {
+        let Some(compose) = self.thread_compose.as_mut() else {
+            return;
+        };
+        if compose.saving() || compose.block().is_some() {
+            return;
+        }
+        let write = compose.write();
+        compose.begin_saving();
+        self.write_thread(write, cx);
+    }
+
+    fn write_thread(&mut self, write: ThreadWrite, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::THREAD_WRITE_FAILED, cx) else {
+            return;
+        };
+        let request = match self.model.comment_write(&write, repository, self.current_head()) {
+            Ok(request) => request,
+            Err(error) => {
+                self.finish_thread_write(false);
+                self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                return;
+            }
+        };
+        self.model.diff_mut().dismiss_prompt();
+        let writing = self.runtime.write_provider_review_comment(request);
+        self.spawn_tracked(copy::JOB_WRITING_REVIEW_COMMENT, writing, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(receipt) if receipt.confirmed => {
+                    view.finish_thread_write(true);
+                    let generation = view.model.generation();
+                    view.load_comments(generation, cx);
+                }
+                Ok(_) => {
+                    view.finish_thread_write(false);
+                    let error =
+                        Error::Validation { reason: copy::THREAD_WRITE_UNCONFIRMED.to_owned() };
+                    view.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                }
+                Err(error) => {
+                    view.finish_thread_write(false);
+                    view.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn cancel_thread_compose(&mut self) {
+        if self.thread_compose.as_ref().is_some_and(|compose| !compose.saving()) {
+            self.thread_compose = None;
+        }
+    }
+
+    fn finish_thread_write(&mut self, closed: bool) {
+        if closed {
+            self.thread_compose = None;
+        } else if let Some(compose) = self.thread_compose.as_mut() {
+            compose.end_saving();
         }
     }
 
@@ -1545,6 +1646,9 @@ impl ReviewView {
             ReviewAction::SubmitReview => self.submit(cx),
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
             ReviewAction::TypeBody(body) => self.type_body(body),
+            ReviewAction::Thread(intent) => self.thread_intent(intent, cx),
+            ReviewAction::SubmitThreadCompose => self.submit_thread_compose(cx),
+            ReviewAction::CancelThreadCompose => self.cancel_thread_compose(),
             ReviewAction::SelectSideTab(tab) => {
                 self.model.set_side_tab(tab);
                 if tab == ReviewSideTab::Checks {
@@ -1753,8 +1857,19 @@ impl Render for ReviewView {
         let verdicts = ReviewVerdict::ALL
             .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
         let form = self.model.form();
-        let dialog_props = match (self.drafts.composer(), form.verdict()) {
-            (Some(composer), _) => Some(ReviewSubmitDialog {
+        let dialog_props = match (&self.thread_compose, self.drafts.composer(), form.verdict()) {
+            (Some(compose), _, _) => Some(ReviewSubmitDialog {
+                title: compose.title(),
+                placeholder: copy::THREAD_COMPOSE_PLACEHOLDER,
+                confirm_label: compose.confirm_label(),
+                busy_label: copy::THREAD_COMPOSE_BUSY,
+                confirm: ReviewAction::SubmitThreadCompose,
+                cancel: ReviewAction::CancelThreadCompose,
+                body: compose.body(),
+                submitting: compose.saving(),
+                blocked: compose.block(),
+            }),
+            (None, Some(composer), _) => Some(ReviewSubmitDialog {
                 title: composer.title(),
                 placeholder: copy::REVIEW_DRAFT_PLACEHOLDER,
                 confirm_label: copy::REVIEW_DRAFT_SAVE,
@@ -1765,7 +1880,7 @@ impl Render for ReviewView {
                 submitting: composer.saving(),
                 blocked: composer.block(),
             }),
-            (None, Some(verdict)) => Some(ReviewSubmitDialog {
+            (None, None, Some(verdict)) => Some(ReviewSubmitDialog {
                 title: verdict.dialog_title(),
                 placeholder: copy::REVIEW_BODY_PLACEHOLDER,
                 confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
@@ -1776,7 +1891,7 @@ impl Render for ReviewView {
                 submitting: form.submitting(),
                 blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
             }),
-            (None, None) => None,
+            (None, None, None) => None,
         };
         let dialog = dialog_props.map(|props| {
             review_submit_dialog(
@@ -1947,7 +2062,7 @@ impl Render for ReviewView {
                 side: ReviewSide {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),
-                    flipped_threads: self.model.diff().flipped_threads(),
+                    thread_ui: self.model.diff().thread_ui(),
                     scroll: &self.side_scroll,
                     threads_status: self.model.threads_status(),
                     checks: self.model.checks(),

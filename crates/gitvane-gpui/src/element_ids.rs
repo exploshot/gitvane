@@ -1993,6 +1993,8 @@ pub const REVIEW_CHECKS_EMPTY_SELECTOR: &str = "review-checks-empty";
 const REVIEW_THREAD_PREFIX: &str = "review-thread-";
 const REVIEW_COMMENT_BODY_PREFIX: &str = "review-comment-body-";
 const DIFF_THREAD_PREFIX: &str = "diff-thread-";
+const THREAD_CONTROL_DIFF_PREFIX: &str = "diff-thread-control-";
+const THREAD_CONTROL_SIDE_PREFIX: &str = "review-thread-control-";
 const DIFF_THREAD_BODY_PREFIX: &str = "diff-thread-body-";
 const DIFF_THREAD_FULL_PREFIX: &str = "diff-thread-full-";
 const REVIEW_PENDING_BODY_PREFIX: &str = "review-pending-body-";
@@ -2011,6 +2013,16 @@ pub fn diff_thread_id(thread: usize) -> SharedString {
 
 pub fn diff_thread_body_id(thread: usize, comment: usize) -> SharedString {
     SharedString::from(format!("{DIFF_THREAD_BODY_PREFIX}{thread}-{comment}"))
+}
+
+pub fn thread_control_id(
+    side_pane: bool,
+    thread: usize,
+    comment: usize,
+    control: &str,
+) -> SharedString {
+    let prefix = if side_pane { THREAD_CONTROL_SIDE_PREFIX } else { THREAD_CONTROL_DIFF_PREFIX };
+    SharedString::from(format!("{prefix}{thread}-{comment}-{control}"))
 }
 
 pub fn diff_thread_full_id(thread: usize) -> SharedString {

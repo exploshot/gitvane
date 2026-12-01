@@ -1,3 +1,8 @@
+use shared_types::provider::{
+    ProviderAuthorAssociation, ProviderMinimizeClassifier, ProviderMinimizedReason,
+    ProviderReaction,
+};
+
 use crate::model::ReviewThreadState;
 
 pub const REVIEW_SIDE_TAB_THREADS: &str = "Threads";
@@ -107,3 +112,85 @@ pub const REVIEW_CHECK_LOG_PENDING: &str = "The log is not available yet; checki
 pub const REVIEW_CHECK_INVALID: &str = "The selected check is no longer listed";
 pub const REVIEW_SUGGESTION_LABEL: &str = "Suggested change";
 pub const REVIEW_SUGGESTION_REMOVES_LINES: &str = "Removes the selected lines";
+
+pub const THREAD_EDITED: &str = "edited";
+pub const THREAD_REPLY: &str = "Reply";
+pub const THREAD_RESOLVE: &str = "Resolve";
+pub const THREAD_UNRESOLVE: &str = "Unresolve";
+pub const THREAD_EDIT: &str = "Edit";
+pub const THREAD_DELETE: &str = "Delete";
+pub const THREAD_MINIMIZE: &str = "Minimize";
+pub const THREAD_SHOW_COMMENT: &str = "Show";
+pub const THREAD_HIDE_COMMENT: &str = "Hide";
+pub const THREAD_CANCEL: &str = "Cancel";
+pub const THREAD_DELETE_ASK: &str = "Delete this comment?";
+pub const THREAD_MINIMIZE_ASK: &str = "Minimize as";
+pub const THREAD_MINIMIZED_PREFIX: &str = "Hidden";
+pub const THREAD_MINIMIZED_OTHER: &str = "Hidden";
+pub const THREAD_REPLY_TITLE: &str = "Reply to the thread";
+pub const THREAD_EDIT_TITLE: &str = "Edit the comment";
+pub const THREAD_COMPOSE_PLACEHOLDER: &str = "Write the comment";
+pub const THREAD_COMPOSE_BODY_REQUIRED: &str = "Write a comment before sending";
+pub const THREAD_COMPOSE_SEND: &str = "Send";
+pub const THREAD_COMPOSE_SAVE: &str = "Save";
+pub const THREAD_COMPOSE_BUSY: &str = "Sending\u{2026}";
+pub const THREAD_WRITE_FAILED: &str = "Could not update the review comment";
+pub const THREAD_WRITE_UNCONFIRMED: &str = "The provider did not confirm the comment update";
+pub const THREAD_WRITE_UNAVAILABLE: &str = "The comment cannot be changed from this view";
+pub const JOB_WRITING_REVIEW_COMMENT: &str = "Updating the review comment";
+
+pub fn reaction_emoji(reaction: ProviderReaction) -> &'static str {
+    match reaction {
+        ProviderReaction::ThumbsUp => "\u{1F44D}",
+        ProviderReaction::ThumbsDown => "\u{1F44E}",
+        ProviderReaction::Laugh => "\u{1F604}",
+        ProviderReaction::Confused => "\u{1F615}",
+        ProviderReaction::Heart => "\u{2764}\u{FE0F}",
+        ProviderReaction::Hooray => "\u{1F389}",
+        ProviderReaction::Rocket => "\u{1F680}",
+        ProviderReaction::Eyes => "\u{1F440}",
+    }
+}
+
+pub fn reaction_chip(reaction: ProviderReaction, count: u32) -> String {
+    match count {
+        0 => reaction_emoji(reaction).to_owned(),
+        count => format!("{} {count}", reaction_emoji(reaction)),
+    }
+}
+
+pub fn minimize_classifier_title(classifier: ProviderMinimizeClassifier) -> &'static str {
+    match classifier {
+        ProviderMinimizeClassifier::Abuse => "Abuse",
+        ProviderMinimizeClassifier::Duplicate => "Duplicate",
+        ProviderMinimizeClassifier::LowQuality => "Low quality",
+        ProviderMinimizeClassifier::OffTopic => "Off topic",
+        ProviderMinimizeClassifier::Outdated => "Outdated",
+        ProviderMinimizeClassifier::Resolved => "Resolved",
+        ProviderMinimizeClassifier::Spam => "Spam",
+    }
+}
+
+pub fn minimized_reason_label(reason: &ProviderMinimizedReason) -> String {
+    match reason {
+        ProviderMinimizedReason::Known { classifier } => {
+            format!("{THREAD_MINIMIZED_PREFIX}: {}", minimize_classifier_title(*classifier))
+        }
+        ProviderMinimizedReason::Other { .. } | ProviderMinimizedReason::Unspecified => {
+            THREAD_MINIMIZED_OTHER.to_owned()
+        }
+    }
+}
+
+pub fn author_association_label(association: ProviderAuthorAssociation) -> Option<&'static str> {
+    match association {
+        ProviderAuthorAssociation::Owner => Some("Owner"),
+        ProviderAuthorAssociation::Member => Some("Member"),
+        ProviderAuthorAssociation::Collaborator => Some("Collaborator"),
+        ProviderAuthorAssociation::Contributor => Some("Contributor"),
+        ProviderAuthorAssociation::FirstTimer => Some("First timer"),
+        ProviderAuthorAssociation::FirstTimeContributor => Some("First-time contributor"),
+        ProviderAuthorAssociation::Mannequin => Some("Mannequin"),
+        ProviderAuthorAssociation::None => None,
+    }
+}

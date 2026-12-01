@@ -28,12 +28,13 @@ use gitvane_core::issue_intake::{
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
+use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_job_log_impl, get_provider_reference_impl,
     get_provider_review_overview_impl, list_provider_issues_impl,
     load_provider_review_comments_impl, load_provider_review_page_impl,
     provider_issue_browser_url_impl, run_provider_pull_request_action_impl,
-    submit_provider_review_impl,
+    submit_provider_review_impl, write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
@@ -1081,6 +1082,17 @@ impl RepositoryRuntime {
                 number,
             )
             .await
+        })
+    }
+
+    pub fn write_provider_review_comment(
+        &self,
+        write: ProviderCommentWrite,
+    ) -> RuntimeFuture<ProviderReviewReceipt> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            write_provider_review_comment_impl(providers?.environment.provider().as_ref(), write)
+                .await
         })
     }
 

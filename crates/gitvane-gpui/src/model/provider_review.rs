@@ -2,12 +2,17 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use chrono::DateTime;
+use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
-    ProviderChangeRequest, ProviderChangedFile, ProviderCheck, ProviderCommentPage,
-    ProviderRepository, ProviderRequestState, ProviderReviewAction, ProviderReviewComment,
-    ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewSubmit,
+    ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile, ProviderCheck,
+    ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
+    ProviderDeleteCommentRequest, ProviderEditCommentRequest, ProviderMinimizeChange,
+    ProviderMinimizeRequest, ProviderMinimizedReason, ProviderReactRequest, ProviderReactionGroup,
+    ProviderReplyRequest, ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest,
+    ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail,
+    ProviderReviewDiagnosticKind, ProviderReviewSubmit,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, WorkspaceReview};
@@ -25,9 +30,10 @@ use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::review_drafts::line_in;
 use crate::model::{
-    Anchoring, CardThread, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine, LineCounts,
-    LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks, ReviewMarksSnapshot,
-    StatusCode, ThreadAnchor, anchored_original, card_thread_block, parse_hunk, place, state_pill,
+    Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
+    LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
+    ReviewMarksSnapshot, StatusCode, ThreadAnchor, ThreadWrite, anchored_original,
+    card_thread_block, parse_hunk, place, state_pill,
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
@@ -76,14 +82,67 @@ pub enum ReviewThreadsStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThreadComment {
+    pub node_id: Option<String>,
+    pub kind: Option<ProviderCommentKind>,
     pub author: SharedString,
+    pub association: Option<ProviderAuthorAssociation>,
     pub created_at: SharedString,
+    pub edited: bool,
     pub body: SharedString,
     pub segments: Vec<BodySegment>,
+    pub reactions: Vec<ProviderReactionGroup>,
+    pub minimized: Option<ProviderMinimizedReason>,
+    pub permissions: Option<ProviderCommentPermissions>,
+}
+
+impl ReviewThreadComment {
+    fn permitted(&self, grant: impl Fn(&ProviderCommentPermissions) -> bool) -> bool {
+        self.node_id.is_some() && self.permissions.as_ref().is_some_and(grant)
+    }
+
+    pub fn can_react(&self) -> bool {
+        self.kind.is_some() && self.permitted(|permissions| permissions.react)
+    }
+
+    pub fn can_edit(&self) -> bool {
+        self.kind == Some(ProviderCommentKind::ReviewThreadComment)
+            && self.permitted(|permissions| permissions.update)
+    }
+
+    pub fn can_delete(&self) -> bool {
+        self.kind == Some(ProviderCommentKind::ReviewThreadComment)
+            && self.permitted(|permissions| permissions.delete)
+    }
+
+    pub fn can_minimize(&self) -> bool {
+        self.kind.is_some()
+            && self.minimized.is_none()
+            && self.permitted(|permissions| permissions.minimize)
+    }
+
+    pub fn is_minimized(&self) -> bool {
+        self.minimized.is_some()
+    }
+
+    pub fn shows_reactions(&self) -> bool {
+        !self.reactions.is_empty() || self.can_react()
+    }
+
+    pub fn shows_actions(&self) -> bool {
+        self.can_edit() || self.can_delete() || self.can_minimize() || self.is_minimized()
+    }
+
+    pub fn control_rows(&self) -> usize {
+        usize::from(self.shows_reactions()) + usize::from(self.shows_actions())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThread {
+    pub id: Option<String>,
+    pub root_comment_id: Option<String>,
+    pub can_reply: Option<bool>,
+    pub can_resolve: Option<bool>,
     pub state: ReviewThreadState,
     pub location: SharedString,
     pub path: Option<String>,
@@ -92,6 +151,20 @@ pub struct ReviewThread {
     pub anchor: Option<ThreadAnchor>,
     pub hunk: Option<Vec<HunkLine>>,
     pub comments: Vec<ReviewThreadComment>,
+}
+
+impl ReviewThread {
+    pub fn replyable(&self) -> bool {
+        self.can_reply == Some(true) && self.id.is_some() && self.root_comment_id.is_some()
+    }
+
+    pub fn resolvable(&self) -> bool {
+        self.can_resolve == Some(true) && self.id.is_some()
+    }
+
+    pub fn control_rows(&self) -> usize {
+        usize::from(self.replyable() || self.resolvable())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -302,6 +375,92 @@ impl ProviderReviewModel {
         self.side_tab = tab;
     }
 
+    pub fn comment_write(
+        &self,
+        write: &ThreadWrite,
+        repository: ProviderRepository,
+        head: Option<String>,
+    ) -> Result<ProviderCommentWrite> {
+        let unavailable =
+            || Error::Validation { reason: copy::THREAD_WRITE_UNAVAILABLE.to_string() };
+        let number = self.target().number;
+        let thread_at = |index: usize| self.threads.get(index).ok_or_else(unavailable);
+        let comment_at =
+            |at: CommentRef| -> Result<(String, ProviderCommentKind, &ReviewThreadComment)> {
+                let comment =
+                    thread_at(at.thread)?.comments.get(at.comment).ok_or_else(unavailable)?;
+                let id = comment.node_id.clone().ok_or_else(unavailable)?;
+                let kind = comment.kind.ok_or_else(unavailable)?;
+                Ok((id, kind, comment))
+            };
+        match write {
+            ThreadWrite::Reply { thread, body } => {
+                let thread = thread_at(*thread)?;
+                Ok(ProviderCommentWrite::Reply(ProviderReplyRequest {
+                    repository,
+                    number,
+                    thread_id: thread.id.clone().ok_or_else(unavailable)?,
+                    root_comment_id: thread.root_comment_id.clone().ok_or_else(unavailable)?,
+                    body: body.clone(),
+                    expected_head: head.ok_or_else(unavailable)?,
+                }))
+            }
+            ThreadWrite::Resolve { thread } => {
+                let thread = thread_at(*thread)?;
+                Ok(ProviderCommentWrite::Resolve(ProviderResolveThreadRequest {
+                    repository,
+                    number,
+                    thread_id: thread.id.clone().ok_or_else(unavailable)?,
+                    resolved: thread.state != ReviewThreadState::Resolved,
+                }))
+            }
+            ThreadWrite::Edit { at, body } => {
+                let (comment_id, kind, _) = comment_at(*at)?;
+                Ok(ProviderCommentWrite::Edit(ProviderEditCommentRequest {
+                    repository,
+                    number,
+                    kind,
+                    comment_id,
+                    body: body.clone(),
+                }))
+            }
+            ThreadWrite::Delete(at) => {
+                let (comment_id, kind, _) = comment_at(*at)?;
+                Ok(ProviderCommentWrite::Delete(ProviderDeleteCommentRequest {
+                    repository,
+                    number,
+                    kind,
+                    comment_id,
+                }))
+            }
+            ThreadWrite::React(at, content) => {
+                let (comment_id, kind, comment) = comment_at(*at)?;
+                let reacted = comment
+                    .reactions
+                    .iter()
+                    .any(|group| group.content == *content && group.viewer_reacted);
+                Ok(ProviderCommentWrite::React(ProviderReactRequest {
+                    repository,
+                    number,
+                    kind,
+                    comment_id,
+                    content: *content,
+                    add: !reacted,
+                }))
+            }
+            ThreadWrite::Minimize(at, classifier) => {
+                let (comment_id, kind, _) = comment_at(*at)?;
+                Ok(ProviderCommentWrite::Minimize(ProviderMinimizeRequest {
+                    repository,
+                    number,
+                    kind,
+                    comment_id,
+                    change: ProviderMinimizeChange::Minimize { classifier: *classifier },
+                }))
+            }
+        }
+    }
+
     pub fn threads(&self) -> &[ReviewThread] {
         &self.threads
     }
@@ -318,7 +477,7 @@ impl ProviderReviewModel {
             .filter(|(_, thread)| !thread.outdated)
             .filter_map(|(id, thread)| {
                 let line = i64::try_from(thread.line?).ok().filter(|line| line_in(range, *line))?;
-                let block = card_thread_block(id, thread, self.diff.flipped_threads());
+                let block = card_thread_block(id, thread, self.diff.thread_ui());
                 Some(CardThread { line, block })
             })
             .collect()
@@ -769,10 +928,17 @@ fn thread_comment(
     original: Option<&[String]>,
 ) -> ReviewThreadComment {
     ReviewThreadComment {
+        node_id: comment.node_id.clone(),
+        kind: comment.kind,
         author: SharedString::from(comment.author.login.clone()),
+        association: comment.author_association,
         created_at: SharedString::from(comment.created_at.clone()),
+        edited: comment.last_edited_at.is_some(),
         body: SharedString::from(comment.body.clone()),
         segments: anchor_segments(body_segments(&comment.body), original),
+        reactions: comment.reactions.clone(),
+        minimized: comment.minimized.clone(),
+        permissions: comment.permissions,
     }
 }
 
@@ -827,6 +993,10 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 .filter(|_| !outdated)
                 .and_then(|(anchor, hunk)| anchored_original(anchor, hunk, head.original_line));
             ReviewThread {
+                id: head.thread_id.clone(),
+                root_comment_id: head.node_id.clone(),
+                can_reply: head.viewer_can_reply,
+                can_resolve: head.viewer_can_resolve,
                 state,
                 location: SharedString::from(location),
                 path: head.path.clone(),

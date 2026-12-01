@@ -1051,10 +1051,12 @@ pub const INSIGHTS_SPAN_FULL: f32 = 12.0;
 pub const INSIGHTS_SPAN_WIDE: f32 = 8.0;
 pub const INSIGHTS_SPAN_NARROW: f32 = 4.0;
 pub const INSIGHTS_SPAN_HALF: f32 = 6.0;
-pub const CI_NAME_WIDTH_PX: f32 = 220.0;
-pub const CI_COLUMN_WIDTH_PX: f32 = 96.0;
-pub const CI_TREND_WIDTH_PX: f32 = 96.0;
-pub const CI_BAR_HEIGHT_PX: f32 = 10.0;
+pub const CI_NAME_WIDTH_PX: f32 = 120.0;
+pub const CI_COLUMN_WIDTH_PX: f32 = 54.0;
+pub const CI_TREND_WIDTH_PX: f32 = 84.0;
+pub const CI_SPARK_HEIGHT_PX: f32 = 22.0;
+pub const CI_ROW_HEIGHT_PX: f32 = 36.0;
+pub const CI_BAR_HEIGHT_PX: f32 = 6.0;
 
 pub const TOOLTIP_MIN_WIDTH_PX: f32 = 96.0;
 pub const TOOLTIP_MAX_WIDTH_PX: f32 = 360.0;

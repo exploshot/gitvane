@@ -1,8 +1,8 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px, relative, rgb};
+use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
 use super::dashboard_panel::{PanelHeader, PanelState, dashboard_panel};
-use crate::atoms::skeleton_line;
+use crate::atoms::{skeleton_line, spark_bars};
 use crate::model::{StatTile, StatTone};
 use crate::theme;
 
@@ -12,21 +12,6 @@ fn tone_color(tone: StatTone) -> u32 {
         StatTone::Positive => theme::palette().success,
         StatTone::Negative => theme::palette().danger,
     }
-}
-
-fn sparkline(values: &[f32], color: u32) -> Div {
-    div().flex().items_end().gap(px(theme::INSIGHTS_SPARK_GAP_PX)).size_full().children(
-        values.iter().map(|value| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .h(relative(*value))
-                .min_h(px(theme::INSIGHTS_SPARK_MIN_PX))
-                .rounded_sm()
-                .bg(rgb(color))
-                .opacity(if *value > 0.0 { 1.0 } else { theme::INSIGHTS_SPARK_ZERO_OPACITY })
-        }),
-    )
 }
 
 fn stat_value(value: impl Into<SharedString>) -> Div {
@@ -48,7 +33,10 @@ fn stat_row(value: Div, spark: Div) -> Div {
 }
 
 fn stat_tile(tile: &StatTile) -> Div {
-    stat_row(stat_value(tile.value.clone()), sparkline(&tile.spark, tone_color(tile.tone)))
+    stat_row(
+        stat_value(tile.value.clone()),
+        spark_bars(&tile.spark, tone_color(tile.tone), tone_color(tile.tone)),
+    )
 }
 
 fn stat_tile_skeleton() -> Div {

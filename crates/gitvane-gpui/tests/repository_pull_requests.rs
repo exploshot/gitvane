@@ -264,9 +264,9 @@ fn ci_insights_render_sample_checks_and_slowest_jobs() {
     let Some(CiInsightsBody::Ready(view)) = model.ci() else {
         panic!("ready ci body expected");
     };
-    assert_eq!(CiInsights::Ready(view.clone()), report());
-    assert_eq!(view.checks.len(), 1);
-    assert_eq!(view.slowest_jobs.len(), 1);
+    assert_eq!(CiInsights::Ready(view.report.clone()), report());
+    assert_eq!(view.report.checks.len(), 1);
+    assert_eq!(view.report.slowest_jobs.len(), 1);
     model.apply_ci(number + 1, report());
     assert!(matches!(model.ci(), Some(CiInsightsBody::Ready(_))));
 }

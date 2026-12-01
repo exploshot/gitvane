@@ -2,7 +2,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use shared_errors::{Error, Result};
-use shared_types::{MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter};
+use shared_types::{
+    MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter,
+    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
+};
 
 use crate::durable_engine::DurableEngine;
 use crate::engine::{
@@ -23,8 +26,9 @@ use crate::sql::repositories::pull_request::{
 use crate::sql::repositories::review_analysis::stage_review_effects;
 use crate::sql::repositories::{provider_account, provider_repository, pull_request_reviewer};
 use crate::sql::types::{
-    ProviderHost, PullRequestInboxBucket, PullRequestInboxStatus, PullRequestState,
-    PullRequestSyncFailure, RecordId, StoredProviderKind,
+    ProviderHost, PullRequestInboxBucket, PullRequestInboxStatus, PullRequestReviewerKind,
+    PullRequestReviewerState, PullRequestState, PullRequestSyncFailure, RecordId,
+    StoredProviderKind,
 };
 
 pub const BEGIN_INBOX_SWEEP_OPERATION: &str = "pull_request_inbox_begin_sweep";
@@ -360,6 +364,49 @@ fn sorted_reviewers(reviewers: &[PullRequestReviewer]) -> Vec<PullRequestReviewe
     sorted
 }
 
+fn stage_clear_viewer_request(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    revisions: &mut StagedPullRequests,
+    viewer: &str,
+    pull_request_id: &RecordId,
+) -> Result<()> {
+    let Some(stored) = pull_request::find_stored(snapshot, pull_request_id)? else {
+        return Ok(());
+    };
+    let mut record = stored.into_record()?;
+    let mut displayed = record.display.reviewers.take();
+    let displayed_before = displayed.as_ref().map(Vec::len);
+    if let Some(reviewers) = displayed.as_mut() {
+        reviewers.retain(|reviewer| {
+            reviewer.kind == Some(PullRequestReviewerDisplayKind::Team)
+                || reviewer.state != Some(PullRequestReviewerDisplayState::Requested)
+                || !reviewer.login.eq_ignore_ascii_case(viewer)
+        });
+    }
+    let displayed_changed = displayed_before != displayed.as_ref().map(Vec::len);
+    record.display.reviewers = displayed;
+    let mut recorded = pull_request_reviewer::recorded_for_pull_request(snapshot, pull_request_id)?;
+    let recorded_before = recorded.len();
+    recorded.retain(|reviewer| {
+        reviewer.kind == PullRequestReviewerKind::Team
+            || reviewer.state != PullRequestReviewerState::Requested
+            || !reviewer.login.eq_ignore_ascii_case(viewer)
+    });
+    if recorded.len() != recorded_before {
+        pull_request_reviewer::stage_replace_for_pull_request(
+            snapshot,
+            writes,
+            pull_request_id,
+            &recorded,
+        )?;
+    }
+    if displayed_changed {
+        pull_request::stage_upsert_metadata(snapshot, writes, revisions, &record)?;
+    }
+    Ok(())
+}
+
 fn stage_page(
     snapshot: &Snapshot,
     sweep: &PullRequestInboxSweep,
@@ -528,6 +575,15 @@ pub(crate) fn finish_pull_request_inbox_sweep(
         let mut evicted = 0;
         if matches!(&outcome, PullRequestInboxSweepOutcome::Complete) {
             let prefix = state_key(&sweep.provider_account_id, sweep.bucket);
+            let request_viewer = match sweep.bucket {
+                PullRequestInboxBucket::ReviewRequested => {
+                    provider_account::find(snapshot, &sweep.provider_account_id)?
+                        .ok_or_else(|| Error::Validation { reason: ACCOUNT_MISSING.to_string() })?
+                        .login
+                }
+                PullRequestInboxBucket::Authored => None,
+            };
+            let mut revisions = StagedPullRequests::new();
             for (key, entry) in snapshot.scan_prefix(&PULL_REQUEST_INBOX_ENTRIES, &prefix)? {
                 if entry.value.sweep_generation >= sweep.generation {
                     continue;
@@ -538,6 +594,15 @@ pub(crate) fn finish_pull_request_inbox_sweep(
                         provider_repository::find(snapshot, &stored.provider_repository_id)?
                 {
                     changed_remote_ids.insert(repository.remote_repository_id);
+                }
+                if let Some(viewer) = &request_viewer {
+                    stage_clear_viewer_request(
+                        snapshot,
+                        &mut writes,
+                        &mut revisions,
+                        viewer,
+                        &entry.value.pull_request_id,
+                    )?;
                 }
                 writes.delete(&PULL_REQUEST_INBOX_ENTRIES, &key)?;
                 evicted += 1;

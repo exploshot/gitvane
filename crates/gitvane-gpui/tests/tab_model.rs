@@ -6,8 +6,8 @@ use gitvane_gpui::model::{HostLookupReports, TabEntry, TabKey, TabModel};
 struct NamedTab(TabKey);
 
 impl TabEntry for NamedTab {
-    fn key(&self) -> &TabKey {
-        &self.0
+    fn key(&self) -> TabKey {
+        self.0.clone()
     }
 }
 
@@ -28,7 +28,7 @@ fn names(model: &TabModel<NamedTab>) -> Vec<String> {
         .tabs()
         .iter()
         .map(|tab| {
-            let path = tab.0.repository().expect("repository");
+            let TabKey::Repository(path) = &tab.0 else { panic!("repository") };
             path.file_name().expect("name").to_string_lossy().into_owned()
         })
         .collect()

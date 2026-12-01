@@ -8,17 +8,8 @@ pub enum TabKey {
     Review(ReviewKey),
 }
 
-impl TabKey {
-    pub fn repository(&self) -> Option<&Path> {
-        match self {
-            Self::Repository(path) => Some(path),
-            Self::Review(_) => None,
-        }
-    }
-}
-
 pub trait TabEntry {
-    fn key(&self) -> &TabKey;
+    fn key(&self) -> TabKey;
 }
 
 #[derive(Debug)]
@@ -71,15 +62,17 @@ impl<T: TabEntry> TabModel<T> {
     }
 
     pub fn index_of(&self, key: &TabKey) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.key() == key)
+        self.tabs.iter().position(|tab| tab.key() == *key)
     }
 
     pub fn index_of_path(&self, path: &Path) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.key().repository() == Some(path))
+        self.tabs
+            .iter()
+            .position(|tab| matches!(tab.key(), TabKey::Repository(open) if open == path))
     }
 
     pub fn open(&mut self, entry: T) {
-        let index = match self.index_of(entry.key()) {
+        let index = match self.index_of(&entry.key()) {
             Some(index) => index,
             None => {
                 self.tabs.push(entry);

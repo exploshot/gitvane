@@ -1342,15 +1342,18 @@ fn human_message_seqs(snapshot: &Snapshot, human_id: &str) -> Result<BTreeSet<i6
         .into_iter()
         .map(|record| record.value.message_seq)
         .collect();
-    for (_, index) in
-        snapshot.scan_prefix(&BUS_MESSAGES_BY_IDEMPOTENCY, &RecordKey::new().text(human_id))?
-    {
-        seqs.insert(index.value);
-    }
+    seqs.extend(sent_message_seqs(snapshot, human_id)?);
     Ok(seqs)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+fn sent_message_seqs(snapshot: &Snapshot, sender_id: &str) -> Result<Vec<i64>> {
+    Ok(snapshot
+        .scan_prefix(&BUS_MESSAGES_BY_IDEMPOTENCY, &RecordKey::new().text(sender_id))?
+        .into_iter()
+        .map(|(_, index)| index.value)
+        .collect())
+}
+
 enum HiddenRow {
     Skip,
     Fail,
@@ -1375,7 +1378,7 @@ fn conversation_page(
         {
             match conversation_row(snapshot, human_id, message)? {
                 Some(row) => rows.push(row),
-                None if hidden == HiddenRow::Fail => {
+                None if matches!(hidden, HiddenRow::Fail) => {
                     return Err(bus_storage_error(DANGLING_INDEX));
                 }
                 None => {}
@@ -1429,11 +1432,7 @@ pub(crate) fn gui_run_conversation_page(
         .map(|(_, index)| index.value)
         .collect();
     for sender_id in sender_ids {
-        for (_, index) in
-            snapshot.scan_prefix(&BUS_MESSAGES_BY_IDEMPOTENCY, &RecordKey::new().text(sender_id))?
-        {
-            seqs.insert(index.value);
-        }
+        seqs.extend(sent_message_seqs(&snapshot, sender_id)?);
     }
     conversation_page(&snapshot, human_id, seqs.into_iter().rev(), limit, HiddenRow::Skip)
 }

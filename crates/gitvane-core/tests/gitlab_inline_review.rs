@@ -265,6 +265,7 @@ fn submission() -> ReviewSubmission {
         comments: vec![DraftComment {
             path: "src/new.rs".into(),
             side: DiffSide::Modified,
+            start_line: None,
             line: 7,
             body: "inline".into(),
         }],
@@ -344,6 +345,7 @@ async fn gitlab_second_staged_note_failure_discards_the_drafts_and_posts_nothing
     review.comments.push(DraftComment {
         path: "src/new.rs".into(),
         side: DiffSide::Original,
+        start_line: None,
         line: 5,
         body: "second inline".into(),
     });

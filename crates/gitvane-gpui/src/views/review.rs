@@ -2243,6 +2243,7 @@ impl Render for ReviewView {
                     threads_status: self.model.threads_status(),
                     checks: self.model.checks(),
                     check_runs: self.model.check_runs(),
+                    now_seconds: chrono::Utc::now().timestamp(),
                     checks_unavailable: self.model.checks_unavailable(),
                     rerun_in_flight: self.model.rerun_in_flight(),
                     ci: self.ci.as_ref(),

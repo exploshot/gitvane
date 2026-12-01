@@ -22,7 +22,7 @@ use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
     GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
     ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread,
-    ReviewThreadState, ReviewThreadsStatus, ThreadUi,
+    ReviewThreadState, ReviewThreadsStatus, ThreadUi, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row, empty_state,
@@ -41,6 +41,7 @@ pub struct ReviewSide<'a> {
     pub threads_status: ReviewThreadsStatus,
     pub checks: &'a [ReviewCheck],
     pub check_runs: &'a [CheckRun],
+    pub now_seconds: i64,
     pub checks_unavailable: bool,
     pub rerun_in_flight: bool,
     pub ci: Option<&'a CiInsightsBody>,
@@ -376,6 +377,18 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         .children(trends)
 }
 
+fn run_title(run: &CheckRun, now_seconds: i64) -> SharedString {
+    match &run.label {
+        Some(label) => SharedString::from(copy::review_check_run_header(
+            label,
+            run.started.map(|started| updated_ago(now_seconds, started)).as_deref(),
+            run.attempt,
+            run.total.as_deref(),
+        )),
+        None => SharedString::from(copy::REVIEW_CHECK_OTHER_CHECKS),
+    }
+}
+
 fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let rows = props
         .checks
@@ -386,7 +399,7 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
         .map(|(index, check)| check_row(index, check, props.rerun_in_flight, on_action));
     v_flex()
         .gap_2()
-        .children(run.header.clone().map(|header| group_header(header, run.rows.len())))
+        .child(group_header(run_title(run, props.now_seconds), run.rows.len()))
         .child(v_flex().gap_2().children(rows))
 }
 

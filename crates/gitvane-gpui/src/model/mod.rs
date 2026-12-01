@@ -374,9 +374,9 @@ pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
     BranchSide, CheckRun, GroupFile, ProviderReviewModel, ReviewAvailability, ReviewCheck,
-    ReviewCheckState,
-    ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread,
-    ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus, patch_download_name,
+    ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
+    ReviewTarget, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
+    patch_download_name,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,

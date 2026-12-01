@@ -39,6 +39,7 @@ pub const REVIEW_CHECK_RERUN: &str = "Re-run";
 pub const REVIEW_CHECK_OUTDATED: &str = "Outdated";
 pub const REVIEW_CHECK_OPEN_LOG: &str = "Open log";
 pub const REVIEW_CHECK_JUMP_TO_ERROR: &str = "Jump to error";
+pub const REVIEW_CHECK_OTHER_CHECKS: &str = "Other checks";
 pub const REVIEW_FACT_SEPARATOR: &str = " \u{b7} ";
 pub fn review_check_run_header(
     number: &str,
@@ -139,15 +140,12 @@ pub fn review_check_log_facts(
                 if failed { format!("failed after {duration}") } else { duration.to_owned() }
             },
         ),
-        runner.map(review_check_log_runner),
+        runner.map(|runner| format!("runner {runner}")),
     ]
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
     .join(REVIEW_FACT_SEPARATOR)
-}
-pub fn review_check_log_runner(runner: &str) -> String {
-    format!("Runner {runner}")
 }
 pub const REVIEW_CHECK_LOG_TRUNCATED: &str = "The log was cut at the size limit";
 pub const REVIEW_CHECK_LOG_EMPTY: &str = "This check produced no log output";

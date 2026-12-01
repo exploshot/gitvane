@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, FixedOffset};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -37,7 +37,7 @@ use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
     ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadWrite,
-    anchored_original, card_thread_block, parse_hunk, place, state_pill, updated_ago,
+    anchored_original, card_thread_block, parse_hunk, place, state_pill,
 };
 use crate::theme;
 
@@ -203,7 +203,10 @@ pub struct ReviewCheck {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckRun {
-    pub header: Option<SharedString>,
+    pub label: Option<String>,
+    pub started: Option<i64>,
+    pub attempt: Option<u32>,
+    pub total: Option<SharedString>,
     pub rows: Range<usize>,
 }
 
@@ -1202,13 +1205,9 @@ fn check_duration(check: &ProviderCheck) -> CheckDuration {
         (_, None) => return CheckDuration::NotFinished,
         (None, Some(_)) => return CheckDuration::Unavailable,
     };
-    let elapsed = DateTime::parse_from_rfc3339(started)
-        .and_then(|started| {
-            DateTime::parse_from_rfc3339(completed)
-                .map(|completed| completed.signed_duration_since(started))
-        })
-        .ok()
-        .and_then(|span| span.to_std().ok());
+    let elapsed = instant(Some(started))
+        .zip(instant(Some(completed)))
+        .and_then(|(started, completed)| completed.signed_duration_since(started).to_std().ok());
     match elapsed {
         Some(span) => {
             CheckDuration::Elapsed { label: SharedString::from(copy::elapsed_label(span)), span }
@@ -1256,12 +1255,11 @@ fn check_rows<'a>(checks: impl Iterator<Item = &'a ProviderCheck>, head_oid: &st
             .zip(row.duration.span())
             .and_then(|(longest, span)| check_bar(row.duration.label()?, span, longest));
     }
-    let now_seconds = Utc::now().timestamp();
     let mut runs = Vec::new();
     let mut start = 0;
     for chunk in pairs.chunk_by(|(left, _), (right, _)| left.run_id == right.run_id) {
         let end = start + chunk.len();
-        runs.push(CheckRun { header: run_header(chunk, now_seconds), rows: start..end });
+        runs.push(check_run(chunk, start..end));
         start = end;
     }
     CheckRows { rows: pairs.into_iter().map(|(row, _)| row).collect(), runs }
@@ -1271,16 +1269,14 @@ fn instant(value: Option<&str>) -> Option<DateTime<FixedOffset>> {
     DateTime::parse_from_rfc3339(value?).ok()
 }
 
-fn run_header(chunk: &[(ReviewCheck, &ProviderCheck)], now_seconds: i64) -> Option<SharedString> {
-    let first = &chunk.first()?.0;
-    let run_id = first.run_id.as_ref()?;
-    let number = match first.run_number {
-        Some(number) => number.to_string(),
-        None => run_id.clone(),
-    };
+fn check_run(chunk: &[(ReviewCheck, &ProviderCheck)], rows: Range<usize>) -> CheckRun {
+    let first = chunk.first().map(|(row, _)| row);
+    let label = first.and_then(|row| match (row.run_number, &row.run_id) {
+        (Some(number), Some(_)) => Some(number.to_string()),
+        (None, Some(run_id)) => Some(run_id.clone()),
+        (_, None) => None,
+    });
     let earliest = chunk.iter().filter_map(|(_, check)| instant(check.started_at.as_deref())).min();
-    let ago = earliest.map(|started| updated_ago(now_seconds, started.timestamp()));
-    let attempt = chunk.iter().filter_map(|(row, _)| row.attempt).max();
     let total = chunk
         .iter()
         .map(|(_, check)| instant(check.completed_at.as_deref()))
@@ -1288,13 +1284,14 @@ fn run_header(chunk: &[(ReviewCheck, &ProviderCheck)], now_seconds: i64) -> Opti
         .and_then(|ends| ends.into_iter().max())
         .zip(earliest)
         .and_then(|(end, start)| end.signed_duration_since(start).to_std().ok())
-        .map(copy::elapsed_label);
-    Some(SharedString::from(copy::review_check_run_header(
-        &number,
-        ago.as_deref(),
-        attempt,
-        total.as_deref(),
-    )))
+        .map(|span| SharedString::from(copy::elapsed_label(span)));
+    CheckRun {
+        label,
+        started: earliest.map(|started| started.timestamp()),
+        attempt: chunk.iter().filter_map(|(row, _)| row.attempt).max(),
+        total,
+        rows,
+    }
 }
 
 fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<CheckBar> {

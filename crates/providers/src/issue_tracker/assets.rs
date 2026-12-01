@@ -3,7 +3,7 @@ use super::{
     parser, validate_issue_id,
 };
 use crate::contract::auth::ApiToken;
-use crate::image_download::{MAX_URL_BYTES, download_image};
+use crate::image_download::{DownloadError, MAX_URL_BYTES, download_image};
 use crate::wire;
 use image::{ImageEncoder, ImageFormat, ImageReader, Limits};
 use reqwest::{Url, header::AUTHORIZATION};
@@ -186,8 +186,9 @@ impl TrackerClient {
             .send()
             .await
             .map_err(|_| failure("could not fetch tracker asset"))?;
-        let downloaded =
-            download_image(response, MAX_INPUT_BYTES, "tracker asset", failure).await?;
+        let downloaded = download_image(response, MAX_INPUT_BYTES, "tracker asset", failure)
+            .await
+            .map_err(DownloadError::into_error)?;
         let (format, input) = (downloaded.format, downloaded.bytes);
         let bytes = tokio::task::spawn_blocking(move || {
             let _permit = permit;

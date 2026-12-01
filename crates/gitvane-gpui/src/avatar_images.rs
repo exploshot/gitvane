@@ -1,12 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AsyncApp, Context, Entity, Global, Image, ImageFormat, ImageSource, WeakEntity};
+use gpui::{
+    App, AsyncApp, Context, Entity, Global, Image, ImageFormat, RenderImage, SvgRenderer,
+    WeakEntity,
+};
 use providers::avatar::{
     AvatarFetch, AvatarFetcher, AvatarFormat, AvatarHosts, AvatarImage, AvatarOrigin,
 };
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use tokio::runtime::Handle;
 
 use crate::atoms::AvatarSource;
@@ -15,14 +18,76 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::runtime::run_on;
 
 const SLOT_BYTE_LIMIT: usize = 16 * 1024 * 1024;
+const OTHER_SLOT_LIMIT: usize = 512;
 const MAX_ATTEMPTS: u32 = 3;
 const RETRY_BACKOFF: Duration = Duration::from_secs(2);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 
-enum Slot {
+struct Lru<V> {
+    entries: HashMap<String, (u64, V)>,
+    order: BTreeMap<u64, String>,
+    tick: u64,
+}
+
+impl<V> Lru<V> {
+    fn new() -> Self {
+        Self { entries: HashMap::new(), order: BTreeMap::new(), tick: 0 }
+    }
+
+    fn next_tick(&mut self) -> u64 {
+        self.tick += 1;
+        self.tick
+    }
+
+    fn touch(&mut self, key: &str) -> Option<&V> {
+        let tick = self.next_tick();
+        let entry = self.entries.get_mut(key)?;
+        self.order.remove(&entry.0);
+        entry.0 = tick;
+        self.order.insert(tick, key.to_owned());
+        Some(&entry.1)
+    }
+
+    fn insert(&mut self, key: String, value: V) -> Option<V> {
+        let replaced = self.remove(&key);
+        let tick = self.next_tick();
+        self.order.insert(tick, key.clone());
+        self.entries.insert(key, (tick, value));
+        replaced
+    }
+
+    fn remove(&mut self, key: &str) -> Option<V> {
+        let (tick, value) = self.entries.remove(key)?;
+        self.order.remove(&tick);
+        Some(value)
+    }
+
+    fn pop_oldest(&mut self) -> Option<(String, V)> {
+        let (_, key) = self.order.pop_first()?;
+        let (_, value) = self.entries.remove(&key)?;
+        Some((key, value))
+    }
+
+    fn trim(&mut self, limit: usize) {
+        for _ in 0..self.entries.len().saturating_sub(limit) {
+            self.pop_oldest();
+        }
+    }
+}
+
+struct ReadyImage {
+    image: Arc<RenderImage>,
+    bytes: usize,
+}
+
+enum Settled {
     Pending,
-    Ready { image: Arc<Image>, bytes: usize, sequence: u64 },
     Failed { retry_at: Instant },
+    Unavailable,
+}
+
+enum Fetched {
+    Image { image: Arc<RenderImage>, bytes: usize },
     Unavailable,
 }
 
@@ -30,8 +95,9 @@ struct AvatarImages {
     fetcher: Arc<AvatarFetcher>,
     handle: Handle,
     messages: Entity<MessageCentre>,
-    slots: HashMap<String, Slot>,
-    next_sequence: u64,
+    ready: Lru<ReadyImage>,
+    ready_bytes: usize,
+    others: Lru<Settled>,
     reported_hosts: HashSet<String>,
 }
 
@@ -49,14 +115,15 @@ pub fn install(
         fetcher,
         handle,
         messages,
-        slots: HashMap::new(),
-        next_sequence: 0,
+        ready: Lru::new(),
+        ready_bytes: 0,
+        others: Lru::new(),
         reported_hosts: HashSet::new(),
     });
     cx.set_global(AvatarStore(images));
 }
 
-pub fn resolve(source: &AvatarSource, cx: &mut App) -> Option<Arc<Image>> {
+pub fn resolve(source: &AvatarSource, cx: &mut App) -> Option<Arc<RenderImage>> {
     match &source.origin {
         AvatarOrigin::Unavailable(_) => None,
         AvatarOrigin::Permitted(hosts) => {
@@ -72,23 +139,31 @@ impl AvatarImages {
         url: &str,
         hosts: &AvatarHosts,
         cx: &mut Context<Self>,
-    ) -> Option<Arc<Image>> {
-        match self.slots.get(url) {
-            Some(Slot::Ready { image, .. }) => return Some(Arc::clone(image)),
-            Some(Slot::Pending | Slot::Unavailable) => return None,
-            Some(Slot::Failed { retry_at }) if Instant::now() < *retry_at => return None,
-            Some(Slot::Failed { .. }) | None => {}
+    ) -> Option<Arc<RenderImage>> {
+        if let Some(ready) = self.ready.touch(url) {
+            return Some(Arc::clone(&ready.image));
         }
-        self.slots.insert(url.to_owned(), Slot::Pending);
+        match self.others.touch(url) {
+            Some(Settled::Pending | Settled::Unavailable) => return None,
+            Some(Settled::Failed { retry_at }) if Instant::now() < *retry_at => return None,
+            Some(Settled::Failed { .. }) | None => {}
+        }
+        self.park(url.to_owned(), Settled::Pending);
         self.fetch(url.to_owned(), hosts.clone(), 1, cx);
         None
     }
 
     fn fetch(&mut self, url: String, hosts: AvatarHosts, attempt: u32, cx: &mut Context<Self>) {
         let fetcher = Arc::clone(&self.fetcher);
+        let renderer = cx.svg_renderer();
         let fetching = {
             let (url, hosts) = (url.clone(), hosts.clone());
-            run_on(&self.handle, async move { fetcher.fetch(&url, &hosts).await })
+            run_on(&self.handle, async move {
+                match fetcher.fetch(&url, &hosts).await? {
+                    AvatarFetch::Unavailable(_) => Ok(Fetched::Unavailable),
+                    AvatarFetch::Image(fetched) => decode(fetched, renderer).await,
+                }
+            })
         };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = fetching.await;
@@ -105,14 +180,12 @@ impl AvatarImages {
         url: String,
         hosts: AvatarHosts,
         attempt: u32,
-        outcome: Result<AvatarFetch>,
+        outcome: Result<Fetched>,
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok(AvatarFetch::Image(fetched)) => self.store(url, fetched, cx),
-            Ok(AvatarFetch::Unavailable(_)) => {
-                self.slots.insert(url, Slot::Unavailable);
-            }
+            Ok(Fetched::Image { image, bytes }) => self.store(url, image, bytes, cx),
+            Ok(Fetched::Unavailable) => self.park(url, Settled::Unavailable),
             Err(_) if attempt < MAX_ATTEMPTS => self.retry(url, hosts, attempt, cx),
             Err(error) => self.fail(url, hosts.connection_host(), &error.to_string(), cx),
         }
@@ -131,7 +204,7 @@ impl AvatarImages {
     }
 
     fn fail(&mut self, url: String, host: &str, detail: &str, cx: &mut Context<Self>) {
-        self.slots.insert(url, Slot::Failed { retry_at: Instant::now() + FAILURE_COOLDOWN });
+        self.park(url, Settled::Failed { retry_at: Instant::now() + FAILURE_COOLDOWN });
         if self.reported_hosts.insert(host.to_owned()) {
             let key = MessageKey::bare(host.to_owned(), MessageKind::AvatarFetchFailed);
             let summary = copy::avatar_fetch_failed(host);
@@ -141,47 +214,53 @@ impl AvatarImages {
         }
     }
 
-    fn store(&mut self, url: String, fetched: AvatarImage, cx: &mut Context<Self>) {
-        let format = match fetched.format {
-            AvatarFormat::Png => ImageFormat::Png,
-            AvatarFormat::Jpeg => ImageFormat::Jpeg,
-        };
-        let bytes = fetched.bytes.len();
-        let image = Arc::new(Image::from_bytes(format, fetched.bytes));
-        let sequence = self.next_sequence;
-        self.next_sequence += 1;
-        self.slots.insert(url, Slot::Ready { image, bytes, sequence });
-        while self.ready_bytes() > SLOT_BYTE_LIMIT {
-            let Some(evicted) = self.take_oldest_ready() else {
-                break;
-            };
-            ImageSource::from(evicted).remove_asset(cx);
+    fn park(&mut self, url: String, slot: Settled) {
+        self.others.insert(url, slot);
+        self.others.trim(OTHER_SLOT_LIMIT);
+    }
+
+    fn store(
+        &mut self,
+        url: String,
+        image: Arc<RenderImage>,
+        bytes: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.others.remove(&url);
+        if let Some(replaced) = self.ready.insert(url, ReadyImage { image, bytes }) {
+            self.ready_bytes -= replaced.bytes;
+            cx.drop_image(replaced.image, None);
+        }
+        self.ready_bytes += bytes;
+        while let Some(evicted) = self.pop_over_budget() {
+            cx.drop_image(evicted.image, None);
         }
         cx.refresh_windows();
     }
 
-    fn ready_bytes(&self) -> usize {
-        self.slots
-            .values()
-            .map(|slot| match slot {
-                Slot::Ready { bytes, .. } => *bytes,
-                _ => 0,
-            })
-            .sum()
-    }
-
-    fn take_oldest_ready(&mut self) -> Option<Arc<Image>> {
-        let (_, oldest) = self
-            .slots
-            .iter()
-            .filter_map(|(url, slot)| match slot {
-                Slot::Ready { sequence, .. } => Some((*sequence, url.clone())),
-                _ => None,
-            })
-            .min_by_key(|(sequence, _)| *sequence)?;
-        match self.slots.remove(&oldest)? {
-            Slot::Ready { image, .. } => Some(image),
-            _ => None,
+    fn pop_over_budget(&mut self) -> Option<ReadyImage> {
+        if self.ready_bytes <= SLOT_BYTE_LIMIT {
+            return None;
         }
+        let (_, evicted) = self.ready.pop_oldest()?;
+        self.ready_bytes -= evicted.bytes;
+        Some(evicted)
     }
+}
+
+async fn decode(fetched: AvatarImage, renderer: SvgRenderer) -> Result<Fetched> {
+    let format = match fetched.format {
+        AvatarFormat::Png => ImageFormat::Png,
+        AvatarFormat::Jpeg => ImageFormat::Jpeg,
+    };
+    let bytes = fetched.bytes.len();
+    let decoded = tokio::task::spawn_blocking(move || {
+        Image::from_bytes(format, fetched.bytes).to_image_data(renderer)
+    })
+    .await
+    .map_err(|_| Error::Validation { reason: copy::AVATAR_DECODE_FAILED.to_owned() })?;
+    Ok(match decoded {
+        Ok(image) => Fetched::Image { image, bytes },
+        Err(_) => Fetched::Unavailable,
+    })
 }

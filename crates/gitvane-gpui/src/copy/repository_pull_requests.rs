@@ -164,6 +164,7 @@ pub const REPO_PR_CHECKS_PENDING: &str = "Pending";
 pub const REPO_PR_REVIEWER_STATE: &str = "State";
 
 pub const AVATAR_CLIENT_UNAVAILABLE: &str = "Profile pictures are unavailable";
+pub const AVATAR_DECODE_FAILED: &str = "Profile picture decoding worker failed";
 
 pub fn avatar_fetch_failed(host: &str) -> String {
     format!("Could not load profile pictures from {host}")

@@ -1,4 +1,4 @@
-use crate::image_download::{MAX_URL_BYTES, download_image};
+use crate::image_download::{DownloadError, MAX_URL_BYTES, download_image};
 use image::{ImageFormat, ImageReader};
 use reqwest::{Client, Url, redirect::Policy};
 use shared_errors::{Error, Result};
@@ -38,6 +38,8 @@ pub enum AvatarUnavailable {
     UrlInvalid,
     HostNotPermitted,
     RedirectRefused,
+    Refused,
+    InvalidImage,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -121,12 +123,20 @@ impl AvatarFetcher {
         if response.status().is_redirection() {
             return Ok(AvatarFetch::Unavailable(AvatarUnavailable::RedirectRefused));
         }
-        let downloaded = download_image(response, MAX_IMAGE_BYTES, "avatar", failure).await?;
-        validate(&downloaded.bytes, downloaded.format)?;
+        let downloaded = match download_image(response, MAX_IMAGE_BYTES, "avatar", failure).await {
+            Ok(downloaded) => downloaded,
+            Err(DownloadError::Rejected(_)) => {
+                return Ok(AvatarFetch::Unavailable(AvatarUnavailable::Refused));
+            }
+            Err(DownloadError::Transport(error)) => return Err(error),
+        };
+        if !valid(&downloaded.bytes, downloaded.format) {
+            return Ok(AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage));
+        }
         let format = match downloaded.format {
             ImageFormat::Png => AvatarFormat::Png,
             ImageFormat::Jpeg => AvatarFormat::Jpeg,
-            _ => return Err(failure("avatar format is not permitted")),
+            _ => return Ok(AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage)),
         };
         Ok(AvatarFetch::Image(AvatarImage { format, bytes: downloaded.bytes }))
     }
@@ -159,17 +169,15 @@ fn permitted_url(raw: &str, hosts: &AvatarHosts) -> std::result::Result<Url, Ava
     Ok(url)
 }
 
-fn validate(bytes: &[u8], format: ImageFormat) -> Result<()> {
-    if image::guess_format(bytes).map_err(|_| failure("avatar signature invalid"))? != format {
-        return Err(failure("avatar format mismatch"));
+fn valid(bytes: &[u8], format: ImageFormat) -> bool {
+    if image::guess_format(bytes).is_ok_and(|guessed| guessed == format) {
+        return ImageReader::with_format(Cursor::new(bytes), format).into_dimensions().is_ok_and(
+            |(width, height)| {
+                (1..=MAX_DIMENSION).contains(&width) && (1..=MAX_DIMENSION).contains(&height)
+            },
+        );
     }
-    let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
-        .into_dimensions()
-        .map_err(|_| failure("avatar encoding invalid"))?;
-    if width == 0 || height == 0 || width > MAX_DIMENSION || height > MAX_DIMENSION {
-        return Err(failure("avatar dimensions are not permitted"));
-    }
-    Ok(())
+    false
 }
 
 fn failure(detail: &str) -> Error {

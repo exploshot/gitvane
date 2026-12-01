@@ -241,6 +241,7 @@ impl Render for GapHost {
             scroll: &self.scroll,
             hunk_action: None,
             line_action: None,
+            range_action: None,
             focused: false,
             on_focus: &self.focus,
             on_close: &self.close,

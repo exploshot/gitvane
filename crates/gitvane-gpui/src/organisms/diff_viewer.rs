@@ -3,9 +3,10 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window, div, px, rgb,
+    AnyElement, App, Div, FocusHandle, MouseButton, ScrollHandle, SharedString, Stateful, Window,
+    div, px, rgb,
 };
-use shared_types::DiffLineOrigin;
+use shared_types::{DiffLineOrigin, DiffSide};
 
 use crate::atoms::{
     ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, TokenHover,
@@ -44,6 +45,14 @@ pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
 pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
+pub type RangeAction = Rc<dyn Fn(RangeGesture, &mut App)>;
+
+#[derive(Clone, Copy)]
+pub enum RangeGesture {
+    Begin { anchor: LineAnchor, extend: bool },
+    Drag(LineAnchor),
+    Finish(LineAnchor),
+}
 pub type HunkStepAction = Rc<dyn Fn(bool, &mut App)>;
 
 pub fn step_hunk(model: &DiffModel, scroll: &ScrollHandle, forward: bool) {
@@ -93,6 +102,7 @@ pub struct DiffViewer<'a> {
     pub scroll: &'a ScrollHandle,
     pub hunk_action: Option<&'a HunkAction>,
     pub line_action: Option<&'a LineAction>,
+    pub range_action: Option<&'a RangeAction>,
     pub focused: bool,
     pub on_focus: &'a FocusAction,
     pub on_close: &'a CloseAction,
@@ -186,15 +196,43 @@ fn row_slice(slice: usize, content: impl IntoElement) -> Div {
     )
 }
 
+fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> {
+    let on_key = Rc::clone(action);
+    let on_down = Rc::clone(action);
+    let on_move = Rc::clone(action);
+    let on_up = Rc::clone(action);
+    pressable(body, diff_line_id(anchor), true, move |event, _, cx| {
+        if event.is_keyboard() {
+            on_key(RangeGesture::Finish(anchor), cx);
+        }
+    })
+    .debug_selector(|| diff_line_selector(anchor))
+    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+        on_down(RangeGesture::Begin { anchor, extend: event.modifiers.shift }, cx);
+    })
+    .on_mouse_move(move |event, _, cx| {
+        if event.pressed_button == Some(MouseButton::Left) {
+            on_move(RangeGesture::Drag(anchor), cx);
+        }
+    })
+    .on_mouse_up(MouseButton::Left, move |_, _, cx| on_up(RangeGesture::Finish(anchor), cx))
+}
+
 fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement {
-    match (view.anchor, props.line_action) {
-        (Some(anchor), Some(action)) => {
+    let Some(anchor) = view.anchor else {
+        return body.into_any_element();
+    };
+    if let Some(action) = props.range_action {
+        return ranged(body, anchor, action).into_any_element();
+    }
+    match props.line_action {
+        Some(action) => {
             let action = Rc::clone(action);
             pressable(body, diff_line_id(anchor), true, move |_, _, cx| action(anchor, cx))
                 .debug_selector(|| diff_line_selector(anchor))
                 .into_any_element()
         }
-        _ => body.into_any_element(),
+        None => body.into_any_element(),
     }
 }
 
@@ -257,7 +295,9 @@ fn body_line(
     split_old: Option<bool>,
     props: &DiffViewer,
 ) -> Div {
-    let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor));
+    let cell = split_old.map(|old| if old { DiffSide::Old } else { DiffSide::New });
+    let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor))
+        || props.model.range_marked(view, cell);
     let decoration = props.dependencies.and_then(|lens| {
         Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
     });

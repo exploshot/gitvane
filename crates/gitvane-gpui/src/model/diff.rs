@@ -14,6 +14,7 @@ use shared_types::{
 use super::detail::StatusCode;
 use crate::copy;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
+use crate::model::diff_range::{DraftSpan, RangeSelection, clamp_head, line_on, number_on};
 use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
 use crate::model::diff_threads::weave_threads;
 use crate::model::file_tree::PATH_SEPARATOR;
@@ -36,13 +37,14 @@ pub enum Anchoring {
 pub struct CommentTarget {
     pub path: String,
     pub side: shared_types::DiffSide,
+    pub first: u32,
     pub line: u32,
 }
 
 impl CommentTarget {
     pub fn on(path: String, line: &DiffLine) -> Option<Self> {
         let (side, line) = comment_line(line)?;
-        Some(Self { path, side, line })
+        Some(Self { path, side, first: line, line })
     }
 }
 
@@ -623,6 +625,8 @@ pub struct DiffModel {
     thread_ui: ThreadUi,
     flow: TextFlow,
     gutter_px: Cell<f32>,
+    range: Option<RangeSelection>,
+    draft_spans: Vec<DraftSpan>,
 }
 
 impl Default for DiffModel {
@@ -645,6 +649,8 @@ impl Default for DiffModel {
             thread_ui: ThreadUi::default(),
             flow: TextFlow::default(),
             gutter_px: Cell::new(0.0),
+            range: None,
+            draft_spans: Vec::new(),
         }
     }
 }
@@ -670,6 +676,85 @@ impl DiffModel {
         let line = file.hunks.get(anchor.hunk)?.lines.get(anchor.index as usize)?;
         let path = file.new_path.as_ref().or(file.old_path.as_ref())?.clone();
         CommentTarget::on(path, line)
+    }
+
+    pub fn begin_range(&mut self, anchor: LineAnchor, extend: bool) {
+        let Some(side) = self.comment_target(anchor).map(|target| target.side) else {
+            return;
+        };
+        match self.range.filter(|_| extend) {
+            Some(range) => {
+                self.range = Some(range.hold());
+                self.extend_range(anchor);
+            }
+            None => self.range = Some(RangeSelection::start(anchor, side)),
+        }
+    }
+
+    pub fn extend_range(&mut self, requested: LineAnchor) {
+        let Some(range) = self.range.filter(RangeSelection::held) else {
+            return;
+        };
+        let anchor = range.anchor();
+        let head = self
+            .files
+            .get(anchor.file)
+            .and_then(|file| file.hunks.get(anchor.hunk))
+            .and_then(|hunk| clamp_head(&hunk.lines, range.side(), anchor, requested));
+        if let Some(head) = head {
+            self.range = Some(range.with_head(head));
+        }
+    }
+
+    pub fn finish_range(&mut self, at: LineAnchor) -> Option<CommentTarget> {
+        if self.range.is_some_and(|range| range.held()) {
+            self.extend_range(at);
+        } else {
+            self.begin_range(at, false);
+        }
+        let range = self.range?.release();
+        self.range = Some(range);
+        self.range_target(range)
+    }
+
+    pub fn clear_range(&mut self) {
+        self.range = None;
+    }
+
+    pub fn set_draft_spans(&mut self, spans: Vec<DraftSpan>) {
+        self.draft_spans = spans;
+    }
+
+    fn range_target(&self, range: RangeSelection) -> Option<CommentTarget> {
+        let anchor = range.anchor();
+        let (low, high) = range.bounds();
+        let file = self.files.get(anchor.file)?;
+        let lines = &file.hunks.get(anchor.hunk)?.lines;
+        let path = file.new_path.as_ref().or(file.old_path.as_ref())?.clone();
+        let first = line_on(lines.get(low as usize)?, range.side())?;
+        let line = line_on(lines.get(high as usize)?, range.side())?;
+        Some(CommentTarget { path, side: range.side(), first, line })
+    }
+
+    pub fn range_marked(&self, view: &DiffLineView, cell: Option<shared_types::DiffSide>) -> bool {
+        let number_on_side = |side| number_on(view.origin, view.old_lineno, view.new_lineno, side);
+        let selected = self.range.zip(view.anchor).is_some_and(|(range, anchor)| {
+            range.contains(anchor)
+                && cell.is_none_or(|cell| cell == range.side())
+                && number_on_side(range.side()).is_some()
+        });
+        selected
+            || self.draft_spans.iter().any(|span| {
+                cell.is_none_or(|cell| cell == span.side)
+                    && self.comment_path(view.file) == Some(span.path.as_str())
+                    && number_on_side(span.side)
+                        .is_some_and(|number| (span.first..=span.last).contains(&number))
+            })
+    }
+
+    fn comment_path(&self, file: usize) -> Option<&str> {
+        let file = self.files.get(file)?;
+        file.new_path.as_deref().or(file.old_path.as_deref())
     }
 
     pub fn toggle_line(&mut self, anchor: LineAnchor) {
@@ -732,6 +817,7 @@ impl DiffModel {
         self.flow.reset_scroll();
         self.images.clear();
         self.chosen.clear();
+        self.range = None;
         self.contexts.clear();
         self.gate.begin()
     }
@@ -752,6 +838,7 @@ impl DiffModel {
                 self.set_rows(rows);
                 self.files = files;
                 self.chosen.clear();
+                self.range = None;
                 self.status = DiffStatus::Ready;
                 DiffEffect::Applied
             }

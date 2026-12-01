@@ -30,15 +30,15 @@ use crate::model::{
     canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
     sync_outcome,
 };
-use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile, LineAnchor};
+use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
     CardReview, GapAction, ThreadAction, ThreadIntent, hovercard_host, keyed_hover,
     preview_runtime_hovercard,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, DiffViewer, FocusAction,
-    HunkStepAction, LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters,
-    ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
+    HunkStepAction, LayoutAction, NodeCanvas, RangeAction, RangeGesture, ReviewAction,
+    ReviewGutters, ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
     check_log_modal, diff_viewer, discard_confirmation, node_canvas, review_submit_dialog,
     review_workspace, scrim_modal, step_hunk, thread_slot,
 };
@@ -301,7 +301,7 @@ impl ReviewView {
             move |view, outcome, cx| match outcome {
                 Ok(snapshot) => {
                     view.drafts.apply(generation, snapshot);
-                    view.draft_summary_optional();
+                    view.drafts_changed();
                 }
                 Err(error) => {
                     if view.drafts.fail(generation) {
@@ -313,9 +313,18 @@ impl ReviewView {
         cx.notify();
     }
 
-    fn comment_on(&mut self, anchor: LineAnchor, cx: &mut Context<Self>) {
-        let target = self.model.diff().comment_target(anchor);
-        self.compose(target, cx);
+    fn range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
+        match gesture {
+            RangeGesture::Begin { anchor, extend } => {
+                self.model.diff_mut().begin_range(anchor, extend);
+            }
+            RangeGesture::Drag(anchor) => self.model.diff_mut().extend_range(anchor),
+            RangeGesture::Finish(anchor) => {
+                let target = self.model.diff_mut().finish_range(anchor);
+                self.compose(target, cx);
+            }
+        }
+        cx.notify();
     }
 
     fn comment_on_card(&mut self, unit: usize, line: usize, cx: &mut Context<Self>) {
@@ -380,10 +389,11 @@ impl ReviewView {
         let saving =
             self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
         self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, |view, outcome, cx| {
-            if let Err(error) = view.drafts.finish_save(outcome) {
-                view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
+            match view.drafts.finish_save(outcome) {
+                Ok(()) => view.model.diff_mut().clear_range(),
+                Err(error) => view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
             }
-            view.draft_summary_optional();
+            view.drafts_changed();
             view.reload_drafts_if_pending(cx);
         });
     }
@@ -401,7 +411,7 @@ impl ReviewView {
                 if let Err(error) = view.drafts.finish_delete(&id, outcome) {
                     view.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx);
                 }
-                view.draft_summary_optional();
+                view.drafts_changed();
                 view.reload_drafts_if_pending(cx);
             },
         );
@@ -449,9 +459,10 @@ impl ReviewView {
         );
     }
 
-    fn draft_summary_optional(&mut self) {
+    fn drafts_changed(&mut self) {
         let optional = self.drafts.count() > 0;
         self.model.form_mut().set_summary_optional(optional);
+        self.model.diff_mut().set_draft_spans(self.drafts.spans());
     }
 
     fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
@@ -1691,7 +1702,7 @@ impl ReviewView {
             ReviewAction::OpenSubmit(verdict) => {
                 if self.model.verdict_block(verdict).is_none() {
                     self.model.form_mut().open(verdict);
-                    self.draft_summary_optional();
+                    self.drafts_changed();
                 }
             }
             ReviewAction::SubmitReview => self.submit(cx),
@@ -1861,10 +1872,10 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.step_hunk(forward, cx))
             })
         };
-        let on_line: LineAction = {
+        let on_range: RangeAction = {
             let entity = entity.clone();
-            Rc::new(move |anchor, cx: &mut App| {
-                entity.update(cx, |view, cx| view.comment_on(anchor, cx))
+            Rc::new(move |gesture, cx: &mut App| {
+                entity.update(cx, |view, cx| view.range_gesture(gesture, cx))
             })
         };
         let on_wrap: FocusAction = {
@@ -1891,7 +1902,8 @@ impl Render for ReviewView {
                 model: self.model.diff(),
                 scroll: &self.scroll,
                 hunk_action: None,
-                line_action: self.drafts.can_comment().then_some(&on_line),
+                line_action: None,
+                range_action: self.drafts.can_comment().then_some(&on_range),
                 focused: self.diff_focused,
                 on_focus: &on_focus,
                 on_close: &on_close,

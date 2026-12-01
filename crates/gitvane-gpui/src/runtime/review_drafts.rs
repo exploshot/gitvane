@@ -61,15 +61,19 @@ async fn anchored_comment(
     target: crate::model::CommentTarget,
     body: String,
 ) -> Result<DraftCommentDto> {
+    let first =
+        NonZeroU32::new(target.first).ok_or_else(|| refused(copy::REVIEW_DRAFT_LINE_INVALID))?;
     let line =
         NonZeroU32::new(target.line).ok_or_else(|| refused(copy::REVIEW_DRAFT_LINE_INVALID))?;
+    let first_number =
+        i32::try_from(target.first).map_err(|_| refused(copy::REVIEW_DRAFT_LINE_INVALID))?;
     let line_number =
         i32::try_from(target.line).map_err(|_| refused(copy::REVIEW_DRAFT_LINE_INVALID))?;
     let hash_request = AnchorContextHashRequest {
         repo_path: binding.repo_path.clone(),
         file_path: target.path.clone(),
         side: target.side,
-        line_start: line,
+        line_start: first,
         line_end: line,
         base_oid: base_oid.to_owned(),
         head_oid: head_oid.to_owned(),
@@ -83,7 +87,7 @@ async fn anchored_comment(
         review_draft_id: draft_id.to_owned(),
         path: target.path,
         side: target.side,
-        line_start: line_number,
+        line_start: first_number,
         line_end: line_number,
         context_hash,
         body,

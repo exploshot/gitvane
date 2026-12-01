@@ -1,3 +1,5 @@
+use super::diff_thread_range;
+
 pub const JOB_LOADING_REVIEW_DRAFTS: &str = "Loading pending review comments";
 pub const JOB_SAVING_REVIEW_DRAFT: &str = "Saving pending review comment";
 pub const JOB_RECOVERING_REVIEW_DRAFT: &str = "Updating pending review comments";
@@ -25,8 +27,12 @@ pub const REVIEW_DRAFT_NOT_FOUND: &str = "The pending comment no longer exists";
 pub const REVIEW_DRAFT_COMPOSER_NEW: &str = "Add a pending comment";
 pub const REVIEW_DRAFT_COMPOSER_EDIT: &str = "Edit the pending comment";
 
-pub fn review_pending_location(path: &str, line: impl std::fmt::Display) -> String {
-    format!("{path}:{line}")
+pub fn review_pending_location(path: &str, first: u32, last: u32) -> String {
+    if first < last {
+        format!("{path} {}", diff_thread_range(first, last))
+    } else {
+        format!("{path}:{last}")
+    }
 }
 
 pub fn review_draft_composer_title(heading: &str, location: &str) -> String {

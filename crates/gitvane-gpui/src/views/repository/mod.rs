@@ -4312,6 +4312,7 @@ impl RepositoryView {
             scroll: &self.diff_scroll,
             hunk_action: hunk_action.as_ref(),
             line_action: line_action.as_ref(),
+            range_action: None,
             focused: self.diff_pane.is_expanded(),
             on_focus: &on_focus,
             on_close: &on_close,

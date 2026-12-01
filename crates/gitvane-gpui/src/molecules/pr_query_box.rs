@@ -57,7 +57,7 @@ fn chip_row<A: Clone + 'static>(
     clear: A,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    let chips = filter.parsed.chips(&filter.query);
+    let chips = filter.parsed.chips();
     let row = h_flex().flex_wrap().items_center().gap(px(theme::PR_QUERY_HINT_GAP_PX));
     if chips.is_empty() {
         return row.child(
@@ -82,16 +82,21 @@ fn chip_row<A: Clone + 'static>(
     ))
 }
 
+pub struct QueryBoxActions<A> {
+    pub pick: fn(String) -> A,
+    pub dismiss: A,
+    pub replace: fn(Range<usize>, String, String) -> A,
+    pub remove: fn(Range<usize>, String) -> A,
+    pub clear: A,
+}
+
 pub fn pr_query_box<A: Clone + 'static>(
     search: Div,
     model: &RepositoryPullRequestsModel,
-    pick: fn(String) -> A,
-    dismiss: A,
-    replace: fn(Range<usize>, String, String) -> A,
-    remove: fn(Range<usize>, String) -> A,
-    clear: A,
+    actions: QueryBoxActions<A>,
     on_action: &ActionHandler<A>,
 ) -> Div {
+    let QueryBoxActions { pick, dismiss, replace, remove, clear } = actions;
     let highlighted = model.highlighted_suggestion();
     let panel = model.suggestions_open().then(|| {
         v_flex()

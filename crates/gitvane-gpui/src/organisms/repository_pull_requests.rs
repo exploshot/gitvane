@@ -17,7 +17,8 @@ use crate::element_ids::{
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
     NO_COUNTS, PullRequestFilter, PullRequestRowView, PullRequestStateFilter,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, updated_ago,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, open_only_query,
+    updated_ago,
 };
 use crate::molecules::{
     SelectState, empty_state, filter_tabs, labeled_input, panel_frame, pull_request_row, select_row,
@@ -250,7 +251,7 @@ fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHa
                 .child(text_action(
                     REPO_PR_CLEAR_FILTERS_ID,
                     copy::REPO_PR_CLEAR_FILTERS,
-                    true,
+                    !filter.query.is_empty(),
                     action_click(on_action, RepositoryPullRequestsAction::SetQuery(String::new())),
                 ))
                 .child(text_action(
@@ -259,9 +260,7 @@ fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHa
                     true,
                     action_click(
                         on_action,
-                        RepositoryPullRequestsAction::SetQuery(
-                            copy::REPO_PR_OPEN_ONLY_QUERY.to_owned(),
-                        ),
+                        RepositoryPullRequestsAction::SetQuery(open_only_query()),
                     ),
                 ))
                 .children(show_all_states(filter, on_action)),

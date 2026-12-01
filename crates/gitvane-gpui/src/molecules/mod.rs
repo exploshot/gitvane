@@ -200,7 +200,7 @@ pub use popover::{
     DismissHandler, DropdownAlign, dropdown_host, hovercard_host, keyed_hover, open_on_arrows,
     popover_host,
 };
-pub use pr_query_box::pr_query_box;
+pub use pr_query_box::{QueryBoxActions, pr_query_box};
 pub use preview_runtime_hovercard::preview_runtime_hovercard;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};

@@ -22,7 +22,7 @@ use crate::model::{
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
     sync_outcome,
 };
-use crate::molecules::pr_query_box;
+use crate::molecules::{QueryBoxActions, pr_query_box};
 use crate::organisms::{
     PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
     pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
@@ -479,15 +479,20 @@ impl RepositoryView {
             pr_query_box(
                 self.search_field(REPO_PR_SEARCH_ID),
                 model,
-                RepositoryPullRequestsAction::PickSuggestion,
-                RepositoryPullRequestsAction::CloseSuggestions,
-                |span, original, fix| RepositoryPullRequestsAction::ReplaceToken {
-                    span,
-                    original,
-                    fix,
+                QueryBoxActions {
+                    pick: RepositoryPullRequestsAction::PickSuggestion,
+                    dismiss: RepositoryPullRequestsAction::CloseSuggestions,
+                    replace: |span, original, fix| RepositoryPullRequestsAction::ReplaceToken {
+                        span,
+                        original,
+                        fix,
+                    },
+                    remove: |span, original| RepositoryPullRequestsAction::RemoveTerm {
+                        span,
+                        original,
+                    },
+                    clear: RepositoryPullRequestsAction::SetQuery(String::new()),
                 },
-                |span, original| RepositoryPullRequestsAction::RemoveTerm { span, original },
-                RepositoryPullRequestsAction::SetQuery(String::new()),
                 &handler,
             ),
             &handler,

@@ -4,9 +4,7 @@ use shared_errors::{Error, Result};
 use shared_types::DiffFileSummary;
 
 use super::diff::path_title;
-use super::pull_request_preview::{
-    PreviewModel, PreviewOpenRefusal, PreviewPanelView, PreviewTarget,
-};
+use super::pull_request_preview::{PreviewModel, PreviewPanelView, PreviewTarget};
 use super::short_oid;
 use crate::copy;
 
@@ -52,12 +50,12 @@ impl PreviewComparison {
         &mut self,
         number: u64,
         head: &PreviewTarget,
-    ) -> std::result::Result<(String, String, u64), PreviewOpenRefusal> {
+    ) -> std::result::Result<(String, String, u64), &'static str> {
         let base = self
             .bases
             .get(&number)
             .filter(|base| **base != head.revision)
-            .ok_or(PreviewOpenRefusal::Missing)?
+            .ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)?
             .clone();
         let pinned =
             PreviewTarget { pull_request_id: head.pull_request_id.clone(), revision: base.clone() };

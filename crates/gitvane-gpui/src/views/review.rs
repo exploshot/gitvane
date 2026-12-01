@@ -32,6 +32,7 @@ use crate::organisms::{
     review_submit_dialog, review_workspace, step_hunk,
 };
 use crate::picker::picked_save_path;
+use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 use crate::views::spawn_ci_insights;
@@ -45,7 +46,7 @@ pub enum ReviewEvent {
     Closed,
     OpenRepository,
     OpenReview(ReviewTarget),
-    OpenPreview { linked: PathBuf, number: u64 },
+    OpenPreview { common: PathBuf, number: u64 },
 }
 
 fn requires_linked_repository(error: &Error) -> bool {
@@ -71,7 +72,7 @@ pub struct ReviewView {
     side: SplitLayout,
     drag: Option<SplitDrag>,
     loading: bool,
-    linked_path: Option<PathBuf>,
+    linked: Option<LinkedRepository>,
     credential_pending: bool,
     overflow_open: bool,
     mode: ReviewMode,
@@ -118,7 +119,7 @@ impl ReviewView {
             side: SplitLayout::new(SplitSide::ReviewSide),
             drag: None,
             loading: false,
-            linked_path: None,
+            linked: None,
             credential_pending: false,
             overflow_open: false,
             mode: ReviewMode::Files,
@@ -528,19 +529,20 @@ impl ReviewView {
                     return;
                 }
                 match outcome {
-                    Ok(Some(path)) => {
-                        view.linked_path = Some(path.clone());
+                    Ok(Some(linked)) => {
+                        let path = linked.path.clone();
+                        view.linked = Some(linked);
                         view.load_review_hotspots(path.clone(), cx);
                         view.load_review_stack(path.clone(), cx);
                         view.load_ownership_gaps(path, cx);
                     }
                     Ok(None) => {
-                        view.linked_path = None;
+                        view.linked = None;
                         view.stack = ReviewStackNav::Unlinked;
                         view.ownership.reset();
                     }
                     Err(error) => {
-                        view.linked_path = None;
+                        view.linked = None;
                         view.stack = ReviewStackNav::Failed;
                         view.ownership.reset();
                         view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
@@ -1203,8 +1205,9 @@ impl ReviewView {
     }
 
     fn preview(&mut self, cx: &mut Context<Self>) {
-        if let Some(linked) = self.linked_path.clone() {
-            cx.emit(ReviewEvent::OpenPreview { linked, number: self.model.target().number });
+        if let Some(linked) = &self.linked {
+            let common = linked.common.clone();
+            cx.emit(ReviewEvent::OpenPreview { common, number: self.model.target().number });
         }
     }
 
@@ -1216,10 +1219,10 @@ impl ReviewView {
             return;
         };
         let name = patch_download_name(&file.path);
-        let Some(directory) = self.linked_path.clone() else {
+        let Some(linked) = &self.linked else {
             return;
         };
-        let picked = cx.prompt_for_new_path(&directory, Some(&name));
+        let picked = cx.prompt_for_new_path(&linked.path, Some(&name));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -1621,9 +1624,9 @@ impl Render for ReviewView {
                 marks_saving: self.saving_marks,
                 reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(),
-                preview_block: self.linked_path.is_none().then_some(copy::REVIEW_PREVIEW_UNLINKED),
+                preview_block: self.linked.is_none().then_some(copy::REVIEW_PREVIEW_UNLINKED),
                 patch_block: self
-                    .linked_path
+                    .linked
                     .is_none()
                     .then_some(copy::REVIEW_PATCH_UNLINKED)
                     .or(self.model.patch_block()),

@@ -24,11 +24,16 @@ fn hotspot_files(hotspots: FileHotspots) -> Vec<FileHotspot> {
     }
 }
 
+pub struct LinkedRepository {
+    pub path: PathBuf,
+    pub common: PathBuf,
+}
+
 impl RepositoryRuntime {
     pub fn review_repository_path(
         &self,
         review: WorkspaceReview,
-    ) -> RuntimeFuture<Option<PathBuf>> {
+    ) -> RuntimeFuture<Option<LinkedRepository>> {
         let providers = self.providers();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -37,27 +42,30 @@ impl RepositoryRuntime {
             let (_, repository, _) =
                 resolve_review_repository_record(&review, store, environment.provider()).await?;
             let scope = session.repository_scope();
-            Ok(admitted_linked_review_repository(&repository.id, store, &scope)
-                .await?
-                .map(|(_, admission)| admission.local().to_path_buf()))
+            Ok(admitted_linked_review_repository(&repository.id, store, &scope).await?.map(
+                |(_, admission)| LinkedRepository {
+                    path: admission.local().to_path_buf(),
+                    common: admission.common().to_path_buf(),
+                },
+            ))
         })
     }
 
     pub fn review_preview_tab(
         &self,
-        linked: PathBuf,
+        common: PathBuf,
         tabs: Vec<PathBuf>,
     ) -> RuntimeFuture<Option<PathBuf>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let scope = session.repository_scope();
-            let linked = scope.admit(&linked)?;
             let mut failure = None;
             for tab in tabs.into_iter().filter(|tab| !is_remote_path(tab)) {
                 match scope.admit(&tab) {
-                    Ok(admission) if admission.common() == linked.common() => return Ok(Some(tab)),
+                    Ok(admission) if admission.common() == common => return Ok(Some(tab)),
                     Ok(_) | Err(Error::RepositoryNotInSession { .. }) => {}
-                    Err(error) if error.is_repository_unavailable() => {}
+                    Err(error)
+                        if error.is_repository_unavailable() && !common.starts_with(&tab) => {}
                     Err(error) => {
                         failure.get_or_insert(error);
                     }

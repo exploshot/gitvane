@@ -4,9 +4,7 @@ use shared_errors::Result;
 use super::RepositoryView;
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind};
-use crate::model::{
-    ComparisonAction, PreviewAction, PreviewModel, PreviewOpenRefusal, PreviewSide,
-};
+use crate::model::{ComparisonAction, PreviewAction, PreviewModel, PreviewSide};
 
 #[derive(Clone, Copy)]
 struct PreviewRun {
@@ -35,7 +33,7 @@ impl RepositoryView {
                     PreviewModel::apply_open,
                     cx,
                 ),
-                Err(refusal) => self.refuse(refusal, cx),
+                Err(summary) => self.refuse(summary, cx),
             },
             PreviewAction::Approve => {
                 if let Some((identity, digest)) = model.begin_approve() {
@@ -91,8 +89,8 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn refuse(&mut self, refusal: PreviewOpenRefusal, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| messages.push(refusal.summary(), None, cx));
+    fn refuse(&mut self, summary: &'static str, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| messages.push(summary, None, cx));
     }
 
     pub(super) fn comparison_action(&mut self, action: ComparisonAction, cx: &mut Context<Self>) {
@@ -116,7 +114,7 @@ impl RepositoryView {
             .preview_side(PreviewSide::Head)
             .target(number)
             .cloned()
-            .ok_or(PreviewOpenRefusal::Missing)
+            .ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)
             .and_then(|head| {
                 self.repository_pull_requests.comparison_mut().begin_pair(number, &head)
             });
@@ -141,7 +139,7 @@ impl RepositoryView {
                 );
                 self.preview_action(PreviewSide::Base, PreviewAction::Open(number), cx);
             }
-            Err(refusal) => self.refuse(refusal, cx),
+            Err(summary) => self.refuse(summary, cx),
         }
     }
 

@@ -153,7 +153,7 @@ use crate::remote::RemoteRuntime;
 mod local_review;
 mod pull_request_checkout;
 mod review_drafts;
-mod review_hotspots;
+pub(crate) mod review_hotspots;
 
 const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
 const HEAD_REVISION: &str = "HEAD";

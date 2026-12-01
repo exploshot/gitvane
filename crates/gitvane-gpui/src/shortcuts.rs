@@ -235,13 +235,14 @@ impl Chord {
 
 type ActionFactory = fn() -> Box<dyn Action>;
 
-struct ShortcutSpec {
-    id: &'static str,
-    group: &'static str,
-    label: &'static str,
+#[derive(Debug)]
+pub struct ShortcutSpec {
+    pub id: &'static str,
+    pub group: &'static str,
+    pub label: &'static str,
     default: Chord,
     aliases: &'static [Chord],
-    context: Option<&'static str>,
+    pub context: Option<&'static str>,
     action: ActionFactory,
 }
 
@@ -478,30 +479,20 @@ pub enum Rebinding {
 
 #[derive(Debug, Clone)]
 pub struct ShortcutEntry {
-    pub id: &'static str,
-    pub group: &'static str,
-    pub label: &'static str,
+    spec: &'static ShortcutSpec,
     pub chord: Option<Chord>,
     pub changed: bool,
-    pub context: Option<&'static str>,
-    aliases: &'static [Chord],
-    action: ActionFactory,
+}
+
+impl std::ops::Deref for ShortcutEntry {
+    type Target = ShortcutSpec;
+
+    fn deref(&self) -> &ShortcutSpec {
+        self.spec
+    }
 }
 
 impl ShortcutEntry {
-    fn from_spec(spec: &ShortcutSpec, chord: Option<Chord>, changed: bool) -> Self {
-        Self {
-            id: spec.id,
-            group: spec.group,
-            label: spec.label,
-            chord,
-            changed,
-            context: spec.context,
-            aliases: spec.aliases,
-            action: spec.action,
-        }
-    }
-
     pub fn tokens(&self, platform: Platform) -> Vec<SharedString> {
         self.chord.iter().flat_map(|chord| chord.tokens(platform)).collect()
     }
@@ -534,7 +525,7 @@ impl ShortcutRegistry {
     pub fn defaults(platform: Platform) -> Self {
         let entries = SPECS
             .iter()
-            .map(|spec| ShortcutEntry::from_spec(spec, Some(spec.default.clone()), false))
+            .map(|spec| ShortcutEntry { spec, chord: Some(spec.default.clone()), changed: false })
             .collect();
         Self { platform, entries }
     }
@@ -559,7 +550,7 @@ impl ShortcutRegistry {
                     None if collides => None,
                     None => Some(spec.default.clone()),
                 };
-                ShortcutEntry::from_spec(spec, chord, own.is_some())
+                ShortcutEntry { spec, chord, changed: own.is_some() }
             })
             .collect();
         Ok(Self { platform, entries })

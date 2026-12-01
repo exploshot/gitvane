@@ -45,10 +45,9 @@ fn by_multiplan_key(multiplan_id: &str, pr_id: &str, id: &str) -> RecordKey {
 }
 
 pub(crate) fn within_execution_cap(json: &str) -> Result<()> {
-    if json.len() > MAX_EXECUTION_JSON_BYTES {
-        return Err(rejected(FlowRejection::Size));
-    }
-    Ok(())
+    (json.len() <= MAX_EXECUTION_JSON_BYTES)
+        .then_some(())
+        .ok_or_else(|| rejected(FlowRejection::Size))
 }
 
 fn execution_json(execution: &FlowExecution) -> Result<String> {

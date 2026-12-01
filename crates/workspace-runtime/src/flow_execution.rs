@@ -119,11 +119,9 @@ pub trait FlowProgress: Send + Sync {
         run_id: String,
         local_pull_request_id: String,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
-        Box::pin(async move {
-            self.ensure_active()?;
-            record_task(execution, run_id, local_pull_request_id)?;
-            self.persist(execution).await
-        })
+        Box::pin(persist_edit(self, execution, move |execution| {
+            record_task(execution, run_id, local_pull_request_id)
+        }))
     }
 
     fn record_run<'a>(
@@ -132,26 +130,7 @@ pub trait FlowProgress: Send + Sync {
         run_id: String,
         role: FlowNodeRunRole,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
-        Box::pin(async move {
-            self.ensure_active()?;
-            shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
-            if execution.state != FlowExecutionState::Running
-                || current_node(execution)?.kind != node_kind_of(role)
-            {
-                return Err(rejected(FlowRejection::Checkpoint));
-            }
-            let entry = current_entry_mut(&mut execution.nodes, &execution.current_node_id)?;
-            if entry.state != FlowNodeState::Running || entry.has_run(&run_id) {
-                return Err(rejected(FlowRejection::ExecutionChanged));
-            }
-            entry.runs.push(FlowNodeRun::new(run_id, role));
-            execution.revision = execution
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
-            execution.updated_at_ms = now_ms()?;
-            self.persist(execution).await
-        })
+        Box::pin(persist_edit(self, execution, move |execution| add_run(execution, run_id, role)))
     }
 
     fn discard_run<'a>(
@@ -159,20 +138,51 @@ pub trait FlowProgress: Send + Sync {
         execution: &'a mut FlowExecution,
         run_id: String,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
-        Box::pin(async move {
-            let entry = current_entry_mut(&mut execution.nodes, &execution.current_node_id)?;
-            if !entry.has_run(&run_id) {
-                return Ok(());
-            }
-            entry.runs.retain(|run| run.run_id != run_id);
-            execution.revision = execution
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
-            execution.updated_at_ms = now_ms()?;
-            self.persist(execution).await
-        })
+        Box::pin(persist_edit(self, execution, move |execution| remove_run(execution, &run_id)))
     }
+}
+
+async fn persist_edit<P: FlowProgress + ?Sized>(
+    progress: &P,
+    execution: &mut FlowExecution,
+    edit: impl FnOnce(&mut FlowExecution) -> Result<()> + Send,
+) -> Result<()> {
+    progress.ensure_active()?;
+    edit(execution)?;
+    progress.persist(execution).await
+}
+
+fn touch(execution: &mut FlowExecution) -> Result<()> {
+    execution.revision = execution
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
+    execution.updated_at_ms = now_ms()?;
+    Ok(())
+}
+
+fn add_run(execution: &mut FlowExecution, run_id: String, role: FlowNodeRunRole) -> Result<()> {
+    shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+    if execution.state != FlowExecutionState::Running
+        || current_node(execution)?.kind != node_kind_of(role)
+    {
+        return Err(rejected(FlowRejection::Checkpoint));
+    }
+    let entry = current_entry_mut(&mut execution.nodes, &execution.current_node_id)?;
+    if entry.state != FlowNodeState::Running || entry.has_run(&run_id) {
+        return Err(rejected(FlowRejection::ExecutionChanged));
+    }
+    entry.runs.push(FlowNodeRun::new(run_id, role));
+    touch(execution)
+}
+
+fn remove_run(execution: &mut FlowExecution, run_id: &str) -> Result<()> {
+    let entry = current_entry_mut(&mut execution.nodes, &execution.current_node_id)?;
+    if !entry.has_run(run_id) {
+        return Ok(());
+    }
+    entry.runs.retain(|run| run.run_id != run_id);
+    touch(execution)
 }
 
 fn node_kind_of(role: FlowNodeRunRole) -> FlowNodeType {

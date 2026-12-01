@@ -4,7 +4,7 @@ use providers::contract::{dto as domain, identity};
 use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS};
 use shared_types::provider::ProviderRepository;
-use shared_types::repository_insights::CI_INSIGHT_MAX_ATTEMPTS;
+use shared_types::repository_insights::{CI_INSIGHT_MAX_ATTEMPTS, CI_STATUS_ATTEMPT_PREFIX};
 use shared_types::{CiCheckAttempt, CiInsights, CiInsightsUnavailableReason};
 
 use crate::provider_adapter::{Adapter, source_repository};
@@ -15,7 +15,6 @@ const MAX_CHECK_PAGES: usize = 5;
 const MAX_HISTORY_PAGES: usize = 10;
 const MAX_HISTORY_HEADS: usize = 10;
 const MAX_PIPELINES: usize = 5;
-const STATUS_ATTEMPT_PREFIX: &str = "status:";
 const INVALID_REQUEST: &str = "CI insight pull request response is invalid";
 const INVALID_PIPELINE_ID: &str = "CI insight pipeline identifier is invalid";
 
@@ -90,12 +89,14 @@ fn attempt(check: domain::CheckRun) -> CiCheckAttempt {
         conclusion: check.conclusion.map(|value| format!("{value:?}").to_ascii_lowercase()),
         started_at_seconds: check.started_at.map(|value| value.epoch_seconds()),
         completed_at_seconds: check.completed_at.map(|value| value.epoch_seconds()),
+        attempt: check.attempt,
+        workflow: check.workflow,
     }
 }
 
 fn status_attempt(check: domain::CheckRun) -> CiCheckAttempt {
     let mut converted = attempt(check);
-    converted.id.insert_str(0, STATUS_ATTEMPT_PREFIX);
+    converted.id.insert_str(0, CI_STATUS_ATTEMPT_PREFIX);
     converted
 }
 

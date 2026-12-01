@@ -15,6 +15,8 @@ fn skipped_sbom_scan() -> CiCheckAttempt {
         conclusion: Some("skipped".to_owned()),
         started_at_seconds: Some(SBOM_SCAN_STARTED_AT),
         completed_at_seconds: Some(SBOM_SCAN_COMPLETED_AT),
+        attempt: None,
+        workflow: None,
     }
 }
 
@@ -26,6 +28,8 @@ fn run(id: &str, head: &str, result: &str, start: i64, finish: i64) -> CiCheckAt
         conclusion: Some(result.to_owned()),
         started_at_seconds: Some(start),
         completed_at_seconds: Some(finish),
+        attempt: None,
+        workflow: None,
     }
 }
 

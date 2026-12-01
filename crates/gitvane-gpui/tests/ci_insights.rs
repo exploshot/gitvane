@@ -13,6 +13,8 @@ fn point(seconds: u64) -> CiDurationPoint {
         head_oid: "abc".to_owned(),
         completed_at_seconds: 1,
         duration_seconds: seconds,
+        conclusion: None,
+        attempt: None,
     }
 }
 
@@ -28,6 +30,9 @@ fn report() -> CiInsightsReport {
                 flaky_heads: 1,
                 flake_rate_percent: Some(FLAKE_PERCENT),
                 duration_trend: vec![point(FAST_SECONDS), point(SLOW_SECONDS)],
+                head_durations: Vec::new(),
+                check_id: None,
+                workflow: None,
             },
             CiCheckTrend {
                 name: "lint".to_owned(),
@@ -35,6 +40,9 @@ fn report() -> CiInsightsReport {
                 flaky_heads: 0,
                 flake_rate_percent: None,
                 duration_trend: Vec::new(),
+                head_durations: Vec::new(),
+                check_id: None,
+                workflow: None,
             },
         ],
         slowest_jobs: vec![CiSlowJob {

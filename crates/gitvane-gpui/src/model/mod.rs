@@ -11,10 +11,10 @@ mod check_log_parse;
 mod ci_insights;
 mod code_search;
 mod command_palette;
+mod comment_body;
 mod commit_card;
 mod commit_selection;
 mod compare_form;
-mod comment_body;
 mod composer;
 mod conflicts;
 mod consequence;
@@ -163,6 +163,7 @@ pub use command_palette::{
     CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
     PaletteTarget, palette_entries,
 };
+pub use comment_body::{BodySegment, body_segments};
 pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
     scroll_into_view,
@@ -358,7 +359,6 @@ pub use ownership_gaps::{
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
-pub use comment_body::{BodySegment, body_segments};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
     ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread,

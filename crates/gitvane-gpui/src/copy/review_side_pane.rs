@@ -82,3 +82,4 @@ pub const REVIEW_CHECK_LOG_FIND_PLACEHOLDER: &str = "Find in log";
 pub const REVIEW_CHECK_LOG_PENDING: &str = "The log is not available yet; checking again";
 pub const REVIEW_CHECK_INVALID: &str = "The selected check is no longer listed";
 pub const REVIEW_SUGGESTION_LABEL: &str = "Suggested change";
+pub const REVIEW_SUGGESTION_REMOVES_LINES: &str = "Removes the selected lines";

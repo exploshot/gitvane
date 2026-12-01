@@ -11,10 +11,10 @@ mod centre_bar;
 mod changed_file_row;
 mod ci_tables;
 mod code_search_hit;
+mod comment_body;
 mod commit_hash;
 mod commit_header;
 mod commit_hovercard;
-mod comment_body;
 mod commit_identity;
 mod commit_row;
 mod conflict_pane;
@@ -109,6 +109,7 @@ pub use centre_bar::{CentreTabView, centre_bar, centre_tab, labelled_action, tab
 pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_rows, ci_slow_rows, ci_slow_table};
 pub use code_search_hit::code_search_hit;
+pub use comment_body::{comment_body, plain_comment_body};
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{
@@ -119,7 +120,6 @@ pub use commit_row::{
     BranchNameDraft, CommitRowHandlers, CommitRowState, author_text, branch_name_field, commit_row,
     sha_text, subject_text, when_text,
 };
-pub use comment_body::comment_body;
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use constellation_card::{
     CardActions, CardFold, CardReview, ConstellationCard, LineComment, ResizeBegin,

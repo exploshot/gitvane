@@ -8,24 +8,29 @@ use crate::model::{Emphasis, diff_text};
 use crate::theme;
 use gpui_base::v_flex;
 
-fn preview_lines(lines: &[String], origin: DiffLineOrigin) -> Vec<Div> {
+pub fn suggestion_block(suggested: &[String]) -> Div {
+    let palette = theme::palette();
     let emphasis = Emphasis::default();
-    lines
-        .iter()
-        .map(|line| {
+    let body = if suggested.is_empty() {
+        v_flex().child(
+            div()
+                .px_2()
+                .py_1()
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child(copy::REVIEW_SUGGESTION_REMOVES_LINES),
+        )
+    } else {
+        v_flex().children(suggested.iter().map(|line| {
             diff_line(
                 &[None],
-                Some(origin),
+                Some(DiffLineOrigin::Addition),
                 false,
                 SharedString::from(diff_text(line).into_owned()),
                 &emphasis,
             )
-        })
-        .collect()
-}
-
-pub fn suggestion_block(original: &[String], suggested: &[String]) -> Div {
-    let palette = theme::palette();
+        }))
+    };
     v_flex()
         .border_1()
         .border_color(rgb(palette.border))
@@ -39,6 +44,5 @@ pub fn suggestion_block(original: &[String], suggested: &[String]) -> Div {
                 .text_color(rgb(palette.text_muted))
                 .child(copy::REVIEW_SUGGESTION_LABEL),
         )
-        .children(preview_lines(original, DiffLineOrigin::Deletion))
-        .children(preview_lines(suggested, DiffLineOrigin::Addition))
+        .child(body)
 }

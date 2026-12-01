@@ -12,8 +12,8 @@ use crate::element_ids::{
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
     REVIEW_THREADS_EMPTY_SELECTOR, review_check_browser_id, review_check_id,
-    review_comment_body_id, review_pending_delete_id, review_pending_edit_id,
-    review_pending_recovery_id, review_stack_layer_id, review_thread_id,
+    review_comment_body_id, review_pending_body_id, review_pending_delete_id,
+    review_pending_edit_id, review_pending_recovery_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, OwnershipRows,
@@ -22,6 +22,7 @@ use crate::model::{
 };
 use crate::molecules::{
     CentreTabView, centre_bar, centre_tab, comment_body, empty_state, ownership_section,
+    plain_comment_body,
 };
 use crate::organisms::ci_insights_content;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -100,7 +101,6 @@ fn group_header(title: &'static str, count: usize) -> Div {
 fn thread_comment(
     thread_index: usize,
     comment_index: usize,
-    thread: &ReviewThread,
     comment: &crate::model::ReviewThreadComment,
 ) -> Div {
     v_flex()
@@ -112,11 +112,7 @@ fn thread_comment(
                 .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(comment.author.clone()))
                 .child(meta_text(comment.created_at.clone())),
         )
-        .child(comment_body(
-            &review_comment_body_id(thread_index, comment_index),
-            &comment.body,
-            &thread.anchor,
-        ))
+        .child(comment_body(review_comment_body_id(thread_index, comment_index), &comment.segments))
 }
 
 fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
@@ -150,7 +146,7 @@ fn thread_card(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -
                 .comments
                 .iter()
                 .enumerate()
-                .map(|(position, comment)| thread_comment(index, position, thread, comment)),
+                .map(|(position, comment)| thread_comment(index, position, comment)),
         )
 }
 
@@ -426,7 +422,7 @@ fn pending_card(index: usize, row: &PendingRow, enabled: bool, on_action: &Revie
                 .child(div().flex_1().min_w_0().truncate().child(row.location.clone()))
                 .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
         )
-        .child(div().text_sm().child(row.body.clone()))
+        .child(plain_comment_body(review_pending_body_id(index), &row.body))
         .child(
             div()
                 .flex()

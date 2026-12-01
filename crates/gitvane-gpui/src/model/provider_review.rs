@@ -15,7 +15,7 @@ use workspace_runtime::file_hotspots::FileHotspot;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::model::comment_body::anchored_lines;
+use crate::model::comment_body::{BodySegment, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::provider_card::{
     CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
@@ -80,6 +80,7 @@ pub struct ReviewThreadComment {
     pub author: SharedString,
     pub created_at: SharedString,
     pub body: SharedString,
+    pub segments: Vec<BodySegment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +90,6 @@ pub struct ReviewThread {
     pub path: Option<String>,
     pub line: Option<u64>,
     pub outdated: bool,
-    pub anchor: Vec<String>,
     pub comments: Vec<ReviewThreadComment>,
 }
 
@@ -779,13 +779,7 @@ fn thread_comment(comment: &ProviderReviewComment) -> ReviewThreadComment {
         author: SharedString::from(comment.author.login.clone()),
         created_at: SharedString::from(comment.created_at.clone()),
         body: SharedString::from(comment.body.clone()),
-    }
-}
-
-fn thread_anchor(head: &ProviderReviewComment) -> Vec<String> {
-    match (head.diff_hunk.as_deref(), head.line) {
-        (Some(hunk), Some(line)) => anchored_lines(hunk, head.start_line, line, head.side),
-        _ => Vec::new(),
+        segments: body_segments(&comment.body),
     }
 }
 
@@ -837,7 +831,6 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 path: head.path.clone(),
                 line: head.line,
                 outdated,
-                anchor: thread_anchor(head),
                 comments: std::iter::once(head)
                     .chain(group.replies.iter().copied())
                     .map(thread_comment)

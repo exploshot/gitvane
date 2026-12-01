@@ -9,7 +9,7 @@ use gpui::{
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
 
-use shared_errors::{Error, Result};
+use shared_errors::Error;
 use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -543,7 +543,7 @@ impl RepositoryView {
         &self,
         label: &'static str,
         failure: &'static str,
-        work: impl Future<Output = Result<String>> + 'static,
+        work: impl Future<Output = shared_errors::Result<String>> + 'static,
         cx: &mut Context<Self>,
     ) {
         self.spawn_tracked(label, work, cx, move |view, outcome, cx| match outcome {

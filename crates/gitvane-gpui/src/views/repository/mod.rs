@@ -2148,7 +2148,7 @@ impl RepositoryView {
                 }
             }
             DiffEffect::Failed(detail) => {
-                self.push_note(&messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
+                push_note(&self.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
             }
             DiffEffect::Refused => push_note(
                 &self.messages,
@@ -4729,8 +4729,7 @@ impl RepositoryView {
         let on_select: SelectRef = Rc::new(move |id: &str, cx: &mut App| {
             select_entity.update(cx, |view, cx| view.select(id, cx));
         });
-        let toggle_entity = entity.clone();
-        let on_toggle: ToggleSidebar = Self::view_action(&toggle_entity, Self::toggle_sidebar);
+        let on_toggle: ToggleSidebar = Self::view_action(&entity, Self::toggle_sidebar);
         let filter = div()
             .debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned())
             .child(self.search_field(SIDEBAR_FILTER_ID));
@@ -5052,21 +5051,14 @@ impl RepositoryView {
         let body =
             history.min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX));
         let sections = self.sidebar_sections(data);
-        let new_branch_entity = entity.clone();
-        let section_entity = entity.clone();
         let handlers = self.sidebar_handlers(cx);
         let actions = SidebarActions {
             select: on_select,
             context: on_ref_context,
             toggle: on_toggle,
-            new_branch: Self::view_action(&new_branch_entity, Self::open_branch_form),
-            toggle_section: Self::bind(&section_entity, Self::toggle_section),
-            open_section: Rc::new({
-                let entity = entity.clone();
-                move |kind: RefSectionKind, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.open_section(kind, cx))
-                }
-            }),
+            new_branch: Self::view_action(&entity, Self::open_branch_form),
+            toggle_section: Self::bind(&entity, Self::toggle_section),
+            open_section: Self::bind(&entity, Self::open_section),
             toggle_folder: handlers.toggle_folder,
             fetch_remote: handlers.fetch_remote,
             row_action: handlers.row_action,

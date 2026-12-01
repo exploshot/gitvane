@@ -15,9 +15,7 @@ use crate::model::{
     ConflictScope, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal, import_issues,
     submission_notice,
 };
-use crate::organisms::{
-    DetailIntent, IntentAction, StackFormView, StackHandler, StackSide, stack_panel,
-};
+use crate::organisms::{IntentAction, StackFormView, StackHandler, StackSide, stack_panel};
 use crate::runtime::{credential_warning_sink, drain_warnings};
 
 impl RepositoryView {

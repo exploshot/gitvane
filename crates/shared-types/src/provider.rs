@@ -333,18 +333,279 @@ pub struct ProviderFilePage {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderCommentKind {
+    ReviewThreadComment,
+    ReviewSummary,
+    IssueComment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderReviewState {
+    Pending,
+    Commented,
+    Approved,
+    ChangesRequested,
+    Dismissed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderActorKind {
+    User,
+    Bot,
+    Mannequin,
+    Deleted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderActor {
+    pub login: String,
+    pub kind: Option<ProviderActorKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderAuthorAssociation {
+    Collaborator,
+    Contributor,
+    FirstTimer,
+    FirstTimeContributor,
+    Mannequin,
+    Member,
+    None,
+    Owner,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderThreadSubject {
+    Line,
+    File,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderMinimizeClassifier {
+    Abuse,
+    Duplicate,
+    LowQuality,
+    OffTopic,
+    Outdated,
+    Resolved,
+    Spam,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum ProviderMinimizedReason {
+    Known { classifier: ProviderMinimizeClassifier },
+    Other { reason: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderReaction {
+    ThumbsUp,
+    ThumbsDown,
+    Laugh,
+    Confused,
+    Heart,
+    Hooray,
+    Rocket,
+    Eyes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderReactionGroup {
+    pub content: ProviderReaction,
+    pub count: u32,
+    pub viewer_reacted: bool,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCommentPermissions {
+    pub update: bool,
+    pub delete: bool,
+    pub react: bool,
+    pub minimize: bool,
+    pub unminimize: bool,
+    pub did_author: bool,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderReviewComment {
     pub id: String,
-    pub author: String,
+    pub node_id: Option<String>,
+    pub kind: Option<ProviderCommentKind>,
+    pub review_id: Option<String>,
+    pub review_state: Option<ProviderReviewState>,
+    pub author: ProviderActor,
+    pub author_association: Option<ProviderAuthorAssociation>,
     pub body: String,
     pub created_at: String,
+    pub last_edited_at: Option<String>,
     pub path: Option<String>,
     pub line: Option<u64>,
+    pub start_line: Option<u64>,
+    pub original_line: Option<u64>,
+    pub side: Option<crate::DiffSide>,
+    pub diff_hunk: Option<String>,
+    pub subject: Option<ProviderThreadSubject>,
     pub head_oid: Option<String>,
     pub thread_id: Option<String>,
     pub resolved: Option<bool>,
+    pub resolved_by: Option<String>,
+    pub outdated: Option<bool>,
+    pub collapsed: Option<bool>,
+    pub minimized: Option<ProviderMinimizedReason>,
+    pub reactions: Vec<ProviderReactionGroup>,
+    pub permissions: Option<ProviderCommentPermissions>,
+    pub viewer_can_resolve: Option<bool>,
+    pub viewer_can_reply: Option<bool>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderPendingReview {
+    pub review_id: String,
+    pub comments: Vec<ProviderReviewComment>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderReplyRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub thread_id: String,
+    pub root_comment_id: String,
+    pub body: String,
+    pub expected_head: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind",
+    deny_unknown_fields
+)]
+pub enum ProviderThreadAnchor {
+    File,
+    Line {
+        side: crate::DiffSide,
+        line: u64,
+        start_line: Option<u64>,
+        start_side: Option<crate::DiffSide>,
+    },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderNewThreadRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub expected_head: String,
+    pub path: String,
+    pub anchor: ProviderThreadAnchor,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderEditCommentRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub kind: ProviderCommentKind,
+    pub comment_id: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderDeleteCommentRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub kind: ProviderCommentKind,
+    pub comment_id: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderResolveThreadRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub thread_id: String,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderReactRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub kind: ProviderCommentKind,
+    pub comment_id: String,
+    pub content: ProviderReaction,
+    pub add: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind",
+    deny_unknown_fields
+)]
+pub enum ProviderMinimizeChange {
+    Minimize { classifier: ProviderMinimizeClassifier },
+    Unminimize,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderMinimizeRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub kind: ProviderCommentKind,
+    pub comment_id: String,
+    pub change: ProviderMinimizeChange,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderIssueCommentRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderDismissReviewRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub review_id: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderSubmitPendingRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub review_id: String,
+    pub expected_head: String,
+    pub action: ProviderReviewAction,
+    pub body: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

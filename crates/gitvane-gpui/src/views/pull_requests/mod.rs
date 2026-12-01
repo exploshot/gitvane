@@ -419,7 +419,7 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    fn sweep(&mut self, cx: &mut Context<Self>) {
+    pub fn sweep(&mut self, cx: &mut Context<Self>) {
         if self.syncing {
             return;
         }

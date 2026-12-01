@@ -89,6 +89,7 @@ mod stat_bar;
 mod stat_tile;
 mod suggestion_block;
 mod switcher;
+mod thread_comment;
 mod timeline_row;
 mod titled_section;
 mod toast_card;
@@ -231,6 +232,7 @@ pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, focus_segment, segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id,
 };
+pub use thread_comment::ThreadFace;
 pub use timeline_row::timeline_rows;
 pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};

@@ -600,6 +600,13 @@ impl RepositoryPullRequestsModel {
         Some((self.begin_reload(), auto_sync))
     }
 
+    pub fn is_linked_to(&self, repository: &ProviderRepository) -> bool {
+        self.repository.as_ref().is_some_and(|linked| {
+            linked.connection_id == repository.connection_id
+                && linked.remote_id == repository.remote_id
+        })
+    }
+
     pub fn record_sync(&mut self, failed: bool) {
         self.sync_backoff = failed;
     }

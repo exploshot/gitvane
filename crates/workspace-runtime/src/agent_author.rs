@@ -241,7 +241,7 @@ fn run_request(
         isolation,
         input,
     )?
-    .with_origin(Some(title.to_owned()), None, None)
+    .with_origin(Some(title.trim().to_owned()), None, None)
 }
 
 pub fn author_run_request(
@@ -343,7 +343,6 @@ pub async fn review_run_request(
     title: &str,
     instructions: &str,
 ) -> Result<AgentRunRequest> {
-    let title = title.trim();
     let instructions = instructions_or_refuse(instructions)?;
     let (base, head) = resolve_review_range(session, repository, current_head, target).await?;
     let task_ref = format!("{REVIEW_TARGET_PREFIX}{base}:{head}");

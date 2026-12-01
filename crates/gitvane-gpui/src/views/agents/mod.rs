@@ -548,7 +548,7 @@ impl AgentsView {
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
             AgentRunAction::NewTask => {
                 if !self.task_pending() {
-                    self.task = Some(AgentTaskDraft::blank());
+                    self.task = Some(AgentTaskDraft::default());
                 }
             }
             AgentRunAction::EditTask(field, text) => self.edit_task(field, text),

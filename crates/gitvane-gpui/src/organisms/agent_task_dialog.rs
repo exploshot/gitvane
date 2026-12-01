@@ -16,8 +16,8 @@ use crate::element_ids::{
     agent_task_kind_id,
 };
 use crate::model::{
-    AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, TASK_KINDS, TaskField,
-    TaskKind, TaskKindOption,
+    AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, TASK_FIELD_COUNT,
+    TASK_KINDS, TaskField, TaskKind, TaskKindOption,
 };
 use crate::molecules::{disabled_radio_row, inspector_field_row, labeled_input, radio_row};
 use crate::organisms::{FocusTrap, modal_frame_sized};
@@ -45,14 +45,24 @@ fn kind_row(
     }
 }
 
+const FIELD_COPY: [(&str, &str, &str); TASK_FIELD_COUNT] = [
+    (AGENT_TASK_TITLE_ID, copy::AGENT_TASK_TITLE_LABEL, copy::AGENT_TASK_TITLE_PLACEHOLDER),
+    (
+        AGENT_TASK_INSTRUCTIONS_ID,
+        copy::AGENT_TASK_INSTRUCTIONS_LABEL,
+        copy::AGENT_TASK_INSTRUCTIONS_PLACEHOLDER,
+    ),
+    (AGENT_TASK_BRANCH_ID, copy::AGENT_TASK_BRANCH_LABEL, copy::AGENT_TASK_BRANCH_PLACEHOLDER),
+    (AGENT_TASK_BASE_ID, copy::AGENT_TASK_BASE_LABEL, copy::AGENT_TASK_OID_PLACEHOLDER),
+    (AGENT_TASK_HEAD_ID, copy::AGENT_TASK_HEAD_LABEL, copy::AGENT_TASK_OID_PLACEHOLDER),
+];
+
 fn task_field(
     draft: &AgentTaskDraft,
-    id: &'static str,
-    label: &'static str,
-    placeholder: &'static str,
     field: TaskField,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
+    let (id, label, placeholder) = FIELD_COPY[field as usize];
     labeled_input(
         label,
         text_input(
@@ -71,33 +81,9 @@ fn review_target_picker(
     target: ReviewTargetKind,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
-    let fields = match target {
-        ReviewTargetKind::Branch => v_flex().child(task_field(
-            draft,
-            AGENT_TASK_BRANCH_ID,
-            copy::AGENT_TASK_BRANCH_LABEL,
-            copy::AGENT_TASK_BRANCH_PLACEHOLDER,
-            TaskField::ReviewBranch,
-            on_action,
-        )),
-        ReviewTargetKind::CommitRange => v_flex()
-            .gap_2()
-            .child(task_field(
-                draft,
-                AGENT_TASK_BASE_ID,
-                copy::AGENT_TASK_BASE_LABEL,
-                copy::AGENT_TASK_OID_PLACEHOLDER,
-                TaskField::ReviewBase,
-                on_action,
-            ))
-            .child(task_field(
-                draft,
-                AGENT_TASK_HEAD_ID,
-                copy::AGENT_TASK_HEAD_LABEL,
-                copy::AGENT_TASK_OID_PLACEHOLDER,
-                TaskField::ReviewHead,
-                on_action,
-            )),
+    let fields: &[TaskField] = match target {
+        ReviewTargetKind::Branch => &[TaskField::ReviewBranch],
+        ReviewTargetKind::CommitRange => &[TaskField::ReviewBase, TaskField::ReviewHead],
     };
     v_flex()
         .gap_2()
@@ -114,7 +100,7 @@ fn review_target_picker(
                 )),
             )
         }))
-        .child(fields)
+        .children(fields.iter().map(|field| task_field(draft, *field, on_action)))
 }
 
 fn task_panel(
@@ -136,22 +122,10 @@ fn task_panel(
             TaskKind::Reviewer(target) => Some(review_target_picker(draft, target, on_action)),
             TaskKind::Feature | TaskKind::Conflict => None,
         })
-        .child(task_field(
-            draft,
-            AGENT_TASK_TITLE_ID,
-            copy::AGENT_TASK_TITLE_LABEL,
-            copy::AGENT_TASK_TITLE_PLACEHOLDER,
-            TaskField::Title,
-            on_action,
-        ))
-        .child(task_field(
-            draft,
-            AGENT_TASK_INSTRUCTIONS_ID,
-            copy::AGENT_TASK_INSTRUCTIONS_LABEL,
-            copy::AGENT_TASK_INSTRUCTIONS_PLACEHOLDER,
-            TaskField::Instructions,
-            on_action,
-        ))
+        .children(
+            [TaskField::Title, TaskField::Instructions]
+                .map(|field| task_field(draft, field, on_action)),
+        )
         .child(muted_text(copy::AGENT_TASK_NOTE))
         .children(draft.blocker().map(muted_text))
         .child(dialog_actions(

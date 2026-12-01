@@ -11,9 +11,8 @@ pub enum TaskField {
     ReviewHead,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewTargetKind {
-    #[default]
     Branch,
     CommitRange,
 }
@@ -92,7 +91,7 @@ pub struct TaskSubmission {
     pub review: Option<ReviewTarget>,
 }
 
-const TASK_FIELD_COUNT: usize = TaskField::ReviewHead as usize + 1;
+pub const TASK_FIELD_COUNT: usize = TaskField::ReviewHead as usize + 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AgentTaskDraft {

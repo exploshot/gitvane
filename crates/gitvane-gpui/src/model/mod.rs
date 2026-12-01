@@ -143,8 +143,8 @@ pub use agent_runs::{
     run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
 };
 pub use agent_task_draft::{
-    AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_KINDS,
-    TaskField, TaskKind, TaskKindOption, TaskSubmission,
+    AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
+    TASK_KINDS, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use check_log::{CheckLog, CheckLogPhase};

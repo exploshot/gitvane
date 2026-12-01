@@ -127,13 +127,11 @@ pub use account_form::{
     deployment_text, sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
 };
 pub use agent_channels::{
-    APPROVAL_SCOPES, AgentChannelsModel, BusRow, CallRow, ChannelAction, DETAIL_TAB_BUS,
-    DETAIL_TAB_TOOLING, HeldRow, MAILBOX_MODES, MailboxRow, RunBusSnapshot, RunToolingSnapshot,
-    ServerRow, ToolChoice,
+    APPROVAL_SCOPES, AgentChannelsModel, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING,
+    MAILBOX_MODES, RunBusSnapshot, RunToolingSnapshot,
 };
 pub use agent_environment::{
-    AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction,
-    EnvironmentView,
+    AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction, host_rows,
 };
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
 pub use agent_metrics::{

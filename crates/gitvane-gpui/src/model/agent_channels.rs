@@ -9,12 +9,11 @@ use shared_types::agent_tooling::{
     ToolingConfigurationStatus,
 };
 
-use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::escape_control;
 
 use super::load_gate::PanelGate;
-use super::{ConsequenceView, ManagementConfirmation, RunFact};
+use super::{ConsequenceView, ManagementConfirmation};
 
 pub const DETAIL_TAB_BUS: &str = "bus";
 pub const DETAIL_TAB_TOOLING: &str = "tooling";
@@ -45,52 +44,9 @@ pub enum ChannelAction {
     DismissPending,
 }
 
-pub struct BusRow {
-    pub sender: String,
-    pub kind: &'static str,
-    pub body: String,
-    pub state: Option<&'static str>,
-    pub from_you: bool,
-}
-
-pub struct MailboxRow {
-    pub principal: BusPrincipalId,
-    pub label: String,
-    pub mode: MailboxMode,
-}
-
-pub struct HeldRow {
-    pub principal: BusPrincipalId,
-    pub delivery: BusDeliveryId,
-    pub label: String,
-}
-
-pub struct ToolChoice {
-    pub tool: GitVaneTool,
-    pub label: &'static str,
-    pub decision: &'static str,
-    pub allowed: bool,
-    pub selected: bool,
-}
-
-pub struct ServerRow {
-    pub server_id: String,
-    pub label: String,
-    pub digest: String,
-    pub state: &'static str,
-    pub tone: BadgeTone,
-    pub active: bool,
-    pub toggleable: bool,
-}
-
-pub struct CallRow {
-    pub headline: String,
-    pub detail: String,
-}
-
 #[derive(Default)]
 pub struct AgentChannelsModel {
-    run: Option<AgentRunId>,
+    pub run: Option<AgentRunId>,
     pub bus: PanelGate<Option<RunBusSnapshot>>,
     pub tooling: PanelGate<RunToolingSnapshot>,
     pending: Option<ChannelAction>,
@@ -130,14 +86,6 @@ impl AgentChannelsModel {
         }
     }
 
-    pub fn apply_bus(&mut self, run: AgentRunId, snapshot: Option<RunBusSnapshot>) -> bool {
-        self.bus.apply(self.run, run, snapshot)
-    }
-
-    pub fn apply_tooling(&mut self, run: AgentRunId, snapshot: RunToolingSnapshot) -> bool {
-        self.tooling.apply(self.run, run, snapshot)
-    }
-
     pub fn live(&self) -> bool {
         self.tooling.ready().is_some_and(|snapshot| snapshot.live)
     }
@@ -167,12 +115,19 @@ impl AgentChannelsModel {
             && !self.agent_principals().is_empty()
     }
 
-    fn snapshot(&self) -> Option<&RunBusSnapshot> {
+    pub fn bus_snapshot(&self) -> Option<&RunBusSnapshot> {
         self.bus.ready().and_then(Option::as_ref)
     }
 
+    pub fn question(&self) -> Option<&BusConversationEntry> {
+        self.bus_snapshot()?.conversation.iter().rev().find(|entry| {
+            entry.message.kind == BusMessageKind::Question
+                && entry.message.provenance != BusProvenance::Human
+        })
+    }
+
     fn agent_principals(&self) -> Vec<BusPrincipalId> {
-        self.snapshot()
+        self.bus_snapshot()
             .into_iter()
             .flat_map(|snapshot| &snapshot.mailboxes)
             .filter(|mailbox| mailbox.kind != BusPrincipalKind::Human)
@@ -286,107 +241,18 @@ impl AgentChannelsModel {
         Some((text, ConsequenceView { lines, ..ConsequenceView::none() }))
     }
 
-    fn row_of(entry: &BusConversationEntry) -> BusRow {
-        BusRow {
-            sender: escape_control(&entry.message.sender.0),
-            kind: copy::bus_kind(entry.message.kind),
-            body: escape_control(&entry.message.body),
-            state: entry.delivery.as_ref().map(|receipt| copy::bus_delivery_state(receipt.state)),
-            from_you: entry.message.provenance == BusProvenance::Human,
-        }
-    }
-
-    pub fn bus_rows(&self) -> Vec<BusRow> {
-        self.snapshot()
-            .into_iter()
-            .flat_map(|snapshot| &snapshot.conversation)
-            .map(Self::row_of)
-            .collect()
-    }
-
-    pub fn question_row(&self) -> Option<BusRow> {
-        self.snapshot()?
-            .conversation
-            .iter()
-            .rev()
-            .find(|entry| {
-                entry.message.kind == BusMessageKind::Question
-                    && entry.message.provenance != BusProvenance::Human
-            })
-            .map(Self::row_of)
-    }
-
-    pub fn mailbox_rows(&self) -> Vec<MailboxRow> {
-        self.snapshot()
-            .into_iter()
-            .flat_map(|snapshot| &snapshot.mailboxes)
-            .map(|mailbox| MailboxRow {
-                principal: mailbox.principal_id.clone(),
-                label: escape_control(&mailbox.principal_id.0),
-                mode: mailbox.mode,
-            })
-            .collect()
-    }
-
-    pub fn held_rows(&self) -> Vec<HeldRow> {
-        self.snapshot()
-            .into_iter()
-            .flat_map(|snapshot| &snapshot.held)
-            .flat_map(|(principal, rows)| {
-                rows.iter().map(|row| HeldRow {
-                    principal: principal.clone(),
-                    delivery: row.id.clone(),
-                    label: format!(
-                        "{}{}{}",
-                        copy::bus_kind(row.kind),
-                        copy::AGENT_CHANNELS_SEPARATOR,
-                        escape_control(&row.sender.0)
-                    ),
-                })
-            })
-            .collect()
-    }
-
     pub fn scope(&self) -> Option<ToolApprovalScope> {
         self.tooling.ready().map(|snapshot| snapshot.status.approval_scope)
     }
 
-    pub fn grant_facts(&self) -> Vec<RunFact> {
-        self.preview
-            .iter()
-            .flat_map(|preview| {
-                [
-                    (
-                        copy::AGENT_TOOLING_ROLE,
-                        copy::tooling_role(preview.role_template().role()).to_owned(),
-                    ),
-                    (copy::AGENT_TOOLING_SERVER, escape_control(preview.server())),
-                    (copy::AGENT_TOOLING_FENCE, preview.fence().to_string()),
-                    (copy::AGENT_TOOLING_DIGEST, escape_control(preview.configuration_digest())),
-                ]
-            })
-            .map(|(label, value)| RunFact { label, value })
-            .collect()
-    }
-
-    pub fn tool_choices(&self) -> Vec<ToolChoice> {
-        self.preview
-            .iter()
-            .flat_map(|preview| preview.policy_decisions())
-            .map(|row| ToolChoice {
-                tool: row.tool,
-                label: copy::tooling_tool(row.tool),
-                decision: copy::tooling_decision(row.decision),
-                allowed: row.decision == ToolDecision::Allowed,
-                selected: self.selected_tools.contains(&row.tool),
-            })
-            .collect()
+    pub fn preview(&self) -> Option<&RunToolGrantPreview> {
+        self.preview.as_ref()
     }
 
     pub fn toggle_tool(&mut self, tool: GitVaneTool) {
         let allowed = self
-            .preview
-            .iter()
+            .preview()
+            .into_iter()
             .flat_map(|preview| preview.policy_decisions())
             .any(|row| row.tool == tool && row.decision == ToolDecision::Allowed);
         if !allowed {
@@ -401,70 +267,5 @@ impl AgentChannelsModel {
 
     pub fn selected_tools(&self) -> &[GitVaneTool] {
         &self.selected_tools
-    }
-
-    pub fn server_rows(&self) -> Vec<ServerRow> {
-        self.tooling
-            .ready()
-            .into_iter()
-            .flat_map(|snapshot| &snapshot.status.servers)
-            .map(|server| {
-                let activation = server.activation.as_ref();
-                let active = activation.is_some_and(|activation| activation.active());
-                let (state, tone) = match (&server.definition, activation) {
-                    (_, None) => (copy::AGENT_TOOLING_UNKNOWN, BadgeTone::Neutral),
-                    (None, Some(_)) => (copy::AGENT_TOOLING_ORPHANED, BadgeTone::Warning),
-                    (Some(_), Some(activation))
-                        if activation.definition_digest() != server.effective_digest =>
-                    {
-                        (copy::AGENT_TOOLING_STALE, BadgeTone::Warning)
-                    }
-                    (Some(_), Some(_)) if active => {
-                        (copy::AGENT_TOOLING_ACTIVE, BadgeTone::Success)
-                    }
-                    (Some(_), Some(_)) => (copy::AGENT_TOOLING_INACTIVE, BadgeTone::Neutral),
-                };
-                let digest = activation.filter(|_| active).map_or_else(
-                    || server.effective_digest.clone(),
-                    |activation| activation.definition_digest().to_owned(),
-                );
-                ServerRow {
-                    server_id: server.server_id.clone(),
-                    label: escape_control(&server.server_id),
-                    digest,
-                    state,
-                    tone,
-                    active,
-                    toggleable: server.definition.is_some() || active,
-                }
-            })
-            .collect()
-    }
-
-    pub fn call_rows(&self) -> Vec<CallRow> {
-        self.tooling
-            .ready()
-            .into_iter()
-            .flat_map(|snapshot| &snapshot.calls)
-            .map(|call| CallRow {
-                headline: format!(
-                    "{}{sep}{}{sep}{}{sep}{}",
-                    call.sequence(),
-                    escape_control(call.server()),
-                    escape_control(call.tool()),
-                    copy::tooling_decision(call.decision()),
-                    sep = copy::AGENT_CHANNELS_SEPARATOR
-                ),
-                detail: format!(
-                    "{}{}{}{}",
-                    call.result_sha256().map_or(copy::AGENT_TOOLING_NO_RESULT, |_| {
-                        copy::AGENT_TOOLING_RESULT_RECORDED
-                    }),
-                    copy::AGENT_CHANNELS_DETAIL_SEPARATOR,
-                    call.elapsed_ms(),
-                    copy::AGENT_TOOLING_MS_UNIT
-                ),
-            })
-            .collect()
     }
 }

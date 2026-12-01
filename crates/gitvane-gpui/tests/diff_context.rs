@@ -250,6 +250,7 @@ impl Render for GapHost {
             on_context: &self.context,
             on_less_all: &self.focus,
             on_hunk_step: &hunk_step,
+            on_wrap: &self.focus,
             dependencies: None,
             agent_markers: None,
             on_thread: None,

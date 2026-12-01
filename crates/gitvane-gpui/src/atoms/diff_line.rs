@@ -10,10 +10,16 @@ use shared_types::DiffLineOrigin;
 
 use crate::copy;
 use crate::element_ids::{DIFF_GUTTER_SELECTOR, DIFF_MARKER_SELECTOR, DIFF_TOKEN_TEXT_ID};
-use crate::model::{Emphasis, LineToken, SyntaxKind, TokenPointer, text_runs};
+use crate::model::{Emphasis, LineToken, SyntaxKind, TokenPointer, WrappedText, text_runs};
 use crate::theme;
 
 pub type TokenHover = Rc<dyn Fn(TokenPointer, Point<Pixels>, &mut App)>;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LineFlow {
+    pub x_px: f32,
+    pub columns: Option<usize>,
+}
 
 pub struct LineDecoration<'a> {
     pub tokens: &'a [LineToken],
@@ -126,7 +132,7 @@ fn gutter(number: Option<u32>, origin: Option<DiffLineOrigin>) -> Div {
     div()
         .debug_selector(|| DIFF_GUTTER_SELECTOR.to_owned())
         .h_full()
-        .items_center()
+        .items_start()
         .bg(rgb(gutter_background(origin)))
         .w(px(theme::DIFF_GUTTER_WIDTH_PX))
         .flex_none()
@@ -190,7 +196,7 @@ pub fn diff_line(
     text: SharedString,
     emphasis: &Emphasis,
 ) -> Div {
-    diff_line_row(numbers, origin, selected, text, emphasis, None, false)
+    diff_line_row(numbers, origin, selected, text, emphasis, None, LineFlow::default(), false)
 }
 
 pub fn scrolling_diff_line(
@@ -199,7 +205,7 @@ pub fn scrolling_diff_line(
     text: SharedString,
     emphasis: &Emphasis,
 ) -> Div {
-    diff_line_row(numbers, origin, false, text, emphasis, None, true)
+    diff_line_row(numbers, origin, false, text, emphasis, None, LineFlow::default(), true)
 }
 
 pub fn decorated_diff_line(
@@ -209,8 +215,9 @@ pub fn decorated_diff_line(
     text: SharedString,
     emphasis: &Emphasis,
     decoration: Option<LineDecoration>,
+    flow: LineFlow,
 ) -> Div {
-    diff_line_row(numbers, origin, selected, text, emphasis, decoration, false)
+    diff_line_row(numbers, origin, selected, text, emphasis, decoration, flow, false)
 }
 
 fn diff_line_row(
@@ -220,14 +227,23 @@ fn diff_line_row(
     text: SharedString,
     emphasis: &Emphasis,
     decoration: Option<LineDecoration>,
+    flow: LineFlow,
     scroll: bool,
 ) -> Div {
+    let decoration = decoration.filter(|decoration| !decoration.tokens.is_empty());
+    let mut wrapped = WrappedText::new(&text, flow.columns);
     let marks = highlights(&text, origin, emphasis);
-    let body = match decoration.filter(|decoration| !decoration.tokens.is_empty()) {
+    let marks = match &decoration {
+        Some(decoration) => with_tokens(marks, decoration.tokens),
+        None => marks,
+    };
+    let marks: Vec<_> =
+        marks.into_iter().map(|(range, style)| (wrapped.shift(&range), style)).collect();
+    let styled = StyledText::new(wrapped.take_text()).with_highlights(marks);
+    let layout = styled.layout().clone();
+    let shifted = div().flex_none().ml(px(-flow.x_px)).child(styled);
+    let body = match decoration {
         Some(decoration) => {
-            let marks = with_tokens(marks, decoration.tokens);
-            let styled = StyledText::new(text).with_highlights(marks);
-            let layout = styled.layout().clone();
             let tokens = decoration.tokens.to_vec();
             let on_move = Rc::clone(decoration.on_token);
             let on_leave = Rc::clone(decoration.on_token);
@@ -236,10 +252,12 @@ fn diff_line_row(
                 .id((DIFF_TOKEN_TEXT_ID, decoration.line as usize))
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .on_mouse_move(move |event, _, cx| {
                     let key = layout
                         .index_for_position(event.position)
                         .ok()
+                        .map(|index| wrapped.original(index))
                         .and_then(|index| token_at(&tokens, index))
                         .map(|token| token.key.as_str());
                     on_move(TokenPointer::Over(key), event.position, cx)
@@ -249,24 +267,25 @@ fn diff_line_row(
                         on_leave(TokenPointer::Left(line), window.mouse_position(), cx)
                     }
                 })
-                .child(styled)
+                .child(shifted)
                 .into_any_element()
         }
         None => div()
             .flex_1()
-            .when(!scroll, |body| body.min_w_0())
-            .child(StyledText::new(text).with_highlights(marks))
+            .when(!scroll, |body| body.min_w_0().overflow_hidden())
+            .child(shifted)
             .into_any_element(),
     };
     div()
         .flex()
         .flex_1()
         .h_full()
-        .items_center()
+        .items_start()
         .whitespace_nowrap()
         .when(!scroll, |row| row.min_w_0().overflow_hidden())
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::DIFF_FONT_PX))
+        .line_height(px(theme::DIFF_ROW_HEIGHT_PX))
         .bg(rgb(line_background(origin)))
         .border_l(px(theme::DIFF_BAR_WIDTH_PX))
         .border_color(line_bar(origin, selected))

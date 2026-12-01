@@ -516,6 +516,7 @@ pub const DIFF_MODE_DIFF_ID: &str = "diff-mode-diff";
 pub const DIFF_BLAME_ID: &str = "diff-blame";
 pub const DIFF_HISTORY_ID: &str = "diff-history";
 pub const DIFF_WHITESPACE_ID: &str = "diff-whitespace";
+pub const DIFF_WRAP_ID: &str = "diff-wrap";
 pub const FILE_VIEW_ID: &str = "file-view";
 pub const FILE_VIEW_SELECTOR: &str = "file-view-panel";
 pub const SOURCE_EDITOR_SELECTOR: &str = "source-editor-panel";

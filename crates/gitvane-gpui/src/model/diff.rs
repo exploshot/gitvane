@@ -16,7 +16,10 @@ use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_
 use crate::model::diff_threads::weave_threads;
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::thread_anchor::is_open;
-use crate::model::{ConsequenceView, LoadGate, ManagementConfirmation, ReviewThread, ThreadBlock};
+use crate::model::{
+    ConsequenceView, HOffset, LoadGate, ManagementConfirmation, ReviewThread, RowHeights,
+    ThreadBlock, char_count, columns_for, line_rows,
+};
 use crate::theme;
 
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
@@ -142,6 +145,17 @@ pub struct ContextLoad {
     pub gap: usize,
     pub direction: ContextDirection,
     pub request: DiffContextRequest,
+}
+
+fn row_chars(row: &DiffRow) -> usize {
+    match row {
+        DiffRow::Unified(view) => char_count(&view.text),
+        DiffRow::Split { old, new } => [old, new]
+            .into_iter()
+            .flatten()
+            .fold(0, |longest, view| longest.max(char_count(&view.text))),
+        _ => 0,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -606,6 +620,9 @@ pub struct DiffModel {
     context_token: u64,
     threads: Vec<ReviewThread>,
     flipped_threads: BTreeSet<usize>,
+    wrap: bool,
+    longest_line: usize,
+    hscroll: HOffset,
 }
 
 impl Default for DiffModel {
@@ -626,6 +643,9 @@ impl Default for DiffModel {
             context_token: 0,
             threads: Vec::new(),
             flipped_threads: BTreeSet::new(),
+            wrap: false,
+            longest_line: 0,
+            hscroll: HOffset::default(),
         }
     }
 }
@@ -709,7 +729,7 @@ impl DiffModel {
         self.status = status;
         self.subject = None;
         self.files.clear();
-        self.rows.clear();
+        self.set_rows(Vec::new());
         self.images.clear();
         self.chosen.clear();
         self.contexts.clear();
@@ -728,7 +748,8 @@ impl DiffModel {
                     .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
                     .collect();
                 self.contexts = files.iter().map(initial_gaps).collect();
-                self.rows = self.laid_out(&files);
+                let rows = self.laid_out(&files);
+                self.set_rows(rows);
                 self.files = files;
                 self.chosen.clear();
                 self.status = DiffStatus::Ready;
@@ -804,6 +825,51 @@ impl DiffModel {
         self.ignore_whitespace = !self.ignore_whitespace;
     }
 
+    fn set_rows(&mut self, rows: Vec<DiffRow>) {
+        self.longest_line = rows.iter().map(row_chars).fold(0, usize::max);
+        self.rows = rows;
+    }
+
+    pub fn wrap(&self) -> bool {
+        self.wrap
+    }
+
+    pub fn toggle_wrap(&mut self) {
+        self.wrap = !self.wrap;
+        self.hscroll.reset();
+    }
+
+    pub fn hscroll(&self) -> &HOffset {
+        &self.hscroll
+    }
+
+    pub fn longest_line(&self) -> usize {
+        self.longest_line
+    }
+
+    pub fn text_width_px(&self, list_px: f32) -> f32 {
+        let fixed =
+            theme::DIFF_BAR_WIDTH_PX + theme::DIFF_GUTTER_WIDTH_PX + theme::DIFF_MARKER_WIDTH_PX;
+        match self.layout {
+            DiffLayout::Unified => list_px - fixed - theme::DIFF_GUTTER_WIDTH_PX,
+            DiffLayout::Split => list_px / 2.0 - fixed,
+        }
+    }
+
+    pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
+        columns_for(self.text_width_px(list_px), theme::DIFF_FONT_PX).filter(|_| self.wrap)
+    }
+
+    pub fn row_heights(&self, list_px: f32) -> RowHeights {
+        match self.wrap_columns(list_px) {
+            Some(columns) => RowHeights::stacked(
+                theme::DIFF_ROW_HEIGHT_PX,
+                self.rows.iter().map(|row| line_rows(row_chars(row), Some(columns))),
+            ),
+            None => RowHeights::uniform(self.rows.len(), theme::DIFF_ROW_HEIGHT_PX),
+        }
+    }
+
     fn laid_out(&self, files: &[DiffFile]) -> Vec<DiffRow> {
         let rows = flatten(files, &self.contexts, self.layout, self.anchoring);
         weave_threads(rows, files, &self.threads, &self.flipped_threads)
@@ -837,7 +903,8 @@ impl DiffModel {
     }
 
     fn reflow(&mut self) {
-        self.rows = self.laid_out(&self.files);
+        let rows = self.laid_out(&self.files);
+        self.set_rows(rows);
     }
 
     fn gap_mut(&mut self, file: usize, gap: usize) -> Option<&mut ContextGap> {

@@ -29,9 +29,9 @@ use workspace_runtime::repository_watch_hub::HubSubscription;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, SearchInput,
-    SurfaceVariant, TextInput, icon_button, muted_text, reveal_row, scrolled_rows, scrolled_top,
-    secondary_button, split_gutter, split_pane_handle, surface, text_action, text_input,
-    toolbar_divider, viewport_rows,
+    SurfaceVariant, TextInput, flow_width_px, icon_button, jump_to_row, muted_text, reveal_row,
+    scrolled_rows, scrolled_top, secondary_button, split_gutter, split_pane_handle, surface,
+    text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -2073,6 +2073,11 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn toggle_wrap(&mut self, cx: &mut Context<Self>) {
+        self.shown_diff_mut().toggle_wrap();
+        cx.notify();
+    }
+
     fn toggle_whitespace(&mut self, cx: &mut Context<Self>) {
         self.diff.toggle_ignore_whitespace();
         if let Some((path, _)) = self.revision_file() {
@@ -2250,7 +2255,8 @@ impl RepositoryView {
     fn scroll_to_file(&mut self, title: &str, cx: &mut Context<Self>) {
         match self.shown_diff().locate_file(title) {
             FileLocation::Row(row) => {
-                self.diff_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))))
+                let heights = self.shown_diff().row_heights(flow_width_px(&self.diff_scroll));
+                jump_to_row(&self.diff_scroll, &heights, row)
             }
             FileLocation::Pending => {}
             FileLocation::Missing => {
@@ -4286,6 +4292,7 @@ impl RepositoryView {
         let blame_card = self.blame_card_host(cx);
         let on_navigate = Self::bind(&entity, Self::detail_intent);
         let on_whitespace = Self::view_action(&entity, Self::toggle_whitespace);
+        let on_wrap = Self::view_action(&entity, Self::toggle_wrap);
         let on_less_all = Self::view_action(&entity, Self::less_all_context);
         let on_token = self.dependency_token_hover(cx);
         let on_open_agent_tab = Self::view_action(&entity, |view, cx| {
@@ -4322,6 +4329,7 @@ impl RepositoryView {
             on_context: &on_context,
             on_less_all: &on_less_all,
             on_hunk_step: &on_hunk_step,
+            on_wrap: &on_wrap,
             dependencies: Some(DependencyLens {
                 model: self.dependencies_in(self.shown_slot()),
                 on_token: &on_token,

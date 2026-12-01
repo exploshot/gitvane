@@ -11,7 +11,7 @@ use gpui::{
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
-use crate::atoms::{SearchInput, action_click, split_pane_handle};
+use crate::atoms::{SearchInput, action_click, flow_width_px, jump_to_row, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION,
@@ -1062,9 +1062,10 @@ impl ReviewView {
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.reveal_thread(index) {
-            Ok(Some(row)) => self
-                .scroll
-                .set_offset(point(px(0.0), px(-(row as f32) * theme::DIFF_ROW_HEIGHT_PX))),
+            Ok(Some(row)) => {
+                let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+                jump_to_row(&self.scroll, &heights, row)
+            }
             Ok(None) => {}
             Err(error) => self.report(copy::REVIEW_THREAD_REVEAL_FAILED, &error, cx),
         }
@@ -1664,6 +1665,15 @@ impl Render for ReviewView {
             })
         };
         let on_line: LineAction = {
+        let on_wrap: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.model.diff_mut().toggle_wrap();
+                    cx.notify();
+                })
+            })
+        };
             let entity = entity.clone();
             Rc::new(move |anchor, cx: &mut App| {
                 entity.update(cx, |view, cx| view.comment_on(anchor, cx))
@@ -1685,6 +1695,7 @@ impl Render for ReviewView {
                 on_focus: &on_focus,
                 on_close: &on_close,
                 close_focus: &self.close_focus,
+                on_wrap: &on_wrap,
                 on_edit: None,
                 tools: None,
                 on_context: &no_context,

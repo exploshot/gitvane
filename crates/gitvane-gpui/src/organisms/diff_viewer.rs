@@ -8,9 +8,10 @@ use gpui::{
 use shared_types::DiffLineOrigin;
 
 use crate::atoms::{
-    ClickHandler, IconButtonKind, IconName, LineDecoration, TokenHover, TooltipExt,
-    decorated_diff_line, diff_line, focus_ring, icon_button, muted_text, pressable, scrolled_rows,
-    scrolled_top, secondary_button, text_input, virtual_list,
+    ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, TokenHover,
+    TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px, flow_window,
+    focus_ring, icon_button, jump_to_row, muted_text, pressable, scrolled_rows, secondary_button,
+    text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -18,13 +19,13 @@ use crate::element_ids::{
     DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID,
     DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_DIFF_ID,
     DIFF_MODE_FILE_ID, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID,
-    DIFF_WHITESPACE_ID, FILE_VIEW_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
+    DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
     diff_agent_marker_id, diff_line_id, diff_line_selector,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
     DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths, ImagePreview,
-    InspectionModel, InspectionStatus, LineAnchor, LineToken,
+    InspectionModel, InspectionStatus, LineAnchor, LineToken, RowHeights, max_scroll_px,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
@@ -46,9 +47,10 @@ pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
 pub type HunkStepAction = Rc<dyn Fn(bool, &mut App)>;
 
 pub fn step_hunk(model: &DiffModel, scroll: &ScrollHandle, forward: bool) {
-    let top = scrolled_top(scroll, theme::DIFF_ROW_HEIGHT_PX);
+    let heights = model.row_heights(flow_width_px(scroll));
+    let top = flow_top(scroll, &heights);
     if let Some(row) = model.hunk_step(top, forward) {
-        scroll.set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::DIFF_ROW_HEIGHT_PX)));
+        jump_to_row(scroll, &heights, row);
     }
 }
 
@@ -100,6 +102,7 @@ pub struct DiffViewer<'a> {
     pub on_context: &'a GapAction,
     pub on_less_all: &'a FocusAction,
     pub on_hunk_step: &'a HunkStepAction,
+    pub on_wrap: &'a FocusAction,
     pub dependencies: Option<DependencyLens<'a>>,
     pub agent_markers: Option<AgentMarkers<'a>>,
     pub on_thread: Option<&'a ThreadAction>,
@@ -236,6 +239,21 @@ fn gutter_row(gutter: Div, content: Div) -> Div {
     div().flex().flex_1().h_full().child(gutter).child(content.flex_1().min_w_0())
 }
 
+fn line_flow(props: &DiffViewer) -> LineFlow {
+    let model = props.model;
+    let width = flow_width_px(props.scroll);
+    LineFlow {
+        x_px: if model.wrap() { 0.0 } else { model.hscroll().clamped(max_hscroll(props)) },
+        columns: model.wrap_columns(width),
+    }
+}
+
+fn max_hscroll(props: &DiffViewer) -> f32 {
+    let model = props.model;
+    let viewport = model.text_width_px(flow_width_px(props.scroll));
+    max_scroll_px(model.longest_line(), theme::DIFF_FONT_PX, viewport)
+}
+
 fn body_line(
     view: &DiffLineView,
     numbers: &[Option<u32>],
@@ -248,9 +266,16 @@ fn body_line(
     let decoration = props.dependencies.and_then(|lens| {
         Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
     });
-    let content =
-        decorated_diff_line(numbers, origin, chosen, view.text.clone(), &view.emphasis, decoration)
-            .children(agent_marker(view, split_old, props));
+    let content = decorated_diff_line(
+        numbers,
+        origin,
+        chosen,
+        view.text.clone(),
+        &view.emphasis,
+        decoration,
+        line_flow(props),
+    )
+    .children(agent_marker(view, split_old, props));
     match active_blame(props).filter(|_| split_old != Some(true)) {
         Some(tools) => gutter_row(blame_gutter(view, tools), content)
             .when(view.origin == DiffLineOrigin::Deletion, |row| {
@@ -343,8 +368,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
     }
 }
 
-fn hunk_navigation(props: &DiffViewer) -> Option<Div> {
-    let top = scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX);
+fn hunk_navigation(props: &DiffViewer, top: usize) -> Option<Div> {
     let (current, total) = props.model.hunk_position(top)?;
     let previous = Rc::clone(props.on_hunk_step);
     let next = Rc::clone(props.on_hunk_step);
@@ -460,6 +484,10 @@ fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAct
     }])
 }
 
+fn wrap_toggle(model: &DiffModel, on_wrap: &FocusAction) -> Div {
+    toggle(DIFF_WRAP_ID, copy::DIFF_WRAP, model.wrap(), on_wrap)
+}
+
 fn inspect_toggles(tools: DiffTools) -> Div {
     h_flex()
         .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
@@ -484,7 +512,7 @@ fn whitespace_toggle(model: &DiffModel, on_whitespace: &FocusAction) -> Stateful
     )
 }
 
-fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
+fn toolbar(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div {
     let model = props.model;
     let focus = Rc::clone(props.on_focus);
     let diff_mode = props
@@ -522,7 +550,7 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
-                .children(diff_mode.then(|| hunk_navigation(props)).flatten())
+                .children(diff_mode.then(|| hunk_navigation(props, top)).flatten())
                 .children((diff_mode && model.has_expanded_context()).then(|| {
                     let less = Rc::clone(props.on_less_all);
                     icon_button(
@@ -541,6 +569,7 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                         .map(|tools| whitespace_toggle(model, tools.on_whitespace)),
                 )
                 .children(diff_mode.then(|| layout_switch(model.layout(), on_layout)))
+                .children(diff_mode.then(|| wrap_toggle(model, props.on_wrap)))
                 .child(icon_button(
                     DIFF_FOCUS_ID,
                     focus_glyph,
@@ -551,10 +580,9 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
         )
 }
 
-fn diff_header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
+fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div {
     let model = props.model;
     let close = Rc::clone(props.on_close);
-    let top = scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX);
     v_flex()
         .when(model.subject().is_some(), |header| {
             header.debug_selector(|| DIFF_HEADER_SELECTOR.to_owned())
@@ -587,7 +615,7 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                     props.close_focus,
                 )),
         )
-        .child(toolbar(props, on_layout))
+        .child(toolbar(props, on_layout, top))
 }
 
 fn file_body(file: FileText<'_>) -> AnyElement {
@@ -682,7 +710,7 @@ fn blame_file_body(tools: DiffTools) -> AnyElement {
     inspection_list(tools, total, window, rows)
 }
 
-fn diff_body(props: &DiffViewer) -> AnyElement {
+fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement {
     let model = props.model;
     let notice = match model.status() {
         DiffStatus::Idle => Some(Some(copy::DIFF_IDLE)),
@@ -696,28 +724,22 @@ fn diff_body(props: &DiffViewer) -> AnyElement {
         Some(Some(line)) => notice_body(line, None),
         Some(None) => pending_body(),
         None => {
-            let total = model.len();
-            let window = scrolled_rows(props.scroll, total, theme::DIFF_ROW_HEIGHT_PX);
+            let window = flow_window(props.scroll, heights);
             let rows = model
                 .visible(window.start..window.end)
                 .iter()
                 .map(|view| row(model, view, props))
                 .collect();
-            let pinned = model.pinned_header(scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX));
+            let pinned = model.pinned_header(top);
+            let hscroll = (!model.wrap())
+                .then(|| HScroll { offset: model.hscroll(), max_px: max_hscroll(props) });
             v_flex()
                 .relative()
                 .flex_1()
                 .min_h_0()
                 .child(
-                    virtual_list(
-                        DIFF_LIST_ID,
-                        props.scroll,
-                        total,
-                        window,
-                        theme::DIFF_ROW_HEIGHT_PX,
-                        rows,
-                    )
-                    .debug_selector(|| DIFF_LIST_SELECTOR.to_owned()),
+                    flow_list(DIFF_LIST_ID, props.scroll, heights, window, rows, hscroll)
+                        .debug_selector(|| DIFF_LIST_SELECTOR.to_owned()),
                 )
                 .children(pinned.map(|header| pinned_header(header.clone())))
                 .into_any_element()
@@ -726,13 +748,15 @@ fn diff_body(props: &DiffViewer) -> AnyElement {
 }
 
 pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
+    let heights = props.model.row_heights(flow_width_px(props.scroll));
+    let top = flow_top(props.scroll, &heights);
     let body = match props.tools {
         Some(tools) if tools.inspection.is_open() => inspection_body(tools),
         Some(tools) if props.model.mode() == DiffMode::File && tools.blame.ready() => {
             blame_file_body(tools)
         }
         Some(tools) if props.model.mode() == DiffMode::File => file_body(tools.file),
-        _ => diff_body(props),
+        _ => diff_body(props, &heights, top),
     };
-    v_flex().flex_1().min_w_0().min_h_0().child(diff_header(props, on_layout)).child(body)
+    v_flex().flex_1().min_w_0().min_h_0().child(diff_header(props, on_layout, top)).child(body)
 }

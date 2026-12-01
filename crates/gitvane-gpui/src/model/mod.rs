@@ -114,6 +114,7 @@ mod stack_operation;
 mod stash_preview;
 mod tab_drag;
 mod tab_model;
+mod text_flow;
 mod thread_anchor;
 pub mod times;
 mod tooltip;
@@ -473,6 +474,10 @@ pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
 pub use stash_preview::{StashPart, StashPreview};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
+pub use text_flow::{
+    HOffset, RowHeights, WrappedText, char_count, columns_for, line_rows, max_scroll_px,
+    text_width_px,
+};
 pub use thread_anchor::{
     HunkLine, ThreadAnchor, ThreadSlot, anchored_original, hunk_tail, is_open, parse_hunk, place,
 };

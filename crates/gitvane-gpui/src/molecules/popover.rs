@@ -3,9 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Deferred, Div, ElementId, FocusHandle, MouseButton,
-    MouseDownEvent, Pixels, Point, RenderOnce, Stateful, Window, anchored, canvas, deferred, div,
-    point, px,
+    Anchor, AnyElement, App, Bounds, Deferred, Div, ElementId, FocusHandle, MouseDownEvent, Pixels,
+    Point, Stateful, Window, anchored, canvas, deferred, div, point, px,
 };
 
 use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
@@ -125,8 +124,8 @@ pub fn dropdown_host(
     });
     let dismiss = Rc::new(on_dismiss);
     let dismiss_on_escape = Rc::clone(&dismiss);
-    let escape_focus = Rc::clone(&focus);
-    let trigger = TriggerFocus { key: id, slot: focus, trigger: trigger.into_any_element() };
+    let trigger =
+        TriggerFocus { key: id, slot: Rc::clone(&focus), trigger: trigger.into_any_element() };
     div()
         .relative()
         .flex_none()
@@ -139,10 +138,11 @@ pub fn dropdown_host(
             .on_key_down(move |event, window, cx| {
                 if event.keystroke.key == KEY_ESCAPE {
                     dismiss_on_escape(&MouseDownEvent::default(), window, cx);
-                    escape_focus
-                        .borrow()
-                        .iter()
-                        .for_each(|handle| focus_handle(handle, window, cx));
+                    if let Some(handle) = focus.borrow().as_ref() {
+                        if !handle.contains_focused(window, cx) {
+                            window.focus(handle, cx);
+                        }
+                    }
                     cx.stop_propagation();
                 }
             })
@@ -163,18 +163,7 @@ impl RenderOnce for TriggerFocus {
         let handle =
             window.use_keyed_state(self.key, cx, |_, cx| cx.focus_handle()).read(cx).clone();
         *self.slot.borrow_mut() = Some(handle.clone());
-        div()
-            .track_focus(&handle)
-            .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                focus_handle(&handle, window, cx);
-            })
-            .child(self.trigger)
-    }
-}
-
-fn focus_handle(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
-    if !handle.contains_focused(window, cx) {
-        window.focus(handle, cx);
+        div().track_focus(&handle).child(self.trigger)
     }
 }
 

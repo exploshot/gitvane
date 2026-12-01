@@ -9,8 +9,8 @@ use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, FocusRing, IconName, TooltipExt, action_click, button,
-    caps_title, control_button, icon_badge, meta_text, muted_text, ref_chip, section_title,
-    text_action, toggle, toolbar_divider,
+    caps_title, control_button, icon_badge, meta_text, muted_text, ref_chip, secondary_button,
+    section_title, text_action, toggle, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -378,11 +378,9 @@ fn command_panel(
                 .justify_end()
                 .gap(px(theme::SPACE_2_PX))
                 .child(state.focusable(
-                    button(
-                        ButtonKind::Secondary,
+                    secondary_button(
                         COMMAND_CANCEL_ID,
                         copy::COMMAND_CANCEL,
-                        true,
                         action_click(on_action, CommandAction::Close),
                     ),
                     COMMAND_CANCEL_ID,

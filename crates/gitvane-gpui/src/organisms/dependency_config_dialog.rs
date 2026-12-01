@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, dialog_actions,
-    dialog_panel, muted_text, pressable, section_title, tab_pill,
+    dialog_panel, muted_text, pressable, secondary_button, section_title, tab_pill,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -113,11 +113,9 @@ pub fn dependency_config_dialog(
         .child(tabs(dialog, on_action))
         .child(body(dialog))
         .child(dialog_actions(
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 DEPENDENCIES_CONFIG_CANCEL_ID,
                 copy::DEPENDENCY_CONFIG_CANCEL,
-                true,
                 action_click(on_action, DependencyAction::CloseConfig),
             ),
             button(

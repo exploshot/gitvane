@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Entity, Pixels, SharedString, Window, div, px, rgb};
 use gpui_component::input::InputState;
 
-use crate::atoms::{ButtonKind, button, chord_badges, input_field, section_title};
+use crate::atoms::{chord_badges, input_field, secondary_button, section_title};
 use crate::copy;
 use crate::element_ids::{
     SHORTCUTS_BODY_ID, SHORTCUTS_CLOSE_ID, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR,
@@ -73,14 +73,8 @@ pub fn shortcuts_modal(
                 .justify_between()
                 .child(div().child(copy::SHORTCUTS_TITLE))
                 .child(
-                    button(
-                        ButtonKind::Secondary,
-                        SHORTCUTS_CLOSE_ID,
-                        copy::SHORTCUTS_CLOSE,
-                        true,
-                        close,
-                    )
-                    .debug_selector(|| SHORTCUTS_CLOSE_SELECTOR.to_owned()),
+                    secondary_button(SHORTCUTS_CLOSE_ID, copy::SHORTCUTS_CLOSE, close)
+                        .debug_selector(|| SHORTCUTS_CLOSE_SELECTOR.to_owned()),
                 ),
         )
         .child(

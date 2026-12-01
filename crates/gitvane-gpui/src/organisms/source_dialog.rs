@@ -4,7 +4,7 @@ use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
 use shared_types::remote_connect::RemoteDirectoryEntry;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, edit_action,
+    ActionHandler, FocusRing, action_click, dialog_panel, edit_action, secondary_button,
     section_title, text_input,
 };
 use crate::copy;
@@ -98,11 +98,9 @@ fn hosts_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
         div()
             .flex()
             .gap_2()
-            .child(button(
-                ButtonKind::Secondary,
+            .child(secondary_button(
                 SOURCE_MANUAL_ID,
                 copy::REMOTE_MANUAL_ENTRY,
-                true,
                 action_click(on_action, SourceDialogAction::EnterManual),
             ))
             .child(cancel(on_action))
@@ -158,11 +156,9 @@ fn path_browser(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     };
     [
         source_field(form, SourceField::Path, on_action).into_any_element(),
-        button(
-            ButtonKind::Secondary,
+        secondary_button(
             SOURCE_BROWSE_ID,
             copy::REMOTE_BROWSE,
-            true,
             action_click(on_action, SourceDialogAction::ListDirectory),
         )
         .into_any_element(),
@@ -179,11 +175,9 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
             .items_center()
             .gap_2()
             .child(section_title(form.text(SourceField::Host).to_owned()))
-            .child(button(
-                ButtonKind::Secondary,
+            .child(secondary_button(
                 SOURCE_BACK_ID,
                 copy::REMOTE_CHANGE_HOST,
-                true,
                 action_click(on_action, SourceDialogAction::BackToHosts),
             ))
             .into_any_element(),
@@ -198,11 +192,9 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
 }
 
 fn cancel(on_action: &Handler) -> Stateful<Div> {
-    button(
-        ButtonKind::Secondary,
+    secondary_button(
         SOURCE_DIALOG_CANCEL_ID,
         copy::DIALOG_CANCEL,
-        true,
         action_click(on_action, SourceDialogAction::Cancel),
     )
 }
@@ -210,22 +202,18 @@ fn cancel(on_action: &Handler) -> Stateful<Div> {
 fn submit_row(form: &SourceForm, extra: Option<Stateful<Div>>, on_action: &Handler) -> Div {
     let kind = form.kind();
     let browse = (kind == SourceKind::Clone && form.target() == CloneTarget::Local).then(|| {
-        button(
-            ButtonKind::Secondary,
+        secondary_button(
             SOURCE_BROWSE_ID,
             copy::CLONE_BROWSE,
-            true,
             action_click(on_action, SourceDialogAction::Browse),
         )
     });
     div()
         .flex()
         .gap_2()
-        .child(button(
-            ButtonKind::Secondary,
+        .child(secondary_button(
             SOURCE_SUBMIT_ID,
             kind.submit_label(),
-            true,
             action_click(on_action, SourceDialogAction::Submit),
         ))
         .children(browse)
@@ -257,11 +245,9 @@ fn connect_body(on_action: &Handler) -> Vec<AnyElement> {
         div()
             .flex()
             .gap_2()
-            .child(button(
-                ButtonKind::Secondary,
+            .child(secondary_button(
                 SOURCE_CONNECT_ID,
                 copy::CLONE_REMOTE_CONNECT,
-                true,
                 action_click(on_action, SourceDialogAction::ConnectRemote),
             ))
             .child(cancel(on_action))
@@ -275,11 +261,9 @@ fn fields_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     }
     let back =
         (form.step() == RemoteStep::Manual && form.kind() == SourceKind::Remote).then(|| {
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 SOURCE_BACK_ID,
                 copy::REMOTE_BACK_TO_HOSTS,
-                true,
                 action_click(on_action, SourceDialogAction::BackToHosts),
             )
         });

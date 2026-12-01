@@ -5,7 +5,7 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, TextInput, action_click, button, edit_action, muted_text,
-    text_action, text_input, toggle,
+    secondary_button, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -106,18 +106,14 @@ fn naming_prompt(text: &str, on_action: &SavedHandler) -> Div {
             on_action,
         ))
         .child(button_row([
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 SAVED_NAMING_SUBMIT_ID,
                 copy::SAVED_SAVE,
-                true,
                 action_click(on_action, SavedAction::SubmitNaming),
             ),
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 SAVED_NAMING_CANCEL_ID,
                 copy::SAVED_CANCEL,
-                true,
                 action_click(on_action, SavedAction::CancelNaming),
             ),
         ]))
@@ -147,11 +143,9 @@ fn clause_row(index: usize, clause: &Clause, editor: &ViewEditor, on_action: &Sa
     let value_id = saved_clause_id(index, SAVED_CLAUSE_VALUE_PART);
     let menu = (editor.menu == Some(index)).then(|| clause_menu(index, on_action));
     let dismiss = Rc::clone(on_action);
-    let trigger = button(
-        ButtonKind::Secondary,
+    let trigger = secondary_button(
         saved_clause_id(index, SAVED_CLAUSE_FIELD_PART),
         clause.field.label(),
-        true,
         action_click(on_action, SavedAction::OpenMenu(index)),
     );
     div()
@@ -330,11 +324,9 @@ fn view_editor(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
         .child(query)
         .children(preview)
         .child(button_row([
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 SAVED_PREVIEW_ID,
                 copy::SAVED_PREVIEW,
-                true,
                 action_click(on_action, SavedAction::Preview),
             ),
             button(
@@ -344,11 +336,9 @@ fn view_editor(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
                 editor.can_save(),
                 action_click(on_action, SavedAction::SaveView),
             ),
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 SAVED_EDITOR_CANCEL_ID,
                 copy::SAVED_CANCEL,
-                true,
                 action_click(on_action, SavedAction::CancelEditor),
             ),
         ]))
@@ -385,11 +375,9 @@ pub fn filter_popover(
                     .child(muted_text(copy::SAVED_INCLUDE_DRAFTS)),
             )
             .child(button_row([
-                button(
-                    ButtonKind::Secondary,
+                secondary_button(
                     PR_FILTER_APPLY_ID,
                     copy::SAVED_APPLY,
-                    true,
                     action_click(on_action, SavedAction::ApplyFilter),
                 ),
                 button(

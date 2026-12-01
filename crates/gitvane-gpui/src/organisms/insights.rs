@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use shared_types::repository_insights::ActivityGrouping;
 
 use crate::atoms::{
-    ButtonKind, IconName, action_click, button, compact_tab, meta_text, pressable, section_title,
+    IconName, action_click, compact_tab, meta_text, pressable, secondary_button, section_title,
     text_action,
 };
 use crate::copy;
@@ -150,11 +150,9 @@ fn dashboard_bar(
                     Some(at) => copy::insights_updated(&at),
                     None => copy::INSIGHTS_NOT_UPDATED.to_owned(),
                 }))
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     INSIGHTS_REFRESH_ID,
                     copy::INSIGHTS_REFRESH,
-                    true,
                     action_click(on_action, InsightsAction::Refresh),
                 )),
         )

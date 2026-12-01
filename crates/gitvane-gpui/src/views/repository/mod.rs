@@ -27,9 +27,9 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use workspace_runtime::repository_watch_hub::HubSubscription;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName,
-    SearchInput, SurfaceVariant, TextInput, button, icon_button, muted_text, reveal_row,
-    scrolled_rows, scrolled_top, split_gutter, split_pane_handle, surface, text_action, text_input,
+    ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, SearchInput,
+    SurfaceVariant, TextInput, icon_button, muted_text, reveal_row, scrolled_rows, scrolled_top,
+    secondary_button, split_gutter, split_pane_handle, surface, text_action, text_input,
     toolbar_divider, viewport_rows,
 };
 use crate::copy;
@@ -3886,11 +3886,9 @@ impl RepositoryView {
             cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_history_menu(cx)),
         );
         let compare = self.compare_order().map(|_| {
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 HISTORY_COMPARE_ID,
                 copy::COMPARE_ACTION,
-                true,
                 cx.listener(|this, _: &ClickEvent, _, cx| this.compare_selected(cx)),
             )
             .into_any_element()

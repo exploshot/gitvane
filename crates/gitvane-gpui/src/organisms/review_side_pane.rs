@@ -8,8 +8,8 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge,
-    input_field, log_row, meta_text, pressable, scrolled_rows, section_title, text_action,
-    virtual_list,
+    input_field, log_row, meta_text, pressable, scrolled_rows, secondary_button, section_title,
+    text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -265,18 +265,14 @@ fn check_log_toolbar(log: &CheckLog, on_action: &ReviewHandler) -> Div {
         .flex_wrap()
         .items_center()
         .gap_2()
-        .child(button(
-            ButtonKind::Secondary,
+        .child(secondary_button(
             REVIEW_CHECK_LOG_BACK_ID,
             copy::REVIEW_CHECK_LOG_BACK,
-            true,
             action_click(on_action, ReviewAction::CloseCheckLog),
         ))
-        .child(button(
-            ButtonKind::Secondary,
+        .child(secondary_button(
             REVIEW_CHECK_LOG_REFRESH_ID,
             copy::REFRESH,
-            true,
             action_click(on_action, ReviewAction::RefreshCheckLog),
         ))
         .child(button(

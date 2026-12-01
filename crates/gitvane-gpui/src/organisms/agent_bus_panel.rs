@@ -5,7 +5,7 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, action_click, badge, button, input_field,
-    meta_text,
+    meta_text, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -57,11 +57,9 @@ fn mailbox_row(row: MailboxRow, on_action: &Handler) -> Div {
 fn held_row(row: HeldRow, on_action: &Handler) -> Div {
     option_row(
         row.label,
-        button(
-            ButtonKind::Secondary,
+        secondary_button(
             agent_bus_release_id(&row.delivery.0),
             copy::AGENT_BUS_RELEASE,
-            true,
             action_click(on_action, ChannelAction::Release(row.principal, row.delivery)),
         ),
     )

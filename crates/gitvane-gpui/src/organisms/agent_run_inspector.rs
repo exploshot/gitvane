@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, ScrollHandle, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, SurfaceVariant, action_click, badge, button, muted_text,
-    pressable, progress_bar, section_title, surface,
+    pressable, progress_bar, secondary_button, section_title, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -93,11 +93,9 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
             copy::AGENT_RUN_FACT_WORKTREE => inspector_mono_field_row(fact.label, fact.value),
             copy::AGENT_RUN_FACT_FLOW => {
                 let open = model.flow_link().map(|_| {
-                    button(
-                        ButtonKind::Secondary,
+                    secondary_button(
                         AGENT_RUN_OPEN_FLOW_ID,
                         copy::AGENT_RUNS_OPEN_FLOW,
-                        true,
                         action_click(on_action, AgentRunAction::OpenFlowRun),
                     )
                 });
@@ -196,11 +194,9 @@ fn artifacts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> D
         .children(rows.is_empty().then(|| muted_text(copy::AGENT_RUNS_ARTIFACTS_EMPTY)))
         .children(rows.iter().map(|row| artifact_row(row, on_action)))
         .children(more.then(|| {
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 AGENT_RUN_ARTIFACT_LOAD_MORE_ID,
                 copy::AGENT_RUNS_LOAD_MORE,
-                true,
                 action_click(on_action, AgentRunAction::LoadMoreArtifact),
             )
         }))

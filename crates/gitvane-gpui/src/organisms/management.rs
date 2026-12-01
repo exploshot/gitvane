@@ -5,7 +5,7 @@ use gpui::{Div, MouseButton, MouseDownEvent, SharedString, Stateful, div, px, rg
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, TooltipExt, action_click, badge, button,
-    edit_action, section_title, text_action, text_input, toggle,
+    edit_action, secondary_button, section_title, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -283,11 +283,9 @@ pub fn health_base_picker(
     on_action: &ManagementHandler,
 ) -> Div {
     let open = choices.is_some();
-    let trigger = button(
-        ButtonKind::Secondary,
+    let trigger = secondary_button(
         MANAGEMENT_HEALTH_BASE_ID,
         label,
-        true,
         action_click(on_action, ManagementAction::SetHealthBaseMenu(!open)),
     )
     .truncate();
@@ -359,11 +357,9 @@ pub fn management_form(
         }))
         .child(
             div().flex().justify_end().child(
-                button(
-                    ButtonKind::Secondary,
+                secondary_button(
                     MANAGEMENT_SUBMIT_ID,
                     spec.submit_label,
-                    true,
                     action_click(on_action, spec.submit),
                 )
                 .flex_shrink_0(),

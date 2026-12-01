@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, div, px};
 
-use crate::atoms::{ActionHandler, ButtonKind, action_click, button, muted_text};
+use crate::atoms::{ActionHandler, action_click, muted_text, secondary_button};
 use crate::copy;
 use crate::element_ids::{FLOW_PALETTE_SELECTOR, flow_action_id};
 use crate::model::{FLOW_NODE_KINDS, FlowAction, flow_kind_label};
@@ -20,11 +20,9 @@ pub fn flow_palette(on_action: &ActionHandler<FlowAction>) -> Div {
         .child(muted_text(copy::FLOW_PALETTE_TITLE))
         .children(FLOW_NODE_KINDS.into_iter().map(|kind| {
             let label = flow_kind_label(kind);
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 flow_action_id(label, ADD_ACTION),
                 label,
-                true,
                 action_click(on_action, FlowAction::AddNode(kind)),
             )
         }))

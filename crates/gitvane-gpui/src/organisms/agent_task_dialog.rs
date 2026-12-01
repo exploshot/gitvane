@@ -7,7 +7,7 @@ use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, SurfaceVariant, action_click, button, dialog_actions, edit_action,
-    muted_text, section_title, surface, text_input,
+    muted_text, secondary_button, section_title, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -155,11 +155,9 @@ fn task_panel(
         .child(muted_text(copy::AGENT_TASK_NOTE))
         .children(draft.blocker().map(muted_text))
         .child(dialog_actions(
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 AGENT_TASK_CANCEL_ID,
                 copy::AGENT_TASK_CANCEL,
-                true,
                 action_click(on_action, AgentRunAction::CloseTask),
             ),
             button(

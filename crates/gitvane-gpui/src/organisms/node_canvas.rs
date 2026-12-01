@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, action_click, button, control_button, edge_layer,
-    meta_text, skeleton_line,
+    ActionHandler, IconName, action_click, control_button, edge_layer, meta_text, secondary_button,
+    skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -482,13 +482,7 @@ fn card_skeleton() -> Div {
 fn placeholder((line, detail, action): StateLine, on_action: &CanvasHandler) -> Div {
     let action = action.map(|(label, canvas_action)| {
         div().pt_2().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
-            button(
-                ButtonKind::Secondary,
-                NODE_CANVAS_ANALYSE_ID,
-                label,
-                true,
-                action_click(on_action, canvas_action),
-            ),
+            secondary_button(NODE_CANVAS_ANALYSE_ID, label, action_click(on_action, canvas_action)),
         )
     });
     div()

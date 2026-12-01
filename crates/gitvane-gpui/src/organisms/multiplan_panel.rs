@@ -3,7 +3,8 @@ use gpui::{AnyElement, App, ClickEvent, ClipboardItem, Div, SharedString, Window
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconButtonKind, IconName, TextEditHandler, badge, button,
-    icon_button, inline_row, meta_text, mono_text, muted_text, section_title, text_input, toggle,
+    icon_button, inline_row, meta_text, mono_text, muted_text, secondary_button, section_title,
+    text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -71,11 +72,9 @@ fn question(
     on_note: &dyn Fn(&str) -> TextEditHandler,
 ) -> Div {
     let action = |suffix: &str, label: &'static str, build: QuestionBuild| {
-        button(
-            ButtonKind::Secondary,
+        secondary_button(
             multiplan_question_button_id(&view.id, suffix),
             label,
-            true,
             on_action(build(view.id.clone())),
         )
     };
@@ -346,13 +345,13 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
                 .child(identified_branch_chip(MULTIPLAN_PANEL_BRANCH_SELECTOR.to_owned(), branch))
         }))
         .children(panel.repository.as_ref().map(|notice| {
-            inline_row().child(badge(notice.pill.label.clone(), notice.pill.tone)).child(button(
-                ButtonKind::Secondary,
-                MULTIPLAN_REPOSITORY_ACTION_ID,
-                notice.action.label(),
-                true,
-                on_repository,
-            ))
+            inline_row().child(badge(notice.pill.label.clone(), notice.pill.tone)).child(
+                secondary_button(
+                    MULTIPLAN_REPOSITORY_ACTION_ID,
+                    notice.action.label(),
+                    on_repository,
+                ),
+            )
         }))
         .child(state_body(&panel, approval, actions))
         .children(group(copy::MULTIPLAN_PANEL_ANSWERED, &panel.answered, render_question))

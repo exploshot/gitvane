@@ -8,8 +8,8 @@ use super::sections::{
 };
 use super::table::branch_table;
 use crate::atoms::{
-    ButtonKind, IconName, action_click, button, compact_tab, meta_text, muted_text, pressable,
-    text_action,
+    ButtonKind, IconName, action_click, compact_tab, meta_text, muted_text, pressable,
+    secondary_button, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -171,11 +171,9 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
             )
         }))
         .children((sections.can_apply || sections.can_submit).then(|| {
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 STACK_DISCARD_ID,
                 copy::STACK_ACTION_DISCARD,
-                true,
                 action_click(on_action, StackAction::DiscardPreview),
             )
         }))

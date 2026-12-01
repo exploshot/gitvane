@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, SurfaceVariant, action_click, button, edit_action, muted_text,
-    section_title, surface, text_action, text_input,
+    secondary_button, section_title, surface, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -90,14 +90,8 @@ fn repository_choices(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAc
             )
             .into_any_element()
         } else {
-            button(
-                ButtonKind::Secondary,
-                (FLOW_RUN_REPOSITORY_ID, index),
-                choice.label.clone(),
-                true,
-                on_click,
-            )
-            .into_any_element()
+            secondary_button((FLOW_RUN_REPOSITORY_ID, index), choice.label.clone(), on_click)
+                .into_any_element()
         }
     });
     v_flex()
@@ -129,11 +123,9 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
                 .flex()
                 .justify_end()
                 .gap_3()
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     FLOW_RUN_CANCEL_ID,
                     copy::FLOW_DIALOG_CANCEL,
-                    true,
                     action_click(on_action, FlowAction::CloseRun),
                 ))
                 .child(button(

@@ -40,7 +40,7 @@ const ISSUE_LIST_REQUEST_VERSION_EXHAUSTED: &str =
     "issue tracker list request version is exhausted";
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
 const PROJECT_LIST_INVALIDATED: &str = "issue tracker project list request was invalidated";
-const PROJECT_LIST_RETRY_LIMIT: u32 = 4;
+const PROJECT_LIST_RETRY_LIMIT: u32 = 1;
 const PROJECT_LIST_QUERY_KEY: &str = "issue-tracker-project-list";
 pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
 const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
@@ -851,7 +851,7 @@ impl TrackerService {
         candidates: Vec<RepositoryTrackerBinding>,
         refresh_on_miss: bool,
     ) -> Result<RepositoryTrackerBindingsOutcome, Error> {
-        for _ in 0..PROJECT_LIST_RETRY_LIMIT {
+        for _ in 0..=PROJECT_LIST_RETRY_LIMIT {
             match self.verify_once(repo_path, &candidates, refresh_on_miss).await {
                 Err(Error::JobCancelled {
                     cause: JobCancellationCause::SupersededByNewerRequest,
@@ -860,13 +860,7 @@ impl TrackerService {
                 outcome => return outcome,
             }
         }
-        match self.verify_once(repo_path, &candidates, refresh_on_miss).await {
-            Err(Error::JobCancelled {
-                cause: JobCancellationCause::SupersededByNewerRequest,
-                ..
-            }) => Err(invalid(PROJECT_LIST_INVALIDATED)),
-            outcome => outcome,
-        }
+        Err(invalid(PROJECT_LIST_INVALIDATED))
     }
 
     async fn verify_once(

@@ -383,6 +383,8 @@ impl PullRequestPanel {
                 | CanvasAction::ToggleFold(_)
                 | CanvasAction::ToggleHunk(_)
                 | CanvasAction::ToggleReviewed(_)
+                | CanvasAction::ToggleReviewedFold(_)
+                | CanvasAction::Thread(_)
                 | CanvasAction::RevealNotes(_)
                 | CanvasAction::Comment { .. }
                 | CanvasAction::Resize { .. }

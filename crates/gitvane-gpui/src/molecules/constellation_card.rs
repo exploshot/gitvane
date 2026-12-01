@@ -10,9 +10,7 @@ use gpui_component::scroll::ScrollableElement;
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::{
-    BadgeTone, IconName, TooltipExt, badge, hover_wash, icon, pressable, scrolling_diff_line,
-};
+use crate::atoms::{IconName, TooltipExt, hover_wash, icon, pressable, scrolling_diff_line};
 use crate::copy;
 use crate::element_ids::{
     CONSTELLATION_CODE_PREFIX, CONSTELLATION_RESIZE_PREFIXES, constellation_card_id,
@@ -120,7 +118,6 @@ fn note_row(note: &CardNote) -> AnyElement {
         .child(icon(IconName::MessageSquare, palette.text_muted))
         .child(div().flex_none().text_color(rgb(palette.text_muted)).child(note.author.clone()))
         .child(div().flex_1().min_w_0().truncate().child(note.body.clone()))
-        .children(note.resolved.then(|| badge(copy::REVIEW_THREADS_RESOLVED, BadgeTone::Success)))
         .into_any_element()
 }
 
@@ -260,7 +257,7 @@ fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
 }
 
 fn notes_mark(props: &ConstellationCard<'_>) -> Option<Div> {
-    let notes = props.review.notes.len();
+    let notes = props.review.notes.len() + props.review.threads.len();
     let reveal = Rc::clone(&props.actions.reveal_notes);
     (notes > 0).then(|| {
         icon_label(icon(IconName::MessageSquare, theme::palette().accent), notes.to_string())

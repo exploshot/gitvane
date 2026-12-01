@@ -5,6 +5,7 @@ use shared_types::{DiffFile, DiffSide};
 
 use crate::model::thread_anchor::{block_rows, estimated_rows, is_open};
 use crate::model::{DiffRow, ReviewThread, ThreadSlot};
+use crate::theme;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ThreadBlock {
@@ -74,10 +75,11 @@ fn block(
     id: usize,
     thread: &ReviewThread,
     grouped: bool,
+    wrap_chars: usize,
     flipped: &BTreeSet<usize>,
 ) -> Arc<ThreadBlock> {
     let open = is_open(thread, id, flipped);
-    let estimated = estimated_rows(thread, grouped, open);
+    let estimated = estimated_rows(thread, grouped, open, wrap_chars);
     Arc::new(ThreadBlock {
         id,
         thread: thread.clone(),
@@ -93,15 +95,7 @@ pub fn card_thread_block(
     thread: &ReviewThread,
     flipped: &BTreeSet<usize>,
 ) -> Arc<ThreadBlock> {
-    let open = is_open(thread, id, flipped);
-    Arc::new(ThreadBlock {
-        id,
-        thread: thread.clone(),
-        open,
-        grouped: false,
-        rows: estimated_rows(thread, false, open),
-        truncated: false,
-    })
+    block(id, thread, false, theme::INLINE_THREAD_CARD_WRAP_CHARS, flipped)
 }
 
 impl Placement {
@@ -131,7 +125,7 @@ impl Placement {
                 },
             };
             let grouped = target == Target::Outdated;
-            let placed = block(id, thread, grouped, flipped);
+            let placed = block(id, thread, grouped, theme::INLINE_THREAD_WRAP_CHARS, flipped);
             match target {
                 Target::Top => placement.top.entry(file).or_default().push(placed),
                 Target::Row(row) => placement.inline.entry(row).or_default().push(placed),

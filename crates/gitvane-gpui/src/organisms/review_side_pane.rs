@@ -85,15 +85,6 @@ fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     centre_bar(tabs, Vec::new())
 }
 
-fn thread_group_title(state: ReviewThreadState) -> &'static str {
-    match state {
-        ReviewThreadState::Unresolved => copy::REVIEW_THREADS_UNRESOLVED,
-        ReviewThreadState::Resolved => copy::REVIEW_THREADS_RESOLVED,
-        ReviewThreadState::Outdated => copy::REVIEW_THREADS_OUTDATED,
-        ReviewThreadState::Conversation => copy::REVIEW_THREADS_CONVERSATION,
-    }
-}
-
 fn group_header(title: &'static str, count: usize) -> Div {
     div()
         .flex()
@@ -224,7 +215,7 @@ fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyEle
                 .filter(|(_, thread)| thread.state == *state)
                 .collect();
             let header = (!members.is_empty()).then(|| {
-                group_header(thread_group_title(*state), members.len()).into_any_element()
+                group_header(copy::thread_state_title(*state), members.len()).into_any_element()
             });
             let rows = members.into_iter().map(|(index, thread)| {
                 if is_open(thread, index, props.flipped_threads) {

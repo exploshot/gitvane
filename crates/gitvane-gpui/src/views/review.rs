@@ -1799,16 +1799,6 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.canvas_action(action, cx))
             })
         };
-        let reviewed_units: HashSet<usize> = self
-            .constellation
-            .constellation()
-            .filter(|_| self.model.marks_available())
-            .into_iter()
-            .flat_map(|constellation| constellation.nodes().iter().enumerate())
-            .filter(|(_, node)| self.model.marks().progress(&node.nodes).complete())
-            .map(|(unit, _)| unit)
-            .collect();
-        self.constellation.set_reviewed(reviewed_units);
         let (level, selected) = (self.constellation.level(), self.constellation.selected());
         let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, Vec<DiffLine>>) = self
             .constellation
@@ -1834,6 +1824,8 @@ impl Render for ReviewView {
                         let rows = CardRows {
                             lines: lines.len(),
                             notes: notes.len() + thread_rows,
+                            reviewed: self.model.marks_available()
+                                && self.model.marks().progress(&node.nodes).complete(),
                             first_note_row,
                         };
                         Some(((unit, rows), (unit, lines)))

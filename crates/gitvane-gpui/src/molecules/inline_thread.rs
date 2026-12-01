@@ -35,6 +35,14 @@ fn clickable(
     }
 }
 
+fn state_tone(state: ReviewThreadState) -> BadgeTone {
+    match state {
+        ReviewThreadState::Resolved => BadgeTone::Success,
+        ReviewThreadState::Outdated => BadgeTone::Warning,
+        ReviewThreadState::Unresolved | ReviewThreadState::Conversation => BadgeTone::Neutral,
+    }
+}
+
 fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
     let palette = theme::palette();
     let thread = &block.thread;
@@ -59,15 +67,11 @@ fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
         .children(file_level.map(meta_text))
         .children(range.map(meta_text))
         .children(author.map(meta_text))
-        .child(match thread.state {
-            ReviewThreadState::Resolved => badge(copy::REVIEW_THREADS_RESOLVED, BadgeTone::Success),
-            ReviewThreadState::Unresolved => {
-                badge(copy::REVIEW_THREADS_UNRESOLVED, BadgeTone::Neutral)
-            }
-        })
+        .child(badge(copy::thread_state_title(thread.state), state_tone(thread.state)))
         .children(replies.map(meta_text))
         .children(
-            thread.outdated.then(|| badge(copy::REVIEW_THREADS_OUTDATED, BadgeTone::Warning)),
+            (thread.outdated && thread.state != ReviewThreadState::Outdated)
+                .then(|| badge(copy::REVIEW_THREADS_OUTDATED, BadgeTone::Warning)),
         );
     let full = (block.open && block.truncated)
         .then(|| row().child(meta_text(copy::DIFF_THREAD_SHOW_FULL)));

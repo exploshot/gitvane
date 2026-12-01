@@ -20,7 +20,7 @@ use crate::model::{
     RepositoryPullRequestsBody, SyncIndicator, updated_ago,
 };
 use crate::molecules::{
-    SelectState, empty_state, filter_tab, labeled_input, panel_frame, pull_request_row, select_row,
+    SelectState, empty_state, filter_tabs, labeled_input, panel_frame, pull_request_row, select_row,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
@@ -214,18 +214,13 @@ fn filter_toolbar(
     v_flex().gap_2().child(search).child(
         h_flex()
             .gap_2()
-            .children(PullRequestStateFilter::ORDERED.into_iter().enumerate().map(
-                |(index, state)| {
-                    filter_tab(
-                        repo_pr_state_id(index),
-                        state.label(),
-                        filter.state == state,
-                        action_click(
-                            on_action,
-                            RepositoryPullRequestsAction::SetStateFilter(state),
-                        ),
-                    )
-                },
+            .children(filter_tabs(
+                PullRequestStateFilter::ORDERED,
+                filter.state,
+                repo_pr_state_id,
+                PullRequestStateFilter::label,
+                on_action,
+                RepositoryPullRequestsAction::SetStateFilter,
             ))
             .child(secondary_button(
                 REPO_PR_SORT_ID,

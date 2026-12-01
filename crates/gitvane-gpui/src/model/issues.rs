@@ -201,6 +201,7 @@ pub struct IssueView {
     pub description: Option<String>,
     pub branches: Vec<String>,
     pub jira: bool,
+    pub describing: bool,
 }
 
 impl IssueView {
@@ -211,6 +212,7 @@ impl IssueView {
             description: issue.description_excerpt.clone(),
             branches: Vec::new(),
             jira: false,
+            describing: false,
         }
     }
 }
@@ -425,23 +427,25 @@ fn source_failure_line(failure: &SourceFailure, connections: &[TrackerConnection
     format!("{source}: {reason}")
 }
 
-pub fn failure_detail(
-    failures: &[SourceFailure],
-    connections: &[TrackerConnection],
-) -> Option<String> {
-    let lines: BTreeSet<String> =
-        failures.iter().map(|failure| source_failure_line(failure, connections)).collect();
+fn joined_lines(lines: impl Iterator<Item = String>) -> Option<String> {
+    let lines: BTreeSet<String> = lines.collect();
     (!lines.is_empty())
         .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
 }
 
+pub fn failure_detail(
+    failures: &[SourceFailure],
+    connections: &[TrackerConnection],
+) -> Option<String> {
+    joined_lines(failures.iter().map(|failure| source_failure_line(failure, connections)))
+}
+
 pub(super) fn lookup_failure_detail(failures: &[TrackerProjectLookupFailure]) -> Option<String> {
-    let lines: BTreeSet<String> = failures
-        .iter()
-        .map(|failure| format!("{}: {}", failure.project_key, failure_line(&failure.reason)))
-        .collect();
-    (!lines.is_empty())
-        .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
+    joined_lines(
+        failures
+            .iter()
+            .map(|failure| format!("{}: {}", failure.project_key, failure_line(&failure.reason))),
+    )
 }
 
 pub fn source_name(source: IssueOrigin) -> &'static str {
@@ -631,15 +635,15 @@ impl IssuesModel {
         }
     }
 
+    fn provider_entry(&self, issue: &TrackerIssuePreview) -> Option<&ProviderEntry> {
+        self.provider_entries().iter().find(|entry| std::ptr::eq(&entry.preview, issue))
+    }
+
     fn origin_of(&self, issue: &TrackerIssuePreview) -> Option<IssueOrigin> {
-        self.provider_entries()
-            .iter()
-            .find(|entry| std::ptr::eq(&entry.preview, issue))
-            .map(|entry| entry.origin)
-            .or_else(|| {
-                let listing = self.listing.as_ref()?;
-                source_of(listing, &issue.connection_id).map(IssueOrigin::from)
-            })
+        self.provider_entry(issue).map(|entry| entry.origin).or_else(|| {
+            let listing = self.listing.as_ref()?;
+            source_of(listing, &issue.connection_id).map(IssueOrigin::from)
+        })
     }
 
     pub fn branches_mentioning(&self, issue_id: &str) -> Vec<String> {
@@ -652,11 +656,7 @@ impl IssuesModel {
 
     pub fn provider_target(&self, index: usize) -> Option<(ProviderRepository, u64)> {
         let issue = *self.visible().get(index)?;
-        let ProviderListing::Linked(linked) = &self.provider else {
-            return None;
-        };
-        let entry = linked.entries.iter().find(|entry| std::ptr::eq(&entry.preview, issue))?;
-        Some((linked.repository.clone(), entry.number))
+        Some((self.provider_repository()?, self.provider_entry(issue)?.number))
     }
 
     pub fn begin_provider(&mut self) -> Option<(u64, Option<String>)> {
@@ -993,7 +993,7 @@ impl IssuesModel {
         admitted
     }
 
-    pub fn describing(&self) -> bool {
+    fn describing(&self) -> bool {
         matches!(self.description, Description::Loading)
     }
 
@@ -1053,6 +1053,7 @@ impl IssuesModel {
             description: self.description_of(issue),
             branches: mentioning_branches(branches, &issue.issue_id),
             jira: self.origin_of(issue) == Some(IssueOrigin::Jira),
+            describing: self.describing(),
             ..IssueView::previewed(issue)
         })
     }

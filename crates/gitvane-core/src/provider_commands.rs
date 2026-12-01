@@ -13,6 +13,8 @@ use shared_errors::Error;
 use shared_types::provider::*;
 use shared_types::{MappedProviderRepository, StaleRemoteUrl};
 
+use crate::provider_adapter::ProviderCommentWrite;
+
 pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 const PROFILE_IDENTITY_CHANGED: &str = "Provider profile identity changed";
 const TOKEN_WRITE_SCOPE_MISSING: &str =
@@ -114,6 +116,10 @@ pub trait ProviderCommandConnection: Send + Sync {
         check_id: &'a str,
         search_query: Option<&'a str>,
     ) -> ProviderFuture<'a, domain::JobLog>;
+    fn write_review_comment<'a>(
+        &'a self,
+        write: ProviderCommentWrite,
+    ) -> ProviderFuture<'a, ProviderReviewReceipt>;
 }
 
 pub trait ProviderCommandSource: Send + Sync {
@@ -1079,6 +1085,14 @@ pub async fn submit_provider_review_impl(
     source
         .submit_review(repository, request.number, request.expected_head, verdict, request.body)
         .await
+}
+
+pub async fn write_provider_review_comment_impl(
+    source: &impl ProviderCommandSource,
+    write: ProviderCommentWrite,
+) -> Result<ProviderReviewReceipt, Error> {
+    let connection = source.connection(&write.repository().connection_id).await?;
+    connection.write_review_comment(write).await
 }
 
 pub async fn run_provider_pull_request_action_impl(

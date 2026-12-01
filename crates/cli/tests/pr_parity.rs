@@ -220,6 +220,13 @@ impl ProviderCommandConnection for BrowseConnection {
     ) -> ProviderFuture<'a, providers::contract::dto::JobLog> {
         unused()
     }
+
+    fn write_review_comment<'a>(
+        &'a self,
+        _write: gitvane_core::provider_adapter::ProviderCommentWrite,
+    ) -> ProviderFuture<'a, shared_types::provider::ProviderReviewReceipt> {
+        unused()
+    }
 }
 
 struct BrowseSource {

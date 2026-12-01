@@ -215,6 +215,13 @@ impl ProviderCommandConnection for RenamedProject {
     ) -> ProviderFuture<'a, providers::contract::dto::JobLog> {
         unavailable()
     }
+
+    fn write_review_comment<'a>(
+        &'a self,
+        _write: gitvane_core::provider_adapter::ProviderCommentWrite,
+    ) -> ProviderFuture<'a, shared_types::provider::ProviderReviewReceipt> {
+        unavailable()
+    }
 }
 
 struct RenamedSource {

@@ -15,6 +15,7 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::github_conversation::GithubConversation;
+use providers::github_mutations::{MinimizeClassifier, MutatedNode, ReactionContent};
 use providers::github_review_comment::{GithubCommentDetail, GithubThreadDetail};
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
@@ -36,9 +37,11 @@ use shared_errors::Error;
 use shared_types::provider::{
     ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
     ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
-    ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile, ProviderPullRequestAction,
-    ProviderPullRequestActionReceipt, ProviderRepository, ProviderReviewComment,
-    ProviderReviewReceipt, ProviderTokenKind,
+    ProviderDeleteCommentRequest, ProviderEditCommentRequest, ProviderFilePage, ProviderIssue,
+    ProviderKind, ProviderMinimizeChange, ProviderMinimizeClassifier, ProviderMinimizeRequest,
+    ProviderProfile, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
+    ProviderReactRequest, ProviderReaction, ProviderReplyRequest, ProviderRepository,
+    ProviderResolveThreadRequest, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -57,6 +60,8 @@ const REVIEW_SUMMARY_THREAD_PREFIX: &str = "review-summary:";
 const ISSUE_COMMENT_THREAD_PREFIX: &str = "issue-comment:";
 const GITHUB_REVIEW_SCOPE: &str = "repo";
 const GITLAB_REVIEW_SCOPE: &str = "api";
+const REVIEW_COMMENT_KIND_UNSUPPORTED: &str =
+    "Only review thread comments can be changed through the provider.";
 const READ_ONLY_OAUTH: &str = "This account is connected with read-only OAuth permissions.";
 const GITLAB_APPROVAL_BODY_UNSUPPORTED: &str =
     "GitLab approvals do not include comments. Send the comment separately.";
@@ -68,6 +73,11 @@ const GITLAB_EMPTY_REVIEW: &str = "A GitLab review needs a comment";
 const GITHUB_APPROVALS_UNSUPPORTED: &str = "GitHub approvals are not a separate capability";
 const FORK_SOURCE_UNAVAILABLE: &str = "Pull request source repository is unavailable";
 const FORK_SOURCE_PATH_UNAVAILABLE: &str = "Pull request source repository path is unavailable";
+const REVIEW_HEAD_CHANGED: &str = "The review head changed. Refresh before replying.";
+const COMMENT_NOT_IN_PULL_REQUEST: &str =
+    "The comment or thread does not belong to this pull request.";
+const UNMINIMIZE_UNAVAILABLE: &str = "Restoring a minimized comment is not available yet.";
+const CONFIRMED_COMMENT_DETAIL: &str = "The provider confirmed the comment change";
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
 const CONFIRMED_MERGE_DETAIL: &str = "The provider confirmed the merge";
 const CONFIRMED_CLOSE_DETAIL: &str = "The provider confirmed the pull request is closed";
@@ -986,6 +996,7 @@ pub async fn submit_review(
                     },
                 )
                 .await?,
+            CONFIRMED_REVIEW_DETAIL,
             |review| review.id,
         )),
         Adapter::GitLab(adapter) => {
@@ -1040,6 +1051,189 @@ pub async fn pull_request_action(
         }
     };
     Ok(action_receipt(outcome, action_confirmed_detail(action)))
+}
+
+pub enum ProviderCommentWrite {
+    Reply(ProviderReplyRequest),
+    Resolve(ProviderResolveThreadRequest),
+    Edit(ProviderEditCommentRequest),
+    Delete(ProviderDeleteCommentRequest),
+    React(ProviderReactRequest),
+    Minimize(ProviderMinimizeRequest),
+}
+
+impl ProviderCommentWrite {
+    pub fn repository(&self) -> &ProviderRepository {
+        match self {
+            Self::Reply(request) => &request.repository,
+            Self::Resolve(request) => &request.repository,
+            Self::Edit(request) => &request.repository,
+            Self::Delete(request) => &request.repository,
+            Self::React(request) => &request.repository,
+            Self::Minimize(request) => &request.repository,
+        }
+    }
+
+    fn number(&self) -> u64 {
+        match self {
+            Self::Reply(request) => request.number,
+            Self::Resolve(request) => request.number,
+            Self::Edit(request) => request.number,
+            Self::Delete(request) => request.number,
+            Self::React(request) => request.number,
+            Self::Minimize(request) => request.number,
+        }
+    }
+
+    fn target(&self) -> &str {
+        match self {
+            Self::Reply(request) => &request.thread_id,
+            Self::Resolve(request) => &request.thread_id,
+            Self::Edit(request) => &request.comment_id,
+            Self::Delete(request) => &request.comment_id,
+            Self::React(request) => &request.comment_id,
+            Self::Minimize(request) => &request.comment_id,
+        }
+    }
+
+    fn targets_thread(&self) -> bool {
+        matches!(self, Self::Reply(_) | Self::Resolve(_))
+    }
+
+    fn capability(&self) -> Capability {
+        match self {
+            Self::Reply(_) => Capability::ReviewCommentReply,
+            Self::Resolve(_) => Capability::ReviewThreadResolve,
+            Self::Edit(_) => Capability::ReviewCommentEdit,
+            Self::Delete(_) => Capability::ReviewCommentDelete,
+            Self::React(_) => Capability::ReviewCommentReaction,
+            Self::Minimize(_) => Capability::ReviewCommentMinimize,
+        }
+    }
+}
+
+pub async fn write_review_comment(
+    adapter: &Adapter,
+    can_write: bool,
+    write: ProviderCommentWrite,
+) -> Result<ProviderReviewReceipt, Error> {
+    if !can_write {
+        return Err(invalid(READ_ONLY_OAUTH));
+    }
+    adapter.capabilities().require(write.capability())?;
+    let Adapter::GitHub(github) = adapter else {
+        return Err(gitlab_unsupported());
+    };
+    match &write {
+        ProviderCommentWrite::Edit(ProviderEditCommentRequest { kind, .. })
+        | ProviderCommentWrite::Delete(ProviderDeleteCommentRequest { kind, .. })
+            if *kind != ProviderCommentKind::ReviewThreadComment =>
+        {
+            return Err(invalid(REVIEW_COMMENT_KIND_UNSUPPORTED));
+        }
+        ProviderCommentWrite::Minimize(ProviderMinimizeRequest {
+            change: ProviderMinimizeChange::Unminimize,
+            ..
+        }) => return Err(invalid(UNMINIMIZE_UNAVAILABLE)),
+        _ => {}
+    }
+    let repository = repository_identity(adapter.scope(), write.repository())?;
+    if let ProviderCommentWrite::Reply(reply) = &write {
+        let current = adapter.request(&repository, reply.number).await?;
+        if current.number != reply.number || current.head_oid != reply.expected_head {
+            return Err(invalid(REVIEW_HEAD_CHANGED));
+        }
+    }
+    let conversation = github.conversation(&repository, write.number()).await?;
+    if !conversation_contains(&conversation, write.target(), write.targets_thread()) {
+        return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
+    }
+    let outcome = match write {
+        ProviderCommentWrite::Reply(request) => {
+            github.reply_to_review_thread(&request.thread_id, &request.body, None).await?
+        }
+        ProviderCommentWrite::Resolve(request) if request.resolved => {
+            github.resolve_review_thread(&request.thread_id).await?
+        }
+        ProviderCommentWrite::Resolve(request) => {
+            github.unresolve_review_thread(&request.thread_id).await?
+        }
+        ProviderCommentWrite::Edit(request) => {
+            github.edit_review_comment(&request.comment_id, &request.body).await?
+        }
+        ProviderCommentWrite::Delete(request) => {
+            github.delete_review_comment(&request.comment_id).await?
+        }
+        ProviderCommentWrite::React(request) => {
+            let content = reaction_content(request.content);
+            if request.add {
+                github.add_comment_reaction(&request.comment_id, content).await?
+            } else {
+                github.remove_comment_reaction(&request.comment_id, content).await?
+            }
+        }
+        ProviderCommentWrite::Minimize(ProviderMinimizeRequest {
+            comment_id,
+            change: ProviderMinimizeChange::Minimize { classifier },
+            ..
+        }) => {
+            let outcome =
+                github.minimize_comment(&comment_id, minimize_classifier(classifier)).await?;
+            minimized_node(outcome, comment_id)
+        }
+        ProviderCommentWrite::Minimize(_) => return Err(invalid(UNMINIMIZE_UNAVAILABLE)),
+    };
+    Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| node.id))
+}
+
+fn conversation_contains(conversation: &GithubConversation, id: &str, thread: bool) -> bool {
+    if thread {
+        return conversation.threads.iter().any(|candidate| candidate.id == id);
+    }
+    conversation
+        .threads
+        .iter()
+        .flat_map(|candidate| &candidate.comments)
+        .chain(&conversation.issue_comments)
+        .any(|comment| comment.detail.node_id.as_deref() == Some(id))
+}
+
+fn reaction_content(reaction: ProviderReaction) -> ReactionContent {
+    match reaction {
+        ProviderReaction::ThumbsUp => ReactionContent::ThumbsUp,
+        ProviderReaction::ThumbsDown => ReactionContent::ThumbsDown,
+        ProviderReaction::Laugh => ReactionContent::Laugh,
+        ProviderReaction::Confused => ReactionContent::Confused,
+        ProviderReaction::Heart => ReactionContent::Heart,
+        ProviderReaction::Hooray => ReactionContent::Hooray,
+        ProviderReaction::Rocket => ReactionContent::Rocket,
+        ProviderReaction::Eyes => ReactionContent::Eyes,
+    }
+}
+
+fn minimize_classifier(classifier: ProviderMinimizeClassifier) -> MinimizeClassifier {
+    match classifier {
+        ProviderMinimizeClassifier::Abuse => MinimizeClassifier::Abuse,
+        ProviderMinimizeClassifier::Duplicate => MinimizeClassifier::Duplicate,
+        ProviderMinimizeClassifier::LowQuality => MinimizeClassifier::LowQuality,
+        ProviderMinimizeClassifier::OffTopic => MinimizeClassifier::OffTopic,
+        ProviderMinimizeClassifier::Outdated => MinimizeClassifier::Outdated,
+        ProviderMinimizeClassifier::Resolved => MinimizeClassifier::Resolved,
+        ProviderMinimizeClassifier::Spam => MinimizeClassifier::Spam,
+    }
+}
+
+fn minimized_node(
+    outcome: domain::WriteOutcome<()>,
+    id: String,
+) -> domain::WriteOutcome<MutatedNode> {
+    match outcome {
+        domain::WriteOutcome::Confirmed(()) => domain::WriteOutcome::Confirmed(MutatedNode { id }),
+        domain::WriteOutcome::ConfirmedWithFault { fault, .. } => {
+            domain::WriteOutcome::ConfirmedWithFault { value: MutatedNode { id }, fault }
+        }
+        domain::WriteOutcome::Uncertain { detail } => domain::WriteOutcome::Uncertain { detail },
+    }
 }
 
 fn action_confirmed_detail(action: &ProviderPullRequestAction) -> &'static str {
@@ -1309,7 +1503,7 @@ async fn submit_gitlab_review(
             .approve(repository, number, &expected_head)
             .await
             .map_err(|source| partial_review_error(source, published.is_some()))?;
-        return Ok(receipt(approval, |_| number.to_string()));
+        return Ok(receipt(approval, CONFIRMED_REVIEW_DETAIL, |_| number.to_string()));
     }
     published.ok_or_else(|| invalid(GITLAB_EMPTY_REVIEW))
 }
@@ -1402,18 +1596,19 @@ fn partial_review_error(source: Error, prior_write_confirmed: bool) -> Error {
 
 fn receipt<T>(
     outcome: domain::WriteOutcome<T>,
+    confirmed_detail: &str,
     id: impl FnOnce(T) -> String,
 ) -> ProviderReviewReceipt {
     match outcome {
         domain::WriteOutcome::Confirmed(value) => ProviderReviewReceipt {
             confirmed: true,
             receipt_id: Some(id(value)),
-            detail: format!("{CONFIRMED_REVIEW_DETAIL}."),
+            detail: format!("{confirmed_detail}."),
         },
         domain::WriteOutcome::ConfirmedWithFault { value, fault } => ProviderReviewReceipt {
             confirmed: true,
             receipt_id: Some(id(value)),
-            detail: format!("{CONFIRMED_REVIEW_DETAIL}; {fault}"),
+            detail: format!("{confirmed_detail}; {fault}"),
         },
         domain::WriteOutcome::Uncertain { detail } => {
             ProviderReviewReceipt { confirmed: false, receipt_id: None, detail }

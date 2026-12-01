@@ -1,6 +1,6 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Entity, div};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
@@ -25,9 +25,7 @@ fn message_row(row: BusRow) -> Div {
     v_flex()
         .gap_1()
         .child(
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .gap_2()
                 .child(badge(row.kind, tone))
                 .child(meta_text(sender))
@@ -79,16 +77,13 @@ pub fn agent_bus_panel(
         )
         .into_any_element();
     }
-    let steer_row =
-        div().flex().items_center().gap_2().child(div().flex_1().child(input_field(steer))).child(
-            button(
-                ButtonKind::Primary,
-                AGENT_BUS_STEER_SEND_ID,
-                copy::AGENT_BUS_STEER_SEND,
-                model.draft_ready(),
-                action_click(on_action, ChannelAction::SendSteer),
-            ),
-        );
+    let steer_row = h_flex().gap_2().child(div().flex_1().child(input_field(steer))).child(button(
+        ButtonKind::Primary,
+        AGENT_BUS_STEER_SEND_ID,
+        copy::AGENT_BUS_STEER_SEND,
+        model.draft_ready(),
+        action_click(on_action, ChannelAction::SendSteer),
+    ));
     let question = model.question_row().map(|row| {
         titled_section(
             copy::AGENT_BUS_QUESTION_HEADING,

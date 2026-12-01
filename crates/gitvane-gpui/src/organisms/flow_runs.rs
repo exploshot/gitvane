@@ -9,14 +9,12 @@ use crate::element_ids::{
 };
 use crate::model::{FlowAction, FlowLibraryModel, RunFilter};
 use crate::molecules::{empty_state, flow_run_header, flow_run_row, selectable_tab};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
     let active = model.runs().filter();
-    div()
-        .flex()
+    h_flex()
         .flex_none()
-        .items_center()
         .justify_between()
         .gap_2()
         .child(div().flex().gap_1().children(RunFilter::EVERY.into_iter().map(|filter| {
@@ -59,26 +57,19 @@ pub fn flow_runs(
         empty(model, has_version)
     } else {
         v_flex().flex_1().min_h_0().child(flow_run_header()).child(
-            div()
-                .id(FLOW_RUNS_LIST_ID)
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(rows.iter().map(|row| {
+            v_flex().id(FLOW_RUNS_LIST_ID).flex_1().min_h_0().overflow_y_scroll().children(
+                rows.iter().map(|row| {
                     flow_run_row(
                         row,
                         action_click(on_action, FlowAction::SelectExecution(row.id.clone())),
                     )
-                })),
+                }),
+            ),
         )
     };
-    div()
+    v_flex()
         .id(FLOW_RUNS_SELECTOR)
         .debug_selector(|| FLOW_RUNS_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_1()
         .min_h_0()
         .gap_2()

@@ -15,7 +15,7 @@ use crate::model::{
     FlowAction, FlowField, FlowLibraryModel, FlowStepper, edge_target, stepper_state,
 };
 use crate::molecules::{flow_stepper_row, inspector_field_row, labeled_input};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
 
 const DISCONNECT_ACTION: &str = "disconnect";
@@ -70,9 +70,7 @@ fn edges(
                 Some(target) => target.label.as_str(),
                 None => copy::FLOW_EDGE_MISSING_TARGET,
             };
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .justify_between()
                 .gap_2()
                 .text_sm()

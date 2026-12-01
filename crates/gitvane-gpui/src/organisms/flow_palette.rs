@@ -1,5 +1,6 @@
 use gpui::prelude::*;
-use gpui::{Div, div, px};
+use gpui::{Div, px};
+use gpui_base::h_flex;
 
 use crate::atoms::{ActionHandler, action_click, muted_text, secondary_button};
 use crate::copy;
@@ -10,12 +11,10 @@ use crate::theme;
 const ADD_ACTION: &str = "add";
 
 pub fn flow_palette(on_action: &ActionHandler<FlowAction>) -> Div {
-    div()
+    h_flex()
         .debug_selector(|| FLOW_PALETTE_SELECTOR.to_owned())
-        .flex()
         .flex_none()
         .flex_wrap()
-        .items_center()
         .gap(px(theme::FLOW_PALETTE_GAP_PX))
         .child(muted_text(copy::FLOW_PALETTE_TITLE))
         .children(FLOW_NODE_KINDS.into_iter().map(|kind| {

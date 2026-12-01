@@ -17,7 +17,7 @@ use crate::model::{
 use crate::molecules::{inspector_field_row, timeline_rows};
 use crate::organisms::{flow_limits_inspector, flow_step_inspector, side_panel};
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use shared_types::flow::FlowExecution;
 
 fn field_rows(rows: Vec<FlowDetailRow>) -> Div {
@@ -40,15 +40,11 @@ fn run_body(
             action_click(on_action, FlowAction::Decide(decision)),
         )
     });
-    div()
+    v_flex()
         .debug_selector(|| FLOW_RUNS_DETAILS_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .gap_3()
         .child(
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .gap_2()
                 .child(badge(
                     execution_state_label(execution.state),
@@ -66,14 +62,12 @@ fn run_body(
         .child(timeline_rows(&execution_step_rows(execution, now_seconds)))
         .child(section_title(copy::FLOW_RUN_EVENTS_TITLE))
         .children(execution_output_lines(execution, now_seconds).into_iter().map(muted_text))
-        .child(div().flex().items_center().flex_wrap().gap_2().children(decisions).child(
-            text_action(
-                FLOW_RUNS_REFRESH_ID,
-                copy::FLOW_RUNS_REFRESH,
-                true,
-                action_click(on_action, FlowAction::RefreshRuns),
-            ),
-        ))
+        .child(h_flex().flex_wrap().gap_2().children(decisions).child(text_action(
+            FLOW_RUNS_REFRESH_ID,
+            copy::FLOW_RUNS_REFRESH,
+            true,
+            action_click(on_action, FlowAction::RefreshRuns),
+        )))
 }
 
 fn subject(

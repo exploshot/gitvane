@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, MouseButton, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, Entity, MouseButton, SharedString, px, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
@@ -155,10 +155,8 @@ pub fn flow_rail(
                 )),
         )
         .child(
-            div()
+            v_flex()
                 .id(FLOW_LIST_ID)
-                .flex()
-                .flex_col()
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()

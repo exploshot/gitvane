@@ -23,7 +23,7 @@ use crate::molecules::{
 };
 use crate::organisms::{discard_confirmation, scrim_modal};
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 type Handler = ActionHandler<AgentRunAction>;
 
@@ -59,10 +59,8 @@ fn idle_state(model: &AgentRunsModel) -> Div {
 fn toolbar(row: &RunRow, on_action: &Handler) -> Div {
     let palette = theme::palette();
     let id = row.id;
-    div()
-        .flex()
+    h_flex()
         .flex_none()
-        .items_center()
         .gap_3()
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_2()
@@ -103,9 +101,7 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
             }
             copy::AGENT_RUN_FACT_PROGRESS => labelled_row(
                 fact.label,
-                div()
-                    .flex()
-                    .items_center()
+                h_flex()
                     .gap_2()
                     .child(div().min_w_0().truncate().child(SharedString::from(fact.value)))
                     .children(
@@ -168,9 +164,7 @@ fn artifact_row(row: &ArtifactRow, on_action: &Handler) -> impl IntoElement {
     let palette = theme::palette();
     let id = agent_run_artifact_id(&row.id);
     pressable(
-        div()
-            .flex()
-            .items_center()
+        h_flex()
             .justify_between()
             .gap_2()
             .px_2()
@@ -219,19 +213,14 @@ fn console(
     });
     v_flex()
         .gap_2()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(div().flex().gap_1().children(tabs))
-                .child(selectable_tab(
-                    SharedString::from(AGENT_RUN_FOLLOW_ID),
-                    copy::AGENT_RUN_FOLLOW,
-                    console.follow,
-                    action_click(on_action, AgentRunAction::ToggleFollow),
-                )),
-        )
+        .child(h_flex().justify_between().child(div().flex().gap_1().children(tabs)).child(
+            selectable_tab(
+                SharedString::from(AGENT_RUN_FOLLOW_ID),
+                copy::AGENT_RUN_FOLLOW,
+                console.follow,
+                action_click(on_action, AgentRunAction::ToggleFollow),
+            ),
+        ))
         .children(
             (console.tab == ConsoleTab::Artifacts)
                 .then(|| artifacts(model, now_seconds, on_action)),

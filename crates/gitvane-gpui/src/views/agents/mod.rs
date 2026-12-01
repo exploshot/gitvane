@@ -582,13 +582,13 @@ impl AgentsView {
         if self.runs.mode().needs_runs() && !self.runs.loaded() {
             self.reload_runs(cx);
         }
-        if self.runs.mode() == AgentsMode::Map {
-            self.reload_map(cx);
-        }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         if self.model.pending() {
+            if self.runs.mode() == AgentsMode::Map {
+                self.reload_map(cx);
+            }
             return;
         }
         let work = self.backend.load();
@@ -658,6 +658,9 @@ impl AgentsView {
             |view, listing, cx| {
                 if let Some(id) = view.model.apply(listing) {
                     view.open_flow(id, cx);
+                }
+                if view.shown && view.runs.mode() == AgentsMode::Map {
+                    view.reload_map(cx);
                 }
             },
             cx,

@@ -8,6 +8,7 @@ use shared_types::flow::FlowExecution;
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
+use crate::element_ids::AGENT_MAP_SELECTOR;
 use crate::model::{AgentRunAction, AgentsMode, FlowAction, MapTarget};
 use crate::molecules::agent_no_repository;
 use crate::organisms::{CanvasAction, CanvasHandler, agent_map, pan_zoom_action};
@@ -19,10 +20,15 @@ impl AgentsView {
             return;
         };
         let flows = self.backend.clone();
+        let flow_ids = self.model.live_ids();
         let runs = self.runs_backend.clone();
         let work: RuntimeFuture<_> = Box::pin(async move {
             let ownership = runs.ownership(key).await?;
-            Ok((flows.live_executions().await?, ownership))
+            let mut executions = Vec::new();
+            for id in flow_ids {
+                executions.extend(flows.executions(id).await?);
+            }
+            Ok((executions, ownership))
         });
         self.runs_job(
             RunsJob::new(
@@ -82,7 +88,7 @@ impl AgentsView {
             });
             let map = self.map.current(self.runs.runs());
             let area = self.map.bounds.get();
-            self.map.settle((area.width, area.height), &map);
+            self.map.canvas.settle(AGENT_MAP_SELECTOR, (area.width, area.height), map.scene.bounds);
             agent_map(&map, &self.map, self.selected_run_id(), &self.canvas_focus, &on_canvas)
         }
     }

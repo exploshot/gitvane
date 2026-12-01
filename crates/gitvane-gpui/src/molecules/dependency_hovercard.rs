@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, IconButtonKind, IconName, TooltipExt, badge, button, icon, icon_button,
-    muted_text,
+    BadgeTone, IconButtonKind, IconName, TooltipExt, badge, icon, icon_button, muted_text,
+    secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -93,11 +93,9 @@ pub fn dependency_hovercard(
             .gap_2()
             .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
             .child(dependency_entry(&view.row))
-            .child(div().flex().justify_end().child(button(
-                ButtonKind::Secondary,
+            .child(div().flex().justify_end().child(secondary_button(
                 DEPENDENCY_CARD_DETAILS_ID,
                 copy::DEPENDENCY_DETAILS,
-                true,
                 on_details,
             ))),
     )

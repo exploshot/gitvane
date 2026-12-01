@@ -3,8 +3,8 @@ use gpui::{Div, Stateful, div};
 use shared_types::{ChangelogEntry, ChangelogReport};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, action_click, button, muted_text, section_title,
-    text_action, toggle,
+    ActionHandler, ButtonKind, IconName, action_click, button, muted_text, secondary_button,
+    section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -92,18 +92,14 @@ fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div 
             div()
                 .flex()
                 .gap_2()
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     RELEASE_COPY_ID,
                     copy::RELEASE_COPY,
-                    true,
                     action_click(on_action, ReleaseAction::Copy),
                 ))
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     RELEASE_EXPORT_ID,
                     copy::RELEASE_EXPORT,
-                    true,
                     action_click(on_action, ReleaseAction::Export),
                 )),
         )

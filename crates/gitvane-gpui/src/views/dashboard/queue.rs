@@ -3,7 +3,7 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, SharedString, Stateful, Windo
 
 use super::{DashboardEvent, DashboardView};
 use crate::atoms::{
-    ButtonKind, SurfaceVariant, badge, button, count_badge, icon, meta_text, surface, tab_pill,
+    SurfaceVariant, badge, count_badge, icon, meta_text, secondary_button, surface, tab_pill,
     text_action,
 };
 use crate::copy;
@@ -167,11 +167,9 @@ impl DashboardView {
                     )
                     .child(meta_text(SharedString::from(meta))),
             )
-            .child(button(
-                ButtonKind::Secondary,
+            .child(secondary_button(
                 SharedString::from(action_selector),
                 SharedString::from(item.action.clone()),
-                true,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.run_queue_target(target.clone(), cx)
                 }),

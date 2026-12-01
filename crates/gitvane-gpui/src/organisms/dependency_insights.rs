@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, button,
-    icon_button, muted_text, surface, virtual_list,
+    ActionHandler, IconButtonKind, IconName, SurfaceVariant, action_click, icon_button, muted_text,
+    secondary_button, surface, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -77,11 +77,9 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             copy::DEPENDENCY_INVENTORY_EMPTY_DETAIL,
         )
         .when(props.view.filtered, |empty| {
-            empty.child(button(
-                ButtonKind::Secondary,
+            empty.child(secondary_button(
                 DEPENDENCIES_EMPTY_CLEAR_ID,
                 copy::DEPENDENCY_CLEAR_FILTERS,
-                true,
                 action_click(on_action, DependencyAction::ClearFilters),
             ))
         }),

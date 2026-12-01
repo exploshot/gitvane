@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, div};
 
-use crate::atoms::{ButtonKind, IconName, button, muted_text};
+use crate::atoms::{IconName, muted_text, secondary_button};
 use crate::copy;
 use crate::element_ids::{AGENT_POOL_PANEL_SELECTOR, AGENT_POOL_SETTINGS_ID};
 use crate::model::AgentEnvironmentModel;
@@ -11,13 +11,9 @@ use crate::theme;
 use gpui_base::v_flex;
 
 fn settings_button() -> impl IntoElement {
-    button(
-        ButtonKind::Secondary,
-        AGENT_POOL_SETTINGS_ID,
-        copy::PALETTE_ACTION_SETTINGS,
-        true,
-        |_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx),
-    )
+    secondary_button(AGENT_POOL_SETTINGS_ID, copy::PALETTE_ACTION_SETTINGS, |_, window, cx| {
+        window.dispatch_action(Box::new(OpenSettings), cx)
+    })
 }
 
 pub fn agent_pool_panel(model: &AgentEnvironmentModel) -> AnyElement {

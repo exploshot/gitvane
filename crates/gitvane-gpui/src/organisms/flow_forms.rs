@@ -1,7 +1,9 @@
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div};
 
-use crate::atoms::{ActionHandler, ButtonKind, action_click, button, edit_action, text_input};
+use crate::atoms::{
+    ActionHandler, ButtonKind, action_click, button, edit_action, secondary_button, text_input,
+};
 use crate::copy;
 use crate::element_ids::{
     FLOW_CREATE_ID, FLOW_DIALOG_CANCEL_ID, FLOW_DIALOG_SELECTOR, FLOW_IMPORT_FILE_ID,
@@ -12,11 +14,9 @@ use crate::molecules::labeled_input;
 use crate::theme;
 
 fn cancel_button(action: FlowAction, on_action: &ActionHandler<FlowAction>) -> Stateful<Div> {
-    button(
-        ButtonKind::Secondary,
+    secondary_button(
         FLOW_DIALOG_CANCEL_ID,
         copy::FLOW_DIALOG_CANCEL,
-        true,
         action_click(on_action, action),
     )
 }

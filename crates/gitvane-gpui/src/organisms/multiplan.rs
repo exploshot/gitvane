@@ -7,7 +7,8 @@ use gpui_component::input::InputState;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, MouseDownHandler,
     SurfaceVariant, TextEditHandler, TooltipExt, badge, button, count_badge, heading, icon_button,
-    inline_row, input_field, meta_text, muted_text, skeleton_line, surface, text_input, toggle,
+    inline_row, input_field, meta_text, muted_text, secondary_button, skeleton_line, surface,
+    text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -432,13 +433,7 @@ fn create_form(tab: &MultiplanTab, on: &Act) -> Div {
 }
 
 fn stack_button(on_stack: ClickHandler) -> Stateful<Div> {
-    button(
-        ButtonKind::Secondary,
-        MULTIPLAN_STACK_OPEN_ID,
-        copy::MULTIPLAN_STACK_ACTION,
-        true,
-        on_stack,
-    )
+    secondary_button(MULTIPLAN_STACK_OPEN_ID, copy::MULTIPLAN_STACK_ACTION, on_stack)
 }
 
 fn empty_programme(actions: Option<Div>) -> Div {
@@ -468,11 +463,9 @@ fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
             repositories.is_empty().then(|| muted_text(copy::MULTIPLAN_STACK_NO_REPOSITORIES)),
         )
         .children(repositories.iter().map(|path| {
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 prefixed_id(MULTIPLAN_STACK_REPOSITORY_PREFIX, path),
                 path.clone(),
-                true,
                 tap(on, MultiplanAction::StackRepository(path.clone())),
             )
         }))
@@ -566,8 +559,7 @@ fn window_chip(
     on_dismiss: MouseDownHandler,
 ) -> Div {
     let chip = match tab.window() {
-        Some(window) => button(
-            ButtonKind::Secondary,
+        Some(window) => secondary_button(
             MULTIPLAN_WINDOW_CHIP_ID,
             copy::multiplan_window(
                 &window.local_start,
@@ -575,7 +567,6 @@ fn window_chip(
                 &window.days,
                 window.enabled,
             ),
-            true,
             on_open,
         )
         .hint(window.zone.clone()),
@@ -666,11 +657,9 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
     let body = match tab.load {
         MultiplanLoad::Idle => div(),
         MultiplanLoad::Failed => {
-            inline_row().child(badge(failed, BadgeTone::Danger)).child(button(
-                ButtonKind::Secondary,
+            inline_row().child(badge(failed, BadgeTone::Danger)).child(secondary_button(
                 MULTIPLAN_RETRY_ID,
                 copy::MULTIPLAN_RETRY_ACTION,
-                true,
                 tap(on, MultiplanAction::Retry),
             ))
         }

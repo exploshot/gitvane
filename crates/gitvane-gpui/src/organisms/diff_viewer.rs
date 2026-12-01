@@ -8,9 +8,9 @@ use gpui::{
 use shared_types::DiffLineOrigin;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, IconButtonKind, IconName, LineDecoration, TokenHover, TooltipExt,
-    button, decorated_diff_line, diff_line, focus_ring, icon_button, muted_text, pressable,
-    scrolled_rows, scrolled_top, text_input, virtual_list,
+    ClickHandler, IconButtonKind, IconName, LineDecoration, TokenHover, TooltipExt,
+    decorated_diff_line, diff_line, focus_ring, icon_button, muted_text, pressable, scrolled_rows,
+    scrolled_top, secondary_button, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -496,11 +496,9 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
         .child(div().flex().items_center().gap(px(theme::DIFF_TOOLBAR_GAP_PX)).children(
             props.on_edit.map(|edit| {
                 let edit = Rc::clone(edit);
-                button(
-                    ButtonKind::Secondary,
+                secondary_button(
                     DIFF_EDIT_ID,
                     copy::DIFF_EDIT_IN_WORKING_DIRECTORY,
-                    true,
                     move |_, _, cx| edit(cx),
                 )
             }),

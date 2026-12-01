@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, SurfaceVariant, action_click, button, section_title, surface,
+    ActionHandler, SurfaceVariant, action_click, secondary_button, section_title, surface,
     text_action,
 };
 use crate::copy;
@@ -139,11 +139,9 @@ fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {
             div()
                 .flex()
                 .gap_3()
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     CONTEXT_PROMPT_SUBMIT_ID,
                     copy::PROMPT_SUBMIT,
-                    true,
                     action_click(on_action, ContextAction::Submit),
                 ))
                 .child(text_action(

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
-use crate::atoms::{ButtonKind, ClickHandler, button, meta_text, section_title};
+use crate::atoms::{ClickHandler, meta_text, secondary_button, section_title};
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_RECOVERY_LOCATE_SELECTOR, REPOSITORY_RECOVERY_REMOVE_SELECTOR,
@@ -21,9 +21,7 @@ pub struct RecoveryNotice {
 }
 
 fn recovery_button(id: &'static str, label: &'static str, handler: ClickHandler) -> Stateful<Div> {
-    button(ButtonKind::Secondary, id, label, true, move |event, window, cx| {
-        handler(event, window, cx)
-    })
+    secondary_button(id, label, move |event, window, cx| handler(event, window, cx))
 }
 
 pub fn repository_recovery(

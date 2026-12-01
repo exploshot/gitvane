@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Window, div, px, rgb};
 
-use crate::atoms::{ButtonKind, button};
+use crate::atoms::secondary_button;
 use crate::element_ids::activity_action_selector;
 use crate::theme;
 
@@ -31,11 +31,9 @@ pub fn activity_row(
                 .child(div().truncate().text_sm().child(SharedString::from(title)))
                 .child(detail),
         )
-        .child(button(
-            ButtonKind::Secondary,
+        .child(secondary_button(
             SharedString::from(activity_action_selector(slug, index)),
             action,
-            true,
             on_click,
         ))
 }

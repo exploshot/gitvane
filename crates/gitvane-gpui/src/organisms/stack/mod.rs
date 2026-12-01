@@ -13,7 +13,7 @@ use self::common::loading_body;
 use self::rail::stack_rail;
 use self::side::side_body;
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, muted_text, section_title, split_gutter,
+    ActionHandler, action_click, muted_text, secondary_button, section_title, split_gutter,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -121,18 +121,14 @@ fn stack_form(view: StackFormView, on_action: &StackHandler) -> Div {
                 .items_center()
                 .gap_2()
                 .children(inputs.into_iter().map(|input| div().flex_1().child(input)))
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     STACK_FORM_SUBMIT_ID,
                     form.submit_label(),
-                    true,
                     action_click(on_action, submit),
                 ))
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     STACK_FORM_CANCEL_ID,
                     copy::STACK_FORM_CANCEL,
-                    true,
                     action_click(on_action, StackAction::CloseForm),
                 )),
         )

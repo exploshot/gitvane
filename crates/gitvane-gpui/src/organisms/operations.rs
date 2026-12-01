@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, TextInput, action_click, badge, button, edit_action,
-    muted_text, section_title, text_action, text_input,
+    muted_text, secondary_button, section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -57,13 +57,13 @@ pub fn operations_toolbar(kind: OperationKind, on_action: &ActionHandler<Operati
                 .into_iter()
                 .filter(|(_, _, action)| kind.supports_skip() || *action != OperationAction::Skip)
                 .map(|(slug, label, action)| {
-                    div().debug_selector(|| operation_button_id(slug).to_string()).child(button(
-                        ButtonKind::Secondary,
-                        operation_button_id(slug),
-                        label,
-                        true,
-                        action_click(on_action, action),
-                    ))
+                    div().debug_selector(|| operation_button_id(slug).to_string()).child(
+                        secondary_button(
+                            operation_button_id(slug),
+                            label,
+                            action_click(on_action, action),
+                        ),
+                    )
                 }),
         )
 }
@@ -473,18 +473,14 @@ pub fn conflicts_panel(
             div()
                 .flex()
                 .gap_3()
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     CONFLICT_OURS_ID,
                     copy::CONFLICT_TAKE_OURS,
-                    true,
                     action_click(on_action, OperationAction::ChooseSide(ConflictSide::Ours)),
                 ))
-                .child(button(
-                    ButtonKind::Secondary,
+                .child(secondary_button(
                     CONFLICT_THEIRS_ID,
                     copy::CONFLICT_TAKE_THEIRS,
-                    true,
                     action_click(on_action, OperationAction::ChooseSide(ConflictSide::Theirs)),
                 ))
                 .child(text_action(
@@ -540,11 +536,9 @@ fn replacement_bar(on_action: &ActionHandler<OperationAction>) -> Div {
             true,
             action_click(on_action, OperationAction::KeepDraft),
         ))
-        .child(button(
-            ButtonKind::Secondary,
+        .child(secondary_button(
             REBASE_REPLACE_ID,
             copy::REBASE_REPLACE_DRAFT,
-            true,
             action_click(on_action, OperationAction::ReplaceDraft),
         ))
 }
@@ -605,11 +599,9 @@ pub fn rebase_panel(
                     on_type,
                 ))
                 .child(
-                    button(
-                        ButtonKind::Secondary,
+                    secondary_button(
                         REBASE_BUILD_ID,
                         copy::REBASE_BUILD,
-                        true,
                         action_click(on_action, OperationAction::BuildRebase),
                     )
                     .debug_selector(|| REBASE_BUILD_ID.to_owned()),
@@ -670,11 +662,9 @@ pub fn rebase_panel(
                     .debug_selector(|| REBASE_APPLY_ID.to_owned()),
                 )
                 .child(
-                    button(
-                        ButtonKind::Secondary,
+                    secondary_button(
                         REBASE_CANCEL_ID,
                         copy::OPS_CANCEL,
-                        true,
                         action_click(on_action, OperationAction::CancelRebase),
                     )
                     .debug_selector(|| REBASE_CANCEL_ID.to_owned()),

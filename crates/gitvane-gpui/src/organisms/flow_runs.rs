@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div};
 
-use crate::atoms::{ActionHandler, ButtonKind, action_click, button};
+use crate::atoms::{ActionHandler, action_click, secondary_button};
 use crate::copy;
 use crate::element_ids::{
     FLOW_RUNS_EMPTY_SELECTOR, FLOW_RUNS_LIST_ID, FLOW_RUNS_REFRESH_ID, FLOW_RUNS_SELECTOR,
@@ -27,11 +27,9 @@ fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> D
                 action_click(on_action, FlowAction::SetRunFilter(filter)),
             )
         })))
-        .child(button(
-            ButtonKind::Secondary,
+        .child(secondary_button(
             FLOW_RUNS_REFRESH_ID,
             copy::FLOW_RUNS_REFRESH,
-            true,
             action_click(on_action, FlowAction::RefreshRuns),
         ))
 }

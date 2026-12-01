@@ -45,7 +45,7 @@ use shared_errors::{
     MicroVmStage, Result,
 };
 use shared_types::AgentCli;
-use shared_types::account_registry::AccountToolKind;
+use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
 };
@@ -96,8 +96,6 @@ use crate::repository_scope::RepositoryAdmission;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
 pub const AGENT_ARTIFACT_CHUNK_BYTES: u32 = 8 * 1024;
-const CODEX_MODEL_FAMILY: &str = "codex";
-const CLAUDE_MODEL_FAMILY: &str = "claude";
 pub const MAX_RETAINED_RUN_OUTPUTS: usize = 16;
 const INVALID_EGRESS_HOST: &str = "<invalid>";
 const EGRESS_EVENT_TRANSITION_RETRIES: usize = 3;
@@ -2711,10 +2709,7 @@ impl RunServices {
                 } else {
                     self.cli_for_run(run.kind, None)?
                 };
-                match cli {
-                    AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
-                    AgentCli::ClaudeCode => CLAUDE_MODEL_FAMILY.to_owned(),
-                }
+                crate::agent_run_accounts::model_family_for_cli(cli)
             }
             None => return Ok(None),
         };
@@ -3030,10 +3025,24 @@ impl RunServices {
     pub fn pin_run_cli(&self, kind: RunKind, input: AgentRunInput) -> Result<AgentRunInput> {
         let cli = self.cli_for_run(kind, None)?;
         let input = match input.selected_cli() {
-            Some(original) if original != cli => without_model(&input)?,
+            Some(original) if original != cli => {
+                let pin = self.pin_bound_to(input.account_pin(), cli)?;
+                without_model(&input, pin)?
+            }
             _ => input,
         };
         Ok(input.with_selected_cli(cli))
+    }
+
+    fn pin_bound_to(&self, pin: Option<&AccountId>, cli: AgentCli) -> Result<Option<AccountId>> {
+        let Some(pin) = pin else {
+            return Ok(None);
+        };
+        let tool = crate::agent_run_accounts::tool_for_cli(cli);
+        let registry = self.store.load_configured_account_registry()?;
+        let bound =
+            registry.accounts().iter().any(|profile| &profile.id == pin && profile.tool == tool);
+        Ok(bound.then(|| pin.clone()))
     }
 
     fn validate_micro_vm_model(&self, cli: AgentCli, input: Option<&AgentRunInput>) -> Result<()> {
@@ -9246,14 +9255,14 @@ fn now_ms() -> Result<i64> {
     crate::unix_millis::now().map_err(|_| persistence())
 }
 
-fn without_model(input: &AgentRunInput) -> Result<AgentRunInput> {
+fn without_model(input: &AgentRunInput, pin: Option<AccountId>) -> Result<AgentRunInput> {
     let mut rebuilt =
         AgentRunInput::new(input.instructions().clone(), input.context_refs().to_vec())?;
     if let Some(bundle) = input.conflict_bundle() {
         rebuilt = rebuilt.with_conflict_bundle(bundle.clone());
     }
-    if let Some(pin) = input.account_pin() {
-        rebuilt = rebuilt.with_account_pin(pin.clone());
+    if let Some(pin) = pin {
+        rebuilt = rebuilt.with_account_pin(pin);
     }
     Ok(rebuilt)
 }

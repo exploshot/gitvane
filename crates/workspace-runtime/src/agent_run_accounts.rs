@@ -4,6 +4,7 @@ use agents::{
 };
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::{AccountRegistry, AccountToolKind};
+use shared_types::durable::AgentCli;
 use std::path::Path;
 use std::sync::Arc;
 use store::SqlStore;
@@ -12,14 +13,26 @@ const ACCOUNT_POOL_INITIALIZATION_ATTEMPTS: usize = 8;
 const CLAUDE_MODEL_FAMILY: &str = "claude";
 const CODEX_MODEL_FAMILY: &str = "codex";
 
+pub fn tool_for_cli(cli: AgentCli) -> AccountToolKind {
+    match cli {
+        AgentCli::Codex => AccountToolKind::Codex,
+        AgentCli::ClaudeCode => AccountToolKind::ClaudeCode,
+    }
+}
+
+pub fn model_family(tool: AccountToolKind) -> &'static str {
+    match tool {
+        AccountToolKind::ClaudeCode => CLAUDE_MODEL_FAMILY,
+        AccountToolKind::Codex => CODEX_MODEL_FAMILY,
+    }
+}
+
+pub fn model_family_for_cli(cli: AgentCli) -> String {
+    model_family(tool_for_cli(cli)).to_owned()
+}
+
 pub fn model_accounts_for_tool(tool: AccountToolKind) -> Vec<String> {
-    vec![
-        match tool {
-            AccountToolKind::ClaudeCode => CLAUDE_MODEL_FAMILY,
-            AccountToolKind::Codex => CODEX_MODEL_FAMILY,
-        }
-        .to_owned(),
-    ]
+    vec![model_family(tool).to_owned()]
 }
 
 pub fn model_accounts(registry: &AccountRegistry) -> Vec<ModelAccount> {

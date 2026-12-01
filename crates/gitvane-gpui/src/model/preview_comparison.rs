@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use shared_errors::{Error, Result};
 use shared_types::DiffFileSummary;
 
 use super::diff::path_title;
@@ -19,9 +20,10 @@ pub enum ComparisonAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ComparedPair {
-    pub number: u64,
-    pub base: String,
-    pub head: String,
+    number: u64,
+    base: String,
+    head: String,
+    changed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -39,34 +41,13 @@ pub struct ComparisonView {
 
 #[derive(Default)]
 pub struct PreviewComparison {
-    bases: HashMap<u64, String>,
+    pub bases: HashMap<u64, String>,
+    pub base: PreviewModel,
     pair: Option<ComparedPair>,
-    changed: Option<Vec<String>>,
-    base: PreviewModel,
     sequence: u64,
 }
 
 impl PreviewComparison {
-    pub fn set_bases(&mut self, bases: HashMap<u64, String>) {
-        self.bases = bases;
-    }
-
-    pub fn extend_bases(&mut self, bases: HashMap<u64, String>) {
-        self.bases.extend(bases);
-    }
-
-    pub fn base(&self) -> &PreviewModel {
-        &self.base
-    }
-
-    pub fn base_mut(&mut self) -> &mut PreviewModel {
-        &mut self.base
-    }
-
-    pub fn is_current(&self, sequence: u64) -> bool {
-        self.sequence == sequence
-    }
-
     pub fn begin_pair(
         &mut self,
         number: u64,
@@ -82,27 +63,41 @@ impl PreviewComparison {
             PreviewTarget { pull_request_id: head.pull_request_id.clone(), revision: base.clone() };
         self.base.close();
         self.base.set_targets(HashMap::from([(number, pinned)]));
-        self.pair = Some(ComparedPair { number, base: base.clone(), head: head.revision.clone() });
-        self.changed = None;
+        self.pair = Some(ComparedPair {
+            number,
+            base: base.clone(),
+            head: head.revision.clone(),
+            changed: Vec::new(),
+        });
         self.sequence += 1;
         Ok((base, head.revision.clone(), self.sequence))
     }
 
-    pub fn apply_changed(&mut self, sequence: u64, files: &[DiffFileSummary]) {
-        if self.sequence == sequence {
-            self.changed = Some(
-                files
-                    .iter()
-                    .map(|file| path_title(&file.old_path, &file.new_path))
-                    .filter(|row| !row.is_empty())
-                    .collect(),
-            );
+    pub fn apply_changed(
+        &mut self,
+        sequence: u64,
+        files: Result<Vec<DiffFileSummary>>,
+    ) -> Option<Error> {
+        if self.sequence != sequence {
+            return None;
+        }
+        match files {
+            Ok(files) => {
+                if let Some(pair) = self.pair.as_mut() {
+                    pair.changed = files
+                        .iter()
+                        .map(|file| path_title(&file.old_path, &file.new_path))
+                        .filter(|row| !row.is_empty())
+                        .collect();
+                }
+                None
+            }
+            Err(error) => Some(error),
         }
     }
 
     pub fn close(&mut self) {
         self.pair = None;
-        self.changed = None;
         self.base.close();
         self.base.set_targets(HashMap::new());
         self.sequence += 1;
@@ -116,7 +111,7 @@ impl PreviewComparison {
         }
         let mut view = ComparisonView {
             number,
-            can_pin: base.is_some(),
+            can_pin: base.is_some_and(|base| *base != head.revision),
             can_close: pair.is_some(),
             notice: base.is_none().then_some(copy::PREVIEW_COMPARE_BASE_ABSENT),
             ..ComparisonView::default()
@@ -129,10 +124,8 @@ impl PreviewComparison {
             format!("{}{}", copy::PREVIEW_COMPARE_BASE_PREFIX, short_oid(&pair.base)),
             format!("{}{}", copy::PREVIEW_COMPARE_HEAD_PREFIX, short_oid(&pair.head)),
         ];
-        if let Some(changed) = &self.changed {
-            view.changed = changed.iter().take(CHANGED_PATH_ROW_LIMIT).cloned().collect();
-            view.hidden = changed.len().saturating_sub(CHANGED_PATH_ROW_LIMIT);
-        }
+        view.changed = pair.changed.iter().take(CHANGED_PATH_ROW_LIMIT).cloned().collect();
+        view.hidden = pair.changed.len().saturating_sub(CHANGED_PATH_ROW_LIMIT);
         view.base_panel = self.base.panel(Some(pair.number));
         Some(view)
     }

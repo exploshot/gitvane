@@ -276,9 +276,13 @@ impl PreviewModel {
         }
     }
 
-    pub fn begin_approve(&mut self) -> Option<(PreviewIdentity, String)> {
+    fn idle_opened(&self) -> Option<&PreviewReviewState> {
         self.number.filter(|_| !self.busy)?;
-        let opened = self.opened()?;
+        self.opened()
+    }
+
+    pub fn begin_approve(&mut self) -> Option<(PreviewIdentity, String)> {
+        let opened = self.idle_opened()?;
         let settings = opened.settings.as_ref().filter(|settings| !approved(settings))?;
         let request = (opened.identity.clone(), settings.proposal_sha256.clone());
         self.busy = true;
@@ -286,8 +290,7 @@ impl PreviewModel {
     }
 
     pub fn begin_start(&mut self) -> Option<PreviewIdentity> {
-        self.number.filter(|_| !self.busy)?;
-        let opened = self.opened()?;
+        let opened = self.idle_opened()?;
         if !opened.settings.as_ref().is_some_and(launchable) || !startable(&opened.session) {
             return None;
         }
@@ -297,8 +300,7 @@ impl PreviewModel {
     }
 
     pub fn begin_stop(&mut self) -> Option<(PreviewIdentity, u64)> {
-        self.number.filter(|_| !self.busy)?;
-        let opened = self.opened()?;
+        let opened = self.idle_opened()?;
         let generation = stoppable(&opened.session)?.generation;
         let request = (opened.identity.clone(), generation);
         self.busy = true;
@@ -306,8 +308,7 @@ impl PreviewModel {
     }
 
     pub fn begin_refresh(&mut self) -> Option<PreviewIdentity> {
-        self.number.filter(|_| !self.busy)?;
-        let identity = self.opened()?.identity.clone();
+        let identity = self.idle_opened()?.identity.clone();
         self.busy = true;
         Some(identity)
     }
@@ -317,9 +318,8 @@ impl PreviewModel {
             return;
         }
         self.busy = false;
-        match self.body.as_mut() {
-            Some(PreviewBody::Open(opened)) => opened.session = session,
-            Some(PreviewBody::Opening | PreviewBody::Unavailable(_)) | None => {}
+        if let Some(PreviewBody::Open(opened)) = self.body.as_mut() {
+            opened.session = session;
         }
     }
 
@@ -348,10 +348,8 @@ impl PreviewModel {
             return Some(view);
         };
         view.can_close = true;
-        match body {
-            PreviewBody::Opening => {}
-            PreviewBody::Unavailable(_) => {}
-            PreviewBody::Open(opened) => self.fill_open(&mut view, opened),
+        if let PreviewBody::Open(opened) = body {
+            self.fill_open(&mut view, opened);
         }
         Some(view)
     }

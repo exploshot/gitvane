@@ -920,9 +920,6 @@ impl RepositoryView {
     }
 
     fn operation_handler(&self, cx: &mut Context<Self>) -> ActionHandler<OperationAction> {
-        let entity = cx.entity();
-        Rc::new(move |action: OperationAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.operation_action(action, cx))
-        })
+        Self::bind(&cx.entity(), Self::operation_action)
     }
 }

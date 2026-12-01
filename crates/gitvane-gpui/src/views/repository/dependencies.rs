@@ -130,10 +130,7 @@ impl RepositoryView {
         &self,
         cx: &mut Context<Self>,
     ) -> ActionHandler<DependencyAction> {
-        let entity = cx.entity();
-        Rc::new(move |action: DependencyAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.dependency_action(action, cx))
-        })
+        Self::bind(&cx.entity(), Self::dependency_action)
     }
 
     pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

@@ -1,4 +1,3 @@
-use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::{
@@ -474,9 +473,6 @@ impl RepositoryView {
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {
-        let entity = cx.entity();
-        Rc::new(move |action: RepositoryPullRequestsAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.pull_requests_action(action, cx))
-        })
+        Self::bind(&cx.entity(), Self::pull_requests_action)
     }
 }

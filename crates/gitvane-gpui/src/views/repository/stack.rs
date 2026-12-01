@@ -1,7 +1,6 @@
-use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{App, ClipboardItem, Context, Div};
+use gpui::{ClipboardItem, Context, Div};
 
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
@@ -596,19 +595,13 @@ impl RepositoryView {
     }
 
     fn stack_side(&self, cx: &mut Context<Self>) -> StackSide<'_> {
-        let entity = cx.entity();
-        let on_intent: IntentAction = Rc::new(move |intent: DetailIntent, cx: &mut App| {
-            entity.update(cx, |view, cx| view.detail_intent(intent, cx));
-        });
+        let on_intent: IntentAction = Self::bind(&cx.entity(), Self::detail_intent);
         let handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         StackSide { layout: &self.inspector, on_intent, handle }
     }
 
     fn stack_handler(&self, cx: &mut Context<Self>) -> StackHandler {
-        let entity = cx.entity();
-        Rc::new(move |action: StackAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.stack_action(action, cx))
-        })
+        Self::bind(&cx.entity(), Self::stack_action)
     }
 }

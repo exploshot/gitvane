@@ -534,10 +534,7 @@ impl RepositoryView {
     }
 
     pub(super) fn management_handler(&self, cx: &mut Context<Self>) -> ManagementHandler {
-        let entity = cx.entity();
-        Rc::new(move |action: ManagementAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.management_action(action, cx))
-        })
+        Self::bind(&cx.entity(), Self::management_action)
     }
 }
 

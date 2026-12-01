@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{App, AsyncApp, Context, Stateful, WeakEntity};
+use gpui::{AsyncApp, Context, Stateful, WeakEntity};
 use shared_errors::Error;
 use shared_types::history_purge::{PurgeReport, PurgeRequest, RefScope};
 
@@ -259,10 +259,7 @@ impl RepositoryView {
             return None;
         }
         let name = repository_name(&self.path)?;
-        let entity = cx.entity();
-        let handler: PurgeHandler = Rc::new(move |action: PurgeAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.purge_action(action, cx))
-        });
+        let handler: PurgeHandler = Self::bind(&cx.entity(), Self::purge_action);
         let can_run = self.history_purge.can_run(&self.path);
         Some(history_purge_panel(&self.history_purge, name, can_run, &handler))
     }

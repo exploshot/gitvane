@@ -1,16 +1,15 @@
 use std::future::Future;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, Point,
+    AnyElement, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, Point,
     SharedString, Size, WeakEntity, Window, px,
 };
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
 
-use shared_errors::Error;
+use shared_errors::{Error, Result};
 use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -516,13 +515,12 @@ impl RepositoryView {
     pub(super) fn open_review_in_browser(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
         let opening =
             self.runtime.review_browser_url(target.connection_id, target.remote_id, target.number);
-        self.spawn_tracked(copy::JOB_OPENING_PULL_REQUEST, opening, cx, |view, outcome, cx| {
-            match outcome {
-                Ok(url) if is_browsable(&url) => cx.open_url(&url),
-                Ok(_) => view.warn(copy::REVIEW_OPEN_FAILED, None, cx),
-                Err(error) => view.report_operation_error(copy::REVIEW_OPEN_FAILED, &error, cx),
-            }
-        });
+        self.open_browser_job(
+            copy::JOB_OPENING_PULL_REQUEST,
+            copy::REVIEW_OPEN_FAILED,
+            opening,
+            cx,
+        );
     }
 
     fn start_pull_request(
@@ -533,14 +531,25 @@ impl RepositoryView {
     ) {
         let starting =
             self.runtime.start_pull_request_url(self.path.clone(), remote_ref_name, expected_oid);
-        self.spawn_tracked(copy::JOB_STARTING_PULL_REQUEST, starting, cx, |view, outcome, cx| {
-            match outcome {
-                Ok(url) if is_browsable(&url) => cx.open_url(&url),
-                Ok(_) => view.warn(copy::PULL_REQUEST_START_FAILED, None, cx),
-                Err(error) => {
-                    view.report_operation_error(copy::PULL_REQUEST_START_FAILED, &error, cx)
-                }
-            }
+        self.open_browser_job(
+            copy::JOB_STARTING_PULL_REQUEST,
+            copy::PULL_REQUEST_START_FAILED,
+            starting,
+            cx,
+        );
+    }
+
+    fn open_browser_job(
+        &self,
+        label: &'static str,
+        failure: &'static str,
+        work: impl Future<Output = Result<String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_tracked(label, work, cx, move |view, outcome, cx| match outcome {
+            Ok(url) if is_browsable(&url) => cx.open_url(&url),
+            Ok(_) => view.warn(failure, None, cx),
+            Err(error) => view.report_operation_error(failure, &error, cx),
         });
     }
 
@@ -907,10 +916,7 @@ impl RepositoryView {
     }
 
     fn context_handler(&self, cx: &mut Context<Self>) -> ContextHandler {
-        let entity = cx.entity();
-        Rc::new(move |action: ContextAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.context_action(action, cx))
-        })
+        Self::bind(&cx.entity(), Self::context_action)
     }
 }
 

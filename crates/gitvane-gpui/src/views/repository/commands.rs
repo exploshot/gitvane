@@ -319,10 +319,7 @@ impl RepositoryView {
     }
 
     pub(super) fn command_handler(&self, cx: &mut Context<Self>) -> CommandHandler {
-        let entity = cx.entity();
-        Rc::new(move |action: CommandAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.command_action(action, cx))
-        })
+        Self::bind(&cx.entity(), Self::command_action)
     }
 }
 

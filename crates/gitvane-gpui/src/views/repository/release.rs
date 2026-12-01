@@ -1,6 +1,4 @@
-use std::rc::Rc;
-
-use gpui::{App, AsyncApp, ClipboardItem, Context, Stateful, WeakEntity};
+use gpui::{AsyncApp, ClipboardItem, Context, Stateful, WeakEntity};
 use shared_errors::Result;
 use shared_types::ChangelogReport;
 
@@ -120,10 +118,7 @@ impl RepositoryView {
         if !self.release.is_open() || !matches!(self.state, RepositoryState::Ready(_)) {
             return None;
         }
-        let entity = cx.entity();
-        let handler: ReleaseHandler = Rc::new(move |action: ReleaseAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.release_action(action, cx))
-        });
+        let handler: ReleaseHandler = Self::bind(&cx.entity(), Self::release_action);
         Some(release_panel(&self.release, &handler))
     }
 }

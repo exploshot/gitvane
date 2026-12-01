@@ -360,10 +360,7 @@ impl RepositoryView {
     }
 
     fn local_review_handler(&self, cx: &mut Context<Self>) -> LocalReviewHandler {
-        let entity = cx.entity();
-        Rc::new(move |action: LocalReviewAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.local_review_action(action, cx))
-        })
+        Self::bind(&cx.entity(), Self::local_review_action)
     }
 
     pub(super) fn pull_requests_surface(

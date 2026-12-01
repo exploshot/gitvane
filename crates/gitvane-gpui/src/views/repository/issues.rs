@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
-use gpui::{App, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div};
+use gpui::{Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div};
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind, TrackerIssueOutcome};
@@ -535,9 +535,6 @@ impl RepositoryView {
     }
 
     fn issues_handler(&self, cx: &mut Context<Self>) -> IssuesHandler {
-        let entity = cx.entity();
-        Rc::new(move |action: IssuesAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.issues_action(action, cx))
-        })
+        Self::bind(&cx.entity(), Self::issues_action)
     }
 }

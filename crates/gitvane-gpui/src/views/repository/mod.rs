@@ -1832,10 +1832,7 @@ impl RepositoryView {
     }
 
     fn compare_file_selector(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let entity = cx.entity();
-        let on_select: ActionHandler<usize> = Rc::new(move |index: usize, cx: &mut App| {
-            entity.update(cx, |view, cx| view.select_compare_file(index, cx))
-        });
+        let on_select: ActionHandler<usize> = Self::bind(&cx.entity(), Self::select_compare_file);
         div()
             .id(COMPARE_FILES_ID)
             .flex_none()
@@ -3225,15 +3222,8 @@ impl RepositoryView {
 
     fn toolbar_actions(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let toolbar: ToolbarHandler = {
-            let entity = entity.clone();
-            Rc::new(move |action: ToolbarAction, cx: &mut App| {
-                entity.update(cx, |view, cx| view.toolbar_action(action, cx))
-            })
-        };
-        let menu: MenuHandler = Rc::new(move |action: MenuAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.menu_action(action, cx))
-        });
+        let toolbar: ToolbarHandler = Self::bind(&entity, Self::toolbar_action);
+        let menu: MenuHandler = Self::bind(&entity, Self::menu_action);
         let command = self.command_handler(cx);
         let remote = self.remote_handler(cx);
         let remotes = self.remotes_switcher(compact, cx);
@@ -3316,10 +3306,7 @@ impl RepositoryView {
 
     fn line_action(&self, cx: &mut Context<Self>) -> Option<LineAction> {
         self.working_side.filter(|side| side.selects_lines())?;
-        let entity = cx.entity();
-        Some(Rc::new(move |anchor: LineAnchor, cx: &mut App| {
-            entity.update(cx, |view, cx| view.toggle_line(anchor, cx))
-        }))
+        Some(Self::bind(&cx.entity(), Self::toggle_line))
     }
 
     fn request_discard(
@@ -3652,18 +3639,8 @@ impl RepositoryView {
 
     fn status_column(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let on_select: WorkingRowAction = {
-            let entity = entity.clone();
-            Rc::new(move |index: usize, cx: &mut App| {
-                entity.update(cx, |view, cx| view.select_working(index, cx));
-            })
-        };
-        let on_toggle: WorkingRowAction = {
-            let entity = entity.clone();
-            Rc::new(move |index: usize, cx: &mut App| {
-                entity.update(cx, |view, cx| view.toggle_working(index, cx));
-            })
-        };
+        let on_select: WorkingRowAction = Self::bind(&entity, Self::select_working);
+        let on_toggle: WorkingRowAction = Self::bind(&entity, Self::toggle_working);
         let on_row_context: WorkingRowContext = {
             let entity = entity.clone();
             Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
@@ -3689,12 +3666,7 @@ impl RepositoryView {
                 });
             })
         };
-        let on_bulk: WorkingGroupAction = {
-            let entity = entity.clone();
-            Rc::new(move |group: WorkingGroup, cx: &mut App| {
-                entity.update(cx, |view, cx| view.bulk_working(group, cx));
-            })
-        };
+        let on_bulk: WorkingGroupAction = Self::bind(&entity, Self::bulk_working);
         let filter = self
             .counted_search_field(
                 WORKING_FILTER_ID,
@@ -3880,10 +3852,7 @@ impl RepositoryView {
     }
 
     fn inspector_intent(&self, cx: &mut Context<Self>) -> IntentAction {
-        let entity = cx.entity();
-        Rc::new(move |intent: DetailIntent, cx: &mut App| {
-            entity.update(cx, |view, cx| view.detail_intent(intent, cx));
-        })
+        Self::bind(&cx.entity(), Self::detail_intent)
     }
 
     fn split_handle(
@@ -4251,6 +4220,14 @@ impl RepositoryView {
         editable.then(|| Self::view_action(&cx.entity(), Self::open_source))
     }
 
+    fn bind<A: 'static>(
+        entity: &Entity<Self>,
+        run: fn(&mut Self, A, &mut Context<Self>),
+    ) -> ActionHandler<A> {
+        let entity = entity.clone();
+        Rc::new(move |action, cx: &mut App| entity.update(cx, |view, cx| run(view, action, cx)))
+    }
+
     fn view_action(entity: &Entity<Self>, run: fn(&mut Self, &mut Context<Self>)) -> FocusAction {
         let entity = entity.clone();
         Rc::new(move |cx: &mut App| entity.update(cx, run))
@@ -4284,12 +4261,7 @@ impl RepositoryView {
 
     fn diff_surface(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let on_layout: LayoutAction = {
-            let entity = entity.clone();
-            Rc::new(move |layout: DiffLayout, cx: &mut App| {
-                entity.update(cx, |view, cx| view.set_layout(layout, cx));
-            })
-        };
+        let on_layout: LayoutAction = Self::bind(&entity, Self::set_layout);
         let on_focus = Self::view_action(&entity, Self::toggle_focus);
         let on_close: CloseAction = {
             let entity = entity.clone();
@@ -4310,12 +4282,7 @@ impl RepositoryView {
         let revision_file = self.revision_file();
         let revision_tools = history && !self.comparing() && revision_file.is_some();
         let (file_path, revision) = revision_file.unzip();
-        let on_mode: ModeAction = {
-            let entity = entity.clone();
-            Rc::new(move |mode: DiffMode, cx: &mut App| {
-                entity.update(cx, |view, cx| view.set_diff_mode(mode, cx))
-            })
-        };
+        let on_mode: ModeAction = Self::bind(&entity, Self::set_diff_mode);
         let on_history = Self::view_action(&entity, Self::toggle_history);
         let on_blame = Self::view_action(&entity, Self::toggle_blame);
         let on_blame_hover = Self::hover_action(&entity, Self::hover_blame_card);
@@ -4341,12 +4308,7 @@ impl RepositoryView {
             })
         };
         let dependency_card = self.dependency_card_host(cx);
-        let on_hunk_step: HunkStepAction = {
-            let entity = entity.clone();
-            Rc::new(move |forward: bool, cx: &mut App| {
-                entity.update(cx, |view, cx| view.step_diff_hunk(forward, cx))
-            })
-        };
+        let on_hunk_step: HunkStepAction = Self::bind(&entity, Self::step_diff_hunk);
         let viewer = DiffViewer {
             model: self.shown_diff(),
             scroll: &self.diff_scroll,
@@ -4768,9 +4730,7 @@ impl RepositoryView {
             select_entity.update(cx, |view, cx| view.select(id, cx));
         });
         let toggle_entity = entity.clone();
-        let on_toggle: ToggleSidebar = Rc::new(move |cx: &mut App| {
-            toggle_entity.update(cx, |view, cx| view.toggle_sidebar(cx));
-        });
+        let on_toggle: ToggleSidebar = Self::view_action(&toggle_entity, Self::toggle_sidebar);
         let filter = div()
             .debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned())
             .child(self.search_field(SIDEBAR_FILTER_ID));
@@ -4949,22 +4909,12 @@ impl RepositoryView {
         let pill = self.issue_pill_card();
         let (on_card_copy, on_issue, on_issue_hover) = self.card_actions(&entity);
         let on_card_hover: CardHover = Self::hover_action(&entity, Self::hover_commit_card);
-        let on_card_dismiss: DismissHandler = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| {
-                entity.update(cx, |view, cx| view.dismiss_commit_card(cx));
-            })
-        };
+        let on_card_dismiss: DismissHandler = Self::view_action(&entity, Self::dismiss_commit_card);
         let branch_edit = self.draft_edit_handler(cx);
         let branch_action = self.management_handler(cx);
         let on_insights_toggle: InsightsToggleAction =
             Self::view_action(&entity, Self::toggle_insights);
-        let on_insight_pick: BinPick = {
-            let entity = entity.clone();
-            Rc::new(move |bin: usize, cx: &mut App| {
-                entity.update(cx, |view, cx| view.pick_insight_bin(bin, cx))
-            })
-        };
+        let on_insight_pick: BinPick = Self::bind(&entity, Self::pick_insight_bin);
         let on_insight_clear: InsightsClear = Self::view_action(&entity, Self::clear_insights);
         let insights = Some(GraphInsightsProps {
             state: &self.graph_insights,
@@ -5049,12 +4999,7 @@ impl RepositoryView {
             .children(compare_panel)
             .child(rows);
         let bar = self.centre_bar(toggle, find_panel, cx);
-        let on_file: FileAction = {
-            let entity = entity.clone();
-            Rc::new(move |index: usize, cx: &mut App| {
-                entity.update(cx, |view, cx| view.select_file(index, cx));
-            })
-        };
+        let on_file: FileAction = Self::bind(&entity, Self::select_file);
         let on_file_context: RowContext = {
             let entity = entity.clone();
             Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
@@ -5114,12 +5059,8 @@ impl RepositoryView {
             select: on_select,
             context: on_ref_context,
             toggle: on_toggle,
-            new_branch: Rc::new(move |cx: &mut App| {
-                new_branch_entity.update(cx, |view, cx| view.open_branch_form(cx))
-            }),
-            toggle_section: Rc::new(move |kind: RefSectionKind, cx: &mut App| {
-                section_entity.update(cx, |view, cx| view.toggle_section(kind, cx))
-            }),
+            new_branch: Self::view_action(&new_branch_entity, Self::open_branch_form),
+            toggle_section: Self::bind(&section_entity, Self::toggle_section),
             open_section: Rc::new({
                 let entity = entity.clone();
                 move |kind: RefSectionKind, cx: &mut App| {

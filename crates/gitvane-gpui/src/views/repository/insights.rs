@@ -1,7 +1,6 @@
-use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{App, AsyncApp, Context, Div, WeakEntity, Window, px};
+use gpui::{AsyncApp, Context, Div, WeakEntity, Window, px};
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
@@ -185,9 +184,6 @@ impl RepositoryView {
     }
 
     fn insights_handler(&self, cx: &mut Context<Self>) -> InsightsHandler {
-        let entity = cx.entity();
-        Rc::new(move |action: InsightsAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.insights_action(action, cx))
-        })
+        Self::bind(&cx.entity(), Self::insights_action)
     }
 }

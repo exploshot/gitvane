@@ -12,7 +12,7 @@ use gpui::{
     Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Render, ScrollHandle, WeakEntity, Window, div,
 };
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
@@ -94,19 +94,11 @@ fn forward<A: 'static>(
     Rc::new(move |action, cx| entity.update(cx, |this, cx| apply(this, action, cx)))
 }
 
-fn hidden_count_key() -> MessageKey {
-    MessageKey::bare(copy::PR_HIDDEN_COUNT_GROUP, MessageKind::PullRequestHiddenCountFailed)
-}
-
 fn notice_key(notice: &PullRequestNotice) -> MessageKey {
     MessageKey {
         code: Some(notice.identity()),
         ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
     }
-}
-
-fn sweep_failure_key() -> MessageKey {
-    MessageKey::bare(PR_SWEEP_GROUP, MessageKind::SyncFailed)
 }
 
 fn load_failure_key() -> MessageKey {
@@ -282,6 +274,11 @@ impl PullRequestPanel {
         cx.notify();
     }
 
+    fn report_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
+        self.messages
+            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
+    }
+
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
         let account = event.provider_account_id;
         let (kind, code, reason, repository, summary) = match event.outcome {
@@ -364,7 +361,10 @@ impl PullRequestPanel {
 
     fn apply(&mut self, loaded: DashboardPullRequests, now: i64, cx: &mut Context<Self>) {
         let load_key = load_failure_key();
-        let hidden_key = hidden_count_key();
+        let hidden_key = MessageKey::bare(
+            copy::PR_HIDDEN_COUNT_GROUP,
+            MessageKind::PullRequestHiddenCountFailed,
+        );
         let hidden_failure = match &loaded.hidden_by_filter {
             HiddenByFilter::Unavailable(error) => Some(failure_detail(error)),
             HiddenByFilter::NotFiltered | HiddenByFilter::Count(_) => None,
@@ -430,7 +430,7 @@ impl PullRequestPanel {
             panel.messages.update(cx, |messages, cx| match &outcome {
                 Ok(_) => messages.dismiss_group(PR_SWEEP_GROUP, cx),
                 Err(error) => {
-                    let key = sweep_failure_key();
+                    let key = MessageKey::bare(PR_SWEEP_GROUP, MessageKind::SyncFailed);
                     messages.dismiss_key(&key, cx);
                     messages.push_keyed(key, copy::PR_SYNC_FAILED, Some(failure_detail(error)), cx)
                 }

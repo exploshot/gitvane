@@ -136,7 +136,7 @@ impl PullRequestPanel {
 
     pub(super) fn select_multiplan(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.multiplan.select(id) {
-            self.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+            self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
             return;
         }
         self.multiplan_generation += 1;
@@ -151,7 +151,7 @@ impl PullRequestPanel {
             move |panel, analysis, cx| {
                 if let Err(error) = panel.multiplan.set_analysis(&analysis) {
                     panel.multiplan.load = MultiplanLoad::Failed;
-                    panel.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+                    panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
                     return;
                 }
                 panel.load_multiplan_nearby(generation, cx);
@@ -174,7 +174,7 @@ impl PullRequestPanel {
             cx,
             |panel, analysis, cx| {
                 if let Err(error) = panel.multiplan.set_analysis(&analysis) {
-                    panel.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+                    panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
                 }
             },
         );
@@ -242,14 +242,14 @@ impl PullRequestPanel {
     pub(super) fn open_multiplan_stack_pick(&mut self, cx: &mut Context<Self>) {
         match self.runtime.recent_local_paths() {
             Ok(paths) => self.multiplan.open_stack_pick(paths),
-            Err(error) => self.report_multiplan(copy::MULTIPLAN_STACKS_FAILED, &error, cx),
+            Err(error) => self.report_error(copy::MULTIPLAN_STACKS_FAILED, &error, cx),
         }
         cx.notify();
     }
 
     pub(super) fn choose_multiplan_stack_repository(&mut self, path: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.multiplan.choose_stack_repository(path) {
-            self.report_multiplan(copy::MULTIPLAN_STACKS_FAILED, &error, cx);
+            self.report_error(copy::MULTIPLAN_STACKS_FAILED, &error, cx);
             return;
         }
         let owned = path.to_owned();
@@ -282,7 +282,7 @@ impl PullRequestPanel {
                     cx,
                 );
             }
-            Err(error) => self.report_multiplan(copy::MULTIPLAN_STACK_CREATE_FAILED, &error, cx),
+            Err(error) => self.report_error(copy::MULTIPLAN_STACK_CREATE_FAILED, &error, cx),
         }
     }
 
@@ -329,7 +329,7 @@ impl PullRequestPanel {
 
     pub(super) fn pick_multiplan_pr(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.multiplan.select_approval_pr(id) {
-            self.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+            self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
         }
         cx.notify();
     }
@@ -396,22 +396,20 @@ impl PullRequestPanel {
         match self.multiplan.repository_action() {
             Ok(Some(action)) => cx.emit(RepositoryActionRequested(action)),
             Ok(None) => {}
-            Err(error) => {
-                self.report_multiplan(copy::MULTIPLAN_REPOSITORY_ACTION_FAILED, &error, cx)
-            }
+            Err(error) => self.report_error(copy::MULTIPLAN_REPOSITORY_ACTION_FAILED, &error, cx),
         }
     }
 
     pub(super) fn close_multiplan_pr(&mut self, cx: &mut Context<Self>) {
         if let Err(error) = self.multiplan.close_approval_pr() {
-            self.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+            self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
         }
         cx.notify();
     }
 
     pub(super) fn toggle_multiplan_confirm(&mut self, cx: &mut Context<Self>) {
         if let Err(error) = self.multiplan.toggle_confirmed() {
-            self.report_multiplan(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+            self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
         }
         cx.notify();
     }
@@ -563,7 +561,7 @@ impl PullRequestPanel {
                 let work = start(&self.runtime, input);
                 self.run_multiplan_action(label, failure, work, cx);
             }
-            Err(error) => self.report_multiplan(failure, &error, cx),
+            Err(error) => self.report_error(failure, &error, cx),
         }
     }
 
@@ -575,7 +573,7 @@ impl PullRequestPanel {
         cx: &mut Context<Self>,
     ) {
         if let Err(error) = self.multiplan.set_busy(true) {
-            self.report_multiplan(failure, &error, cx);
+            self.report_error(failure, &error, cx);
             return;
         }
         let generation = self.multiplan_generation;
@@ -588,19 +586,14 @@ impl PullRequestPanel {
                 panel.multiplan.set_analysis(&analysis)
             });
             if let Err(error) = applied {
-                panel.report_multiplan(failure, &error, cx);
+                panel.report_error(failure, &error, cx);
                 if let Err(error) = panel.multiplan.set_busy(false) {
-                    panel.report_multiplan(failure, &error, cx);
+                    panel.report_error(failure, &error, cx);
                 }
                 panel.refresh_multiplan(cx);
             }
         });
         cx.notify();
-    }
-
-    fn report_multiplan(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
-        self.messages
-            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
     }
 
     fn report_summary_failure(&self, error: &Error, cx: &mut Context<Self>) {
@@ -640,7 +633,7 @@ impl PullRequestPanel {
                     if panel.multiplan.load == MultiplanLoad::Loading {
                         panel.multiplan.load = MultiplanLoad::Failed;
                     }
-                    panel.report_multiplan(failure, &error, cx);
+                    panel.report_error(failure, &error, cx);
                 }
             }
         });

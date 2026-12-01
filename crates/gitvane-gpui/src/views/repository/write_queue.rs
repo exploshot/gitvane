@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
 
+use super::operations::push_failure;
 use crate::messages::MessageCentre;
 use crate::runtime::RuntimeFuture;
 
@@ -38,7 +39,7 @@ impl<T: 'static> WriteQueue<T> {
         cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
             loop {
                 if let Err(error) = save(write).await {
-                    messages.update(cx, |messages, cx| messages.push_error(failure, &error, cx));
+                    push_failure(&messages, failure, &error, cx);
                 }
                 let mut state = queue.borrow_mut();
                 let Some(next) = state.pending.take() else {

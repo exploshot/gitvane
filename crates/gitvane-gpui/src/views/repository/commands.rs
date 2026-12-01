@@ -7,6 +7,7 @@ use shared_types::{JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
 use workspace_runtime::jobs::named_job_for_scope;
 use workspace_runtime::transport::TransportResult;
 
+use super::operations::push_note;
 use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{
@@ -169,7 +170,7 @@ impl RepositoryView {
                 Some(remote) => copy::remote_failure_detail(remote, error),
                 None => failure_detail(error),
             };
-            self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
+            push_note(&self.messages, summary, Some(detail), cx);
         }
         cx.notify();
     }

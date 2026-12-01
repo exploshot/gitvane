@@ -6,6 +6,7 @@ use shared_errors::Result;
 use shared_types::{FileBlame, FileHistoryEntry};
 
 use super::RepositoryView;
+use super::operations::push_note;
 use super::tracked::LoadKind;
 use crate::atoms::ClickHandler;
 use crate::copy;
@@ -51,9 +52,7 @@ impl RepositoryView {
 
     fn report_inspection(&mut self, effect: InspectionEffect, cx: &mut Context<Self>) {
         if let InspectionEffect::Failed(detail) = effect {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::INSPECTION_FAILED, Some(detail), cx)
-            });
+            push_note(&self.messages, copy::INSPECTION_FAILED, Some(detail), cx);
         }
         cx.notify();
     }

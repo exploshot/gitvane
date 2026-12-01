@@ -1,6 +1,7 @@
 use gpui::{AsyncApp, Context, WeakEntity, Window};
 use shared_types::RepositoryPaneLayout;
 
+use super::operations::push_note;
 use super::{RepositoryView, WriteQueue};
 use crate::copy;
 use crate::theme;
@@ -33,9 +34,9 @@ impl RepositoryView {
                     cx.notify();
                 }
                 Ok(_) => {}
-                Err(error) => messages.update(cx, |messages, cx| {
-                    messages.push(copy::PANE_LAYOUT_LOAD_FAILED, Some(error.to_string()), cx)
-                }),
+                Err(error) => {
+                    push_note(&messages, copy::PANE_LAYOUT_LOAD_FAILED, Some(error.to_string()), cx)
+                }
             });
         })
         .detach();

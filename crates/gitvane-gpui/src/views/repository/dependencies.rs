@@ -25,6 +25,7 @@ use crate::organisms::{
 use crate::runtime::{CorpusRefreshEvent, DependencyDetailRequest, RuntimeFuture};
 use crate::theme;
 
+use super::operations::push_note;
 use super::{DiffSlot, RepositoryEvent, RepositoryView};
 
 impl RepositoryView {
@@ -122,7 +123,7 @@ impl RepositoryView {
             return;
         };
         let detail = (!reasons.is_empty()).then(|| reasons.join("\n"));
-        self.messages.update(cx, |messages, cx| messages.push(copy::DEPENDENCY_FAILED, detail, cx));
+        push_note(&self.messages, copy::DEPENDENCY_FAILED, detail, cx);
     }
 
     pub(super) fn dependency_handler(

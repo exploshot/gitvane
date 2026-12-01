@@ -5,6 +5,7 @@ use gpui::{App, AsyncApp, Context, Div, WeakEntity, Window, px};
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
+use super::operations::push_note;
 use super::{DiffSlot, RepositoryView, finish_orphaned_history_job};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
@@ -83,9 +84,7 @@ impl RepositoryView {
             return;
         };
         if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
-            });
+            push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
         }
     }
 
@@ -128,7 +127,7 @@ impl RepositoryView {
 
     fn report_insights_unavailable(&mut self, cx: &mut Context<Self>) {
         if let Some(line) = self.insights.changed_unavailable_line() {
-            self.messages.update(cx, |messages, cx| messages.push(line, None, cx));
+            push_note(&self.messages, line, None, cx);
         }
     }
 

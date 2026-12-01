@@ -1,6 +1,7 @@
 use gpui::{AsyncApp, Context, WeakEntity};
 use shared_types::GraphSeedFilter;
 
+use super::operations::push_note;
 use super::{RepositoryState, RepositoryView, WriteQueue};
 use crate::copy;
 
@@ -27,9 +28,9 @@ impl RepositoryView {
                         view.apply_seed_filter(saved.seed_filter, cx);
                     }
                 }
-                Err(error) => messages.update(cx, |messages, cx| {
-                    messages.push(copy::GRAPH_VIEW_LOAD_FAILED, Some(error.to_string()), cx)
-                }),
+                Err(error) => {
+                    push_note(&messages, copy::GRAPH_VIEW_LOAD_FAILED, Some(error.to_string()), cx)
+                }
             });
         })
         .detach();

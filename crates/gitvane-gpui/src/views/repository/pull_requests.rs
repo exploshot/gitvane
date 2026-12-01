@@ -8,6 +8,7 @@ use gpui::{
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind};
 
+use super::operations::push_failure;
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{SearchKey, search_key, typing_in_field};
 use crate::copy;
@@ -422,9 +423,9 @@ impl RepositoryView {
             PullRequestBarEffect::Refused(reason) => self.messages.update(cx, |messages, cx| {
                 messages.push_severity(MessageSeverity::Warning, reason, None, None, cx)
             }),
-            PullRequestBarEffect::Failed(error) => self.messages.update(cx, |messages, cx| {
-                messages.push_error(copy::PR_ACTION_FAILED_TO_START, &error, cx)
-            }),
+            PullRequestBarEffect::Failed(error) => {
+                push_failure(&self.messages, copy::PR_ACTION_FAILED_TO_START, &error, cx)
+            }
         }
         cx.notify();
     }
@@ -446,9 +447,7 @@ impl RepositoryView {
             ),
             Err(error) => {
                 self.repository_pull_requests.bar_mut().finish();
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_error(command.failure_summary(), &error, cx)
-                });
+                push_failure(&self.messages, command.failure_summary(), &error, cx);
             }
         }
     }

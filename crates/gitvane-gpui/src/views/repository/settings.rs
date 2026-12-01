@@ -3,6 +3,7 @@ use std::rc::Rc;
 use gpui::{App, AsyncApp, Context, Div, SharedString, WeakEntity};
 use shared_errors::Result;
 
+use super::operations::push_note;
 use super::{RepositoryState, RepositoryView};
 
 const GRANTS_MESSAGE_GROUP: &str = "repository-grants";
@@ -165,9 +166,7 @@ impl RepositoryView {
 
     fn report_lookup_failures(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.settings.take_lookup_report() {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::TRACKER_PROJECT_LOOKUP_FAILED, Some(detail), cx)
-            });
+            push_note(&self.messages, copy::TRACKER_PROJECT_LOOKUP_FAILED, Some(detail), cx);
         }
     }
 

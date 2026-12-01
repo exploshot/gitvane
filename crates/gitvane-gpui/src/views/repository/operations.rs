@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    SharedString, WeakEntity,
+    App, AppContext, AsyncApp, Context, Div, Entity, InteractiveElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, SharedString, WeakEntity,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -16,7 +16,7 @@ use crate::atoms::{ActionHandler, TextInput, text_input};
 use crate::copy;
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_UP};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
-use crate::messages::{MessageSeverity, ToastAction};
+use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
@@ -29,6 +29,24 @@ use crate::organisms::{
     rebase_panel, recovered_sessions,
 };
 use crate::theme;
+
+pub(super) fn push_note<C: AppContext>(
+    messages: &Entity<MessageCentre>,
+    summary: impl Into<SharedString>,
+    detail: Option<String>,
+    cx: &mut C,
+) -> C::Result<()> {
+    messages.update(cx, |messages, cx| messages.push(summary, detail, cx))
+}
+
+pub(super) fn push_failure<C: AppContext>(
+    messages: &Entity<MessageCentre>,
+    summary: impl Into<SharedString>,
+    error: &Error,
+    cx: &mut C,
+) -> C::Result<()> {
+    messages.update(cx, |messages, cx| messages.push_error(summary, error, cx))
+}
 
 impl RepositoryView {
     pub(super) fn load_recoverable(&mut self, cx: &mut Context<Self>) {
@@ -475,10 +493,7 @@ impl RepositoryView {
         ToastAction::new(label, move |_, cx| {
             if view.update(cx, |view, cx| retry(view, cx)).is_err() {
                 let messages = messages.clone();
-                cx.defer(move |cx| {
-                    messages
-                        .update(cx, |messages, cx| messages.push(copy::RETRY_UNAVAILABLE, None, cx))
-                });
+                cx.defer(move |cx| push_note(&messages, copy::RETRY_UNAVAILABLE, None, cx));
             }
         })
     }
@@ -767,9 +782,7 @@ impl RepositoryView {
                 && let Err(error) =
                     jobs.update(cx, |jobs, cx| jobs.finish(id, JobOutcome::Cancelled, cx))
             {
-                messages.update(cx, |messages, cx| {
-                    messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
-                });
+                push_note(&messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
             }
         })
         .detach();
@@ -788,11 +801,7 @@ impl RepositoryView {
             run: Rc::new(move |cx| {
                 if view.update(cx, |view, cx| run(view, cx)).is_err() {
                     let messages = messages.clone();
-                    cx.defer(move |cx| {
-                        messages.update(cx, |messages, cx| {
-                            messages.push(copy::RETRY_UNAVAILABLE, None, cx)
-                        })
-                    });
+                    cx.defer(move |cx| push_note(&messages, copy::RETRY_UNAVAILABLE, None, cx));
                 }
             }),
         }
@@ -811,9 +820,7 @@ impl RepositoryView {
             && let Err(error) =
                 self.jobs.update(cx, |jobs, cx| jobs.finish(id, JobOutcome::Finished, cx))
         {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
-            });
+            push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
         }
         let Some(kind) = current else {
             return;

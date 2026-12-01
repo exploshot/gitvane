@@ -5,6 +5,7 @@ use gpui::{App, ClipboardItem, Context, Div};
 
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
+use super::operations::push_note;
 use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
@@ -225,9 +226,7 @@ impl RepositoryView {
                 if let Err(error) =
                     jobs.update(cx, |jobs, cx| jobs.finish(*id, JobOutcome::Cancelled, cx))
                 {
-                    messages.update(cx, |messages, cx| {
-                        messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
-                    });
+                    push_note(&messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
                 }
             }
         })
@@ -266,9 +265,7 @@ impl RepositoryView {
                     if let Err(error) =
                         self.jobs.update(cx, |jobs, cx| jobs.revise(id, label, actions, cx))
                     {
-                        self.messages.update(cx, |messages, cx| {
-                            messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
-                        });
+                        push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
                     }
                     self.stack_jobs[index].1 = attention;
                 }
@@ -284,9 +281,7 @@ impl RepositoryView {
 
     fn settle_stack_job(&self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) {
         if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
-            });
+            push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
         }
     }
 

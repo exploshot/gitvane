@@ -6,6 +6,7 @@ use shared_types::RepositoryUnavailableReason;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use super::RepositoryView;
+use super::operations::push_note;
 use crate::copy;
 use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{WorkingTreeModel, watch_start_effect};
@@ -154,9 +155,9 @@ impl RepositoryView {
                 self.inspected_working.mark_unavailable(reason);
                 cx.notify();
             }
-            WatchSignal::Failed(detail) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::REPOSITORY_WATCH_FAILED, Some(detail), cx)
-            }),
+            WatchSignal::Failed(detail) => {
+                push_note(&self.messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx)
+            }
             WatchSignal::Changed => self.refresh_working(cx),
         }
     }

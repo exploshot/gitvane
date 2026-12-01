@@ -13,6 +13,7 @@ use shared_types::remote_workers::MAX_WORKER_TASK_INPUT_BYTES;
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
 
 use super::RepositoryView;
+use super::operations::push_note;
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{RemoteWorkersModel, SessionKey};
@@ -58,8 +59,7 @@ impl RepositoryView {
     }
 
     fn report_worker_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
-        self.messages
-            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
+        push_note(&self.messages, summary, Some(error.to_string()), cx);
     }
 
     pub(super) fn load_workers(&mut self, cx: &mut Context<Self>) {
@@ -72,8 +72,7 @@ impl RepositoryView {
             Ok((key, output)) => {
                 self.workers.model.subscription_ready();
                 if let Err(refusal) = self.workers.model.begin_profiles(&endpoint, key.clone()) {
-                    self.messages
-                        .update(cx, |messages, cx| messages.push(refusal.line(), None, cx));
+                    push_note(&self.messages, refusal.line(), None, cx);
                     return;
                 }
                 self.release_worker_output_on_drop(&remote, &endpoint, output.subscription.id, cx);
@@ -96,9 +95,7 @@ impl RepositoryView {
             (Arc::clone(remote), endpoint.to_owned(), self.messages.clone());
         cx.on_release(move |_, cx| {
             if let Err(error) = remote.release_worker_output(&endpoint, subscription) {
-                messages.update(cx, |messages, cx| {
-                    messages.push(copy::WORKER_RELEASE_FAILED, Some(error.to_string()), cx)
-                });
+                push_note(&messages, copy::WORKER_RELEASE_FAILED, Some(error.to_string()), cx);
             }
         })
         .detach();
@@ -194,8 +191,7 @@ impl RepositoryView {
             Ok(detail) => detail,
             Err(error) => Some(error.to_string()),
         };
-        self.messages
-            .update(cx, |messages, cx| messages.push(copy::WORKER_INTERRUPTED, detail, cx));
+        push_note(&self.messages, copy::WORKER_INTERRUPTED, detail, cx);
     }
 
     fn apply_worker_event(
@@ -278,8 +274,7 @@ impl RepositoryView {
             WorkerAction::PickProfile(index) if editable => {
                 self.workers.profile_menu_open = false;
                 if let Err(refusal) = self.workers.model.select_profile(&endpoint, index) {
-                    self.messages
-                        .update(cx, |messages, cx| messages.push(refusal.line(), None, cx));
+                    push_note(&self.messages, refusal.line(), None, cx);
                 }
             }
             WorkerAction::PickProfile(_) => self.workers.profile_menu_open = false,
@@ -318,7 +313,7 @@ impl RepositoryView {
         }
         let input = self.workers.input.clone();
         if let Err(refusal) = self.workers.model.begin_launch(endpoint, &key, &profile_id, &input) {
-            self.messages.update(cx, |messages, cx| messages.push(refusal.line(), None, cx));
+            push_note(&self.messages, refusal.line(), None, cx);
             return;
         }
         let launching = remote.launch_worker(endpoint, profile_id.clone(), input);
@@ -348,9 +343,7 @@ impl RepositoryView {
             Ok(launch) => {
                 match self.workers.model.complete_launch(endpoint, key, profile_id, launch) {
                     Ok(()) => self.workers.input.clear(),
-                    Err(line) => {
-                        self.messages.update(cx, |messages, cx| messages.push(line, None, cx))
-                    }
+                    Err(line) => push_note(&self.messages, line, None, cx),
                 }
                 self.refresh_worker_blocked(remote, endpoint, cx);
             }

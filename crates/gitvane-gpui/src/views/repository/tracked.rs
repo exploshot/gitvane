@@ -2,6 +2,7 @@ use gpui::{AsyncApp, Context, WeakEntity};
 use shared_errors::Result;
 
 use super::RepositoryView;
+use super::operations::push_note;
 use crate::copy;
 use crate::jobs::{JobOutcome, discard, is_cancelled, settle, spawn_tracked};
 
@@ -130,9 +131,7 @@ impl RepositoryView {
     fn finish_cancelled(&self, id: u64, cx: &mut Context<Self>) {
         let outcome = self.jobs.update(cx, |jobs, cx| jobs.discard(id, cx));
         if let Err(error) = outcome {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
-            });
+            push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
         }
     }
 }

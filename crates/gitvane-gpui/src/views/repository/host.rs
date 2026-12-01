@@ -5,6 +5,7 @@ use gpui::{App, AsyncApp, Context, Div, Pixels, Point, WeakEntity, div};
 use shared_errors::{Error, Result};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 
+use super::operations::push_note;
 use super::{RepositoryView, workers};
 use crate::atoms::{SurfaceVariant, split_gutter, surface};
 use crate::copy;
@@ -40,9 +41,7 @@ impl RepositoryView {
                 self.spawn_host_specs(&remote, summary.specs_request, cx);
             }
             Err(error) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::HOST_SUMMARY_FAILED, Some(error.to_string()), cx)
-                });
+                push_note(&self.messages, copy::HOST_SUMMARY_FAILED, Some(error.to_string()), cx);
                 self.host = RemoteHostState::Unavailable;
             }
         }
@@ -67,9 +66,7 @@ impl RepositoryView {
 
     fn apply_host_specs(&mut self, outcome: Result<RemoteHostSpecs>, cx: &mut Context<Self>) {
         if let Err(error) = &outcome {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::HOST_SPECS_LOAD_FAILED, Some(error.to_string()), cx)
-            });
+            push_note(&self.messages, copy::HOST_SPECS_LOAD_FAILED, Some(error.to_string()), cx);
         }
         if let RemoteHostState::Ready(host) = &mut self.host {
             host.specs = Some(Listing::from_read(outcome));

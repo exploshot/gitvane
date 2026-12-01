@@ -15,6 +15,7 @@ use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
+use super::operations::push_failure;
 use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::text_input;
 use crate::copy;
@@ -198,9 +199,7 @@ impl RepositoryView {
                         Ok(state) => Inspection::Ready(state),
                         Err(error) => {
                             if generation == view.context.generation() {
-                                view.messages.update(cx, |messages, cx| {
-                                    messages.push_error(failure, &error, cx)
-                                });
+                                push_failure(&view.messages, failure, &error, cx);
                             }
                             Inspection::Failed
                         }
@@ -558,9 +557,7 @@ impl RepositoryView {
             if let Err(error) =
                 track(&jobs, &messages, copy::JOB_OPENING_WORKING_FILE, opening, cx).await
             {
-                messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::WORKDIR_FILE_FAILED, &error, cx)
-                });
+                push_failure(&messages, copy::WORKDIR_FILE_FAILED, &error, cx);
             }
         })
         .detach();

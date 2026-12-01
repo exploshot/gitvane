@@ -26,6 +26,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use workspace_runtime::repository_watch_hub::HubSubscription;
 
+use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, SearchInput,
     SurfaceVariant, TextInput, icon_button, muted_text, reveal_row, scrolled_rows, scrolled_top,
@@ -701,9 +702,7 @@ impl RepositoryView {
             }
             LoadEffect::Superseded(_) if matches!(self.state, RepositoryState::Ready(_)) => return,
             LoadEffect::Failed(detail) | LoadEffect::Superseded(detail) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::REPOSITORY_LOAD_FAILED, Some(detail.clone()), cx)
-                });
+                push_note(&self.messages, copy::REPOSITORY_LOAD_FAILED, Some(detail.clone()), cx);
                 RepositoryState::Failed(detail)
             }
         };
@@ -969,9 +968,7 @@ impl RepositoryView {
             }),
         };
         if let Err(error) = progress {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
-            });
+            push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
         }
     }
 
@@ -1080,8 +1077,7 @@ impl RepositoryView {
     }
 
     fn report_history_failure(&self, detail: String, cx: &mut Context<Self>) {
-        self.messages
-            .update(cx, |messages, cx| messages.push(copy::HISTORY_LOAD_FAILED, Some(detail), cx));
+        push_note(&self.messages, copy::HISTORY_LOAD_FAILED, Some(detail), cx);
     }
 
     fn close_subviews(&mut self) {
@@ -1285,9 +1281,7 @@ impl RepositoryView {
             self.mark_unavailable(reason, cx);
             cx.notify();
         } else if let Some(detail) = event.error {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::REPOSITORY_WATCH_FAILED, Some(detail), cx)
-            });
+            push_note(&self.messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx);
         } else {
             let since = self.watch_refresh.as_ref().map_or_else(Instant::now, |(since, _)| *since);
             let wait = theme::WATCH_REFRESH_DEBOUNCE
@@ -1349,9 +1343,7 @@ impl RepositoryView {
 
     fn select_submodule(&mut self, id: &str, index: Option<usize>, cx: &mut Context<Self>) {
         let Some(index) = index else {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::SUBMODULE_PATH_UNAVAILABLE, None, cx)
-            });
+            push_note(&self.messages, copy::SUBMODULE_PATH_UNAVAILABLE, None, cx);
             return;
         };
         if !self.release_source(cx) {
@@ -1384,9 +1376,7 @@ impl RepositoryView {
         match path {
             Some(path) => self.select_worktree(&path, cx),
             None => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::WORKTREE_PATH_UNAVAILABLE, None, cx)
-                });
+                push_note(&self.messages, copy::WORKTREE_PATH_UNAVAILABLE, None, cx);
                 false
             }
         }
@@ -1494,9 +1484,7 @@ impl RepositoryView {
         };
         let Some(revision) = data.ref_target(id) else {
             if data.names_ref(id) {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::REF_TARGET_UNAVAILABLE, Some(id.to_owned()), cx)
-                });
+                push_note(&self.messages, copy::REF_TARGET_UNAVAILABLE, Some(id.to_owned()), cx);
             }
             return;
         };
@@ -1574,9 +1562,7 @@ impl RepositoryView {
             Ok(bounds) => bounds,
             Err(error) => {
                 self.graph_insights.clear();
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::GRAPH_INSIGHTS_RANGE_INVALID, &error, cx)
-                });
+                push_failure(&self.messages, copy::GRAPH_INSIGHTS_RANGE_INVALID, &error, cx);
                 cx.notify();
                 return;
             }
@@ -1638,8 +1624,7 @@ impl RepositoryView {
 
     fn run_compare_form(&mut self, cx: &mut Context<Self>) {
         let Some((old, new)) = self.compare_form.request() else {
-            self.messages
-                .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_REVISIONS, None, cx));
+            push_note(&self.messages, copy::COMPARE_NEEDS_REVISIONS, None, cx);
             return;
         };
         let subject = copy::compare_subject(&old, &new);
@@ -1695,8 +1680,7 @@ impl RepositoryView {
                 true
             }
             _ => {
-                self.messages
-                    .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_COMMIT, None, cx));
+                push_note(&self.messages, copy::COMPARE_NEEDS_COMMIT, None, cx);
                 false
             }
         };
@@ -1838,8 +1822,7 @@ impl RepositoryView {
 
     fn select_compare_file(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(title) = self.diff.file_titles().nth(index).cloned() else {
-            self.messages
-                .update(cx, |messages, cx| messages.push(copy::DETAIL_FILE_NOT_IN_DIFF, None, cx));
+            push_note(&self.messages, copy::DETAIL_FILE_NOT_IN_DIFF, None, cx);
             return;
         };
         self.compare_file = Some(index);
@@ -1881,9 +1864,7 @@ impl RepositoryView {
             Err(error) => {
                 self.detail.mark_clock_failed();
                 self.settle_commit_diff(DiffModel::fail);
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::DETAIL_LOAD_FAILED, Some(error.to_string()), cx)
-                });
+                push_note(&self.messages, copy::DETAIL_LOAD_FAILED, Some(error.to_string()), cx);
                 return;
             }
         };
@@ -1924,9 +1905,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if let DetailEffect::Failed(detail) = self.detail.apply_stats(generation, outcome) {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::DETAIL_STATS_FAILED, Some(detail), cx)
-            });
+            push_note(&self.messages, copy::DETAIL_STATS_FAILED, Some(detail), cx);
         }
         cx.notify();
     }
@@ -1972,18 +1951,14 @@ impl RepositoryView {
         match self.detail.apply(generation, outcome) {
             DetailEffect::Failed(detail) => {
                 self.settle_commit_diff(DiffModel::fail);
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::DETAIL_LOAD_FAILED, Some(detail), cx)
-                })
+                push_note(&self.messages, copy::DETAIL_LOAD_FAILED, Some(detail), cx)
             }
             DetailEffect::Unavailable(reason) => {
                 self.settle_commit_diff(DiffModel::mark_unavailable);
                 if let Unavailable::Repository(reason) = reason {
                     self.push_repository_unavailable(reason, cx);
                 } else {
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push(reason.line(), Some(reason.detail().to_owned()), cx)
-                    })
+                    push_note(&self.messages, reason.line(), Some(reason.detail().to_owned()), cx)
                 }
             }
             DetailEffect::Applied if !self.comparing() => {
@@ -2077,9 +2052,9 @@ impl RepositoryView {
                     .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
                 match decoded {
                     Ok(text) => view.file_text = text,
-                    Err(detail) => view.messages.update(cx, |messages, cx| {
-                        messages.push(copy::FILE_VIEW_FAILED, Some(detail), cx)
-                    }),
+                    Err(detail) => {
+                        push_note(&view.messages, copy::FILE_VIEW_FAILED, Some(detail), cx)
+                    }
                 }
             }
             cx.notify();
@@ -2175,12 +2150,15 @@ impl RepositoryView {
                     self.refresh_review_coupling(cx);
                 }
             }
-            DiffEffect::Failed(detail) => self
-                .messages
-                .update(cx, |messages, cx| messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)),
-            DiffEffect::Refused => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::DIFF_LOAD_FAILED, Some(copy::DIFF_TOO_LARGE.to_owned()), cx)
-            }),
+            DiffEffect::Failed(detail) => {
+                self.push_note(&messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
+            }
+            DiffEffect::Refused => push_note(
+                &self.messages,
+                copy::DIFF_LOAD_FAILED,
+                Some(copy::DIFF_TOO_LARGE.to_owned()),
+                cx,
+            ),
             DiffEffect::Stale => {}
         }
         cx.notify();
@@ -2201,9 +2179,7 @@ impl RepositoryView {
                 .map(|load| self.load_context(load, cx)),
         };
         if let Err(error) = refused {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::DIFF_CONTEXT_FAILED, Some(error.to_string()), cx)
-            });
+            push_note(&self.messages, copy::DIFF_CONTEXT_FAILED, Some(error.to_string()), cx);
         }
         cx.notify();
     }
@@ -2227,9 +2203,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if let DiffEffect::Failed(detail) = self.shown_diff_mut().apply_context(load, outcome) {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::DIFF_CONTEXT_FAILED, Some(detail), cx)
-            });
+            push_note(&self.messages, copy::DIFF_CONTEXT_FAILED, Some(detail), cx);
         }
         cx.notify();
     }
@@ -2264,9 +2238,7 @@ impl RepositoryView {
             ImageDimensions::measure(image, renderer)
         });
         if let DiffEffect::Failed(detail) = effect {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
-            });
+            push_note(&self.messages, copy::IMAGE_LOAD_FAILED, Some(detail), cx);
         }
         cx.notify();
     }
@@ -2283,9 +2255,9 @@ impl RepositoryView {
                 self.diff_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))))
             }
             FileLocation::Pending => {}
-            FileLocation::Missing => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::DETAIL_FILE_NOT_IN_DIFF, Some(title.to_owned()), cx)
-            }),
+            FileLocation::Missing => {
+                push_note(&self.messages, copy::DETAIL_FILE_NOT_IN_DIFF, Some(title.to_owned()), cx)
+            }
         }
     }
 
@@ -2646,9 +2618,7 @@ impl RepositoryView {
                 self.identity = identity;
                 self.report_identity(cx);
             }
-            Err(error) => self.messages.update(cx, |messages, cx| {
-                messages.push_error(copy::IDENTITY_LOAD_FAILED, &error, cx)
-            }),
+            Err(error) => push_failure(&self.messages, copy::IDENTITY_LOAD_FAILED, &error, cx),
         }
     }
 
@@ -2782,8 +2752,7 @@ impl RepositoryView {
     fn release_source(&mut self, cx: &mut Context<Self>) -> bool {
         let released = self.source.close_unless_dirty();
         if !released {
-            self.messages
-                .update(cx, |messages, cx| messages.push(copy::SOURCE_UNSAVED_EDIT, None, cx));
+            push_note(&self.messages, copy::SOURCE_UNSAVED_EDIT, None, cx);
         }
         released
     }
@@ -3317,7 +3286,7 @@ impl RepositoryView {
         if action.is_none() {
             self.refresh_working(cx);
         }
-        self.messages.update(cx, |messages, cx| messages.push_error(failure, &error, cx));
+        push_failure(&self.messages, failure, &error, cx);
         cx.notify();
     }
 
@@ -3337,7 +3306,7 @@ impl RepositoryView {
     }
 
     fn report_hunk_not_actionable(&self, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| messages.push(copy::HUNK_NOT_ACTIONABLE, None, cx));
+        push_note(&self.messages, copy::HUNK_NOT_ACTIONABLE, None, cx);
     }
 
     fn toggle_line(&mut self, anchor: LineAnchor, cx: &mut Context<Self>) {
@@ -3481,7 +3450,7 @@ impl RepositoryView {
                     ComposerRefusal::AmendHeadChanged => copy::COMPOSER_AMEND_HEAD_CHANGED,
                     ComposerRefusal::Busy => copy::COMPOSER_BUSY,
                 };
-                self.messages.update(cx, |messages, cx| messages.push(line, None, cx));
+                push_note(&self.messages, line, None, cx);
             }
         }
         cx.notify();
@@ -3973,9 +3942,7 @@ impl RepositoryView {
         let loading = self.runtime.history_search(self.path.clone(), request);
         self.spawn_tracked(copy::JOB_CODE_SEARCH, loading, cx, move |view, outcome, cx| {
             if let CodeSearchEffect::Failed(detail) = view.code_search.apply(generation, outcome) {
-                view.messages.update(cx, |messages, cx| {
-                    messages.push(copy::CODE_SEARCH_FAILED, Some(detail), cx)
-                });
+                push_note(&view.messages, copy::CODE_SEARCH_FAILED, Some(detail), cx);
             }
         });
         cx.notify();
@@ -4073,9 +4040,7 @@ impl RepositoryView {
             }
             Ok((_, RevealOutcome::Window(_))) => self.load_page(cx),
             Ok((_, RevealOutcome::Unreachable)) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::COMMIT_UNREACHABLE, Some(revision.to_owned()), cx)
-                });
+                push_note(&self.messages, copy::COMMIT_UNREACHABLE, Some(revision.to_owned()), cx);
                 self.load_page(cx);
             }
             Err(error) if is_superseded(&error) && self.reveal_retries < REVEAL_RETRY_LIMIT => {
@@ -4201,12 +4166,12 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match self.source.apply_read(generation, outcome) {
-            SourceEffect::Refused(reason) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::SOURCE_UNAVAILABLE, Some(reason), cx)
-            }),
-            SourceEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::SOURCE_OPEN_FAILED, Some(detail), cx)
-            }),
+            SourceEffect::Refused(reason) => {
+                push_note(&self.messages, copy::SOURCE_UNAVAILABLE, Some(reason), cx)
+            }
+            SourceEffect::Failed(detail) => {
+                push_note(&self.messages, copy::SOURCE_OPEN_FAILED, Some(detail), cx)
+            }
             SourceEffect::Opened | SourceEffect::Saved | SourceEffect::Stale => {}
         }
         cx.notify();
@@ -4233,9 +4198,9 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match self.source.apply_save(generation, outcome) {
-            SourceEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::SOURCE_SAVE_FAILED, Some(detail), cx)
-            }),
+            SourceEffect::Failed(detail) => {
+                push_note(&self.messages, copy::SOURCE_SAVE_FAILED, Some(detail), cx)
+            }
             SourceEffect::Saved => {
                 if let Some(side) = self.working_side {
                     self.load_working_diff(side, cx);

@@ -88,6 +88,14 @@ pub fn optional_text(value: &Value, field: &str) -> Result<Option<String>> {
     }
 }
 
+pub fn optional_raw<'a>(value: &'a Value, field: &str) -> Result<Option<&'a str>> {
+    match value.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => Ok(Some(raw)),
+        Some(_) => Err(rejected(field)),
+    }
+}
+
 pub fn prose(value: &Value, field: &str) -> Result<String> {
     match value.get(field) {
         None | Some(Value::Null) => Ok(String::new()),

@@ -356,8 +356,8 @@ pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
-    ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread, ReviewThreadComment,
-    ReviewThreadState, patch_download_name,
+    ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread,
+    ReviewThreadComment, ReviewThreadState, patch_download_name,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
@@ -464,7 +464,7 @@ pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
 pub use stash_preview::{StashPart, StashPreview};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
-pub use tab_model::{TabEntry, TabModel};
+pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{
     ChangeCounts, HunkAction, SECTION_COUNT, WorkingEffect, WorkingGroup, WorkingMutation,

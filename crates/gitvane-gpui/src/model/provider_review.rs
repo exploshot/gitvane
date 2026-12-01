@@ -1,6 +1,5 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -30,7 +29,6 @@ use crate::model::{
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
-const REVIEW_TAB_KEY_SCHEME: &str = "review://";
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
 const KIND_TYPE_CHANGED: &str = "typechanged";
@@ -114,6 +112,13 @@ pub struct ReviewTarget {
     pub state: Option<PillView>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ReviewKey {
+    connection_id: String,
+    remote_id: String,
+    number: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewAvailability {
     Loading,
@@ -156,9 +161,12 @@ impl ReviewTarget {
         })
     }
 
-    pub fn tab_key(&self) -> PathBuf {
-        let Self { connection_id, remote_id, number, .. } = self;
-        PathBuf::from(format!("{REVIEW_TAB_KEY_SCHEME}{connection_id}/{remote_id}/{number}"))
+    pub fn key(&self) -> ReviewKey {
+        ReviewKey {
+            connection_id: self.connection_id.clone(),
+            remote_id: self.remote_id.clone(),
+            number: self.number,
+        }
     }
 
     pub fn footer_label(&self) -> String {

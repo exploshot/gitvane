@@ -1,7 +1,24 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use crate::model::ReviewKey;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TabKey {
+    Repository(PathBuf),
+    Review(ReviewKey),
+}
+
+impl TabKey {
+    pub fn repository(&self) -> Option<&Path> {
+        match self {
+            Self::Repository(path) => Some(path),
+            Self::Review(_) => None,
+        }
+    }
+}
 
 pub trait TabEntry {
-    fn path(&self) -> &Path;
+    fn key(&self) -> &TabKey;
 }
 
 #[derive(Debug)]
@@ -53,12 +70,16 @@ impl<T: TabEntry> TabModel<T> {
         self.tabs.get_mut(index)
     }
 
-    pub fn index_of(&self, path: &Path) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.path() == path)
+    pub fn index_of(&self, key: &TabKey) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.key() == key)
+    }
+
+    pub fn index_of_path(&self, path: &Path) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.key().repository() == Some(path))
     }
 
     pub fn open(&mut self, entry: T) {
-        let index = match self.index_of(entry.path()) {
+        let index = match self.index_of(entry.key()) {
             Some(index) => index,
             None => {
                 self.tabs.push(entry);

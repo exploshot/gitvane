@@ -14,7 +14,7 @@ use crate::element_ids::{
 use crate::model::{
     FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestRowView,
 };
-use crate::molecules::{DropdownAlign, dropdown_host, empty_state};
+use crate::molecules::{ChipFlags, DropdownAlign, dropdown_host, empty_state, filter_chip};
 use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
@@ -52,9 +52,10 @@ fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> Click
         .gap_2()
         .children(view.chips.iter().enumerate().map(|(index, chip)| {
             let handler = on_chip(chip.target);
-            secondary_button(
+            filter_chip(
                 pull_request_filter_chip_id(index),
-                copy::pr_filter_chip(&chip.label),
+                &chip.label,
+                ChipFlags::default(),
                 move |event, window, cx| handler(event, window, cx),
             )
         }))

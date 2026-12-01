@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::time::SystemTime;
 
 use gpui::{
@@ -21,7 +22,7 @@ use crate::model::{
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
     sync_outcome,
 };
-use crate::molecules::pr_query_box;
+use crate::molecules::{QueryBoxActions, pr_query_box};
 use crate::organisms::{
     PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
     pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
@@ -89,11 +90,12 @@ impl RepositoryView {
                 }
             }
             RepositoryPullRequestsAction::ReplaceToken { span, original, fix } => {
-                if self.repository_pull_requests.replace_token(span, &original, &fix) {
-                    self.walk_repository_pull_request_search(cx);
-                    self.focus_search(REPO_PR_SEARCH_ID, cx);
-                }
+                self.replace_pull_request_token(span, &original, &fix, cx);
             }
+            RepositoryPullRequestsAction::RemoveTerm { span, original } => {
+                self.replace_pull_request_token(span, &original, "", cx);
+            }
+            RepositoryPullRequestsAction::SetQuery(query) => self.set_pull_request_query(query, cx),
             RepositoryPullRequestsAction::CloseSuggestions => {
                 self.repository_pull_requests.close_suggestions();
             }
@@ -231,6 +233,24 @@ impl RepositoryView {
         if let Some(next) = self.repository_pull_requests.begin_scroll_page() {
             self.spawn_repository_pull_requests_page(next, cx);
         }
+    }
+
+    fn replace_pull_request_token(
+        &mut self,
+        span: Range<usize>,
+        original: &str,
+        replacement: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.repository_pull_requests.replace_token(span, original, replacement) {
+            self.walk_repository_pull_request_search(cx);
+            self.focus_search(REPO_PR_SEARCH_ID, cx);
+        }
+    }
+
+    fn set_pull_request_query(&mut self, query: String, cx: &mut Context<Self>) {
+        self.repository_pull_requests.set_query(query);
+        self.walk_repository_pull_request_search(cx);
     }
 
     pub(super) fn walk_repository_pull_request_search(&mut self, cx: &mut Context<Self>) {
@@ -388,10 +408,7 @@ impl RepositoryView {
                 let has_query = !self.repository_pull_requests.filter().query.is_empty();
                 let has_selection = self.repository_pull_requests.selected_row().is_some();
                 match escape_step(has_query, has_selection) {
-                    EscapeStep::ClearQuery => {
-                        self.repository_pull_requests.set_query(String::new());
-                        self.walk_repository_pull_request_search(cx);
-                    }
+                    EscapeStep::ClearQuery => self.set_pull_request_query(String::new(), cx),
                     EscapeStep::ClearSelection => self.repository_pull_requests.clear_selection(),
                     EscapeStep::Leave => self.show_history(cx),
                 }
@@ -462,12 +479,19 @@ impl RepositoryView {
             pr_query_box(
                 self.search_field(REPO_PR_SEARCH_ID),
                 model,
-                RepositoryPullRequestsAction::PickSuggestion,
-                RepositoryPullRequestsAction::CloseSuggestions,
-                |span, original, fix| RepositoryPullRequestsAction::ReplaceToken {
-                    span,
-                    original,
-                    fix,
+                QueryBoxActions {
+                    pick: RepositoryPullRequestsAction::PickSuggestion,
+                    dismiss: RepositoryPullRequestsAction::CloseSuggestions,
+                    replace: |span, original, fix| RepositoryPullRequestsAction::ReplaceToken {
+                        span,
+                        original,
+                        fix,
+                    },
+                    remove: |span, original| RepositoryPullRequestsAction::RemoveTerm {
+                        span,
+                        original,
+                    },
+                    clear: RepositoryPullRequestsAction::SetQuery(String::new()),
                 },
                 &handler,
             ),

@@ -2,21 +2,23 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, muted_text,
-    pressable, scrolled_rows, secondary_button, section_title, status_dot, text_action, text_input,
-    virtual_list,
+    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, mono_text,
+    muted_text, pressable, scrolled_rows, secondary_button, section_title, status_dot, text_action,
+    text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_BROWSER_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID,
-    REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
-    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
-    REPO_PR_SHOW_ALL_ID, REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
+    PR_BROWSER_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
+    REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
+    REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SHOW_ALL_ID, REPO_PR_SHOW_OPEN_ONLY_ID,
+    REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
     NO_COUNTS, PullRequestFilter, PullRequestRowView, PullRequestStateFilter,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, updated_ago,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, open_only_query,
+    updated_ago,
 };
 use crate::molecules::{
     SelectState, empty_state, filter_tabs, labeled_input, panel_frame, pull_request_row, select_row,
@@ -220,13 +222,49 @@ fn filter_toolbar(
     )))
 }
 
-fn filtered_out(filter: &PullRequestFilter) -> Div {
-    let (title, detail) = if filter.query.is_empty() {
-        (copy::REPO_PR_FILTERED_OUT_STATE, copy::REPO_PR_FILTERED_OUT_STATE_DETAIL)
-    } else {
-        (copy::REPO_PR_FILTERED_OUT, copy::REPO_PR_FILTERED_OUT_DETAIL)
-    };
-    empty_state(title, Some(detail), REPO_PR_NOTICE_SELECTOR)
+fn show_all_states(
+    filter: &PullRequestFilter,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Option<impl IntoElement> {
+    (filter.state != PullRequestStateFilter::All).then(|| {
+        text_action(
+            REPO_PR_SHOW_ALL_ID,
+            copy::REPO_PR_SHOW_ALL_STATES,
+            true,
+            action_click(
+                on_action,
+                RepositoryPullRequestsAction::SetStateFilter(PullRequestStateFilter::All),
+            ),
+        )
+    })
+}
+
+fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
+    empty_state(copy::REPO_PR_NO_MATCH, None, REPO_PR_NOTICE_SELECTOR)
+        .children(
+            (!filter.query.is_empty())
+                .then(|| mono_text(filter.query.clone(), theme::palette().text_secondary)),
+        )
+        .child(
+            h_flex()
+                .gap_3()
+                .child(text_action(
+                    REPO_PR_CLEAR_FILTERS_ID,
+                    copy::REPO_PR_CLEAR_FILTERS,
+                    !filter.query.is_empty(),
+                    action_click(on_action, RepositoryPullRequestsAction::SetQuery(String::new())),
+                ))
+                .child(text_action(
+                    REPO_PR_SHOW_OPEN_ONLY_ID,
+                    copy::REPO_PR_SHOW_OPEN_ONLY,
+                    true,
+                    action_click(
+                        on_action,
+                        RepositoryPullRequestsAction::SetQuery(open_only_query()),
+                    ),
+                ))
+                .children(show_all_states(filter, on_action)),
+        )
 }
 
 fn linked(
@@ -249,22 +287,10 @@ fn linked(
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
                 .child(muted_text(SharedString::from(filter.state.empty_detail())))
-                .children((filter.state != PullRequestStateFilter::All).then(|| {
-                    text_action(
-                        REPO_PR_SHOW_ALL_ID,
-                        copy::REPO_PR_SHOW_ALL_STATES,
-                        true,
-                        action_click(
-                            on_action,
-                            RepositoryPullRequestsAction::SetStateFilter(
-                                PullRequestStateFilter::All,
-                            ),
-                        ),
-                    )
-                }))
+                .children(show_all_states(filter, on_action))
                 .into_any_element()
         } else if visible.is_empty() {
-            filtered_out(filter).into_any_element()
+            filtered_out(filter, on_action).into_any_element()
         } else {
             repository_list(&visible, selected, scroll, on_action).into_any_element()
         })

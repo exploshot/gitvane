@@ -14,6 +14,7 @@ use super::pull_requests::{PullRequestRowView, ci_tone};
 use super::stack::{CiState, ci_state};
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::messages::escape_control;
 
 pub const MAX_QUERY_TERMS: usize = 32;
 pub const MAX_TOKEN_CHARS: usize = 128;
@@ -384,6 +385,7 @@ pub enum Validity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryTerm {
+    pub text: String,
     pub key: TermKey,
     pub name: String,
     pub values: Vec<String>,
@@ -461,6 +463,19 @@ pub enum HintProblem {
     InvalidValue(String),
 }
 
+pub fn open_only_query() -> String {
+    format!("{KEY_IS}{KEY_SEPARATOR}{IS_OPEN}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryChip {
+    pub span: Range<usize>,
+    pub original: String,
+    pub label: String,
+    pub negated: bool,
+    pub invalid: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenFix {
     pub span: Range<usize>,
@@ -506,7 +521,7 @@ impl QueryTerm {
         }
     }
 
-    fn parse(span: Range<usize>, token: &str) -> Self {
+    fn parse(span: Range<usize>, text: &str, token: &str) -> Self {
         let (negated, unsigned) = match token.strip_prefix(NEGATION_PREFIX) {
             Some(rest) => (true, rest),
             None => (false, token),
@@ -521,6 +536,7 @@ impl QueryTerm {
                     .unzip();
                 let validity = validity_of(key, &values);
                 Self {
+                    text: text.to_owned(),
                     key,
                     name: name.to_lowercase(),
                     values,
@@ -531,9 +547,10 @@ impl QueryTerm {
                 }
             }
             _ => {
-                let text = token.trim_matches(QUOTE).trim_start_matches(REFERENCE_PREFIX);
-                let values = Some(text.to_lowercase()).filter(|text| !text.is_empty());
+                let free = token.trim_matches(QUOTE).trim_start_matches(REFERENCE_PREFIX);
+                let values = Some(free.to_lowercase()).filter(|free| !free.is_empty());
                 Self {
+                    text: text.to_owned(),
                     key: TermKey::Text,
                     name: String::new(),
                     values: values.into_iter().collect(),
@@ -600,8 +617,9 @@ impl PrListQuery {
         let terms: Vec<QueryTerm> = token_spans(input)
             .into_iter()
             .map(|span| {
-                let token: String = input[span.clone()].chars().take(MAX_TOKEN_CHARS).collect();
-                QueryTerm::parse(span, &token)
+                let text = &input[span.clone()];
+                let token: String = text.chars().take(MAX_TOKEN_CHARS).collect();
+                QueryTerm::parse(span, text, &token)
             })
             .collect();
         let mut sort = PrListSort::default();
@@ -629,6 +647,19 @@ impl PrListQuery {
     pub fn hint(&self, input: &str) -> Option<QueryHint> {
         let term = self.terms.iter().find(|term| term.validity != Validity::Valid)?;
         term.hint(input)
+    }
+
+    pub fn chips(&self) -> Vec<QueryChip> {
+        self.terms
+            .iter()
+            .map(|term| QueryChip {
+                span: term.span.clone(),
+                original: term.text.clone(),
+                label: escape_control(&term.text.chars().take(MAX_TOKEN_CHARS).collect::<String>()),
+                negated: term.negated,
+                invalid: term.validity != Validity::Valid,
+            })
+            .collect()
     }
 
     pub fn has_free_text(&self) -> bool {

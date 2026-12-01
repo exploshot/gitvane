@@ -105,12 +105,11 @@ pub const REPO_PR_STATE_CLOSED: &str = "Closed";
 pub const REPO_PR_STATE_MERGED: &str = "Merged";
 pub const REPO_PR_STATE_LOCKED: &str = "Locked";
 pub const REPO_PR_STATE_ALL: &str = "All";
-pub const REPO_PR_FILTERED_OUT: &str = "No pull requests match your search.";
-pub const REPO_PR_FILTERED_OUT_DETAIL: &str =
-    "Clear the search field or choose a different filter.";
-pub const REPO_PR_FILTERED_OUT_STATE: &str = "No loaded pull requests match this filter.";
-pub const REPO_PR_FILTERED_OUT_STATE_DETAIL: &str =
-    "Choose a different filter; more pages may still be loading.";
+pub const REPO_PR_NO_MATCH: &str = "No pull requests match";
+pub const REPO_PR_CLEAR_FILTERS: &str = "Clear filters";
+pub const REPO_PR_SHOW_OPEN_ONLY: &str = "Show open only";
+pub const PR_QUERY_CLEAR_ALL: &str = "Clear all";
+pub const PR_QUERY_NO_FILTERS: &str = "No extra filters…";
 pub const REPO_PR_COUNT_PARTIAL_SUFFIX: &str = "+";
 pub const REPO_PR_VIEWER_UNAVAILABLE: &str =
     "Could not read provider accounts; review filters are unavailable";

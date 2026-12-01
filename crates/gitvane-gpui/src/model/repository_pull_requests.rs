@@ -299,6 +299,8 @@ pub enum RepositoryPullRequestsAction {
     PickSuggestion(String),
     CloseSuggestions,
     ReplaceToken { span: Range<usize>, original: String, fix: String },
+    RemoveTerm { span: Range<usize>, original: String },
+    SetQuery(String),
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
 }
@@ -452,8 +454,13 @@ impl RepositoryPullRequestsModel {
         let (Some(head), Some(tail)) = (query.get(..span.start), query.get(span.end..)) else {
             return false;
         };
-        let applied = format!("{head}{fix}{tail}");
-        let caret = span.start + fix.len();
+        let (applied, caret) = if fix.is_empty() {
+            let (head, tail) = (head.trim_end(), tail.trim_start());
+            let separator = usize::from(!head.is_empty() && !tail.is_empty());
+            (format!("{head}{}{tail}", " ".repeat(separator)), head.len() + separator)
+        } else {
+            (format!("{head}{fix}{tail}"), span.start + fix.len())
+        };
         self.edit_query(applied, None);
         self.caret_request = Some(caret);
         true

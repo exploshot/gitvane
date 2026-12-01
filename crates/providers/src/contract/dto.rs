@@ -450,6 +450,23 @@ fn split_lines(text: &str) -> Vec<JobLogLine> {
         .collect()
 }
 
+fn visible_text(line: &str) -> String {
+    let mut visible = String::with_capacity(line.len());
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        if character == ANSI_ESCAPE {
+            for next in characters.by_ref() {
+                if next == SGR_FINAL {
+                    break;
+                }
+            }
+        } else {
+            visible.push(character);
+        }
+    }
+    visible
+}
+
 fn search_bounded(
     lines: &[JobLogLine],
     query: &str,
@@ -459,7 +476,7 @@ fn search_bounded(
     let mut hits = Vec::new();
     let mut truncated = false;
     'lines: for line in lines {
-        let haystack = line.text.to_ascii_lowercase();
+        let haystack = visible_text(&line.text).to_ascii_lowercase();
         let mut start = 0usize;
         while let Some(offset) = haystack[start..].find(&needle) {
             let column = start + offset;

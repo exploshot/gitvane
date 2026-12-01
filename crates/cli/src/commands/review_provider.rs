@@ -24,6 +24,7 @@ use crate::views;
 use workspace_runtime::jobs::MutationInterruption;
 
 use super::review::parse_payload;
+use super::review_provider_comment::{self, CommentWriteCommand};
 
 const INVALID_REPOSITORY: &str = "provider review repository is invalid";
 const INVALID_SUBMISSION: &str = "provider review submission is invalid";
@@ -34,6 +35,7 @@ const SUBMISSION_CONFIRMATION_MISMATCH: &str =
     "provider review confirmation token names another submission";
 const SUBMISSION_HEAD_CHANGED: &str = "provider review head changed before submission";
 const SUBMISSION_ACTION_UNAVAILABLE: &str = "provider review action is unavailable";
+const SUBMIT_COMMAND: &str = "review.provider.submit";
 const NO_COLOR_ENV: &str = "NO_COLOR";
 const SGR_RESET: &str = "\u{1b}[0m";
 const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
@@ -115,6 +117,8 @@ pub enum ProviderReviewCommand {
         #[arg(long, value_parser = crate::parse_text, help = "Confirmation token from the preview")]
         confirm: Option<String>,
     },
+    #[command(flatten)]
+    Comment(CommentWriteCommand),
     #[command(about = "Read a provider review job log")]
     JobLog {
         #[arg(long, value_parser = crate::parse_text, help = "JSON payload for this operation")]
@@ -187,15 +191,12 @@ async fn require_current_submission(
     Ok(detail)
 }
 
-fn submission_output(
+pub(super) fn submission_output(
+    command: &'static str,
     receipt: shared_types::provider::ProviderReviewReceipt,
 ) -> Result<Output, Failure> {
     let confirmed = receipt.confirmed;
-    let output = Output::new(
-        "review.provider.submit",
-        &receipt,
-        format!("{}\n", views::sanitize(&receipt.detail)),
-    )?;
+    let output = Output::new(command, &receipt, format!("{}\n", views::sanitize(&receipt.detail)))?;
     if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
 }
 
@@ -247,7 +248,7 @@ pub async fn submit_confirmed<S: ProviderCommandSource + 'static>(
         submit_provider_review_impl(source.as_ref(), request).await
     })
     .await?;
-    submission_output(receipt)
+    submission_output(SUBMIT_COMMAND, receipt)
 }
 
 pub(crate) async fn linked_write_link(
@@ -379,7 +380,7 @@ async fn run_read(
             output.raw_text = colour;
             Ok(output)
         }
-        ProviderReviewCommand::Submit { .. } => {
+        ProviderReviewCommand::Submit { .. } | ProviderReviewCommand::Comment(_) => {
             Err(Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() }.into())
         }
     }
@@ -431,6 +432,9 @@ async fn run_with_service(
                     .await
                 }
             }
+        }
+        ProviderReviewCommand::Comment(command) => {
+            review_provider_comment::run(command, service, sql, local, &linked, cached).await
         }
         other => run_read(other, &service).await,
     }

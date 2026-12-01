@@ -99,7 +99,7 @@ pub use agent_run_row::agent_run_row;
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
 pub use blame_gutter::{BlameCell, blame_cell};
-pub use blame_hovercard::{BlameHovercard, blame_hovercard};
+pub use blame_hovercard::blame_hovercard;
 pub use branch_chip::{branch_chip, identified_branch_chip};
 pub use branch_hovercard::branch_hovercard;
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, labelled_action, tab_track};
@@ -109,7 +109,7 @@ pub use code_search_hit::code_search_hit;
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{
-    CommitHovercard, commit_hovercard, copy_target, identity, issue_key, issue_pill,
+    CardActions, CommitHovercard, commit_hovercard, copy_target, identity, issue_key, issue_pill,
 };
 pub use commit_row::{
     BranchNameDraft, CommitRowHandlers, CommitRowState, author_text, branch_name_field, commit_row,

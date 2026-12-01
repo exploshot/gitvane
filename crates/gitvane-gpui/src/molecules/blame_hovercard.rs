@@ -1,7 +1,7 @@
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{div, px};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 use crate::atoms::{ClickHandler, text_action};
 use crate::copy;
@@ -10,45 +10,27 @@ use crate::element_ids::{
 };
 use crate::model::BlameCommit;
 use crate::molecules::{
-    HashAction, IssueHover, IssueOpen, copy_target, hovercard_frame, hovercard_header, identity,
-    issue_key, issue_pill,
+    CardActions, copy_target, hovercard_frame, hovercard_header, identity, issue_key, issue_pill,
 };
 use crate::theme;
 
-pub struct BlameHovercard<'a> {
-    pub commit: &'a BlameCommit,
-    pub issue_binding: ReferenceBinding<'a>,
-    pub on_copy: &'a HashAction,
-    pub on_issue: &'a IssueOpen,
-    pub on_issue_hover: &'a IssueHover,
-    pub on_show: ClickHandler,
-    pub on_before: Option<ClickHandler>,
-}
-
-pub fn blame_hovercard(props: BlameHovercard) -> impl IntoElement {
-    let BlameHovercard {
-        commit,
-        issue_binding,
-        on_copy,
-        on_issue,
-        on_issue_hover,
-        on_show,
-        on_before,
-    } = props;
+pub fn blame_hovercard(
+    commit: &BlameCommit,
+    issue_binding: ReferenceBinding,
+    (on_copy, on_issue, on_issue_hover): &CardActions,
+    on_show: ClickHandler,
+    on_before: Option<ClickHandler>,
+) -> impl IntoElement {
     let header = hovercard_header().child(div().min_w_0().child(commit.summary.clone())).children(
         issue_key(&commit.summary, issue_binding)
             .map(|key| issue_pill(key, on_copy, on_issue, on_issue_hover)),
     );
-    let sha_line = div()
-        .flex()
-        .items_center()
+    let sha_line = h_flex()
         .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .child(commit.short.clone())
         .child(copy_target(BLAME_CARD_COPY_SELECTOR.to_owned(), &commit.sha, on_copy));
-    let actions = div()
-        .flex()
-        .items_center()
+    let actions = h_flex()
         .gap(px(theme::COMMIT_CARD_FIELDS_GAP_PX))
         .child(text_action(BLAME_CARD_SHOW_ID, copy::BLAME_SHOW_COMMIT, true, on_show))
         .children(on_before.map(|before| {

@@ -750,32 +750,6 @@ async fn connected_accounts(
     Ok(accounts)
 }
 
-fn fact_refresh_account_ids<S>(accounts: &[InboxAccount<S>]) -> Vec<String> {
-    accounts
-        .iter()
-        .filter(|account| account.source.is_ok())
-        .map(|account| account.id.provider_account_id.as_str().to_owned())
-        .collect()
-}
-
-async fn enqueue_fact_refreshes(
-    provider: &ProviderService,
-    accounts: &[InboxAccount<ConnectionInboxSource>],
-    emit: FactRefreshEmitter,
-) {
-    enqueue_fact_refresh_account_ids(provider, fact_refresh_account_ids(accounts), emit).await;
-}
-
-async fn enqueue_fact_refresh_account_ids(
-    provider: &ProviderService,
-    provider_account_ids: Vec<String>,
-    emit: FactRefreshEmitter,
-) {
-    for provider_account_id in provider_account_ids {
-        provider.enqueue_fact_refresh_for_account(provider_account_id, Arc::clone(&emit)).await;
-    }
-}
-
 fn select_connected_ids(
     accounts: Vec<InboxAccountId>,
     provider_account_id: Option<&store::RecordId>,
@@ -907,7 +881,10 @@ async fn enqueue_fact_refreshes_for_connected_accounts(
     emit: FactRefreshEmitter,
 ) -> Result<(), Error> {
     let accounts = connected_accounts(provider, None).await?;
-    enqueue_fact_refreshes(provider, &accounts, emit).await;
+    for account in accounts.iter().filter(|account| account.source.is_ok()) {
+        let provider_account_id = account.id.provider_account_id.as_str().to_owned();
+        provider.enqueue_fact_refresh_for_account(provider_account_id, Arc::clone(&emit)).await;
+    }
     Ok(())
 }
 
@@ -932,6 +909,8 @@ pub async fn poll_pull_request_inbox_refreshing_facts<K: PrInboxChangeSink>(
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxPollOutcome, Error> {
     let outcome = poll_pull_request_inbox_service(provider, store, gate, sink, clock).await?;
-    enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    if outcome.changed {
+        enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    }
     Ok(outcome)
 }

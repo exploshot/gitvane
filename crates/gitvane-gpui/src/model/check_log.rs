@@ -41,7 +41,6 @@ pub struct CheckLog {
     running: bool,
     duration: Option<SharedString>,
     attempt: Option<u32>,
-    at_error: bool,
     phase: CheckLogPhase,
     parsed: ParsedCheckLog,
     collapsed: Vec<bool>,
@@ -68,7 +67,6 @@ impl CheckLog {
         running: bool,
         duration: Option<SharedString>,
         attempt: Option<u32>,
-        at_error: bool,
     ) -> Self {
         Self {
             job_id,
@@ -77,7 +75,6 @@ impl CheckLog {
             running,
             duration,
             attempt,
-            at_error,
             phase: CheckLogPhase::Loading,
             parsed: ParsedCheckLog::default(),
             collapsed: Vec::new(),
@@ -403,9 +400,6 @@ impl CheckLog {
             self.opened = true;
             self.flow.reset_scroll();
             self.current_error = None;
-            if self.at_error {
-                self.step_error(true);
-            }
         }
         self.current_error = self.current_error.filter(|rank| *rank < self.parsed.errors().len());
         if self.searched != searched {

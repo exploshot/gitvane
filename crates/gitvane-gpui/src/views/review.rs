@@ -57,6 +57,12 @@ use shared_types::provider::{
 use shared_types::{DiffLine, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, watch};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckJump {
+    Idle,
+    Pending,
+}
+
 pub enum ReviewEvent {
     Closed,
     OpenRepository,
@@ -105,6 +111,7 @@ pub struct ReviewView {
     ownership: OwnershipGapsModel,
     saving_marks: bool,
     check_log: Option<CheckLog>,
+    check_jump: CheckJump,
     check_log_scroll: ScrollHandle,
     check_log_generation: u64,
     check_log_find: Option<SearchInput>,
@@ -160,6 +167,7 @@ impl ReviewView {
             ownership: OwnershipGapsModel::default(),
             saving_marks: false,
             check_log: None,
+            check_jump: CheckJump::Idle,
             check_log_scroll: ScrollHandle::new(),
             check_log_generation: 0,
             check_log_find: None,
@@ -1406,12 +1414,13 @@ impl ReviewView {
         );
     }
 
-    fn open_check(&mut self, job_id: &str, at_error: bool, cx: &mut Context<Self>) {
+    fn open_check(&mut self, job_id: &str, cx: &mut Context<Self>) {
         let Some(check) = self.model.check_by_job(job_id) else {
             let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
             return;
         };
+        self.check_jump = CheckJump::Idle;
         let job_id = job_id.to_owned();
         let running = self.model.check_running(&job_id);
         self.check_log = Some(CheckLog::new(
@@ -1421,7 +1430,6 @@ impl ReviewView {
             running,
             check.duration.label(),
             check.attempt,
-            at_error,
         ));
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
         self.check_log_focus_pending = true;
@@ -1528,9 +1536,16 @@ impl ReviewView {
                 return;
             }
             match (view.check_log.as_mut(), outcome) {
-                (Some(log), Ok(Some(job_log))) => log.apply(searched, job_log),
+                (Some(log), Ok(Some(job_log))) => {
+                    log.apply(searched, job_log);
+                    if view.check_jump == CheckJump::Pending {
+                        log.step_error(true);
+                        view.check_jump = CheckJump::Idle;
+                    }
+                }
                 (Some(log), Ok(None)) => log.pend(),
                 (Some(log), Err(error)) => {
+                    view.check_jump = CheckJump::Idle;
                     log.fail();
                     view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
                 }
@@ -1890,9 +1905,18 @@ impl ReviewView {
                 }
             }
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
-            ReviewAction::OpenCheck { job_id, at_error } => self.open_check(&job_id, at_error, cx),
+            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, cx),
+            ReviewAction::JumpToCheckError(job_id) => {
+                self.open_check(&job_id, cx);
+                if self.check_log.is_some() {
+                    self.check_jump = CheckJump::Pending;
+                }
+            }
             ReviewAction::CopyCheckLog => self.copy_check_log(cx),
-            ReviewAction::CloseCheckLog => self.check_log = None,
+            ReviewAction::CloseCheckLog => {
+                self.check_log = None;
+                self.check_jump = CheckJump::Idle;
+            }
             ReviewAction::OpenCheckUrl(url) => self.open_check_url(&url, cx),
             ReviewAction::RerunCheckJob(job_id) => self.model.ask_rerun(job_id),
             ReviewAction::ConfirmRerunCheckJob => self.rerun_check_job(cx),

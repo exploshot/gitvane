@@ -284,20 +284,14 @@ fn check_actions(
                 review_check_open_log_id(index),
                 copy::REVIEW_CHECK_OPEN_LOG,
                 true,
-                action_click(
-                    on_action,
-                    ReviewAction::OpenCheck { job_id: job_id.clone(), at_error: false },
-                ),
+                action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
             )
             .into_any_element(),
             text_action(
                 review_check_jump_id(index),
                 copy::REVIEW_CHECK_JUMP_TO_ERROR,
                 true,
-                action_click(
-                    on_action,
-                    ReviewAction::OpenCheck { job_id: job_id.clone(), at_error: true },
-                ),
+                action_click(on_action, ReviewAction::JumpToCheckError(job_id.clone())),
             )
             .into_any_element(),
         ]
@@ -357,12 +351,14 @@ fn check_row(
     on_action: &ReviewHandler,
 ) -> AnyElement {
     let failed = check.state == ReviewCheckState::Failed;
+    let name = div().flex_1().min_w_0().truncate().child(check.name.clone());
+    let name = if failed { name.text_color(rgb(theme::palette().danger)) } else { name };
     let head = div()
         .flex()
         .items_center()
         .gap_2()
         .child(check_badge(check.state))
-        .child(div().flex_1().min_w_0().truncate().child(check.name.clone()))
+        .child(name)
         .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
         .children(check.workflow.clone().map(meta_text))
         .children(check.duration.label().map(meta_text));
@@ -371,10 +367,7 @@ fn check_row(
             head,
             review_check_id(index),
             true,
-            action_click(
-                on_action,
-                ReviewAction::OpenCheck { job_id: job_id.clone(), at_error: false },
-            ),
+            action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
         )
         .into_any_element(),
         _ => head.into_any_element(),
@@ -393,7 +386,7 @@ fn check_row(
             Box::new(action_click(on_action, ReviewAction::CancelRerunCheckJob)),
         )
     });
-    let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1() };
+    let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1().px_3() };
     row.child(head)
         .children(check_bar_row(index, check))
         .children(check.failure_excerpt.clone().filter(|_| failed).map(failure_excerpt))

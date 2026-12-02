@@ -29,9 +29,10 @@ use crate::model::{
     ReviewThreadsStatus, ReviewVerdict, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, DraftEditor, ThreadAction, ThreadFace, centre_tab, changed_file_row,
-    disabled_radio_row, draft_editor, empty_state, icon_empty_state, ownership_section,
-    plain_comment_body, radio_row, tab_track, thread_header,
+    CentreTabView, DraftEditor, ThreadAction, ThreadFace, callout, centre_tab_pilled,
+    changed_file_row, disabled_radio_row, draft_editor, empty_state, icon_empty_state,
+    order_circle, ownership_section, plain_comment_body, radio_row, section_caption, side_card,
+    tab_track, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler, VerdictControl};
 use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
@@ -107,7 +108,7 @@ fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let tabs = ReviewSideTab::ORDERED
         .iter()
         .map(|tab| {
-            centre_tab(
+            centre_tab_pilled(
                 &tab_view(*tab, props),
                 action_click(on_action, ReviewAction::SelectSideTab(*tab)),
             )
@@ -146,7 +147,6 @@ fn thread_card(
     ui: &ThreadUi,
     on_action: &ReviewHandler,
 ) -> Div {
-    let palette = theme::palette();
     let on_thread: ThreadAction = {
         let handler = on_action.clone();
         Rc::new(move |intent, cx| handler(ReviewAction::Thread(intent), cx))
@@ -159,14 +159,10 @@ fn thread_card(
         display: &display,
         on_intent: Some(&on_thread),
     };
-    v_flex()
+    side_card()
         .gap_2()
         .p_2()
         .min_h(px(theme::REVIEW_THREAD_MIN_HEIGHT_PX))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .rounded(px(theme::SURFACE_RADIUS_PX))
-        .bg(rgb(palette.surface))
         .child(thread_location(index, thread, on_action))
         .children(face.comments())
 }
@@ -190,8 +186,9 @@ fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyEle
     }
     grouped_threads(props.threads)
         .flat_map(|group| {
-            let header = group_header(copy::thread_state_title(group.state), group.members.len())
-                .into_any_element();
+            let header =
+                section_caption(copy::thread_state_title(group.state), Some(group.members.len()))
+                    .into_any_element();
             let rows = group.members.into_iter().map(|(index, thread)| {
                 if props.thread_ui.is_open(thread, index) {
                     thread_card(index, thread, props.thread_ui, on_action).into_any_element()
@@ -396,16 +393,16 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
 }
 
 fn intent_section(intent: &ReviewIntent) -> Div {
-    v_flex()
-        .gap_1()
-        .child(section_title(copy::REVIEW_ANALYSIS_INTENT))
-        .child(
-            div()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(SharedString::from(intent.intent.clone())),
-        )
-        .child(div().text_sm().child(SharedString::from(intent.summary.clone())))
-        .children(intent.confidence.map(|percent| meta_text(copy::review_confidence(percent))))
+    v_flex().gap_1().child(section_caption(copy::REVIEW_ANALYSIS_INTENT, None)).child(
+        callout()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(SharedString::from(intent.intent.clone())),
+            )
+            .child(muted_text(SharedString::from(intent.summary.clone())))
+            .children(intent.confidence.map(|percent| meta_text(copy::review_confidence(percent)))),
+    )
 }
 
 fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
@@ -447,35 +444,33 @@ fn group_card(
     on_action: &ReviewHandler,
 ) -> Div {
     let palette = theme::palette();
-    let header = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .child(badge(group.order.to_string(), BadgeTone::Info))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(SharedString::from(group.title.clone())),
-                )
-                .child(meta_text(copy::changed_files(group.paths.len()))),
-        )
-        .child(meta_text(SharedString::from(group.why.clone())));
-    v_flex()
+    let header = div().flex().items_start().gap_2().child(order_circle(group.order)).child(
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(SharedString::from(group.title.clone())),
+                    )
+                    .child(meta_text(copy::changed_files(group.paths.len()))),
+            )
+            .child(meta_text(SharedString::from(group.why.clone()))),
+    );
+    side_card()
         .gap_2()
         .p_2()
-        .border_1()
-        .border_color(rgb(if selected { palette.accent } else { palette.border }))
-        .rounded(px(theme::SURFACE_RADIUS_PX))
-        .bg(rgb(palette.surface))
+        .when(selected, |card| card.border_color(rgb(palette.accent)))
         .child(pressable(
             header,
             review_group_id(index),
@@ -493,7 +488,7 @@ fn groups_section(
     (!intent.groups.is_empty()).then(|| {
         v_flex()
             .gap_2()
-            .child(group_header(copy::REVIEW_ANALYSIS_GROUPS, intent.groups.len()))
+            .child(section_caption(copy::REVIEW_ANALYSIS_GROUPS, Some(intent.groups.len())))
             .children(intent.visible_groups().iter().enumerate().map(|(index, group)| {
                 let selected = intent.selected_group() == Some(index);
                 group_card(index, group, selected, props, on_action)
@@ -544,7 +539,7 @@ fn stack_section(stack: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Di
             return Some(
                 v_flex()
                     .gap_1()
-                    .child(group_header(copy::REVIEW_STACK_TITLE, layers.len()))
+                    .child(section_caption(copy::REVIEW_STACK_TITLE, Some(layers.len())))
                     .children(
                         layers
                             .iter()
@@ -633,21 +628,14 @@ fn pending_card(
         && props.pending_controls.recovery.is_none()
         && props.pending_edit.is_none();
     let editing = props.pending_edit.as_ref().filter(|edit| edit.index == index);
-    let card = v_flex()
-        .gap_2()
-        .p_2()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
-        .rounded(px(theme::SURFACE_RADIUS_PX))
-        .bg(rgb(theme::palette().surface))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().min_w_0().truncate().child(row.location.clone()))
-                .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
-        );
+    let card = side_card().gap_2().p_2().child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().truncate().child(row.location.clone()))
+            .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
+    );
     match editing {
         Some(edit) => {
             card.child(pending_editor(index, edit, props.pending_controls.busy, on_action))

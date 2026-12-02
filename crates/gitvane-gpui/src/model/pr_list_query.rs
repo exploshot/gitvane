@@ -932,10 +932,14 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
         TermKey::Assignee => Some(person_adornment(
             value,
             rows.iter()
-                .filter_map(|row| row.detail.assignees.as_ref())
-                .flatten()
-                .find(|assignee| assignee.login.to_lowercase() == value)
-                .and_then(|assignee| assignee.avatar.clone()),
+                .find_map(|row| {
+                    row.facts
+                        .assignees
+                        .iter()
+                        .zip(row.detail.assignees.iter().flatten())
+                        .find(|(login, _)| login.as_str() == value)
+                })
+                .and_then(|(_, assignee)| assignee.avatar.clone()),
         )),
         TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),
         TermKey::Label => rows

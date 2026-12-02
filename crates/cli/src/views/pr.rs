@@ -332,13 +332,13 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
         listed(display.assignees.as_deref(), |assignee| {
             with_detail(sanitize(&assignee.login), assignee.avatar_url.as_deref())
         }),
-        match gitvane_core::pull_requests::stack_label(
-            display.stack_name.as_deref().map(sanitize).as_deref(),
-            display.stack_position,
-        ) {
-            Some(label) => label,
-            None => UNAVAILABLE.to_owned(),
-        },
+        available(
+            gitvane_core::pull_requests::stack_label(
+                display.stack_name.as_deref(),
+                display.stack_position,
+            )
+            .as_deref(),
+        ),
     ];
     SHOW_FIELDS
         .iter()

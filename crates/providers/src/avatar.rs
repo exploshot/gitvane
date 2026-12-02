@@ -133,14 +133,10 @@ impl AvatarFetcher {
             }
             Err(DownloadError::Transport(error)) => return Err(error),
         };
-        let (format, bytes) = (downloaded.format, downloaded.bytes);
-        let scaled = tokio::task::spawn_blocking(move || downscale(&bytes, format, max_edge))
+        let bytes = downloaded.bytes;
+        tokio::task::spawn_blocking(move || downscale(&bytes, max_edge))
             .await
-            .map_err(|_| failure("avatar decoding worker failed"))?;
-        Ok(match scaled {
-            Some(png_bytes) => AvatarFetch::Image(AvatarImage { png_bytes }),
-            None => AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage),
-        })
+            .map_err(|_| failure("avatar decoding worker failed"))?
     }
 }
 
@@ -185,11 +181,21 @@ fn permitted_url(raw: &str, hosts: &AvatarHosts) -> std::result::Result<Url, Ava
     Ok(url)
 }
 
-fn downscale(bytes: &[u8], format: ImageFormat, max_edge: u32) -> Option<Vec<u8>> {
-    if !valid(bytes, format) {
-        return None;
+fn downscale(bytes: &[u8], max_edge: u32) -> Result<AvatarFetch> {
+    let Some(format) = sniffed_format(bytes) else {
+        return Ok(AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage));
+    };
+    let Ok((width, height)) =
+        ImageReader::with_format(Cursor::new(bytes), format).into_dimensions()
+    else {
+        return Ok(AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage));
+    };
+    if !(1..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {
+        return Ok(AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage));
     }
-    let decoded = ImageReader::with_format(Cursor::new(bytes), format).decode().ok()?;
+    let Ok(decoded) = ImageReader::with_format(Cursor::new(bytes), format).decode() else {
+        return Ok(AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage));
+    };
     let fitted = if decoded.width().max(decoded.height()) > max_edge {
         decoded.thumbnail(max_edge, max_edge)
     } else {
@@ -199,19 +205,15 @@ fn downscale(bytes: &[u8], format: ImageFormat, max_edge: u32) -> Option<Vec<u8>
     let mut png_bytes = Vec::new();
     PngEncoder::new(&mut png_bytes)
         .write_image(rgba.as_raw(), rgba.width(), rgba.height(), ExtendedColorType::Rgba8)
-        .ok()?;
-    Some(png_bytes)
+        .map_err(|_| failure("avatar encoding failed"))?;
+    Ok(AvatarFetch::Image(AvatarImage { png_bytes }))
 }
 
-fn valid(bytes: &[u8], format: ImageFormat) -> bool {
-    if image::guess_format(bytes).is_ok_and(|guessed| guessed == format) {
-        return ImageReader::with_format(Cursor::new(bytes), format).into_dimensions().is_ok_and(
-            |(width, height)| {
-                (1..=MAX_DIMENSION).contains(&width) && (1..=MAX_DIMENSION).contains(&height)
-            },
-        );
+fn sniffed_format(bytes: &[u8]) -> Option<ImageFormat> {
+    match image::guess_format(bytes) {
+        Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg)) => Some(format),
+        Ok(_) | Err(_) => None,
     }
-    false
 }
 
 fn failure(detail: &str) -> Error {

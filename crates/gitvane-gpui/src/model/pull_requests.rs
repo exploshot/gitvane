@@ -18,6 +18,7 @@ use shared_types::pull_request_ipc::{
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::model::TooltipCard;
+use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{RowFacts, has_reviewed};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
@@ -250,6 +251,7 @@ pub struct PullRequestRowView {
     pub reference: String,
     pub pills: Vec<PillView>,
     pub author: Option<String>,
+    pub author_picture: Option<AvatarSource>,
     pub account: Option<String>,
     pub account_unavailable: bool,
     pub updated: Option<String>,
@@ -528,6 +530,11 @@ pub(super) fn row_view(
         reference: format!("{} #{}", inbox.repository_full_path, row.number),
         pills: pills(row),
         author: Some(author_text(inbox.pull_request.author.as_deref())),
+        author_picture: inbox
+            .pull_request
+            .author
+            .as_deref()
+            .and_then(|author| login_picture(&origin, author)),
         account,
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),

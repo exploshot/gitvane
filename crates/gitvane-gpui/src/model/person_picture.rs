@@ -3,9 +3,11 @@ use shared_types::provider::ProviderKind;
 
 use crate::atoms::AvatarSource;
 
+const GITHUB_HOST: &str = "github.com";
 const GITHUB_NOREPLY_DOMAIN: &str = "users.noreply.github.com";
 const GITHUB_WEB_URL: &str = "https://github.com";
 const GITHUB_AVATAR_USER_URL: &str = "https://avatars.githubusercontent.com/u/";
+const GITHUB_AVATAR_LOGIN_URL: &str = "https://avatars.githubusercontent.com/";
 const NOREPLY_ID_SEPARATOR: char = '+';
 
 pub fn noreply_picture(email: &str) -> Option<AvatarSource> {
@@ -19,4 +21,16 @@ pub fn noreply_picture(email: &str) -> Option<AvatarSource> {
         url: format!("{GITHUB_AVATAR_USER_URL}{id}"),
         origin: AvatarOrigin::for_connection(ProviderKind::GitHub, GITHUB_WEB_URL),
     })
+}
+
+pub fn login_picture(origin: &AvatarOrigin, login: &str) -> Option<AvatarSource> {
+    match origin {
+        AvatarOrigin::Permitted(hosts) if hosts.connection_host() == GITHUB_HOST => {
+            Some(AvatarSource {
+                url: format!("{GITHUB_AVATAR_LOGIN_URL}{login}"),
+                origin: origin.clone(),
+            })
+        }
+        AvatarOrigin::Permitted(_) | AvatarOrigin::Unavailable(_) => None,
+    }
 }

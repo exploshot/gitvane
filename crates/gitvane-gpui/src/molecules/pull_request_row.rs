@@ -8,7 +8,9 @@ use gpui::{
 
 use shared_types::pr_query::PrQueryState;
 
-use crate::atoms::{BadgeTone, IconName, TooltipExt, avatar, badge, icon, meta_text, status_dot};
+use crate::atoms::{
+    AvatarSource, BadgeTone, IconName, TooltipExt, avatar, badge, icon, meta_text, status_dot,
+};
 use crate::copy;
 use crate::element_ids::{
     pull_request_author_id, pull_request_ci_id, pull_request_row_id, pull_request_row_selector,
@@ -78,9 +80,9 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
     items.extend(
         options.shows_repository.then(|| meta_text(row.repository.clone()).into_any_element()),
     );
-    items.extend(
-        row.author.as_deref().map(|author| author_chip(&row.key, author).into_any_element()),
-    );
+    items.extend(row.author.as_deref().map(|author| {
+        author_chip(&row.key, author, row.author_picture.clone()).into_any_element()
+    }));
     items.extend(row.account.clone().map(|account| meta_text(account).into_any_element()));
     items.extend(row.detail.created.clone().map(|created| meta_text(created).into_any_element()));
     items.extend(row.updated.as_deref().filter(|_| options.shows_updated).map(|updated| {
@@ -182,13 +184,17 @@ pub fn pull_request_row(
     }
 }
 
-pub fn author_chip(key: &str, author: &str) -> Stateful<Div> {
+pub fn author_chip(key: &str, author: &str, picture: Option<AvatarSource>) -> Stateful<Div> {
     div()
         .id(pull_request_author_id(key))
         .card_hint(TooltipCard::titled(author.to_owned()))
         .flex()
         .items_center()
         .gap_1()
-        .child(avatar(initials(author), theme::ISSUE_AVATAR_PX).login(author.to_owned()))
+        .child(
+            avatar(initials(author), theme::ISSUE_AVATAR_PX)
+                .image(picture)
+                .login(author.to_owned()),
+        )
         .child(meta_text(author.to_owned()))
 }

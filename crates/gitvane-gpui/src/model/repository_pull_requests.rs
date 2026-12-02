@@ -20,6 +20,7 @@ use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::menu_highlight::HighlightStep;
+use super::person_picture::login_picture;
 use super::pr_list_query::{
     FacetKey, FacetOption, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey, splice_token,
     suggestions,
@@ -110,6 +111,10 @@ fn linked_row(
         reference: format!("{} #{number}", repository.full_path),
         pills: [requested, draft, decision, ci, size].into_iter().flatten().collect(),
         author: Some(author_text(pull_request.author.as_deref())),
+        author_picture: pull_request
+            .author
+            .as_deref()
+            .and_then(|author| login_picture(origin, author)),
         account: None,
         account_unavailable: false,
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),

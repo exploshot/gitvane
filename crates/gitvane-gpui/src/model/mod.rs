@@ -370,7 +370,7 @@ pub use pr_list_query::{
     QueryChip, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion, TermKey, TokenFix,
     Validity, open_only_query, suggestions,
 };
-pub use pr_saved_views::{AccountViews, ViewChipView};
+pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};

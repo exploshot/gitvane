@@ -24,7 +24,7 @@ use super::pr_list_query::{
     FacetKey, FacetOption, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey, splice_token,
     suggestions,
 };
-use super::pr_saved_views::{AccountViews, PrSavedViews, ViewChipView};
+use super::pr_saved_views::{AccountViews, PrSavedViews, ViewChipView, ViewScope};
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
@@ -310,7 +310,7 @@ pub enum RepositoryPullRequestsAction {
     ReplaceToken { span: Range<usize>, original: String, fix: String },
     RemoveTerm { span: Range<usize>, original: String },
     SetQuery(String),
-    SelectView(String, Option<PullRequestStateFilter>),
+    SelectView(String, ViewScope),
     SetFacetMenu(Option<PrFacet>),
     ToggleFacet(FacetKey, String),
     Preview(PreviewSide, PreviewAction),
@@ -448,11 +448,11 @@ impl RepositoryPullRequestsModel {
         self.refresh_facet();
     }
 
-    pub fn select_view(&mut self, query: String, state: Option<PullRequestStateFilter>) -> bool {
+    pub fn select_view(&mut self, query: String, scope: ViewScope) -> bool {
         self.set_query(query);
-        match state {
-            Some(state) => self.set_state_filter(state),
-            None => false,
+        match scope {
+            ViewScope::KeepSegment => false,
+            ViewScope::Set(state) => self.set_state_filter(state),
         }
     }
 

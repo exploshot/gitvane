@@ -219,13 +219,16 @@ pub const PR_FACET_SORT_SIZE: &str = "Largest diff";
 pub const PR_FACET_EDIT_REFUSED: &str =
     "This filter is too long to edit from the menu; edit it in the query box.";
 
-pub const PR_BUILT_IN_VIEWS: [(&str, &str, Option<&str>); 5] = [
-    ("Review requested", "review-requested:@me", Some("open")),
-    ("Mine", "author:@me", Some("open")),
-    ("Drafts", "is:draft", Some("open")),
-    ("Failing CI", "ci:failure", Some("open")),
-    ("All", "", None),
-];
+pub const PR_VIEW_REVIEW_REQUESTED_NAME: &str = "Review requested";
+pub const PR_VIEW_REVIEW_REQUESTED_QUERY: &str = "review-requested:@me";
+pub const PR_VIEW_MINE_NAME: &str = "Mine";
+pub const PR_VIEW_MINE_QUERY: &str = "author:@me";
+pub const PR_VIEW_DRAFTS_NAME: &str = "Drafts";
+pub const PR_VIEW_DRAFTS_QUERY: &str = "is:draft";
+pub const PR_VIEW_FAILING_CI_NAME: &str = "Failing CI";
+pub const PR_VIEW_FAILING_CI_QUERY: &str = "ci:failure";
+pub const PR_VIEW_ALL_NAME: &str = "All";
+pub const PR_VIEW_ALL_QUERY: &str = "";
 pub const PR_VIEW_SAVE: &str = "+ Save view";
 pub const PR_VIEW_REMOVE: &str = "\u{d7}";
 pub const PR_VIEW_REFUSED_PREFIX: &str = "A saved view cannot hold this qualifier: ";

@@ -21,6 +21,57 @@ pub struct AccountViews {
     pub views: Vec<SavedPrViewDto>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewScope {
+    KeepSegment,
+    Set(PullRequestStateFilter),
+}
+
+impl ViewScope {
+    pub fn segment(self, active: PullRequestStateFilter) -> PullRequestStateFilter {
+        match self {
+            Self::KeepSegment => active,
+            Self::Set(state) => state,
+        }
+    }
+}
+
+struct BuiltInView {
+    name: &'static str,
+    query: &'static str,
+    scope: ViewScope,
+}
+
+const OPEN_SCOPE: ViewScope = ViewScope::Set(PullRequestStateFilter::Open);
+
+const BUILT_IN_VIEWS: [BuiltInView; 5] = [
+    BuiltInView {
+        name: copy::PR_VIEW_REVIEW_REQUESTED_NAME,
+        query: copy::PR_VIEW_REVIEW_REQUESTED_QUERY,
+        scope: OPEN_SCOPE,
+    },
+    BuiltInView {
+        name: copy::PR_VIEW_MINE_NAME,
+        query: copy::PR_VIEW_MINE_QUERY,
+        scope: OPEN_SCOPE,
+    },
+    BuiltInView {
+        name: copy::PR_VIEW_DRAFTS_NAME,
+        query: copy::PR_VIEW_DRAFTS_QUERY,
+        scope: OPEN_SCOPE,
+    },
+    BuiltInView {
+        name: copy::PR_VIEW_FAILING_CI_NAME,
+        query: copy::PR_VIEW_FAILING_CI_QUERY,
+        scope: OPEN_SCOPE,
+    },
+    BuiltInView {
+        name: copy::PR_VIEW_ALL_NAME,
+        query: copy::PR_VIEW_ALL_QUERY,
+        scope: ViewScope::KeepSegment,
+    },
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewChipView {
     pub id: Option<String>,
@@ -28,7 +79,7 @@ pub struct ViewChipView {
     pub query: String,
     pub count: Option<String>,
     pub active: bool,
-    pub state: Option<PullRequestStateFilter>,
+    pub scope: ViewScope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,22 +157,27 @@ impl PrSavedViews {
 
     pub fn chips(&self, active_query: &str) -> Vec<ViewChipView> {
         let active = active_query.trim();
-        let built_in = copy::PR_BUILT_IN_VIEWS.iter().map(|(name, query, state)| {
-            (None, (*name).to_owned(), (*query).to_owned(), state.and_then(built_in_state))
-        });
+        let built_in = BUILT_IN_VIEWS
+            .iter()
+            .map(|view| (None, view.name.to_owned(), view.query.to_owned(), view.scope));
         let custom = self.custom.iter().map(|view| {
-            (Some(view.id.clone()), bounded_name(&view.name), view.query.clone(), None)
+            (
+                Some(view.id.clone()),
+                bounded_name(&view.name),
+                view.query.clone(),
+                ViewScope::KeepSegment,
+            )
         });
         built_in
             .chain(custom)
             .enumerate()
-            .map(|(index, (id, name, query, state))| ViewChipView {
+            .map(|(index, (id, name, query, scope))| ViewChipView {
                 id,
                 name,
                 count: self.counts.get(index).cloned().flatten(),
                 active: query == active,
                 query,
-                state,
+                scope,
             })
             .collect()
     }
@@ -131,17 +187,12 @@ impl PrSavedViews {
         active: PullRequestStateFilter,
         loaded: &[(PullRequestStateFilter, &LinkedView)],
     ) {
-        let built_in = copy::PR_BUILT_IN_VIEWS
-            .iter()
-            .map(|(_, query, state)| (*query, state.and_then(built_in_state)));
-        let custom = self.custom.iter().map(|view| (view.query.as_str(), None));
+        let built_in = BUILT_IN_VIEWS.iter().map(|view| (view.query, view.scope));
+        let custom = self.custom.iter().map(|view| (view.query.as_str(), ViewScope::KeepSegment));
         self.counts = built_in
             .chain(custom)
-            .map(|(query, state)| {
-                let scope = match state {
-                    Some(fixed) => fixed,
-                    None => active,
-                };
+            .map(|(query, view_scope)| {
+                let scope = view_scope.segment(active);
                 let parsed = PrListQuery::parse(query);
                 loaded.iter().find(|(loaded_state, _)| *loaded_state == scope).map(|(_, source)| {
                     let count = source.rows.iter().filter(|row| parsed.admits(row)).count();
@@ -149,15 +200,6 @@ impl PrSavedViews {
                 })
             })
             .collect();
-    }
-}
-
-fn built_in_state(token: &str) -> Option<PullRequestStateFilter> {
-    match token {
-        IS_OPEN => Some(PullRequestStateFilter::Open),
-        IS_CLOSED => Some(PullRequestStateFilter::Closed),
-        IS_MERGED => Some(PullRequestStateFilter::Merged),
-        _ => None,
     }
 }
 

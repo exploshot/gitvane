@@ -439,7 +439,7 @@ pub fn pr_view_bar(
         model.view_chips().into_iter().enumerate().map(|(index, chip)| {
             let select = action_click(
                 on_action,
-                RepositoryPullRequestsAction::SelectView(chip.query, chip.state),
+                RepositoryPullRequestsAction::SelectView(chip.query, chip.scope),
             );
             let label = div()
                 .flex()

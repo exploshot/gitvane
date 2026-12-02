@@ -16,6 +16,7 @@ const STATS_TOOLTIP_ID: &str = "changed-file-stats-tooltip";
 fn meta(text: String, color: u32) -> gpui::Div {
     div()
         .flex_none()
+        .font_features(theme::tabular_figures())
         .text_size(px(theme::FILE_META_TEXT_PX))
         .text_color(rgb(color))
         .child(SharedString::from(text))
@@ -126,7 +127,14 @@ pub fn changed_file_row(
                     .debug_selector(|| CHANGED_FILE_STATUS_SELECTOR.to_owned())
                     .child(status_code(file.status)),
             )
-            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(theme::MONO_FONT_FAMILY)
+                    .child(label),
+            )
             .children(trailing_slot(file, reveal, &row_id)),
         row_id,
         true,

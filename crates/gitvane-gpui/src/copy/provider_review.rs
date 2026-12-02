@@ -20,8 +20,11 @@ pub fn review_folder_progress(reviewed: usize, total: usize) -> String {
     format!("{reviewed}/{total}")
 }
 
-pub fn review_tree_progress(reviewed: usize, total: usize) -> String {
-    format!("{reviewed} of {total}")
+pub fn review_tree_progress(loaded: usize, total: Option<u64>) -> String {
+    match total {
+        Some(total) => format!("{loaded} of {total}"),
+        None => loaded.to_string(),
+    }
 }
 
 pub fn review_status_with_progress(counts: &str, reviewed: usize, total: usize) -> String {

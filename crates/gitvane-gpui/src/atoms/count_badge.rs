@@ -1,10 +1,8 @@
 use gpui::prelude::*;
-use gpui::{Div, Rgba, SharedString, div, px, rgb, rgba};
+use gpui::{Div, Hsla, Rgba, SharedString, div, px, rgb, transparent_black};
 
 use super::BadgeTone;
 use crate::theme;
-
-const TRANSPARENT_BORDER: u32 = 0;
 
 #[derive(Clone, Copy)]
 pub enum CountStyle {
@@ -34,7 +32,7 @@ pub fn count_pill(count: impl Into<SharedString>, style: CountStyle) -> Div {
         }
         CountStyle::Tone(tone) => ringed(
             badge,
-            rgba(TRANSPARENT_BORDER),
+            transparent_black(),
             theme::tint(tone.color(), theme::COUNT_BADGE_TONE_BG_PERCENT).rgba(),
             tone.color(),
         ),
@@ -42,7 +40,7 @@ pub fn count_pill(count: impl Into<SharedString>, style: CountStyle) -> Div {
     badge.child(count.into())
 }
 
-fn ringed(badge: Div, border: Rgba, background: Rgba, text: u32) -> Div {
+fn ringed(badge: Div, border: impl Into<Hsla>, background: Rgba, text: u32) -> Div {
     badge
         .border_1()
         .border_color(border)

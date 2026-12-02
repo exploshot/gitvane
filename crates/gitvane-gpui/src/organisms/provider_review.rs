@@ -546,7 +546,7 @@ fn tree_header(props: &ReviewWorkspace<'_>) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(copy::REVIEW_TAB_FILES),
         )
-        .child(meta_text(copy::review_tree_progress(props.reviewed_count, props.file_count)))
+        .child(meta_text(copy::review_tree_progress(props.file_count, props.file_total)))
 }
 
 fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {

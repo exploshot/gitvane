@@ -1720,6 +1720,29 @@ pub struct AdapterPageSource<'a> {
 }
 
 pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
+const MAX_CONFLICT_DETAIL_RETRY_SECONDS: i64 = 900;
+const CONFLICT_RETRY_BACKOFF_FACTOR: i64 = 2;
+
+pub fn next_conflict_retry_seconds(previous_seconds: Option<i64>) -> i64 {
+    match previous_seconds {
+        Some(previous) => previous
+            .saturating_mul(CONFLICT_RETRY_BACKOFF_FACTOR)
+            .clamp(CONFLICT_DETAIL_RETRY_SECONDS, MAX_CONFLICT_DETAIL_RETRY_SECONDS),
+        None => CONFLICT_DETAIL_RETRY_SECONDS,
+    }
+}
+
+fn next_conflict_retry_deadline(
+    now: i64,
+    previous: Option<&store::PullRequestRecord>,
+) -> Result<i64, Error> {
+    let previous_seconds = previous.and_then(|record| {
+        record.facts.conflict_retry_after.map(|after| after.saturating_sub(record.fetched_at))
+    });
+    now.checked_add(next_conflict_retry_seconds(previous_seconds))
+        .ok_or_else(|| Error::Validation { reason: CONFLICT_RETRY_TIME_INVALID.to_owned() })
+}
+
 const CONFLICT_RETRY_TIME_INVALID: &str = "conflict detail retry time overflowed";
 const PAGE_ERROR_LOCK_FAILED: &str = "pull request page error lock failed";
 const PULL_REQUEST_NUMBER_OUT_OF_RANGE: &str = "pull request number exceeds the store range";
@@ -1884,13 +1907,10 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                         item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
                         item.facts.conflict_retry_after = match conflict {
                             Some(_) => None,
-                            None => {
-                                Some(now.checked_add(CONFLICT_DETAIL_RETRY_SECONDS).ok_or_else(
-                                    || Error::Validation {
-                                        reason: CONFLICT_RETRY_TIME_INVALID.to_owned(),
-                                    },
-                                )?)
-                            }
+                            None => Some(next_conflict_retry_deadline(
+                                now,
+                                cached.as_ref().filter(|_| cached_target_matches),
+                            )?),
                         };
                     }
                     let cached_head = cached
@@ -1965,26 +1985,23 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             number,
                         )
                         .await?;
-                    let cached_retry = cached
-                        .as_ref()
-                        .filter(|record| {
-                            record.base_oid.as_ref().map(store::CommitOid::as_str)
-                                == item.base_oid.as_deref()
-                                && record.head_oid.as_str() == item.head_oid
-                                && record
-                                    .facts
-                                    .conflict_attempt_head_oid
-                                    .as_ref()
-                                    .map(store::CommitOid::as_str)
-                                    == Some(item.head_oid.as_str())
-                        })
-                        .and_then(|record| record.facts.conflict_retry_after);
+                    let cached_attempt = cached.as_ref().filter(|record| {
+                        record.base_oid.as_ref().map(store::CommitOid::as_str)
+                            == item.base_oid.as_deref()
+                            && record.head_oid.as_str() == item.head_oid
+                            && record
+                                .facts
+                                .conflict_attempt_head_oid
+                                .as_ref()
+                                .map(store::CommitOid::as_str)
+                                == Some(item.head_oid.as_str())
+                    });
+                    let cached_retry =
+                        cached_attempt.and_then(|record| record.facts.conflict_retry_after);
                     item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
                     item.facts.conflict_retry_after = Some(match cached_retry {
                         Some(retry_after) if retry_after > now => retry_after,
-                        _ => now.checked_add(CONFLICT_DETAIL_RETRY_SECONDS).ok_or_else(|| {
-                            Error::Validation { reason: CONFLICT_RETRY_TIME_INVALID.to_owned() }
-                        })?,
+                        _ => next_conflict_retry_deadline(now, cached_attempt)?,
                     });
                 }
             }
@@ -2183,6 +2200,20 @@ pub async fn sync_pull_requests_for_adapter_full(
     repository: &ProviderRepository,
     clock: &dyn Clock,
 ) -> Result<PrSyncSummary, Error> {
+    sync_pull_requests_for_adapter_refreshing_facts(
+        store, adapter, account, repository, clock, true,
+    )
+    .await
+}
+
+pub async fn sync_pull_requests_for_adapter_refreshing_facts(
+    store: &store::SqlStore,
+    adapter: &Adapter,
+    account: &ProviderAccount,
+    repository: &ProviderRepository,
+    clock: &dyn Clock,
+    full_refresh: bool,
+) -> Result<PrSyncSummary, Error> {
     let identity = repository_identity(adapter.scope(), repository)?;
     if !adapter.capabilities().supports(Capability::ChangeRequestSync) {
         return Ok(PrSyncSummary::Unsupported);
@@ -2200,7 +2231,11 @@ pub async fn sync_pull_requests_for_adapter_full(
         refresh_viewer_teams(store, &scope.provider_account_id, &source, clock.unix_seconds()?)
             .await?;
     let counting = CountingPageSource::new(&source, None);
-    let state = pull_request_sync::sync_pull_requests_full(store, &scope, &counting, clock).await?;
+    let state = if full_refresh {
+        pull_request_sync::sync_pull_requests_full(store, &scope, &counting, clock).await?
+    } else {
+        pull_request_sync::sync_pull_requests(store, &scope, &counting, clock).await?
+    };
     let (pages_walked, skipped) = counting.totals();
     Ok(sync_pull_requests_impl(&scope, &state, pages_walked, skipped, team_membership))
 }

@@ -8,8 +8,8 @@ use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
     EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window, canvas,
-    point, px,
+    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, WeakEntity,
+    Window, canvas, point, px,
 };
 use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
@@ -101,6 +101,7 @@ pub struct ReviewView {
     side: SplitLayout,
     drag: Option<SplitDrag>,
     autoscroll_at: Option<Instant>,
+    escape_watch: Option<Subscription>,
     loading: bool,
     linked: Option<LinkedRepository>,
     credential_pending: bool,
@@ -158,6 +159,7 @@ impl ReviewView {
             side: SplitLayout::new(SplitSide::ReviewSide),
             drag: None,
             autoscroll_at: None,
+            escape_watch: None,
             loading: false,
             linked: None,
             credential_pending: false,
@@ -345,8 +347,12 @@ impl ReviewView {
                 let target = self.model.diff_mut().activate_range(anchor);
                 self.compose(target, ComposerSurface::Diff, cx);
             }
-            RangeGesture::Clear => self.cancel_draft_composer(),
+            RangeGesture::Clear => {
+                self.autoscroll_at = None;
+                self.cancel_draft_composer();
+            }
         }
+        self.sync_escape_watch(cx);
         cx.notify();
     }
 
@@ -1892,9 +1898,23 @@ impl ReviewView {
         }
     }
 
+    fn sync_escape_watch(&mut self, cx: &mut Context<Self>) {
+        if !self.model.diff().range_held() {
+            self.escape_watch = None;
+        } else if self.escape_watch.is_none() {
+            let view = cx.weak_entity();
+            self.escape_watch = Some(cx.intercept_keystrokes(move |event, _, cx| {
+                if let (KEY_ESCAPE, Some(view)) = (event.keystroke.key.as_str(), view.upgrade()) {
+                    view.update(cx, |view, cx| view.end_gesture(cx));
+                }
+            }));
+        }
+    }
+
     fn end_gesture(&mut self, cx: &mut Context<Self>) {
         self.autoscroll_at = None;
         self.model.diff_mut().abandon_range();
+        self.sync_escape_watch(cx);
         cx.notify();
     }
 
@@ -1931,6 +1951,7 @@ impl ReviewView {
             let row = self.range_row_at(position);
             let target = self.model.diff_mut().finish_range_at_row(row);
             self.model.diff_mut().abandon_range();
+            self.sync_escape_watch(cx);
             self.compose(target, ComposerSurface::Diff, cx);
         }
         cx.notify();
@@ -2549,11 +2570,6 @@ impl Render for ReviewView {
                 this.finish_pointer(event.position, cx);
             }),
         )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ESCAPE && this.model.diff().range_held() {
-                this.end_gesture(cx);
-            }
-        }))
         .children(self.model.diff().range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)

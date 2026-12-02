@@ -348,7 +348,19 @@ impl ReviewView {
         self.compose(target, cx);
     }
 
+    fn refuse_open_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.drafts.inline_edit().is_some();
+        if open {
+            let error = Error::Validation { reason: copy::REVIEW_DRAFT_EDIT_OPEN.to_owned() };
+            self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+        }
+        open
+    }
+
     fn compose(&mut self, target: Option<CommentTarget>, cx: &mut Context<Self>) {
+        if target.is_some() && self.refuse_open_edit(cx) {
+            return;
+        }
         if let Some(target) = target.filter(|_| self.drafts.can_comment()) {
             self.drafts.compose(target);
             self.model.form_mut().close();
@@ -398,8 +410,13 @@ impl ReviewView {
         let saving =
             self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
         self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, |view, outcome, cx| {
+            let added = view.drafts.composer().is_some();
             match view.drafts.finish_save(outcome) {
-                Ok(()) => view.model.diff_mut().clear_range(),
+                Ok(()) => {
+                    if added {
+                        view.model.diff_mut().clear_range();
+                    }
+                }
                 Err(error) => view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
             }
             view.drafts_changed();
@@ -1732,12 +1749,16 @@ impl ReviewView {
             ReviewAction::SetMode(mode) => self.set_mode(mode, cx),
             ReviewAction::DiffHunk { forward } => self.step_hunk(forward, cx),
             ReviewAction::OpenSubmit(verdict) => {
-                if self.model.verdict_block(verdict).is_none() {
+                if !self.refuse_open_edit(cx) && self.model.verdict_block(verdict).is_none() {
                     self.model.form_mut().open(verdict);
                     self.drafts_changed();
                 }
             }
-            ReviewAction::SubmitReview => self.submit(cx),
+            ReviewAction::SubmitReview => {
+                if !self.refuse_open_edit(cx) {
+                    self.submit(cx);
+                }
+            }
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
             ReviewAction::TypeBody(body) => self.type_body(body),
             ReviewAction::Thread(intent) => self.thread_intent(intent, cx),
@@ -1959,10 +1980,10 @@ impl Render for ReviewView {
         let target = self.model.target();
         let verdicts = ReviewVerdict::ALL
             .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
-        let pending_edit = self.drafts.inline_index().map(|index| PendingEdit {
+        let pending_edit = self.drafts.inline_edit().map(|(index, buffer, blocked)| PendingEdit {
             index,
-            buffer: self.drafts.inline_buffer(),
-            blocked: self.drafts.inline_block(),
+            buffer,
+            blocked,
         });
         let group_files: Vec<GroupFile<'_>> = self
             .analysis

@@ -58,7 +58,7 @@ pub struct ReviewSide<'a> {
     pub pending_controls: PendingControls,
     pub pending_edit: Option<PendingEdit<'a>>,
     pub verdicts: &'a [VerdictControl],
-    pub verdict: ReviewVerdict,
+    pub verdict: Option<ReviewVerdict>,
     pub analysis: Option<&'a ReviewIntent>,
     pub group_files: &'a [GroupFile<'a>],
     pub selected_file: Option<usize>,
@@ -572,6 +572,7 @@ fn pending_editor(
             .multiline(theme::REVIEW_PENDING_EDIT_HEIGHT_PX)
             .tab_navigates()
             .autofocus(true)
+            .readonly(busy)
             .invalid(edit.blocked.is_some()),
         )
         .child(
@@ -624,7 +625,9 @@ fn pending_card(
     props: &ReviewSide<'_>,
     on_action: &ReviewHandler,
 ) -> Div {
-    let enabled = !props.pending_controls.busy && props.pending_controls.recovery.is_none();
+    let enabled = !props.pending_controls.busy
+        && props.pending_controls.recovery.is_none()
+        && props.pending_edit.is_none();
     let editing = props.pending_edit.as_ref().filter(|edit| edit.index == index);
     let card = v_flex()
         .gap_2()
@@ -653,11 +656,8 @@ fn pending_card(
 fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
     let controls = &props.pending_controls;
-    let selected_block = props
-        .verdicts
-        .iter()
-        .find(|control| control.verdict == props.verdict)
-        .and_then(|control| control.blocked);
+    let submit = Rc::clone(on_action);
+    let verdict = props.verdict;
     let radios = props.verdicts.iter().map(|control| {
         let id = verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug());
         match control.blocked {
@@ -669,7 +669,7 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
                 id,
                 control.verdict.label(),
                 None,
-                control.verdict == props.verdict,
+                Some(control.verdict) == verdict,
                 Box::new(action_click(on_action, ReviewAction::SelectVerdict(control.verdict))),
             )
             .into_any_element(),
@@ -710,10 +710,16 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
                         ButtonKind::Primary,
                         REVIEW_SUBMIT_ID,
                         copy::REVIEW_SUBMIT_REVIEW,
-                        selected_block.is_none() && !controls.busy,
-                        action_click(on_action, ReviewAction::OpenSubmit(props.verdict)),
+                        verdict.is_some() && props.pending_edit.is_none() && !controls.busy,
+                        move |_, _, cx| {
+                            if let Some(verdict) = verdict {
+                                submit(ReviewAction::OpenSubmit(verdict), cx);
+                            }
+                        },
                     )
-                    .when_some(selected_block, |submit, reason| submit.hint(reason)),
+                    .when(props.pending_edit.is_some(), |submit_button| {
+                        submit_button.hint(copy::REVIEW_DRAFT_EDIT_OPEN)
+                    }),
                 ),
         )
 }

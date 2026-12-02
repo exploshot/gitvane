@@ -634,8 +634,11 @@ impl ProviderReviewModel {
         &mut self.form
     }
 
-    pub fn footer_verdict(&self) -> ReviewVerdict {
-        self.footer_verdict
+    pub fn footer_verdict(&self) -> Option<ReviewVerdict> {
+        let allowed = |verdict: &ReviewVerdict| self.verdict_block(*verdict).is_none();
+        Some(self.footer_verdict)
+            .filter(allowed)
+            .or_else(|| ReviewVerdict::ALL.into_iter().find(allowed))
     }
 
     pub fn set_footer_verdict(&mut self, verdict: ReviewVerdict) {

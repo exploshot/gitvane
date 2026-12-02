@@ -319,8 +319,7 @@ impl ReviewDrafts {
     pub fn save_refusal(&self) -> Option<&'static str> {
         let body = match (&self.composer, &self.inline) {
             (Some(composer), _) => composer.body.as_str(),
-            (None, Some(edit)) => edit.buffer.as_str(),
-            (None, None) => return None,
+            (None, edit) => edit.as_ref()?.buffer.as_str(),
         };
         if self.busy {
             Some(copy::REVIEW_DRAFT_BUSY)
@@ -376,17 +375,11 @@ impl ReviewDrafts {
         self.inline = Some(InlineEdit { id: comment.id.clone(), buffer: comment.body.clone() });
     }
 
-    pub fn inline_index(&self) -> Option<usize> {
+    pub fn inline_edit(&self) -> Option<(usize, &str, Option<&'static str>)> {
         let edit = self.inline.as_ref()?;
-        self.draft.as_ref()?.comments.iter().position(|comment| comment.id == edit.id)
-    }
-
-    pub fn inline_buffer(&self) -> &str {
-        self.inline.as_ref().map_or("", |edit| edit.buffer.as_str())
-    }
-
-    pub fn inline_block(&self) -> Option<&'static str> {
-        self.inline.as_ref().and_then(|edit| body_refusal(&edit.buffer))
+        let index =
+            self.draft.as_ref()?.comments.iter().position(|comment| comment.id == edit.id)?;
+        Some((index, edit.buffer.as_str(), body_refusal(&edit.buffer)))
     }
 
     pub fn set_inline_buffer(&mut self, buffer: String) {

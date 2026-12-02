@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, Role, SharedString, Stateful, div};
+use gpui::{Div, Role, SharedString, Stateful, div};
 
 use crate::atoms::{ActionHandler, action_click, count_badge, named, pressable, tab_pill};
 
@@ -29,7 +29,7 @@ pub fn filter_tabs<'a, T: Copy + 'a, A: Clone + 'static, L: Into<SharedString> +
                         .children(count.map(count_badge)),
                     is_selected(option),
                 ),
-                ElementId::from(id),
+                id,
                 true,
                 click,
             ),

@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::time::SystemTime;
 
 use gitvane_core::pull_request_sync::SyncProgress;
-use gitvane_core::repository_pull_requests::{FIRST_PAGE, RepositoryPullRequests};
+use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement, Styled, WeakEntity, Window,
@@ -225,19 +225,9 @@ impl RepositoryView {
         });
         let accounts = self.runtime.provider_accounts();
         let teams = self.runtime.viewer_teams();
-        let runtime = self.runtime.clone();
-        let work = async move {
-            let loaded = loading.await?;
-            let views = match &loaded {
-                RepositoryPullRequests::Linked(linked) => {
-                    runtime.pr_views(linked.repository.connection_id.clone()).await
-                }
-                _ => Ok(None),
-            };
-            Ok((loaded, accounts.await, now_seconds()?, views, teams.await))
-        };
+        let work = async move { Ok((loading.await?, accounts.await, now_seconds()?, teams.await)) };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
-            let applied = outcome.and_then(|(loaded, accounts, now, views, teams)| {
+            let applied = outcome.and_then(|(loaded, accounts, now, teams)| {
                 if view.repository_pull_requests.admits(generation) {
                     match teams {
                         Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
@@ -258,9 +248,7 @@ impl RepositoryView {
                         view.report_operation_error(copy::REPO_PR_VIEWER_UNAVAILABLE, error, cx);
                     }
                 }
-                let applied = view.repository_pull_requests.apply_loaded(generation, &loaded, now);
-                view.apply_pull_request_views(views, cx);
-                applied
+                view.repository_pull_requests.apply_loaded(generation, &loaded, now)
             });
             match applied {
                 Err(error) => {
@@ -270,6 +258,7 @@ impl RepositoryView {
                     }
                 }
                 Ok(()) => {
+                    view.reload_pull_request_views(cx);
                     view.sync_context_review(cx);
                     view.start_requested_preview(cx);
                     if auto_sync
@@ -300,12 +289,15 @@ impl RepositoryView {
     }
 
     fn reload_pull_request_views(&mut self, cx: &mut Context<Self>) {
-        let Some(connection_id) = self.repository_pull_requests.connection_id() else {
+        let Some((generation, connection_id)) = self.repository_pull_requests.views_request()
+        else {
             return;
         };
         let loading = self.runtime.pr_views(connection_id);
-        self.spawn_tracked(copy::JOB_LOADING_SAVED, loading, cx, |view, outcome, cx| {
-            view.apply_pull_request_views(outcome, cx);
+        self.spawn_tracked(copy::JOB_LOADING_SAVED, loading, cx, move |view, outcome, cx| {
+            if view.repository_pull_requests.admits(generation) {
+                view.apply_pull_request_views(outcome, cx);
+            }
         });
     }
 
@@ -376,8 +368,12 @@ impl RepositoryView {
     }
 
     pub(super) fn load_more_pull_requests_when_scrolled(&mut self, cx: &mut Context<Self>) {
-        let scrolled = f32::from(self.pull_requests_scroll.offset().y) < 0.0;
-        if !scrolled || !self.repository_pull_requests.scroll_page_wanted() {
+        let offset = f32::from(self.pull_requests_scroll.offset().y);
+        if offset >= 0.0 {
+            return;
+        }
+        self.repository_pull_requests.rearm_search_on_scroll(offset);
+        if !self.repository_pull_requests.scroll_page_wanted() {
             return;
         }
         let total = self.repository_pull_requests.visible_count();
@@ -387,7 +383,7 @@ impl RepositoryView {
         if !near_end(total, window.end, viewport) {
             return;
         }
-        if let Some(next) = self.repository_pull_requests.begin_load_more() {
+        if let Some(next) = self.repository_pull_requests.begin_scroll_page() {
             self.spawn_repository_pull_requests_page(next, cx);
         }
     }

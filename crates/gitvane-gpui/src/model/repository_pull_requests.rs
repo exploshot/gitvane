@@ -406,6 +406,7 @@ pub struct RepositoryPullRequestsModel {
     sync_wanted: bool,
     sync_backoff: bool,
     search_pages_left: u32,
+    scroll_offset: f32,
     page_failed: bool,
     resync: bool,
     selected: Option<u64>,
@@ -674,17 +675,14 @@ impl RepositoryPullRequestsModel {
     fn refresh_counts(&mut self) {
         let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
         self.views.recount(self.filter.state, &loaded);
-        self.set_segment_counts(segment_counts(&loaded, &self.filter.parsed));
+        self.recount_segments();
         self.refresh_suggestions();
         self.refresh_facet();
     }
 
     fn recount_segments(&mut self) {
         let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
-        self.set_segment_counts(segment_counts(&loaded, &self.filter.parsed));
-    }
-
-    fn set_segment_counts(&mut self, counts: StateCounts) {
+        let counts = segment_counts(&loaded, &self.filter.parsed);
         if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
             view.counts = counts;
         }
@@ -732,8 +730,9 @@ impl RepositoryPullRequestsModel {
         self.views.account()
     }
 
-    pub fn connection_id(&self) -> Option<String> {
-        self.repository.as_ref().map(|repository| repository.connection_id.clone())
+    pub fn views_request(&self) -> Option<(u64, String)> {
+        let repository = self.repository.as_ref()?;
+        Some((self.gate.current(), repository.connection_id.clone()))
     }
 
     pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) -> Option<Vec<String>> {
@@ -1151,7 +1150,24 @@ impl RepositoryPullRequestsModel {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return false;
         };
-        view.has_more && !view.paging && !view.loading && !self.page_failed
+        view.has_more
+            && !view.paging
+            && !view.loading
+            && !self.page_failed
+            && (!self.filter.parsed.narrows_beyond_state() || self.search_pages_left > 0)
+    }
+
+    pub fn begin_scroll_page(&mut self) -> Option<(u64, ProviderRepository, u32)> {
+        let next = self.begin_load_more()?;
+        self.search_pages_left = self.search_pages_left.saturating_sub(1);
+        Some(next)
+    }
+
+    pub fn rearm_search_on_scroll(&mut self, offset: f32) {
+        if offset != self.scroll_offset {
+            self.scroll_offset = offset;
+            self.search_pages_left = search_budget(&self.filter.parsed);
+        }
     }
 
     pub fn apply_page(

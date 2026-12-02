@@ -531,7 +531,7 @@ impl ReviewView {
             self.messages.update(cx, |messages, cx| {
                 messages.push_severity(
                     MessageSeverity::Warning,
-                    copy::REVIEW_DRAFT_DISCARDED.to_owned(),
+                    copy::REVIEW_DRAFT_DISCARDED,
                     None,
                     None,
                     cx,
@@ -1064,6 +1064,9 @@ impl ReviewView {
     }
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
+        if mode == self.mode {
+            return;
+        }
         self.discard_draft_composer(cx);
         self.mode = mode;
         cx.notify();
@@ -1236,6 +1239,9 @@ impl ReviewView {
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.model.selected() == Some(index) {
+            return;
+        }
         self.discard_draft_composer(cx);
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         if let Err(error) = self.model.select(index) {
@@ -1244,6 +1250,14 @@ impl ReviewView {
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let moves = self
+            .model
+            .selected()
+            .and_then(|current| current.checked_add_signed(delta))
+            .is_some_and(|target| target < self.model.file_count());
+        if !moves {
+            return;
+        }
         self.discard_draft_composer(cx);
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         if let Err(error) = self.model.step_file(delta) {
@@ -1292,7 +1306,9 @@ impl ReviewView {
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
         }
-        self.discard_draft_composer(cx);
+        if self.model.threads().get(index).is_some_and(|thread| thread.path.is_some()) {
+            self.discard_draft_composer(cx);
+        }
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.reveal_thread(index) {
             Ok(row) => {
@@ -2037,7 +2053,7 @@ impl ReviewView {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
                     && self.model.verdict_block(verdict).is_none()
                 {
-                    self.cancel_draft_composer();
+                    self.discard_draft_composer(cx);
                     self.model.form_mut().open(verdict);
                 }
             }
@@ -2213,7 +2229,7 @@ impl Render for ReviewView {
             let entity = entity.clone();
             Rc::new(move |_: &mut Window, cx: &mut App| {
                 entity.update(cx, |view, cx| {
-                    view.cancel_draft_composer();
+                    view.discard_draft_composer(cx);
                     view.model.deselect();
                     cx.notify();
                 })

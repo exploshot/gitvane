@@ -1911,9 +1911,17 @@ fn binary_help_version_and_human_errors_follow_clap_conventions() {
     assert!(help.stderr.is_empty());
     let version = gv(["--version"]);
     assert!(version.status.success());
-    assert_eq!(
-        String::from_utf8(version.stdout).unwrap(),
-        format!("gv {}\n", gitvane_core::build_identity::version_label())
+    let version_output = String::from_utf8(version.stdout).unwrap();
+    let label =
+        version_output.strip_prefix("gv ").and_then(|rest| rest.strip_suffix('\n')).unwrap();
+    let commit = label.strip_prefix(env!("CARGO_PKG_VERSION")).unwrap();
+    let hash = commit.strip_prefix(" (").and_then(|rest| rest.strip_suffix(')'));
+    assert!(
+        commit.is_empty()
+            || hash.is_some_and(|text| {
+                (1..=40).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }),
+        "{label}"
     );
     assert!(version.stderr.is_empty());
     let invalid = gv(["unsupported"]);

@@ -204,8 +204,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('target/${output}/${DAEMON_BINARY}', macos_build)
         makefile = (ROOT / 'Makefile').read_text()
         dev_pins_argument = '$(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)")'
-        self.assertIn(f'daemon-macos-build --source=. --macos-sdk="$$sdk" --build-commit="$$build_commit" {dev_pins_argument}', makefile)
-        self.assertIn(f'daemon-build --source=. --target="$$DAEMON_TARGET" --build-commit="$$build_commit" {dev_pins_argument}', makefile)
+        self.assertIn(f'daemon-macos-build --source=. --macos-sdk="$$sdk" {dev_pins_argument}', makefile)
+        self.assertIn(f'daemon-build --source=. --target="$$DAEMON_TARGET" {dev_pins_argument}', makefile)
         self.assertNotIn('build-daemon: DAEMON_DEV_GUEST_PINS requires DAEMON_TARGET=', makefile)
         self.assertNotIn('daemonBundle', source)
         self.assertNotIn('DAEMON_TEST_PROFILE', source)

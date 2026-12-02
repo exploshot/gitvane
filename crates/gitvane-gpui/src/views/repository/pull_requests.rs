@@ -205,15 +205,15 @@ impl RepositoryView {
             let applied = outcome.and_then(|(loaded, accounts, now, views, teams)| {
                 view.apply_pull_request_views(views, cx);
                 if view.repository_pull_requests.admits(generation) {
-                    match &teams {
-                        Ok(stored) => {
-                            if view.repository_pull_requests.set_viewer_teams(stored) {
-                                push_note(&view.messages, copy::REPO_PR_TEAMS_UNKNOWN, None, cx);
-                            }
-                        }
+                    match teams {
+                        Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
                         Err(error) => {
-                            view.repository_pull_requests.set_viewer_teams(&[]);
-                            view.report_operation_error(copy::REPO_PR_TEAMS_UNAVAILABLE, error, cx);
+                            view.repository_pull_requests.set_viewer_teams(Vec::new());
+                            view.report_operation_error(
+                                copy::REPO_PR_TEAMS_UNAVAILABLE,
+                                &error,
+                                cx,
+                            );
                         }
                     }
                 }

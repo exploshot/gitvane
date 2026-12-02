@@ -81,6 +81,16 @@ fn stale_remote_line(stale: &StaleRemoteUrl) -> String {
     )
 }
 
+fn known_teams<'a>(
+    stored: &'a HashMap<String, StoredViewerTeams>,
+    connection_id: &str,
+) -> Option<&'a ViewerTeams> {
+    match stored.get(connection_id) {
+        Some(StoredViewerTeams::Known(teams)) => Some(teams),
+        Some(StoredViewerTeams::Unknown) | None => None,
+    }
+}
+
 fn linked_row(
     pull_request: &NormalizedPullRequest,
     repository: &ProviderRepository,
@@ -716,24 +726,9 @@ impl RepositoryPullRequestsModel {
         self.gate.admits(generation)
     }
 
-    pub fn set_viewer_teams(&mut self, stored: &[ConnectionViewerTeams]) -> bool {
-        let next: HashMap<String, StoredViewerTeams> = stored
-            .iter()
-            .map(|record| (record.connection_id.clone(), record.teams.clone()))
-            .collect();
-        let newly_unknown = next.iter().any(|(connection_id, teams)| {
-            *teams == StoredViewerTeams::Unknown
-                && self.viewer_teams.get(connection_id) != Some(&StoredViewerTeams::Unknown)
-        });
-        self.viewer_teams = next;
-        newly_unknown
-    }
-
-    fn known_teams(&self, connection_id: &str) -> Option<&ViewerTeams> {
-        self.viewer_teams.get(connection_id).and_then(|stored| match stored {
-            StoredViewerTeams::Known(teams) => Some(teams),
-            StoredViewerTeams::Unknown => None,
-        })
+    pub fn set_viewer_teams(&mut self, stored: Vec<ConnectionViewerTeams>) {
+        self.viewer_teams =
+            stored.into_iter().map(|record| (record.connection_id, record.teams)).collect();
     }
 
     pub fn set_viewers(&mut self, accounts: &[ProviderAccount]) {
@@ -1012,7 +1007,7 @@ impl RepositoryPullRequestsModel {
         now_seconds: i64,
     ) -> Result<RepositoryPullRequestsBody> {
         let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
-        let teams = self.known_teams(&linked.repository.connection_id);
+        let teams = known_teams(&self.viewer_teams, &linked.repository.connection_id);
         let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
         let rows = linked
             .page
@@ -1116,7 +1111,7 @@ impl RepositoryPullRequestsModel {
             .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
             .collect();
         let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
-        let teams = self.known_teams(&repository.connection_id);
+        let teams = known_teams(&self.viewer_teams, &repository.connection_id);
         let origin = Self::avatar_origin(&self.provider_kinds, repository);
         let rows = fresh
             .iter()

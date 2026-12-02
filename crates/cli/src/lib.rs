@@ -33,7 +33,7 @@ const VALUE_FLAGS: [&str; 4] = ["--repo", "--remote", "--daemon", "--grant"];
 const EMPTY_ARGUMENT: &str = "argument must not be empty";
 
 #[derive(Debug, Parser, PartialEq, Eq)]
-#[command(name = "gv", version, about = ABOUT, color = clap::ColorChoice::Never)]
+#[command(name = "gv", version = gitvane_core::build_identity::version_label(), about = ABOUT, color = clap::ColorChoice::Never)]
 pub struct Cli {
     #[command(flatten)]
     pub global: GlobalArgs,

@@ -41,8 +41,6 @@ use crate::model::{
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
-const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-
 pub type AgentStatusLoader =
     Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<AgentSettingsStatus> + Send + Sync>;
 
@@ -558,7 +556,7 @@ impl ManagedBackend {
                         let identity = store::store_identity(&cache, &store)?;
                         Ok(about_rows(
                             copy::APPLICATION_NAME,
-                            APP_VERSION,
+                            gitvane_core::build_identity::version_label(),
                             &data_dir,
                             &settings_file,
                             &identity,

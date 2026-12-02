@@ -93,6 +93,8 @@ const MACOS_APP_BUNDLE = 'tools/ci/macos_app_bundle.py'
 const BUNDLE_NOTICES_CHECK = 'tools/ci/check_bundle_notices.py'
 const SIDECAR_BUNDLE_CHECK = 'tools/ci/check_sidecar_bundle.py'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
+const BUILD_COMMIT_VARIABLE = 'GITVANE_BUILD_COMMIT'
+const BUILD_COMMIT_LENGTH = 10
 const SOURCE_REVISION_INVALID = 'source revision must be a 40-character lowercase Git commit ID'
 const NODE_IMAGE = 'node:22-bookworm'
 const AGENTQ_WEB_IMAGE = 'node:24-bookworm'
@@ -283,6 +285,10 @@ const LANE_TIMING_DECIMAL_PLACES = 3
 
 function withMacosReleaseProfile(container: Container): Container {
   return TAURI_MACOS_RELEASE_PROFILE_OVERRIDES.reduce((overridden, [name, value]) => overridden.withEnvVariable(name, value), container)
+}
+
+function withBuildCommit(commit: string): (container: Container) => Container {
+  return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit)
 }
 
 function laneTiming(name: string, started: number): string {
@@ -1899,12 +1905,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async cliBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): Promise<Directory> {
+  async cliBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory, buildCommit: string = ''): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.cliBuildBody(source, macosSdk)
+    return this.cliBuildBody(source, macosSdk, buildCommit)
   }
 
-  private async cliBuildBody(source: Directory, macosSdk: Directory): Promise<Directory> {
+  private async cliBuildBody(source: Directory, macosSdk: Directory, buildCommit: string): Promise<Directory> {
     const cargoJobs = await this.probedCargoJobs(source)
     const builder = dag.container().from(RUST_IMAGE)
       .withExec(['apt-get', 'update'])
@@ -1930,6 +1936,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+      .with(withBuildCommit(buildCommit))
       .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--features', 'macos-cross', '--target', CLI_MACOS_TARGET])
       .withExec(['cargo', 'zigbuild', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', CLI_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
@@ -1987,12 +1994,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
 
   @func()
-  async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
+  async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, buildCommit: string = ''): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.cliBuildLinuxBody(source, target)
+    return this.cliBuildLinuxBody(source, target, buildCommit)
   }
 
-  private async cliBuildLinuxBody(source: Directory, target: string): Promise<Directory> {
+  private async cliBuildLinuxBody(source: Directory, target: string, buildCommit: string): Promise<Directory> {
     const architecture = CLI_LINUX_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(CLI_LINUX_TARGET_UNSUPPORTED)
     if (target === MUSL_TARGET_X86_64 || target === MUSL_TARGET_AARCH64) {
@@ -2001,6 +2008,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const container = this.muslContainer(source, nativeTarget, `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${nativeTarget}-${target}`, await this.probedCargoJobs(source))
         .withExec(['apk', 'add', '--no-cache', 'file'])
       const builder = (cross ? this.muslCrossContainer(container, nativeTarget, target) : container)
+        .with(withBuildCommit(buildCommit))
         .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--bins', '--target', target, ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])])
         .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
         .withExec(['sh', '-ec', `file target/${target}/debug/${TAURI_STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
@@ -2014,6 +2022,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       return builder.directory('/cli-output')
     }
     const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source), `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${target}`)
+      .with(withBuildCommit(buildCommit))
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file'])
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target])
@@ -2409,6 +2418,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .with(withMacosReleaseProfile)
+      .with(withBuildCommit(sourceRevision.slice(0, BUILD_COMMIT_LENGTH)))
     const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`)
       .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', GPUI_PACKAGE, '--target', target, '--features', features])
       .withExec(['sh', '-ec', `file target/${target}/release/${GPUI_PACKAGE} | grep -E 'Mach-O 64-bit ${architecture} executable'`])
@@ -2426,6 +2436,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const cargoJobs = await this.probedReleaseCargoJobs(source)
     const architecture = CLI_LINUX_ARCHITECTURES[GPUI_LINUX_TARGET]
     const builder = this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs, `${CARGO_CACHE_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`))
+      .with(withBuildCommit(sourceRevision.slice(0, BUILD_COMMIT_LENGTH)))
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .withExec(['cargo', 'build', '--locked', '--release', '-p', GPUI_PACKAGE, '--features', GPUI_FEATURES.join(',')])
       .withExec(['sh', '-ec', `file target/release/${GPUI_PACKAGE} | grep -E 'ELF 64-bit LSB.*${architecture}'`])

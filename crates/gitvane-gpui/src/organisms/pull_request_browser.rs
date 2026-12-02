@@ -5,7 +5,7 @@ use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, point, px};
 
 use crate::atoms::{ClickHandler, caps_title, viewport_rows};
 use crate::element_ids::PR_BROWSER_ID;
-use crate::model::{PullRequestRowView, reveal_span};
+use crate::model::{PrDensity, PullRequestRowView, reveal_span};
 use crate::molecules::{PullRequestRowOptions, pull_request_row};
 use crate::theme;
 
@@ -20,10 +20,10 @@ enum Entry<'a> {
 }
 
 impl Entry<'_> {
-    fn height(&self) -> f32 {
+    fn height(&self, row_px: f32) -> f32 {
         match self {
             Self::Caption(_) => theme::PR_GROUP_CAPTION_HEIGHT_PX,
-            Self::Row(_) => theme::REPO_PR_ROW_HEIGHT_PX,
+            Self::Row(_) => row_px,
         }
     }
 }
@@ -34,13 +34,13 @@ struct Visible {
     after_px: f32,
 }
 
-fn visible(entries: &[Entry<'_>], offset_px: f32, viewport_px: f32) -> Visible {
-    let overscan_px = theme::COMMIT_OVERSCAN_ROWS as f32 * theme::REPO_PR_ROW_HEIGHT_PX;
+fn visible(entries: &[Entry<'_>], row_px: f32, offset_px: f32, viewport_px: f32) -> Visible {
+    let overscan_px = theme::COMMIT_OVERSCAN_ROWS as f32 * row_px;
     let (low, high) = (offset_px - overscan_px, offset_px + viewport_px + overscan_px);
     let mut range = 0..0;
     let (mut before_px, mut shown_bottom_px, mut cursor_px) = (0.0, 0.0, 0.0);
     for (index, entry) in entries.iter().enumerate() {
-        let bottom_px = cursor_px + entry.height();
+        let bottom_px = cursor_px + entry.height(row_px);
         if bottom_px > low && cursor_px < high {
             if range.is_empty() {
                 range.start = index;
@@ -78,17 +78,21 @@ fn entries<'a>(groups: &[BrowserGroup<'a>]) -> Vec<Entry<'a>> {
 }
 
 pub fn reveal_row(groups: &[BrowserGroup<'_>], key: &str, scroll: &ScrollHandle) {
+    let row_px = PrDensity::current().row_height_px();
     let mut top_px = 0.0;
     for entry in entries(groups) {
         if matches!(&entry, Entry::Row(row) if row.key == key) {
-            let viewport_px = viewport_rows(scroll, theme::REPO_PR_ROW_HEIGHT_PX) as f32
-                * theme::REPO_PR_ROW_HEIGHT_PX;
-            let offset_px =
-                reveal_span(top_px, entry.height(), viewport_px, -f32::from(scroll.offset().y));
+            let viewport_px = viewport_rows(scroll, row_px) as f32 * row_px;
+            let offset_px = reveal_span(
+                top_px,
+                entry.height(row_px),
+                viewport_px,
+                -f32::from(scroll.offset().y),
+            );
             scroll.set_offset(point(px(0.0), px(-offset_px)));
             return;
         }
-        top_px += entry.height();
+        top_px += entry.height(row_px);
     }
 }
 
@@ -100,9 +104,9 @@ pub fn pull_request_browser(
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> Stateful<Div> {
     let entries = entries(groups);
-    let viewport_px =
-        viewport_rows(scroll, theme::REPO_PR_ROW_HEIGHT_PX) as f32 * theme::REPO_PR_ROW_HEIGHT_PX;
-    let shown = visible(&entries, -f32::from(scroll.offset().y), viewport_px);
+    let row_px = PrDensity::current().row_height_px();
+    let viewport_px = viewport_rows(scroll, row_px) as f32 * row_px;
+    let shown = visible(&entries, row_px, -f32::from(scroll.offset().y), viewport_px);
     div()
         .id(PR_BROWSER_ID)
         .track_scroll(scroll)

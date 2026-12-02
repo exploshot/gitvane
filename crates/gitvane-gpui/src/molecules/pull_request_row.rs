@@ -59,7 +59,7 @@ impl PullRequestRowOptions {
     pub fn dashboard(shows_repository: bool) -> Self {
         Self {
             shows_repository,
-            density: PrDensity::Comfortable,
+            density: PrDensity::current(),
             shows_updated: true,
             title_marks: Vec::new(),
         }

@@ -67,6 +67,8 @@ pub enum ReviewAction {
     OpenCheck { job_id: String, at_error: bool },
     OpenCheckUrl(String),
     RerunCheckJob(String),
+    ConfirmRerunCheckJob,
+    CancelRerunCheckJob,
     CloseCheckLog,
     RefreshCheckLog,
     CopyCheckLog,

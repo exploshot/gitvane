@@ -37,7 +37,7 @@ use crate::molecules::{
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, DiffViewer, FocusAction,
-    HunkStepAction, LayoutAction, NodeCanvas, RangeAction, RangeGesture, ReviewAction,
+    HunkStepAction, LayoutAction, NodeCanvas, RangeAction, RangeGesture, RerunUi, ReviewAction,
     ReviewGutters, ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
     check_log_modal, diff_viewer, discard_confirmation, node_canvas, review_submit_dialog,
     review_workspace, scrim_modal, step_hunk, thread_slot,
@@ -1139,6 +1139,10 @@ impl ReviewView {
         if event.keystroke.key != KEY_ESCAPE {
             return;
         }
+        if self.model.cancel_rerun_confirm() {
+            cx.notify();
+            return;
+        }
         if self.thread_compose.is_some() {
             self.cancel_thread_compose();
         } else if self.drafts.composer().is_some() {
@@ -1392,16 +1396,16 @@ impl ReviewView {
         self.reload_check_log(None, cx);
     }
 
-    fn rerun_check_job(&mut self, job_id: String, cx: &mut Context<Self>) {
-        if !self.model.begin_rerun(&job_id) {
+    fn rerun_check_job(&mut self, cx: &mut Context<Self>) {
+        let Some(job_id) = self.model.rerun_confirming().map(str::to_owned) else {
             return;
-        }
+        };
         let Some(repository) = self.repository(copy::PR_RERUN_JOB_FAILED, cx) else {
-            self.model.end_rerun();
+            self.model.cancel_rerun_confirm();
             return;
         };
         let Some(expected_head) = self.current_head() else {
-            self.model.end_rerun();
+            self.model.cancel_rerun_confirm();
             let error = Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() };
             self.report(copy::PR_RERUN_JOB_FAILED, &error, cx);
             return;
@@ -1410,29 +1414,41 @@ impl ReviewView {
             repository,
             number: self.model.target().number,
             expected_head,
-            action: ProviderPullRequestAction::RerunJob { job_id },
+            action: ProviderPullRequestAction::RerunJob { job_id: job_id.clone() },
         });
-        match pull_request_command_work(&self.runtime, None, command.clone()) {
-            Ok(work) => spawn_pull_request_command(
-                &command,
-                work,
-                self.jobs.clone(),
-                self.messages.clone(),
-                |view: &mut Self, succeeded, cx| {
-                    view.model.end_rerun();
-                    if succeeded {
-                        view.ci = None;
-                        view.load_ci(cx);
-                        view.reload_checks(cx);
-                    }
-                },
-                cx,
-            ),
+        let work = match pull_request_command_work(&self.runtime, None, command.clone()) {
+            Ok(work) => work,
             Err(error) => {
-                self.model.end_rerun();
+                self.model.cancel_rerun_confirm();
                 self.report(command.failure_summary(), &error, cx);
+                return;
             }
-        }
+        };
+        self.model.start_rerun(&job_id);
+        spawn_pull_request_command(
+            &command,
+            work,
+            self.jobs.clone(),
+            self.messages.clone(),
+            |view: &mut Self, succeeded, cx| {
+                view.model.end_rerun();
+                if succeeded {
+                    view.ci = None;
+                    view.load_ci(cx);
+                }
+                view.reload_checks(cx);
+            },
+            cx,
+        );
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(
+                MessageSeverity::Info,
+                copy::REVIEW_CHECK_RERUN_QUEUED,
+                None,
+                None,
+                cx,
+            )
+        });
     }
 
     fn reload_checks(&mut self, cx: &mut Context<Self>) {
@@ -1839,7 +1855,11 @@ impl ReviewView {
             ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::CloseCheckLog => self.check_log = None,
             ReviewAction::OpenCheckUrl(url) => self.open_check_url(&url, cx),
-            ReviewAction::RerunCheckJob(job_id) => self.rerun_check_job(job_id, cx),
+            ReviewAction::RerunCheckJob(job_id) => self.model.ask_rerun(job_id),
+            ReviewAction::ConfirmRerunCheckJob => self.rerun_check_job(cx),
+            ReviewAction::CancelRerunCheckJob => {
+                self.model.cancel_rerun_confirm();
+            }
             ReviewAction::RefreshCheckLog => self.refresh_check_log(cx),
             ReviewAction::OpenCheckLogUrl => {
                 let url = self.check_log.as_ref().and_then(CheckLog::url);
@@ -2262,7 +2282,10 @@ impl Render for ReviewView {
                     check_runs: self.model.check_runs(),
                     now_seconds: chrono::Utc::now().timestamp(),
                     checks_unavailable: self.model.checks_unavailable(),
-                    rerun_in_flight: self.model.rerun_in_flight(),
+                    rerun: RerunUi {
+                        in_flight: self.model.rerun_in_flight(),
+                        confirming: self.model.rerun_confirming(),
+                    },
                     ci: self.ci.as_ref(),
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),

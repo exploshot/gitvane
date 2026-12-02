@@ -9,14 +9,15 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_GROUPS_TOGGLE_ID,
-    REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
-    REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
-    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
-    REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id, review_check_browser_id, review_check_id,
-    review_check_jump_id, review_check_open_log_id, review_check_rerun_id, review_group_file_id,
-    review_group_id, review_pending_body_id, review_pending_delete_id, review_pending_edit_id,
-    review_pending_recovery_id, review_stack_layer_id, review_thread_id,
+    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECK_RERUN_CONFIRMATION, REVIEW_CHECKS_EMPTY_SELECTOR,
+    REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID,
+    REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID,
+    REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID,
+    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id,
+    review_check_browser_id, review_check_id, review_check_jump_id, review_check_open_log_id,
+    review_check_rerun_id, review_group_file_id, review_group_id, review_pending_body_id,
+    review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
+    review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
@@ -29,9 +30,15 @@ use crate::molecules::{
     icon_empty_state, ownership_section, plain_comment_body,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::organisms::{ci_insights_content, danger_tint_panel};
+use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
 use crate::theme;
 use gpui_base::v_flex;
+
+#[derive(Clone, Copy)]
+pub struct RerunUi<'a> {
+    pub in_flight: bool,
+    pub confirming: Option<&'a str>,
+}
 
 pub struct ReviewSide<'a> {
     pub tab: ReviewSideTab,
@@ -43,7 +50,7 @@ pub struct ReviewSide<'a> {
     pub check_runs: &'a [CheckRun],
     pub now_seconds: i64,
     pub checks_unavailable: bool,
-    pub rerun_in_flight: bool,
+    pub rerun: RerunUi<'a>,
     pub ci: Option<&'a CiInsightsBody>,
     pub pending: &'a [PendingRow],
     pub pending_phase: DraftPhase,
@@ -252,7 +259,7 @@ pub(super) fn check_badge(state: ReviewCheckState) -> Div {
 fn check_actions(
     index: usize,
     check: &ReviewCheck,
-    rerun_in_flight: bool,
+    rerun: RerunUi<'_>,
     on_action: &ReviewHandler,
 ) -> Vec<AnyElement> {
     match (&check.job_id, check.state) {
@@ -283,7 +290,7 @@ fn check_actions(
             text_action(
                 review_check_rerun_id(index),
                 copy::REVIEW_CHECK_RERUN,
-                !rerun_in_flight,
+                !rerun.in_flight,
                 action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
             )
             .into_any_element()
@@ -330,7 +337,7 @@ fn failure_excerpt(excerpt: SharedString) -> Div {
 fn check_row(
     index: usize,
     check: &ReviewCheck,
-    rerun_in_flight: bool,
+    rerun: RerunUi<'_>,
     on_action: &ReviewHandler,
 ) -> AnyElement {
     let failed = check.state == ReviewCheckState::Failed;
@@ -356,7 +363,20 @@ fn check_row(
         .into_any_element(),
         _ => head.into_any_element(),
     };
-    let actions = check_actions(index, check, rerun_in_flight, on_action);
+    let confirming = check.job_id.is_some() && check.job_id.as_deref() == rerun.confirming;
+    let actions =
+        if confirming { Vec::new() } else { check_actions(index, check, rerun, on_action) };
+    let confirmation = confirming.then(|| {
+        discard_confirmation(
+            REVIEW_CHECK_RERUN_CONFIRMATION,
+            copy::REVIEW_CHECK_RERUN_TITLE,
+            &check.name,
+            copy::REVIEW_CHECK_RERUN_WARNING,
+            copy::REVIEW_CHECK_RERUN,
+            Box::new(action_click(on_action, ReviewAction::ConfirmRerunCheckJob)),
+            Box::new(action_click(on_action, ReviewAction::CancelRerunCheckJob)),
+        )
+    });
     let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1() };
     row.child(head)
         .children(check_bar_row(index, check))
@@ -364,6 +384,7 @@ fn check_row(
         .children(
             (!actions.is_empty()).then(|| div().flex().items_center().gap_3().children(actions)),
         )
+        .children(confirmation)
         .into_any_element()
 }
 
@@ -405,7 +426,7 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
         .enumerate()
         .skip(run.rows.start)
         .take(run.rows.len())
-        .map(|(index, check)| check_row(index, check, props.rerun_in_flight, on_action));
+        .map(|(index, check)| check_row(index, check, props.rerun, on_action));
     v_flex()
         .gap_2()
         .child(group_header(run_title(run, props.now_seconds), run.rows.len()))

@@ -384,6 +384,7 @@ pub struct ProviderReviewModel {
     check_runs: Vec<CheckRun>,
     checks_unavailable: bool,
     rerunning_job: Option<String>,
+    confirming_rerun: Option<String>,
     copied_branch: Option<CopiedBranch>,
     branch_copies: u64,
 }
@@ -428,6 +429,7 @@ impl ProviderReviewModel {
             check_runs: Vec::new(),
             checks_unavailable: false,
             rerunning_job: None,
+            confirming_rerun: None,
             copied_branch: None,
             branch_copies: 0,
         }
@@ -624,12 +626,27 @@ impl ProviderReviewModel {
         self.rerunning_job.is_some()
     }
 
-    pub fn begin_rerun(&mut self, job_id: &str) -> bool {
-        if self.rerunning_job.is_some() {
-            return false;
+    pub fn rerun_confirming(&self) -> Option<&str> {
+        self.confirming_rerun.as_deref()
+    }
+
+    pub fn ask_rerun(&mut self, job_id: String) {
+        if self.rerunning_job.is_none() {
+            self.confirming_rerun = Some(job_id);
         }
+    }
+
+    pub fn cancel_rerun_confirm(&mut self) -> bool {
+        self.confirming_rerun.take().is_some()
+    }
+
+    pub fn start_rerun(&mut self, job_id: &str) {
+        self.confirming_rerun = None;
         self.rerunning_job = Some(job_id.to_owned());
-        true
+        self.checks
+            .iter_mut()
+            .filter(|check| check.job_id.as_deref() == Some(job_id))
+            .for_each(|check| check.state = ReviewCheckState::Running);
     }
 
     pub fn end_rerun(&mut self) {

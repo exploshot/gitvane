@@ -1947,6 +1947,14 @@ pub const REVIEW_PREVIEW_INSTALL_CONFIRMATION: ConfirmationIds = ConfirmationIds
     cancel_id: REVIEW_PREVIEW_INSTALL_CANCEL_ID,
     selector: REVIEW_PREVIEW_INSTALL_SELECTOR,
 };
+pub const REVIEW_CHECK_RERUN_CONFIRM_ID: &str = "review-check-rerun-confirm";
+pub const REVIEW_CHECK_RERUN_CANCEL_ID: &str = "review-check-rerun-cancel";
+pub const REVIEW_CHECK_RERUN_CONFIRM_SELECTOR: &str = "review-check-rerun-confirmation";
+pub const REVIEW_CHECK_RERUN_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: REVIEW_CHECK_RERUN_CONFIRM_ID,
+    cancel_id: REVIEW_CHECK_RERUN_CANCEL_ID,
+    selector: REVIEW_CHECK_RERUN_CONFIRM_SELECTOR,
+};
 pub const REVIEW_CREDENTIAL_ID: &str = "review-credential";
 pub const REVIEW_COPY_OID_MENU_ID: &str = "review-copy-oid-menu";
 pub const REVIEW_COPY_LINK_ID: &str = "review-copy-link";

@@ -919,7 +919,9 @@ pub async fn sweep_pull_request_inbox_refreshing_facts(
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxSyncSummary, Error> {
     let summary = sweep_pull_request_inbox_service(provider, store, gate, clock).await?;
-    enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    if summary.changed {
+        enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    }
     Ok(summary)
 }
 
@@ -932,6 +934,8 @@ pub async fn poll_pull_request_inbox_refreshing_facts<K: PrInboxChangeSink>(
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxPollOutcome, Error> {
     let outcome = poll_pull_request_inbox_service(provider, store, gate, sink, clock).await?;
-    enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    if outcome.changed {
+        enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    }
     Ok(outcome)
 }

@@ -168,6 +168,14 @@ impl ProviderCommandConnection for Connection {
         Box::pin(self.adapter.review_decision(repository, number))
     }
 
+    fn pull_request_events<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, shared_types::provider::ProviderPullRequestTimeline> {
+        Box::pin(self.adapter.pull_request_events(repository, number))
+    }
+
     fn files<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,

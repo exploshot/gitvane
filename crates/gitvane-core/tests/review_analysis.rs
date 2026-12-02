@@ -331,6 +331,7 @@ fn gitlab_ci_fixture(
         head_oid: HEAD_OID.to_owned(),
         base_oid: Some(BASE_OID.to_owned()),
         changed_files: Some(1),
+        commit_count: None,
         web_url: "https://gitlab.com/group/project/-/merge_requests/7".to_owned(),
         created_at: timestamp.clone(),
         updated_at: timestamp,

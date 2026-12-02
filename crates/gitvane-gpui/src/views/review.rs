@@ -37,10 +37,10 @@ use crate::molecules::{
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, DiffViewer, FocusAction,
-    HunkStepAction, LayoutAction, NodeCanvas, RangeAction, RangeGesture, RerunUi, ReviewAction,
-    ReviewGutters, ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
-    check_log_modal, diff_viewer, discard_confirmation, node_canvas, review_submit_dialog,
-    review_workspace, scrim_modal, step_hunk, thread_slot,
+    HunkStepAction, LayoutAction, NodeCanvas, PendingEdit, RangeAction, RangeGesture, RerunUi,
+    ReviewAction, ReviewGutters, ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace,
+    VerdictControl, check_log_modal, diff_viewer, discard_confirmation, node_canvas,
+    review_submit_dialog, review_workspace, scrim_modal, step_hunk, thread_slot,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
@@ -260,6 +260,7 @@ impl ReviewView {
                             view.reconcile_constellation_head(cx);
                             view.load_remaining_files(generation, cx);
                             view.load_comments(generation, cx);
+                            view.load_events(generation, cx);
                             view.load_review_marks(false, cx);
                             view.load_linked_repository(cx);
                         }
@@ -352,7 +353,19 @@ impl ReviewView {
         self.compose(target, cx);
     }
 
+    fn refuse_open_edit(&mut self, summary: &'static str, cx: &mut Context<Self>) -> bool {
+        let open = self.drafts.inline_open();
+        if open {
+            let error = Error::Validation { reason: copy::REVIEW_DRAFT_COMPOSER_OPEN.to_owned() };
+            self.report(summary, &error, cx);
+        }
+        open
+    }
+
     fn compose(&mut self, target: Option<CommentTarget>, cx: &mut Context<Self>) {
+        if target.is_some() && self.refuse_open_edit(copy::REVIEW_DRAFT_SAVE_FAILED, cx) {
+            return;
+        }
         if let Some(target) = target.filter(|_| self.drafts.can_comment()) {
             self.drafts.compose(target);
             self.model.form_mut().close();
@@ -402,8 +415,13 @@ impl ReviewView {
         let saving =
             self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
         self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, |view, outcome, cx| {
+            let added = view.drafts.composer().is_some();
             match view.drafts.finish_save(outcome) {
-                Ok(()) => view.model.diff_mut().clear_range(),
+                Ok(()) => {
+                    if added {
+                        view.model.diff_mut().clear_range();
+                    }
+                }
                 Err(error) => view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
             }
             view.drafts_changed();
@@ -428,11 +446,6 @@ impl ReviewView {
                 view.reload_drafts_if_pending(cx);
             },
         );
-    }
-
-    fn edit_draft_comment(&mut self, index: usize) {
-        self.drafts.edit(index);
-        self.model.form_mut().close();
     }
 
     fn recover_draft(&mut self, action: DraftRecoveryAction, cx: &mut Context<Self>) {
@@ -757,6 +770,26 @@ impl ReviewView {
         );
     }
 
+    fn load_events(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_EVENTS_FAILED, cx) else {
+            return;
+        };
+        let loading = self.runtime.provider_review_events(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_TIMELINE,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if view.model.admits(generation)
+                    && let Err(error) =
+                        outcome.and_then(|timeline| view.model.apply_events(generation, &timeline))
+                {
+                    view.report(copy::REVIEW_EVENTS_FAILED, &error, cx);
+                }
+            },
+        );
+    }
+
     fn load_review_marks(&mut self, release_saving: bool, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.review_marks_snapshot(self.model.target().workspace_review());
@@ -986,7 +1019,7 @@ impl ReviewView {
             && (self.model.rerun_confirming().is_none() || self.install_confirm);
         self.thread_compose.is_none()
             && !dismiss_blocked
-            && self.drafts.composer().is_none()
+            && !self.drafts.editing()
             && self.model.form().verdict().is_none()
             && permitted
     }
@@ -1832,13 +1865,19 @@ impl ReviewView {
             ReviewAction::SetMode(mode) => self.set_mode(mode, cx),
             ReviewAction::DiffHunk { forward } => self.step_hunk(forward, cx),
             ReviewAction::OpenSubmit(verdict) => {
-                if self.model.verdict_block(verdict).is_none() {
+                if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
+                    && self.model.verdict_block(verdict).is_none()
+                {
                     self.model.form_mut().open(verdict);
                     self.drafts_changed();
                 }
             }
+            ReviewAction::SubmitReview => {
+                if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx) {
+                    self.submit(cx);
+                }
+            }
             ReviewAction::ToggleDescription => self.model.toggle_description(),
-            ReviewAction::SubmitReview => self.submit(cx),
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
             ReviewAction::TypeBody(body) => self.type_body(body),
             ReviewAction::Thread(intent) => self.thread_intent(intent, cx),
@@ -1885,7 +1924,10 @@ impl ReviewView {
             }
             ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
             ReviewAction::CancelDraftComment => self.drafts.close_composer(),
-            ReviewAction::EditDraftComment(index) => self.edit_draft_comment(index),
+            ReviewAction::BeginDraftEdit(index) => self.drafts.begin_inline_edit(index),
+            ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
+            ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),
+            ReviewAction::SelectVerdict(verdict) => self.model.set_footer_verdict(verdict),
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
             ReviewAction::ShowMoreStacks => self.constellation.show_more_stacks(),
@@ -2063,6 +2105,11 @@ impl Render for ReviewView {
         let target = self.model.target();
         let verdicts = ReviewVerdict::ALL
             .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
+        let pending_edit = self.drafts.inline_edit().map(|(index, buffer, blocked)| PendingEdit {
+            index,
+            buffer,
+            blocked,
+        });
         let group_files: Vec<GroupFile<'_>> = self
             .analysis
             .iter()
@@ -2271,7 +2318,6 @@ impl Render for ReviewView {
                     .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
                 diff_focused: self.diff_focused,
-                verdicts: &verdicts,
                 side: ReviewSide {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),
@@ -2290,6 +2336,9 @@ impl Render for ReviewView {
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),
                     pending_controls,
+                    pending_edit,
+                    verdicts: &verdicts,
+                    verdict: self.model.footer_verdict(),
                     analysis: self.analysis.as_ref(),
                     group_files: &group_files,
                     selected_file: self.model.selected(),

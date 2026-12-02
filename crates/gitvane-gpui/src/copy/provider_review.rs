@@ -24,6 +24,18 @@ pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
+pub const REVIEW_EVENTS_FAILED: &str = "Could not load the pull request timeline";
+pub const REVIEW_EVENT_TIME_INVALID: &str = "The pull request timeline has an unreadable time";
+pub const REVIEW_SIDE_TIMELINE: &str = "Timeline";
+pub const REVIEW_DETAIL_COMMITS: &str = "Commits";
+pub fn review_event_line(actor: &str, summary: &str) -> String {
+    format!("{actor} {summary}")
+}
+pub const REVIEW_EVENT_OPENED: &str = "opened this pull request";
+pub const REVIEW_EVENT_COMMITS_PUSHED: &str = "pushed commits";
+pub const REVIEW_EVENT_REVIEW_REQUESTED: &str = "requested a review";
+pub const REVIEW_EVENT_REVIEWED: &str = "reviewed";
+pub const REVIEW_EVENT_LABELED: &str = "added a label";
 pub const REVIEW_COMMENTS_FAILED: &str = "Could not load the pull request comments";
 pub const REVIEW_DIFF_FAILED: &str = "Could not show the file diff";
 pub const REVIEW_REPOSITORY_UNRESOLVED: &str =
@@ -38,13 +50,6 @@ pub const REVIEW_FORK: &str = "Fork";
 pub const REVIEW_OPEN_BROWSER: &str = "Browser";
 pub const REVIEW_COPY_LINK: &str = "Copy link";
 pub const REVIEW_DRAFTS_HINT: &str = "Unsent comments are posted with your review";
-
-pub fn review_drafts(count: usize) -> String {
-    match count {
-        1 => "1 draft".to_owned(),
-        _ => format!("{count} drafts"),
-    }
-}
 pub const REVIEW_MORE: &str = "More actions";
 pub const REVIEW_LOADING: &str = "Loading review";
 pub const REVIEW_STATUS_REFRESHING: &str = "Refreshing";

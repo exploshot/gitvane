@@ -704,6 +704,14 @@ impl ProviderCommandConnection for FakeSubmissionConnection {
         unavailable()
     }
 
+    fn pull_request_events<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, shared_types::provider::ProviderPullRequestTimeline> {
+        unavailable()
+    }
+
     fn files<'a>(
         &'a self,
         _repository: &'a RepositoryIdentity,

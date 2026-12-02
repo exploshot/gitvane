@@ -48,6 +48,7 @@ fn pull_request(draft: bool, decision: Option<PrReviewDecision>) -> ProviderRefe
             head_oid: "a".repeat(40),
             base_oid: None,
             changed_files: None,
+            commit_count: None,
             from_fork: false,
             web_url: SAFE_URL.to_owned(),
             updated_at: String::new(),

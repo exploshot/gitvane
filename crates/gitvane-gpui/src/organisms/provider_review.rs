@@ -8,24 +8,22 @@ use gpui::{
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, IconSize, TooltipExt,
-    action_click, back_action, badge, button, control_button, heading, icon, icon_button,
-    markdown_text, muted_text, scrolled_rows, section_title, skeleton_line, text_action,
-    virtual_list,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, back_action, badge,
+    control_button, heading, icon, icon_button, markdown_text, muted_text, scrolled_rows,
+    section_title, skeleton_line, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     NODE_CANVAS_MORE_STACKS_ID, REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID,
     REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_EMPTY_SELECTOR, REVIEW_DESCRIPTION_ID,
     REVIEW_DESCRIPTION_TOGGLE_ID, REVIEW_DETAILS_MERGEABILITY_ID, REVIEW_DETAILS_SELECTOR,
-    REVIEW_DISCARD_ID, REVIEW_DRAFTS_ID, REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR,
-    REVIEW_LOADING_SELECTOR, REVIEW_MARK_BAR_SELECTOR, REVIEW_MARK_TOGGLE_ID,
-    REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
-    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
-    REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR,
-    REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR,
-    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id,
-    verdict_id,
+    REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR,
+    REVIEW_MARK_BAR_SELECTOR, REVIEW_MARK_TOGGLE_ID, REVIEW_MODE_CONSTELLATION_ID,
+    REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR,
+    REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIOUS_FILE_ID,
+    REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
+    REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
+    review_directory_id, review_file_id,
 };
 use crate::model::{
     BranchSide, DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader,
@@ -35,7 +33,7 @@ use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
     directory_row, dropdown_host, empty_state, icon_empty_state, inspector_field_row,
     inspector_mono_field_row, keyed_hover, labelled_row, menu_row, mode_pill,
-    review_header_controls, review_mark_toggle,
+    review_header_controls, review_mark_toggle, timeline_list,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::organisms::review_summary::{mergeability, review_summary};
@@ -89,7 +87,10 @@ pub enum ReviewAction {
     SetMode(ReviewMode),
     SaveDraftComment,
     CancelDraftComment,
-    EditDraftComment(usize),
+    BeginDraftEdit(usize),
+    TypeDraftEdit(String),
+    CancelDraftEdit,
+    SelectVerdict(ReviewVerdict),
     DeleteDraftComment(usize),
     RecoverDraft(DraftRecoveryAction),
     ShowMoreStacks,
@@ -151,7 +152,6 @@ pub struct ReviewWorkspace<'a> {
     pub credential_pending: bool,
     pub diff_focused: bool,
     pub totals: LineCounts,
-    pub verdicts: &'a [VerdictControl],
     pub side: ReviewSide<'a>,
 }
 
@@ -284,38 +284,6 @@ fn step_labels(mode: ReviewMode) -> (&'static str, &'static str) {
 }
 
 fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
-    let review = props.verdicts.iter().map(|control| {
-        let kind = match control.verdict {
-            ReviewVerdict::Approve => ButtonKind::Primary,
-            ReviewVerdict::Comment | ReviewVerdict::RequestChanges => ButtonKind::Secondary,
-        };
-        let (enabled, tooltip) = gated_tooltip(props, control.verdict.label(), control.blocked);
-        button(
-            kind,
-            verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug()),
-            control.verdict.label(),
-            enabled,
-            action_click(on_action, ReviewAction::OpenSubmit(control.verdict)),
-        )
-        .hint(tooltip)
-        .into_any_element()
-    });
-    let drafts = (!props.side.pending.is_empty()).then(|| {
-        muted_text(copy::review_drafts(props.side.pending.len()))
-            .id(REVIEW_DRAFTS_ID)
-            .hint(copy::REVIEW_DRAFTS_HINT)
-            .into_any_element()
-    });
-    let discard = (!props.side.pending.is_empty()).then(|| {
-        button(
-            ButtonKind::Danger,
-            REVIEW_DISCARD_ID,
-            props.side.pending_controls.discard_label(),
-            props.side.pending_controls.discardable,
-            action_click(on_action, ReviewAction::RecoverDraft(DraftRecoveryAction::Discard)),
-        )
-        .into_any_element()
-    });
     let (at_start, at_end) = step_bounds(props);
     let (previous_label, next_label) = step_labels(props.mode);
     let step = |id: &'static str,
@@ -345,7 +313,6 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     );
     grouped_actions([
         controls,
-        action_group(drafts.into_iter().chain(discard).chain(review)),
         action_group([
             step(
                 REVIEW_PREVIOUS_FILE_ID,
@@ -637,14 +604,29 @@ fn details(header: &ReviewHeader) -> Div {
                 inspector_field_row(copy::REVIEW_DETAIL_FILES, count.to_string(), None)
             }),
         )
+        .children(
+            header.commit_count.map(|count| {
+                inspector_field_row(copy::REVIEW_DETAIL_COMMITS, count.to_string(), None)
+            }),
+        )
         .child(inspector_field_row(copy::REVIEW_SIDE_FETCHED, header.fetched.clone(), None))
         .children(mergeability_row)
 }
 
 fn overview(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
-    v_flex().gap_3().p_3().child(description_section(header, on_action)).child(
-        v_flex().gap_1().child(section_title(copy::REVIEW_SIDE_DETAILS)).child(details(header)),
-    )
+    v_flex()
+        .gap_3()
+        .p_3()
+        .child(description_section(header, on_action))
+        .child(
+            v_flex().gap_1().child(section_title(copy::REVIEW_SIDE_DETAILS)).child(details(header)),
+        )
+        .children((!header.timeline.is_empty()).then(|| {
+            v_flex()
+                .gap_1()
+                .child(section_title(copy::REVIEW_SIDE_TIMELINE))
+                .child(timeline_list(&header.timeline))
+        }))
 }
 
 pub(super) fn skeleton_column(lines: usize) -> Div {

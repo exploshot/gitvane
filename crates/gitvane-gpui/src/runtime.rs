@@ -32,9 +32,10 @@ use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_job_log_impl, get_provider_reference_impl,
     get_provider_review_overview_impl, list_provider_issues_impl,
-    load_provider_review_comments_impl, load_provider_review_page_impl,
-    provider_issue_browser_url_impl, run_provider_pull_request_action_impl,
-    submit_provider_review_impl, write_provider_review_comment_impl,
+    load_provider_review_comments_impl, load_provider_review_events_impl,
+    load_provider_review_page_impl, provider_issue_browser_url_impl,
+    run_provider_pull_request_action_impl, submit_provider_review_impl,
+    write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
@@ -77,9 +78,9 @@ use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnava
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCommentPage, ProviderIssuePage,
     ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
-    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewDetail, ProviderReviewPage, ProviderReviewReceipt, ProviderReviewSection,
-    ProviderReviewSubmit,
+    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
+    ProviderPullRequestTimeline, ProviderRepository, ProviderReviewDetail, ProviderReviewPage,
+    ProviderReviewReceipt, ProviderReviewSection, ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -1119,6 +1120,22 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             load_provider_review_comments_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+            )
+            .await
+        })
+    }
+
+    pub fn provider_review_events(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<ProviderPullRequestTimeline> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_provider_review_events_impl(
                 providers?.environment.provider().as_ref(),
                 repository,
                 number,

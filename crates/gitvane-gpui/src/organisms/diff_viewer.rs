@@ -11,8 +11,8 @@ use shared_types::{DiffLineOrigin, DiffSide};
 use crate::atoms::{
     ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, TokenHover,
     TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px, flow_window,
-    focus_ring, icon_button, jump_to_row, muted_text, pressable, scrolled_rows, secondary_button,
-    text_input, virtual_list,
+    focus_ring, icon_button, jump_to_row, line_background, muted_text, pressable, scrolled_rows,
+    secondary_button, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -51,8 +51,6 @@ pub type ComposerBuilder = Rc<dyn Fn() -> AnyElement>;
 #[derive(Clone, Copy)]
 pub enum RangeGesture {
     Begin { anchor: LineAnchor, extend: bool },
-    Drag(LineAnchor),
-    Finish(LineAnchor),
     Activate(LineAnchor),
     Clear,
 }
@@ -212,8 +210,6 @@ fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
 fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> {
     let on_key = Rc::clone(action);
     let on_down = Rc::clone(action);
-    let on_move = Rc::clone(action);
-    let on_up = Rc::clone(action);
     pressable(body, diff_line_id(anchor), true, move |event, _, cx| {
         if event.is_keyboard() {
             on_key(RangeGesture::Activate(anchor), cx);
@@ -223,12 +219,6 @@ fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> 
     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
         on_down(RangeGesture::Begin { anchor, extend: event.modifiers.shift }, cx);
     })
-    .on_mouse_move(move |event, _, cx| {
-        if event.pressed_button == Some(MouseButton::Left) {
-            on_move(RangeGesture::Drag(anchor), cx);
-        }
-    })
-    .on_mouse_up(MouseButton::Left, move |_, _, cx| on_up(RangeGesture::Finish(anchor), cx))
 }
 
 fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement {
@@ -309,8 +299,9 @@ fn body_line(
     props: &DiffViewer,
 ) -> Div {
     let cell = split_old.map(|old| if old { DiffSide::Old } else { DiffSide::New });
+    let in_range = props.model.range_marked(view, cell);
     let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor))
-        || props.model.range_marked(view, cell)
+        || in_range
         || props.model.draft_marked(view, cell);
     let decoration = props.dependencies.and_then(|lens| {
         Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
@@ -324,6 +315,9 @@ fn body_line(
         decoration,
         line_flow(props),
     )
+    .when(in_range, |row| {
+        row.bg(rgb(theme::composite(line_background(origin), theme::palette().range_bg)))
+    })
     .children(agent_marker(view, split_old, props));
     match active_blame(props).filter(|_| split_old != Some(true)) {
         Some(tools) => gutter_row(blame_gutter(view, tools), content)

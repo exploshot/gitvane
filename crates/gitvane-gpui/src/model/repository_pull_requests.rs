@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::repository_pull_requests::{
@@ -36,8 +37,10 @@ use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
+use crate::theme;
 
 pub const SEARCH_WALK_MAX_PAGES: u32 = 8;
+const MILLIS_PER_SECOND_F64: f64 = 1000.0;
 
 fn search_budget(has_free_text: bool, state: PullRequestStateFilter) -> u32 {
     if !has_free_text && !state.is_client_side() { 0 } else { SEARCH_WALK_MAX_PAGES }
@@ -137,6 +140,31 @@ pub struct LocalRowView {
     pub title: String,
     pub reference: String,
     pub revision: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PrDensity {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+impl PrDensity {
+    pub const ORDERED: [Self; 2] = [Self::Comfortable, Self::Compact];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Comfortable => copy::REPO_PR_DENSITY_COMFORTABLE,
+            Self::Compact => copy::REPO_PR_DENSITY_COMPACT,
+        }
+    }
+
+    pub fn row_height_px(self) -> f32 {
+        match self {
+            Self::Comfortable => theme::REPO_PR_ROW_HEIGHT_PX,
+            Self::Compact => theme::REPO_PR_ROW_COMPACT_HEIGHT_PX,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -293,6 +321,7 @@ pub enum RepositoryPullRequestsAction {
     RefreshCi,
     EditLocal(LocalPullRequestField, String),
     SetStateFilter(PullRequestStateFilter),
+    SetDensity(PrDensity),
     CreateLocal,
     CancelLocal,
     SetLocalMenu(Option<LocalPullRequestField>),
@@ -365,6 +394,9 @@ pub struct RepositoryPullRequestsModel {
     preview: PreviewModel,
     comparison: PreviewComparison,
     filter: PullRequestFilter,
+    density: PrDensity,
+    match_elapsed: Duration,
+    matched_count: usize,
     suggestions: Vec<Suggestion>,
     suggestions_open: bool,
     highlighted: Option<String>,
@@ -391,6 +423,35 @@ impl RepositoryPullRequestsModel {
         &self.filter
     }
 
+    pub fn density(&self) -> PrDensity {
+        self.density
+    }
+
+    pub fn set_density(&mut self, density: PrDensity) {
+        self.density = density;
+    }
+
+    pub fn match_millis(&self) -> f64 {
+        self.match_elapsed.as_secs_f64() * MILLIS_PER_SECOND_F64
+    }
+
+    pub fn matched_count(&self) -> usize {
+        self.matched_count
+    }
+
+    pub fn total_count(&self) -> usize {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => view.rows.len(),
+            _ => 0,
+        }
+    }
+
+    fn measure_match(&mut self) {
+        let started = Instant::now();
+        self.matched_count = self.visible_count();
+        self.match_elapsed = started.elapsed();
+    }
+
     pub fn set_query(&mut self, query: String) {
         self.query_cursor = query.len();
         self.apply_query(query);
@@ -403,6 +464,7 @@ impl RepositoryPullRequestsModel {
             search_budget(self.filter.parsed.has_free_text(), self.filter.state);
         self.page_failed = false;
         self.filter.query = query;
+        self.measure_match();
         self.retain_selection();
         self.refresh_facet();
     }
@@ -579,6 +641,7 @@ impl RepositoryPullRequestsModel {
         self.search_pages_left = search_budget(self.filter.parsed.has_free_text(), state);
         self.page_failed = false;
         self.refresh_counts();
+        self.measure_match();
         if !changed {
             self.retain_selection();
         }
@@ -855,6 +918,7 @@ impl RepositoryPullRequestsModel {
         self.search_pages_left =
             search_budget(self.filter.parsed.has_free_text(), self.filter.state);
         self.refresh_counts();
+        self.measure_match();
         self.retain_selection();
         Ok(())
     }
@@ -996,6 +1060,7 @@ impl RepositoryPullRequestsModel {
         view.has_more = has_more(page);
         view.truncated |= page.truncated;
         self.refresh_counts();
+        self.measure_match();
         Ok(())
     }
 

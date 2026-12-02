@@ -88,6 +88,7 @@ async fn provider_display_survives_cache_reopen() {
             avatar_url: Some("https://example.com/reviewer.png".to_owned()),
             state: Some(PullRequestReviewerDisplayState::ChangesRequested),
         }]),
+        assignees: None,
         comment_count: Some(4),
         additions: Some(12),
         deletions: Some(3),
@@ -98,6 +99,7 @@ async fn provider_display_survives_cache_reopen() {
         }]),
         description: Some("Review this change".to_owned()),
         stack_position: Some(2),
+        stack_name: None,
         created_at: Some(1_700_000_000),
         mergeability: Some(PullRequestMergeability::Mergeable),
     };

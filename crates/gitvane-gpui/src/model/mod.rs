@@ -78,6 +78,7 @@ mod multiplan_panel;
 mod node_canvas;
 mod operations;
 mod ownership_gaps;
+mod person_picture;
 mod pr_list_query;
 mod pr_saved_views;
 mod preview_comparison;

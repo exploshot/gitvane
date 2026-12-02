@@ -76,6 +76,31 @@ impl AvatarHosts {
     }
 }
 
+const GITHUB_HOST: &str = "github.com";
+const GITHUB_AVATAR_BASE: &str = "https://avatars.githubusercontent.com";
+const GITHUB_NOREPLY_DOMAIN: &str = "users.noreply.github.com";
+const USER_ID_SEGMENT: &str = "u";
+const NOREPLY_ID_SEPARATOR: char = '+';
+const LOGIN_SEPARATOR: char = '-';
+const LOGIN_MAX_CHARS: usize = 39;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PictureLookup {
+    Url(String),
+    NotGithub,
+    NotNoreply,
+    InvalidLogin,
+}
+
+fn valid_login(login: &str) -> bool {
+    !login.is_empty()
+        && login.len() <= LOGIN_MAX_CHARS
+        && !login.starts_with(LOGIN_SEPARATOR)
+        && !login.ends_with(LOGIN_SEPARATOR)
+        && !login.contains("--")
+        && login.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AvatarOrigin {
     Permitted(AvatarHosts),
@@ -83,6 +108,42 @@ pub enum AvatarOrigin {
 }
 
 impl AvatarOrigin {
+    pub fn is_github(&self) -> bool {
+        match self {
+            Self::Permitted(hosts) => hosts.connection_host() == GITHUB_HOST,
+            Self::Unavailable(_) => false,
+        }
+    }
+
+    pub fn github_login_picture(&self, login: &str) -> PictureLookup {
+        if !self.is_github() {
+            return PictureLookup::NotGithub;
+        }
+        if !valid_login(login) {
+            return PictureLookup::InvalidLogin;
+        }
+        PictureLookup::Url(format!("{GITHUB_AVATAR_BASE}/{login}"))
+    }
+
+    pub fn github_noreply_picture(&self, email: &str) -> PictureLookup {
+        if !self.is_github() {
+            return PictureLookup::NotGithub;
+        }
+        let Some((local, domain)) = email.rsplit_once('@') else {
+            return PictureLookup::NotNoreply;
+        };
+        if !domain.eq_ignore_ascii_case(GITHUB_NOREPLY_DOMAIN) {
+            return PictureLookup::NotNoreply;
+        }
+        match local.split_once(NOREPLY_ID_SEPARATOR) {
+            Some((id, _)) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) => {
+                PictureLookup::Url(format!("{GITHUB_AVATAR_BASE}/{USER_ID_SEGMENT}/{id}"))
+            }
+            Some(_) => PictureLookup::InvalidLogin,
+            None => self.github_login_picture(local),
+        }
+    }
+
     pub fn for_connection(kind: ProviderKind, web_url: &str) -> Self {
         match connection_host(web_url) {
             Ok(host) => Self::Permitted(AvatarHosts::of(kind, host)),
@@ -133,14 +194,10 @@ impl AvatarFetcher {
             }
             Err(DownloadError::Transport(error)) => return Err(error),
         };
-        let (format, bytes) = (downloaded.format, downloaded.bytes);
-        let scaled = tokio::task::spawn_blocking(move || downscale(&bytes, format, max_edge))
+        let bytes = downloaded.bytes;
+        tokio::task::spawn_blocking(move || downscale(&bytes, max_edge))
             .await
-            .map_err(|_| failure("avatar decoding worker failed"))?;
-        Ok(match scaled {
-            Some(png_bytes) => AvatarFetch::Image(AvatarImage { png_bytes }),
-            None => AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage),
-        })
+            .map_err(|_| failure("avatar decoding worker failed"))?
     }
 }
 
@@ -185,11 +242,21 @@ fn permitted_url(raw: &str, hosts: &AvatarHosts) -> std::result::Result<Url, Ava
     Ok(url)
 }
 
-fn downscale(bytes: &[u8], format: ImageFormat, max_edge: u32) -> Option<Vec<u8>> {
-    if !valid(bytes, format) {
-        return None;
+fn downscale(bytes: &[u8], max_edge: u32) -> Result<AvatarFetch> {
+    let Some(format) = sniffed_format(bytes) else {
+        return Ok(AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage));
+    };
+    let Ok((width, height)) =
+        ImageReader::with_format(Cursor::new(bytes), format).into_dimensions()
+    else {
+        return Ok(AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage));
+    };
+    if !(1..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {
+        return Ok(AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage));
     }
-    let decoded = ImageReader::with_format(Cursor::new(bytes), format).decode().ok()?;
+    let Ok(decoded) = ImageReader::with_format(Cursor::new(bytes), format).decode() else {
+        return Ok(AvatarFetch::Unavailable(AvatarUnavailable::InvalidImage));
+    };
     let fitted = if decoded.width().max(decoded.height()) > max_edge {
         decoded.thumbnail(max_edge, max_edge)
     } else {
@@ -199,19 +266,15 @@ fn downscale(bytes: &[u8], format: ImageFormat, max_edge: u32) -> Option<Vec<u8>
     let mut png_bytes = Vec::new();
     PngEncoder::new(&mut png_bytes)
         .write_image(rgba.as_raw(), rgba.width(), rgba.height(), ExtendedColorType::Rgba8)
-        .ok()?;
-    Some(png_bytes)
+        .map_err(|_| failure("avatar encoding failed"))?;
+    Ok(AvatarFetch::Image(AvatarImage { png_bytes }))
 }
 
-fn valid(bytes: &[u8], format: ImageFormat) -> bool {
-    if image::guess_format(bytes).is_ok_and(|guessed| guessed == format) {
-        return ImageReader::with_format(Cursor::new(bytes), format).into_dimensions().is_ok_and(
-            |(width, height)| {
-                (1..=MAX_DIMENSION).contains(&width) && (1..=MAX_DIMENSION).contains(&height)
-            },
-        );
+fn sniffed_format(bytes: &[u8]) -> Option<ImageFormat> {
+    match image::guess_format(bytes) {
+        Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg)) => Some(format),
+        Ok(_) | Err(_) => None,
     }
-    false
 }
 
 fn failure(detail: &str) -> Error {

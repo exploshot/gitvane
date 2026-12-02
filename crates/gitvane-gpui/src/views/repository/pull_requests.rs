@@ -36,6 +36,7 @@ use crate::organisms::{
 use crate::pull_requests::now_seconds;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use gpui_base::v_flex;
+use providers::avatar::AvatarOrigin;
 
 impl RepositoryView {
     pub(super) fn pull_requests_action(
@@ -146,6 +147,9 @@ impl RepositoryView {
     }
 
     pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        if !crate::runtime::is_remote_path(&self.path) {
+            self.resolve_picture_origin(cx);
+        }
         if self.subview == RepositorySubview::PullRequests {
             self.load_repository_pull_requests(true, cx);
         } else {
@@ -155,6 +159,32 @@ impl RepositoryView {
             self.load_integrations(cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn resolve_picture_origin(&mut self, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
+        self.spawn_tracked(
+            copy::PROVIDER_LINK_JOB,
+            resolving,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(linked) => {
+                    let origin = linked
+                        .map(|(repository, kind)| {
+                            AvatarOrigin::for_connection(kind, &repository.web_url)
+                        })
+                        .filter(AvatarOrigin::is_github);
+                    view.graph.set_picture_origin(origin);
+                    cx.notify();
+                }
+                Err(error) => {
+                    view.graph.set_picture_origin(None);
+                    view.report_operation_error(copy::PROVIDER_LINK_FAILURE, &error, cx);
+                }
+            },
+        );
     }
 
     pub(super) fn load_repository_pull_requests(

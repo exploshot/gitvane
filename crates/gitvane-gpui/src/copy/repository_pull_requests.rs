@@ -190,6 +190,16 @@ pub const AVATAR_DECODE_FAILED: &str = "Profile picture decoding worker failed";
 pub fn avatar_fetch_failed(host: &str) -> String {
     format!("Could not load profile pictures from {host}")
 }
+
+pub const AVATAR_LOAD_FAILED: &str = "Could not load a profile picture";
+pub const AVATAR_CONNECTION_UNAVAILABLE: &str = "no connection is known for this picture";
+pub const AVATAR_CONNECTION_URL_INVALID: &str = "the connection address is not a valid https URL";
+pub const AVATAR_URL_INVALID: &str = "the picture address is not a valid https URL";
+pub const AVATAR_HOST_NOT_PERMITTED: &str = "the picture host is not permitted for this connection";
+pub const AVATAR_REDIRECT_REFUSED: &str = "the picture host answered with a redirect";
+pub const AVATAR_REFUSED: &str =
+    "the picture host refused the request or sent an unsupported format";
+pub const AVATAR_INVALID_IMAGE: &str = "the picture is not a valid image";
 pub const REPO_PR_SELF_REVIEWED: &str = "self-reviewed";
 pub const REPO_PR_UPDATED_PREFIX: &str = "upd ";
 pub fn repo_pr_results(matched: usize, total: usize, millis: f64) -> String {

@@ -6,7 +6,9 @@ use gpui::{
     App, AppContext, AsyncApp, Context, Entity, Global, Image, ImageFormat, RenderImage,
     SvgRenderer, WeakEntity,
 };
-use providers::avatar::{AvatarFetch, AvatarFetcher, AvatarHosts, AvatarImage, AvatarOrigin};
+use providers::avatar::{
+    AvatarFetch, AvatarFetcher, AvatarHosts, AvatarImage, AvatarOrigin, AvatarUnavailable,
+};
 use shared_errors::{Error, Result};
 use tokio::runtime::Handle;
 
@@ -20,6 +22,7 @@ const AVATAR_PIXEL_RATIO: f32 = 2.0;
 const AVATAR_MAX_EDGE_PX: u32 = (AVATAR_PIXEL_RATIO * theme::ACCOUNT_AVATAR_PX) as u32;
 const SLOT_BYTE_LIMIT: usize = 16 * 1024 * 1024;
 const OTHER_SLOT_LIMIT: usize = 512;
+const REPORTED_LIMIT: usize = 64;
 const MAX_ATTEMPTS: u32 = 3;
 const RETRY_BACKOFF: Duration = Duration::from_secs(2);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
@@ -47,6 +50,10 @@ impl<V> Lru<V> {
         entry.0 = tick;
         self.order.insert(tick, key.to_owned());
         Some(&entry.1)
+    }
+
+    fn contains(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
     }
 
     fn insert(&mut self, key: String, value: V) -> Option<V> {
@@ -88,7 +95,7 @@ enum Settled {
 
 enum Fetched {
     Image { image: Arc<RenderImage>, bytes: usize },
-    Unavailable,
+    Unavailable(AvatarUnavailable),
 }
 
 struct AvatarImages {
@@ -99,7 +106,7 @@ struct AvatarImages {
     ready_bytes: usize,
     others: Lru<Settled>,
     pending: HashSet<String>,
-    reported_hosts: HashSet<String>,
+    reported: Lru<()>,
 }
 
 struct AvatarStore(Entity<AvatarImages>);
@@ -120,14 +127,18 @@ pub fn install(
         ready_bytes: 0,
         others: Lru::new(),
         pending: HashSet::new(),
-        reported_hosts: HashSet::new(),
+        reported: Lru::new(),
     });
     cx.set_global(AvatarStore(images));
 }
 
 pub fn resolve(source: &AvatarSource, cx: &mut App) -> Option<Arc<RenderImage>> {
     match &source.origin {
-        AvatarOrigin::Unavailable(_) => None,
+        AvatarOrigin::Unavailable(reason) => {
+            let store = cx.try_global::<AvatarStore>()?.0.clone();
+            store.update(cx, |images, cx| images.report_origin(unavailable_detail(*reason), cx));
+            None
+        }
         AvatarOrigin::Permitted(hosts) => {
             let store = cx.try_global::<AvatarStore>()?.0.clone();
             store.update(cx, |images, cx| images.request(&source.url, hosts, cx))
@@ -135,7 +146,44 @@ pub fn resolve(source: &AvatarSource, cx: &mut App) -> Option<Arc<RenderImage>> 
     }
 }
 
+fn unavailable_detail(reason: AvatarUnavailable) -> &'static str {
+    match reason {
+        AvatarUnavailable::ConnectionUnavailable => copy::AVATAR_CONNECTION_UNAVAILABLE,
+        AvatarUnavailable::ConnectionUrlInvalid => copy::AVATAR_CONNECTION_URL_INVALID,
+        AvatarUnavailable::UrlInvalid => copy::AVATAR_URL_INVALID,
+        AvatarUnavailable::HostNotPermitted => copy::AVATAR_HOST_NOT_PERMITTED,
+        AvatarUnavailable::RedirectRefused => copy::AVATAR_REDIRECT_REFUSED,
+        AvatarUnavailable::Refused => copy::AVATAR_REFUSED,
+        AvatarUnavailable::InvalidImage => copy::AVATAR_INVALID_IMAGE,
+    }
+}
+
 impl AvatarImages {
+    fn report_origin(&mut self, detail: &'static str, cx: &mut Context<Self>) {
+        if !self.reported.contains(detail) {
+            self.report("", detail, cx);
+        }
+    }
+
+    fn report(&mut self, host: &str, detail: &str, cx: &mut Context<Self>) {
+        let group = format!("{host}{detail}");
+        if self.reported.touch(&group).is_some() {
+            return;
+        }
+        self.reported.insert(group.clone(), ());
+        self.reported.trim(REPORTED_LIMIT);
+        let summary = match host.is_empty() {
+            true => copy::AVATAR_LOAD_FAILED.to_owned(),
+            false => copy::avatar_fetch_failed(host),
+        };
+        let key = MessageKey::bare(group, MessageKind::AvatarFetchFailed);
+        let detail = detail.to_owned();
+        let messages = self.messages.clone();
+        cx.defer(move |cx| {
+            messages.update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
+        });
+    }
+
     fn request(
         &mut self,
         url: &str,
@@ -165,7 +213,7 @@ impl AvatarImages {
             let (url, hosts) = (url.clone(), hosts.clone());
             run_on(&self.handle, async move {
                 match fetcher.fetch(&url, &hosts, AVATAR_MAX_EDGE_PX).await? {
-                    AvatarFetch::Unavailable(_) => Ok(Fetched::Unavailable),
+                    AvatarFetch::Unavailable(reason) => Ok(Fetched::Unavailable(reason)),
                     AvatarFetch::Image(fetched) => decode(fetched, renderer).await,
                 }
             })
@@ -190,7 +238,10 @@ impl AvatarImages {
     ) {
         match outcome {
             Ok(Fetched::Image { image, bytes }) => self.store(url, image, bytes, cx),
-            Ok(Fetched::Unavailable) => self.park(url, Settled::Unavailable),
+            Ok(Fetched::Unavailable(reason)) => {
+                self.report(hosts.connection_host(), unavailable_detail(reason), cx);
+                self.park(url, Settled::Unavailable);
+            }
             Err(_) if attempt < MAX_ATTEMPTS => self.retry(url, hosts, attempt, cx),
             Err(error) => self.fail(url, hosts.connection_host(), &error.to_string(), cx),
         }
@@ -209,14 +260,8 @@ impl AvatarImages {
     }
 
     fn fail(&mut self, url: String, host: &str, detail: &str, cx: &mut Context<Self>) {
+        self.report(host, detail, cx);
         self.park(url, Settled::Failed { retry_at: Instant::now() + FAILURE_COOLDOWN });
-        if self.reported_hosts.insert(host.to_owned()) {
-            let key = MessageKey::bare(host.to_owned(), MessageKind::AvatarFetchFailed);
-            let summary = copy::avatar_fetch_failed(host);
-            self.messages.update(cx, |messages, cx| {
-                messages.push_keyed(key, summary, Some(detail.to_owned()), cx)
-            });
-        }
     }
 
     fn park(&mut self, url: String, slot: Settled) {
@@ -269,6 +314,6 @@ async fn decode(fetched: AvatarImage, renderer: SvgRenderer) -> Result<Fetched> 
                 .sum();
             Fetched::Image { image, bytes }
         }
-        Err(_) => Fetched::Unavailable,
+        Err(_) => Fetched::Unavailable(AvatarUnavailable::InvalidImage),
     })
 }

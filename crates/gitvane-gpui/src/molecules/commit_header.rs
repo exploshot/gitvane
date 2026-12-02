@@ -97,6 +97,7 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
         .child(div().mt(px(theme::DETAIL_SECTION_GAP_PX)).child(commit_identity(
             &header.author,
             &header.initials,
+            header.picture.clone(),
             &header.committed,
         )))
         .child(

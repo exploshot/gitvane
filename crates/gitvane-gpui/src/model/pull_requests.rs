@@ -20,6 +20,7 @@ use store::team_organizations;
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::model::TooltipCard;
+use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{RowFacts, has_reviewed};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
@@ -252,6 +253,8 @@ pub struct PullRequestRowView {
     pub reference: String,
     pub pills: Vec<PillView>,
     pub author: Option<String>,
+    pub author_picture: Option<AvatarSource>,
+    pub avatar_origin: AvatarOrigin,
     pub account: Option<String>,
     pub account_unavailable: bool,
     pub updated: Option<String>,
@@ -549,6 +552,7 @@ pub(super) fn row_view(
         reference: format!("{} #{}", inbox.repository_full_path, row.number),
         pills: pills(row),
         author: Some(author_text(inbox.pull_request.author.as_deref())),
+        author_picture: author_picture(&inbox.pull_request, &origin),
         account,
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
@@ -558,6 +562,7 @@ pub(super) fn row_view(
         head: row_head(&inbox.pull_request),
         facts: RowFacts::default(),
         detail: row_detail(&inbox.pull_request, &origin, now_seconds),
+        avatar_origin: origin,
         viewer: ViewerSignals::default(),
     }
 }
@@ -677,6 +682,24 @@ fn reviewer_view(reviewer: &PullRequestReviewerDisplay, origin: &AvatarOrigin) -
             .map(|url| AvatarSource { url: url.clone(), origin: origin.clone() }),
         state,
     }
+}
+
+pub(super) fn author_picture(
+    pull_request: &NormalizedPullRequest,
+    origin: &AvatarOrigin,
+) -> Option<AvatarSource> {
+    let author = pull_request.author.as_deref()?;
+    let listed = pull_request
+        .display
+        .reviewers
+        .iter()
+        .chain(&pull_request.display.assignees)
+        .flatten()
+        .find(|person| person.login.eq_ignore_ascii_case(author));
+    listed
+        .and_then(|person| person.avatar_url.as_ref())
+        .map(|url| AvatarSource { url: url.clone(), origin: origin.clone() })
+        .or_else(|| login_picture(origin, author))
 }
 
 pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullRequestHead> {

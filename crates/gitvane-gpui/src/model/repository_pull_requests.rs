@@ -34,8 +34,8 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    PillView, PullRequestBarAction, PullRequestRowView, ViewerSignals, author_text, change_pill,
-    row_detail, row_head, updated_ago,
+    PillView, PullRequestBarAction, PullRequestRowView, ViewerSignals, author_picture, author_text,
+    change_pill, row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -123,6 +123,8 @@ fn linked_row(
         reference: format!("{} #{number}", repository.full_path),
         pills: [requested, draft, decision, ci, size].into_iter().flatten().collect(),
         author: Some(author_text(pull_request.author.as_deref())),
+        author_picture: author_picture(pull_request, origin),
+        avatar_origin: origin.clone(),
         account: None,
         account_unavailable: false,
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
@@ -820,7 +822,9 @@ impl RepositoryPullRequestsModel {
                         .as_ref()
                         .is_some_and(|head| head.branch == head_branch && head.oid == head_oid)
             })
-            .map_or(ReviewLookup::Absent, |row| ReviewLookup::Open(ReviewTarget::from_row(row)))
+            .map_or(ReviewLookup::Absent, |row| {
+                ReviewLookup::Open(Box::new(ReviewTarget::from_row(row)))
+            })
     }
 
     pub fn selected_row(&self) -> Option<&PullRequestRowView> {

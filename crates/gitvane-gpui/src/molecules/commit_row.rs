@@ -10,9 +10,9 @@ use gpui::{
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, MoveHandler,
-    TooltipExt, avatar, edit_action, icon_sized, lane_canvas, named, pressable, ref_chip,
-    ref_count_pill, text_input,
+    ActionHandler, AvatarSource, ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler,
+    MoveHandler, TooltipExt, avatar, edit_action, icon_sized, lane_canvas, named, pressable,
+    ref_chip, ref_count_pill, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -107,11 +107,16 @@ pub fn author_text(cell: Div, author: impl Into<SharedString>) -> Div {
     text_cell(cell, theme::GRAPH_AUTHOR_TEXT_PX, theme::palette().text_secondary, author)
 }
 
-fn author_cell(cell: Div, initials: &SharedString, name: &str) -> Div {
+fn author_cell(
+    cell: Div,
+    initials: &SharedString,
+    picture: Option<AvatarSource>,
+    name: &str,
+) -> Div {
     cell.flex()
         .items_center()
         .gap(px(theme::GRAPH_AUTHOR_GAP_PX))
-        .child(avatar(initials.clone(), theme::AVATAR_GRAPH_PX))
+        .child(avatar(initials.clone(), theme::AVATAR_GRAPH_PX).image(picture))
         .child(author_text(div().min_w_0(), SharedString::from(name.to_owned())))
 }
 
@@ -240,6 +245,7 @@ pub fn commit_row(
         .child(author_cell(
             faded(graph_cell(columns, GraphColumn::Author, true), dim),
             &view.initials,
+            view.picture.clone(),
             &view.author,
         ))
         .child(when_text(

@@ -110,7 +110,7 @@ pub fn review_summary(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
         )
         .child(
             row()
-                .child(author_chip(REVIEW_SUMMARY_KEY, &header.author))
+                .child(author_chip(REVIEW_SUMMARY_KEY, &header.author, None))
                 .children(summary.and_then(opened)),
         )
         .child(

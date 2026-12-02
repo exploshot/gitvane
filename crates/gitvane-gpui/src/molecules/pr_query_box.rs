@@ -23,7 +23,7 @@ use crate::model::{
 };
 use crate::theme;
 
-pub fn review_swatch(bucket: ReviewBucket) -> u32 {
+fn review_swatch(bucket: ReviewBucket) -> u32 {
     let palette = theme::palette();
     match bucket {
         ReviewBucket::Approved => palette.success,
@@ -33,7 +33,7 @@ pub fn review_swatch(bucket: ReviewBucket) -> u32 {
     }
 }
 
-fn adornment_element(adornment: &Adornment) -> AnyElement {
+pub fn adornment_element(adornment: &Adornment) -> AnyElement {
     match adornment {
         Adornment::Person { initials, avatar: source } => {
             avatar(initials.clone(), theme::PR_QUERY_SUGGESTION_AVATAR_PX)

@@ -1189,16 +1189,17 @@ impl PrListQuery {
         rows: &[&PullRequestRowView],
     ) -> Vec<FacetOption> {
         let needle = filter.to_lowercase();
-        let counted: Vec<Vec<&PullRequestRowView>> =
-            facet.keys().iter().map(|key| self.counted_rows(key.key, rows)).collect();
+        let keyed: Vec<(FacetKey, Vec<&PullRequestRowView>)> =
+            facet.keys().iter().map(|key| (*key, self.counted_rows(key.key, rows))).collect();
         let mut options = Vec::new();
-        for (index, key) in facet.keys().iter().copied().enumerate() {
+        for (index, (key, counted)) in keyed.iter().enumerate() {
+            let key = *key;
             for (label, value) in labelled_candidates(key, rows) {
                 let alias_only = index > 0 && value != VIEWER_ALIAS;
                 if alias_only || !appendable(key.name, &value) || !value.contains(&needle) {
                     continue;
                 }
-                options.push(self.facet_option(key, (label, value), rows, &counted[index]));
+                options.push(self.facet_option(key, (label, value), rows, counted));
             }
         }
         if facet.filterable() {
@@ -1208,21 +1209,16 @@ impl PrListQuery {
         let held =
             self.terms.iter().filter(|term| !term.negated && term.validity == Validity::Valid);
         for term in held {
-            let Some(index) = facet.keys().iter().position(|key| key.key == term.key) else {
+            let Some((key, counted)) = keyed.iter().find(|(key, _)| key.key == term.key) else {
                 continue;
             };
-            let key = facet.keys()[index];
+            let key = *key;
             for value in term.values.iter().filter(|value| value.contains(&needle)) {
                 let listed =
                     options.iter().any(|option| option.key == key && option.value == *value);
                 if key.key != TermKey::Sort && !listed {
                     let label = value_label(key.key, value);
-                    options.push(self.facet_option(
-                        key,
-                        (label, value.clone()),
-                        rows,
-                        &counted[index],
-                    ));
+                    options.push(self.facet_option(key, (label, value.clone()), rows, counted));
                 }
             }
         }

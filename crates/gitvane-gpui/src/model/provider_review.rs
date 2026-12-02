@@ -924,9 +924,7 @@ impl ProviderReviewModel {
 
     pub fn begin(&mut self) -> u64 {
         self.failed = false;
-        self.diff.set_threads(Vec::new());
-        self.threads = Vec::new();
-        self.threads_status = ReviewThreadsStatus::Loading;
+        self.assign_threads(Vec::new(), ReviewThreadsStatus::Loading);
         self.gate.begin()
     }
 
@@ -942,8 +940,13 @@ impl ProviderReviewModel {
     pub fn apply_comments(
         &mut self,
         generation: u64,
-        page: &ProviderCommentPage,
+        outcome: Result<ProviderCommentPage>,
     ) -> Result<Vec<Error>> {
+        let page = match outcome {
+            Ok(page) => page,
+            Err(error) if self.fail_comments(generation)? => return Err(error),
+            Err(_) => return Ok(Vec::new()),
+        };
         let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
             return Ok(Vec::new());
         };
@@ -958,10 +961,14 @@ impl ProviderReviewModel {
         status: ReviewThreadsStatus,
     ) -> Result<()> {
         self.unresolved = unresolved_by_path(&threads);
+        self.assign_threads(threads, status);
+        self.rebuild_rows()
+    }
+
+    fn assign_threads(&mut self, threads: Vec<Arc<ReviewThread>>, status: ReviewThreadsStatus) {
         self.diff.set_threads(threads.clone());
         self.threads = threads;
         self.threads_status = status;
-        self.rebuild_rows()
     }
 
     pub fn apply_events(

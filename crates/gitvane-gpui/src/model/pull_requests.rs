@@ -380,8 +380,7 @@ pub struct PullRequestRowDetail {
     pub description: Option<String>,
     pub draft: bool,
     pub failed_checks: Option<i64>,
-    pub stack_position: Option<i64>,
-    pub stack_name: Option<String>,
+    pub stack_label: Option<String>,
     pub ci: Option<RowCi>,
     pub change: Option<RowChange>,
     pub self_reviewed: bool,
@@ -389,11 +388,6 @@ pub struct PullRequestRowDetail {
 }
 
 impl PullRequestRowDetail {
-    pub fn stack_label(&self) -> Option<String> {
-        self.stack_position
-            .map(|position| copy::repo_pr_stack_label(self.stack_name.as_deref(), position))
-    }
-
     pub fn is_inline_pill(&self, pill: &PillView) -> bool {
         self.ci.as_ref().is_some_and(|ci| &ci.pill == pill)
             || self
@@ -599,8 +593,10 @@ pub(super) fn row_detail(
         description: display.description.clone().filter(|text| !text.trim().is_empty()),
         draft: display.draft == Some(true),
         failed_checks: display.ci_failure_count,
-        stack_position: display.stack_position,
-        stack_name: display.stack_name.clone(),
+        stack_label: gitvane_core::pull_requests::stack_label(
+            display.stack_name.as_deref(),
+            display.stack_position,
+        ),
         ci: display.ci_rollup.clone().map(|rollup| row_ci(rollup, display)),
         change: display
             .additions

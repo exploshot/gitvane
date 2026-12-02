@@ -398,7 +398,7 @@ fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
     assert!(text.contains("Changed files: 2"));
     assert!(text.contains("Label colors: ready (#abcdef)"));
     assert!(text.contains("Description: Review this change"));
-    assert!(text.contains("Stack position: 2"));
+    assert!(text.contains("Stack: Stack #2"));
 
     fixture.repo.remote("secondary", "https://github.com/other/repo.git").unwrap();
     let sql = store::open_app_sql_store(&data_dir).unwrap();

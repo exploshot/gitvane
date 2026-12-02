@@ -104,7 +104,10 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
     items
         .extend(row.detail.comments.clone().map(|comments| meta_text(comments).into_any_element()));
     items.extend(
-        row.detail.stack_label().map(|label| badge(label, BadgeTone::Accent).into_any_element()),
+        row.detail
+            .stack_label
+            .clone()
+            .map(|label| badge(label, BadgeTone::Accent).into_any_element()),
     );
     items
 }

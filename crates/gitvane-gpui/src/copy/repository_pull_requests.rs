@@ -193,12 +193,6 @@ pub const REPO_PR_DENSITY_COMPACT: &str = "Compact";
 pub fn repo_pr_results(matched: usize, total: usize, millis: f64) -> String {
     format!("{matched} of {total} · matched in {millis:.1} ms · local index")
 }
-pub fn repo_pr_stack_label(name: Option<&str>, position: i64) -> String {
-    match name {
-        Some(name) => format!("Stack {name} · #{position}"),
-        None => format!("Stack #{position}"),
-    }
-}
 pub const REPO_PR_SECTION_ASSIGNEES: &str = "Assignees";
 pub const PR_FACET_ASSIGNED_TO_YOU: &str = "Assigned to you";
 pub const PR_FACET_CI_SUCCESS: &str = "Passing";

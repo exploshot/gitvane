@@ -64,13 +64,13 @@ impl PullRequestRowOptions {
     }
 }
 
-fn title_text(title: &str, marks: Vec<Range<usize>>) -> StyledText {
+fn title_text(title: &str, marks: &[Range<usize>]) -> StyledText {
     let highlight = HighlightStyle {
         background_color: Some(theme::palette().found_bg.rgba().into()),
         ..HighlightStyle::default()
     };
     StyledText::new(SharedString::from(title.to_owned()))
-        .with_highlights(marks.into_iter().map(|mark| (mark, highlight)))
+        .with_highlights(marks.iter().map(|mark| (mark.clone(), highlight)))
 }
 
 fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<AnyElement> {
@@ -148,7 +148,7 @@ pub fn pull_request_row(
                 .child(copy::pr_number(row.number)),
         )
         .child(
-            div().flex_1().min_w_0().truncate().child(title_text(&row.title, options.title_marks)),
+            div().flex_1().min_w_0().truncate().child(title_text(&row.title, &options.title_marks)),
         )
         .child(reviewer_stack(&row.key, row.detail.reviewers.as_deref()))
         .child(

@@ -392,9 +392,11 @@ impl CheckLog {
         if !self.opened {
             self.opened = true;
             self.flow.reset_scroll();
-            self.current_error = (!self.parsed.errors().is_empty()).then_some(0);
         }
         self.current_error = self.current_error.filter(|rank| *rank < self.parsed.errors().len());
+        if self.current_error.is_none() && !self.parsed.errors().is_empty() {
+            self.current_error = Some(0);
+        }
         if self.searched != searched {
             self.position = None;
         }

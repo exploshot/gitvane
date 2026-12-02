@@ -16,11 +16,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ESCAPE, REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID,
-    REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FOLD_ID, REVIEW_CHECK_LOG_LIST_ID,
-    REVIEW_CHECK_LOG_MODAL_SELECTOR, REVIEW_CHECK_LOG_NEXT_ERROR_ID,
-    REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_STEPS_ID, REVIEW_CHECK_LOG_TIMESTAMPS_ID,
-    REVIEW_CHECK_LOG_WRAP_ID, review_check_log_group_id, review_check_log_step_id,
+    REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID, REVIEW_CHECK_LOG_EMPTY_SELECTOR,
+    REVIEW_CHECK_LOG_FOLD_ID, REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_MODAL_SELECTOR,
+    REVIEW_CHECK_LOG_NEXT_ERROR_ID, REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_STEPS_ID,
+    REVIEW_CHECK_LOG_TIMESTAMPS_ID, REVIEW_CHECK_LOG_WRAP_ID, review_check_log_group_id,
+    review_check_log_step_id,
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
@@ -164,10 +164,8 @@ fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
         ))
 }
 
-fn find_control(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
+fn find_control(props: &CheckLogModal<'_>) -> Div {
     let log = props.log;
-    let escape = Rc::clone(on_action);
-    let query_empty = log.find().query().is_empty();
     let counter: SharedString = if log.query_pending() {
         SharedString::default()
     } else {
@@ -177,12 +175,6 @@ fn find_control(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .w(px(theme::CHECK_LOG_FIND_WIDTH_PX))
         .flex_shrink()
         .min_w_0()
-        .on_key_down(move |event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ESCAPE && !query_empty {
-                cx.stop_propagation();
-                escape(ReviewAction::CloseCheckLogFind, cx)
-            }
-        })
 }
 
 fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
@@ -202,7 +194,7 @@ fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .border_b_1()
         .border_color(rgb(palette.border))
         .child(error_navigator(log, on_action))
-        .child(find_control(props, on_action))
+        .child(find_control(props))
         .child(div().flex_1())
         .child(toggle(
             REVIEW_CHECK_LOG_TIMESTAMPS_ID,

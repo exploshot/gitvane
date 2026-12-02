@@ -368,8 +368,7 @@ impl ReviewView {
     }
 
     fn refuse_open_edit(&mut self, summary: &'static str, cx: &mut Context<Self>) -> bool {
-        let open =
-            self.drafts.inline_open() || self.drafts.composer().is_some_and(DraftComposer::saving);
+        let open = self.drafts.inline_open();
         if open {
             let error = Error::Validation { reason: copy::REVIEW_DRAFT_COMPOSER_OPEN.to_owned() };
             self.report(summary, &error, cx);
@@ -520,6 +519,25 @@ impl ReviewView {
             self.model.diff_mut().clear_range();
         }
         self.drafts_changed();
+    }
+
+    fn discard_draft_composer(&mut self, cx: &mut Context<Self>) {
+        let unsaved = self
+            .drafts
+            .diff_composer()
+            .is_some_and(|composer| !composer.saving() && !composer.body().trim().is_empty());
+        self.cancel_draft_composer();
+        if unsaved {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::REVIEW_DRAFT_DISCARDED.to_owned(),
+                    None,
+                    None,
+                    cx,
+                )
+            });
+        }
     }
 
     fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
@@ -1046,7 +1064,7 @@ impl ReviewView {
     }
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
-        self.cancel_draft_composer();
+        self.discard_draft_composer(cx);
         self.mode = mode;
         cx.notify();
     }
@@ -1199,9 +1217,7 @@ impl ReviewView {
         }
         if self.thread_compose.is_some() {
             self.cancel_thread_compose();
-        } else if !self.model.form().submitting()
-            && !self.drafts.composer().is_some_and(DraftComposer::saving)
-        {
+        } else if !self.model.form().submitting() {
             self.model.form_mut().close();
         }
         cx.notify();
@@ -1220,7 +1236,7 @@ impl ReviewView {
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.cancel_draft_composer();
+        self.discard_draft_composer(cx);
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         if let Err(error) = self.model.select(index) {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
@@ -1228,7 +1244,7 @@ impl ReviewView {
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        self.cancel_draft_composer();
+        self.discard_draft_composer(cx);
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         if let Err(error) = self.model.step_file(delta) {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
@@ -1276,7 +1292,7 @@ impl ReviewView {
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
         }
-        self.cancel_draft_composer();
+        self.discard_draft_composer(cx);
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.reveal_thread(index) {
             Ok(row) => {

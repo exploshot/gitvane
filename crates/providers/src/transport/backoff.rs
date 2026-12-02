@@ -55,13 +55,15 @@ pub enum RetryDecision {
     GiveUp { reason: RetryStop },
 }
 
-pub fn idempotent_method(method: &Method) -> bool {
+pub fn read_only_method(method: &Method) -> bool {
     *method == Method::GET
         || *method == Method::HEAD
         || *method == Method::OPTIONS
         || *method == Method::TRACE
-        || *method == Method::PUT
-        || *method == Method::DELETE
+}
+
+pub fn idempotent_method(method: &Method) -> bool {
+    read_only_method(method) || *method == Method::PUT || *method == Method::DELETE
 }
 
 pub fn safe_to_repeat(method: &Method, delivery: WriteDelivery) -> bool {
@@ -137,6 +139,11 @@ impl BackoffPolicy {
         jitter: &dyn Jitter,
     ) -> Result<RetryDecision> {
         if !safe_to_repeat(context.method, context.delivery) {
+            return Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat });
+        }
+        if context.failure == ConnectionFailure::ServerUnavailable
+            && !read_only_method(context.method)
+        {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat });
         }
         if !context.failure.retryable() {

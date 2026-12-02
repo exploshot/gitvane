@@ -4,11 +4,11 @@ use gpui::{Div, Stateful, div, rgb};
 use crate::atoms::{TooltipExt, avatar, icon, meta_text};
 use crate::copy;
 use crate::element_ids::review_timeline_row_id;
-use crate::model::TimelineRow;
+use crate::model::ReviewTimelineRow;
 use crate::theme;
 use gpui_base::v_flex;
 
-fn timeline_row(index: usize, row: &TimelineRow) -> Stateful<Div> {
+fn timeline_row(index: usize, row: &ReviewTimelineRow) -> Stateful<Div> {
     div()
         .id(review_timeline_row_id(index))
         .hint(row.absolute.clone())
@@ -29,6 +29,6 @@ fn timeline_row(index: usize, row: &TimelineRow) -> Stateful<Div> {
         .child(meta_text(row.relative.clone()))
 }
 
-pub fn timeline_list(rows: &[TimelineRow]) -> Div {
+pub fn timeline_list(rows: &[ReviewTimelineRow]) -> Div {
     v_flex().gap_1().children(rows.iter().enumerate().map(|(index, row)| timeline_row(index, row)))
 }

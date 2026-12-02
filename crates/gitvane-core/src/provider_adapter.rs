@@ -481,11 +481,7 @@ impl Adapter {
     ) -> Result<domain::ChangeRequest, Error> {
         match self {
             Self::GitHub(adapter) => adapter.change_request(repository, number).await,
-            Self::GitLab(adapter) => {
-                let mut change = adapter.change_request(repository, number).await?;
-                change.commit_count = adapter.commit_count(repository, number).await?;
-                Ok(change)
-            }
+            Self::GitLab(adapter) => adapter.change_request(repository, number).await,
         }
     }
 
@@ -493,10 +489,20 @@ impl Adapter {
         &self,
         repository: &identity::RepositoryIdentity,
         number: u64,
-    ) -> Result<Vec<shared_types::provider::ProviderPullRequestEvent>, Error> {
+    ) -> Result<shared_types::provider::ProviderPullRequestTimeline, Error> {
         match self {
-            Self::GitHub(adapter) => adapter.pull_request_events(repository, number).await,
-            Self::GitLab(adapter) => adapter.pull_request_events(repository, number).await,
+            Self::GitHub(adapter) => {
+                let events = adapter.pull_request_events(repository, number).await?;
+                Ok(shared_types::provider::ProviderPullRequestTimeline {
+                    commit_count: None,
+                    events,
+                })
+            }
+            Self::GitLab(adapter) => {
+                let events = adapter.pull_request_events(repository, number).await?;
+                let commit_count = adapter.commit_count(repository, number).await?;
+                Ok(shared_types::provider::ProviderPullRequestTimeline { commit_count, events })
+            }
         }
     }
 

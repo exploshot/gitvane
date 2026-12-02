@@ -1048,8 +1048,13 @@ impl ProviderCommandConnection for FakeConnection {
         &'a self,
         _repository: &'a RepositoryIdentity,
         _number: u64,
-    ) -> ProviderFuture<'a, Vec<shared_types::provider::ProviderPullRequestEvent>> {
-        Box::pin(async { Ok(Vec::new()) })
+    ) -> ProviderFuture<'a, shared_types::provider::ProviderPullRequestTimeline> {
+        Box::pin(async {
+            Ok(shared_types::provider::ProviderPullRequestTimeline {
+                commit_count: None,
+                events: Vec::new(),
+            })
+        })
     }
 
     fn files<'a>(

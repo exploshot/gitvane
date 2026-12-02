@@ -333,6 +333,13 @@ pub struct ProviderPullRequestEvent {
     pub at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderPullRequestTimeline {
+    pub commit_count: Option<u32>,
+    pub events: Vec<ProviderPullRequestEvent>,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderChangedFile {

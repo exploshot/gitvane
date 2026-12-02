@@ -74,9 +74,9 @@ use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnava
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCommentPage, ProviderIssuePage,
     ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
-    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderPullRequestEvent,
-    ProviderRepository, ProviderReviewDetail, ProviderReviewPage, ProviderReviewReceipt,
-    ProviderReviewSection, ProviderReviewSubmit,
+    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
+    ProviderPullRequestTimeline, ProviderRepository, ProviderReviewDetail, ProviderReviewPage,
+    ProviderReviewReceipt, ProviderReviewSection, ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -1090,7 +1090,7 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         number: u64,
-    ) -> RuntimeFuture<Vec<ProviderPullRequestEvent>> {
+    ) -> RuntimeFuture<ProviderPullRequestTimeline> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             load_provider_review_events_impl(

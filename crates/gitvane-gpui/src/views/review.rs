@@ -768,8 +768,9 @@ impl ReviewView {
             loading,
             cx,
             move |view, outcome, cx| {
-                if let Err(error) =
-                    outcome.and_then(|events| view.model.apply_events(generation, &events))
+                if view.model.admits(generation)
+                    && let Err(error) =
+                        outcome.and_then(|timeline| view.model.apply_events(generation, &timeline))
                 {
                     view.report(copy::REVIEW_EVENTS_FAILED, &error, cx);
                 }

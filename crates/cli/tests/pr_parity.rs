@@ -181,7 +181,7 @@ impl ProviderCommandConnection for BrowseConnection {
         &'a self,
         _: &'a RepositoryIdentity,
         _: u64,
-    ) -> ProviderFuture<'a, Vec<shared_types::provider::ProviderPullRequestEvent>> {
+    ) -> ProviderFuture<'a, shared_types::provider::ProviderPullRequestTimeline> {
         unused()
     }
 

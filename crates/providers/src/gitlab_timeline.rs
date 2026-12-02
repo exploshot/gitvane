@@ -5,7 +5,7 @@ use shared_types::provider::{
 };
 
 use crate::contract::identity::RepositoryIdentity;
-use crate::github::{borrow_path, page_query, positive_number};
+use crate::github::{GHOST_LOGIN, borrow_path, page_query, positive_number};
 use crate::gitlab::GitlabAdapter;
 use crate::pull_request_events::{DatedEvent, finish};
 use crate::transport::pagination::PageCursor;
@@ -15,8 +15,6 @@ const MERGE_REQUESTS_SEGMENT: &str = "merge_requests";
 const LABEL_EVENTS_SEGMENT: &str = "resource_label_events";
 const NOTES_SEGMENT: &str = "notes";
 const COMMITS_SEGMENT: &str = "commits";
-const SORT_KEY: &str = "sort";
-const SORT_DESCENDING: &str = "desc";
 const LABEL_ACTION_ADD: &str = "add";
 const COMMITS_NOTE_PREFIX: &str = "added ";
 const COMMITS_NOTE_MARKER: &str = " commit";
@@ -24,8 +22,13 @@ const REVIEW_REQUEST_NOTE_PREFIX: &str = "requested review from ";
 const APPROVAL_NOTE_PREFIX: &str = "approved this merge request";
 
 fn event_actor(value: &Value, field: &str) -> Result<(String, Option<ProviderActorKind>)> {
-    let login = wire::text(wire::object(value, field)?, "username")?;
-    Ok((login, Some(ProviderActorKind::User)))
+    match value.get(field) {
+        None | Some(Value::Null) => Ok((GHOST_LOGIN.to_owned(), Some(ProviderActorKind::Deleted))),
+        Some(_) => {
+            let login = wire::text(wire::object(value, field)?, "username")?;
+            Ok((login, Some(ProviderActorKind::User)))
+        }
+    }
 }
 
 fn event(
@@ -49,12 +52,6 @@ fn note_kind(body: &str) -> Option<ProviderPullRequestEventKind> {
     }
 }
 
-fn recent_first_query() -> Vec<(&'static str, String)> {
-    let mut query = page_query();
-    query.push((SORT_KEY, SORT_DESCENDING.to_owned()));
-    query
-}
-
 impl GitlabAdapter {
     pub async fn pull_request_events(
         &self,
@@ -69,10 +66,8 @@ impl GitlabAdapter {
 
         let mut labels = base.clone();
         labels.push(LABEL_EVENTS_SEGMENT.into());
-        let label_page = self
-            .client()
-            .page(&borrow_path(&labels), &recent_first_query(), PageCursor::First)
-            .await?;
+        let label_page =
+            self.client().page(&borrow_path(&labels), &page_query(), PageCursor::First).await?;
         for value in &label_page.items {
             if wire::text(value, "action")? == LABEL_ACTION_ADD {
                 events.push(event(ProviderPullRequestEventKind::Labeled, value, "user")?);
@@ -81,10 +76,8 @@ impl GitlabAdapter {
 
         let mut notes = base;
         notes.push(NOTES_SEGMENT.into());
-        let note_page = self
-            .client()
-            .page(&borrow_path(&notes), &recent_first_query(), PageCursor::First)
-            .await?;
+        let note_page =
+            self.client().page(&borrow_path(&notes), &page_query(), PageCursor::First).await?;
         for value in &note_page.items {
             if wire::optional_flag(value, "system")? != Some(true) {
                 continue;

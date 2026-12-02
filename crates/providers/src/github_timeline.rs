@@ -89,6 +89,7 @@ fn item_event(
             ),
             &node.created_at,
         ),
+        _ => Ok(None),
     }
 }
 
@@ -99,7 +100,7 @@ impl GithubAdapter {
         number: u64,
     ) -> Result<Vec<ProviderPullRequestEvent>> {
         if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
-            return Err(wire::rejected("timeline unavailable for this GitHub origin"));
+            return Ok(Vec::new());
         }
         if repository.scope() != self.scope() {
             return Err(wire::rejected("repository account scope"));

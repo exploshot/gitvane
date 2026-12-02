@@ -17,7 +17,7 @@ pub struct TimelineEntry {
 }
 
 #[derive(Debug, Clone)]
-pub struct TimelineRow {
+pub struct ReviewTimelineRow {
     pub icon: IconName,
     pub actor: String,
     pub initials: String,
@@ -45,7 +45,7 @@ pub fn timeline_entries(events: &[ProviderPullRequestEvent]) -> Result<Vec<Timel
         .collect()
 }
 
-pub fn timeline_rows(entries: &[TimelineEntry], now: i64) -> Vec<TimelineRow> {
+pub fn timeline_rows(entries: &[TimelineEntry], now: i64) -> Vec<ReviewTimelineRow> {
     entries
         .iter()
         .map(|entry| {
@@ -66,7 +66,7 @@ pub fn timeline_rows(entries: &[TimelineEntry], now: i64) -> Vec<TimelineRow> {
                     (IconName::Tag, copy::REVIEW_EVENT_LABELED)
                 }
             };
-            TimelineRow {
+            ReviewTimelineRow {
                 icon,
                 initials: initials(&entry.actor),
                 actor: entry.actor.clone(),

@@ -802,8 +802,8 @@ impl ReviewView {
             cx,
             move |view, outcome, cx| match view.model.apply_comments(generation, outcome) {
                 Ok(refusals) => refusals
-                    .iter()
-                    .for_each(|(summary, refusal)| view.report(*summary, refusal, cx)),
+                    .into_iter()
+                    .for_each(|(summary, refusal)| view.report(summary, &refusal, cx)),
                 Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
             },
         );

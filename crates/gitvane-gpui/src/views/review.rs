@@ -1250,18 +1250,8 @@ impl ReviewView {
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let moves = self
-            .model
-            .selected()
-            .and_then(|current| current.checked_add_signed(delta))
-            .is_some_and(|target| target < self.model.file_count());
-        if !moves {
-            return;
-        }
-        self.discard_draft_composer(cx);
-        self.scroll.set_offset(point(px(0.0), px(0.0)));
-        if let Err(error) = self.model.step_file(delta) {
-            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+        if let Some(index) = self.model.step_target(delta) {
+            self.select(index, cx);
         }
     }
 

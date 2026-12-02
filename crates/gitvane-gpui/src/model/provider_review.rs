@@ -1086,16 +1086,8 @@ impl ProviderReviewModel {
         Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
     }
 
-    pub fn step_file(&mut self, delta: isize) -> Result<Option<DiffEffect>> {
-        let Some(current) = self.selected else {
-            return Ok(None);
-        };
-        let step = delta.unsigned_abs();
-        let next = if delta < 0 { current.checked_sub(step) } else { current.checked_add(step) };
-        match next.filter(|index| *index < self.files.len()) {
-            Some(index) => self.select(index),
-            None => Ok(None),
-        }
+    pub fn step_target(&self, delta: isize) -> Option<usize> {
+        self.selected?.checked_add_signed(delta).filter(|index| *index < self.files.len())
     }
 
     pub fn toggle_directory(&mut self, path: &str) -> Result<()> {

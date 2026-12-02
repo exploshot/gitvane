@@ -32,7 +32,7 @@ pub fn section_caption(title: &str, count: Option<usize>) -> Div {
         .flex()
         .items_center()
         .gap(px(theme::SECTION_CAPTION_GAP_PX))
-        .child(caps_title(title))
+        .child(caps_title(title).text_color(rgb(theme::palette().text_faint)))
         .children(count.map(|count| count_badge(count.to_string())))
 }
 

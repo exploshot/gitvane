@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div, px,
-    relative, rgb,
+    AnyElement, App, ClickEvent, Div, FontWeight, ScrollHandle, SharedString, Stateful, Window,
+    div, px, relative, rgb,
 };
 
 use super::commit_graph::CardHover;
@@ -531,11 +531,16 @@ fn tree_header(props: &ReviewWorkspace<'_>) -> Div {
         .flex_none()
         .items_center()
         .justify_between()
-        .h(px(theme::ROW_H_PX))
+        .h(px(theme::TREE_HEADER_HEIGHT_PX))
         .px(px(theme::PANEL_PADDING_X_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(muted_text(copy::REVIEW_TAB_FILES))
+        .child(
+            div()
+                .text_size(px(theme::TREE_TITLE_TEXT_PX))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(copy::REVIEW_TAB_FILES),
+        )
         .child(count_badge(props.file_count.to_string()))
 }
 
@@ -575,7 +580,7 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(section_caption(copy::REVIEW_SIDE_DESCRIPTION, None))
+                .child(section_caption(copy::REVIEW_SIDE_DESCRIPTION, Some(1)))
                 .children(header.description_long.then(|| {
                     text_action(
                         REVIEW_DESCRIPTION_TOGGLE_ID,
@@ -605,10 +610,9 @@ fn details(header: &ReviewHeader) -> Div {
             )
         });
     let rows = [
-        Some(inspector_field_row(
+        Some(inspector_mono_field_row(
             copy::REVIEW_DETAIL_BRANCHES,
             copy::review_branches(&header.source_branch, &header.target_branch),
-            None,
         )),
         header.base_short.as_deref().map(|short| {
             inspector_mono_field_row(copy::REVIEW_DETAIL_BASE, copy::review_base(short))
@@ -622,28 +626,28 @@ fn details(header: &ReviewHeader) -> Div {
         Some(inspector_field_row(copy::REVIEW_SIDE_FETCHED, header.fetched.clone(), None)),
         mergeability_row,
     ];
-    side_card().debug_selector(|| REVIEW_DETAILS_SELECTOR.to_owned()).children(
-        rows.into_iter().flatten().enumerate().map(|(index, row)| {
+    let rows: Vec<Div> = rows.into_iter().flatten().collect();
+    let count = rows.len();
+    let card = side_card().debug_selector(|| REVIEW_DETAILS_SELECTOR.to_owned()).children(
+        rows.into_iter().enumerate().map(|(index, row)| {
             row.px(px(theme::REVIEW_DETAIL_ROW_PADDING_X_PX))
                 .py(px(theme::REVIEW_DETAIL_ROW_PADDING_Y_PX))
                 .when(index > 0, |row| {
                     row.border_t_1().border_color(rgb(theme::palette().panel_border))
                 })
         }),
-    )
+    );
+    v_flex().gap_1().child(section_caption(copy::REVIEW_SIDE_DETAILS, Some(count))).child(card)
 }
 
 fn overview(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
     v_flex()
-        .gap_3()
-        .p_3()
+        .gap(px(theme::REVIEW_BODY_GAP_PX))
+        .px(px(theme::REVIEW_BODY_PADDING_X_PX))
+        .pt(px(theme::REVIEW_BODY_PADDING_TOP_PX))
+        .pb(px(theme::REVIEW_BODY_PADDING_BOTTOM_PX))
         .child(description_section(header, on_action))
-        .child(
-            v_flex()
-                .gap_1()
-                .child(section_caption(copy::REVIEW_SIDE_DETAILS, None))
-                .child(details(header)),
-        )
+        .child(details(header))
         .children((!header.timeline.is_empty()).then(|| {
             v_flex()
                 .gap_1()
@@ -783,7 +787,7 @@ pub(super) fn review_frame(header: Div, active: bool, body: Div, status: Div) ->
         .min_h_0()
         .child(header)
         .child(progress_line(active))
-        .child(body)
+        .child(body.py(px(theme::ISLAND_GAP_PX)))
         .child(status)
 }
 

@@ -106,15 +106,19 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
 
 fn side_tab(tab: &CentreTabView, on_action: &ReviewHandler, side_tab: ReviewSideTab) -> AnyElement {
     let selector = tab.id;
-    let color = tab.tone.map_or(theme::palette().text_muted, BadgeTone::color);
+    let hint = match tab.count {
+        Some(count) => copy::group_count(tab.label, count),
+        None => tab.label.to_owned(),
+    };
     pressable(
         underline_tab(div().debug_selector(move || selector.to_owned()), tab.selected)
             .child(SharedString::from(tab.label))
-            .children(tab.count.map(|count| toned_count_badge(count.to_string(), color))),
+            .children(tab.count.map(|count| toned_count_badge(count.to_string(), tab.tone))),
         tab.id.into(),
         true,
         action_click(on_action, ReviewAction::SelectSideTab(side_tab)),
     )
+    .hint(hint)
     .into_any_element()
 }
 
@@ -395,7 +399,7 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
 }
 
 fn intent_section(intent: &ReviewIntent) -> Div {
-    v_flex().gap_1().child(section_caption(copy::REVIEW_ANALYSIS_INTENT, None)).child(
+    v_flex().gap_1().child(section_caption(copy::REVIEW_ANALYSIS_INTENT, Some(1))).child(
         callout()
             .child(
                 div()

@@ -286,9 +286,9 @@ pub fn effect_accounts(count: usize) -> String {
 
 pub fn effect_density(value: &str) -> Option<&'static str> {
     match value {
-        "comfortable" => Some("Rows and panels use the standard spacing."),
-        "compact" => Some("Rows and panels are tighter, so more fit on screen."),
-        "spacious" => Some("Rows and panels have extra room around them."),
+        "comfortable" => Some("Rows, lists and panels use the standard spacing."),
+        "compact" => Some("Rows, lists and panels are tighter, so more fit on screen."),
+        "spacious" => Some("Rows, lists and panels have extra room around them."),
         _ => None,
     }
 }

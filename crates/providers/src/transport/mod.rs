@@ -2425,12 +2425,12 @@ fn insert_graphql_signal(values: &mut Vec<String>, value: String) {
 }
 
 fn envelope_exhaustion(value: &Value) -> Option<ConnectionFailure> {
-    let categories: Vec<_> =
-        value.get("errors").and_then(Value::as_array)?.iter().map(graphql_error_category).collect();
-    (categories.contains(&GRAPHQL_ERROR_INTERNAL)
-        && ![GRAPHQL_ERROR_RATE_LIMITED, GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND]
+    let errors = value.get("errors").and_then(Value::as_array)?;
+    (!errors.is_empty()
+        && errors
             .iter()
-            .any(|blocking| categories.contains(blocking)))
+            .map(graphql_error_category)
+            .all(|category| matches!(category, GRAPHQL_ERROR_INTERNAL | GRAPHQL_ERROR_COMPLEXITY)))
     .then_some(ConnectionFailure::Timeout)
 }
 

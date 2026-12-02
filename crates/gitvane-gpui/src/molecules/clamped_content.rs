@@ -5,8 +5,8 @@ use crate::theme;
 
 pub fn clamped_content(
     content: impl IntoElement,
-    clamped: bool,
     overflows: bool,
+    expanded: bool,
     on_overflow: impl Fn(bool, &mut App) + 'static,
 ) -> Div {
     let measure = canvas(
@@ -21,7 +21,7 @@ pub fn clamped_content(
     .size_full();
     let body =
         div().relative().overflow_hidden().child(div().relative().child(measure).child(content));
-    if !clamped {
+    if !overflows || expanded {
         return body;
     }
     let solid: Hsla = rgb(theme::palette().surface).into();

@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use gitvane_core::ci_finished::{
     CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
 };
@@ -38,7 +38,7 @@ use crate::model::review_drafts::line_in;
 use crate::model::review_timeline::{
     TimelineEntry, ci_finished_entry, timeline_entries, timeline_rows,
 };
-use crate::model::times::{MILLIS_PER_SECOND, absolute_label, epoch_seconds, relative_short};
+use crate::model::times::{epoch_seconds, local_label, relative_short};
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
@@ -406,7 +406,7 @@ pub struct ProviderReviewModel {
     branch_copies: u64,
     description_expanded: bool,
     description_overflows: bool,
-    fetched_at: i64,
+    fetched_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -461,7 +461,7 @@ impl ProviderReviewModel {
             branch_copies: 0,
             description_expanded: false,
             description_overflows: false,
-            fetched_at: epoch_seconds(SystemTime::now()),
+            fetched_at: Utc::now(),
         }
     }
 
@@ -920,6 +920,14 @@ impl ProviderReviewModel {
         self.request.as_ref()?.changed_files
     }
 
+    fn files_complete(&self) -> bool {
+        self.unloaded_file_total().is_none()
+            && self
+                .entries
+                .iter()
+                .all(|entry| matches!(entry.stats, FileStats::Ready(_) | FileStats::Binary))
+    }
+
     pub fn unloaded_file_total(&self) -> Option<u64> {
         let loaded = self.files.len() as u64;
         self.changed_file_total().filter(|total| *total > loaded)
@@ -1086,11 +1094,10 @@ impl ProviderReviewModel {
         self.files_cursor = detail.files.next_cursor.clone();
         self.files = detail.files.items;
         self.offered = detail.actions;
-        self.description_overflows = false;
         self.request = Some(detail.request);
         self.timeline.clear();
         self.timeline_commit_count = None;
-        self.fetched_at = epoch_seconds(SystemTime::now());
+        self.fetched_at = Utc::now();
         self.collapsed = collapsed;
         self.marks.clear();
         self.hotspots.clear();
@@ -1203,10 +1210,10 @@ impl ProviderReviewModel {
                 epoch_seconds(SystemTime::now()),
             ),
             base_short: request.base_oid.as_deref().map(short_oid),
-            fetched: relative_short(self.fetched_at, epoch_seconds(SystemTime::now())),
+            fetched: relative_short(self.fetched_at.timestamp(), epoch_seconds(SystemTime::now())),
             description_overflows: self.description_overflows,
-            fetched_absolute: absolute_label(self.fetched_at.saturating_mul(MILLIS_PER_SECOND)),
-            line_totals: self.line_totals(),
+            fetched_absolute: local_label(self.fetched_at),
+            files_complete: self.files_complete(),
             description_expanded: self.description_expanded,
             copied_branch: self.copied_branch.map(|copied| copied.side),
             summary: self.target.summary.clone(),
@@ -1236,8 +1243,8 @@ pub struct ReviewHeader {
     pub base_short: Option<String>,
     pub fetched: String,
     pub description_overflows: bool,
-    pub fetched_absolute: Option<String>,
-    pub line_totals: LineCounts,
+    pub fetched_absolute: String,
+    pub files_complete: bool,
     pub description_expanded: bool,
     pub copied_branch: Option<BranchSide>,
     pub summary: Option<Arc<ReviewSummary>>,

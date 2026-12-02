@@ -27,13 +27,13 @@ use crate::element_ids::{
     REVIEW_UNAVAILABLE_SELECTOR, review_directory_id, review_file_id,
 };
 use crate::model::{
-    BranchSide, DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader,
-    ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
+    BranchSide, DraftRecoveryAction, FileStats, LineCounts, PillView, ReviewAvailability,
+    ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
-    directory_row, dropdown_host, empty_state, icon_empty_state, inspector_field_row,
-    inspector_mono_field_row, keyed_hover, labelled_row, menu_row, mode_pill,
+    directory_row, dropdown_host, empty_state, file_stat_cells, icon_empty_state,
+    inspector_field_row, inspector_mono_field_row, keyed_hover, labelled_row, menu_row, mode_pill,
     review_header_controls, review_mark_toggle, section_caption, timeline_rows,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
@@ -604,8 +604,8 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
                 .py(px(theme::REVIEW_CARD_PADDING_Y_PX))
                 .child(clamped_content(
                     div().text_sm().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
-                    header.description_overflows && !header.description_expanded,
                     header.description_overflows,
+                    header.description_expanded,
                     {
                         let on_action = Rc::clone(on_action);
                         move |overflows, cx| {
@@ -616,22 +616,14 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
         )
 }
 
-fn files_row(count: u64, totals: LineCounts) -> Div {
-    let palette = theme::palette();
+fn files_row(count: u64, totals: Option<LineCounts>) -> Div {
+    let stats =
+        totals.map(|counts| file_stat_cells(FileStats::Ready(counts))).into_iter().flatten();
     labelled_row(
         copy::REVIEW_DETAIL_FILES,
-        div()
-            .flex()
-            .gap_2()
-            .child(count.to_string())
-            .child(
-                div()
-                    .text_color(rgb(palette.success))
-                    .child(copy::stat_additions(totals.additions)),
-            )
-            .child(
-                div().text_color(rgb(palette.danger)).child(copy::stat_deletions(totals.deletions)),
-            ),
+        div().flex().gap_2().child(count.to_string()).children(
+            stats.map(|(text, color)| div().text_color(rgb(color)).child(SharedString::from(text))),
+        ),
     )
 }
 
@@ -642,12 +634,12 @@ fn fetched_row(header: &ReviewHeader) -> Div {
             .id(REVIEW_DETAILS_FETCHED_ID)
             .min_w_0()
             .truncate()
-            .when_some(header.fetched_absolute.clone(), |value, absolute| value.hint(absolute))
+            .hint(header.fetched_absolute.clone())
             .child(header.fetched.clone()),
     )
 }
 
-fn details(header: &ReviewHeader) -> Div {
+fn details(header: &ReviewHeader, totals: LineCounts) -> Div {
     let mergeability_row =
         header.summary.as_ref().and_then(|summary| summary.mergeability.as_ref()).map(|view| {
             labelled_row(
@@ -666,7 +658,7 @@ fn details(header: &ReviewHeader) -> Div {
                 copy::review_base(&header.target_branch, short),
             )
         }),
-        header.changed_files.map(|count| files_row(count, header.line_totals)),
+        header.changed_files.map(|count| files_row(count, header.files_complete.then_some(totals))),
         header
             .commit_count
             .map(|count| inspector_field_row(copy::REVIEW_DETAIL_COMMITS, count.to_string(), None)),
@@ -687,14 +679,14 @@ fn details(header: &ReviewHeader) -> Div {
     v_flex().gap_1().child(section_caption(copy::REVIEW_SIDE_DETAILS, Some(count))).child(card)
 }
 
-fn overview(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
+fn overview(header: &ReviewHeader, totals: LineCounts, on_action: &ReviewHandler) -> Div {
     v_flex()
         .gap(px(theme::REVIEW_BODY_GAP_PX))
         .px(px(theme::REVIEW_BODY_PADDING_X_PX))
         .pt(px(theme::REVIEW_BODY_PADDING_TOP_PX))
         .pb(px(theme::REVIEW_BODY_PADDING_BOTTOM_PX))
         .child(description_section(header, on_action))
-        .child(details(header))
+        .child(details(header, totals))
         .children((!header.timeline.is_empty()).then(|| {
             v_flex()
                 .gap_1()
@@ -792,7 +784,7 @@ fn panes(
                 props.side_width,
                 &props.side,
                 review_summary(header, on_action),
-                overview(header, on_action),
+                overview(header, props.totals, on_action),
                 on_action,
             )),
         None => loading_panes(props.tree_width, props.side_width, gutters),

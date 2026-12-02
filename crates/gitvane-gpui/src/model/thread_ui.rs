@@ -82,6 +82,10 @@ pub fn grouped_threads(threads: &[Arc<ReviewThread>]) -> impl Iterator<Item = St
     })
 }
 
+fn opens_by_default(thread: &ReviewThread) -> bool {
+    thread.state != ReviewThreadState::Resolved
+}
+
 pub fn thread_slot(threads: &[Arc<ReviewThread>], index: usize) -> Option<usize> {
     let mut slot = 0;
     for group in grouped_threads(threads) {
@@ -99,15 +103,18 @@ impl ThreadUi {
             .flipped
             .iter()
             .filter_map(|index| {
-                let id = previous.get(*index)?.id.as_ref()?;
-                next.iter().position(|thread| thread.id.as_ref() == Some(id))
+                let thread = previous.get(*index)?;
+                let id = thread.id.as_ref()?;
+                let carried = next.iter().position(|thread| thread.id.as_ref() == Some(id))?;
+                (self.is_open(thread, *index) != opens_by_default(&next[carried]))
+                    .then_some(carried)
             })
             .collect();
         Self { flipped, ..Self::default() }
     }
 
     pub fn is_open(&self, thread: &ReviewThread, id: usize) -> bool {
-        (thread.state != ReviewThreadState::Resolved) != self.flipped.contains(&id)
+        opens_by_default(thread) != self.flipped.contains(&id)
     }
 
     pub fn flip(&mut self, thread: usize) {

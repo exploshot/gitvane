@@ -57,7 +57,7 @@ pub fn thread_header(thread: &ReviewThread) -> Div {
     row()
         .overflow_hidden()
         .child(icon(IconName::MessageSquare, palette.text_muted))
-        .child(meta_text(thread.location.clone()))
+        .child(meta_text(thread.location.clone()).min_w_0().truncate())
         .children(file_level.map(meta_text))
         .children(range.map(meta_text))
         .children(author.map(meta_text))

@@ -1212,12 +1212,13 @@ fn thread_rows(
                 None => copy::REVIEW_THREAD_GENERAL.to_owned(),
             };
             let anchor = place(head, outdated)?;
-            let hunk = head.diff_hunk.as_deref().and_then(parse_hunk);
-            let original = anchor
-                .as_ref()
-                .zip(hunk.as_deref())
-                .filter(|_| !outdated)
-                .and_then(|(anchor, hunk)| anchored_original(anchor, hunk, head.original_line));
+            let hunk = head.diff_hunk.as_deref().map(parse_hunk).transpose()?.flatten();
+            let original = match (anchor.as_ref(), hunk.as_deref(), outdated) {
+                (Some(anchor), Some(hunk), false) => {
+                    anchored_original(anchor, hunk, head.original_line)?
+                }
+                _ => None,
+            };
             Ok(ReviewThread {
                 id: head.thread_id.clone(),
                 root_comment_id: head.node_id.clone(),

@@ -28,7 +28,7 @@ pub(super) const KEY_SEPARATOR: char = ':';
 pub(super) const VALUE_SEPARATOR: char = ',';
 pub(super) const QUOTE: char = '"';
 const REFERENCE_PREFIX: char = '#';
-const TEXT_SEPARATOR: &str = " ";
+pub(super) const TEXT_SEPARATOR: &str = " ";
 
 pub(super) const KEY_IS: &str = "is";
 pub(super) const KEY_AUTHOR: &str = "author";
@@ -715,8 +715,10 @@ impl PrListQuery {
             .collect()
     }
 
-    pub fn has_free_text(&self) -> bool {
-        self.terms.iter().any(|term| term.key == TermKey::Text && !term.values.is_empty())
+    pub fn narrows_beyond_state(&self) -> bool {
+        self.terms.iter().any(|term| {
+            !term.is_state_filter() && term.key != TermKey::Sort && !term.values.is_empty()
+        })
     }
 
     pub fn title_marks(&self, title: &str) -> Vec<Range<usize>> {

@@ -5,17 +5,15 @@ use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewInput};
 use super::invalid;
 use super::pr_list_query::{
     IS_CLOSED, IS_MERGED, IS_OPEN, KEY_AUTHOR, KEY_CI, KEY_IS, KEY_LABEL, KEY_REVIEW_REQUESTED,
-    KEY_SEPARATOR, MAX_TOKEN_CHARS, NEGATION_PREFIX, PrListQuery, QUOTE, QueryTerm, TermKey,
-    VALUE_SEPARATOR, VIEWER_ALIAS, Validity,
+    KEY_SEPARATOR, MAX_TOKEN_CHARS, NEGATION_PREFIX, PrListQuery, QUOTE, QueryTerm, TEXT_SEPARATOR,
+    TermKey, VALUE_SEPARATOR, VIEWER_ALIAS, Validity,
 };
-use super::pull_requests::PullRequestRowView;
-use super::repository_pull_requests::count_text;
+use super::repository_pull_requests::{LinkedView, PullRequestStateFilter, count_text};
 use super::saved_pull_requests::{SAVED_NAME_MAX_CHARS, checked_name};
 use crate::copy;
 use crate::messages::escape_control;
 
 const TEXT_KEY: &str = "";
-const TOKEN_SEPARATOR: &str = " ";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountViews {
@@ -30,6 +28,7 @@ pub struct ViewChipView {
     pub query: String,
     pub count: Option<String>,
     pub active: bool,
+    pub state: Option<PullRequestStateFilter>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +43,7 @@ pub struct PrSavedViews {
     account_id: Option<String>,
     custom: Vec<CustomView>,
     skipped: Vec<String>,
-    counts: Vec<String>,
+    counts: Vec<Option<String>>,
     naming: Option<String>,
 }
 
@@ -107,36 +106,55 @@ impl PrSavedViews {
 
     pub fn chips(&self, active_query: &str) -> Vec<ViewChipView> {
         let active = active_query.trim();
-        let built_in = copy::PR_BUILT_IN_VIEWS
-            .iter()
-            .map(|(name, query)| (None, (*name).to_owned(), (*query).to_owned()));
-        let custom = self
-            .custom
-            .iter()
-            .map(|view| (Some(view.id.clone()), bounded_name(&view.name), view.query.clone()));
+        let built_in = copy::PR_BUILT_IN_VIEWS.iter().map(|(name, query, state)| {
+            (None, (*name).to_owned(), (*query).to_owned(), state.and_then(built_in_state))
+        });
+        let custom = self.custom.iter().map(|view| {
+            (Some(view.id.clone()), bounded_name(&view.name), view.query.clone(), None)
+        });
         built_in
             .chain(custom)
             .enumerate()
-            .map(|(index, (id, name, query))| ViewChipView {
+            .map(|(index, (id, name, query, state))| ViewChipView {
                 id,
                 name,
-                count: self.counts.get(index).cloned(),
+                count: self.counts.get(index).cloned().flatten(),
                 active: query == active,
                 query,
+                state,
             })
             .collect()
     }
 
-    pub fn recount(&mut self, rows: &[&PullRequestRowView], partial: bool) {
-        let built_in = copy::PR_BUILT_IN_VIEWS.iter().map(|(_, query)| *query);
-        let custom = self.custom.iter().map(|view| view.query.as_str());
+    pub fn recount(
+        &mut self,
+        active: PullRequestStateFilter,
+        loaded: &[(PullRequestStateFilter, &LinkedView)],
+    ) {
+        let built_in = copy::PR_BUILT_IN_VIEWS
+            .iter()
+            .map(|(_, query, state)| (*query, state.and_then(built_in_state)));
+        let custom = self.custom.iter().map(|view| (view.query.as_str(), None));
         self.counts = built_in
             .chain(custom)
-            .map(|query| {
+            .map(|(query, state)| {
+                let scope = state.unwrap_or(active);
                 let parsed = PrListQuery::parse(query);
-                count_text(rows.iter().filter(|row| parsed.admits(row)).count(), partial)
+                loaded.iter().find(|(loaded_state, _)| *loaded_state == scope).map(|(_, source)| {
+                    let count = source.rows.iter().filter(|row| parsed.admits(row)).count();
+                    count_text(count, source.has_more)
+                })
             })
             .collect();
+    }
+}
+
+fn built_in_state(token: &str) -> Option<PullRequestStateFilter> {
+    match token {
+        IS_OPEN => Some(PullRequestStateFilter::Open),
+        IS_CLOSED => Some(PullRequestStateFilter::Closed),
+        IS_MERGED => Some(PullRequestStateFilter::Merged),
+        _ => None,
     }
 }
 
@@ -286,5 +304,5 @@ fn render(query: &PrQuery) -> Option<String> {
         single => std::slice::from_ref(single),
     };
     let tokens = items.iter().map(item_token).collect::<Option<Vec<_>>>()?;
-    (!tokens.is_empty()).then(|| tokens.join(TOKEN_SEPARATOR))
+    (!tokens.is_empty()).then(|| tokens.join(TEXT_SEPARATOR))
 }

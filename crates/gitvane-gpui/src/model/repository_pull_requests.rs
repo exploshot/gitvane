@@ -44,8 +44,8 @@ use crate::theme;
 pub const SEARCH_WALK_MAX_PAGES: u32 = 8;
 const MILLIS_PER_SECOND_F64: f64 = 1000.0;
 
-fn search_budget(has_free_text: bool) -> u32 {
-    if has_free_text { SEARCH_WALK_MAX_PAGES } else { 0 }
+fn search_budget(query: &PrListQuery) -> u32 {
+    if query.narrows_beyond_state() { SEARCH_WALK_MAX_PAGES } else { 0 }
 }
 
 pub(super) fn count_text(count: usize, partial: bool) -> String {
@@ -310,6 +310,7 @@ pub enum RepositoryPullRequestsAction {
     ReplaceToken { span: Range<usize>, original: String, fix: String },
     RemoveTerm { span: Range<usize>, original: String },
     SetQuery(String),
+    SelectView(String, Option<PullRequestStateFilter>),
     SetFacetMenu(Option<PrFacet>),
     ToggleFacet(FacetKey, String),
     Preview(PreviewSide, PreviewAction),
@@ -438,12 +439,21 @@ impl RepositoryPullRequestsModel {
 
     fn apply_query(&mut self, query: String) {
         self.filter.parsed = PrListQuery::parse(&query);
-        self.search_pages_left = search_budget(self.filter.parsed.has_free_text());
+        self.search_pages_left = search_budget(&self.filter.parsed);
         self.page_failed = false;
         self.filter.query = query;
         self.measure_match();
         self.retain_selection();
+        self.recount();
         self.refresh_facet();
+    }
+
+    pub fn select_view(&mut self, query: String, state: Option<PullRequestStateFilter>) -> bool {
+        self.set_query(query);
+        match state {
+            Some(state) => self.set_state_filter(state),
+            None => false,
+        }
     }
 
     pub fn edit_query(&mut self, query: String, cursor: Option<usize>) {
@@ -615,7 +625,7 @@ impl RepositoryPullRequestsModel {
             self.ci = None;
             self.page_failed = false;
         }
-        self.search_pages_left = search_budget(self.filter.parsed.has_free_text());
+        self.search_pages_left = search_budget(&self.filter.parsed);
         self.page_failed = false;
         self.refresh_counts();
         self.measure_match();
@@ -626,6 +636,12 @@ impl RepositoryPullRequestsModel {
     }
 
     fn refresh_counts(&mut self) {
+        self.recount();
+        self.refresh_suggestions();
+        self.refresh_facet();
+    }
+
+    fn recount(&mut self) {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body else {
             return;
         };
@@ -645,13 +661,8 @@ impl RepositoryPullRequestsModel {
                 count_text(count, source.has_more)
             })
         });
-        let rows: Vec<&PullRequestRowView> =
-            loaded.iter().flat_map(|(_, source)| source.rows.iter()).collect();
-        let partial = loaded.iter().any(|(_, source)| source.has_more);
-        self.views.recount(&rows, partial);
+        self.views.recount(active, &loaded);
         view.counts = segments;
-        self.refresh_suggestions();
-        self.refresh_facet();
     }
 
     fn viewer_login(&self) -> Option<&str> {
@@ -944,7 +955,7 @@ impl RepositoryPullRequestsModel {
             }
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
-        self.search_pages_left = search_budget(self.filter.parsed.has_free_text());
+        self.search_pages_left = search_budget(&self.filter.parsed);
         self.refresh_counts();
         self.measure_match();
         self.retain_selection();
@@ -1044,7 +1055,7 @@ impl RepositoryPullRequestsModel {
             && !view.paging
             && !view.loading
             && !self.page_failed
-            && (!self.filter.parsed.has_free_text() || self.search_pages_left > 0)
+            && (!self.filter.parsed.narrows_beyond_state() || self.search_pages_left > 0)
     }
 
     pub fn begin_scroll_page(&mut self) -> Option<(u64, ProviderRepository, u32)> {

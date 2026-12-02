@@ -219,12 +219,12 @@ pub const PR_FACET_SORT_SIZE: &str = "Largest diff";
 pub const PR_FACET_EDIT_REFUSED: &str =
     "This filter is too long to edit from the menu; edit it in the query box.";
 
-pub const PR_BUILT_IN_VIEWS: [(&str, &str); 5] = [
-    ("Review requested", "is:open review-requested:@me"),
-    ("Mine", "is:open author:@me"),
-    ("Drafts", "is:open is:draft"),
-    ("Failing CI", "is:open ci:failure"),
-    ("All", ""),
+pub const PR_BUILT_IN_VIEWS: [(&str, &str, Option<&str>); 5] = [
+    ("Review requested", "review-requested:@me", Some("open")),
+    ("Mine", "author:@me", Some("open")),
+    ("Drafts", "is:draft", Some("open")),
+    ("Failing CI", "ci:failure", Some("open")),
+    ("All", "", None),
 ];
 pub const PR_VIEW_SAVE: &str = "+ Save view";
 pub const PR_VIEW_REMOVE: &str = "\u{d7}";

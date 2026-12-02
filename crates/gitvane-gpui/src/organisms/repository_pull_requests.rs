@@ -437,8 +437,10 @@ pub fn pr_view_bar(
 ) -> Div {
     let bar = h_flex().flex_wrap().items_center().gap_2().children(
         model.view_chips().into_iter().enumerate().map(|(index, chip)| {
-            let select =
-                action_click(on_action, RepositoryPullRequestsAction::SetQuery(chip.query));
+            let select = action_click(
+                on_action,
+                RepositoryPullRequestsAction::SelectView(chip.query, chip.state),
+            );
             let label = div()
                 .flex()
                 .gap_1()

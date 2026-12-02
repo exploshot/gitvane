@@ -74,6 +74,13 @@ impl RepositoryView {
                     self.walk_repository_pull_request_search(cx);
                 }
             }
+            RepositoryPullRequestsAction::SelectView(query, state) => {
+                if self.repository_pull_requests.select_view(query, state) {
+                    self.reload_repository_pull_requests(cx);
+                } else {
+                    self.walk_repository_pull_request_search(cx);
+                }
+            }
             RepositoryPullRequestsAction::StartViewNaming => {
                 if let Err(error) = self.repository_pull_requests.begin_view_naming() {
                     self.report_operation_error(copy::SAVED_INVALID, &error, cx);

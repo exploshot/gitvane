@@ -60,11 +60,8 @@ pub fn ci_finished_entry<'a>(
 ) -> Result<Option<TimelineEntry>> {
     ci_finished(checks, head_oid)?
         .map(|finished| {
-            let at = DateTime::from_timestamp(finished.epoch_seconds, 0).ok_or_else(|| {
-                Error::Validation { reason: copy::REVIEW_EVENT_TIME_INVALID.to_owned() }
-            })?;
             let tone = if finished.failed { BadgeTone::Danger } else { BadgeTone::Success };
-            Ok(entry(copy::REVIEW_EVENT_CI_FINISHED.to_owned(), tone, at))
+            Ok(entry(copy::REVIEW_EVENT_CI_FINISHED.to_owned(), tone, parse_time(&finished.at)?))
         })
         .transpose()
 }

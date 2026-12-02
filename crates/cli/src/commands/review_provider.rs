@@ -47,6 +47,7 @@ const SUBMISSION_CONFIRMATION_MAX_BYTES: usize = 262_144;
 struct ProviderTimelineReport {
     timeline: ProviderPullRequestTimeline,
     ci_finished: Option<CiFinished>,
+    ci_error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -344,11 +345,16 @@ async fn run_read(
             let timeline = load_provider_review_events_impl(service, repository, number)
                 .await?
                 .into_available()?;
-            let ci_finished = ci_finished(detail.checks.items.iter(), &detail.request.head_oid)?;
-            let text = views::provider_timeline(&timeline, ci_finished);
+            let (ci_finished, ci_error) =
+                match ci_finished(detail.checks.items.iter(), &detail.request.head_oid) {
+                    Ok(finished) => (finished, None),
+                    Err(error) => (None, Some(error.to_string())),
+                };
+            let text =
+                views::provider_timeline(&timeline, ci_finished.as_ref(), ci_error.as_deref());
             Output::new(
                 "review.provider.timeline",
-                &ProviderTimelineReport { timeline, ci_finished },
+                &ProviderTimelineReport { timeline, ci_finished, ci_error },
                 text,
             )
         }

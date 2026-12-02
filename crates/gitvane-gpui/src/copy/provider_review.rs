@@ -36,6 +36,9 @@ pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
 pub const REVIEW_EVENTS_FAILED: &str = "Could not load the pull request timeline";
+pub const REVIEW_EVENTS_UNAVAILABLE: &str =
+    "The pull request timeline is unavailable on this provider";
+pub const REVIEW_CI_FINISHED_FAILED: &str = "Could not read the CI finished time";
 pub const REVIEW_EVENT_TIME_INVALID: &str = "The pull request timeline has an unreadable time";
 pub const REVIEW_SIDE_TIMELINE: &str = "Timeline";
 pub const REVIEW_DETAIL_COMMITS: &str = "Commits";

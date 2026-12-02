@@ -232,6 +232,12 @@ impl ReviewView {
         drawable
     }
 
+    fn report_ci_failure(&mut self, cx: &mut Context<Self>) {
+        if let Some(error) = self.model.take_ci_failure() {
+            self.report(copy::REVIEW_CI_FINISHED_FAILED, &error, cx);
+        }
+    }
+
     fn report_diagnostics(&self, lines: &[String], cx: &mut Context<Self>) {
         if !lines.is_empty() {
             self.messages.update(cx, |messages, cx| {
@@ -273,6 +279,7 @@ impl ReviewView {
                     }
                     match applied {
                         Ok(true) => {
+                            view.report_ci_failure(cx);
                             view.select(0, cx);
                             view.absorb_files(cx);
                             view.reconcile_constellation_head(cx);
@@ -837,7 +844,14 @@ impl ReviewView {
                         }
                     }
                     Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
-                        view.report_diagnostics(&[detail], cx);
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_lines(
+                                MessageSeverity::Warning,
+                                copy::REVIEW_EVENTS_UNAVAILABLE,
+                                &[detail],
+                                cx,
+                            )
+                        });
                     }
                     Err(error) => view.report(copy::REVIEW_EVENTS_FAILED, &error, cx),
                 }
@@ -1571,9 +1585,8 @@ impl ReviewView {
             cx,
             |view, outcome, cx| match outcome {
                 Ok(detail) => {
-                    if let Err(error) = view.model.refresh_checks(&detail) {
-                        view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
-                    }
+                    view.model.refresh_checks(&detail);
+                    view.report_ci_failure(cx);
                 }
                 Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
             },
@@ -1669,9 +1682,8 @@ impl ReviewView {
                 }
                 match detail {
                     Some(Ok(detail)) => {
-                        if let Err(error) = view.model.refresh_checks(&detail) {
-                            view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
-                        }
+                        view.model.refresh_checks(&detail);
+                        view.report_ci_failure(cx);
                         let running = view
                             .check_log
                             .as_ref()

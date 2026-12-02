@@ -21,9 +21,7 @@ use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::model::provider_card::{
-    CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES,
-};
+use crate::model::provider_card::{CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
 use crate::model::stack_operation::{
     AgentLane, AgentTrack, agent_entries, pause_detail, pause_entries, selected_pause, step_entries,
 };

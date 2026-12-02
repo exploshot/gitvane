@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, FixedOffset};
+use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, check_state};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
@@ -28,9 +29,7 @@ use crate::copy;
 use crate::messages::escape_control;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
-use crate::model::provider_card::{
-    CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
-};
+use crate::model::provider_card::{CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
 use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
@@ -395,6 +394,7 @@ pub struct ProviderReviewModel {
     threads_status: ReviewThreadsStatus,
     timeline: Vec<TimelineEntry>,
     ci_finished: Option<TimelineEntry>,
+    ci_failure: Option<Error>,
     timeline_commit_count: Option<u32>,
     checks: Vec<ReviewCheck>,
     check_runs: Vec<CheckRun>,
@@ -449,6 +449,7 @@ impl ProviderReviewModel {
             threads_status: ReviewThreadsStatus::default(),
             timeline: Vec::new(),
             ci_finished: None,
+            ci_failure: None,
             timeline_commit_count: None,
             checks: Vec::new(),
             check_runs: Vec::new(),
@@ -1017,16 +1018,32 @@ impl ProviderReviewModel {
         self.files.is_empty() && !self.files_unavailable
     }
 
-    pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) -> Result<()> {
+    pub fn take_ci_failure(&mut self) -> Option<Error> {
+        self.ci_failure.take()
+    }
+
+    fn set_ci_finished(&mut self, detail: &ProviderReviewDetail) {
+        match ci_finished_entry(detail.checks.items.iter(), &detail.request.head_oid) {
+            Ok(entry) => {
+                self.ci_finished = entry;
+                self.ci_failure = None;
+            }
+            Err(error) => {
+                self.ci_finished = None;
+                self.ci_failure = Some(error);
+            }
+        }
+    }
+
+    pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) {
         let CheckRows { rows, runs } = check_rows(
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
-        self.ci_finished = ci_finished_entry(detail.checks.items.iter(), &detail.request.head_oid)?;
+        self.set_ci_finished(detail);
         self.checks = rows;
         self.check_runs = runs;
         self.confirming_rerun = None;
-        Ok(())
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
@@ -1053,7 +1070,7 @@ impl ProviderReviewModel {
                 ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses
             )
         });
-        self.ci_finished = ci_finished_entry(detail.checks.items.iter(), &detail.request.head_oid)?;
+        self.set_ci_finished(&detail);
         self.checks = checks;
         self.check_runs = check_runs;
         self.confirming_rerun = None;

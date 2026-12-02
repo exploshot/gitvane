@@ -77,6 +77,7 @@ const REVIEW_MORE_LABEL: &str = "more";
 const REVIEW_WARNING_LABEL: &str = "warning";
 const TIMELINE_COMMITS_LABEL: &str = "commits";
 const TIMELINE_CI_LABEL: &str = "ci-finished";
+const TIMELINE_CI_ERROR_LABEL: &str = "ci-finished-error";
 const TIMELINE_CI_FAILED: &str = "failed";
 const TIMELINE_CI_PASSED: &str = "passed";
 const REVIEW_TAB_PATH_LABEL: &str = "Repository";
@@ -118,7 +119,8 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> String {
 
 pub fn provider_timeline(
     timeline: &ProviderPullRequestTimeline,
-    ci_finished: Option<CiFinished>,
+    ci_finished: Option<&CiFinished>,
+    ci_error: Option<&str>,
 ) -> String {
     let mut lines = Vec::new();
     if let Some(count) = timeline.commit_count {
@@ -136,7 +138,10 @@ pub fn provider_timeline(
     }
     if let Some(finished) = ci_finished {
         let outcome = if finished.failed { TIMELINE_CI_FAILED } else { TIMELINE_CI_PASSED };
-        lines.push(format!("{TIMELINE_CI_LABEL}\t{}\t{outcome}", finished.epoch_seconds));
+        lines.push(format!("{TIMELINE_CI_LABEL}\t{}\t{outcome}", sanitize(&finished.at)));
+    }
+    if let Some(error) = ci_error {
+        lines.push(format!("{TIMELINE_CI_ERROR_LABEL}\t{}", sanitize(error)));
     }
     format!("{}\n", lines.join("\n"))
 }

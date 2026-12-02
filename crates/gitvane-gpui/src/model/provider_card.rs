@@ -1,3 +1,4 @@
+use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, check_state};
 use shared_types::provider::{
     ProviderCheckPage, ProviderIssue, ProviderKind, ProviderReferenceOutcome,
     ProviderReviewDiagnostic, ProviderReviewDiagnosticKind,
@@ -5,8 +6,6 @@ use shared_types::provider::{
 use shared_types::{
     PrReviewDecision, TrackerAssignee, TrackerColor, TrackerField, TrackerIssuePreview,
 };
-
-pub(super) use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, check_state};
 
 use super::provider_review::{state_label, state_tone};
 use super::stack::{review_label, review_tone};

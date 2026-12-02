@@ -607,17 +607,21 @@ impl Adapter {
                         Vec::new(),
                     )
                 } else {
-                    (
-                        adapter
-                            .merge_request_pipelines(
-                                repository,
-                                request.number,
-                                &request.head_oid,
-                                cursor,
-                            )
-                            .await?,
-                        Vec::new(),
-                    )
+                    let mut page = adapter
+                        .merge_request_pipelines(
+                            repository,
+                            request.number,
+                            &request.head_oid,
+                            cursor,
+                        )
+                        .await?;
+                    page.items = page
+                        .items
+                        .into_iter()
+                        .max_by_key(|pipeline| pipeline.run_number)
+                        .into_iter()
+                        .collect();
+                    (page, Vec::new())
                 }
             }
         };

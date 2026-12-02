@@ -400,14 +400,11 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
 }
 
 fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
-    let reveal_button = match frame.chip {
-        Some(chip) => {
-            let select = Rc::clone(&actions.select);
-            let id = chip.id.clone();
-            press(move |_, _, cx| select(&id, cx))
-        }
-        None => None,
-    };
+    let reveal_button = frame.chip.and_then(|chip| {
+        let select = Rc::clone(&actions.select);
+        let id = chip.id.clone();
+        press(move |_, _, cx| select(&id, cx))
+    });
     let section_button = |kind: RefSectionKind| {
         let open = Rc::clone(&actions.open_section);
         press(move |_, _, cx| open(kind, cx))

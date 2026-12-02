@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, div, px};
 
-use crate::atoms::{ClickHandler, muted_text, press, text_action};
+use crate::atoms::{ClickHandler, muted_text, text_action};
 use crate::element_ids::inspection_sha_id;
 use crate::model::InspectionRow;
 use crate::theme;
@@ -19,7 +19,7 @@ pub fn inspection_row(index: usize, row: &InspectionRow, navigate: ClickHandler)
         .px(px(theme::PANEL_PADDING_X_PX))
         .text_xs()
         .child(
-            text_action(inspection_sha_id(index), row.short.clone(), press(navigate))
+            text_action(inspection_sha_id(index), row.short.clone(), Some(navigate))
                 .flex_none()
                 .w(px(theme::INSPECTION_SHA_WIDTH_PX))
                 .font_family(theme::MONO_FONT_FAMILY),

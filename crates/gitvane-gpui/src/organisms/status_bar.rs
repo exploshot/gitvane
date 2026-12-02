@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{ClickHandler, press, pressable};
+use crate::atoms::{ClickHandler, pressable};
 use crate::copy;
 use crate::element_ids::{
     FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR, FOOTER_REVIEW_SELECTOR, FOOTER_SHORTCUTS_ID,
@@ -80,7 +80,7 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
     let shortcuts = pressable(
         div().debug_selector(|| FOOTER_SHORTCUTS_SELECTOR.to_owned()).flex_none(),
         FOOTER_SHORTCUTS_ID,
-        press(widgets.open_shortcuts),
+        Some(widgets.open_shortcuts),
     )
     .font_family(theme::MONO_FONT_FAMILY)
     .hover(|hover| hover.text_color(rgb(theme::palette().text)))

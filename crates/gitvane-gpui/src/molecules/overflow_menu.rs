@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, Div, FocusHandle, MouseDownEvent, SharedString, Window, div};
 
-use crate::atoms::{ClickHandler, IconButtonKind, IconName, focus_ring, icon, icon_button, press};
+use crate::atoms::{ClickHandler, IconButtonKind, IconName, focus_ring, icon, icon_button};
 use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
 use crate::theme;
 use gpui_base::v_flex;
@@ -53,7 +53,7 @@ pub fn overflow_menu(
         IconName::Ellipsis,
         tooltip,
         IconButtonKind::Chrome,
-        press(on_toggle),
+        Some(on_toggle),
     );
     let trigger = match focus {
         Some(handle) => focus_ring(trigger, &handle),

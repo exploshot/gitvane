@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{div, px};
 use gpui_base::{h_flex, v_flex};
 
-use crate::atoms::{ClickHandler, press, text_action};
+use crate::atoms::{ClickHandler, text_action};
 use crate::copy;
 use crate::element_ids::{
     BLAME_CARD_BEFORE_ID, BLAME_CARD_COPY_SELECTOR, BLAME_CARD_ID, BLAME_CARD_SHOW_ID,
@@ -33,9 +33,9 @@ pub fn blame_hovercard(
         .child(copy_target(BLAME_CARD_COPY_SELECTOR.to_owned(), &commit.sha, on_copy));
     let actions = h_flex()
         .gap(px(theme::COMMIT_CARD_FIELDS_GAP_PX))
-        .child(text_action(BLAME_CARD_SHOW_ID, copy::BLAME_SHOW_COMMIT, press(on_show)))
+        .child(text_action(BLAME_CARD_SHOW_ID, copy::BLAME_SHOW_COMMIT, Some(on_show)))
         .children(on_before.map(|before| {
-            text_action(BLAME_CARD_BEFORE_ID, copy::BLAME_BEFORE_CHANGE, press(before))
+            text_action(BLAME_CARD_BEFORE_ID, copy::BLAME_BEFORE_CHANGE, Some(before))
         }));
     hovercard_frame(BLAME_CARD_ID).child(header).child(
         v_flex()

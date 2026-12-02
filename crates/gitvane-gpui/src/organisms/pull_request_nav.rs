@@ -105,7 +105,7 @@ fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_
         IconName::Plus,
         copy::MULTIPLAN_NEW_PROGRAMME,
         IconButtonKind::Compact,
-        press(handlers.on_compose),
+        Some(handlers.on_compose),
     );
     let opener = view.programmes.is_empty().then(|| {
         node(

@@ -270,7 +270,7 @@ fn state_body(
                 ButtonKind::Primary,
                 MULTIPLAN_APPROVE_ID,
                 copy::MULTIPLAN_APPROVE_ACTION,
-                press_if(approval.can_approve, on_approve),
+                approval.can_approve.then_some(on_approve),
             )),
         MultiplanDetailState::Verify => {
             column.children(group(copy::MULTIPLAN_VERIFICATION, &panel.checks, verify_check))
@@ -286,7 +286,7 @@ fn state_body(
     body.child(
         inline_row()
             .children(startable.then(|| {
-                button(ButtonKind::Primary, MULTIPLAN_START_ID, start_label, press(on_start))
+                button(ButtonKind::Primary, MULTIPLAN_START_ID, start_label, Some(on_start))
             }))
             .child(button(
                 ButtonKind::Ghost,
@@ -332,7 +332,7 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
             IconName::X,
             copy::MULTIPLAN_PANEL_CLOSE,
             IconButtonKind::Compact,
-            press(on_close),
+            Some(on_close),
         ));
     let body = div()
         .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
@@ -369,7 +369,7 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
             ButtonKind::Ghost,
             MULTIPLAN_MARK_READ_ID,
             copy::MULTIPLAN_MARK_READ_ACTION,
-            press_if(panel.can_mark_read, on_mark_read),
+            panel.can_mark_read.then_some(on_mark_read),
         )));
     detail_frame(div().child(toolbar), body).into_any_element()
 }

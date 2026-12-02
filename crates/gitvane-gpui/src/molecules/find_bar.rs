@@ -1,9 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, Keystroke, SharedString, div, px};
 
-use crate::atoms::{
-    ClickHandler, IconButtonKind, IconName, icon_button, press, press_if, search_counter,
-};
+use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button, search_counter};
 use crate::copy;
 use crate::element_ids::{
     FIND_BAR_SELECTOR, FIND_CLOSE_ID, FIND_NEXT_ID, FIND_PREVIOUS_ID, KEY_ENTER, KEY_ESCAPE,
@@ -53,20 +51,20 @@ pub fn find_bar(
             IconName::ChevronUp,
             copy::FIND_PREVIOUS,
             IconButtonKind::Compact,
-            press_if(stepping, handlers.previous),
+            stepping.then_some(handlers.previous),
         ))
         .child(icon_button(
             FIND_NEXT_ID,
             IconName::ChevronDown,
             copy::FIND_NEXT,
             IconButtonKind::Compact,
-            press_if(stepping, handlers.next),
+            stepping.then_some(handlers.next),
         ))
         .child(icon_button(
             FIND_CLOSE_ID,
             IconName::X,
             copy::FIND_CLOSE,
             IconButtonKind::Compact,
-            press(handlers.close),
+            Some(handlers.close),
         ))
 }

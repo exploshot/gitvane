@@ -157,7 +157,7 @@ fn critical_path(line: &str, on_show: ClickHandler) -> Div {
             ButtonKind::Ghost,
             MULTIPLAN_SHOW_DEPENDENCIES_ID,
             copy::MULTIPLAN_SHOW_DEPENDENCIES,
-            press(on_show),
+            Some(on_show),
         )),
     )
 }
@@ -568,7 +568,7 @@ fn window_chip(
             ButtonKind::Ghost,
             MULTIPLAN_WINDOW_CHIP_ID,
             copy::MULTIPLAN_SET_WINDOW,
-            press(on_open),
+            Some(on_open),
         ),
     };
     dropdown_host(

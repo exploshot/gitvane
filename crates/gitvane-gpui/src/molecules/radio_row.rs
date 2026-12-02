@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{ClickHandler, hover_wash, meta_text, press, pressable, selected_wash};
+use crate::atoms::{ClickHandler, hover_wash, meta_text, pressable, selected_wash};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -51,8 +51,8 @@ fn row(
                 .children(detail.map(meta_text)),
         ),
         id,
-        on_click.and_then(|handler| {
-            press(move |event, window, cx| {
+        on_click.map(|handler| -> ClickHandler {
+            Box::new(move |event, window, cx| {
                 if !selected {
                     handler(event, window, cx);
                 }

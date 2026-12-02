@@ -74,7 +74,10 @@ impl ApiClient {
         let attempted = match self
             .attempt_classified(
                 Method::POST,
-                AttemptPlan::standard(Method::POST),
+                AttemptPlan {
+                    graphql_operation: Some(operation),
+                    ..AttemptPlan::standard(Method::POST)
+                },
                 url.clone(),
                 Some(bytes),
                 &HeaderMap::new(),
@@ -89,7 +92,7 @@ impl ApiClient {
         if !response.status.is_success() && attempted.delivery == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
-        self.check_status(&url, &response).map_err(post_send)?;
+        self.check_status_as(&url, &response, self.call(Some(operation))).map_err(post_send)?;
         let value = match self.decode_response(&response, &url, operation) {
             Ok(value) => value,
             Err(error) => {
@@ -138,9 +141,14 @@ impl ApiClient {
                 return Ok(Some(typed));
             }
         }
-        Ok(validate_graphql_envelope(value, operation, kind, &self.clock.now()?, || {
-            self.response_reset_at(headers)
-        })
+        Ok(validate_graphql_envelope(
+            value,
+            operation,
+            self.credential_source,
+            kind,
+            &self.clock.now()?,
+            || self.response_reset_at(headers),
+        )
         .err())
     }
 }

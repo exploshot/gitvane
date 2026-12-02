@@ -3284,15 +3284,15 @@ impl SqlStore {
         .await
     }
 
-    pub async fn find_provider_account_teams(
+    pub async fn find_provider_accounts_teams(
         &self,
-        provider_account_id: RecordId,
-    ) -> Result<Option<ViewerTeams>> {
+        provider_account_ids: Vec<RecordId>,
+    ) -> Result<Vec<Option<ViewerTeams>>> {
         let durable = self.durable_handle();
         self.read(move || {
-            provider_account_teams::find_provider_account_teams(
+            provider_account_teams::find_provider_accounts_teams(
                 &durable.snapshot()?,
-                &provider_account_id,
+                &provider_account_ids,
             )
         })
         .await

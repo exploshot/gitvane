@@ -267,17 +267,33 @@ pub struct PullRequestRowView {
     pub facts: RowFacts,
 }
 
-fn is_team_of_viewer(teams: &ViewerTeams, repository_path: &str, team_slug: &str) -> bool {
-    team_organizations(repository_path).iter().any(|organization| {
-        teams
-            .iter()
-            .any(|team| team.organization_login() == organization && team.team_slug() == team_slug)
-    })
+pub(super) struct TeamScope<'a> {
+    organizations: Vec<String>,
+    teams: Option<&'a ViewerTeams>,
+}
+
+impl<'a> TeamScope<'a> {
+    pub(super) fn of(teams: Option<&'a ViewerTeams>, repository_path: &str) -> Self {
+        Self { organizations: team_organizations(repository_path), teams }
+    }
+
+    fn contains(&self, team_slug: &str) -> bool {
+        self.teams.is_some_and(|teams| {
+            teams.iter().any(|team| {
+                team.team_slug() == team_slug
+                    && self
+                        .organizations
+                        .iter()
+                        .any(|organization| team.organization_login() == organization)
+            })
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ViewerSignals {
     pub review_requested: bool,
+    pub team_review_requested: bool,
     pub authored: bool,
     pub reviewed: bool,
     pub assigned: bool,
@@ -287,25 +303,28 @@ impl ViewerSignals {
     pub(super) fn of(
         pull_request: &NormalizedPullRequest,
         viewer: Option<&str>,
-        repository_path: &str,
-        teams: Option<&ViewerTeams>,
+        scope: &TeamScope<'_>,
     ) -> Self {
         let Some(viewer) = viewer else {
             return Self::default();
         };
         let is_viewer = |login: &str| login.eq_ignore_ascii_case(viewer);
-        Self {
-            review_requested: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
+        let requested = || {
+            pull_request.display.reviewers.iter().flatten().filter(|reviewer| {
                 reviewer.state == Some(PullRequestReviewerDisplayState::Requested)
-                    && match reviewer.kind {
-                        Some(PullRequestReviewerDisplayKind::Team) => teams.is_some_and(|teams| {
-                            is_team_of_viewer(teams, repository_path, &reviewer.login)
-                        }),
-                        Some(PullRequestReviewerDisplayKind::User) | None => {
-                            is_viewer(&reviewer.login)
-                        }
-                    }
-            }),
+            })
+        };
+        let team_review_requested = requested().any(|reviewer| {
+            reviewer.kind == Some(PullRequestReviewerDisplayKind::Team)
+                && scope.contains(&reviewer.login)
+        });
+        Self {
+            review_requested: team_review_requested
+                || requested().any(|reviewer| {
+                    reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
+                        && is_viewer(&reviewer.login)
+                }),
+            team_review_requested,
             authored: pull_request.author.as_deref().is_some_and(is_viewer),
             reviewed: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
                 reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)

@@ -143,7 +143,7 @@ pub fn clear_provider_account_teams_if_refresh_matches(
     })
 }
 
-pub fn find_provider_account_teams(
+fn find_provider_account_teams(
     snapshot: &Snapshot,
     provider_account_id: &RecordId,
 ) -> Result<Option<ViewerTeams>> {
@@ -157,15 +157,23 @@ pub fn find_provider_account_teams(
         .scan_prefix(&PROVIDER_ACCOUNT_TEAMS, &account_key(provider_account_id))?
         .into_iter()
         .map(|(key, _)| {
-            let texts = key
-                .texts()
-                .ok_or_else(|| Error::Validation { reason: INVALID_TEAM_KEY.to_owned() })?;
+            let texts = key.texts()?;
             let [_, organization_login, team_slug] = <[String; 3]>::try_from(texts)
                 .map_err(|_| Error::Validation { reason: INVALID_TEAM_KEY.to_owned() })?;
             ViewerTeam::new(&organization_login, &team_slug)
         })
         .collect::<Result<Vec<_>>>()?;
     ViewerTeams::new(teams).map(Some)
+}
+
+pub fn find_provider_accounts_teams(
+    snapshot: &Snapshot,
+    provider_account_ids: &[RecordId],
+) -> Result<Vec<Option<ViewerTeams>>> {
+    provider_account_ids
+        .iter()
+        .map(|provider_account_id| find_provider_account_teams(snapshot, provider_account_id))
+        .collect()
 }
 
 pub fn find_provider_account_team_refresh(

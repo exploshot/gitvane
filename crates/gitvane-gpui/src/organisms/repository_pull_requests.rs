@@ -15,7 +15,7 @@ use crate::element_ids::{
     REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, REPO_PR_VIEW_NAME_ID,
     REPO_PR_VIEW_NAMING_CANCEL_ID, REPO_PR_VIEW_NAMING_SELECTOR, REPO_PR_VIEW_NAMING_SUBMIT_ID,
     REPO_PR_VIEW_SAVE_ID, local_pull_request_row_id, repo_pr_facet_id, repo_pr_facet_option_id,
-    repo_pr_state_id, repo_pr_view_id, repo_pr_view_remove_id,
+    repo_pr_state_id, repo_pr_view_id, repo_pr_view_remove_id, repo_pr_view_teams_unknown_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -431,7 +431,12 @@ pub fn pr_view_bar(
                 .gap_1()
                 .text_xs()
                 .child(SharedString::from(chip.name))
-                .children(chip.count.map(count_badge));
+                .children(chip.count.map(count_badge))
+                .children(chip.teams_unknown.then(|| {
+                    muted_text(copy::PR_VIEW_TEAMS_UNKNOWN_MARK)
+                        .id(repo_pr_view_teams_unknown_id(index))
+                        .hint(copy::PR_VIEW_TEAMS_UNKNOWN_HINT)
+                }));
             let remove = chip.id.map(|id| {
                 text_action(
                     repo_pr_view_remove_id(index),

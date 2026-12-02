@@ -39,7 +39,6 @@ const WRITE_OPERATION: &str = "settings_write";
 const SERIALIZE_OPERATION: &str = "settings_serialize";
 const MIGRATE_OPERATION: &str = "settings_migrate";
 const MISSING_PARENT_DETAIL: &str = "store path has no parent directory";
-const UNDECODABLE_KEY_DETAIL: &str = "repository settings record key is not a path";
 const MISSING_VERSION: &str = "missing version key";
 const UNSUPPORTED_VERSION: &str = "unsupported settings file version";
 const VERSION_SPAN_UNKNOWN: &str = "version key position is unknown";
@@ -348,9 +347,12 @@ fn settle_repository(store: &SqlStore, key: &RecordKey, target: &Path) -> Result
 }
 
 fn migrate_repository(store: &SqlStore, key: &RecordKey, report: &mut SettingsMigrationReport) {
-    let Some(identity) = key.single_text() else {
-        report.fail(store.database_path().to_path_buf(), UNDECODABLE_KEY_DETAIL.to_owned());
-        return;
+    let identity = match key.single_text() {
+        Ok(identity) => identity,
+        Err(error) => {
+            report.fail(store.database_path().to_path_buf(), error.to_string());
+            return;
+        }
     };
     let common = match admitted_repository(&identity) {
         Ok(common) => common.to_path_buf(),

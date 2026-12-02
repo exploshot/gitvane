@@ -1402,6 +1402,10 @@ pub fn repo_pr_view_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_VIEW_PREFIX}{index}"))
 }
 
+pub fn repo_pr_view_teams_unknown_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_VIEW_TEAMS_UNKNOWN_PREFIX}{index}"))
+}
+
 pub fn repo_pr_view_remove_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_VIEW_REMOVE_PREFIX}{index}"))
 }
@@ -2268,6 +2272,7 @@ pub const REPO_PR_FACET_FILTER_ID: &str = "repo-pr-facet-filter";
 const REPO_PR_FACET_PREFIX: &str = "repo-pr-facet-";
 const REPO_PR_VIEW_PREFIX: &str = "repo-pr-view-";
 const REPO_PR_VIEW_REMOVE_PREFIX: &str = "repo-pr-view-remove-";
+const REPO_PR_VIEW_TEAMS_UNKNOWN_PREFIX: &str = "repo-pr-view-teams-unknown-";
 pub const REPO_PR_VIEW_SAVE_ID: &str = "repo-pr-view-save";
 pub const REPO_PR_VIEW_NAMING_SELECTOR: &str = "repo-pr-view-naming";
 pub const REPO_PR_VIEW_NAME_ID: &str = "repo-pr-view-name";

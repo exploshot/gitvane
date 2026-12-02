@@ -228,6 +228,11 @@ pub const PR_QUERY_EDIT_REFUSED: &str =
 
 pub const PR_VIEW_REVIEW_REQUESTED_NAME: &str = "Review requested";
 pub const PR_VIEW_REVIEW_REQUESTED_QUERY: &str = "review-requested:@me";
+pub const PR_VIEW_MY_TEAMS_NAME: &str = "My teams";
+pub const PR_VIEW_MY_TEAMS_QUERY: &str = "team-review-requested:@me";
+pub const PR_VIEW_TEAMS_UNKNOWN_MARK: &str = "?";
+pub const PR_VIEW_TEAMS_UNKNOWN_HINT: &str =
+    "Team review requests are not counted: this account's teams are not known";
 pub const PR_VIEW_MINE_NAME: &str = "Mine";
 pub const PR_VIEW_MINE_QUERY: &str = "author:@me";
 pub const PR_VIEW_DRAFTS_NAME: &str = "Drafts";

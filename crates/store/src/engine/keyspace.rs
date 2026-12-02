@@ -11,7 +11,16 @@ const TEXT_ESCAPED_ZERO: u8 = 0xFF;
 const TEXT_TERMINATOR_TAIL: u8 = 0x01;
 const TEXT_TERMINATOR: [u8; 2] = [TEXT_ESCAPE, TEXT_TERMINATOR_TAIL];
 pub(super) const RECORD_VERSION_BYTES: usize = size_of::<u64>();
+const KEY_DECODE_OPERATION: &str = "decode_key";
+const KEY_UNKNOWN_ESCAPE: &str = "key contains an unknown escape sequence";
+const KEY_TRUNCATED_ESCAPE: &str = "key ends inside an escape sequence";
+const KEY_UNTERMINATED_TEXT: &str = "key ends inside an unterminated text segment";
+const KEY_NOT_SINGLE_TEXT: &str = "key does not hold exactly one text segment";
 pub const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
+
+fn key_decode_failure(detail: &str) -> Error {
+    store_failure(KEY_DECODE_OPERATION, ENGINE_SUBJECT, detail)
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum DurabilityClass {
@@ -236,7 +245,7 @@ impl RecordKey {
         self
     }
 
-    pub fn texts(&self) -> Option<Vec<String>> {
+    pub fn texts(&self) -> Result<Vec<String>, Error> {
         let mut texts = Vec::new();
         let mut current = Vec::new();
         let mut remaining = self.0.iter().copied();
@@ -245,21 +254,24 @@ impl RecordKey {
                 current.push(byte);
                 continue;
             }
-            match remaining.next()? {
-                TEXT_ESCAPED_ZERO => current.push(TEXT_ESCAPE),
-                TEXT_TERMINATOR_TAIL => {
-                    texts.push(String::from_utf8(std::mem::take(&mut current)).ok()?)
-                }
-                _ => return None,
+            match remaining.next() {
+                Some(TEXT_ESCAPED_ZERO) => current.push(TEXT_ESCAPE),
+                Some(TEXT_TERMINATOR_TAIL) => texts.push(
+                    String::from_utf8(std::mem::take(&mut current))
+                        .map_err(|error| key_decode_failure(&error.to_string()))?,
+                ),
+                Some(_) => return Err(key_decode_failure(KEY_UNKNOWN_ESCAPE)),
+                None => return Err(key_decode_failure(KEY_TRUNCATED_ESCAPE)),
             }
         }
-        current.is_empty().then_some(texts)
+        if current.is_empty() { Ok(texts) } else { Err(key_decode_failure(KEY_UNTERMINATED_TEXT)) }
     }
 
-    pub fn single_text(&self) -> Option<String> {
-        match self.texts()?.as_slice() {
-            [text] => Some(text.clone()),
-            _ => None,
+    pub fn single_text(&self) -> Result<String, Error> {
+        let mut texts = self.texts()?;
+        match (texts.pop(), texts.is_empty()) {
+            (Some(text), true) => Ok(text),
+            _ => Err(key_decode_failure(KEY_NOT_SINGLE_TEXT)),
         }
     }
 

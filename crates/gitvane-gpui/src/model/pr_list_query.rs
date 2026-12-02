@@ -402,6 +402,7 @@ impl TermKey {
             Self::Assignee => facts.assignees.iter().any(|assignee| assignee == value),
             Self::ReviewRequested if is_viewer => row.viewer.review_requested,
             Self::ReviewRequested => reviewer_matches(facts, false, value, is_requested),
+            Self::TeamReviewRequested if is_viewer => row.viewer.team_review_requested,
             Self::TeamReviewRequested => reviewer_matches(facts, true, value, is_requested),
             Self::ReviewedBy if is_viewer => row.viewer.reviewed,
             Self::ReviewedBy => reviewer_matches(facts, false, value, has_reviewed),
@@ -916,7 +917,9 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
             viewer().chain(reviewer_logins(rows, false, is_requested)).collect()
         }
         TermKey::ReviewedBy => viewer().chain(reviewer_logins(rows, false, has_reviewed)).collect(),
-        TermKey::TeamReviewRequested => reviewer_logins(rows, true, is_requested),
+        TermKey::TeamReviewRequested => {
+            viewer().chain(reviewer_logins(rows, true, is_requested)).collect()
+        }
         TermKey::Label => distinct(facts().flat_map(|fact| fact.labels.iter().cloned())),
         TermKey::Base => distinct(facts().filter_map(|fact| fact.base.clone())),
         TermKey::Head => distinct(facts().filter_map(|fact| fact.head.clone())),

@@ -90,17 +90,22 @@ pub async fn load_stored_viewer_teams(
     environment: &ProviderEnvironment,
 ) -> Result<Vec<ConnectionViewerTeams>> {
     let listing = environment.provider().accounts().await?;
-    let mut loaded = Vec::with_capacity(listing.accounts.len());
-    for account in listing.accounts {
-        let stored = environment
-            .store()
-            .find_provider_account_teams(RecordId::parse(&account.provider_account_id)?)
-            .await?;
-        let teams = match stored {
-            Some(teams) => StoredViewerTeams::Known(teams),
-            None => StoredViewerTeams::Unknown,
-        };
-        loaded.push(ConnectionViewerTeams { connection_id: account.connection_id, teams });
-    }
-    Ok(loaded)
+    let account_ids = listing
+        .accounts
+        .iter()
+        .map(|account| RecordId::parse(&account.provider_account_id))
+        .collect::<Result<Vec<_>>>()?;
+    let stored = environment.store().find_provider_accounts_teams(account_ids).await?;
+    Ok(listing
+        .accounts
+        .into_iter()
+        .zip(stored)
+        .map(|(account, stored)| ConnectionViewerTeams {
+            connection_id: account.connection_id,
+            teams: match stored {
+                Some(teams) => StoredViewerTeams::Known(teams),
+                None => StoredViewerTeams::Unknown,
+            },
+        })
+        .collect())
 }

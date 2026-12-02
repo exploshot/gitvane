@@ -40,35 +40,47 @@ struct BuiltInView {
     name: &'static str,
     query: &'static str,
     scope: ViewScope,
+    counts_teams: bool,
 }
 
 const OPEN_SCOPE: ViewScope = ViewScope::Set(PullRequestStateFilter::Open);
 
-const BUILT_IN_VIEWS: [BuiltInView; 5] = [
+const BUILT_IN_VIEWS: [BuiltInView; 6] = [
     BuiltInView {
         name: copy::PR_VIEW_REVIEW_REQUESTED_NAME,
         query: copy::PR_VIEW_REVIEW_REQUESTED_QUERY,
         scope: OPEN_SCOPE,
+        counts_teams: true,
+    },
+    BuiltInView {
+        name: copy::PR_VIEW_MY_TEAMS_NAME,
+        query: copy::PR_VIEW_MY_TEAMS_QUERY,
+        scope: OPEN_SCOPE,
+        counts_teams: true,
     },
     BuiltInView {
         name: copy::PR_VIEW_MINE_NAME,
         query: copy::PR_VIEW_MINE_QUERY,
         scope: OPEN_SCOPE,
+        counts_teams: false,
     },
     BuiltInView {
         name: copy::PR_VIEW_DRAFTS_NAME,
         query: copy::PR_VIEW_DRAFTS_QUERY,
         scope: OPEN_SCOPE,
+        counts_teams: false,
     },
     BuiltInView {
         name: copy::PR_VIEW_FAILING_CI_NAME,
         query: copy::PR_VIEW_FAILING_CI_QUERY,
         scope: OPEN_SCOPE,
+        counts_teams: false,
     },
     BuiltInView {
         name: copy::PR_VIEW_ALL_NAME,
         query: copy::PR_VIEW_ALL_QUERY,
         scope: ViewScope::KeepSegment,
+        counts_teams: false,
     },
 ];
 
@@ -80,6 +92,7 @@ pub struct ViewChipView {
     pub count: Option<String>,
     pub active: bool,
     pub scope: ViewScope,
+    pub teams_unknown: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,29 +168,37 @@ impl PrSavedViews {
         announce
     }
 
-    pub fn chips(&self, active_query: &str) -> Vec<ViewChipView> {
+    pub fn chips(&self, active_query: &str, teams_known: bool) -> Vec<ViewChipView> {
         let active = active_query.trim();
-        let built_in = BUILT_IN_VIEWS
-            .iter()
-            .map(|view| (None, view.name.to_owned(), view.query.to_owned(), view.scope));
+        let built_in = BUILT_IN_VIEWS.iter().map(|view| {
+            (
+                None,
+                view.name.to_owned(),
+                view.query.to_owned(),
+                view.scope,
+                view.counts_teams && !teams_known,
+            )
+        });
         let custom = self.custom.iter().map(|view| {
             (
                 Some(view.id.clone()),
                 bounded_name(&view.name),
                 view.query.clone(),
                 ViewScope::KeepSegment,
+                false,
             )
         });
         built_in
             .chain(custom)
             .enumerate()
-            .map(|(index, (id, name, query, scope))| ViewChipView {
+            .map(|(index, (id, name, query, scope, teams_unknown))| ViewChipView {
                 id,
                 name,
                 count: self.counts.get(index).cloned().flatten(),
                 active: query == active,
                 query,
                 scope,
+                teams_unknown,
             })
             .collect()
     }

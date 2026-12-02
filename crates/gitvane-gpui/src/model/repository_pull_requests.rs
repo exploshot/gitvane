@@ -17,7 +17,7 @@ use shared_types::pull_request_ipc::{
     PrSyncSummary,
 };
 use shared_types::saved_pr_view_ipc::SavedPrViewInput;
-use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl, ViewerTeams};
+use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
@@ -34,7 +34,7 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    PillView, PullRequestBarAction, PullRequestRowView, ViewerSignals, author_picture, author_text,
+    PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals, author_picture, author_text,
     change_pill, row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
@@ -82,21 +82,22 @@ fn stale_remote_line(stale: &StaleRemoteUrl) -> String {
     )
 }
 
-fn known_teams<'a>(
+fn team_scope<'a>(
     stored: &'a HashMap<String, StoredViewerTeams>,
-    connection_id: &str,
-) -> Option<&'a ViewerTeams> {
-    match stored.get(connection_id) {
+    repository: &ProviderRepository,
+) -> TeamScope<'a> {
+    let teams = match stored.get(&repository.connection_id) {
         Some(StoredViewerTeams::Known(teams)) => Some(teams),
         Some(StoredViewerTeams::Unknown) | None => None,
-    }
+    };
+    TeamScope::of(teams, &repository.full_path)
 }
 
 fn linked_row(
     pull_request: &NormalizedPullRequest,
     repository: &ProviderRepository,
     viewer: Option<&str>,
-    teams: Option<&ViewerTeams>,
+    scope: &TeamScope<'_>,
     origin: &AvatarOrigin,
     now_seconds: i64,
 ) -> Result<PullRequestRowView> {
@@ -104,7 +105,7 @@ fn linked_row(
         .ok()
         .filter(|number| *number > 0)
         .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
-    let signals = ViewerSignals::of(pull_request, viewer, &repository.full_path, teams);
+    let signals = ViewerSignals::of(pull_request, viewer, scope);
     let requested = signals
         .review_requested
         .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
@@ -679,7 +680,13 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn view_chips(&self) -> Vec<ViewChipView> {
-        self.views.chips(&self.filter.query)
+        self.views.chips(&self.filter.query, self.teams_known())
+    }
+
+    fn teams_known(&self) -> bool {
+        self.repository.as_ref().is_some_and(|repository| {
+            matches!(self.viewer_teams.get(&repository.connection_id), Some(StoredViewerTeams::Known(_)))
+        })
     }
 
     pub fn view_naming(&self) -> Option<&str> {
@@ -882,12 +889,12 @@ impl RepositoryPullRequestsModel {
             return Ok(());
         };
         let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
-        let teams = known_teams(&self.viewer_teams, &repository.connection_id);
+        let scope = team_scope(&self.viewer_teams, repository);
         let origin = Self::avatar_origin(&self.provider_kinds, repository);
         let rows = page
             .items
             .iter()
-            .map(|item| linked_row(item, repository, viewer, teams, &origin, now_seconds))
+            .map(|item| linked_row(item, repository, viewer, &scope, &origin, now_seconds))
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         let mut fresh = Vec::new();
@@ -1050,13 +1057,13 @@ impl RepositoryPullRequestsModel {
         now_seconds: i64,
     ) -> Result<RepositoryPullRequestsBody> {
         let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
-        let teams = known_teams(&self.viewer_teams, &linked.repository.connection_id);
+        let scope = team_scope(&self.viewer_teams, &linked.repository);
         let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
         let rows = linked
             .page
             .items
             .iter()
-            .map(|item| linked_row(item, &linked.repository, viewer, teams, &origin, now_seconds))
+            .map(|item| linked_row(item, &linked.repository, viewer, &scope, &origin, now_seconds))
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&linked.page.items)?;
         self.preview.set_targets(targets);
@@ -1154,11 +1161,11 @@ impl RepositoryPullRequestsModel {
             .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
             .collect();
         let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
-        let teams = known_teams(&self.viewer_teams, &repository.connection_id);
+        let scope = team_scope(&self.viewer_teams, repository);
         let origin = Self::avatar_origin(&self.provider_kinds, repository);
         let rows = fresh
             .iter()
-            .map(|item| linked_row(item, repository, viewer, teams, &origin, now_seconds))
+            .map(|item| linked_row(item, repository, viewer, &scope, &origin, now_seconds))
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         self.preview.extend_targets(targets);

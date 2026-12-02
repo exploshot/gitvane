@@ -51,9 +51,12 @@ pub fn place(comment: &ProviderReviewComment, outdated: bool) -> Result<Option<T
     Ok(Some(ThreadAnchor { path, slot }))
 }
 
+fn invalid_line() -> Error {
+    Error::Validation { reason: copy::REVIEW_THREAD_LINE_INVALID.to_owned() }
+}
+
 fn line_number(value: u64) -> Result<u32> {
-    u32::try_from(value)
-        .map_err(|_| Error::Validation { reason: copy::REVIEW_THREAD_LINE_INVALID.to_owned() })
+    u32::try_from(value).map_err(|_| invalid_line())
 }
 
 fn line_slot(comment: &ProviderReviewComment) -> Result<ThreadSlot> {
@@ -69,10 +72,14 @@ fn line_slot(comment: &ProviderReviewComment) -> Result<ThreadSlot> {
 }
 
 fn range_start(range: &str) -> Result<Option<u32>> {
-    match range.split(HUNK_RANGE_SEPARATOR).next().and_then(|start| start.parse::<u64>().ok()) {
-        Some(start) => line_number(start).map(Some),
-        None => Ok(None),
-    }
+    let Some(start) = range
+        .split(HUNK_RANGE_SEPARATOR)
+        .next()
+        .filter(|start| !start.is_empty() && start.bytes().all(|byte| byte.is_ascii_digit()))
+    else {
+        return Ok(None);
+    };
+    start.parse::<u32>().map(Some).map_err(|_| invalid_line())
 }
 
 fn header_starts(line: &str) -> Result<Option<(u32, u32)>> {

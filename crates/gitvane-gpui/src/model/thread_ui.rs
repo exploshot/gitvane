@@ -82,6 +82,12 @@ pub fn grouped_threads(threads: &[Arc<ReviewThread>]) -> impl Iterator<Item = St
     })
 }
 
+fn toggle<T: Ord>(set: &mut BTreeSet<T>, key: T) {
+    if !set.remove(&key) {
+        set.insert(key);
+    }
+}
+
 fn opens_by_default(thread: &ReviewThread) -> bool {
     thread.state != ReviewThreadState::Resolved
 }
@@ -118,15 +124,11 @@ impl ThreadUi {
     }
 
     pub fn flip(&mut self, thread: usize) {
-        if !self.flipped.remove(&thread) {
-            self.flipped.insert(thread);
-        }
+        toggle(&mut self.flipped, thread);
     }
 
     pub fn toggle_expanded(&mut self, thread: usize, comment: usize) {
-        if !self.expanded.remove(&(thread, comment)) {
-            self.expanded.insert((thread, comment));
-        }
+        toggle(&mut self.expanded, (thread, comment));
     }
 
     pub fn ask(&mut self, thread: usize, prompt: CommentPrompt) {

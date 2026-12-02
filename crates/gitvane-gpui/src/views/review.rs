@@ -746,12 +746,16 @@ impl ReviewView {
             copy::JOB_LOADING_REVIEW_COMMENTS,
             loading,
             cx,
-            move |view, outcome, cx| {
-                let applied = outcome.and_then(|page| view.model.apply_comments(generation, &page));
-                if let Err(error) = applied
-                    && view.model.fail_comments(generation)
-                {
-                    view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+            move |view, outcome, cx| match outcome {
+                Ok(page) => {
+                    for refusal in view.model.apply_comments(generation, &page) {
+                        view.report(copy::REVIEW_THREAD_REFUSED, &refusal, cx);
+                    }
+                }
+                Err(error) => {
+                    if view.model.fail_comments(generation) {
+                        view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+                    }
                 }
             },
         );

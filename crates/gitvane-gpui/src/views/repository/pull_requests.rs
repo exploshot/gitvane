@@ -343,6 +343,8 @@ impl RepositoryView {
         if self.repository_pull_requests.replace_token(span, original, replacement) {
             self.walk_repository_pull_request_search(cx);
             self.focus_search(REPO_PR_SEARCH_ID, cx);
+        } else {
+            push_note(&self.messages, copy::PR_QUERY_EDIT_REFUSED, None, cx);
         }
     }
 

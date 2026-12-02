@@ -287,7 +287,6 @@ pub use job_sequence_ledger::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_Q
 #[cfg(feature = "test-fixtures")]
 pub use provider_profiles::put_raw_provider_profile_for_test;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
-pub use sql::UNAVAILABLE_TEAM_REFRESH_TIMESTAMP;
 pub use sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunProcessIdentity, AgentRunRecord, AgentRunRecordPage,
 };
@@ -419,6 +418,7 @@ pub use sql::{
     list_pinned_repositories, list_recent_repositories, replace_recent_repositories,
     set_pinned_repository,
 };
+pub use sql::{UNAVAILABLE_TEAM_REFRESH_TIMESTAMP, team_organizations};
 
 mod issue_tracker;
 pub use issue_tracker::{

@@ -1,9 +1,11 @@
 use std::ops::Range;
 use std::time::SystemTime;
 
+use gitvane_core::pull_request_sync::SyncProgress;
+use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
-    App, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement, Styled, Window,
+    App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement, Styled, WeakEntity, Window,
 };
 use shared_errors::Result;
 use shared_types::provider::ProviderRepository;
@@ -34,6 +36,7 @@ use crate::organisms::{
 use crate::pull_requests::now_seconds;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use gpui_base::v_flex;
+use providers::avatar::AvatarOrigin;
 
 impl RepositoryView {
     pub(super) fn pull_requests_action(
@@ -144,6 +147,9 @@ impl RepositoryView {
     }
 
     pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        if !crate::runtime::is_remote_path(&self.path) {
+            self.resolve_picture_origin(cx);
+        }
         if self.subview == RepositorySubview::PullRequests {
             self.load_repository_pull_requests(true, cx);
         } else {
@@ -153,6 +159,32 @@ impl RepositoryView {
             self.load_integrations(cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn resolve_picture_origin(&mut self, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
+        self.spawn_tracked(
+            copy::PROVIDER_LINK_JOB,
+            resolving,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(linked) => {
+                    let origin = linked
+                        .map(|(repository, kind)| {
+                            AvatarOrigin::for_connection(kind, &repository.web_url)
+                        })
+                        .filter(AvatarOrigin::is_github);
+                    view.graph.set_picture_origin(origin);
+                    cx.notify();
+                }
+                Err(error) => {
+                    view.graph.set_picture_origin(None);
+                    view.report_operation_error(copy::PROVIDER_LINK_FAILURE, &error, cx);
+                }
+            },
+        );
     }
 
     pub(super) fn load_repository_pull_requests(
@@ -193,10 +225,26 @@ impl RepositoryView {
         });
         let accounts = self.runtime.provider_accounts();
         let views = self.runtime.pr_views();
-        let work = async move { Ok((loading.await?, accounts.await, now_seconds()?, views.await)) };
+        let teams = self.runtime.viewer_teams();
+        let work = async move {
+            Ok((loading.await?, accounts.await, now_seconds()?, views.await, teams.await))
+        };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
-            let applied = outcome.and_then(|(loaded, accounts, now, views)| {
+            let applied = outcome.and_then(|(loaded, accounts, now, views, teams)| {
                 view.apply_pull_request_views(views, cx);
+                if view.repository_pull_requests.admits(generation) {
+                    match teams {
+                        Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
+                        Err(error) => {
+                            view.repository_pull_requests.set_viewer_teams(Vec::new());
+                            view.report_operation_error(
+                                copy::REPO_PR_TEAMS_UNAVAILABLE,
+                                &error,
+                                cx,
+                            );
+                        }
+                    }
+                }
                 match &accounts {
                     Ok(viewers) => view.repository_pull_requests.set_viewers(viewers),
                     Err(error) => {
@@ -382,7 +430,9 @@ impl RepositoryView {
         repository: ProviderRepository,
         cx: &mut Context<Self>,
     ) {
-        let syncing = self.runtime.sync_repository_pull_requests(repository);
+        let (sender, progress) = tokio::sync::mpsc::unbounded_channel();
+        let syncing = self.runtime.sync_repository_pull_requests(repository, Some(sender));
+        self.follow_sync_progress(progress, cx);
         self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
             let resync = view.repository_pull_requests.finish_sync();
             match outcome {
@@ -411,6 +461,56 @@ impl RepositoryView {
             }
             cx.notify();
         });
+    }
+
+    fn refresh_synced_rows(&mut self, cx: &mut Context<Self>) {
+        if self.subview != RepositorySubview::PullRequests {
+            return;
+        }
+        let Some((generation, repository)) = self.repository_pull_requests.sync_refresh_target()
+        else {
+            return;
+        };
+        let state = self.repository_pull_requests.filter().state;
+        let loading = self.runtime.repository_pull_requests_page(
+            repository,
+            Some(state.query_state()),
+            FIRST_PAGE,
+        );
+        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        self.spawn_tracked(Option::<&'static str>::None, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(page, now)| {
+                view.repository_pull_requests.apply_sync_refresh(generation, &page, now)
+            });
+            if let Err(error) = applied
+                && view.repository_pull_requests.first_sync_refresh_failure()
+            {
+                view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
+    }
+
+    fn follow_sync_progress(
+        &mut self,
+        mut progress: tokio::sync::mpsc::UnboundedReceiver<SyncProgress>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(event) = progress.recv().await {
+                let Some(view) = this.upgrade() else { return };
+                view.update(cx, |view, cx| match event {
+                    SyncProgress::PageDegraded { page_size } => {
+                        let line = format!("{}{page_size}", copy::MESSAGE_SYNC_PAGE_SMALLER_RETRY);
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
+                        });
+                    }
+                    SyncProgress::PageIngested => view.refresh_synced_rows(cx),
+                });
+            }
+        })
+        .detach();
     }
 
     fn create_local_pull_request(&mut self, cx: &mut Context<Self>) {

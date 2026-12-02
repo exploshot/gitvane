@@ -41,7 +41,7 @@ pub fn blame_hovercard(
         v_flex()
             .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
             .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
-            .child(identity(&commit.initials, &commit.author, &commit.when))
+            .child(identity(&commit.initials, None, &commit.author, &commit.when))
             .child(sha_line)
             .child(actions),
     )

@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, FixedOffset};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::SharedString;
+use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile, ProviderCheck,
@@ -42,7 +43,7 @@ use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
     ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadWrite,
-    anchored_original, card_thread_block, parse_hunk, place, state_pill,
+    anchored_original, card_thread_block, parse_hunk, place, state_pill, wrapping_step,
 };
 use crate::theme;
 
@@ -256,6 +257,7 @@ pub struct ReviewTarget {
     pub remote_id: String,
     pub full_path: String,
     pub web_url: Option<String>,
+    pub avatar_origin: AvatarOrigin,
     pub can_write: Option<bool>,
     pub number: u64,
     pub title: String,
@@ -282,7 +284,7 @@ pub enum ReviewLookup {
     #[default]
     Absent,
     Unavailable,
-    Open(ReviewTarget),
+    Open(Box<ReviewTarget>),
 }
 
 impl ReviewTarget {
@@ -292,6 +294,7 @@ impl ReviewTarget {
             remote_id: row.repository_remote_id.clone(),
             full_path: row.repository.clone(),
             web_url: row.repository_web_url.clone(),
+            avatar_origin: row.avatar_origin.clone(),
             can_write: row.repository_can_write,
             number: row.number,
             title: row.title.clone(),
@@ -354,6 +357,7 @@ pub enum ReviewRow {
         entry: FileEntry,
         reviewed: bool,
         hotspot: Option<u32>,
+        unresolved: Option<usize>,
     },
     Directory {
         path: String,
@@ -385,6 +389,8 @@ pub struct ProviderReviewModel {
     diff: DiffModel,
     side_tab: ReviewSideTab,
     threads: Vec<Arc<ReviewThread>>,
+    unresolved: HashMap<String, usize>,
+    thread_cursor: Option<(String, Option<u64>, Option<String>)>,
     threads_status: ReviewThreadsStatus,
     timeline: Vec<TimelineEntry>,
     timeline_commit_count: Option<u32>,
@@ -436,6 +442,8 @@ impl ProviderReviewModel {
             diff,
             side_tab: ReviewSideTab::default(),
             threads: Vec::new(),
+            unresolved: HashMap::new(),
+            thread_cursor: None,
             threads_status: ReviewThreadsStatus::default(),
             timeline: Vec::new(),
             timeline_commit_count: None,
@@ -693,6 +701,25 @@ impl ProviderReviewModel {
         self.checks.iter().find(|check| check.job_id.as_deref() == Some(job_id))
     }
 
+    pub fn adjacent_unresolved(&self, forward: bool) -> Option<usize> {
+        let (unresolved, _) = self
+            .threads
+            .split_at(self.threads.partition_point(|t| t.state == ReviewThreadState::Unresolved));
+        let order = |thread: &Arc<ReviewThread>| {
+            self.thread_cursor.as_ref().map(|(path, line, id)| {
+                compare_paths(thread.path.as_deref(), Some(path))
+                    .then_with(|| thread.line.cmp(line))
+                    .then_with(|| thread.id.cmp(id))
+            })
+        };
+        let current = if forward {
+            unresolved.iter().rposition(|thread| order(thread).is_some_and(Ordering::is_le))
+        } else {
+            unresolved.iter().position(|thread| order(thread).is_some_and(Ordering::is_ge))
+        };
+        wrapping_step(current, unresolved.len(), forward)
+    }
+
     pub fn reveal_thread(&mut self, index: usize) -> Result<Option<usize>> {
         let Some(thread) = self.threads.get(index) else {
             return Ok(None);
@@ -700,6 +727,7 @@ impl ProviderReviewModel {
         let Some(path) = thread.path.clone() else {
             return Ok(None);
         };
+        self.thread_cursor = Some((path.clone(), thread.line, thread.id.clone()));
         let file = self
             .file_index(&path)
             .ok_or_else(|| Error::Validation { reason: copy::review_thread_file_missing(&path) })?;
@@ -896,7 +924,9 @@ impl ProviderReviewModel {
 
     pub fn begin(&mut self) -> u64 {
         self.failed = false;
-        self.set_threads(Vec::new(), ReviewThreadsStatus::Loading);
+        self.diff.set_threads(Vec::new());
+        self.threads = Vec::new();
+        self.threads_status = ReviewThreadsStatus::Loading;
         self.gate.begin()
     }
 
@@ -909,19 +939,29 @@ impl ProviderReviewModel {
         admitted
     }
 
-    pub fn apply_comments(&mut self, generation: u64, page: &ProviderCommentPage) -> Vec<Error> {
+    pub fn apply_comments(
+        &mut self,
+        generation: u64,
+        page: &ProviderCommentPage,
+    ) -> Result<Vec<Error>> {
         let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let (threads, refusals) = thread_rows(&page.items, &request.head_oid);
-        self.set_threads(threads, ReviewThreadsStatus::Loaded);
-        refusals
+        self.set_threads(threads, ReviewThreadsStatus::Loaded)?;
+        Ok(refusals)
     }
 
-    fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>, status: ReviewThreadsStatus) {
+    fn set_threads(
+        &mut self,
+        threads: Vec<Arc<ReviewThread>>,
+        status: ReviewThreadsStatus,
+    ) -> Result<()> {
+        self.unresolved = unresolved_by_path(&threads);
         self.diff.set_threads(threads.clone());
         self.threads = threads;
         self.threads_status = status;
+        self.rebuild_rows()
     }
 
     pub fn apply_events(
@@ -930,18 +970,18 @@ impl ProviderReviewModel {
         timeline: &ProviderPullRequestTimeline,
     ) -> Result<()> {
         if self.gate.admits(generation) {
-            self.timeline = timeline_entries(&timeline.events)?;
+            self.timeline = timeline_entries(&timeline.events, &self.target.avatar_origin)?;
             self.timeline_commit_count = timeline.commit_count;
         }
         Ok(())
     }
 
-    pub fn fail_comments(&mut self, generation: u64) -> bool {
+    pub fn fail_comments(&mut self, generation: u64) -> Result<bool> {
         let admitted = self.gate.admits(generation);
         if admitted {
-            self.set_threads(Vec::new(), ReviewThreadsStatus::Failed);
+            self.set_threads(Vec::new(), ReviewThreadsStatus::Failed)?;
         }
-        admitted
+        Ok(admitted)
     }
 
     pub fn availability(&self) -> ReviewAvailability {
@@ -986,6 +1026,7 @@ impl ProviderReviewModel {
             &collapsed,
             &ReviewMarks::default(),
             &HashMap::new(),
+            &self.unresolved,
         )?;
         let CheckRows { rows: checks, runs: check_runs } = check_rows(
             detail.checks.items.iter().chain(&detail.statuses.items),
@@ -1078,8 +1119,14 @@ impl ProviderReviewModel {
     }
 
     fn rebuild_rows(&mut self) -> Result<()> {
-        self.rows =
-            review_rows(&self.files, &self.entries, &self.collapsed, &self.marks, &self.hotspots)?;
+        self.rows = review_rows(
+            &self.files,
+            &self.entries,
+            &self.collapsed,
+            &self.marks,
+            &self.hotspots,
+            &self.unresolved,
+        )?;
         Ok(())
     }
 
@@ -1296,8 +1343,21 @@ fn thread_rows(
             .cmp(&right.state)
             .then_with(|| compare_paths(left.path.as_deref(), right.path.as_deref()))
             .then_with(|| left.line.cmp(&right.line))
+            .then_with(|| left.id.cmp(&right.id))
     });
     (threads.into_iter().map(Arc::new).collect(), refusals)
+}
+
+fn unresolved_by_path(threads: &[Arc<ReviewThread>]) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for path in threads
+        .iter()
+        .filter(|thread| thread.state == ReviewThreadState::Unresolved)
+        .filter_map(|thread| thread.path.as_deref())
+    {
+        *counts.entry(path.to_owned()).or_insert(0) += 1;
+    }
+    counts
 }
 
 fn check_state_of(check: &ProviderCheck) -> ReviewCheckState {
@@ -1428,6 +1488,7 @@ fn review_rows(
     collapsed: &HashSet<String>,
     marks: &ReviewMarks,
     hotspots: &HashMap<String, u32>,
+    unresolved: &HashMap<String, usize>,
 ) -> Result<Vec<ReviewRow>> {
     let paths = files.iter().map(|file| TreePath::parse(&file.path)).collect::<Result<Vec<_>>>()?;
     tree_rows(&paths, collapsed)
@@ -1440,7 +1501,8 @@ fn review_rows(
                 let file = files.get(index);
                 let reviewed = file.is_some_and(|file| marks.is_reviewed(&file.path));
                 let hotspot = file.and_then(|file| hotspots.get(&file.path)).copied();
-                Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot })
+                let unresolved = file.and_then(|file| unresolved.get(&file.path)).copied();
+                Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved })
             }
             DetailRow::Directory { path, label, depth, files: total, collapsed } => {
                 let reviewed = reviewed_in_directory(files, marks, &path);

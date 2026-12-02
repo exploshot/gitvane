@@ -12,6 +12,10 @@ pub fn review_hotspot_badge(commit_count: u32) -> String {
     format!("{commit_count} commits")
 }
 
+pub fn review_file_unresolved(count: usize) -> String {
+    format!("{count} open")
+}
+
 pub fn review_folder_progress(reviewed: usize, total: usize) -> String {
     format!("{reviewed}/{total}")
 }

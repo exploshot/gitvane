@@ -13,6 +13,7 @@ use super::file_tree::{DetailRow, TreePath, tree_rows};
 use super::inspection::InspectionModel;
 use super::repository::{LoadGate, unavailable_reason};
 use super::times::relative_long;
+use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::theme;
 
@@ -25,6 +26,7 @@ pub struct CommitHeader {
     pub body: Option<SharedString>,
     pub author: SharedString,
     pub initials: SharedString,
+    pub picture: Option<AvatarSource>,
     pub committed: SharedString,
     pub parents: Vec<String>,
 }
@@ -52,6 +54,7 @@ impl CommitHeader {
                 .map(|body| SharedString::from(body.to_owned())),
             author: SharedString::from(node.author.name.clone()),
             initials: SharedString::from(initials(&node.author.name)),
+            picture: None,
             committed: SharedString::from(copy::detail_committed(&relative_long(
                 now_seconds,
                 node.author.timestamp,

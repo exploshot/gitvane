@@ -10,24 +10,23 @@ use gpui_base::v_flex;
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button,
-    flow_list, flow_width_px, flow_window, icon_button, input_field, mono_text, outline_chip,
-    pressable, secondary_button, section_title, status_dot, wrapped_styled,
+    ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button,
+    counted_input_field, flow_list, flow_width_px, flow_window, icon_button, mono_text, pressable,
+    secondary_button, section_title, status_dot, wrapped_styled,
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ESCAPE, REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID, REVIEW_CHECK_LOG_COPY_ID,
-    REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FIND_ID, REVIEW_CHECK_LOG_FOLD_ID,
-    REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_MODAL_SELECTOR, REVIEW_CHECK_LOG_NEXT_ERROR_ID,
-    REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_REFRESH_ID, REVIEW_CHECK_LOG_STEPS_ID,
+    REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID, REVIEW_CHECK_LOG_EMPTY_SELECTOR,
+    REVIEW_CHECK_LOG_FOLD_ID, REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_MODAL_SELECTOR,
+    REVIEW_CHECK_LOG_NEXT_ERROR_ID, REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_STEPS_ID,
     REVIEW_CHECK_LOG_TIMESTAMPS_ID, REVIEW_CHECK_LOG_WRAP_ID, review_check_log_group_id,
     review_check_log_step_id,
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
-    GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState,
+    GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState, group_thousands,
 };
-use crate::molecules::{FindBarHandlers, empty_state, find_bar};
+use crate::molecules::empty_state;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::check_badge;
 use crate::organisms::{FocusTrap, modal_frame_sized};
@@ -46,6 +45,7 @@ pub struct CheckLogModal<'a> {
 pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> AnyElement {
     let palette = theme::palette();
     let close = Rc::clone(on_action);
+    let query_empty = props.log.find().query().is_empty();
     let panel = v_flex()
         .debug_selector(|| REVIEW_CHECK_LOG_MODAL_SELECTOR.to_owned())
         .h(px(theme::CHECK_LOG_MODAL_HEIGHT_PX))
@@ -63,7 +63,16 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
         modal_frame_sized(panel, theme::CHECK_LOG_MODAL_WIDTH_PX)
             .bg(theme::MODAL_SCRIM.rgba())
             .trap_focus(props.focus)
-            .on_escape(move |_: &KeyDownEvent, _, cx| close(ReviewAction::CloseCheckLog, cx)),
+            .on_escape(move |_: &KeyDownEvent, _, cx| {
+                close(
+                    if query_empty {
+                        ReviewAction::CloseCheckLog
+                    } else {
+                        ReviewAction::CloseCheckLogFind
+                    },
+                    cx,
+                )
+            }),
     )
     .with_priority(MODAL_PRIORITY)
     .into_any_element()
@@ -85,7 +94,6 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     let facts = copy::review_check_log_facts(
         log.attempt(),
         log.duration().map(|duration| &**duration),
-        props.state == Some(ReviewCheckState::Failed),
         log.runner().map(|runner| &**runner),
     );
     div()
@@ -103,22 +111,10 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .child(div().flex_1())
         .child(button(
             ButtonKind::Secondary,
-            REVIEW_CHECK_LOG_COPY_ID,
-            copy::REVIEW_CHECK_LOG_COPY,
-            log.line_count() > 0,
-            action_click(on_action, ReviewAction::CopyCheckLog),
-        ))
-        .child(button(
-            ButtonKind::Secondary,
             REVIEW_CHECK_LOG_BROWSER_ID,
             copy::REPO_PR_OPEN_BROWSER,
             log.url().is_some(),
             action_click(on_action, ReviewAction::OpenCheckLogUrl),
-        ))
-        .child(secondary_button(
-            REVIEW_CHECK_LOG_REFRESH_ID,
-            copy::REFRESH,
-            action_click(on_action, ReviewAction::RefreshCheckLog),
         ))
         .child(icon_button(
             REVIEW_CHECK_LOG_CLOSE_ID,
@@ -142,11 +138,7 @@ fn toggle(
 fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
     let stepping = log.error_count() > 0;
-    let counter = if stepping {
-        copy::review_check_log_errors(log.error_rank(), log.error_count())
-    } else {
-        copy::REVIEW_CHECK_LOG_NO_ERRORS.to_owned()
-    };
+    let counter = copy::review_check_log_errors(log.error_rank(), log.error_count());
     div()
         .flex()
         .flex_none()
@@ -154,8 +146,8 @@ fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
         .gap_1()
         .px_2()
         .rounded(px(theme::RADIUS_MD_PX))
-        .bg(palette.danger_soft.rgba())
-        .child(mono_text(counter, palette.danger))
+        .bg(if stepping { palette.danger_soft.rgba() } else { rgb(palette.surface_sunken) })
+        .child(mono_text(counter, if stepping { palette.danger } else { palette.text_muted }))
         .child(icon_button(
             REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID,
             IconName::ChevronUp,
@@ -172,39 +164,17 @@ fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
         ))
 }
 
-fn find_control(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
+fn find_control(props: &CheckLogModal<'_>) -> Div {
     let log = props.log;
-    if !log.find().is_open() {
-        return div().child(secondary_button(
-            REVIEW_CHECK_LOG_FIND_ID,
-            copy::REVIEW_CHECK_LOG_FIND,
-            action_click(on_action, ReviewAction::OpenCheckLogFind),
-        ));
-    }
-    let escape = Rc::clone(on_action);
-    let input = input_field(props.find).flex_1().min_w_0().on_key_down(
-        move |event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ESCAPE {
-                cx.stop_propagation();
-                escape(ReviewAction::CloseCheckLogFind, cx)
-            }
-        },
-    );
     let counter: SharedString = if log.query_pending() {
         SharedString::default()
     } else {
         copy::find_counter(log.position(), log.hit_count()).into()
     };
-    div().flex().flex_1().min_w_0().child(find_bar(
-        input,
-        counter,
-        log.hit_count() > 0,
-        FindBarHandlers {
-            previous: Box::new(action_click(on_action, ReviewAction::StepCheckLogFind(false))),
-            next: Box::new(action_click(on_action, ReviewAction::StepCheckLogFind(true))),
-            close: Box::new(action_click(on_action, ReviewAction::CloseCheckLogFind)),
-        },
-    ))
+    counted_input_field(props.find, counter)
+        .w(px(theme::CHECK_LOG_FIND_WIDTH_PX))
+        .flex_shrink_1()
+        .min_w_0()
 }
 
 fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
@@ -224,7 +194,7 @@ fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .border_b_1()
         .border_color(rgb(palette.border))
         .child(error_navigator(log, on_action))
-        .child(find_control(props, on_action))
+        .child(find_control(props))
         .child(div().flex_1())
         .child(toggle(
             REVIEW_CHECK_LOG_TIMESTAMPS_ID,
@@ -255,10 +225,11 @@ fn body(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         CheckLogPhase::Failed => v_flex().flex_1().min_h_0(),
         CheckLogPhase::Pending => notice(copy::REVIEW_CHECK_LOG_PENDING),
         CheckLogPhase::Ready if log.line_count() == 0 => notice(copy::REVIEW_CHECK_LOG_EMPTY),
-        CheckLogPhase::Ready => v_flex()
+        CheckLogPhase::Ready => div()
+            .flex()
             .flex_1()
             .min_h_0()
-            .children((!log.groups().is_empty()).then(|| steps(log, on_action)))
+            .children((!log.groups().is_empty()).then(|| outline(log, on_action)))
             .child(log_view(props, on_action)),
     }
 }
@@ -271,15 +242,27 @@ fn notice(line: &'static str) -> Div {
     ))
 }
 
-fn steps(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
+fn outline(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
     let palette = theme::palette();
-    let chips = log.groups().iter().enumerate().map(|(index, group)| {
-        let tone = if group.errors > 0 { BadgeTone::Danger } else { BadgeTone::Success };
+    let rows = log.groups().iter().enumerate().map(|(index, group)| {
+        let failing = group.errors > 0;
+        let (dot, count, count_color) = if failing {
+            (palette.danger, copy::review_check_log_step_errors(group.errors), palette.danger)
+        } else {
+            (palette.success, group.lines.to_string(), palette.text_faint)
+        };
         pressable(
-            div().flex_none().child(outline_chip(
-                copy::review_check_log_step(group.errors > 0, &group.name),
-                tone,
-            )),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .text_xs()
+                .text_color(rgb(if failing { palette.danger } else { palette.text_muted }))
+                .child(div().flex_none().child(status_dot(dot)))
+                .child(div().flex_1().min_w_0().child(group.name.clone()))
+                .child(div().flex_none().child(mono_text(count, count_color))),
             review_check_log_step_id(index),
             true,
             action_click(on_action, ReviewAction::SelectCheckLogGroup(index)),
@@ -288,16 +271,15 @@ fn steps(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
     div()
         .id(REVIEW_CHECK_LOG_STEPS_ID)
         .flex()
+        .flex_col()
         .flex_none()
-        .items_center()
-        .gap_1()
-        .px_3()
+        .w(px(theme::CHECK_LOG_OUTLINE_WIDTH_PX))
         .py_2()
-        .overflow_x_scroll()
-        .border_b_1()
+        .overflow_y_scroll()
+        .border_r_1()
         .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface_sunken))
-        .children(chips)
+        .bg(rgb(palette.surface))
+        .children(rows)
 }
 
 fn tone_color(tone: CheckLogTone) -> u32 {
@@ -461,12 +443,15 @@ fn footer(log: &CheckLog) -> Div {
         .py_1()
         .border_t_1()
         .border_color(rgb(palette.border))
-        .text_xs()
-        .text_color(rgb(palette.text_muted))
-        .child(copy::review_check_log_lines(log.line_count()))
+        .text_size(px(theme::CHECK_LOG_FOOTER_TEXT_PX))
+        .text_color(rgb(palette.text_faint))
+        .child(if log.truncated() {
+            copy::review_check_log_lines(&group_thousands(log.line_count() as u64))
+        } else {
+            copy::review_check_log_lines_shown_all(&group_thousands(log.line_count() as u64))
+        })
         .children(log.fetched_label().map(|label| copy::review_check_log_fetched(&label)))
         .children(log.truncated().then_some(copy::REVIEW_CHECK_LOG_TRUNCATED))
         .child(div().flex_1())
-        .child(copy::REVIEW_CHECK_LOG_HINT)
         .child(copy::REVIEW_CHECK_LOG_SANITISED)
 }

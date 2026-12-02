@@ -7,6 +7,7 @@ use gitvane_core::dashboard_pull_requests::{
 };
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{ErrorClass, error_class_for_code};
+use shared_types::ViewerTeams;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderMergeMethod;
 use shared_types::pull_request_inbox::PrInboxBucket;
@@ -14,10 +15,12 @@ use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrReviewDecision, PullRequestDisplay, PullRequestMergeability,
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
+use store::team_organizations;
 
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::model::TooltipCard;
+use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{RowFacts, has_reviewed};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
@@ -250,6 +253,8 @@ pub struct PullRequestRowView {
     pub reference: String,
     pub pills: Vec<PillView>,
     pub author: Option<String>,
+    pub author_picture: Option<AvatarSource>,
+    pub avatar_origin: AvatarOrigin,
     pub account: Option<String>,
     pub account_unavailable: bool,
     pub updated: Option<String>,
@@ -262,6 +267,14 @@ pub struct PullRequestRowView {
     pub facts: RowFacts,
 }
 
+fn is_team_of_viewer(teams: &ViewerTeams, repository_path: &str, team_slug: &str) -> bool {
+    team_organizations(repository_path).iter().any(|organization| {
+        teams
+            .iter()
+            .any(|team| team.organization_login() == organization && team.team_slug() == team_slug)
+    })
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ViewerSignals {
     pub review_requested: bool,
@@ -271,16 +284,27 @@ pub struct ViewerSignals {
 }
 
 impl ViewerSignals {
-    pub(super) fn of(pull_request: &NormalizedPullRequest, viewer: Option<&str>) -> Self {
+    pub(super) fn of(
+        pull_request: &NormalizedPullRequest,
+        viewer: Option<&str>,
+        repository_path: &str,
+        teams: Option<&ViewerTeams>,
+    ) -> Self {
         let Some(viewer) = viewer else {
             return Self::default();
         };
         let is_viewer = |login: &str| login.eq_ignore_ascii_case(viewer);
         Self {
             review_requested: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
-                reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
-                    && is_viewer(&reviewer.login)
-                    && reviewer.state == Some(PullRequestReviewerDisplayState::Requested)
+                reviewer.state == Some(PullRequestReviewerDisplayState::Requested)
+                    && match reviewer.kind {
+                        Some(PullRequestReviewerDisplayKind::Team) => teams.is_some_and(|teams| {
+                            is_team_of_viewer(teams, repository_path, &reviewer.login)
+                        }),
+                        Some(PullRequestReviewerDisplayKind::User) | None => {
+                            is_viewer(&reviewer.login)
+                        }
+                    }
             }),
             authored: pull_request.author.as_deref().is_some_and(is_viewer),
             reviewed: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
@@ -528,6 +552,7 @@ pub(super) fn row_view(
         reference: format!("{} #{}", inbox.repository_full_path, row.number),
         pills: pills(row),
         author: Some(author_text(inbox.pull_request.author.as_deref())),
+        author_picture: author_picture(&inbox.pull_request, &origin),
         account,
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
@@ -537,6 +562,7 @@ pub(super) fn row_view(
         head: row_head(&inbox.pull_request),
         facts: RowFacts::default(),
         detail: row_detail(&inbox.pull_request, &origin, now_seconds),
+        avatar_origin: origin,
         viewer: ViewerSignals::default(),
     }
 }
@@ -656,6 +682,24 @@ fn reviewer_view(reviewer: &PullRequestReviewerDisplay, origin: &AvatarOrigin) -
             .map(|url| AvatarSource { url: url.clone(), origin: origin.clone() }),
         state,
     }
+}
+
+pub(super) fn author_picture(
+    pull_request: &NormalizedPullRequest,
+    origin: &AvatarOrigin,
+) -> Option<AvatarSource> {
+    let author = pull_request.author.as_deref()?;
+    let listed = pull_request
+        .display
+        .reviewers
+        .iter()
+        .chain(&pull_request.display.assignees)
+        .flatten()
+        .find(|person| person.login.eq_ignore_ascii_case(author));
+    listed
+        .and_then(|person| person.avatar_url.as_ref())
+        .map(|url| AvatarSource { url: url.clone(), origin: origin.clone() })
+        .or_else(|| login_picture(origin, author))
 }
 
 pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullRequestHead> {

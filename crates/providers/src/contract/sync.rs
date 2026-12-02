@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 use shared_errors::{Error, Result};
@@ -354,6 +355,67 @@ pub enum PullRequestSyncCursor {
 }
 
 pub const OPEN_PASS_CHECKPOINT_PREFIX: &str = "o:";
+pub const HISTORY_PASS_CHECKPOINT_PREFIX: &str = "h:";
+pub const HISTORY_SYNC_PAGE_SIZE: usize = 50;
+pub const SYNC_PAGE_SIZE_FLOOR: usize = 10;
+pub const SYNC_PAGE_SIZE_DIVISOR: usize = 2;
+
+#[derive(Debug)]
+pub struct SyncPageBudget {
+    cap: AtomicUsize,
+}
+
+impl SyncPageBudget {
+    pub fn unbounded() -> Self {
+        Self { cap: AtomicUsize::new(usize::MAX) }
+    }
+
+    pub fn cap(&self) -> usize {
+        self.cap.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn lower_to(&self, size: usize) {
+        self.cap.fetch_min(size, Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestSyncPass {
+    Open,
+    History,
+    Full,
+}
+
+impl PullRequestSyncPass {
+    pub(crate) fn from_checkpoint(checkpoint: Option<&str>) -> (Self, Option<&str>) {
+        let Some(value) = checkpoint else {
+            return (Self::Full, None);
+        };
+        let (pass, rest) = if let Some(rest) = value.strip_prefix(OPEN_PASS_CHECKPOINT_PREFIX) {
+            (Self::Open, rest)
+        } else if let Some(rest) = value.strip_prefix(HISTORY_PASS_CHECKPOINT_PREFIX) {
+            (Self::History, rest)
+        } else {
+            (Self::Full, value)
+        };
+        (pass, Some(rest).filter(|remote| !remote.is_empty()))
+    }
+
+    pub(crate) fn checkpoint_prefix(self) -> Option<&'static str> {
+        match self {
+            Self::Open => Some(OPEN_PASS_CHECKPOINT_PREFIX),
+            Self::History => Some(HISTORY_PASS_CHECKPOINT_PREFIX),
+            Self::Full => None,
+        }
+    }
+
+    pub(crate) fn page_size(self) -> usize {
+        match self {
+            Self::Open | Self::Full => MAX_PULL_REQUESTS_PER_PAGE,
+            Self::History => HISTORY_SYNC_PAGE_SIZE,
+        }
+    }
+}
 
 impl PullRequestSyncCursor {
     pub fn first(scope: &AccountScope, repository_id: &RemoteRepositoryId) -> Self {

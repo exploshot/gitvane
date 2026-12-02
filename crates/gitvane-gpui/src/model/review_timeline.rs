@@ -1,17 +1,22 @@
 use chrono::{DateTime, Utc};
+use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
-use shared_types::provider::{ProviderPullRequestEvent, ProviderPullRequestEventKind};
+use shared_types::provider::{
+    ProviderActorKind, ProviderPullRequestEvent, ProviderPullRequestEventKind,
+};
 
-use crate::atoms::IconName;
+use crate::atoms::{AvatarSource, IconName};
 use crate::copy;
 use crate::messages::escape_control;
 use crate::model::detail::initials;
+use crate::model::person_picture::login_picture;
 use crate::model::times::{local_label, relative_short};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimelineEntry {
     kind: ProviderPullRequestEventKind,
     actor: String,
+    picture: Option<AvatarSource>,
     epoch: i64,
     absolute: String,
 }
@@ -21,12 +26,16 @@ pub struct ReviewTimelineRow {
     pub icon: IconName,
     pub actor: String,
     pub initials: String,
+    pub picture: Option<AvatarSource>,
     pub summary: &'static str,
     pub relative: String,
     pub absolute: String,
 }
 
-pub fn timeline_entries(events: &[ProviderPullRequestEvent]) -> Result<Vec<TimelineEntry>> {
+pub fn timeline_entries(
+    events: &[ProviderPullRequestEvent],
+    origin: &AvatarOrigin,
+) -> Result<Vec<TimelineEntry>> {
     events
         .iter()
         .map(|event| {
@@ -38,6 +47,9 @@ pub fn timeline_entries(events: &[ProviderPullRequestEvent]) -> Result<Vec<Timel
             Ok(TimelineEntry {
                 kind: event.kind,
                 actor: escape_control(&event.actor.login),
+                picture: matches!(event.actor.kind, None | Some(ProviderActorKind::User))
+                    .then(|| login_picture(origin, &event.actor.login))
+                    .flatten(),
                 epoch: at.timestamp(),
                 absolute: local_label(at),
             })
@@ -70,6 +82,7 @@ pub fn timeline_rows(entries: &[TimelineEntry], now: i64) -> Vec<ReviewTimelineR
                 icon,
                 initials: initials(&entry.actor),
                 actor: entry.actor.clone(),
+                picture: entry.picture.clone(),
                 summary,
                 relative: relative_short(entry.epoch, now),
                 absolute: entry.absolute.clone(),

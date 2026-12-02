@@ -100,7 +100,7 @@ pub fn review_summary(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
         .gap(px(theme::REVIEW_SUMMARY_GAP_PX))
         .p(px(theme::REVIEW_SUMMARY_PADDING_PX))
         .border_b_1()
-        .border_color(rgb(theme::palette().border))
+        .border_color(rgb(theme::palette().panel_border))
         .child(
             row().child(meta_text(copy::pr_number(header.number))).children(
                 summary
@@ -110,7 +110,7 @@ pub fn review_summary(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
         )
         .child(
             row()
-                .child(author_chip(REVIEW_SUMMARY_KEY, &header.author))
+                .child(author_chip(REVIEW_SUMMARY_KEY, &header.author, None))
                 .children(summary.and_then(opened)),
         )
         .child(

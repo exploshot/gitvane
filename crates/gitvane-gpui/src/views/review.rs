@@ -2,12 +2,14 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, WeakEntity, Window, point, px,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
+    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window, canvas,
+    point, px,
 };
 use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
@@ -98,6 +100,7 @@ pub struct ReviewView {
     tree: SplitLayout,
     side: SplitLayout,
     drag: Option<SplitDrag>,
+    autoscroll_at: Option<Instant>,
     loading: bool,
     linked: Option<LinkedRepository>,
     credential_pending: bool,
@@ -154,6 +157,7 @@ impl ReviewView {
             tree: SplitLayout::new(SplitSide::ReviewTree),
             side: SplitLayout::new(SplitSide::ReviewSide),
             drag: None,
+            autoscroll_at: None,
             loading: false,
             linked: None,
             credential_pending: false,
@@ -336,16 +340,6 @@ impl ReviewView {
         match gesture {
             RangeGesture::Begin { anchor, extend } => {
                 self.model.diff_mut().begin_range(anchor, extend);
-            }
-            RangeGesture::Drag(anchor) => {
-                if self.model.diff_mut().extend_range(anchor) {
-                    cx.notify();
-                }
-                return;
-            }
-            RangeGesture::Finish(anchor) => {
-                let target = self.model.diff_mut().finish_range(anchor);
-                self.compose(target, ComposerSurface::Diff, cx);
             }
             RangeGesture::Activate(anchor) => {
                 let target = self.model.diff_mut().activate_range(anchor);
@@ -713,17 +707,6 @@ impl ReviewView {
         });
     }
 
-    fn copy_check_log(&mut self, cx: &mut Context<Self>) {
-        let copied = self.check_log.as_ref().map(CheckLog::plain_text);
-        match copied {
-            Some(Ok(text)) => {
-                self.copy_to_clipboard(text, copy::REVIEW_CHECK_LOG_COPIED.to_owned(), cx)
-            }
-            Some(Err(error)) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
-            None => {}
-        }
-    }
-
     fn copy_branch(&mut self, side: BranchSide, cx: &mut Context<Self>) {
         let name = match self.model.branch_name(side) {
             Ok(name) => name.to_owned(),
@@ -783,7 +766,9 @@ impl ReviewView {
 
     fn load_comments(&mut self, generation: u64, cx: &mut Context<Self>) {
         let Some(repository) = self.repository(copy::REVIEW_COMMENTS_FAILED, cx) else {
-            self.model.fail_comments(generation);
+            if let Err(error) = self.model.fail_comments(generation) {
+                self.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+            }
             return;
         };
         let loading = self.runtime.provider_review_comments(repository, self.model.target().number);
@@ -792,14 +777,21 @@ impl ReviewView {
             loading,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(page) => {
-                    for refusal in view.model.apply_comments(generation, &page) {
-                        view.report(copy::REVIEW_THREAD_REFUSED, &refusal, cx);
+                Ok(page) => match view.model.apply_comments(generation, &page) {
+                    Ok(refusals) => {
+                        for refusal in refusals {
+                            view.report(copy::REVIEW_THREAD_REFUSED, &refusal, cx);
+                        }
                     }
-                }
+                    Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
+                },
                 Err(error) => {
-                    if view.model.fail_comments(generation) {
-                        view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+                    let failure = view
+                        .model
+                        .fail_comments(generation)
+                        .map_or_else(Some, |admitted| admitted.then_some(error));
+                    if let Some(failure) = failure {
+                        view.report(copy::REVIEW_COMMENTS_FAILED, &failure, cx);
                     }
                 }
             },
@@ -1186,7 +1178,7 @@ impl ReviewView {
     }
 
     fn resync_pull_requests(&mut self, repository: ProviderRepository, cx: &mut Context<Self>) {
-        let syncing = self.runtime.sync_repository_pull_requests(repository.clone());
+        let syncing = self.runtime.sync_repository_pull_requests(repository.clone(), None);
         self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(summary) => {
@@ -1271,6 +1263,20 @@ impl ReviewView {
         }
     }
 
+    fn show_thread_in_side_pane(&mut self, index: usize) {
+        self.model.set_side_tab(ReviewSideTab::Threads);
+        if let Some(slot) = thread_slot(self.model.threads(), index) {
+            self.side_scroll.scroll_to_top_of_item(slot);
+        }
+    }
+
+    fn step_thread(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(index) = self.model.adjacent_unresolved(forward) {
+            self.reveal_thread(index, cx);
+        }
+        cx.notify();
+    }
+
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
@@ -1278,11 +1284,13 @@ impl ReviewView {
         self.cancel_draft_composer();
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.reveal_thread(index) {
-            Ok(Some(row)) => {
-                let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
-                jump_to_row(&self.scroll, &heights, row)
+            Ok(row) => {
+                if let Some(row) = row {
+                    let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+                    jump_to_row(&self.scroll, &heights, row);
+                }
+                self.show_thread_in_side_pane(index);
             }
-            Ok(None) => {}
             Err(error) => self.report(copy::REVIEW_THREAD_REVEAL_FAILED, &error, cx),
         }
     }
@@ -1292,10 +1300,7 @@ impl ReviewView {
             ThreadIntent::Toggle(id) => self.model.diff_mut().toggle_thread(id),
             ThreadIntent::ShowFull(id) => {
                 self.model.diff_mut().expand_thread(id);
-                self.model.set_side_tab(ReviewSideTab::Threads);
-                if let Some(slot) = thread_slot(self.model.threads(), id) {
-                    self.side_scroll.scroll_to_top_of_item(slot);
-                }
+                self.show_thread_in_side_pane(id);
             }
             ThreadIntent::Expand(at) => {
                 self.model.diff_mut().toggle_minimized(at.thread, at.comment)
@@ -1568,7 +1573,7 @@ impl ReviewView {
                 (Some(log), Ok(Some(job_log))) => {
                     log.apply(searched, job_log);
                     if view.check_jump == CheckJump::Pending {
-                        log.step_error(true);
+                        log.reveal_current_error();
                         view.check_jump = CheckJump::Idle;
                     }
                 }
@@ -1647,8 +1652,7 @@ impl ReviewView {
     }
 
     fn open_check_log_find(&mut self) {
-        if let Some(log) = self.check_log.as_mut() {
-            log.find_mut().open();
+        if self.check_log.is_some() {
             self.check_log_find_focus_pending = true;
         }
     }
@@ -1851,9 +1855,6 @@ impl ReviewView {
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.model.diff_mut().abandon_range();
-        }
         let Some(drag) = self.drag else {
             return;
         };
@@ -1864,6 +1865,102 @@ impl ReviewView {
             self.drag = None;
         }
         cx.notify();
+    }
+
+    fn range_row_at(&self, position: Point<Pixels>) -> usize {
+        let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+        let from_top = f32::from(position.y - self.scroll.bounds().origin.y);
+        heights.index_at(from_top - f32::from(self.scroll.offset().y))
+    }
+
+    fn pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if event.pressed_button == Some(MouseButton::Left) {
+            self.extend_to_pointer(event.position, cx);
+        } else {
+            self.end_gesture(cx);
+        }
+    }
+
+    fn extend_to_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.model.diff().range_held() {
+            return;
+        }
+        let scrolled = self.autoscroll_range(position);
+        let row = self.range_row_at(position);
+        if self.model.diff_mut().extend_range_to_row(row) || scrolled {
+            cx.notify();
+        }
+    }
+
+    fn end_gesture(&mut self, cx: &mut Context<Self>) {
+        self.autoscroll_at = None;
+        self.model.diff_mut().abandon_range();
+        cx.notify();
+    }
+
+    fn autoscroll_range(&mut self, position: Point<Pixels>) -> bool {
+        let viewport = f32::from(self.scroll.bounds().size.height);
+        let from_top = f32::from(position.y - self.scroll.bounds().origin.y);
+        let direction = if from_top < theme::DIFF_AUTOSCROLL_EDGE_PX {
+            1.0
+        } else if from_top > viewport - theme::DIFF_AUTOSCROLL_EDGE_PX {
+            -1.0
+        } else {
+            self.autoscroll_at = None;
+            return false;
+        };
+        let now = Instant::now();
+        let elapsed = match self.autoscroll_at.replace(now) {
+            Some(last) => {
+                now.duration_since(last).as_secs_f32().min(theme::DIFF_AUTOSCROLL_MAX_FRAME_SECONDS)
+            }
+            None => theme::DIFF_AUTOSCROLL_FIRST_FRAME_SECONDS,
+        };
+        let step = direction * theme::DIFF_AUTOSCROLL_PX_PER_SECOND * elapsed;
+        let deepest =
+            self.model.diff().row_heights(flow_width_px(&self.scroll)).deepest_offset(viewport);
+        let offset = self.scroll.offset();
+        let next = (f32::from(offset.y) + step).clamp(-deepest, 0.0);
+        self.scroll.set_offset(point(offset.x, px(next)));
+        next != f32::from(offset.y)
+    }
+
+    fn finish_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.model.diff().range_held() {
+            self.autoscroll_at = None;
+            let row = self.range_row_at(position);
+            let target = self.model.diff_mut().finish_range_at_row(row);
+            self.model.diff_mut().abandon_range();
+            self.compose(target, ComposerSurface::Diff, cx);
+        }
+        cx.notify();
+    }
+
+    fn gesture_tracker(entity: Entity<Self>) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let moved = entity.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        moved.update(cx, |view, cx| view.pointer_moved(event, cx));
+                    }
+                });
+                let released = entity.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                        released.update(cx, |view, cx| view.finish_pointer(event.position, cx));
+                    }
+                });
+                let ticked = entity;
+                window.on_next_frame(move |window, cx| {
+                    let position = window.mouse_position();
+                    ticked.update(cx, |view, cx| view.extend_to_pointer(position, cx));
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     fn reset_width(&mut self, side: SplitSide, cx: &mut Context<Self>) {
@@ -1911,6 +2008,7 @@ impl ReviewView {
             ReviewAction::NextFile => self.step_selection(1, cx),
             ReviewAction::SetMode(mode) => self.set_mode(mode, cx),
             ReviewAction::DiffHunk { forward } => self.step_hunk(forward, cx),
+            ReviewAction::StepThread { forward } => self.step_thread(forward, cx),
             ReviewAction::OpenSubmit(verdict) => {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
                     && self.model.verdict_block(verdict).is_none()
@@ -1941,7 +2039,6 @@ impl ReviewView {
             ReviewAction::JumpToCheckError(job_id) => {
                 self.open_check(&job_id, CheckJump::Pending, cx)
             }
-            ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::CloseCheckLog => {
                 self.check_log = None;
                 self.check_jump = CheckJump::Idle;
@@ -1952,14 +2049,12 @@ impl ReviewView {
             ReviewAction::CancelRerunCheckJob => {
                 self.model.cancel_rerun_confirm();
             }
-            ReviewAction::RefreshCheckLog => self.refresh_check_log(cx),
             ReviewAction::OpenCheckLogUrl => {
                 let url = self.check_log.as_ref().and_then(CheckLog::url);
                 self.open_url_or_report(url, copy::REVIEW_CHECK_OPEN_FAILED, cx);
             }
             ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
             ReviewAction::CloseCheckLogFind => self.close_check_log_find(),
-            ReviewAction::StepCheckLogFind(forward) => self.submit_check_log_find(forward, cx),
             ReviewAction::NextCheckLogError => self.with_check_log(|log| log.step_error(true)),
             ReviewAction::PreviousCheckLogError => self.with_check_log(|log| log.step_error(false)),
             ReviewAction::ToggleCheckLogWrap => self.toggle_check_log_wrap(),
@@ -2448,12 +2543,17 @@ impl Render for ReviewView {
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|this, _: &MouseUpEvent, _, cx| {
+            cx.listener(|this, event: &MouseUpEvent, _, cx| {
                 this.drag = None;
-                this.model.diff_mut().release_range();
-                cx.notify()
+                this.finish_pointer(event.position, cx);
             }),
         )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == KEY_ESCAPE && this.model.diff().range_held() {
+                this.end_gesture(cx);
+            }
+        }))
+        .children(self.model.diff().range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)
         .children(preview_card)

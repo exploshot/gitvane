@@ -3,6 +3,8 @@ use shared_types::provider::{
     ProviderReaction,
 };
 
+use gpui::SharedString;
+
 use crate::model::ReviewThreadState;
 
 pub const REVIEW_SIDE_TAB_THREADS: &str = "Threads";
@@ -10,6 +12,12 @@ pub const REVIEW_SIDE_TAB_CHECKS: &str = "Checks";
 pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull request yet";
 pub const REVIEW_CHECKS_EMPTY: &str = "No checks were reported for this pull request";
 pub const REVIEW_CHECKS_UNAVAILABLE: &str = "The provider did not return checks";
+pub fn review_threads_step_hint(next: &[SharedString], previous: &[SharedString]) -> String {
+    let join = |tokens: &[SharedString]| {
+        tokens.iter().map(SharedString::as_str).collect::<Vec<_>>().join(" ")
+    };
+    format!("{} next \u{b7} {} previous", join(next), join(previous))
+}
 pub const REVIEW_THREADS_UNRESOLVED: &str = "Unresolved";
 pub const DIFF_THREAD_SHOW_FULL: &str = "Show full thread";
 pub const REVIEW_THREADS_RESOLVED: &str = "Resolved";
@@ -115,48 +123,37 @@ pub const REVIEW_CHECK_LOG_TIMESTAMPS: &str = "Timestamps";
 pub const REVIEW_CHECK_LOG_WRAP: &str = "Wrap";
 pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
 pub const REVIEW_CHECK_LOG_EXPAND_ALL: &str = "Expand all";
-pub const REVIEW_CHECK_LOG_COPY: &str = "Copy log";
-pub const REVIEW_CHECK_LOG_COPY_FAILED: &str = "Could not copy the check log";
-pub const REVIEW_CHECK_LOG_COPY_EMPTY: &str = "The check log has no lines to copy";
-pub const REVIEW_CHECK_LOG_COPIED: &str = "Copied the check log";
-pub const REVIEW_CHECK_LOG_HINT: &str =
-    "Passing steps start folded \u{b7} Esc closes \u{b7} F8 next error";
-pub const REVIEW_CHECK_LOG_STEP_FAILED_MARK: &str = "\u{2717}";
-pub const REVIEW_CHECK_LOG_STEP_PASSED_MARK: &str = "\u{2713}";
 pub const REVIEW_CHECK_DURATION_UNAVAILABLE: &str = "Duration unavailable";
-pub const REVIEW_CHECK_LOG_NO_ERRORS: &str = "No errors";
-pub const REVIEW_CHECK_LOG_SANITISED: &str = "Control characters stripped";
+pub const REVIEW_CHECK_LOG_SANITISED: &str = "ANSI colours \u{b7} control characters stripped";
+const FIRST_ERROR_POSITION: usize = 1;
 pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
-    match rank {
-        Some(at) => format!("Error {} of {total}", at + 1),
-        None => format!("{total} errors"),
+    match (rank, total) {
+        (_, 0) => format!("{total} errors"),
+        (Some(at), _) => format!("Error {} of {total}", at + 1),
+        (None, _) => format!("Error {FIRST_ERROR_POSITION} of {total}"),
     }
 }
-pub fn review_check_log_lines(count: usize) -> String {
+pub fn review_check_log_lines(count: &str) -> String {
     format!("{count} lines")
 }
-pub fn review_check_log_step(failing: bool, name: &str) -> String {
-    let mark =
-        if failing { REVIEW_CHECK_LOG_STEP_FAILED_MARK } else { REVIEW_CHECK_LOG_STEP_PASSED_MARK };
-    format!("{mark} {name}")
+pub fn review_check_log_lines_shown_all(count: &str) -> String {
+    format!("{count} lines \u{b7} showing all")
+}
+pub fn review_check_log_step_errors(count: usize) -> String {
+    format!("{count} err")
 }
 pub fn review_check_log_fetched(label: &str) -> String {
-    format!("Fetched {label}")
+    format!("Log fetched {label}")
 }
 pub fn review_check_log_facts(
     attempt: Option<u32>,
     duration: Option<&str>,
-    failed: bool,
     runner: Option<&str>,
 ) -> String {
     [
-        attempt.map(|attempt| format!("Attempt {attempt}")),
-        duration.map(
-            |duration| {
-                if failed { format!("failed after {duration}") } else { duration.to_owned() }
-            },
-        ),
-        runner.map(|runner| format!("runner {runner}")),
+        duration.map(str::to_owned),
+        attempt.map(|attempt| format!("attempt {attempt}")),
+        runner.map(str::to_owned),
     ]
     .into_iter()
     .flatten()
@@ -165,7 +162,6 @@ pub fn review_check_log_facts(
 }
 pub const REVIEW_CHECK_LOG_TRUNCATED: &str = "The log was cut at the size limit";
 pub const REVIEW_CHECK_LOG_EMPTY: &str = "This check produced no log output";
-pub const REVIEW_CHECK_LOG_FIND: &str = "Find";
 pub const REVIEW_CHECK_LOG_FIND_PLACEHOLDER: &str = "Find in log";
 pub const REVIEW_CHECK_LOG_PENDING: &str = "The log is not available yet; checking again";
 pub const REVIEW_CHECK_INVALID: &str = "The selected check is no longer listed";

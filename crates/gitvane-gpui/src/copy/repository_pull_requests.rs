@@ -44,6 +44,8 @@ pub const JOB_LOADING_REPO_PRS: &str = "Loading repository pull requests";
 pub const REPO_PR_LOAD_MORE_FAILED: &str = "Could not load more pull requests";
 pub const JOB_LOADING_MORE_REPO_PRS: &str = "Loading more pull requests";
 pub const JOB_SYNCING_REPO_PRS: &str = "Syncing repository pull requests";
+pub const MESSAGE_SYNC_PAGE_SMALLER_RETRY: &str =
+    "Pull request sync retried with a smaller page, page size ";
 pub const JOB_LOADING_CI_INSIGHTS: &str = "Loading CI trends";
 pub const CI_RUN_READ_FAILED: &str = "CI run details could not be read";
 pub const CI_TITLE: &str = "CI trends";
@@ -117,6 +119,8 @@ pub const PR_QUERY_NO_FILTERS: &str = "No extra filters…";
 pub const REPO_PR_COUNT_PARTIAL_SUFFIX: &str = "+";
 pub const REPO_PR_VIEWER_UNAVAILABLE: &str =
     "Could not read provider accounts; review filters are unavailable";
+pub const REPO_PR_TEAMS_UNAVAILABLE: &str =
+    "Could not read stored teams; team review requests are not counted";
 pub const REPO_PR_LOCAL_CANCEL: &str = "Cancel";
 pub const REPO_PR_NEVER_SYNCED: &str = "Not synced yet";
 pub const REPO_PR_OPEN_REVIEW: &str = "Open review";
@@ -186,6 +190,16 @@ pub const AVATAR_DECODE_FAILED: &str = "Profile picture decoding worker failed";
 pub fn avatar_fetch_failed(host: &str) -> String {
     format!("Could not load profile pictures from {host}")
 }
+
+pub const AVATAR_LOAD_FAILED: &str = "Could not load a profile picture";
+pub const AVATAR_CONNECTION_UNAVAILABLE: &str = "no connection is known for this picture";
+pub const AVATAR_CONNECTION_URL_INVALID: &str = "the connection address is not a valid https URL";
+pub const AVATAR_URL_INVALID: &str = "the picture address is not a valid https URL";
+pub const AVATAR_HOST_NOT_PERMITTED: &str = "the picture host is not permitted for this connection";
+pub const AVATAR_REDIRECT_REFUSED: &str = "the picture host answered with a redirect";
+pub const AVATAR_REFUSED: &str =
+    "the picture host refused the request or sent an unsupported format";
+pub const AVATAR_INVALID_IMAGE: &str = "the picture is not a valid image";
 pub const REPO_PR_SELF_REVIEWED: &str = "self-reviewed";
 pub const REPO_PR_UPDATED_PREFIX: &str = "upd ";
 pub fn repo_pr_results(matched: usize, total: usize, millis: f64) -> String {

@@ -2,14 +2,13 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
-use shared_errors::Error;
 use shared_types::provider::ProviderJobLog;
 
 use crate::copy;
 use crate::model::times::local_label;
 use crate::model::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, RowHeights, TextFlow,
-    char_count, next_hit,
+    char_count, group_thousands, next_hit,
 };
 use crate::theme;
 
@@ -163,19 +162,6 @@ impl CheckLog {
         !self.collapsed.is_empty() && self.collapsed.iter().all(|collapsed| *collapsed)
     }
 
-    pub fn plain_text(&self) -> Result<String, Error> {
-        if self.parsed.lines().is_empty() {
-            return Err(Error::Validation { reason: copy::REVIEW_CHECK_LOG_COPY_EMPTY.to_owned() });
-        }
-        let lines: Vec<String> = self
-            .parsed
-            .lines()
-            .iter()
-            .map(|line| line.spans.iter().map(|span| &*span.text).collect())
-            .collect();
-        Ok(lines.join("\n"))
-    }
-
     pub fn fetched_label(&self) -> Option<String> {
         self.fetched.map(local_label)
     }
@@ -188,7 +174,8 @@ impl CheckLog {
         let collapsed = self.group_collapsed(group);
         Some(GroupHeader {
             mark: if collapsed { GROUP_CLOSED_MARK } else { GROUP_OPEN_MARK },
-            suffix: collapsed.then(|| copy::review_check_log_lines(entry.lines)),
+            suffix: collapsed
+                .then(|| copy::review_check_log_lines(&group_thousands(entry.lines as u64))),
             failing: entry.errors > 0,
         })
     }
@@ -257,18 +244,18 @@ impl CheckLog {
     }
 
     pub fn step_error(&mut self, forward: bool) {
-        let total = self.parsed.errors().len();
-        if total == 0 {
+        let Some(rank) = wrapping_step(self.current_error, self.parsed.errors().len(), forward)
+        else {
             return;
-        }
-        let rank = match (self.current_error, forward) {
-            (None, true) => 0,
-            (None, false) => total - 1,
-            (Some(rank), true) => (rank + 1) % total,
-            (Some(rank), false) => (rank + total - 1) % total,
         };
         self.current_error = Some(rank);
         if let Some(row) = self.parsed.errors().get(rank).copied() {
+            self.show_row(row);
+        }
+    }
+
+    pub fn reveal_current_error(&mut self) {
+        if let Some(row) = self.current_error_row() {
             self.show_row(row);
         }
     }
@@ -399,9 +386,11 @@ impl CheckLog {
         if !self.opened {
             self.opened = true;
             self.flow.reset_scroll();
-            self.current_error = None;
         }
         self.current_error = self.current_error.filter(|rank| *rank < self.parsed.errors().len());
+        if self.current_error.is_none() && !self.parsed.errors().is_empty() {
+            self.current_error = Some(0);
+        }
         if self.searched != searched {
             self.position = None;
         }
@@ -416,4 +405,14 @@ impl CheckLog {
             self.phase = CheckLogPhase::Failed;
         }
     }
+}
+
+pub fn wrapping_step(current: Option<usize>, total: usize, forward: bool) -> Option<usize> {
+    let last = total.checked_sub(1)?;
+    Some(match (current, forward) {
+        (None, true) => 0,
+        (None, false) => last,
+        (Some(rank), true) => (rank + 1) % total,
+        (Some(rank), false) => (rank + last) % total,
+    })
 }

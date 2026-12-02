@@ -803,7 +803,7 @@ impl ReviewView {
             move |view, outcome, cx| match view.model.apply_comments(generation, outcome) {
                 Ok(refusals) => refusals
                     .iter()
-                    .for_each(|refusal| view.report(copy::REVIEW_THREAD_REFUSED, refusal, cx)),
+                    .for_each(|(summary, refusal)| view.report(*summary, refusal, cx)),
                 Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
             },
         );

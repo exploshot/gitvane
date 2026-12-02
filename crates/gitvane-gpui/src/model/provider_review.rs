@@ -42,8 +42,9 @@ use crate::model::times::{epoch_seconds, relative_short};
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
-    ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadWrite,
-    anchored_original, card_thread_block, parse_hunk, place, state_pill, wrapping_step,
+    ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadSlot,
+    ThreadWrite, anchored_original, card_thread_block, parse_hunk, place, state_pill,
+    wrapping_step,
 };
 use crate::theme;
 
@@ -941,7 +942,7 @@ impl ProviderReviewModel {
         &mut self,
         generation: u64,
         outcome: Result<ProviderCommentPage>,
-    ) -> Result<Vec<Error>> {
+    ) -> Result<Vec<ThreadRefusal>> {
         let page = match outcome {
             Ok(page) => page,
             Err(error) if self.fail_comments(generation)? => return Err(error),
@@ -1225,6 +1226,8 @@ fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
         .collect()
 }
 
+type ThreadRefusal = (&'static str, Error);
+
 struct ThreadGroup<'a> {
     key: &'a str,
     head: &'a ProviderReviewComment,
@@ -1259,11 +1262,15 @@ fn compare_paths(left: Option<&str>, right: Option<&str>) -> Ordering {
     }
 }
 
-fn refuse<T>(result: Result<Option<T>>, refusals: &mut Vec<Error>) -> Option<T> {
+fn refuse<T>(
+    result: Result<Option<T>>,
+    summary: &'static str,
+    refusals: &mut Vec<ThreadRefusal>,
+) -> Option<T> {
     match result {
         Ok(value) => value,
         Err(error) => {
-            refusals.push(error);
+            refusals.push((summary, error));
             None
         }
     }
@@ -1272,7 +1279,7 @@ fn refuse<T>(result: Result<Option<T>>, refusals: &mut Vec<Error>) -> Option<T> 
 fn thread_rows(
     comments: &[ProviderReviewComment],
     head_oid: &str,
-) -> (Vec<Arc<ReviewThread>>, Vec<Error>) {
+) -> (Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>) {
     let mut refusals = Vec::new();
     let mut groups: Vec<ThreadGroup<'_>> = Vec::new();
     for comment in comments {
@@ -1307,15 +1314,24 @@ fn thread_rows(
                 Some(path) => copy::review_thread_location(path, head.line),
                 None => copy::REVIEW_THREAD_GENERAL.to_owned(),
             };
-            let anchor = refuse(place(head, outdated), &mut refusals);
+            let anchor =
+                refuse(place(head, outdated), copy::REVIEW_THREAD_ANCHOR_REFUSED, &mut refusals)
+                    .or_else(|| {
+                        head.path
+                            .clone()
+                            .map(|path| ThreadAnchor { path, slot: ThreadSlot::Outdated })
+                    });
             let hunk = refuse(
                 head.diff_hunk.as_deref().map(parse_hunk).transpose().map(Option::flatten),
+                copy::REVIEW_THREAD_HUNK_REFUSED,
                 &mut refusals,
             );
             let original = match (anchor.as_ref(), hunk.as_deref(), outdated) {
-                (Some(anchor), Some(hunk), false) => {
-                    refuse(anchored_original(anchor, hunk, head.original_line), &mut refusals)
-                }
+                (Some(anchor), Some(hunk), false) => refuse(
+                    anchored_original(anchor, hunk, head.original_line),
+                    copy::REVIEW_THREAD_ORIGINAL_REFUSED,
+                    &mut refusals,
+                ),
                 _ => None,
             };
             threads.push(ReviewThread {

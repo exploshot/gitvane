@@ -89,7 +89,11 @@ pub const REVIEW_STATE_LOCKED: &str = "Locked";
 pub const REVIEW_FILE_INDEX_INVALID: &str = "The file position is out of range";
 pub const REVIEW_FILE_COUNT_INVALID: &str = "A file count from the provider is out of range";
 pub const REVIEW_COUNT_INVALID: &str = "A line count from the provider is out of range";
-pub const REVIEW_THREAD_REFUSED: &str = "A review thread was loaded without its diff position";
+pub const REVIEW_THREAD_ANCHOR_REFUSED: &str =
+    "A review thread was moved to its file's outdated comments";
+pub const REVIEW_THREAD_HUNK_REFUSED: &str = "A review thread was loaded without its code context";
+pub const REVIEW_THREAD_ORIGINAL_REFUSED: &str =
+    "A review thread was loaded without its original lines";
 pub const REVIEW_THREAD_LINE_INVALID: &str = "A comment line from the provider is out of range";
 
 pub fn review_heading(number: u64, title: &str) -> String {

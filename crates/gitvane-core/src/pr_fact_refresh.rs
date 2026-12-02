@@ -398,7 +398,6 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     connection.account(),
                     &repository,
                     &SystemClock,
-                    false,
                 );
                 let result = tokio::select! {
                     _ = cancellation.cancelled() => return Ok(FactRefreshResult::Cancelled),

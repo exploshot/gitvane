@@ -9,7 +9,7 @@ use gitvane_core::pr_fact_refresh::{
 };
 use gitvane_core::provider_adapter::{
     Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter,
-    sync_pull_requests_for_adapter_full,
+    sync_pull_requests_for_adapter_refreshing_facts,
 };
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::identity::{
@@ -202,7 +202,7 @@ async fn github_base_change_resets_pending_conflict_retry_deadline() {
     let stale_deadline = TEST_TIMESTAMP + CONFLICT_DETAIL_RETRY_SECONDS * 10;
     set_conflict_retry_after(&sql, stale_deadline).await;
 
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -475,7 +475,7 @@ async fn pending_gitlab_conflict_refreshes_from_the_single_merge_request_and_dri
     let before = sql.list_pull_requests_matching_filter(PrQuery::HasConflict(true)).await.unwrap();
     assert!(before.pull_requests.is_empty());
 
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -568,7 +568,7 @@ async fn pending_gitlab_list_invalidates_a_cached_conflict_when_the_target_chang
     assert_eq!(cached.facts.conflict_retry_after, None);
     assert!(targets.targets[0].needs_fact_refresh);
 
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -632,7 +632,7 @@ async fn gitlab_detail_for_a_new_head_leaves_the_list_head_pending_for_retry() {
     )
     .await
     .unwrap();
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -716,7 +716,7 @@ async fn capped_gitlab_change_size_stays_settled_for_the_same_head() {
         Some(TEST_BASE)
     );
 
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -777,7 +777,7 @@ async fn pending_gitlab_conflict_detail_waits_for_retry_interval() {
     assert!(pending.targets[0].needs_fact_refresh);
 
     let attempted_at = SystemClock.unix_seconds().unwrap();
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -806,7 +806,7 @@ async fn pending_gitlab_conflict_detail_waits_for_retry_interval() {
     assert_eq!(settled.targets.len(), pending.targets.len());
     assert!(!settled.targets[0].needs_fact_refresh);
 
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -864,7 +864,7 @@ async fn pending_gitlab_conflict_resolves_on_the_same_head_after_retry_and_stays
     )
     .await
     .unwrap();
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -881,7 +881,7 @@ async fn pending_gitlab_conflict_resolves_on_the_same_head_after_retry_and_stays
     assert_eq!(due.targets.len(), waiting.targets.len());
     assert!(due.targets[0].needs_fact_refresh);
 
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -899,7 +899,7 @@ async fn pending_gitlab_conflict_resolves_on_the_same_head_after_retry_and_stays
     assert_eq!(settled.targets.len(), due.targets.len());
     assert!(!settled.targets[0].needs_fact_refresh);
 
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -961,7 +961,7 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
     assert_eq!(targets.targets.len(), 1);
     assert!(targets.targets[0].needs_fact_refresh);
 
-    let error = sync_pull_requests_for_adapter_full(
+    let error = sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -1001,7 +1001,7 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
     assert_eq!(due.targets.len(), targets.targets.len());
     assert!(due.targets[0].needs_fact_refresh);
 
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -1148,7 +1148,7 @@ async fn failed_github_unknown_refresh_preserves_the_scheduled_retry() {
     assert_eq!(targets.targets.len(), 1);
     assert!(!targets.targets[0].needs_fact_refresh);
 
-    let error = sync_pull_requests_for_adapter_full(
+    let error = sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -1176,7 +1176,7 @@ async fn failed_github_unknown_refresh_preserves_the_scheduled_retry() {
     assert_eq!(still_pending.targets.len(), targets.targets.len());
     assert!(!still_pending.targets[0].needs_fact_refresh);
 
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -1311,7 +1311,7 @@ async fn github_unknown_mergeability_deserializes_and_schedules_detail_retry() {
         .expect("scheduled pull request");
     assert!(scheduled.facts.conflict_retry_after.is_some());
 
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -1461,7 +1461,7 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
     assert!(!pending.targets[0].needs_fact_refresh);
 
     let attempted_at = SystemClock.unix_seconds().unwrap();
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -1494,7 +1494,7 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
     let due = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(due.targets.len(), population);
     assert!(due.targets[0].needs_fact_refresh);
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -1580,7 +1580,7 @@ async fn queued_unknown_github_mergeability_retries_without_an_inbox_poll() {
     )
     .await
     .unwrap();
-    sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,
         &connected.account,

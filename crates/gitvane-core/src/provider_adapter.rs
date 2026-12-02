@@ -2193,26 +2193,12 @@ pub async fn sync_pull_requests_for_adapter_with_progress(
     sync_pull_requests_with_progress(store, &scope, &source, &source, clock, progress).await
 }
 
-pub async fn sync_pull_requests_for_adapter_full(
-    store: &store::SqlStore,
-    adapter: &Adapter,
-    account: &ProviderAccount,
-    repository: &ProviderRepository,
-    clock: &dyn Clock,
-) -> Result<PrSyncSummary, Error> {
-    sync_pull_requests_for_adapter_refreshing_facts(
-        store, adapter, account, repository, clock, true,
-    )
-    .await
-}
-
 pub async fn sync_pull_requests_for_adapter_refreshing_facts(
     store: &store::SqlStore,
     adapter: &Adapter,
     account: &ProviderAccount,
     repository: &ProviderRepository,
     clock: &dyn Clock,
-    full_refresh: bool,
 ) -> Result<PrSyncSummary, Error> {
     let identity = repository_identity(adapter.scope(), repository)?;
     if !adapter.capabilities().supports(Capability::ChangeRequestSync) {
@@ -2231,11 +2217,7 @@ pub async fn sync_pull_requests_for_adapter_refreshing_facts(
         refresh_viewer_teams(store, &scope.provider_account_id, &source, clock.unix_seconds()?)
             .await?;
     let counting = CountingPageSource::new(&source, None);
-    let state = if full_refresh {
-        pull_request_sync::sync_pull_requests_full(store, &scope, &counting, clock).await?
-    } else {
-        pull_request_sync::sync_pull_requests(store, &scope, &counting, clock).await?
-    };
+    let state = pull_request_sync::sync_pull_requests(store, &scope, &counting, clock).await?;
     let (pages_walked, skipped) = counting.totals();
     Ok(sync_pull_requests_impl(&scope, &state, pages_walked, skipped, team_membership))
 }

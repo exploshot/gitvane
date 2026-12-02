@@ -276,39 +276,11 @@ pub async fn sync_pull_requests<S: PullRequestPageSource>(
     source: &S,
     clock: &dyn Clock,
 ) -> Result<StoreSyncState> {
-    sync_pull_requests_with_mode(store, scope, source, clock, false).await
-}
-
-pub async fn sync_pull_requests_full<S: PullRequestPageSource>(
-    store: &SqlStore,
-    scope: &PullRequestSyncScope,
-    source: &S,
-    clock: &dyn Clock,
-) -> Result<StoreSyncState> {
-    sync_pull_requests_with_mode(store, scope, source, clock, true).await
-}
-
-async fn sync_pull_requests_with_mode<S: PullRequestPageSource>(
-    store: &SqlStore,
-    scope: &PullRequestSyncScope,
-    source: &S,
-    clock: &dyn Clock,
-    full_refresh: bool,
-) -> Result<StoreSyncState> {
     let mut restarts: usize = 0;
     let mut stored_cursor_discarded = false;
     loop {
         let mut stored_cursor_rejected = false;
-        match run_sync_attempt(
-            store,
-            scope,
-            source,
-            clock,
-            full_refresh,
-            &mut stored_cursor_rejected,
-        )
-        .await
-        {
+        match run_sync_attempt(store, scope, source, clock, &mut stored_cursor_rejected).await {
             Err(Error::PullRequestSyncRevisionFenced { .. })
                 if restarts < MAX_SYNC_REVISION_RESTARTS =>
             {
@@ -359,21 +331,16 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
     scope: &PullRequestSyncScope,
     source: &S,
     clock: &dyn Clock,
-    full_refresh: bool,
     stored_cursor_rejected: &mut bool,
 ) -> Result<StoreSyncState> {
     source.begin_attempt()?;
     let started_at = clock.unix_seconds()?;
-    let initial_state = if full_refresh {
-        store.begin_pull_request_full_refresh(scope.clone(), started_at).await?
-    } else {
-        store.begin_pull_request_refresh(scope.clone(), started_at).await?
-    };
+    let initial_state = store.begin_pull_request_refresh(scope.clone(), started_at).await?;
     let generation = initial_state.generation;
     let mut expected_revision = initial_state.revision;
     let mut current_checkpoint = initial_state.next_cursor;
     let started_from_stored_cursor = current_checkpoint.is_some();
-    let passes = source.incremental_passes().filter(|_| !full_refresh);
+    let passes = source.incremental_passes();
     if let Some(passes) = passes.filter(|_| current_checkpoint.is_none()) {
         current_checkpoint = Some(passes.open_start.to_owned());
     }

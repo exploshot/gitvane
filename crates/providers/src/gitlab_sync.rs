@@ -408,8 +408,7 @@ impl GitlabAdapter {
         };
 
         let query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_ALL);
-        let page =
-            self.client().sync_page(&borrow_path(&path), &query, page_cursor).await?.into_page();
+        let page = self.client().page(&borrow_path(&path), &query, page_cursor).await?;
         let (mut items, skipped, next) =
             parse_gitlab_sync_page(page.items, page.next, self.scope(), repository, current_page)?;
         let reviewer_iids: Vec<u32> = items

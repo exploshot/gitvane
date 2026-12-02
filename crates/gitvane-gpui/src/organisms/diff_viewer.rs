@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, ScrollHandle, SharedString,
+    AnyElement, App, Div, FocusHandle, Hsla, KeyDownEvent, MouseButton, ScrollHandle, SharedString,
     Stateful, Window, div, px, rgb,
 };
 use shared_types::{DiffLineOrigin, DiffSide};
@@ -221,12 +221,33 @@ fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> 
     })
 }
 
-fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement {
+fn range_wash() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .bg(Hsla::from(theme::palette().accent_bg.rgba()).opacity(theme::DIFF_RANGE_WASH_OPACITY))
+}
+
+fn selectable(
+    body: Div,
+    view: &DiffLineView,
+    cell: Option<DiffSide>,
+    props: &DiffViewer,
+) -> AnyElement {
     let Some(anchor) = view.anchor else {
         return body.into_any_element();
     };
     if let Some(action) = props.range_action {
-        return ranged(body, anchor, action).into_any_element();
+        let washed = props.model.range_marked(view, cell);
+        return ranged(
+            body.relative().when(washed, |body| body.child(range_wash())),
+            anchor,
+            action,
+        )
+        .into_any_element();
     }
     match props.line_action {
         Some(action) => {
@@ -290,6 +311,10 @@ fn line_flow(props: &DiffViewer) -> LineFlow {
     }
 }
 
+fn split_cell(old: bool) -> DiffSide {
+    if old { DiffSide::Old } else { DiffSide::New }
+}
+
 fn body_line(
     view: &DiffLineView,
     numbers: &[Option<u32>],
@@ -298,9 +323,8 @@ fn body_line(
     split_old: Option<bool>,
     props: &DiffViewer,
 ) -> Div {
-    let cell = split_old.map(|old| if old { DiffSide::Old } else { DiffSide::New });
+    let cell = split_old.map(split_cell);
     let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor))
-        || props.model.range_marked(view, cell)
         || props.model.draft_marked(view, cell);
     let decoration = props.dependencies.and_then(|lens| {
         Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
@@ -331,7 +355,13 @@ fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
         other => Some(other),
     };
     let tokens = if old { Vec::new() } else { line_tokens(view, props) };
-    selectable(body_line(view, &[number], origin, &tokens, Some(old), props), view, props)
+    let cell = split_cell(old);
+    selectable(
+        body_line(view, &[number], origin, &tokens, Some(old), props),
+        view,
+        Some(cell),
+        props,
+    )
 }
 
 fn side(view: &Option<DiffLineView>, old: bool, props: &DiffViewer) -> AnyElement {
@@ -365,6 +395,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             selectable(
                 body_line(body, &numbers, Some(body.origin), &tokens, None, props),
                 body,
+                None,
                 props,
             )
         }

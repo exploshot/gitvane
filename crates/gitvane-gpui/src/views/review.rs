@@ -5,9 +5,10 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, WeakEntity, Window, point, px,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
+    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window, canvas,
+    point, px,
 };
 use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
@@ -1841,14 +1842,6 @@ impl ReviewView {
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.model.diff_mut().abandon_range();
-        } else if self.model.diff().range_held() {
-            self.autoscroll_range(event.position);
-            let row = self.range_row_at(event.position);
-            self.model.diff_mut().extend_range_to_row(row);
-            cx.notify();
-        }
         let Some(drag) = self.drag else {
             return;
         };
@@ -1867,7 +1860,31 @@ impl ReviewView {
         heights.index_at(from_top - f32::from(self.scroll.offset().y))
     }
 
-    fn autoscroll_range(&self, position: Point<Pixels>) {
+    fn pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if event.pressed_button == Some(MouseButton::Left) {
+            self.extend_to_pointer(event.position, cx);
+        } else {
+            self.end_gesture(cx);
+        }
+    }
+
+    fn extend_to_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.model.diff().range_held() {
+            return;
+        }
+        let scrolled = self.autoscroll_range(position);
+        let row = self.range_row_at(position);
+        if self.model.diff_mut().extend_range_to_row(row) || scrolled {
+            cx.notify();
+        }
+    }
+
+    fn end_gesture(&mut self, cx: &mut Context<Self>) {
+        self.model.diff_mut().abandon_range();
+        cx.notify();
+    }
+
+    fn autoscroll_range(&self, position: Point<Pixels>) -> bool {
         let viewport = f32::from(self.scroll.bounds().size.height);
         let from_top = f32::from(position.y - self.scroll.bounds().origin.y);
         let step = if from_top < theme::DIFF_AUTOSCROLL_EDGE_PX {
@@ -1875,23 +1892,57 @@ impl ReviewView {
         } else if from_top > viewport - theme::DIFF_AUTOSCROLL_EDGE_PX {
             -theme::DIFF_AUTOSCROLL_STEP_PX
         } else {
-            return;
+            return false;
         };
         let deepest =
             self.model.diff().row_heights(flow_width_px(&self.scroll)).deepest_offset(viewport);
         let offset = self.scroll.offset();
         let next = (f32::from(offset.y) + step).clamp(-deepest, 0.0);
         self.scroll.set_offset(point(offset.x, px(next)));
+        next != f32::from(offset.y)
     }
 
     fn finish_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.drag = None;
         if self.model.diff().range_held() {
             let row = self.range_row_at(position);
             let target = self.model.diff_mut().finish_range_at_row(row);
+            self.model.diff_mut().abandon_range();
             self.compose(target, ComposerSurface::Diff, cx);
         }
         cx.notify();
+    }
+
+    fn gesture_tracker(entity: Entity<Self>) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let moved = entity.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        moved.update(cx, |view, cx| view.pointer_moved(event, cx));
+                    }
+                });
+                let released = entity.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                        released.update(cx, |view, cx| view.finish_pointer(event.position, cx));
+                    }
+                });
+                let interrupted = entity.clone();
+                window.on_key_event(move |_: &KeyDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        interrupted.update(cx, |view, cx| view.end_gesture(cx));
+                    }
+                });
+                let ticked = entity;
+                window.on_next_frame(move |window, cx| {
+                    let position = window.mouse_position();
+                    ticked.update(cx, |view, cx| view.extend_to_pointer(position, cx));
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     fn reset_width(&mut self, side: SplitSide, cx: &mut Context<Self>) {
@@ -2476,10 +2527,12 @@ impl Render for ReviewView {
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                this.finish_pointer(event.position, cx)
+            cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                this.drag = None;
+                cx.notify()
             }),
         )
+        .children(self.model.diff().range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)
         .children(preview_card)

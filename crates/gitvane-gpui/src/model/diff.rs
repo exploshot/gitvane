@@ -727,16 +727,12 @@ impl DiffModel {
     }
 
     pub fn extend_range_to_row(&mut self, row: usize) -> bool {
-        match self.range_anchor_at(row) {
-            Some(anchor) => self.extend_range(anchor),
-            None => false,
-        }
+        self.range_anchor_at(row).is_some_and(|anchor| self.extend_range(anchor))
     }
 
     pub fn finish_range_at_row(&mut self, row: usize) -> Option<CommentTarget> {
-        self.range.filter(RangeSelection::held)?;
-        self.extend_range_to_row(row);
-        self.release_range()
+        let anchor = self.range_anchor_at(row)?;
+        self.finish_range(anchor)
     }
 
     fn range_anchor_at(&self, row: usize) -> Option<LineAnchor> {

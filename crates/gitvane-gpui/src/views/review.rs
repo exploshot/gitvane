@@ -348,17 +348,17 @@ impl ReviewView {
         self.compose(target, cx);
     }
 
-    fn refuse_open_edit(&mut self, cx: &mut Context<Self>) -> bool {
-        let open = self.drafts.inline_edit().is_some();
+    fn refuse_open_edit(&mut self, summary: &'static str, cx: &mut Context<Self>) -> bool {
+        let open = self.drafts.inline_open();
         if open {
-            let error = Error::Validation { reason: copy::REVIEW_DRAFT_EDIT_OPEN.to_owned() };
-            self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+            let error = Error::Validation { reason: copy::REVIEW_DRAFT_COMPOSER_OPEN.to_owned() };
+            self.report(summary, &error, cx);
         }
         open
     }
 
     fn compose(&mut self, target: Option<CommentTarget>, cx: &mut Context<Self>) {
-        if target.is_some() && self.refuse_open_edit(cx) {
+        if target.is_some() && self.refuse_open_edit(copy::REVIEW_DRAFT_SAVE_FAILED, cx) {
             return;
         }
         if let Some(target) = target.filter(|_| self.drafts.can_comment()) {
@@ -1749,13 +1749,15 @@ impl ReviewView {
             ReviewAction::SetMode(mode) => self.set_mode(mode, cx),
             ReviewAction::DiffHunk { forward } => self.step_hunk(forward, cx),
             ReviewAction::OpenSubmit(verdict) => {
-                if !self.refuse_open_edit(cx) && self.model.verdict_block(verdict).is_none() {
+                if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
+                    && self.model.verdict_block(verdict).is_none()
+                {
                     self.model.form_mut().open(verdict);
                     self.drafts_changed();
                 }
             }
             ReviewAction::SubmitReview => {
-                if !self.refuse_open_edit(cx) {
+                if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx) {
                     self.submit(cx);
                 }
             }

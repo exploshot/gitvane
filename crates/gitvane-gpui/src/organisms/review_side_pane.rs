@@ -656,8 +656,8 @@ fn pending_card(
 fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
     let controls = &props.pending_controls;
-    let submit = Rc::clone(on_action);
     let verdict = props.verdict;
+    let open = verdict.filter(|_| props.pending_edit.is_none() && !controls.busy);
     let radios = props.verdicts.iter().map(|control| {
         let id = verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug());
         match control.blocked {
@@ -705,22 +705,25 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
                 )
                 .child(div().flex_1())
                 .children(discard)
-                .child(
-                    button(
+                .child(match open {
+                    Some(verdict) => button(
                         ButtonKind::Primary,
                         REVIEW_SUBMIT_ID,
                         copy::REVIEW_SUBMIT_REVIEW,
-                        verdict.is_some() && props.pending_edit.is_none() && !controls.busy,
-                        move |_, _, cx| {
-                            if let Some(verdict) = verdict {
-                                submit(ReviewAction::OpenSubmit(verdict), cx);
-                            }
-                        },
+                        true,
+                        action_click(on_action, ReviewAction::OpenSubmit(verdict)),
+                    ),
+                    None => button(
+                        ButtonKind::Primary,
+                        REVIEW_SUBMIT_ID,
+                        copy::REVIEW_SUBMIT_REVIEW,
+                        false,
+                        |_, _, _| {},
                     )
                     .when(props.pending_edit.is_some(), |submit_button| {
-                        submit_button.hint(copy::REVIEW_DRAFT_EDIT_OPEN)
+                        submit_button.hint(copy::REVIEW_DRAFT_COMPOSER_OPEN)
                     }),
-                ),
+                }),
         )
 }
 

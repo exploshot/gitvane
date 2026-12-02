@@ -394,6 +394,10 @@ impl ReviewDrafts {
         }
     }
 
+    pub fn inline_open(&self) -> bool {
+        self.inline.is_some()
+    }
+
     pub fn editing(&self) -> bool {
         self.composer.is_some() || self.inline.is_some()
     }
@@ -413,22 +417,19 @@ impl ReviewDrafts {
     }
 
     pub fn begin_save(&mut self, base_oid: Option<String>, head_oid: String) -> Option<DraftSave> {
-        if !self.can_comment() {
+        if self.save_refusal().is_some() {
             return None;
         }
         let binding = self.binding.clone()?;
         let edit = match (self.composer.as_mut(), self.inline.as_ref()) {
             (Some(composer), _) => {
-                if composer.saving || composer.block().is_some() {
+                if composer.saving {
                     return None;
                 }
                 composer.saving = true;
                 DraftCommentEdit::Add(composer.target.clone(), composer.body.clone())
             }
             (None, Some(edit)) => {
-                if body_refusal(&edit.buffer).is_some() {
-                    return None;
-                }
                 DraftCommentEdit::Replace { id: edit.id.clone(), body: edit.buffer.clone() }
             }
             (None, None) => return None,

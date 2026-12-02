@@ -919,9 +919,7 @@ pub async fn sweep_pull_request_inbox_refreshing_facts(
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxSyncSummary, Error> {
     let summary = sweep_pull_request_inbox_service(provider, store, gate, clock).await?;
-    if summary.changed {
-        enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
-    }
+    enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
     Ok(summary)
 }
 

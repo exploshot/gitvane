@@ -44,7 +44,14 @@ pub const REVIEW_STATUS_REFRESHING: &str = "Refreshing";
 pub const REVIEW_STATUS_UNAVAILABLE: &str = "Unavailable";
 pub const REVIEW_SIDE_OVERVIEW: &str = "Overview";
 pub const REVIEW_SIDE_DESCRIPTION: &str = "Description";
+pub const REVIEW_SIDE_DETAILS: &str = "Details";
 pub const REVIEW_SIDE_FETCHED: &str = "Fetched";
+pub const REVIEW_DETAIL_BRANCHES: &str = "Branches";
+pub const REVIEW_DETAIL_BASE: &str = "Base";
+pub const REVIEW_DETAIL_FILES: &str = "Files";
+pub const REVIEW_DETAIL_MERGEABILITY: &str = "Mergeability";
+pub const REVIEW_DESCRIPTION_SHOW_MORE: &str = "Show more";
+pub const REVIEW_DESCRIPTION_SHOW_LESS: &str = "Show less";
 pub const REVIEW_NO_DESCRIPTION: &str = "No description";
 pub const REVIEW_TAB_FILES: &str = "Files";
 pub const REVIEW_FILES_EMPTY: &str = "This pull request changes no files";
@@ -70,6 +77,14 @@ pub fn review_footer_label(full_path: &str, number: u64) -> String {
 
 pub fn review_kind_unknown(kind: &str) -> String {
     format!("The provider reported an unknown change kind: {kind}")
+}
+
+pub fn review_branches(source: &str, target: &str) -> String {
+    format!("{source} \u{2192} {target}")
+}
+
+pub fn review_base(short: &str) -> String {
+    format!("@{short}")
 }
 
 pub fn review_status_counts(

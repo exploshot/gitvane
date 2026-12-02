@@ -133,6 +133,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.reopen",
     "pr.ready",
     "pr.rerun-checks",
+    "pr.rerun-job",
     "pr.request-reviewers",
     "pr.labels",
     "pr.checkout",

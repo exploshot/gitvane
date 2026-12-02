@@ -35,9 +35,32 @@ pub const REVIEW_CHECK_PASSED: &str = "Passed";
 pub const REVIEW_CHECK_NEUTRAL: &str = "Skipped";
 pub const REVIEW_THREAD_REVEAL_FAILED: &str = "Could not show the commented file";
 pub const REVIEW_CHECK_OPEN_FAILED: &str = "Could not open the check in the browser";
+pub const REVIEW_CHECK_RERUN: &str = "Re-run";
+pub const REVIEW_CHECK_RERUN_TITLE: &str = "Re-run job";
+pub const REVIEW_CHECK_RERUN_WARNING: &str = "Starts a new attempt of this job on the provider.";
+pub const REVIEW_CHECK_RERUN_QUEUED: &str = "queued \u{b7} progress in Background jobs";
 pub const REVIEW_CHECK_OUTDATED: &str = "Outdated";
 pub const REVIEW_CHECK_OPEN_LOG: &str = "Open log";
 pub const REVIEW_CHECK_JUMP_TO_ERROR: &str = "Jump to error";
+pub const REVIEW_CHECK_OTHER_CHECKS: &str = "Other checks";
+pub const REVIEW_FACT_SEPARATOR: &str = " \u{b7} ";
+pub fn review_check_run_header(
+    number: &str,
+    ago: Option<&str>,
+    attempt: Option<u32>,
+    total: Option<&str>,
+) -> String {
+    [
+        Some(format!("Run #{number}")),
+        ago.map(str::to_owned),
+        attempt.map(|attempt| format!("attempt {attempt}")),
+        total.map(str::to_owned),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(REVIEW_FACT_SEPARATOR)
+}
 pub fn review_check_bar_hint(duration: &str, longest: &str) -> String {
     format!("{duration} of {longest} longest job")
 }
@@ -91,7 +114,14 @@ pub const REVIEW_CHECK_LOG_TIMESTAMPS: &str = "Timestamps";
 pub const REVIEW_CHECK_LOG_WRAP: &str = "Wrap";
 pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
 pub const REVIEW_CHECK_LOG_EXPAND_ALL: &str = "Expand all";
-pub const REVIEW_CHECK_LOG_OUTLINE: &str = "Groups";
+pub const REVIEW_CHECK_LOG_COPY: &str = "Copy log";
+pub const REVIEW_CHECK_LOG_COPY_FAILED: &str = "Could not copy the check log";
+pub const REVIEW_CHECK_LOG_COPY_EMPTY: &str = "The check log has no lines to copy";
+pub const REVIEW_CHECK_LOG_COPIED: &str = "Copied the check log";
+pub const REVIEW_CHECK_LOG_HINT: &str =
+    "Passing steps start folded \u{b7} Esc closes \u{b7} F8 next error";
+pub const REVIEW_CHECK_LOG_STEP_FAILED_MARK: &str = "\u{2717}";
+pub const REVIEW_CHECK_LOG_STEP_PASSED_MARK: &str = "\u{2713}";
 pub const REVIEW_CHECK_DURATION_UNAVAILABLE: &str = "Duration unavailable";
 pub const REVIEW_CHECK_LOG_NO_ERRORS: &str = "No errors";
 pub const REVIEW_CHECK_LOG_SANITISED: &str = "Control characters stripped";
@@ -104,11 +134,33 @@ pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
 pub fn review_check_log_lines(count: usize) -> String {
     format!("{count} lines")
 }
+pub fn review_check_log_step(failing: bool, name: &str) -> String {
+    let mark =
+        if failing { REVIEW_CHECK_LOG_STEP_FAILED_MARK } else { REVIEW_CHECK_LOG_STEP_PASSED_MARK };
+    format!("{mark} {name}")
+}
 pub fn review_check_log_fetched(label: &str) -> String {
     format!("Fetched {label}")
 }
-pub fn review_check_log_runner(runner: &str) -> String {
-    format!("Runner {runner}")
+pub fn review_check_log_facts(
+    attempt: Option<u32>,
+    duration: Option<&str>,
+    failed: bool,
+    runner: Option<&str>,
+) -> String {
+    [
+        attempt.map(|attempt| format!("Attempt {attempt}")),
+        duration.map(
+            |duration| {
+                if failed { format!("failed after {duration}") } else { duration.to_owned() }
+            },
+        ),
+        runner.map(|runner| format!("runner {runner}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(REVIEW_FACT_SEPARATOR)
 }
 pub const REVIEW_CHECK_LOG_TRUNCATED: &str = "The log was cut at the size limit";
 pub const REVIEW_CHECK_LOG_EMPTY: &str = "This check produced no log output";

@@ -20,9 +20,9 @@ fn row() -> Div {
     div().flex().flex_wrap().items_center().gap(px(theme::REVIEW_SUMMARY_GAP_PX))
 }
 
-fn mergeability(view: &MergeabilityView) -> Stateful<Div> {
+pub(super) fn mergeability(id: &'static str, view: &MergeabilityView) -> Stateful<Div> {
     div()
-        .id(REVIEW_SUMMARY_MERGEABILITY_ID)
+        .id(id)
         .card_hint(view.card.clone())
         .flex_none()
         .child(badge(view.pill.label.clone(), view.pill.tone))
@@ -103,7 +103,9 @@ pub fn review_summary(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
         .border_color(rgb(theme::palette().border))
         .child(
             row().child(meta_text(copy::pr_number(header.number))).children(
-                summary.and_then(|summary| summary.mergeability.as_ref()).map(mergeability),
+                summary
+                    .and_then(|summary| summary.mergeability.as_ref())
+                    .map(|view| mergeability(REVIEW_SUMMARY_MERGEABILITY_ID, view)),
             ),
         )
         .child(

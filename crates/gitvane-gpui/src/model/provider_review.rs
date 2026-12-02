@@ -1,9 +1,10 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use chrono::DateTime;
+use chrono::{DateTime, FixedOffset};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -22,6 +23,7 @@ use workspace_runtime::file_hotspots::FileHotspot;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::messages::escape_control;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::provider_card::{
@@ -31,6 +33,7 @@ use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::review_drafts::line_in;
+use crate::model::times::{epoch_seconds, relative_short};
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
@@ -193,6 +196,24 @@ pub struct ReviewCheck {
     pub outdated: bool,
     pub duration: CheckDuration,
     pub bar: Option<CheckBar>,
+    pub run_id: Option<String>,
+    pub run_number: Option<u64>,
+    pub attempt: Option<u32>,
+    pub failure_excerpt: Option<SharedString>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRun {
+    pub label: Option<String>,
+    pub started: Option<i64>,
+    pub attempt: Option<u32>,
+    pub total: Option<SharedString>,
+    pub rows: Range<usize>,
+}
+
+struct CheckRows {
+    rows: Vec<ReviewCheck>,
+    runs: Vec<CheckRun>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,9 +383,15 @@ pub struct ProviderReviewModel {
     threads: Vec<ReviewThread>,
     threads_status: ReviewThreadsStatus,
     checks: Vec<ReviewCheck>,
+    check_runs: Vec<CheckRun>,
     checks_unavailable: bool,
+    rerunning_job: Option<String>,
+    confirming_rerun: Option<String>,
     copied_branch: Option<CopiedBranch>,
     branch_copies: u64,
+    description_expanded: bool,
+    description_long: bool,
+    fetched_at: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,9 +432,15 @@ impl ProviderReviewModel {
             threads: Vec::new(),
             threads_status: ReviewThreadsStatus::default(),
             checks: Vec::new(),
+            check_runs: Vec::new(),
             checks_unavailable: false,
+            rerunning_job: None,
+            confirming_rerun: None,
             copied_branch: None,
             branch_copies: 0,
+            description_expanded: false,
+            description_long: false,
+            fetched_at: epoch_seconds(SystemTime::now()),
         }
     }
 
@@ -441,6 +474,10 @@ impl ProviderReviewModel {
 
     pub fn set_side_tab(&mut self, tab: ReviewSideTab) {
         self.side_tab = tab;
+    }
+
+    pub fn toggle_description(&mut self) {
+        self.description_expanded = !self.description_expanded;
     }
 
     fn thread_at(&self, index: usize) -> Result<&ReviewThread> {
@@ -590,8 +627,52 @@ impl ProviderReviewModel {
         &self.checks
     }
 
+    pub fn check_runs(&self) -> &[CheckRun] {
+        &self.check_runs
+    }
+
     pub fn checks_unavailable(&self) -> bool {
         self.checks_unavailable
+    }
+
+    pub fn rerun_in_flight(&self) -> bool {
+        self.rerunning_job.is_some()
+    }
+
+    pub fn rerun_confirming(&self) -> Option<&str> {
+        self.confirming_rerun.as_deref()
+    }
+
+    pub fn ask_rerun(&mut self, job_id: String) {
+        if self.rerunning_job.is_none() {
+            self.confirming_rerun = Some(job_id);
+        }
+    }
+
+    pub fn cancel_rerun_confirm(&mut self) -> bool {
+        self.confirming_rerun.take().is_some()
+    }
+
+    pub fn start_rerun(&mut self, job_id: &str) {
+        self.confirming_rerun = None;
+        self.rerunning_job = Some(job_id.to_owned());
+        self.checks
+            .iter_mut()
+            .filter(|check| check.job_id.as_deref() == Some(job_id))
+            .for_each(|check| check.state = ReviewCheckState::Running);
+    }
+
+    pub fn end_rerun(&mut self, succeeded: bool) {
+        let Some(job_id) = self.rerunning_job.take() else {
+            return;
+        };
+        if !succeeded {
+            self.checks
+                .iter_mut()
+                .filter(|check| check.job_id.as_deref() == Some(job_id.as_str()))
+                .filter(|check| check.state == ReviewCheckState::Running)
+                .for_each(|check| check.state = ReviewCheckState::Failed);
+        }
     }
 
     pub fn check_running(&self, job_id: &str) -> bool {
@@ -861,10 +942,13 @@ impl ProviderReviewModel {
     }
 
     pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) {
-        self.checks = check_rows(
+        let CheckRows { rows, runs } = check_rows(
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
+        self.checks = rows;
+        self.check_runs = runs;
+        self.confirming_rerun = None;
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
@@ -880,7 +964,7 @@ impl ProviderReviewModel {
             &ReviewMarks::default(),
             &HashMap::new(),
         )?;
-        let checks = check_rows(
+        let CheckRows { rows: checks, runs: check_runs } = check_rows(
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
@@ -891,6 +975,8 @@ impl ProviderReviewModel {
             )
         });
         self.checks = checks;
+        self.check_runs = check_runs;
+        self.confirming_rerun = None;
         self.files_unavailable = detail
             .diagnostics
             .iter()
@@ -898,7 +984,9 @@ impl ProviderReviewModel {
         self.files_cursor = detail.files.next_cursor.clone();
         self.files = detail.files.items;
         self.offered = detail.actions;
+        self.description_long = is_long_description(&detail.request.body);
         self.request = Some(detail.request);
+        self.fetched_at = epoch_seconds(SystemTime::now());
         self.collapsed = collapsed;
         self.marks.clear();
         self.hotspots.clear();
@@ -995,8 +1083,8 @@ impl ProviderReviewModel {
             number: request.number,
             heading: SharedString::from(copy::review_heading(request.number, &request.title)),
             author: request.author.clone(),
-            source_branch: request.source_branch.clone(),
-            target_branch: request.target_branch.clone(),
+            source_branch: escape_control(&request.source_branch),
+            target_branch: escape_control(&request.target_branch),
             head_oid: request.head_oid.clone(),
             head_short: short_oid(&request.head_oid),
             state: state_label(request.state),
@@ -1007,6 +1095,10 @@ impl ProviderReviewModel {
             web_url: request.web_url.clone(),
             repository: self.target.full_path.clone(),
             changed_files: request.changed_files,
+            base_short: request.base_oid.as_deref().map(short_oid),
+            fetched: relative_short(self.fetched_at, epoch_seconds(SystemTime::now())),
+            description_long: self.description_long,
+            description_expanded: self.description_expanded,
             copied_branch: self.copied_branch.map(|copied| copied.side),
             summary: self.target.summary.clone(),
         })
@@ -1030,8 +1122,17 @@ pub struct ReviewHeader {
     pub web_url: String,
     pub repository: String,
     pub changed_files: Option<u64>,
+    pub base_short: Option<String>,
+    pub fetched: String,
+    pub description_long: bool,
+    pub description_expanded: bool,
     pub copied_branch: Option<BranchSide>,
     pub summary: Option<Arc<ReviewSummary>>,
+}
+
+fn is_long_description(body: &str) -> bool {
+    body.lines().count() > theme::REVIEW_DESCRIPTION_LONG_LINES
+        || body.chars().count() > theme::REVIEW_DESCRIPTION_LONG_CHARS
 }
 
 fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
@@ -1171,13 +1272,9 @@ fn check_duration(check: &ProviderCheck) -> CheckDuration {
         (_, None) => return CheckDuration::NotFinished,
         (None, Some(_)) => return CheckDuration::Unavailable,
     };
-    let elapsed = DateTime::parse_from_rfc3339(started)
-        .and_then(|started| {
-            DateTime::parse_from_rfc3339(completed)
-                .map(|completed| completed.signed_duration_since(started))
-        })
-        .ok()
-        .and_then(|span| span.to_std().ok());
+    let elapsed = instant(Some(started))
+        .zip(instant(Some(completed)))
+        .and_then(|(started, completed)| completed.signed_duration_since(started).to_std().ok());
     match elapsed {
         Some(span) => {
             CheckDuration::Elapsed { label: SharedString::from(copy::elapsed_label(span)), span }
@@ -1186,32 +1283,82 @@ fn check_duration(check: &ProviderCheck) -> CheckDuration {
     }
 }
 
-fn check_rows<'a>(
-    checks: impl Iterator<Item = &'a ProviderCheck>,
-    head_oid: &str,
-) -> Vec<ReviewCheck> {
-    let mut rows: Vec<ReviewCheck> = checks
-        .map(|check| ReviewCheck {
-            job_id: check.job_id.clone(),
-            name: SharedString::from(check.name.clone()),
-            state: check_state_of(check),
-            workflow: check.workflow.clone().map(SharedString::from),
-            url: check.web_url.clone(),
-            outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
-            duration: check_duration(check),
-            bar: None,
+fn check_rows<'a>(checks: impl Iterator<Item = &'a ProviderCheck>, head_oid: &str) -> CheckRows {
+    let mut pairs: Vec<(ReviewCheck, &ProviderCheck)> = checks
+        .map(|check| {
+            let row = ReviewCheck {
+                job_id: check.job_id.clone(),
+                name: SharedString::from(escape_control(&check.name)),
+                state: check_state_of(check),
+                workflow: check.workflow.clone().map(SharedString::from),
+                url: check.web_url.clone(),
+                outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
+                duration: check_duration(check),
+                bar: None,
+                run_id: check.run_id.as_deref().map(escape_control),
+                run_number: check.run_number,
+                attempt: check.attempt,
+                failure_excerpt: check
+                    .failure_excerpt
+                    .as_deref()
+                    .filter(|excerpt| !excerpt.trim().is_empty())
+                    .map(|excerpt| SharedString::from(escape_control(excerpt))),
+            };
+            (row, check)
         })
         .collect();
-    rows.sort_by(|left, right| {
-        left.state.cmp(&right.state).then_with(|| natural(&left.name, &right.name))
+    pairs.sort_by(|(left, _), (right, _)| {
+        left.run_id
+            .is_none()
+            .cmp(&right.run_id.is_none())
+            .then_with(|| right.run_number.cmp(&left.run_number))
+            .then_with(|| left.run_id.cmp(&right.run_id))
+            .then_with(|| left.state.cmp(&right.state))
+            .then_with(|| natural(&left.name, &right.name))
     });
-    let longest = rows.iter().filter_map(|row| row.duration.span()).max();
-    for row in &mut rows {
+    let longest = pairs.iter().filter_map(|(row, _)| row.duration.span()).max();
+    for (row, _) in &mut pairs {
         row.bar = longest
             .zip(row.duration.span())
             .and_then(|(longest, span)| check_bar(row.duration.label()?, span, longest));
     }
-    rows
+    let mut runs = Vec::new();
+    let mut start = 0;
+    for chunk in pairs.chunk_by(|(left, _), (right, _)| left.run_id == right.run_id) {
+        let end = start + chunk.len();
+        runs.push(check_run(chunk, start..end));
+        start = end;
+    }
+    CheckRows { rows: pairs.into_iter().map(|(row, _)| row).collect(), runs }
+}
+
+fn instant(value: Option<&str>) -> Option<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(value?).ok()
+}
+
+fn check_run(chunk: &[(ReviewCheck, &ProviderCheck)], rows: Range<usize>) -> CheckRun {
+    let first = chunk.first().map(|(row, _)| row);
+    let label = first.and_then(|row| match (row.run_number, &row.run_id) {
+        (Some(number), Some(_)) => Some(number.to_string()),
+        (None, Some(run_id)) => Some(run_id.clone()),
+        (_, None) => None,
+    });
+    let earliest = chunk.iter().filter_map(|(_, check)| instant(check.started_at.as_deref())).min();
+    let total = chunk
+        .iter()
+        .map(|(_, check)| instant(check.completed_at.as_deref()))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|ends| ends.into_iter().max())
+        .zip(earliest)
+        .and_then(|(end, start)| end.signed_duration_since(start).to_std().ok())
+        .map(|span| SharedString::from(copy::elapsed_label(span)));
+    CheckRun {
+        label,
+        started: earliest.map(|started| started.timestamp()),
+        attempt: chunk.iter().filter_map(|(row, _)| row.attempt).max(),
+        total,
+        rows,
+    }
 }
 
 fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<CheckBar> {

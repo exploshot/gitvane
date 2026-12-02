@@ -57,6 +57,9 @@ const MAX_GITHUB_LABEL_BYTES: usize = 50;
 const MERGE_STATE_CLOSED: &str = "closed";
 const MERGE_STATE_OPEN: &str = "open";
 const WORKFLOW_RUN_STATUS_FAILURE: &str = "failure";
+const GITHUB_ACTIONS_SEGMENT: &str = "actions";
+const GITHUB_JOBS_SEGMENT: &str = "jobs";
+const GITHUB_RERUN_SEGMENT: &str = "rerun";
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const FIRST_RUN_ATTEMPT: u32 = 1;
 const MAX_RUN_JOB_PAGES: usize = 5;
@@ -1004,10 +1007,30 @@ impl GithubAdapter {
             ProviderPullRequestAction::RerunFailedChecks => {
                 self.rerun_failed_workflow_runs(path, &expected_head).await
             }
+            ProviderPullRequestAction::RerunJob { job_id } => {
+                self.rerun_job(path, job_id, &expected_head).await
+            }
             ProviderPullRequestAction::MarkReady => {
                 pre_send(Err(wire::rejected("pull request action")))
             }
         }
+    }
+
+    async fn rerun_job(
+        &self,
+        mut path: Vec<String>,
+        job_id: &str,
+        expected_head: &str,
+    ) -> Result<WriteOutcome<()>> {
+        let job_id = pre_send(wire::positive_number_field(job_id, "job_id"))?;
+        path.extend([GITHUB_ACTIONS_SEGMENT.into(), GITHUB_JOBS_SEGMENT.into(), job_id]);
+        let job = pre_send(self.client.get(&borrow_path(&path)).await)?;
+        if pre_send(wire::commit_oid_field(&job, "head_sha"))? != expected_head {
+            return pre_send(Err(wire::rejected("job head SHA")));
+        }
+        path.push(GITHUB_RERUN_SEGMENT.into());
+        let outcome = self.client.post_empty(&borrow_path(&path)).await?;
+        map_write(outcome, |_| Ok(()))
     }
 
     async fn rerun_failed_workflow_runs(
@@ -1371,7 +1394,8 @@ fn action_payload(action: &ProviderPullRequestAction, expected_head: &str) -> Re
                 labels.iter().map(|label| github_label(label)).collect::<Result<Vec<_>>>()?;
             Ok(json!({ "labels": labels }))
         }
-        ProviderPullRequestAction::RerunFailedChecks => Ok(Value::Null),
+        ProviderPullRequestAction::RerunFailedChecks
+        | ProviderPullRequestAction::RerunJob { .. } => Ok(Value::Null),
         ProviderPullRequestAction::MarkReady => {
             Err(Error::Validation { reason: GITHUB_READY_UNSUPPORTED.to_owned() })
         }

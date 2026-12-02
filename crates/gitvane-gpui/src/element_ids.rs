@@ -1393,6 +1393,10 @@ pub fn repo_pr_state_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_STATE_PREFIX}{index}"))
 }
 
+pub fn repo_pr_density_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_DENSITY_PREFIX}{index}"))
+}
+
 pub fn repo_pr_query_suggestion_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_QUERY_SUGGESTION_PREFIX}{index}"))
 }
@@ -1949,6 +1953,14 @@ pub const REVIEW_PREVIEW_INSTALL_CONFIRMATION: ConfirmationIds = ConfirmationIds
     cancel_id: REVIEW_PREVIEW_INSTALL_CANCEL_ID,
     selector: REVIEW_PREVIEW_INSTALL_SELECTOR,
 };
+pub const REVIEW_CHECK_RERUN_CONFIRM_ID: &str = "review-check-rerun-confirm";
+pub const REVIEW_CHECK_RERUN_CANCEL_ID: &str = "review-check-rerun-cancel";
+pub const REVIEW_CHECK_RERUN_CONFIRM_SELECTOR: &str = "review-check-rerun-confirmation";
+pub const REVIEW_CHECK_RERUN_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: REVIEW_CHECK_RERUN_CONFIRM_ID,
+    cancel_id: REVIEW_CHECK_RERUN_CANCEL_ID,
+    selector: REVIEW_CHECK_RERUN_CONFIRM_SELECTOR,
+};
 pub const REVIEW_CREDENTIAL_ID: &str = "review-credential";
 pub const REVIEW_COPY_OID_MENU_ID: &str = "review-copy-oid-menu";
 pub const REVIEW_COPY_LINK_ID: &str = "review-copy-link";
@@ -1998,13 +2010,18 @@ pub fn review_directory_id(path: &str) -> SharedString {
 }
 
 pub const REVIEW_DESCRIPTION_ID: &str = "review-description";
+pub const REVIEW_DESCRIPTION_TOGGLE_ID: &str = "review-description-toggle";
+pub const REVIEW_DESCRIPTION_EMPTY_SELECTOR: &str = "review-description-empty";
+pub const REVIEW_DETAILS_SELECTOR: &str = "review-details";
+pub const REVIEW_DETAILS_MERGEABILITY_ID: &str = "review-details-mergeability";
 pub const REVIEW_TREE_LIST_ID: &str = "review-tree-list";
 pub const REVIEW_MARK_TOGGLE_ID: &str = "review-mark-toggle";
 pub const REVIEW_MARK_BAR_SELECTOR: &str = "review-mark-bar";
 pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
 pub const REVIEW_CHECK_LOG_LIST_ID: &str = "review-check-log-list";
 pub const REVIEW_CHECK_LOG_CLOSE_ID: &str = "review-check-log-close";
-pub const REVIEW_CHECK_LOG_OUTLINE_ID: &str = "review-check-log-outline";
+pub const REVIEW_CHECK_LOG_STEPS_ID: &str = "review-check-log-steps";
+pub const REVIEW_CHECK_LOG_COPY_ID: &str = "review-check-log-copy";
 pub const REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID: &str = "review-check-log-previous-error";
 pub const REVIEW_CHECK_LOG_NEXT_ERROR_ID: &str = "review-check-log-next-error";
 pub const REVIEW_CHECK_LOG_TIMESTAMPS_ID: &str = "review-check-log-timestamps";
@@ -2012,7 +2029,7 @@ pub const REVIEW_CHECK_LOG_WRAP_ID: &str = "review-check-log-wrap";
 pub const REVIEW_CHECK_LOG_FOLD_ID: &str = "review-check-log-fold";
 pub const REVIEW_CHECK_LOG_MODAL_SELECTOR: &str = "review-check-log-modal";
 const REVIEW_CHECK_LOG_GROUP_PREFIX: &str = "review-check-log-group-";
-const REVIEW_CHECK_LOG_OUTLINE_ROW_PREFIX: &str = "review-check-log-outline-row-";
+const REVIEW_CHECK_LOG_STEP_PREFIX: &str = "review-check-log-step-";
 pub const REVIEW_CHECK_LOG_REFRESH_ID: &str = "review-check-log-refresh";
 pub const REVIEW_CHECK_LOG_FIND_ID: &str = "review-check-log-find";
 pub const REVIEW_CHECK_LOG_BROWSER_ID: &str = "review-check-log-browser";
@@ -2060,6 +2077,7 @@ const LOCAL_REVIEW_COMMENT_BODY_PREFIX: &str = "local-review-comment-body-";
 const LOCAL_REVIEW_SUGGESTION_BODY_PREFIX: &str = "local-review-suggestion-body-";
 const REVIEW_CHECK_PREFIX: &str = "review-check-";
 const REVIEW_CHECK_BROWSER_PREFIX: &str = "review-check-browser-";
+const REVIEW_CHECK_RERUN_PREFIX: &str = "review-check-rerun-";
 const REVIEW_CHECK_LOG_ACTION_PREFIX: &str = "review-check-open-log-";
 const REVIEW_CHECK_JUMP_PREFIX: &str = "review-check-jump-";
 const REVIEW_CHECK_BAR_PREFIX: &str = "review-check-bar-";
@@ -2179,6 +2197,10 @@ pub fn review_check_browser_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_CHECK_BROWSER_PREFIX}{index}"))
 }
 
+pub fn review_check_rerun_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_CHECK_RERUN_PREFIX}{index}"))
+}
+
 pub fn review_check_open_log_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_CHECK_LOG_ACTION_PREFIX}{index}"))
 }
@@ -2195,8 +2217,8 @@ pub fn review_check_log_group_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_CHECK_LOG_GROUP_PREFIX}{index}"))
 }
 
-pub fn review_check_log_outline_row_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_CHECK_LOG_OUTLINE_ROW_PREFIX}{index}"))
+pub fn review_check_log_step_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_CHECK_LOG_STEP_PREFIX}{index}"))
 }
 
 pub fn review_check_id(index: usize) -> SharedString {
@@ -2251,6 +2273,8 @@ pub const REPO_PR_ASIDE_SELECTOR: &str = "repo-pr-aside";
 pub const REPO_PR_DETAIL_ID: &str = "repo-pr-detail";
 pub const REPO_PR_DETAIL_SCROLL_ID: &str = "repo-pr-detail-scroll";
 const REPO_PR_STATE_PREFIX: &str = "repo-pr-state-";
+const REPO_PR_DENSITY_PREFIX: &str = "repo-pr-density-";
+pub const REPO_PR_RESULTS_SELECTOR: &str = "repo-pr-results";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
 pub const REPO_PR_LOCAL_SELECTOR: &str = "repo-pr-local";

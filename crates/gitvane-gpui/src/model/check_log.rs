@@ -2,8 +2,10 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
+use shared_errors::Error;
 use shared_types::provider::ProviderJobLog;
 
+use crate::copy;
 use crate::model::times::local_label;
 use crate::model::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, RowHeights, TextFlow,
@@ -22,6 +24,15 @@ pub enum CheckLogPhase {
     Failed,
 }
 
+pub const GROUP_SUFFIX_SEPARATOR: &str = "  ";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupHeader {
+    pub mark: &'static str,
+    pub suffix: Option<String>,
+    pub failing: bool,
+}
+
 #[derive(Debug)]
 pub struct CheckLog {
     job_id: String,
@@ -29,6 +40,8 @@ pub struct CheckLog {
     url: Option<String>,
     running: bool,
     duration: Option<SharedString>,
+    attempt: Option<u32>,
+    at_error: bool,
     phase: CheckLogPhase,
     parsed: ParsedCheckLog,
     collapsed: Vec<bool>,
@@ -54,6 +67,8 @@ impl CheckLog {
         url: Option<String>,
         running: bool,
         duration: Option<SharedString>,
+        attempt: Option<u32>,
+        at_error: bool,
     ) -> Self {
         Self {
             job_id,
@@ -61,6 +76,8 @@ impl CheckLog {
             url,
             running,
             duration,
+            attempt,
+            at_error,
             phase: CheckLogPhase::Loading,
             parsed: ParsedCheckLog::default(),
             collapsed: Vec::new(),
@@ -98,6 +115,10 @@ impl CheckLog {
 
     pub fn duration(&self) -> Option<&SharedString> {
         self.duration.as_ref()
+    }
+
+    pub fn attempt(&self) -> Option<u32> {
+        self.attempt
     }
 
     pub fn runner(&self) -> Option<&SharedString> {
@@ -145,23 +166,44 @@ impl CheckLog {
         !self.collapsed.is_empty() && self.collapsed.iter().all(|collapsed| *collapsed)
     }
 
+    pub fn plain_text(&self) -> Result<String, Error> {
+        if self.parsed.lines().is_empty() {
+            return Err(Error::Validation { reason: copy::REVIEW_CHECK_LOG_COPY_EMPTY.to_owned() });
+        }
+        let lines: Vec<String> = self
+            .parsed
+            .lines()
+            .iter()
+            .map(|line| line.spans.iter().map(|span| &*span.text).collect())
+            .collect();
+        Ok(lines.join("\n"))
+    }
+
     pub fn fetched_label(&self) -> Option<String> {
         self.fetched.map(local_label)
     }
 
-    pub fn group_mark(&self, line: &CheckLogLine) -> Option<&'static str> {
-        match (line.kind, line.group) {
-            (CheckLogLineKind::GroupStart, Some(group)) if self.group_collapsed(group) => {
-                Some(GROUP_CLOSED_MARK)
-            }
-            (CheckLogLineKind::GroupStart, Some(_)) => Some(GROUP_OPEN_MARK),
-            _ => None,
-        }
+    pub fn group_header(&self, line: &CheckLogLine) -> Option<GroupHeader> {
+        let (CheckLogLineKind::GroupStart, Some(group)) = (line.kind, line.group) else {
+            return None;
+        };
+        let entry = self.parsed.groups().get(group)?;
+        let collapsed = self.group_collapsed(group);
+        Some(GroupHeader {
+            mark: if collapsed { GROUP_CLOSED_MARK } else { GROUP_OPEN_MARK },
+            suffix: collapsed.then(|| copy::review_check_log_lines(entry.lines)),
+            failing: entry.errors > 0,
+        })
     }
 
     fn line_chars(&self, line: &CheckLogLine) -> usize {
-        let mark = self.group_mark(line).map_or(0, char_count);
-        line.spans.iter().fold(mark, |total, span| total + char_count(&span.text))
+        let header = self.group_header(line).map_or(0, |header| {
+            char_count(header.mark)
+                + header
+                    .suffix
+                    .map_or(0, |suffix| char_count(GROUP_SUFFIX_SEPARATOR) + char_count(&suffix))
+        });
+        line.spans.iter().fold(header, |total, span| total + char_count(&span.text))
     }
 
     pub fn flow(&self) -> &TextFlow {
@@ -361,7 +403,9 @@ impl CheckLog {
             self.opened = true;
             self.flow.reset_scroll();
             self.current_error = None;
-            self.step_error(true);
+            if self.at_error {
+                self.step_error(true);
+            }
         }
         self.current_error = self.current_error.filter(|rank| *rank < self.parsed.errors().len());
         if self.searched != searched {

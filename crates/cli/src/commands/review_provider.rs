@@ -5,7 +5,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
 use gitvane_core::provider_commands::{
     ProviderCommandSource, get_provider_job_log_impl, get_provider_review_impl,
-    load_provider_review_page_impl, submit_provider_review_impl,
+    load_provider_review_events_impl, load_provider_review_page_impl, submit_provider_review_impl,
 };
 use providers::contract::dto::visible_text;
 use serde::de::DeserializeOwned;
@@ -97,6 +97,13 @@ pub enum ProviderReviewCommand {
         #[arg(long, help = "Pull request or issue number")]
         number: u64,
     },
+    #[command(about = "Show a provider pull request timeline")]
+    Timeline {
+        #[arg(long, value_parser = crate::parse_text, help = "Provider repository to inspect")]
+        repository: String,
+        #[arg(long, help = "Pull request or issue number")]
+        number: u64,
+    },
     #[command(about = "Read one page of a provider review")]
     Page {
         #[arg(long, value_parser = crate::parse_text, help = "Provider repository to inspect")]
@@ -147,7 +154,10 @@ impl From<ReviewSectionArg> for ProviderReviewSection {
 
 impl ProviderReviewCommand {
     pub fn detached(&self) -> bool {
-        matches!(self, Self::Show { .. } | Self::Page { .. } | Self::JobLog { .. })
+        matches!(
+            self,
+            Self::Show { .. } | Self::Timeline { .. } | Self::Page { .. } | Self::JobLog { .. }
+        )
     }
 }
 
@@ -319,6 +329,14 @@ async fn run_read(
             let detail = get_provider_review_impl(service, repository, number).await?;
             let text = views::provider_review(&detail);
             Output::new("review.provider.show", &detail, text)
+        }
+        ProviderReviewCommand::Timeline { repository, number } => {
+            let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
+            let timeline = load_provider_review_events_impl(service, repository, number)
+                .await?
+                .into_available()?;
+            let text = views::provider_timeline(&timeline);
+            Output::new("review.provider.timeline", &timeline, text)
         }
         ProviderReviewCommand::Page { repository, number, expected_head, section, cursor } => {
             let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;

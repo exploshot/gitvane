@@ -1,5 +1,7 @@
 use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
-use shared_types::provider::ProviderReviewDetail;
+use shared_types::provider::{
+    ProviderPullRequestEventKind, ProviderPullRequestTimeline, ProviderReviewDetail,
+};
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxPage, SavedPrInboxFilterPage};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrReviewDecision};
 use shared_types::saved_pr_view_ipc::{SavedPrViewPage, SavedPrViewResults};
@@ -72,6 +74,7 @@ const REVIEW_CHECKS_LABEL: &str = "checks";
 const REVIEW_STATUSES_LABEL: &str = "statuses";
 const REVIEW_MORE_LABEL: &str = "more";
 const REVIEW_WARNING_LABEL: &str = "warning";
+const TIMELINE_COMMITS_LABEL: &str = "commits";
 const REVIEW_TAB_PATH_LABEL: &str = "Repository";
 const REVIEW_TAB_ID_LABEL: &str = "Local id";
 const REVIEW_TAB_RECOVERIES_LABEL: &str = "Grant recoveries";
@@ -105,6 +108,24 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> String {
     }
     for diagnostic in &detail.diagnostics {
         lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(&diagnostic.message)));
+    }
+    format!("{}\n", lines.join("\n"))
+}
+
+pub fn provider_timeline(timeline: &ProviderPullRequestTimeline) -> String {
+    let mut lines = Vec::new();
+    if let Some(count) = timeline.commit_count {
+        lines.push(format!("{TIMELINE_COMMITS_LABEL}\t{count}"));
+    }
+    for event in &timeline.events {
+        let kind = match event.kind {
+            ProviderPullRequestEventKind::Opened => "opened",
+            ProviderPullRequestEventKind::CommitsPushed => "commits-pushed",
+            ProviderPullRequestEventKind::ReviewRequested => "review-requested",
+            ProviderPullRequestEventKind::Reviewed => "reviewed",
+            ProviderPullRequestEventKind::Labeled => "labeled",
+        };
+        lines.push(format!("{}\t{kind}\t{}", sanitize(&event.at), sanitize(&event.actor.login)));
     }
     format!("{}\n", lines.join("\n"))
 }

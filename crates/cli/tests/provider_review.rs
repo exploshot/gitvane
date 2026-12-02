@@ -44,7 +44,7 @@ use shared_types::{
     WorkspaceReview,
 };
 
-const EXPECTED_REVIEW_COMMANDS: usize = 28;
+const EXPECTED_REVIEW_COMMANDS: usize = 29;
 const LINK_LEASE_WAIT: Duration = Duration::from_millis(250);
 const LINK_REMOTE: &str = "git@github.com:owner/repository.git";
 const SUBMISSION_LINK_WAIT: Duration = Duration::from_millis(250);
@@ -165,12 +165,13 @@ fn review_children(group: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn review_command_tree_covers_the_twenty_eight_ipc_operations() {
+fn review_command_tree_covers_the_twenty_nine_ipc_operations() {
     let expected: [(&str, &[&str]); 4] = [
         (
             "provider",
             &[
                 "show",
+                "timeline",
                 "page",
                 "submit",
                 "reply",
@@ -708,7 +709,8 @@ impl ProviderCommandConnection for FakeSubmissionConnection {
         &'a self,
         _repository: &'a RepositoryIdentity,
         _number: u64,
-    ) -> ProviderFuture<'a, shared_types::provider::ProviderPullRequestTimeline> {
+    ) -> ProviderFuture<'a, CapabilityOutcome<shared_types::provider::ProviderPullRequestTimeline>>
+    {
         unavailable()
     }
 

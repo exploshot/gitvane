@@ -2008,6 +2008,7 @@ fn mcp_advertises_local_review_reads_marks_and_draft_lifecycle_without_provider_
     let tools = listed["result"]["tools"].as_array().unwrap();
     for name in [
         "review.provider.show",
+        "review.provider.timeline",
         "review.provider.page",
         "review.provider.job-log",
         "review.analysis.resolve",

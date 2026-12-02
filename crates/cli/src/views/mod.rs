@@ -48,7 +48,6 @@ pub use history::{
 pub use lease::render as leases;
 pub use log::render as log;
 pub use merge::render as merge;
-pub use pr::provider_review;
 pub use pr::{
     branch_review as pr_branch_review, inbox as pr_inbox, inbox_filters as pr_inbox_filters,
     link as pr_link, local_repository as pr_local_repository, reverse_link as pr_reverse_link,
@@ -56,6 +55,7 @@ pub use pr::{
     saved_views as pr_saved_views, stale_remote_url as pr_stale_remote_url,
     sync_skipped as pr_sync_skipped,
 };
+pub use pr::{provider_review, provider_timeline};
 pub use pr::{pull_request_list, pull_request_show};
 pub use provider_compatibility::render as provider_compatibility;
 use providers::contract::dto::is_bidi_control;

@@ -3,12 +3,12 @@ use reqwest::{Method, header::HeaderMap};
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
 
-use super::backoff::BackoffPolicy;
 use super::diagnostics::{BodyExpectation, WriteDelivery};
 use super::{
     ApiClient, AttemptPlan, GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND,
-    GRAPHQL_ERROR_RATE_LIMITED, GRAPHQL_SEGMENT, MAX_REQUEST_BYTES, confirmed_outcome,
-    graphql_error_category, uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
+    GRAPHQL_ERROR_RATE_LIMITED, GRAPHQL_SEGMENT, MAX_REQUEST_BYTES, SpendCall, SpendOperation,
+    confirmed_outcome, graphql_error_category, uncertain_decode_detail, validate_graphql_envelope,
+    write_outcome_for,
 };
 use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},
@@ -75,7 +75,7 @@ impl ApiClient {
         let attempted = match self
             .attempt_classified(
                 Method::POST,
-                AttemptPlan::new(Method::POST, BackoffPolicy::bounded(), operation),
+                AttemptPlan::graphql_mutation(operation),
                 url.clone(),
                 Some(bytes),
                 &HeaderMap::new(),
@@ -90,7 +90,11 @@ impl ApiClient {
         if !response.status.is_success() && attempted.delivery == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
-        self.check_status(&url, &response).map_err(post_send)?;
+        let call = SpendCall {
+            operation: SpendOperation::Graphql(operation),
+            source: self.credential_source,
+        };
+        self.check_status_as(&url, &response, call).map_err(post_send)?;
         let value = match self.decode_response(&response, &url, operation) {
             Ok(value) => value,
             Err(error) => {
@@ -141,8 +145,10 @@ impl ApiClient {
         }
         Ok(validate_graphql_envelope(
             value,
-            operation,
-            self.credential_source,
+            SpendCall {
+                operation: SpendOperation::Graphql(operation),
+                source: self.credential_source,
+            },
             kind,
             &self.clock.now()?,
             || self.response_reset_at(headers),

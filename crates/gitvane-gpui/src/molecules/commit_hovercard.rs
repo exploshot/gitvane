@@ -2,7 +2,7 @@ use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, IconName, avatar, badge, icon, pressable, ref_chip};
+use crate::atoms::{AvatarSource, BadgeTone, IconName, avatar, badge, icon, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::{
     COMMIT_CARD_BODY_ID, COMMIT_CARD_ID, COMMIT_CARD_ISSUE_COPY_SELECTOR,
@@ -47,12 +47,17 @@ fn person(name: &SharedString, email: &SharedString) -> Div {
         .child(div().text_color(rgb(palette.text_muted)).child(email.clone()))
 }
 
-pub fn identity(initials: &SharedString, name: &SharedString, detail: &SharedString) -> Div {
+pub fn identity(
+    initials: &SharedString,
+    picture: Option<AvatarSource>,
+    name: &SharedString,
+    detail: &SharedString,
+) -> Div {
     div()
         .flex()
         .items_center()
         .gap(px(theme::COMMIT_CARD_IDENTITY_ROW_GAP_PX))
-        .child(avatar(initials.clone(), theme::COMMIT_CARD_AVATAR_PX))
+        .child(avatar(initials.clone(), theme::COMMIT_CARD_AVATAR_PX).image(picture))
         .child(person(name, detail))
 }
 
@@ -185,6 +190,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
     });
     let author = field(copy::COMMIT_CARD_AUTHOR).child(identity(
         &card.initials,
+        card.picture.clone(),
         &card.author,
         &card.author_email,
     ));

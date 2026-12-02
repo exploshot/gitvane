@@ -1,13 +1,14 @@
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, relative, rgb};
 
-use crate::atoms::avatar;
+use crate::atoms::{AvatarSource, avatar};
 use crate::element_ids::DETAIL_IDENTITY_SELECTOR;
 use crate::theme;
 
 pub fn commit_identity(
     author: &SharedString,
     initials: &SharedString,
+    picture: Option<AvatarSource>,
     committed: &SharedString,
 ) -> Div {
     let palette = theme::palette();
@@ -17,7 +18,7 @@ pub fn commit_identity(
         .items_center()
         .gap(px(theme::DETAIL_IDENTITY_GAP_PX))
         .line_height(relative(theme::DETAIL_IDENTITY_LINE_HEIGHT))
-        .child(avatar(initials.clone(), theme::AVATAR_DETAIL_PX))
+        .child(avatar(initials.clone(), theme::AVATAR_DETAIL_PX).image(picture))
         .child(
             div()
                 .min_w_0()

@@ -20,11 +20,17 @@ pub struct Avatar {
     base: Div,
     initials: SharedString,
     source: Option<AvatarSource>,
+    login: Option<SharedString>,
 }
 
 impl Avatar {
     pub fn image(mut self, source: Option<AvatarSource>) -> Self {
         self.source = source;
+        self
+    }
+
+    pub fn login(mut self, login: impl Into<SharedString>) -> Self {
+        self.login = Some(login.into());
         self
     }
 }
@@ -37,7 +43,8 @@ impl Styled for Avatar {
 
 impl RenderOnce for Avatar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let loaded = self.source.as_ref().and_then(|source| avatar_images::resolve(source, cx));
+        let source = avatar_images::picture_source(self.login.as_deref(), self.source.as_ref(), cx);
+        let loaded = source.as_ref().and_then(|source| avatar_images::resolve(source, cx));
         match loaded {
             Some(image) => {
                 let initials = self.initials;
@@ -71,5 +78,5 @@ pub fn avatar(initials: impl Into<SharedString>, size_px: f32) -> Avatar {
         .text_size(px(theme::AVATAR_TEXT_PX))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(palette.on_accent));
-    Avatar { base, initials: initials.into(), source: None }
+    Avatar { base, initials: initials.into(), source: None, login: None }
 }

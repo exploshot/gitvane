@@ -3,10 +3,12 @@ use std::time::{Duration, Instant};
 use gpui::{Keystroke, Pixels, Point, SharedString, point, px};
 use shared_types::CommitNode;
 
+use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::element_ids::KEY_SPACE;
 use crate::model::GraphRefView;
 use crate::model::detail::initials;
+use crate::model::person_picture::noreply_picture;
 use crate::model::times::relative_long;
 use crate::theme;
 
@@ -97,6 +99,7 @@ pub struct CommitCardView {
     pub author: SharedString,
     pub author_email: SharedString,
     pub initials: SharedString,
+    pub picture: Option<AvatarSource>,
     pub committer: SharedString,
     pub committer_email: SharedString,
     pub when: SharedString,
@@ -119,6 +122,7 @@ impl CommitCardView {
             author: SharedString::from(node.author.name.clone()),
             author_email: SharedString::from(node.author.email.clone()),
             initials: SharedString::from(initials(&node.author.name)),
+            picture: noreply_picture(&node.author.email),
             committer: SharedString::from(node.committer.name.clone()),
             committer_email: SharedString::from(node.committer.email.clone()),
             when: SharedString::from(format!(

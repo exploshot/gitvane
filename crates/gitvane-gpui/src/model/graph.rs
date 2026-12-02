@@ -15,6 +15,7 @@ use shared_types::{
 use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
 use workspace_runtime::history_reveal::page_from_range;
 
+use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
@@ -22,6 +23,8 @@ use crate::model::{
     WorktreeRowView, initials, near_end, pass_through, short_oid, tracker_index,
 };
 use crate::theme;
+
+use super::person_picture::noreply_picture;
 
 const SECONDS_PER_MINUTE: i32 = 60;
 const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
@@ -43,6 +46,7 @@ pub struct CommitRowView {
     pub summary: String,
     pub author: String,
     pub initials: SharedString,
+    pub picture: Option<AvatarSource>,
     pub timestamp: i64,
     pub refs: Vec<GraphRefView>,
     pub unlinked_worktrees: Vec<String>,
@@ -937,6 +941,7 @@ impl GraphModel {
             summary: node.summary.clone(),
             author: node.author.name.clone(),
             initials: self.initials_of(&node.author.name),
+            picture: noreply_picture(&node.author.email),
             timestamp: node.author.timestamp,
             refs,
         }

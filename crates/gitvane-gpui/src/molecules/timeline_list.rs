@@ -17,7 +17,7 @@ fn timeline_row(index: usize, row: &ReviewTimelineRow) -> Stateful<Div> {
         .gap_2()
         .text_sm()
         .child(icon(row.icon, theme::palette().text_muted))
-        .child(avatar(row.initials.clone(), theme::TIMELINE_AVATAR_PX))
+        .child(avatar(row.initials.clone(), theme::TIMELINE_AVATAR_PX).login(row.actor.clone()))
         .child(
             div()
                 .flex_1()

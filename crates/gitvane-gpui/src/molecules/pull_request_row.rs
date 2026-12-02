@@ -189,6 +189,6 @@ pub fn author_chip(key: &str, author: &str) -> Stateful<Div> {
         .flex()
         .items_center()
         .gap_1()
-        .child(avatar(initials(author), theme::ISSUE_AVATAR_PX))
+        .child(avatar(initials(author), theme::ISSUE_AVATAR_PX).login(author.to_owned()))
         .child(meta_text(author.to_owned()))
 }

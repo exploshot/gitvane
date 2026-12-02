@@ -1467,6 +1467,7 @@ impl ReviewView {
 
     fn open_check(&mut self, job_id: &str, jump: CheckJump, cx: &mut Context<Self>) {
         let Some(check) = self.model.check_by_job(job_id) else {
+            self.check_jump = CheckJump::Idle;
             let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
             return;
@@ -1567,6 +1568,10 @@ impl ReviewView {
         self.check_log_generation += 1;
         let generation = self.check_log_generation;
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            self.check_jump = CheckJump::Idle;
+            if let Some(log) = self.check_log.as_mut() {
+                log.fail();
+            }
             return;
         };
         let Some(log) = self.check_log.as_mut() else {

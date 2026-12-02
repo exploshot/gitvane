@@ -2,7 +2,6 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
-use shared_errors::Error;
 use shared_types::provider::ProviderJobLog;
 
 use crate::copy;
@@ -161,19 +160,6 @@ impl CheckLog {
 
     pub fn all_collapsed(&self) -> bool {
         !self.collapsed.is_empty() && self.collapsed.iter().all(|collapsed| *collapsed)
-    }
-
-    pub fn plain_text(&self) -> Result<String, Error> {
-        if self.parsed.lines().is_empty() {
-            return Err(Error::Validation { reason: copy::REVIEW_CHECK_LOG_COPY_EMPTY.to_owned() });
-        }
-        let lines: Vec<String> = self
-            .parsed
-            .lines()
-            .iter()
-            .map(|line| line.spans.iter().map(|span| &*span.text).collect())
-            .collect();
-        Ok(lines.join("\n"))
     }
 
     pub fn fetched_label(&self) -> Option<String> {

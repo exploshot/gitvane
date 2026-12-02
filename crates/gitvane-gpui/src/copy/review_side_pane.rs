@@ -115,17 +115,9 @@ pub const REVIEW_CHECK_LOG_TIMESTAMPS: &str = "Timestamps";
 pub const REVIEW_CHECK_LOG_WRAP: &str = "Wrap";
 pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
 pub const REVIEW_CHECK_LOG_EXPAND_ALL: &str = "Expand all";
-pub const REVIEW_CHECK_LOG_COPY: &str = "Copy log";
-pub const REVIEW_CHECK_LOG_COPY_FAILED: &str = "Could not copy the check log";
-pub const REVIEW_CHECK_LOG_COPY_EMPTY: &str = "The check log has no lines to copy";
-pub const REVIEW_CHECK_LOG_COPIED: &str = "Copied the check log";
-pub const REVIEW_CHECK_LOG_HINT: &str =
-    "Passing steps start folded \u{b7} Esc closes \u{b7} F8 next error";
-pub const REVIEW_CHECK_LOG_STEP_FAILED_MARK: &str = "\u{2717}";
-pub const REVIEW_CHECK_LOG_STEP_PASSED_MARK: &str = "\u{2713}";
 pub const REVIEW_CHECK_DURATION_UNAVAILABLE: &str = "Duration unavailable";
-pub const REVIEW_CHECK_LOG_NO_ERRORS: &str = "No errors";
-pub const REVIEW_CHECK_LOG_SANITISED: &str = "Control characters stripped";
+pub const REVIEW_CHECK_LOG_SANITISED: &str = "ANSI colours \u{b7} control characters stripped";
+pub const REVIEW_CHECK_LOG_RERUN_IN_BROWSER: &str = "Re-run in browser \u{2197}";
 pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
     match rank {
         Some(at) => format!("Error {} of {total}", at + 1),
@@ -135,28 +127,24 @@ pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
 pub fn review_check_log_lines(count: usize) -> String {
     format!("{count} lines")
 }
-pub fn review_check_log_step(failing: bool, name: &str) -> String {
-    let mark =
-        if failing { REVIEW_CHECK_LOG_STEP_FAILED_MARK } else { REVIEW_CHECK_LOG_STEP_PASSED_MARK };
-    format!("{mark} {name}")
+pub fn review_check_log_lines_shown_all(count: usize) -> String {
+    format!("{count} lines \u{b7} showing all")
+}
+pub fn review_check_log_step_errors(count: usize) -> String {
+    format!("{count} err")
 }
 pub fn review_check_log_fetched(label: &str) -> String {
-    format!("Fetched {label}")
+    format!("Log fetched {label}")
 }
 pub fn review_check_log_facts(
     attempt: Option<u32>,
     duration: Option<&str>,
-    failed: bool,
     runner: Option<&str>,
 ) -> String {
     [
-        attempt.map(|attempt| format!("Attempt {attempt}")),
-        duration.map(
-            |duration| {
-                if failed { format!("failed after {duration}") } else { duration.to_owned() }
-            },
-        ),
-        runner.map(|runner| format!("runner {runner}")),
+        duration.map(str::to_owned),
+        attempt.map(|attempt| format!("attempt {attempt}")),
+        runner.map(str::to_owned),
     ]
     .into_iter()
     .flatten()
@@ -165,7 +153,6 @@ pub fn review_check_log_facts(
 }
 pub const REVIEW_CHECK_LOG_TRUNCATED: &str = "The log was cut at the size limit";
 pub const REVIEW_CHECK_LOG_EMPTY: &str = "This check produced no log output";
-pub const REVIEW_CHECK_LOG_FIND: &str = "Find";
 pub const REVIEW_CHECK_LOG_FIND_PLACEHOLDER: &str = "Find in log";
 pub const REVIEW_CHECK_LOG_PENDING: &str = "The log is not available yet; checking again";
 pub const REVIEW_CHECK_INVALID: &str = "The selected check is no longer listed";

@@ -72,8 +72,6 @@ pub enum ReviewAction {
     ConfirmRerunCheckJob,
     CancelRerunCheckJob,
     CloseCheckLog,
-    RefreshCheckLog,
-    CopyCheckLog,
     OpenCheckLogUrl,
     OpenCheckLogFind,
     CloseCheckLogFind,

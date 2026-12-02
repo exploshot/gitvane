@@ -6,8 +6,9 @@ use super::provider_review::{
     pane, review_frame, review_header, skeleton_column, status_bar, unavailable_body,
 };
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, action_click, badge, button,
-    edit_action, muted_text, pressable, section_title, text_action, text_input,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, action_click,
+    badge, button, edit_action, muted_text, pressable, section_title, surface, text_action,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -497,7 +498,8 @@ fn side(view: &LocalReviewView<'_>, width: f32, on_action: &LocalReviewHandler) 
 }
 
 fn centre(diff: Option<Div>) -> Div {
-    let column = v_flex().flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
+    let column =
+        surface(SurfaceVariant::Island).flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
     match diff {
         Some(diff) => column.child(diff.flex_1().min_h_0()),
         None => column
@@ -541,6 +543,7 @@ pub fn local_review_workspace(
             .flex()
             .flex_1()
             .min_h_0()
+            .py(px(theme::ISLAND_GAP_PX))
             .child(tree(view, props.tree_width, on_action, on_file_context))
             .child(gutters.tree)
             .child(centre(props.diff))

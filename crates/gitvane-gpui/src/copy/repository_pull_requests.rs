@@ -197,6 +197,11 @@ pub fn avatar_fetch_failed(host: &str) -> String {
 }
 pub const REPO_PR_SELF_REVIEWED: &str = "self-reviewed";
 pub const REPO_PR_UPDATED_PREFIX: &str = "upd ";
+pub const REPO_PR_DENSITY_COMFORTABLE: &str = "Comfortable";
+pub const REPO_PR_DENSITY_COMPACT: &str = "Compact";
+pub fn repo_pr_results(matched: usize, total: usize, millis: f64) -> String {
+    format!("{matched} of {total} · matched in {millis:.1} ms · local index")
+}
 pub fn repo_pr_stack_badge(name: Option<&str>, position: i64) -> String {
     match name {
         Some(name) => format!("stack {name} #{position}"),

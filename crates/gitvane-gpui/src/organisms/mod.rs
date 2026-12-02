@@ -196,7 +196,7 @@ pub use repository_commands::{
     ToolbarState, repository_toolbar_actions,
 };
 pub use repository_pull_requests::{
-    RepositoryPullRequestsHandler, RepositoryPullRequestsView, pr_facet_bar,
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, ResultsLine, pr_facet_bar,
     repository_pull_requests_panel,
 };
 pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
@@ -209,7 +209,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
-pub use review_side_pane::{ReviewSide, thread_slot};
+pub use review_side_pane::{RerunUi, ReviewSide, thread_slot};
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog};
 pub use review_summary::review_summary;
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};

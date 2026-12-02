@@ -24,11 +24,11 @@ use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_
 use crate::model::{
     AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
     ConstellationSession, DiffLayout, DraftRecoveryAction, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, Rect, ReviewDrafts, ReviewGroups,
-    ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict,
-    SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
-    canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
-    sync_outcome,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, Rect,
+    ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav,
+    ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
+    ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file, ownership_window_start,
+    patch_download_name, sync_outcome,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -37,7 +37,7 @@ use crate::molecules::{
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, DiffViewer, FocusAction,
-    HunkStepAction, LayoutAction, NodeCanvas, RangeAction, RangeGesture, ReviewAction,
+    HunkStepAction, LayoutAction, NodeCanvas, RangeAction, RangeGesture, RerunUi, ReviewAction,
     ReviewGutters, ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
     check_log_modal, diff_viewer, discard_confirmation, node_canvas, review_submit_dialog,
     review_workspace, scrim_modal, step_hunk, thread_slot,
@@ -46,10 +46,14 @@ use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
-use crate::views::{drive_hover_card, spawn_ci_insights};
+use crate::views::{
+    drive_hover_card, pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
+};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
-use shared_types::provider::ProviderRepository;
+use shared_types::provider::{
+    ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
+};
 use shared_types::{DiffLine, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, watch};
 
@@ -657,6 +661,24 @@ impl ReviewView {
         });
     }
 
+    fn copy_to_clipboard(&self, text: String, announcement: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Info, announcement, None, None, cx)
+        });
+    }
+
+    fn copy_check_log(&mut self, cx: &mut Context<Self>) {
+        let copied = self.check_log.as_ref().map(CheckLog::plain_text);
+        match copied {
+            Some(Ok(text)) => {
+                self.copy_to_clipboard(text, copy::REVIEW_CHECK_LOG_COPIED.to_owned(), cx)
+            }
+            Some(Err(error)) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
+            None => {}
+        }
+    }
+
     fn copy_branch(&mut self, side: BranchSide, cx: &mut Context<Self>) {
         let name = match self.model.branch_name(side) {
             Ok(name) => name.to_owned(),
@@ -665,12 +687,9 @@ impl ReviewView {
                 return;
             }
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
+        let announcement = copy::review_branch_copied(&escape_control(&name));
+        self.copy_to_clipboard(name, announcement, cx);
         let generation = self.model.mark_branch_copied(side);
-        let line = copy::review_branch_copied(&escape_control(&name));
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Info, line, None, None, cx)
-        });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(theme::REVIEW_BRANCH_COPIED_DURATION).await;
             if let Some(view) = this.upgrade() {
@@ -963,7 +982,10 @@ impl ReviewView {
             Some(_) => log_only,
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
+        let dismiss_blocked = matches!(action, ReviewAction::CancelRerunCheckJob)
+            && (self.model.rerun_confirming().is_none() || self.install_confirm);
         self.thread_compose.is_none()
+            && !dismiss_blocked
             && self.drafts.composer().is_none()
             && self.model.form().verdict().is_none()
             && permitted
@@ -1351,7 +1373,7 @@ impl ReviewView {
         );
     }
 
-    fn open_check(&mut self, job_id: &str, cx: &mut Context<Self>) {
+    fn open_check(&mut self, job_id: &str, at_error: bool, cx: &mut Context<Self>) {
         let Some(check) = self.model.check_by_job(job_id) else {
             let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
@@ -1365,10 +1387,83 @@ impl ReviewView {
             check.url.clone(),
             running,
             check.duration.label(),
+            check.attempt,
+            at_error,
         ));
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
         self.check_log_focus_pending = true;
         self.reload_check_log(None, cx);
+    }
+
+    fn rerun_check_job(&mut self, cx: &mut Context<Self>) {
+        let Some(job_id) = self.model.rerun_confirming().map(str::to_owned) else {
+            return;
+        };
+        let Some(repository) = self.repository(copy::PR_RERUN_JOB_FAILED, cx) else {
+            self.model.cancel_rerun_confirm();
+            return;
+        };
+        let Some(expected_head) = self.current_head() else {
+            self.model.cancel_rerun_confirm();
+            let error = Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() };
+            self.report(copy::PR_RERUN_JOB_FAILED, &error, cx);
+            return;
+        };
+        let command = PullRequestCommand::Action(ProviderPullRequestActionRequest {
+            repository,
+            number: self.model.target().number,
+            expected_head,
+            action: ProviderPullRequestAction::RerunJob { job_id: job_id.clone() },
+        });
+        let work = match pull_request_command_work(&self.runtime, None, command.clone()) {
+            Ok(work) => work,
+            Err(error) => {
+                self.model.cancel_rerun_confirm();
+                self.report(command.failure_summary(), &error, cx);
+                return;
+            }
+        };
+        self.model.start_rerun(&job_id);
+        spawn_pull_request_command(
+            &command,
+            work,
+            self.jobs.clone(),
+            self.messages.clone(),
+            |view: &mut Self, succeeded, cx| {
+                view.model.end_rerun(succeeded);
+                if succeeded {
+                    view.ci = None;
+                    view.load_ci(cx);
+                    view.reload_checks(cx);
+                }
+            },
+            cx,
+        );
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(
+                MessageSeverity::Info,
+                copy::REVIEW_CHECK_RERUN_QUEUED,
+                None,
+                None,
+                cx,
+            )
+        });
+    }
+
+    fn reload_checks(&mut self, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            return;
+        };
+        let loading = self.runtime.provider_review(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW,
+            loading,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(detail) => view.model.refresh_checks(&detail),
+                Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
+            },
+        );
     }
 
     fn refresh_check_log(&mut self, cx: &mut Context<Self>) {
@@ -1756,9 +1851,15 @@ impl ReviewView {
                 }
             }
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
-            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, cx),
+            ReviewAction::OpenCheck { job_id, at_error } => self.open_check(&job_id, at_error, cx),
+            ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::CloseCheckLog => self.check_log = None,
             ReviewAction::OpenCheckUrl(url) => self.open_check_url(&url, cx),
+            ReviewAction::RerunCheckJob(job_id) => self.model.ask_rerun(job_id),
+            ReviewAction::ConfirmRerunCheckJob => self.rerun_check_job(cx),
+            ReviewAction::CancelRerunCheckJob => {
+                self.model.cancel_rerun_confirm();
+            }
             ReviewAction::RefreshCheckLog => self.refresh_check_log(cx),
             ReviewAction::OpenCheckLogUrl => {
                 let url = self.check_log.as_ref().and_then(CheckLog::url);
@@ -2178,7 +2279,13 @@ impl Render for ReviewView {
                     scroll: &self.side_scroll,
                     threads_status: self.model.threads_status(),
                     checks: self.model.checks(),
+                    check_runs: self.model.check_runs(),
+                    now_seconds: chrono::Utc::now().timestamp(),
                     checks_unavailable: self.model.checks_unavailable(),
+                    rerun: RerunUi {
+                        in_flight: self.model.rerun_in_flight(),
+                        confirming: self.model.rerun_confirming(),
+                    },
                     ci: self.ci.as_ref(),
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),

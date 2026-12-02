@@ -36,7 +36,7 @@ use workspace_runtime::repository_scope::{
 use crate::GlobalArgs;
 use crate::commands::pr_action::{
     self, CLOSE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs, PullRequestWriteArgs,
-    READY_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES,
+    READY_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES, RERUN_JOB_NAMES,
 };
 use crate::commands::pr_create::{self, PullRequestCreateArgs};
 use crate::commands::transport::TokenArgs;
@@ -161,6 +161,13 @@ pub enum PrCommand {
     },
     #[command(about = "Rerun failed checks after a preview and confirmation")]
     RerunChecks {
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Rerun one CI job after a preview and confirmation")]
+    RerunJob {
+        #[arg(value_parser = crate::parse_text, help = "Provider job id")]
+        job_id: String,
         #[command(flatten)]
         write: PullRequestWriteArgs,
     },
@@ -918,6 +925,10 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
                 RERUN_CHECKS_NAMES,
             )
             .await
+        }
+        PrCommand::RerunJob { job_id, write } => {
+            let action = ProviderPullRequestAction::RerunJob { job_id };
+            pr_action::run_action(local, &sql, write, action, RERUN_JOB_NAMES).await
         }
         PrCommand::RequestReviewers { reviewers, write } => {
             let action = ProviderPullRequestAction::RequestReviewers { reviewers };

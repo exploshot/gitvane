@@ -5,33 +5,40 @@ use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, TooltipExt, action_click, badge, button, count_badge,
-    icon_badge, meta_text, pressable, section_title, text_action, toned_bar,
+    icon_badge, meta_text, muted_text, pressable, section_title, text_action, toned_bar,
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_GROUPS_TOGGLE_ID,
-    REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
-    REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
-    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
-    REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id, review_check_browser_id, review_check_id,
-    review_check_jump_id, review_check_open_log_id, review_group_file_id, review_group_id,
-    review_pending_body_id, review_pending_delete_id, review_pending_edit_id,
-    review_pending_recovery_id, review_stack_layer_id, review_thread_id,
+    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECK_RERUN_CONFIRMATION, REVIEW_CHECKS_EMPTY_SELECTOR,
+    REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID,
+    REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID,
+    REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID,
+    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id,
+    review_check_browser_id, review_check_id, review_check_jump_id, review_check_open_log_id,
+    review_check_rerun_id, review_group_file_id, review_group_id, review_pending_body_id,
+    review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
+    review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, GroupFile,
-    OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewGroupRow,
-    ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
-    ReviewThreadsStatus, ThreadUi,
+    AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
+    GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
+    ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread,
+    ReviewThreadState, ReviewThreadsStatus, ThreadUi, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row, empty_state,
     icon_empty_state, ownership_section, plain_comment_body,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::organisms::{ci_insights_content, danger_tint_panel};
+use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
 use crate::theme;
 use gpui_base::v_flex;
+
+#[derive(Clone, Copy)]
+pub struct RerunUi<'a> {
+    pub in_flight: bool,
+    pub confirming: Option<&'a str>,
+}
 
 pub struct ReviewSide<'a> {
     pub tab: ReviewSideTab,
@@ -40,7 +47,10 @@ pub struct ReviewSide<'a> {
     pub scroll: &'a ScrollHandle,
     pub threads_status: ReviewThreadsStatus,
     pub checks: &'a [ReviewCheck],
+    pub check_runs: &'a [CheckRun],
+    pub now_seconds: i64,
     pub checks_unavailable: bool,
+    pub rerun: RerunUi<'a>,
     pub ci: Option<&'a CiInsightsBody>,
     pub pending: &'a [PendingRow],
     pub pending_phase: DraftPhase,
@@ -91,7 +101,7 @@ fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     centre_bar(tabs, Vec::new())
 }
 
-fn group_header(title: &'static str, count: usize) -> Div {
+fn group_header(title: impl Into<SharedString>, count: usize) -> Div {
     div()
         .flex()
         .items_center()
@@ -246,24 +256,46 @@ pub(super) fn check_badge(state: ReviewCheckState) -> Div {
     }
 }
 
-fn check_actions(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> Vec<AnyElement> {
+fn check_actions(
+    index: usize,
+    check: &ReviewCheck,
+    rerun: RerunUi<'_>,
+    on_action: &ReviewHandler,
+) -> Vec<AnyElement> {
     match (&check.job_id, check.state) {
-        (Some(job_id), ReviewCheckState::Failed) => vec![
+        (Some(job_id), ReviewCheckState::Failed) => [
             text_action(
                 review_check_open_log_id(index),
                 copy::REVIEW_CHECK_OPEN_LOG,
                 true,
-                action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+                action_click(
+                    on_action,
+                    ReviewAction::OpenCheck { job_id: job_id.clone(), at_error: false },
+                ),
             )
             .into_any_element(),
             text_action(
                 review_check_jump_id(index),
                 copy::REVIEW_CHECK_JUMP_TO_ERROR,
                 true,
-                action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+                action_click(
+                    on_action,
+                    ReviewAction::OpenCheck { job_id: job_id.clone(), at_error: true },
+                ),
             )
             .into_any_element(),
-        ],
+        ]
+        .into_iter()
+        .chain((!check.outdated).then(|| {
+            text_action(
+                review_check_rerun_id(index),
+                copy::REVIEW_CHECK_RERUN,
+                !rerun.in_flight,
+                action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
+            )
+            .into_any_element()
+        }))
+        .collect(),
         (Some(_), _) => Vec::new(),
         (None, _) => check
             .url
@@ -298,7 +330,16 @@ fn check_bar_row(index: usize, check: &ReviewCheck) -> Option<AnyElement> {
     )
 }
 
-fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> AnyElement {
+fn failure_excerpt(excerpt: SharedString) -> Div {
+    muted_text(excerpt).font_family(theme::MONO_FONT_FAMILY).min_w_0().truncate()
+}
+
+fn check_row(
+    index: usize,
+    check: &ReviewCheck,
+    rerun: RerunUi<'_>,
+    on_action: &ReviewHandler,
+) -> AnyElement {
     let failed = check.state == ReviewCheckState::Failed;
     let head = div()
         .flex()
@@ -314,18 +355,36 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
             head,
             review_check_id(index),
             true,
-            action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+            action_click(
+                on_action,
+                ReviewAction::OpenCheck { job_id: job_id.clone(), at_error: false },
+            ),
         )
         .into_any_element(),
         _ => head.into_any_element(),
     };
-    let actions = check_actions(index, check, on_action);
+    let confirming = check.job_id.is_some() && check.job_id.as_deref() == rerun.confirming;
+    let actions =
+        if confirming { Vec::new() } else { check_actions(index, check, rerun, on_action) };
+    let confirmation = confirming.then(|| {
+        discard_confirmation(
+            REVIEW_CHECK_RERUN_CONFIRMATION,
+            copy::REVIEW_CHECK_RERUN_TITLE,
+            &check.name,
+            copy::REVIEW_CHECK_RERUN_WARNING,
+            copy::REVIEW_CHECK_RERUN,
+            Box::new(action_click(on_action, ReviewAction::ConfirmRerunCheckJob)),
+            Box::new(action_click(on_action, ReviewAction::CancelRerunCheckJob)),
+        )
+    });
     let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1() };
     row.child(head)
         .children(check_bar_row(index, check))
+        .children(check.failure_excerpt.clone().filter(|_| failed).map(failure_excerpt))
         .children(
             (!actions.is_empty()).then(|| div().flex().items_center().gap_3().children(actions)),
         )
+        .children(confirmation)
         .into_any_element()
 }
 
@@ -344,10 +403,34 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
             .child(icon_empty_state(IconName::CircleDot, line, REVIEW_CHECKS_EMPTY_SELECTOR))
             .children(trends);
     }
-    body.child(v_flex().gap_2().children(
-        props.checks.iter().enumerate().map(|(index, check)| check_row(index, check, on_action)),
-    ))
-    .children(trends)
+    body.children(props.check_runs.iter().map(|run| check_run_section(run, props, on_action)))
+        .children(trends)
+}
+
+fn run_title(run: &CheckRun, now_seconds: i64) -> SharedString {
+    match &run.label {
+        Some(label) => SharedString::from(copy::review_check_run_header(
+            label,
+            run.started.map(|started| updated_ago(now_seconds, started)).as_deref(),
+            run.attempt,
+            run.total.as_deref(),
+        )),
+        None => SharedString::from(copy::REVIEW_CHECK_OTHER_CHECKS),
+    }
+}
+
+fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
+    let rows = props
+        .checks
+        .iter()
+        .enumerate()
+        .skip(run.rows.start)
+        .take(run.rows.len())
+        .map(|(index, check)| check_row(index, check, props.rerun, on_action));
+    v_flex()
+        .gap_2()
+        .child(group_header(run_title(run, props.now_seconds), run.rows.len()))
+        .child(v_flex().gap_2().children(rows))
 }
 
 fn intent_section(intent: &ReviewIntent) -> Div {

@@ -156,7 +156,7 @@ pub use agent_task_draft::{
     TASK_KINDS, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
-pub use check_log::{CheckLog, CheckLogPhase};
+pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader};
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
 };
@@ -373,9 +373,10 @@ pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
-    BranchSide, GroupFile, ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState,
-    ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab, ReviewTarget, ReviewThread,
-    ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus, patch_download_name,
+    BranchSide, CheckRun, GroupFile, ProviderReviewModel, ReviewAvailability, ReviewCheck,
+    ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
+    ReviewTarget, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
+    patch_download_name,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
@@ -425,9 +426,10 @@ pub use repository_commands::{
     policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
-    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PullRequestFilter, PullRequestStateFilter,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
-    SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome, needs_sync, sync_outcome,
+    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PrDensity, PullRequestFilter,
+    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome,
+    needs_sync, sync_outcome,
 };
 pub use repository_settings::{
     DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,

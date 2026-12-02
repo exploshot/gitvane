@@ -790,6 +790,7 @@ pub enum ProviderPullRequestAction {
     Reopen,
     MarkReady,
     RerunFailedChecks,
+    RerunJob { job_id: String },
     RequestReviewers { reviewers: Vec<String> },
     SetLabels { labels: Vec<String> },
 }

@@ -6,7 +6,7 @@ use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, point, px};
 use crate::atoms::{ClickHandler, caps_title, viewport_rows};
 use crate::element_ids::PR_BROWSER_ID;
 use crate::model::{PullRequestRowView, reveal_span};
-use crate::molecules::pull_request_row;
+use crate::molecules::{PullRequestRowOptions, pull_request_row};
 use crate::theme;
 
 pub struct BrowserGroup<'a> {
@@ -119,7 +119,7 @@ pub fn pull_request_browser(
                     let handler = on_row(row);
                     pull_request_row(
                         row,
-                        shows_repository,
+                        PullRequestRowOptions::dashboard(shows_repository),
                         selected == Some(row.key.as_str()),
                         move |event, window, cx| handler(event, window, cx),
                     )

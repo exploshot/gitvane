@@ -59,6 +59,7 @@ pub enum ReviewAction {
     PreviousFile,
     NextFile,
     DiffHunk { forward: bool },
+    StepThread { forward: bool },
     OpenSubmit(ReviewVerdict),
     SubmitReview,
     CancelSubmit,
@@ -452,18 +453,26 @@ fn progress_line(active: bool) -> Div {
 
 fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyElement {
     match row {
-        ReviewRow::File { index, depth, label, entry, reviewed, hotspot } => changed_file_row(
-            review_file_id(*index),
-            label.clone(),
-            *depth,
-            entry,
-            props.selected == Some(*index),
-            None,
-            action_click(on_action, ReviewAction::SelectFile(*index)),
-        )
-        .children(hotspot.map(|count| badge(copy::review_hotspot_badge(count), BadgeTone::Warning)))
-        .children(props.marks_available.then(|| reviewed_check(*reviewed)))
-        .into_any_element(),
+        ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved } => {
+            changed_file_row(
+                review_file_id(*index),
+                label.clone(),
+                *depth,
+                entry,
+                props.selected == Some(*index),
+                None,
+                action_click(on_action, ReviewAction::SelectFile(*index)),
+            )
+            .children(
+                unresolved
+                    .map(|count| badge(copy::review_file_unresolved(count), BadgeTone::Accent)),
+            )
+            .children(
+                hotspot.map(|count| badge(copy::review_hotspot_badge(count), BadgeTone::Warning)),
+            )
+            .children(props.marks_available.then(|| reviewed_check(*reviewed)))
+            .into_any_element()
+        }
         ReviewRow::Directory { path, label, depth, files, reviewed, collapsed } => directory_row(
             review_directory_id(path),
             label.clone(),

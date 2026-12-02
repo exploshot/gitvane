@@ -40,6 +40,8 @@ actions!(
         ReviewNextCheckError,
         ReviewPreviousCheckError,
         ReviewToggleCheckWrap,
+        ReviewNextThread,
+        ReviewPreviousThread,
         ReviewDismissRerun,
         ReviewPreviousFile,
         ReviewShowFiles,
@@ -348,7 +350,7 @@ const fn fixed_key<A: Action + Default>(
     ReviewFixedKey { id, keys, label, action: action_of::<A> }
 }
 
-static REVIEW_FIXED_KEYS: [ReviewFixedKey; 9] = [
+static REVIEW_FIXED_KEYS: [ReviewFixedKey; 11] = [
     fixed_key::<ReviewNextStack>("next-stack", &["}"], copy::SHORTCUT_REVIEW_NEXT_STACK_LABEL),
     fixed_key::<ReviewPreviousStack>(
         "previous-stack",
@@ -372,6 +374,12 @@ static REVIEW_FIXED_KEYS: [ReviewFixedKey; 9] = [
         "toggle-check-wrap",
         &["w"],
         copy::SHORTCUT_REVIEW_TOGGLE_CHECK_WRAP_LABEL,
+    ),
+    fixed_key::<ReviewNextThread>("next-thread", &["u"], copy::SHORTCUT_REVIEW_NEXT_THREAD_LABEL),
+    fixed_key::<ReviewPreviousThread>(
+        "previous-thread",
+        &["shift-u"],
+        copy::SHORTCUT_REVIEW_PREVIOUS_THREAD_LABEL,
     ),
     fixed_key::<ReviewDismissRerun>(
         "dismiss-rerun",

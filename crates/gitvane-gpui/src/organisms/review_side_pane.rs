@@ -26,7 +26,7 @@ use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
     GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
     ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread,
-    ReviewThreadsStatus, ReviewVerdict, ThreadUi, grouped_threads, updated_ago,
+    ReviewThreadState, ReviewThreadsStatus, ReviewVerdict, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row,
@@ -117,13 +117,17 @@ fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     centre_bar(tabs, Vec::new())
 }
 
-fn group_header(title: impl Into<SharedString>, count: usize) -> Div {
+fn group_header(state: ReviewThreadState, count: usize) -> Div {
     div()
         .flex()
         .items_center()
         .gap_2()
-        .child(section_title(title))
+        .child(section_title(copy::thread_state_title(state)))
         .child(count_badge(count.to_string()))
+        .children(
+            (state == ReviewThreadState::Unresolved)
+                .then(|| meta_text(copy::REVIEW_THREADS_STEP_HINT)),
+        )
 }
 
 fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
@@ -185,8 +189,7 @@ fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyEle
     }
     grouped_threads(props.threads)
         .flat_map(|group| {
-            let header = group_header(copy::thread_state_title(group.state), group.members.len())
-                .into_any_element();
+            let header = group_header(group.state, group.members.len()).into_any_element();
             let rows = group.members.into_iter().map(|(index, thread)| {
                 if props.thread_ui.is_open(thread, index) {
                     thread_card(index, thread, props.thread_ui, on_action).into_any_element()

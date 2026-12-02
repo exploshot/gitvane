@@ -1271,6 +1271,21 @@ impl ReviewView {
         }
     }
 
+    fn show_thread_in_side_pane(&mut self, index: usize) {
+        self.model.set_side_tab(ReviewSideTab::Threads);
+        if let Some(slot) = thread_slot(self.model.threads(), index) {
+            self.side_scroll.scroll_to_top_of_item(slot);
+        }
+    }
+
+    fn step_thread(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(index) = self.model.adjacent_unresolved(forward) {
+            self.reveal_thread(index, cx);
+            self.show_thread_in_side_pane(index);
+        }
+        cx.notify();
+    }
+
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
@@ -1282,7 +1297,7 @@ impl ReviewView {
                 let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
                 jump_to_row(&self.scroll, &heights, row)
             }
-            Ok(None) => {}
+            Ok(None) => self.show_thread_in_side_pane(index),
             Err(error) => self.report(copy::REVIEW_THREAD_REVEAL_FAILED, &error, cx),
         }
     }
@@ -1292,10 +1307,7 @@ impl ReviewView {
             ThreadIntent::Toggle(id) => self.model.diff_mut().toggle_thread(id),
             ThreadIntent::ShowFull(id) => {
                 self.model.diff_mut().expand_thread(id);
-                self.model.set_side_tab(ReviewSideTab::Threads);
-                if let Some(slot) = thread_slot(self.model.threads(), id) {
-                    self.side_scroll.scroll_to_top_of_item(slot);
-                }
+                self.show_thread_in_side_pane(id);
             }
             ThreadIntent::Expand(at) => {
                 self.model.diff_mut().toggle_minimized(at.thread, at.comment)
@@ -1911,6 +1923,7 @@ impl ReviewView {
             ReviewAction::NextFile => self.step_selection(1, cx),
             ReviewAction::SetMode(mode) => self.set_mode(mode, cx),
             ReviewAction::DiffHunk { forward } => self.step_hunk(forward, cx),
+            ReviewAction::StepThread { forward } => self.step_thread(forward, cx),
             ReviewAction::OpenSubmit(verdict) => {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
                     && self.model.verdict_block(verdict).is_none()

@@ -10,6 +10,7 @@ pub const REVIEW_SIDE_TAB_CHECKS: &str = "Checks";
 pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull request yet";
 pub const REVIEW_CHECKS_EMPTY: &str = "No checks were reported for this pull request";
 pub const REVIEW_CHECKS_UNAVAILABLE: &str = "The provider did not return checks";
+pub const REVIEW_THREADS_STEP_HINT: &str = "U next \u{b7} Shift+U previous";
 pub const REVIEW_THREADS_UNRESOLVED: &str = "Unresolved";
 pub const DIFF_THREAD_SHOW_FULL: &str = "Show full thread";
 pub const REVIEW_THREADS_RESOLVED: &str = "Resolved";

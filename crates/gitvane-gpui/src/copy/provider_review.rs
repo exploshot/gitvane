@@ -20,6 +20,10 @@ pub fn review_folder_progress(reviewed: usize, total: usize) -> String {
     format!("{reviewed}/{total}")
 }
 
+pub fn review_tree_progress(reviewed: usize, total: usize) -> String {
+    format!("{reviewed} of {total}")
+}
+
 pub fn review_status_with_progress(counts: &str, reviewed: usize, total: usize) -> String {
     format!("{counts} \u{b7} {reviewed} of {total} files reviewed")
 }

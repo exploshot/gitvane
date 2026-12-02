@@ -11,8 +11,8 @@ use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
     ActionHandler, AvatarSource, ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler,
-    MoveHandler, TooltipExt, avatar, edit_action, icon_sized, lane_canvas, named, pressable,
-    ref_chip, ref_count_pill, text_input,
+    MoveHandler, TooltipExt, avatar, count_badge, edit_action, icon_sized, lane_canvas, named,
+    pressable, ref_chip, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -76,7 +76,7 @@ fn chip(
 
 fn overflow_pill(sha: &str, hidden: usize) -> Div {
     let selector = commit_overflow_selector(sha);
-    ref_count_pill(SharedString::from(copy::ref_overflow(hidden))).debug_selector(move || selector)
+    count_badge(copy::ref_overflow(hidden)).debug_selector(move || selector)
 }
 
 fn worktree_marker(sha: &str, paths: &[String]) -> Stateful<Div> {

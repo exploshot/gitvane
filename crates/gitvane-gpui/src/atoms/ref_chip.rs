@@ -88,21 +88,3 @@ fn label_parts(label: &str) -> Div {
         None => parts.child(div().min_w_0().truncate().child(SharedString::from(label.to_owned()))),
     }
 }
-
-pub fn ref_count_pill(label: impl Into<SharedString>) -> Div {
-    let palette = theme::palette();
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(theme::REF_CHIP_HEIGHT_PX))
-        .px(px(theme::REF_CHIP_PADDING_X_PX))
-        .rounded(px(theme::REF_CHIP_RADIUS_PX))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface_raised))
-        .text_size(px(theme::REF_CHIP_TEXT_PX))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(palette.text_muted))
-        .child(label.into())
-}

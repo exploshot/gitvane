@@ -1,8 +1,10 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{Div, Rgba, SharedString, div, px, rgb, rgba};
 
 use super::BadgeTone;
 use crate::theme;
+
+const TRANSPARENT_BORDER: u32 = 0;
 
 #[derive(Clone, Copy)]
 pub enum CountStyle {
@@ -27,20 +29,25 @@ pub fn count_pill(count: impl Into<SharedString>, style: CountStyle) -> Div {
             .rounded(px(theme::COUNT_BADGE_RADIUS_PX))
             .bg(rgb(palette.surface))
             .text_color(rgb(palette.text_muted)),
-        CountStyle::Pill => badge
-            .border_1()
-            .border_color(rgb(palette.border))
-            .rounded_full()
-            .bg(rgb(palette.surface_sunken))
-            .font_family(theme::MONO_FONT_FAMILY)
-            .text_color(rgb(palette.text_muted)),
-        CountStyle::Tone(tone) => badge
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .rounded_full()
-            .bg(theme::tint(tone.color(), theme::COUNT_BADGE_TONE_BG_PERCENT).rgba())
-            .font_family(theme::MONO_FONT_FAMILY)
-            .text_color(rgb(tone.color())),
+        CountStyle::Pill => {
+            ringed(badge, rgb(palette.border), rgb(palette.surface_sunken), palette.text_muted)
+        }
+        CountStyle::Tone(tone) => ringed(
+            badge,
+            rgba(TRANSPARENT_BORDER),
+            theme::tint(tone.color(), theme::COUNT_BADGE_TONE_BG_PERCENT).rgba(),
+            tone.color(),
+        ),
     };
     badge.child(count.into())
+}
+
+fn ringed(badge: Div, border: Rgba, background: Rgba, text: u32) -> Div {
+    badge
+        .border_1()
+        .border_color(border)
+        .rounded_full()
+        .bg(background)
+        .font_family(theme::MONO_FONT_FAMILY)
+        .text_color(rgb(text))
 }

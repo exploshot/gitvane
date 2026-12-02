@@ -8,10 +8,9 @@ use gpui::{
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, BadgeTone, CountStyle, IconButtonKind, IconName, IconSize, SurfaceVariant,
-    action_click, back_action, badge, control_button, count_pill, heading, icon, icon_button,
-    markdown_text, muted_text, scrolled_rows, side_card, skeleton_line, surface, text_action,
-    virtual_list,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, SurfaceVariant, action_click,
+    back_action, badge, control_button, heading, icon, icon_button, markdown_text, meta_text,
+    muted_text, scrolled_rows, side_card, skeleton_line, surface, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -547,7 +546,7 @@ fn tree_header(props: &ReviewWorkspace<'_>) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(copy::REVIEW_TAB_FILES),
         )
-        .child(count_pill(props.file_count.to_string(), CountStyle::Pill))
+        .child(meta_text(copy::review_tree_progress(props.reviewed_count, props.file_count)))
 }
 
 fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {

@@ -16,7 +16,6 @@ use crate::provider_adapter::{
 const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";
 pub const TARGET_LISTING_RETRY_SECONDS: u64 = 30;
 const MAX_SYNC_FAILURE_RETRY_SECONDS: i64 = 900;
-const SYNC_FAILURE_RETRY_FACTOR: i64 = 2;
 pub const MAX_FAILURE_REASON_CHARS: usize = 200;
 const REDACTED_REASON_CHARACTER: char = '?';
 
@@ -227,7 +226,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     FactRefreshResult::Completed { sync_failed: true, .. } => {
                         Some(match failure_backoff {
                             Some(previous) => previous
-                                .saturating_mul(SYNC_FAILURE_RETRY_FACTOR)
+                                .saturating_add(previous)
                                 .min(MAX_SYNC_FAILURE_RETRY_SECONDS),
                             None => CONFLICT_DETAIL_RETRY_SECONDS,
                         })
@@ -325,11 +324,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
             return Ok(Some(Duration::from_secs(TARGET_LISTING_RETRY_SECONDS)));
         }
         let conflict_delay = self.conflict_retry_delay(provider_account_id, refresh_result).await?;
-        let failure_delay = failure_backoff
-            .map(u64::try_from)
-            .transpose()
-            .map_err(|_| Error::Validation { reason: INVALID_RETRY_TIME.to_owned() })?
-            .map(Duration::from_secs);
+        let failure_delay = failure_backoff.map(i64::unsigned_abs).map(Duration::from_secs);
         Ok(match (conflict_delay, failure_delay) {
             (Some(conflict), Some(failure)) if !conflict.is_zero() => Some(conflict.min(failure)),
             (_, Some(failure)) => Some(failure),

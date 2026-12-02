@@ -2194,14 +2194,7 @@ pub async fn sync_pull_requests_for_adapter_with_progress(
         scope.provider_repository_id.clone(),
         refresh_facts,
     );
-    sync_pull_requests_with_progress(
-        store,
-        &scope,
-        &source,
-        &source,
-        clock,
-        progress,
-        refresh_facts,
-    )
-    .await
+    let source = &source;
+    sync_pull_requests_with_progress(store, &scope, source, source, clock, progress, refresh_facts)
+        .await
 }

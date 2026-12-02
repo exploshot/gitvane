@@ -138,8 +138,6 @@ export CLI_INSTALL_DIR
 print-cli-target:
 	@printf '%s\n' "$${CLI_TARGET:-}"
 
-BUILD_COMMIT_LENGTH := 10
-
 .PHONY: build-cli
 build-cli:
 	@set -eu; temporary=; \
@@ -149,7 +147,7 @@ build-cli:
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
 	target="$${CLI_TARGET:-}"; \
 	test -n "$$target" || { echo 'build-cli: no CLI_TARGET for this host; pass CLI_TARGET explicitly' >&2; exit 1; }; \
-	build_commit=$$($(GATE_PRECOMMAND) git rev-parse --short=$(BUILD_COMMIT_LENGTH) HEAD || true); \
+	build_commit=$$($(GATE_PRECOMMAND) git rev-parse HEAD || true); \
 	case "$$target" in \
 		aarch64-apple-darwin) sdk="$${MACOS_SDK:-}"; \
 			if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \

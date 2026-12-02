@@ -1,4 +1,7 @@
-use shared_types::provider::{ProviderMinimizedReason, ProviderReviewComment};
+use shared_types::DiffSide;
+use shared_types::provider::{
+    ProviderAuthorAssociation, ProviderMinimizedReason, ProviderReviewComment,
+};
 
 use crate::views::sanitize;
 
@@ -12,6 +15,17 @@ const MINIMIZED_PREFIX: &str = "minimized:";
 const MINIMIZED_UNSPECIFIED_LABEL: &str = "unspecified";
 const REACTION_COUNT_SEPARATOR: &str = "x";
 const REACTION_LIST_SEPARATOR: &str = ", ";
+const SIDE_OLD_LABEL: &str = "old";
+const SIDE_NEW_LABEL: &str = "new";
+const ASSOCIATION_COLLABORATOR: &str = "collaborator";
+const ASSOCIATION_CONTRIBUTOR: &str = "contributor";
+const ASSOCIATION_FIRST_TIMER: &str = "first-timer";
+const ASSOCIATION_FIRST_TIME_CONTRIBUTOR: &str = "first-time-contributor";
+const ASSOCIATION_MANNEQUIN: &str = "mannequin";
+const ASSOCIATION_MEMBER: &str = "member";
+const ASSOCIATION_NONE: &str = "none";
+const ASSOCIATION_OWNER: &str = "owner";
+const KEBAB_SEPARATOR: char = '-';
 const BODY_INDENT: &str = "    ";
 const COMMENT_INDENT: &str = "  ";
 
@@ -33,7 +47,13 @@ fn thread_header(first: &ProviderReviewComment) -> String {
         (None, _) => CONVERSATION_LABEL.to_owned(),
     }];
     if let Some(side) = first.side {
-        fields.push(label(side));
+        fields.push(
+            match side {
+                DiffSide::Old => SIDE_OLD_LABEL,
+                DiffSide::New => SIDE_NEW_LABEL,
+            }
+            .to_owned(),
+        );
     }
     if let Some(resolved) = first.resolved {
         fields.push((if resolved { RESOLVED_LABEL } else { UNRESOLVED_LABEL }).to_owned());
@@ -47,7 +67,7 @@ fn thread_header(first: &ProviderReviewComment) -> String {
 fn comment_lines(comment: &ProviderReviewComment, out: &mut Vec<String>) {
     let mut fields = vec![sanitize(&comment.author.login)];
     if let Some(association) = comment.author_association {
-        fields.push(label(association));
+        fields.push(association_label(association).to_owned());
     }
     fields.push(sanitize(&comment.created_at));
     if !comment.reactions.is_empty() {
@@ -55,14 +75,14 @@ fn comment_lines(comment: &ProviderReviewComment, out: &mut Vec<String>) {
             .reactions
             .iter()
             .map(|group| {
-                format!("{}{REACTION_COUNT_SEPARATOR}{}", label(group.content), group.count)
+                format!("{}{REACTION_COUNT_SEPARATOR}{}", kebab_case(group.content), group.count)
             })
             .collect();
         fields.push(reactions.join(REACTION_LIST_SEPARATOR));
     }
     if let Some(reason) = &comment.minimized {
         let reason = match reason {
-            ProviderMinimizedReason::Known { classifier } => label(*classifier),
+            ProviderMinimizedReason::Known { classifier } => kebab_case(*classifier),
             ProviderMinimizedReason::Other { reason } => sanitize(reason),
             ProviderMinimizedReason::Unspecified => MINIMIZED_UNSPECIFIED_LABEL.to_owned(),
         };
@@ -75,6 +95,26 @@ fn comment_lines(comment: &ProviderReviewComment, out: &mut Vec<String>) {
     }
 }
 
-fn label(value: impl std::fmt::Debug) -> String {
-    format!("{value:?}").to_ascii_lowercase()
+fn association_label(association: ProviderAuthorAssociation) -> &'static str {
+    match association {
+        ProviderAuthorAssociation::Collaborator => ASSOCIATION_COLLABORATOR,
+        ProviderAuthorAssociation::Contributor => ASSOCIATION_CONTRIBUTOR,
+        ProviderAuthorAssociation::FirstTimer => ASSOCIATION_FIRST_TIMER,
+        ProviderAuthorAssociation::FirstTimeContributor => ASSOCIATION_FIRST_TIME_CONTRIBUTOR,
+        ProviderAuthorAssociation::Mannequin => ASSOCIATION_MANNEQUIN,
+        ProviderAuthorAssociation::Member => ASSOCIATION_MEMBER,
+        ProviderAuthorAssociation::None => ASSOCIATION_NONE,
+        ProviderAuthorAssociation::Owner => ASSOCIATION_OWNER,
+    }
+}
+
+fn kebab_case(variant: impl std::fmt::Debug) -> String {
+    let mut out = String::new();
+    for (index, character) in format!("{variant:?}").chars().enumerate() {
+        if character.is_ascii_uppercase() && index > 0 {
+            out.push(KEBAB_SEPARATOR);
+        }
+        out.push(character.to_ascii_lowercase());
+    }
+    out
 }

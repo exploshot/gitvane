@@ -117,12 +117,18 @@ fn github_response(value: Value) -> TransportResult {
 
 fn github_pull_request_with_base(mergeable: Value, base_oid: &str) -> Value {
     json!({
-        "fullDatabaseId": 900,
+        "fullDatabaseId": "900",
         "number": 7,
         "title": "Pending pull request",
         "state": "OPEN",
         "headRefOid": TEST_HEAD,
         "baseRefOid": base_oid,
+        "isDraft": false,
+        "body": "",
+        "changedFiles": 0,
+        "headRefName": "feature",
+        "baseRefName": "main",
+        "createdAt": "2026-09-12T11:00:00Z",
         "author": {"login": "author"},
         "reviewDecision": null,
         "updatedAt": "2026-09-12T12:00:00Z",
@@ -161,8 +167,8 @@ async fn github_base_change_resets_pending_conflict_retry_deadline() {
         replies: Mutex::new(
             vec![
                 response(json!([])),
-                github_page(json!(null)),
-                github_page_with_base(json!(null), changed_base),
+                github_page(json!("UNKNOWN")),
+                github_page_with_base(json!("UNKNOWN"), changed_base),
             ]
             .into(),
         ),
@@ -1254,7 +1260,8 @@ async fn queued_fact_refresh_emits_the_provider_error_code() {
 async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(
-            vec![response(json!([])), github_page(json!(null)), github_page(json!(null))].into(),
+            vec![response(json!([])), github_page(json!("UNKNOWN")), github_page(json!("UNKNOWN"))]
+                .into(),
         ),
         requests: Mutex::new(Vec::new()),
     });
@@ -1325,8 +1332,12 @@ async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
 async fn basic_github_sync_schedules_unknown_and_refreshes_due_mergeability() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(
-            vec![response(json!([])), github_page(json!(null)), github_page(json!("MERGEABLE"))]
-                .into(),
+            vec![
+                response(json!([])),
+                github_page(json!("UNKNOWN")),
+                github_page(json!("MERGEABLE")),
+            ]
+            .into(),
         ),
         requests: Mutex::new(Vec::new()),
     });
@@ -1400,8 +1411,8 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
         replies: Mutex::new(
             vec![
                 response(json!([])),
-                github_page(json!(null)),
-                github_page(json!(null)),
+                github_page(json!("UNKNOWN")),
+                github_page(json!("UNKNOWN")),
                 github_page(json!("MERGEABLE")),
             ]
             .into(),
@@ -1525,8 +1536,8 @@ async fn queued_unknown_github_mergeability_retries_without_an_inbox_poll() {
         replies: Mutex::new(
             vec![
                 response(json!([])),
-                github_page(json!(null)),
-                github_page(json!(null)),
+                github_page(json!("UNKNOWN")),
+                github_page(json!("UNKNOWN")),
                 github_page(json!("MERGEABLE")),
             ]
             .into(),

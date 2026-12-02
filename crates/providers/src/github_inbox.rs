@@ -15,9 +15,10 @@ use crate::contract::{
     },
 };
 use crate::github::GithubAdapter;
-use crate::github_graphql::pull_request_inbox_page;
+use crate::github_graphql::{BigInt, pull_request_inbox_page};
 use crate::github_sync::{
-    Ci, Label, Latest, Page, Person, PullRequestFields, Requested, Stack, inbox_scalars, parse_item,
+    Ci, Label, Latest, Page, Person, PullRequestFields, Requested, RequestedKind, Stack,
+    fold_unknown_reviewer_kinds, inbox_scalars, parse_item, unknown_reviewer,
 };
 use crate::transport::{GitHubGraphQlRequest, GitHubInboxRequest};
 use crate::wire;
@@ -25,6 +26,7 @@ use crate::wire;
 use pull_request_inbox_page::{
     PullRequestInboxPageSearchNodes as SearchNode,
     PullRequestInboxPageSearchNodesOnPullRequest as InboxNode,
+    PullRequestInboxPageSearchNodesOnPullRequestRepository as InboxRepository,
     PullRequestInboxPageSearchNodesOnPullRequestReviewRequestsNodesRequestedReviewer as InboxReviewer,
 };
 
@@ -32,6 +34,7 @@ const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported fo
 const DUPLICATE_PULL_REQUEST: &str = "pull request inbox page contained a duplicate pull request";
 const SEARCH_NODES: &str = "search.nodes";
 const SEARCH_TYPENAME: &str = "search.nodes.__typename";
+const SEARCH_PULL_REQUESTS: &str = "/data/search/nodes";
 const SEARCH_END_CURSOR: &str = "search.pageInfo.endCursor";
 const MEMBER_NODES: &str = "reviewRequests.requestedReviewer.members.nodes";
 const VIEWER_MISMATCH: &str = "pull request inbox viewer does not match the authenticated account";
@@ -50,11 +53,10 @@ impl GithubAdapter {
         }
         cursor.verify(self.scope(), bucket)?;
         let request = GitHubInboxRequest::new(bucket, cursor.checkpoint())?;
-        let (data, rate_limit) = self
-            .client()
-            .execute_github_graphql(&GitHubGraphQlRequest::Inbox(request))
-            .await?
-            .into_data::<pull_request_inbox_page::ResponseData>()?;
+        let mut response =
+            self.client().execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await?;
+        fold_unknown_reviewer_kinds(response.value.pointer_mut(SEARCH_PULL_REQUESTS));
+        let (data, rate_limit) = response.into_data::<pull_request_inbox_page::ResponseData>()?;
         let viewer_id = data.viewer.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
         if u64::try_from(viewer_id).map_err(|_| wire::rejected("databaseId"))?.to_string()
             != self.scope().account().as_str()
@@ -118,10 +120,8 @@ fn parse_search_node(
         PrInboxBucket::ReviewRequested => review_requested_for_viewer(&node, viewer_login)?,
     };
     let is_draft = node.is_draft;
-    let repository_id = node.repository.database_id;
-    let name_with_owner = node.repository.name_with_owner.clone();
-    let archived = node.repository.is_archived;
-    let item = parse_item(inbox_fields(node)?)?;
+    let (fields, remote) = inbox_fields(node)?;
+    let item = parse_item(fields)?;
     let belongs = match bucket {
         PrInboxBucket::Authored => {
             item.author.as_deref().is_some_and(|author| author.eq_ignore_ascii_case(viewer_login))
@@ -131,36 +131,40 @@ fn parse_search_node(
     if !belongs {
         return Err(Error::Validation { reason: BUCKET_MISMATCH.to_owned() });
     }
-    let repository_id = repository_id.ok_or_else(|| wire::rejected("databaseId"))?;
+    let repository_id = remote.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
     let repository = InboxRepositoryRef::parse(
         u64::try_from(repository_id).map_err(|_| wire::rejected("databaseId"))?,
-        &name_with_owner,
+        &remote.name_with_owner,
     )?;
     repository.locator().require_flat()?;
-    let listed = !archived && item.state == PullRequestSyncState::Open;
+    let listed = !remote.is_archived && item.state == PullRequestSyncState::Open;
     Ok((PullRequestInboxItem { repository, item, is_draft }, listed))
 }
 
 fn inbox_requested(reviewer: Option<InboxReviewer>) -> Option<Requested> {
     let user = |login: String| {
-        Some(Requested { kind: PullRequestReviewerKind::User, login, avatar_url: None })
+        Some(Requested {
+            kind: RequestedKind::Known(PullRequestReviewerKind::User),
+            login,
+            avatar_url: None,
+        })
     };
     match reviewer? {
         InboxReviewer::User(reviewer) => user(reviewer.login),
         InboxReviewer::Bot(reviewer) => user(reviewer.login),
         InboxReviewer::Mannequin(reviewer) => user(reviewer.login),
         InboxReviewer::Team(team) => Some(Requested {
-            kind: PullRequestReviewerKind::Team,
+            kind: RequestedKind::Known(PullRequestReviewerKind::Team),
             login: team.slug,
             avatar_url: None,
         }),
-        InboxReviewer::EnterpriseTeam => None,
+        InboxReviewer::EnterpriseTeam => unknown_reviewer(),
     }
 }
 
-fn inbox_fields(node: InboxNode) -> Result<PullRequestFields> {
-    Ok(PullRequestFields {
-        full_database_id: node.full_database_id,
+fn inbox_fields(node: InboxNode) -> Result<(PullRequestFields, InboxRepository)> {
+    let fields = PullRequestFields {
+        full_database_id: node.full_database_id.map(BigInt::into_decimal),
         number: node.number,
         title: node.title,
         state: inbox_scalars::state(node.state)?,
@@ -202,7 +206,7 @@ fn inbox_fields(node: InboxNode) -> Result<PullRequestFields> {
         latest_reviews: node.latest_reviews.map(|page| {
             Page::new(page.page_info.has_next_page, page.nodes, |review| {
                 Some(Latest {
-                    state: inbox_scalars::review_state(review.state).ok()?,
+                    state: inbox_scalars::review_state(review.state),
                     author: review
                         .author
                         .map(|author| Person { login: author.login, avatar_url: None }),
@@ -212,7 +216,8 @@ fn inbox_fields(node: InboxNode) -> Result<PullRequestFields> {
         body: None,
         changed_files: None,
         comment_count: None,
-    })
+    };
+    Ok((fields, node.repository))
 }
 
 fn review_requested_for_viewer(node: &InboxNode, viewer_login: &str) -> Result<bool> {

@@ -585,7 +585,7 @@ pub struct GraphQlResponse {
 impl GraphQlResponse {
     pub(crate) fn into_data<D: serde::de::DeserializeOwned>(self) -> Result<(D, RateLimit)> {
         let data = serde_json::from_value::<Response<D>>(self.value)
-            .map_err(|_| invalid(RESPONSE_NOT_DECODABLE))?
+            .map_err(|error| invalid(&format!("{RESPONSE_NOT_DECODABLE}: {error}")))?
             .data
             .ok_or_else(|| invalid(RESPONSE_NOT_DECODABLE))?;
         Ok((data, self.rate_limit))
@@ -1428,7 +1428,6 @@ impl ApiClient {
         )?))
     }
 
-    // see NGG-226: narrow fixed query seam for cloud GitHub PR sync.
     // see NGG-329: closed set of read-only GraphQL queries, retried like GET.
     pub async fn execute_github_graphql(
         &self,

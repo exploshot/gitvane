@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::{
     PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
@@ -23,7 +24,7 @@ use crate::contract::{
 };
 use crate::github::{GHOST_LOGIN, GithubAdapter};
 use crate::github_graphql::{
-    PullRequestHoverReview, pull_request_hover_review, pull_request_sync_page,
+    BigInt, PullRequestHoverReview, pull_request_hover_review, pull_request_sync_page,
 };
 use crate::transport::{GitHubGraphQlRequest, GitHubHoverReviewRequest, GitHubSyncRequest};
 use crate::wire;
@@ -37,6 +38,17 @@ const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for cloud sync";
 const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
 const CI_COUNT_FIELD: &str = "count";
+pub(crate) const ROLLUP_FAILURE: &str = "failure";
+pub(crate) const ROLLUP_SUCCESS: &str = "success";
+pub(crate) const ROLLUP_PENDING: &str = "pending";
+pub(crate) const ROLLUP_EXPECTED: &str = "expected";
+pub(crate) const REVIEWER_KIND_FIELD: &str = "reviewRequests.requestedReviewer.__typename";
+
+const KNOWN_REVIEWER_KINDS: [&str; 4] = ["User", "Bot", "Mannequin", "Team"];
+const UNSELECTED_REVIEWER_KIND: &str = "EnterpriseTeam";
+const SYNC_PULL_REQUESTS: &str = "/data/repository/pullRequests/nodes";
+const REVIEW_REQUESTS_NODES: &str = "/reviewRequests/nodes";
+const REQUESTED_REVIEWER_KIND: &str = "/requestedReviewer/__typename";
 const SYNC_FACT_PRESENCE: PullRequestFactPresence = PullRequestFactPresence {
     assignees: true,
     ci_status: true,
@@ -58,6 +70,9 @@ macro_rules! scalar_conversions {
                 PullRequestReviewDecision, PullRequestReviewerState, PullRequestSyncState,
             };
             use crate::github_graphql::$module as generated;
+            use crate::github_sync::{
+                ROLLUP_EXPECTED, ROLLUP_FAILURE, ROLLUP_PENDING, ROLLUP_SUCCESS,
+            };
             use crate::wire;
 
             pub(crate) fn state(raw: generated::PullRequestState) -> Result<PullRequestSyncState> {
@@ -125,11 +140,11 @@ macro_rules! scalar_conversions {
             pub(crate) fn rollup(raw: generated::StatusState) -> Result<&'static str> {
                 match raw {
                     generated::StatusState::ERROR | generated::StatusState::FAILURE => {
-                        Ok("failure")
+                        Ok(ROLLUP_FAILURE)
                     }
-                    generated::StatusState::SUCCESS => Ok("success"),
-                    generated::StatusState::PENDING => Ok("pending"),
-                    generated::StatusState::EXPECTED => Ok("expected"),
+                    generated::StatusState::SUCCESS => Ok(ROLLUP_SUCCESS),
+                    generated::StatusState::PENDING => Ok(ROLLUP_PENDING),
+                    generated::StatusState::EXPECTED => Ok(ROLLUP_EXPECTED),
                     generated::StatusState::Other(_) => {
                         Err(wire::rejected("statusCheckRollup.state"))
                     }
@@ -180,14 +195,19 @@ pub(crate) struct Label {
     pub color: Option<String>,
 }
 
+pub(crate) enum RequestedKind {
+    Known(PullRequestReviewerKind),
+    Unknown,
+}
+
 pub(crate) struct Requested {
-    pub kind: PullRequestReviewerKind,
+    pub kind: RequestedKind,
     pub login: String,
     pub avatar_url: Option<String>,
 }
 
 pub(crate) struct Latest {
-    pub state: PullRequestReviewerState,
+    pub state: Result<PullRequestReviewerState>,
     pub author: Option<Person>,
 }
 
@@ -342,11 +362,10 @@ impl GithubAdapter {
         };
         let remote_cursor = remote_cursor.filter(|value| !value.is_empty());
         let request = GitHubSyncRequest::new(owner, name, remote_cursor)?.open_only(open_only);
-        let (data, rate_limit) = self
-            .client()
-            .execute_github_graphql(&GitHubGraphQlRequest::Sync(request))
-            .await?
-            .into_data::<pull_request_sync_page::ResponseData>()?;
+        let mut response =
+            self.client().execute_github_graphql(&GitHubGraphQlRequest::Sync(request)).await?;
+        fold_unknown_reviewer_kinds(response.value.pointer_mut(SYNC_PULL_REQUESTS));
+        let (data, rate_limit) = response.into_data::<pull_request_sync_page::ResponseData>()?;
         let (items, skipped, next) =
             parse_sync_page(data, self.scope(), repository, &cursor, open_only)?;
         Ok(CapabilityOutcome::Available(PullRequestSyncPage { items, skipped, next, rate_limit }))
@@ -384,8 +403,35 @@ fn status_bucket(raw: pull_request_sync_page::StatusState) -> Result<CiBucket> {
     }
 }
 
+pub(crate) fn fold_unknown_reviewer_kinds(pull_requests: Option<&mut Value>) {
+    let Some(Value::Array(nodes)) = pull_requests else {
+        return;
+    };
+    for node in nodes {
+        let Some(Value::Array(requests)) = node.pointer_mut(REVIEW_REQUESTS_NODES) else {
+            continue;
+        };
+        for request in requests {
+            let unknown = request.pointer_mut(REQUESTED_REVIEWER_KIND).filter(|kind| {
+                kind.as_str().is_some_and(|name| !KNOWN_REVIEWER_KINDS.contains(&name))
+            });
+            if let Some(kind) = unknown {
+                *kind = Value::String(UNSELECTED_REVIEWER_KIND.to_owned());
+            }
+        }
+    }
+}
+
 fn user_reviewer(login: String, avatar_url: String) -> Option<Requested> {
-    Some(Requested { kind: PullRequestReviewerKind::User, login, avatar_url: Some(avatar_url) })
+    Some(Requested {
+        kind: RequestedKind::Known(PullRequestReviewerKind::User),
+        login,
+        avatar_url: Some(avatar_url),
+    })
+}
+
+pub(crate) fn unknown_reviewer() -> Option<Requested> {
+    Some(Requested { kind: RequestedKind::Unknown, login: String::new(), avatar_url: None })
 }
 
 fn sync_requested(reviewer: Option<SyncReviewer>) -> Option<Requested> {
@@ -394,11 +440,11 @@ fn sync_requested(reviewer: Option<SyncReviewer>) -> Option<Requested> {
         SyncReviewer::Bot(bot) => user_reviewer(bot.login, bot.avatar_url),
         SyncReviewer::Mannequin(mannequin) => user_reviewer(mannequin.login, mannequin.avatar_url),
         SyncReviewer::Team(team) => Some(Requested {
-            kind: PullRequestReviewerKind::Team,
+            kind: RequestedKind::Known(PullRequestReviewerKind::Team),
             login: team.slug,
             avatar_url: None,
         }),
-        SyncReviewer::EnterpriseTeam => None,
+        SyncReviewer::EnterpriseTeam => unknown_reviewer(),
     }
 }
 
@@ -428,7 +474,7 @@ fn sync_fields(node: SyncNode) -> Result<PullRequestFields> {
     let latest_reviews = node.latest_reviews.map(|page| {
         Page::new(page.page_info.has_next_page, page.nodes, |review| {
             Some(Latest {
-                state: sync_scalars::review_state(review.state).ok()?,
+                state: sync_scalars::review_state(review.state),
                 author: review.author.map(|author| Person {
                     login: author.login,
                     avatar_url: Some(author.avatar_url),
@@ -437,7 +483,7 @@ fn sync_fields(node: SyncNode) -> Result<PullRequestFields> {
         })
     });
     Ok(PullRequestFields {
-        full_database_id: node.full_database_id,
+        full_database_id: node.full_database_id.map(BigInt::into_decimal),
         number: node.number,
         title: node.title,
         state: sync_scalars::state(node.state)?,
@@ -493,6 +539,8 @@ fn sync_fields(node: SyncNode) -> Result<PullRequestFields> {
     })
 }
 
+// see NGG-339: reviewRequests wins over latestReviews, so a re-request after a
+// submitted review reads as outstanding rather than as the stale verdict.
 fn collect_reviewers(
     latest: Option<Page<Latest>>,
     requested: Option<Page<Requested>>,
@@ -504,18 +552,22 @@ fn collect_reviewers(
     let mut latest_authors = BTreeSet::new();
     for review in Page::bounded(latest, "latestReviews", MAX_SYNC_REVIEWERS)? {
         if let Some(author) = review.author {
+            let state = review.state?;
             let login = wire::bounded_text(&author.login, "login")?;
             let avatar_url = bounded_avatar(author.avatar_url)?;
             if !latest_authors.insert(login.clone()) {
                 return Err(wire::rejected("latestReviews.author"));
             }
-            merged.insert((PullRequestReviewerKind::User, login), (avatar_url, review.state));
+            merged.insert((PullRequestReviewerKind::User, login), (avatar_url, state));
         }
     }
     for request in Page::bounded(requested, "reviewRequests", MAX_SYNC_REVIEWERS)? {
+        let RequestedKind::Known(kind) = request.kind else {
+            return Err(wire::rejected(REVIEWER_KIND_FIELD));
+        };
         let login = wire::bounded_text(&request.login, "login")?;
         merged.insert(
-            (request.kind, login),
+            (kind, login),
             (bounded_avatar(request.avatar_url)?, PullRequestReviewerState::Requested),
         );
     }

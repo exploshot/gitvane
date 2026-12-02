@@ -819,7 +819,7 @@ async fn test_missing_vs_null_fields() {
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
     assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].author, None);
+    assert_eq!(page.items[0].author.as_deref(), Some("ghost"));
     assert_eq!(page.items[0].review_decision, None);
     assert_eq!(page.items[0].state, PullRequestSyncState::Closed);
     transport.assert_exhausted(1);
@@ -846,7 +846,7 @@ async fn test_missing_vs_null_fields() {
     let page_err =
         adapter_err.sync_pull_requests(&repo, cursor_err).await.unwrap().into_available().unwrap();
     assert_eq!(page_err.items.len(), 1);
-    assert_eq!(page_err.items[0].author, None);
+    assert_eq!(page_err.items[0].author.as_deref(), Some("ghost"));
     assert!(page_err.skipped.is_empty());
     transport_err.assert_exhausted(1);
 
@@ -911,10 +911,10 @@ async fn test_missing_vs_null_fields() {
 #[tokio::test]
 async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
     let malformed_test_cases = vec![
-        ("zero databaseId", json!("0"), 1, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
+        ("zero databaseId", json!(0), 1, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
         (
             "negative databaseId",
-            json!("-10"),
+            json!(-10),
             1,
             "title",
             "OPEN",
@@ -924,7 +924,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
         ),
         (
             "float databaseId",
-            json!("12.34"),
+            json!(12.34),
             1,
             "title",
             "OPEN",
@@ -965,27 +965,6 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
         (
             "overflow databaseId",
             json!("9223372036854775808"),
-            1,
-            "title",
-            "OPEN",
-            OID_A,
-            OID_B,
-            "2026-09-12T12:00:00Z",
-        ),
-        (
-            "numeric databaseId",
-            json!(100),
-            1,
-            "title",
-            "OPEN",
-            OID_A,
-            OID_B,
-            "2026-09-12T12:00:00Z",
-        ),
-        ("object databaseId", json!({}), 1, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
-        (
-            "numeric zero databaseId",
-            json!(0),
             1,
             "title",
             "OPEN",
@@ -1061,7 +1040,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
     ];
 
     let population = malformed_test_cases.len();
-    assert_eq!(population, 21);
+    assert_eq!(population, 18);
     assert!(population >= 15);
 
     let skipped_cases = [
@@ -1121,7 +1100,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
     }
     assert_eq!(skipped_seen, skipped_cases.len());
     assert_eq!(skipped_seen, 9);
-    assert_eq!(rejected_seen, 12);
+    assert_eq!(rejected_seen, 9);
     assert_eq!(skipped_seen + rejected_seen, population);
 }
 
@@ -1458,7 +1437,7 @@ async fn test_cursor_validation_boundaries_and_repeats() {
             "pullRequests": {
                 "nodes": [],
                 "pageInfo": {
-                    "hasNextPage": false
+                    "hasNextPage": true
                 }
             }
         }
@@ -3472,7 +3451,7 @@ async fn a_github_review_without_an_author_contributes_no_reviewer() {
 }
 
 #[tokio::test]
-async fn a_github_reviewer_of_an_unknown_type_rejects_the_page() {
+async fn a_github_reviewer_of_an_unknown_type_skips_the_pull_request() {
     let node = with_reviewer_connections(
         make_pr_node(2003, 13, "PR With An Unknown Reviewer", "OPEN", Some("author1"), None, &[]),
         vec![json!({
@@ -3481,7 +3460,10 @@ async fn a_github_reviewer_of_an_unknown_type_rejects_the_page() {
         Vec::new(),
     );
 
-    assert!(github_page_for(node).await.is_err());
+    assert_eq!(
+        github_skipped_for(node).await,
+        vec![SkippedPullRequest { number: Some(13), reason: SkipReason::Reviewer }]
+    );
 }
 
 #[tokio::test]

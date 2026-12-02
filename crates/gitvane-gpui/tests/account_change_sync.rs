@@ -71,12 +71,18 @@ fn json_response(status: StatusCode, body: &Value) -> HttpResponse {
 
 fn pull_request_node() -> Value {
     json!({
-        "fullDatabaseId": 1,
+        "fullDatabaseId": "1",
         "number": PULL_REQUEST_NUMBER,
         "title": PULL_REQUEST_TITLE,
         "state": "OPEN",
         "headRefOid": HEAD_OID,
         "baseRefOid": BASE_OID,
+        "isDraft": false,
+        "body": "",
+        "changedFiles": 0,
+        "headRefName": "feature",
+        "baseRefName": "main",
+        "createdAt": "2026-09-12T11:00:00Z",
         "author": { "login": LOGIN },
         "reviewDecision": null,
         "updatedAt": "2026-09-12T12:00:00Z",
@@ -95,7 +101,6 @@ fn pull_request_node() -> Value {
 fn inbox_node() -> Value {
     let mut node = pull_request_node();
     node["__typename"] = json!("PullRequest");
-    node["isDraft"] = json!(false);
     node["repository"] = json!({ "databaseId": REPOSITORY_ID, "nameWithOwner": "octo/widgets", "isArchived": false });
     node
 }

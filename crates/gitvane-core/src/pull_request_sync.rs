@@ -251,7 +251,7 @@ pub trait PullRequestPageSource: Send + Sync {
         Ok(())
     }
 
-    fn newly_degraded_page_size(&self) -> Option<usize> {
+    fn degraded_page_size(&self) -> Option<usize> {
         None
     }
 }

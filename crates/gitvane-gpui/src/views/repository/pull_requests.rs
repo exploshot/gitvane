@@ -453,7 +453,10 @@ impl RepositoryView {
                 }
                 Err(error) => {
                     view.repository_pull_requests.record_sync(true);
-                    view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx)
+                    view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx);
+                    if view.subview == RepositorySubview::PullRequests {
+                        view.load_repository_pull_requests(false, cx);
+                    }
                 }
             }
             if let Some(repository) = resync {
@@ -483,7 +486,7 @@ impl RepositoryView {
                 view.repository_pull_requests.apply_sync_refresh(generation, &page, now)
             });
             if let Err(error) = applied
-                && view.repository_pull_requests.first_sync_refresh_failure()
+                && view.repository_pull_requests.first_sync_refresh_failure(generation)
             {
                 view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
             }

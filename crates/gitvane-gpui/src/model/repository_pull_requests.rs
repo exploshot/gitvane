@@ -866,8 +866,8 @@ impl RepositoryPullRequestsModel {
         }
     }
 
-    pub fn first_sync_refresh_failure(&mut self) -> bool {
-        !std::mem::replace(&mut self.sync_refresh_failed, true)
+    pub fn first_sync_refresh_failure(&mut self, generation: u64) -> bool {
+        self.gate.admits(generation) && !std::mem::replace(&mut self.sync_refresh_failed, true)
     }
 
     pub fn apply_sync_refresh(
@@ -884,9 +884,14 @@ impl RepositoryPullRequestsModel {
         let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
         let teams = known_teams(&self.viewer_teams, &repository.connection_id);
         let origin = Self::avatar_origin(&self.provider_kinds, repository);
+        let rows = page
+            .items
+            .iter()
+            .map(|item| linked_row(item, repository, viewer, teams, &origin, now_seconds))
+            .collect::<Result<Vec<_>>>()?;
+        let (targets, bases) = preview_inputs(&page.items)?;
         let mut fresh = Vec::new();
-        for item in &page.items {
-            let row = linked_row(item, repository, viewer, teams, &origin, now_seconds)?;
+        for (item, row) in page.items.iter().zip(rows) {
             match view.rows.iter().position(|held| i32::try_from(held.number) == Ok(item.number)) {
                 Some(index) => view.rows[index] = row,
                 None => fresh.push(row),
@@ -894,7 +899,6 @@ impl RepositoryPullRequestsModel {
         }
         view.rows.splice(0..0, fresh);
         view.freshness = freshness_view(&page.freshness);
-        let (targets, bases) = preview_inputs(&page.items)?;
         self.preview.extend_targets(targets);
         self.comparison.bases.extend(bases);
         self.refresh_counts();

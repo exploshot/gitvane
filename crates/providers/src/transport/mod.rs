@@ -87,6 +87,7 @@ const CACHED_GITHUB_PULLS: usize = 3;
 pub const MAX_CACHED_GITHUB_FILE_PAGES: usize = CACHED_GITHUB_PULLS
     * crate::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING.div_ceil(DEFAULT_PAGE_SIZE as usize);
 const MAX_CACHED_GITHUB_FILE_PAGE_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_CACHED_SYNC_PAGES: usize = 8;
 const POISONED_FILE_PAGE_CACHE: &str = "provider file page cache is unavailable";
 const GITHUB_PERMIT_CLOSED: &str = "provider request concurrency limiter is closed";
 const POISONED_GITHUB_LIMITERS: &str = "provider request concurrency limiters are unavailable";
@@ -752,13 +753,35 @@ pub struct ApiClient {
     validators: Arc<ValidatorCache>,
     credential_source: CredentialSource,
     github_requests: Arc<Semaphore>,
-    file_pages: Mutex<BoundedFifoMap<CachedFilePage>>,
+    file_pages: Mutex<BoundedFifoMap<CachedValidatedPage>>,
+    sync_pages: Mutex<BoundedFifoMap<CachedValidatedPage>>,
 }
 
 #[derive(Clone)]
-struct CachedFilePage {
+struct CachedValidatedPage {
     validator: CachedValidator,
     response: HttpResponse,
+}
+
+pub(crate) enum ValidatedPage {
+    Unchanged(Page<Value>),
+    Fresh(Page<Value>),
+}
+
+impl ValidatedPage {
+    pub(crate) fn into_page(self) -> Page<Value> {
+        match self {
+            Self::Unchanged(page) | Self::Fresh(page) => page,
+        }
+    }
+}
+
+fn accept_any_page(_: &Page<Value>) -> Result<()> {
+    Ok(())
+}
+
+fn accept_github_file_page(page: &Page<Value>) -> Result<()> {
+    page.items.iter().try_for_each(|item| crate::github::parse_changed_file(item).map(drop))
 }
 
 fn github_requests_for(scope: &AccountScope) -> Result<Arc<Semaphore>> {
@@ -791,6 +814,7 @@ impl ApiClient {
             credential_source: CredentialSource::Stored,
             github_requests,
             file_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
+            sync_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_SYNC_PAGES)?),
         })
     }
 
@@ -1182,13 +1206,32 @@ impl ApiClient {
         url: &Url,
         visited_pages: BTreeSet<u32>,
     ) -> Result<Page<Value>> {
+        self.validated_page(&self.file_pages, endpoint, url, visited_pages, accept_github_file_page)
+            .await
+            .map(ValidatedPage::into_page)
+    }
+
+    pub(crate) async fn sync_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+    ) -> Result<ValidatedPage> {
+        let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
+        self.validated_page(&self.sync_pages, &endpoint, &url, visited_pages, accept_any_page).await
+    }
+
+    async fn validated_page(
+        &self,
+        cache: &Mutex<BoundedFifoMap<CachedValidatedPage>>,
+        endpoint: &Url,
+        url: &Url,
+        visited_pages: BTreeSet<u32>,
+        accept: fn(&Page<Value>) -> Result<()>,
+    ) -> Result<ValidatedPage> {
         let key = RequestKey::for_url(url)?;
-        let cached = self
-            .file_pages
-            .lock()
-            .map_err(|_| invalid(POISONED_FILE_PAGE_CACHE))?
-            .get(key.as_str())
-            .cloned();
+        let cached =
+            cache.lock().map_err(|_| invalid(POISONED_FILE_PAGE_CACHE))?.get(key.as_str()).cloned();
         let conditional = match &cached {
             Some(page) => page.validator.request_headers()?,
             None => HeaderMap::new(),
@@ -1221,30 +1264,31 @@ impl ApiClient {
                     response.headers.append(name, value.clone());
                 }
             }
-            return self.page_from_response(endpoint, url, &response, None, visited_pages);
+            return self
+                .page_from_response(endpoint, url, &response, None, visited_pages)
+                .map(ValidatedPage::Unchanged);
         }
         let response = attempted.response;
         let page = self.page_from_response(endpoint, url, &response, None, visited_pages)?;
-        for item in &page.items {
-            crate::github::parse_changed_file(item)?;
-        }
+        accept(&page)?;
         if response.status.is_success() {
             let validator = if response.body.len() <= MAX_CACHED_GITHUB_FILE_PAGE_BYTES {
                 CachedValidator::from_headers(&response.headers, self.clock.unix_seconds()?)
             } else {
                 None
             };
-            let mut pages =
-                self.file_pages.lock().map_err(|_| invalid(POISONED_FILE_PAGE_CACHE))?;
+            let mut pages = cache.lock().map_err(|_| invalid(POISONED_FILE_PAGE_CACHE))?;
             match validator {
-                Some(validator) => pages
-                    .insert(key.as_str(), CachedFilePage { validator, response: response.clone() }),
+                Some(validator) => pages.insert(
+                    key.as_str(),
+                    CachedValidatedPage { validator, response: response.clone() },
+                ),
                 None => {
                     pages.remove(key.as_str());
                 }
             }
         }
-        Ok(page)
+        Ok(ValidatedPage::Fresh(page))
     }
 
     // see NGG-359: a 403 without rate-limit signals is an unauthorized scope.
@@ -1628,7 +1672,11 @@ impl ApiClient {
                     self.scope().instance().kind(),
                     &self.clock.now()?,
                     || self.response_reset_at(&attempted.response.headers),
-                )?;
+                )
+                .map_err(|error| GraphQlFailure {
+                    exhausted_on: envelope_exhaustion(&value),
+                    error,
+                })?;
                 Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
             }
         }
@@ -2418,6 +2466,15 @@ fn insert_graphql_signal(values: &mut Vec<String>, value: String) {
     if !values.contains(&value) {
         values.push(value);
     }
+}
+
+fn envelope_exhaustion(value: &Value) -> Option<ConnectionFailure> {
+    value
+        .get("errors")
+        .and_then(Value::as_array)?
+        .iter()
+        .any(|error| graphql_error_category(error) == GRAPHQL_ERROR_INTERNAL)
+        .then_some(ConnectionFailure::Timeout)
 }
 
 fn graphql_error_category(error: &Value) -> &'static str {

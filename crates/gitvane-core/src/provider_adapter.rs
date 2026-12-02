@@ -1713,7 +1713,6 @@ pub struct AdapterPageSource<'a> {
     page_error: Mutex<Option<Error>>,
     seen_checkpoints: Mutex<BTreeSet<String>>,
     page_budget: SyncPageBudget,
-    reported_page_cap: AtomicUsize,
 }
 
 pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
@@ -1745,7 +1744,6 @@ impl<'a> AdapterPageSource<'a> {
             page_error: Mutex::new(None),
             seen_checkpoints: Mutex::new(BTreeSet::new()),
             page_budget: SyncPageBudget::unbounded(),
-            reported_page_cap: AtomicUsize::new(usize::MAX),
         }
     }
 }
@@ -1768,10 +1766,9 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
         Ok(())
     }
 
-    fn newly_degraded_page_size(&self) -> Option<usize> {
+    fn degraded_page_size(&self) -> Option<usize> {
         let cap = self.page_budget.cap();
-        let previous = self.reported_page_cap.swap(cap, Ordering::SeqCst);
-        (previous == usize::MAX && cap != usize::MAX).then_some(cap)
+        (cap != usize::MAX).then_some(cap)
     }
 
     fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {
@@ -2040,6 +2037,12 @@ impl<'a, S: PullRequestPageSource> CountingPageSource<'a, S> {
         }
     }
 
+    fn report_degradation(&self) {
+        if let Some(page_size) = self.inner.degraded_page_size() {
+            self.deliver(SyncProgress::PageDegraded { page_size });
+        }
+    }
+
     fn totals(&self) -> (usize, usize) {
         (self.pages_walked.load(Ordering::SeqCst), self.skipped.load(Ordering::SeqCst))
     }
@@ -2075,9 +2078,6 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, 
     }
 
     fn page_ingested(&self) {
-        if let Some(page_size) = self.inner.newly_degraded_page_size() {
-            self.deliver(SyncProgress::PageDegraded { page_size });
-        }
         self.deliver(SyncProgress::PageIngested);
     }
 }
@@ -2131,7 +2131,9 @@ pub async fn sync_pull_requests_with_progress<S: PullRequestPageSource, T: TeamM
         refresh_viewer_teams(store, &scope.provider_account_id, teams, clock.unix_seconds()?)
             .await?;
     let counting = CountingPageSource::new(source, progress);
-    let state = pull_request_sync::sync_pull_requests(store, scope, &counting, clock).await?;
+    let synced = pull_request_sync::sync_pull_requests(store, scope, &counting, clock).await;
+    counting.report_degradation();
+    let state = synced?;
     let (pages_walked, skipped) = counting.totals();
     Ok(sync_pull_requests_impl(scope, &state, pages_walked, skipped, team_membership))
 }

@@ -423,14 +423,12 @@ pub fn pr_view_bar(
     let chips = model.view_chips();
     let counts: Vec<Option<String>> = chips.iter().map(|chip| chip.count.clone()).collect();
     let tabs = filter_tabs(
-        0..chips.len(),
-        |index| chips[index].active,
+        chips.iter(),
+        |chip| chip.active,
         repo_pr_view_id,
-        |index| chips[index].name.clone(),
+        |chip| chip.name.clone(),
         on_action,
-        |index| {
-            RepositoryPullRequestsAction::SelectView(chips[index].query.clone(), chips[index].scope)
-        },
+        |chip| RepositoryPullRequestsAction::SelectView(chip.query.clone(), chip.scope),
         &counts,
     );
     let bar = h_flex().flex_wrap().items_center().gap_2().children(
@@ -443,12 +441,12 @@ pub fn pr_view_bar(
                     action_click(on_action, RepositoryPullRequestsAction::RemoveView(id)),
                 )
             });
-            tab.children(chip.teams_unknown.then(|| {
+            let tab = tab.children(chip.teams_unknown.then(|| {
                 muted_text(copy::PR_VIEW_TEAMS_UNKNOWN_MARK)
                     .id(repo_pr_view_teams_unknown_id(index))
                     .hint(copy::PR_VIEW_TEAMS_UNKNOWN_HINT)
-            }))
-            .children(remove)
+            }));
+            h_flex().gap_1().child(tab).children(remove)
         }),
     );
     let save = text_action(

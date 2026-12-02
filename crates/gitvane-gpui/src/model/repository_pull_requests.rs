@@ -99,6 +99,19 @@ fn loaded_state_views<'a>(
         .collect()
 }
 
+fn segment_counts(
+    loaded: &[(PullRequestStateFilter, &LinkedView)],
+    query: &PrListQuery,
+) -> StateCounts {
+    let segment_query = query.without_state();
+    PullRequestStateFilter::ORDERED.map(|option| {
+        loaded.iter().find(|(state, _)| *state == option).map(|(_, source)| {
+            let count = source.rows.iter().filter(|row| segment_query.admits(row)).count();
+            count_text(count, source.has_more)
+        })
+    })
+}
+
 fn team_scope<'a>(
     stored: &'a HashMap<String, ViewerTeams>,
     repository: &ProviderRepository,
@@ -659,29 +672,22 @@ impl RepositoryPullRequestsModel {
     }
 
     fn refresh_counts(&mut self) {
-        self.recount_segments();
-        self.recount_views();
+        let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
+        self.views.recount(self.filter.state, &loaded);
+        self.set_segment_counts(segment_counts(&loaded, &self.filter.parsed));
         self.refresh_suggestions();
         self.refresh_facet();
     }
 
     fn recount_segments(&mut self) {
         let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
-        let segment_query = self.filter.parsed.without_state();
-        let segments: StateCounts = PullRequestStateFilter::ORDERED.map(|option| {
-            loaded.iter().find(|(state, _)| *state == option).map(|(_, source)| {
-                let count = source.rows.iter().filter(|row| segment_query.admits(row)).count();
-                count_text(count, source.has_more)
-            })
-        });
-        if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
-            view.counts = segments;
-        }
+        self.set_segment_counts(segment_counts(&loaded, &self.filter.parsed));
     }
 
-    fn recount_views(&mut self) {
-        let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
-        self.views.recount(self.filter.state, &loaded);
+    fn set_segment_counts(&mut self, counts: StateCounts) {
+        if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
+            view.counts = counts;
+        }
     }
 
     fn viewer_login(&self) -> Option<&str> {
@@ -726,12 +732,12 @@ impl RepositoryPullRequestsModel {
         self.views.account()
     }
 
-    pub fn apply_account_views(&mut self, loaded: Vec<AccountViews>) -> Option<Vec<String>> {
-        let connection_id = self.repository.as_ref().map(|repository| &repository.connection_id);
-        let account = connection_id.and_then(|connection_id| {
-            loaded.into_iter().find(|account| &account.connection_id == connection_id)
-        });
-        let skipped = self.views.apply(account);
+    pub fn connection_id(&self) -> Option<String> {
+        self.repository.as_ref().map(|repository| repository.connection_id.clone())
+    }
+
+    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) -> Option<Vec<String>> {
+        let skipped = self.views.apply(loaded);
         self.refresh_counts();
         skipped
     }
@@ -1145,17 +1151,7 @@ impl RepositoryPullRequestsModel {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return false;
         };
-        view.has_more
-            && !view.paging
-            && !view.loading
-            && !self.page_failed
-            && (!self.filter.parsed.narrows_beyond_state() || self.search_pages_left > 0)
-    }
-
-    pub fn begin_scroll_page(&mut self) -> Option<(u64, ProviderRepository, u32)> {
-        let next = self.begin_load_more()?;
-        self.search_pages_left = self.search_pages_left.saturating_sub(1);
-        Some(next)
+        view.has_more && !view.paging && !view.loading && !self.page_failed
     }
 
     pub fn apply_page(

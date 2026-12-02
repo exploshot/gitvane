@@ -17,9 +17,9 @@ const TEXT_KEY: &str = "";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountViews {
-    pub connection_id: String,
     pub account_id: String,
     pub views: Vec<SavedPrViewDto>,
+    pub last_sort_order: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +107,7 @@ struct CustomView {
 pub struct PrSavedViews {
     account_id: Option<String>,
     custom: Vec<CustomView>,
-    sort_orders: Vec<i32>,
+    last_sort_order: Option<i32>,
     skipped: Vec<String>,
     counts: Vec<Option<String>>,
     naming: Option<String>,
@@ -148,7 +148,7 @@ impl PrSavedViews {
         let draft = self.naming.as_deref().ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED))?;
         let name = checked_name(draft)?;
         let filter = translate(query, viewer)?;
-        let sort_order = match self.sort_orders.iter().max() {
+        let sort_order = match self.last_sort_order {
             Some(last) => last.checked_add(1).ok_or_else(|| invalid(copy::SAVED_INVALID))?,
             None => 0,
         };
@@ -158,11 +158,11 @@ impl PrSavedViews {
     pub fn apply(&mut self, loaded: Option<AccountViews>) -> Option<Vec<String>> {
         let mut custom = Vec::new();
         let mut skipped = Vec::new();
-        let (account_id, views) = match loaded {
-            Some(account) => (Some(account.account_id), account.views),
-            None => (None, Vec::new()),
+        let (account_id, views, last_sort_order) = match loaded {
+            Some(account) => (Some(account.account_id), account.views, account.last_sort_order),
+            None => (None, Vec::new(), None),
         };
-        self.sort_orders = views.iter().map(|view| view.sort_order).collect();
+        self.last_sort_order = last_sort_order;
         for view in views {
             match render(&view.filter) {
                 Some(query) => custom.push(CustomView { id: view.id, name: view.name, query }),

@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::time::SystemTime;
 
 use gitvane_core::pull_request_sync::SyncProgress;
-use gitvane_core::repository_pull_requests::FIRST_PAGE;
+use gitvane_core::repository_pull_requests::{FIRST_PAGE, RepositoryPullRequests};
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement, Styled, WeakEntity, Window,
@@ -224,10 +224,17 @@ impl RepositoryView {
             runtime.repository_pull_requests(path.clone(), Some(state.query_state()))
         });
         let accounts = self.runtime.provider_accounts();
-        let views = self.runtime.pr_views();
         let teams = self.runtime.viewer_teams();
+        let runtime = self.runtime.clone();
         let work = async move {
-            Ok((loading.await?, accounts.await, now_seconds()?, views.await, teams.await))
+            let loaded = loading.await?;
+            let views = match &loaded {
+                RepositoryPullRequests::Linked(linked) => {
+                    runtime.pr_views(linked.repository.connection_id.clone()).await
+                }
+                _ => Ok(None),
+            };
+            Ok((loaded, accounts.await, now_seconds()?, views, teams.await))
         };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(loaded, accounts, now, views, teams)| {
@@ -279,7 +286,7 @@ impl RepositoryView {
 
     fn apply_pull_request_views(
         &mut self,
-        outcome: Result<Vec<AccountViews>>,
+        outcome: Result<Option<AccountViews>>,
         cx: &mut Context<Self>,
     ) {
         match outcome {
@@ -293,7 +300,10 @@ impl RepositoryView {
     }
 
     fn reload_pull_request_views(&mut self, cx: &mut Context<Self>) {
-        let loading = self.runtime.pr_views();
+        let Some(connection_id) = self.repository_pull_requests.connection_id() else {
+            return;
+        };
+        let loading = self.runtime.pr_views(connection_id);
         self.spawn_tracked(copy::JOB_LOADING_SAVED, loading, cx, |view, outcome, cx| {
             view.apply_pull_request_views(outcome, cx);
         });
@@ -377,7 +387,7 @@ impl RepositoryView {
         if !near_end(total, window.end, viewport) {
             return;
         }
-        if let Some(next) = self.repository_pull_requests.begin_scroll_page() {
+        if let Some(next) = self.repository_pull_requests.begin_load_more() {
             self.spawn_repository_pull_requests_page(next, cx);
         }
     }

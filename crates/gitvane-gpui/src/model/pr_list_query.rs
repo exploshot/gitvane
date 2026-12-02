@@ -108,7 +108,7 @@ pub enum CiBucket {
 }
 
 impl Vocabulary for CiBucket {
-    const ALL: &'static [Self] = &[Self::Success, Self::Failure, Self::Pending];
+    const ALL: &'static [Self] = &[Self::Failure, Self::Success, Self::Pending];
 
     fn value(self) -> &'static str {
         match self {
@@ -1069,10 +1069,13 @@ fn appendable(name: &str, value: &str) -> bool {
         && format!("{name}{KEY_SEPARATOR}{}", quoted(value)).chars().count() <= MAX_TOKEN_CHARS
 }
 
-fn append_token(input: &str, name: &str, value: &str) -> String {
+fn append_token(input: &str, name: &str, value: &str) -> Option<String> {
     let head = input.trim_end();
     let separator = if head.is_empty() { "" } else { TEXT_SEPARATOR };
-    format!("{head}{separator}{name}{KEY_SEPARATOR}{}", quoted(value))
+    let token = format!("{name}{KEY_SEPARATOR}{}", quoted(value));
+    let appended = format!("{head}{separator}{token}");
+    let tail = appended.len() - token.len()..appended.len();
+    (token_spans(&appended).last() == Some(&tail)).then_some(appended)
 }
 
 fn value_label(key: TermKey, value: &str) -> String {
@@ -1235,11 +1238,11 @@ impl PrListQuery {
             for term in sorts.rev() {
                 applied = splice_token(&applied, term.span.clone(), "")?.query;
             }
-            return Some(if value == PrListSort::default().value() {
-                applied
+            return if value == PrListSort::default().value() {
+                Some(applied)
             } else {
                 append_token(&applied, option.name, value)
-            });
+            };
         }
         let mut holders: Vec<&QueryTerm> = self.holders(option, value, false).collect();
         let selecting = holders.is_empty();
@@ -1252,7 +1255,7 @@ impl PrListQuery {
         for term in holders.into_iter().rev() {
             applied = without_value(&applied, term, value)?;
         }
-        Some(if selecting { append_token(&applied, option.name, value) } else { applied })
+        if selecting { append_token(&applied, option.name, value) } else { Some(applied) }
     }
 }
 

@@ -1,70 +1,55 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, KeyDownEvent, SharedString, div};
+use gpui::{Div, ElementId, KeyDownEvent, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, text_input,
 };
 use crate::element_ids::KEY_ESCAPE;
-use crate::theme;
 use gpui_base::v_flex;
 
-pub struct DraftEditorIds {
+pub struct DraftEditor<'a, A> {
     pub field: ElementId,
-    pub save: ElementId,
-    pub cancel: ElementId,
-}
-
-pub struct DraftEditorCopy {
+    pub save_id: ElementId,
+    pub cancel_id: ElementId,
     pub placeholder: &'static str,
-    pub save: &'static str,
-    pub cancel: &'static str,
-}
-
-pub struct DraftEditorState<'a> {
+    pub save_label: &'static str,
+    pub cancel_label: &'static str,
     pub buffer: &'a str,
+    pub height_px: f32,
     pub blocked: Option<&'static str>,
     pub busy: bool,
-}
-
-pub struct DraftEditorActions<A> {
     pub type_text: fn(String) -> A,
     pub save: A,
     pub cancel: A,
-}
-
-pub struct DraftEditor<'a, A> {
-    pub ids: DraftEditorIds,
-    pub copy: DraftEditorCopy,
-    pub state: DraftEditorState<'a>,
-    pub actions: DraftEditorActions<A>,
 }
 
 pub fn draft_editor<A: Clone + 'static>(
     editor: DraftEditor<'_, A>,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    let DraftEditor { ids, copy, state, actions } = editor;
     let dismiss = std::rc::Rc::clone(on_action);
-    let dismissal = actions.cancel.clone();
+    let dismissal = editor.cancel.clone();
+    let busy = editor.busy;
     v_flex()
         .gap_2()
         .on_key_down(move |event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ESCAPE {
+            if event.keystroke.key == KEY_ESCAPE && !busy {
                 dismiss(dismissal.clone(), cx);
+                cx.stop_propagation();
             }
         })
         .child(
             text_input(
-                ids.field,
-                state.buffer,
-                copy.placeholder,
-                edit_action(on_action, actions.type_text),
+                editor.field,
+                editor.buffer,
+                editor.placeholder,
+                edit_action(on_action, editor.type_text),
             )
-            .multiline(theme::REVIEW_PENDING_EDIT_HEIGHT_PX)
+            .multiline(editor.height_px)
             .tab_navigates()
             .autofocus(true)
-            .readonly(state.busy)
-            .invalid(state.blocked.is_some()),
+            .readonly(busy)
+            .invalid(editor.blocked.is_some()),
         )
         .child(
             div()
@@ -73,19 +58,19 @@ pub fn draft_editor<A: Clone + 'static>(
                 .child(
                     button(
                         ButtonKind::Primary,
-                        ids.save,
-                        SharedString::from(copy.save),
-                        state.blocked.is_none() && !state.busy,
-                        action_click(on_action, actions.save),
+                        editor.save_id,
+                        editor.save_label,
+                        editor.blocked.is_none() && !busy,
+                        action_click(on_action, editor.save),
                     )
-                    .when_some(state.blocked, |save, reason| save.hint(reason)),
+                    .when_some(editor.blocked.filter(|_| !busy), |save, reason| save.hint(reason)),
                 )
                 .child(button(
                     ButtonKind::Secondary,
-                    ids.cancel,
-                    SharedString::from(copy.cancel),
-                    !state.busy,
-                    action_click(on_action, actions.cancel),
+                    editor.cancel_id,
+                    editor.cancel_label,
+                    !busy,
+                    action_click(on_action, editor.cancel),
                 )),
         )
 }

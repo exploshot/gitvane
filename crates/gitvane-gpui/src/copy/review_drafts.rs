@@ -42,6 +42,7 @@ pub fn review_pending_location<T: std::fmt::Display + PartialOrd>(
     first: T,
     last: T,
 ) -> String {
+    let (first, last) = if first <= last { (first, last) } else { (last, first) };
     if first < last {
         format!("{path} {}", diff_thread_range(first, last))
     } else {

@@ -1,5 +1,5 @@
 use gpui::SharedString;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::DiffSide;
 use shared_types::provider::{ProviderRepository, ProviderReviewSubmit};
 use shared_types::review_draft_ipc::{
@@ -116,6 +116,12 @@ pub struct DraftSubmit {
 pub enum ComposerSurface {
     Dialog,
     Diff,
+}
+
+#[derive(Debug, Default)]
+pub struct DraftMarks {
+    pub anchors: Vec<ThreadAnchor>,
+    pub rejected: Vec<Error>,
 }
 
 #[derive(Debug)]
@@ -257,8 +263,8 @@ impl ReviewDrafts {
             .map(|comment| PendingRow {
                 location: copy::review_pending_location(
                     &comment.path,
-                    comment.line_start.min(comment.line_end),
-                    comment.line_start.max(comment.line_end),
+                    comment.line_start,
+                    comment.line_end,
                 ),
                 body: comment.body.clone(),
                 stale: comment.anchor_state == AnchorStateDto::Stale,
@@ -426,15 +432,18 @@ impl ReviewDrafts {
         self.composer().filter(|composer| composer.surface == ComposerSurface::Diff)
     }
 
-    pub fn draft_marks(&self) -> Result<Vec<ThreadAnchor>> {
-        self.draft
-            .iter()
-            .flat_map(|draft| draft.comments.iter())
-            .filter(|comment| comment.line_start != comment.line_end)
-            .map(|comment| {
-                draft_anchor(&comment.path, comment.side, comment.line_start, comment.line_end)
-            })
-            .collect()
+    pub fn draft_marks(&self) -> DraftMarks {
+        let mut marks = DraftMarks::default();
+        let ranged = self.draft.iter().flat_map(|draft| draft.comments.iter()).filter(|comment| {
+            comment.line_start != comment.line_end && comment.anchor_state != AnchorStateDto::Stale
+        });
+        for comment in ranged {
+            match draft_anchor(&comment.path, comment.side, comment.line_start, comment.line_end) {
+                Ok(anchor) => marks.anchors.push(anchor),
+                Err(error) => marks.rejected.push(error),
+            }
+        }
+        marks
     }
 
     pub fn composer_mut(&mut self) -> Option<&mut DraftComposer> {

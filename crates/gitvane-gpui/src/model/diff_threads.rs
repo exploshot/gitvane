@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use shared_types::{DiffFile, DiffSide};
@@ -18,7 +18,7 @@ pub struct ThreadBlock {
     pub view: ThreadDisplay,
 }
 
-type LineKey = (usize, bool, u32);
+pub type LineKey = (usize, bool, u32);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Spot {
@@ -96,6 +96,31 @@ fn spot_of(
         }
     };
     Some((file, spot))
+}
+
+pub fn marked_lines(
+    rows: &[DiffRow],
+    files: &[DiffFile],
+    marks: &[ThreadAnchor],
+) -> HashSet<LineKey> {
+    let index = line_index(rows);
+    let ranges: Vec<_> = marks
+        .iter()
+        .filter_map(|anchor| match (file_of(files, anchor), anchor.slot) {
+            (Some(file), ThreadSlot::Line { side, first, line }) => {
+                Some((file, side == DiffSide::Old, first..=line))
+            }
+            _ => None,
+        })
+        .collect();
+    index
+        .into_keys()
+        .filter(|(file, old, number)| {
+            ranges.iter().any(|(mark_file, mark_old, span)| {
+                mark_file == file && mark_old == old && span.contains(number)
+            })
+        })
+        .collect()
 }
 
 fn place_threads(

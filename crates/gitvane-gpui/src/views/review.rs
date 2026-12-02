@@ -9,10 +9,11 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
     ScrollHandle, SharedString, WeakEntity, Window, point, px,
 };
+use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
 use crate::atoms::{
-    SearchInput, action_click, flow_width_px, jump_to_row, keep_top, split_pane_handle,
+    SearchInput, action_click, flow_width_px, jump_to_row, keep_top, muted_text, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -33,9 +34,8 @@ use crate::model::{
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
-    CardReview, DraftEditor, DraftEditorActions, DraftEditorCopy, DraftEditorIds, DraftEditorState,
-    GapAction, ThreadAction, ThreadIntent, draft_editor, hovercard_host, keyed_hover,
-    preview_runtime_hovercard,
+    CardReview, DraftEditor, GapAction, ThreadAction, ThreadIntent, draft_editor, hovercard_host,
+    keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
@@ -317,7 +317,10 @@ impl ReviewView {
             move |view, outcome, cx| match outcome {
                 Ok(snapshot) => {
                     view.drafts.apply(generation, snapshot);
-                    view.drafts_changed(cx);
+                    view.drafts_changed();
+                    if let Some(error) = view.drafts.draft_marks().rejected.first() {
+                        view.report(copy::REVIEW_DRAFT_MARKS_FAILED, error, cx);
+                    }
                 }
                 Err(error) => {
                     if view.drafts.fail(generation) {
@@ -348,7 +351,7 @@ impl ReviewView {
                 let target = self.model.diff_mut().activate_range(anchor);
                 self.compose(target, ComposerSurface::Diff, cx);
             }
-            RangeGesture::Clear => self.cancel_draft_composer(cx),
+            RangeGesture::Clear => self.cancel_draft_composer(),
         }
         cx.notify();
     }
@@ -386,7 +389,7 @@ impl ReviewView {
         if let Some(target) = target.filter(|_| self.drafts.can_comment()) {
             self.drafts.compose(target, surface);
             self.model.form_mut().close();
-            self.drafts_changed(cx);
+            self.drafts_changed();
         }
         cx.notify();
     }
@@ -442,7 +445,7 @@ impl ReviewView {
                 }
                 Err(error) => view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
             }
-            view.drafts_changed(cx);
+            view.drafts_changed();
             view.reload_drafts_if_pending(cx);
         });
     }
@@ -460,7 +463,7 @@ impl ReviewView {
                 if let Err(error) = view.drafts.finish_delete(&id, outcome) {
                     view.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx);
                 }
-                view.drafts_changed(cx);
+                view.drafts_changed();
                 view.reload_drafts_if_pending(cx);
             },
         );
@@ -503,23 +506,20 @@ impl ReviewView {
         );
     }
 
-    fn drafts_changed(&mut self, cx: &mut Context<Self>) {
+    fn drafts_changed(&mut self) {
         let optional = self.drafts.count() > 0;
         self.model.form_mut().set_summary_optional(optional);
-        match self.drafts.draft_marks() {
-            Ok(marks) => self.model.diff_mut().set_draft_marks(marks),
-            Err(error) => self.report(copy::REVIEW_DRAFT_MARKS_FAILED, &error, cx),
-        }
+        self.model.diff_mut().set_draft_marks(self.drafts.draft_marks().anchors);
         let anchor = self.drafts.diff_composer().map(DraftComposer::anchor);
         self.model.diff_mut().set_composer(anchor);
     }
 
-    fn cancel_draft_composer(&mut self, cx: &mut Context<Self>) {
+    fn cancel_draft_composer(&mut self) {
         self.drafts.close_composer();
         if self.drafts.composer().is_none() {
             self.model.diff_mut().clear_range();
         }
-        self.drafts_changed(cx);
+        self.drafts_changed();
     }
 
     fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
@@ -1061,6 +1061,7 @@ impl ReviewView {
     }
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
+        self.cancel_draft_composer();
         self.mode = mode;
         cx.notify();
     }
@@ -1214,7 +1215,7 @@ impl ReviewView {
         if self.thread_compose.is_some() {
             self.cancel_thread_compose();
         } else if self.drafts.dialog_composer().is_some() {
-            self.cancel_draft_composer(cx);
+            self.cancel_draft_composer();
         } else if !self.model.form().submitting() {
             self.model.form_mut().close();
         }
@@ -1234,6 +1235,7 @@ impl ReviewView {
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.cancel_draft_composer();
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         if let Err(error) = self.model.select(index) {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
@@ -1241,6 +1243,7 @@ impl ReviewView {
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        self.cancel_draft_composer();
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         if let Err(error) = self.model.step_file(delta) {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
@@ -1850,7 +1853,7 @@ impl ReviewView {
 
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
-            self.model.diff_mut().release_range();
+            self.model.diff_mut().abandon_range();
         }
         let Some(drag) = self.drag else {
             return;
@@ -1913,8 +1916,8 @@ impl ReviewView {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
                     && self.model.verdict_block(verdict).is_none()
                 {
+                    self.cancel_draft_composer();
                     self.model.form_mut().open(verdict);
-                    self.drafts_changed(cx);
                 }
             }
             ReviewAction::SubmitReview => {
@@ -1974,7 +1977,7 @@ impl ReviewView {
                 self.with_check_log(|log| log.select_group(group))
             }
             ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
-            ReviewAction::CancelDraftComment => self.cancel_draft_composer(cx),
+            ReviewAction::CancelDraftComment => self.cancel_draft_composer(),
             ReviewAction::BeginDraftEdit(index) => self.drafts.begin_inline_edit(index),
             ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
             ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),
@@ -2091,6 +2094,7 @@ impl Render for ReviewView {
             let entity = entity.clone();
             Rc::new(move |_: &mut Window, cx: &mut App| {
                 entity.update(cx, |view, cx| {
+                    view.cancel_draft_composer();
                     view.model.deselect();
                     cx.notify();
                 })
@@ -2131,36 +2135,38 @@ impl Render for ReviewView {
         };
         let composer: Option<ComposerBuilder> = self.drafts.diff_composer().map(|composer| {
             let on_action = on_action.clone();
+            let title = composer.title().to_owned();
             let body = composer.body().to_owned();
             let blocked = composer.block();
             let busy = composer.saving();
             Rc::new(move || {
-                draft_editor(
-                    DraftEditor {
-                        ids: DraftEditorIds {
+                v_flex()
+                    .gap_1()
+                    .px(px(theme::PANEL_PADDING_X_PX))
+                    .child(muted_text(title.clone()))
+                    .child(draft_editor(
+                        DraftEditor {
                             field: REVIEW_COMPOSER_FIELD_ID.into(),
-                            save: REVIEW_COMPOSER_SAVE_ID.into(),
-                            cancel: REVIEW_COMPOSER_CANCEL_ID.into(),
-                        },
-                        copy: DraftEditorCopy {
+                            save_id: REVIEW_COMPOSER_SAVE_ID.into(),
+                            cancel_id: REVIEW_COMPOSER_CANCEL_ID.into(),
                             placeholder: copy::REVIEW_DRAFT_PLACEHOLDER,
-                            save: if busy {
+                            save_label: if busy {
                                 copy::REVIEW_DRAFT_SAVING
                             } else {
                                 copy::REVIEW_DRAFT_SAVE
                             },
-                            cancel: copy::REVIEW_PENDING_EDIT_CANCEL,
-                        },
-                        state: DraftEditorState { buffer: &body, blocked, busy },
-                        actions: DraftEditorActions {
+                            cancel_label: copy::REVIEW_PENDING_EDIT_CANCEL,
+                            buffer: &body,
+                            height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
+                            blocked,
+                            busy,
                             type_text: ReviewAction::TypeBody,
                             save: ReviewAction::SaveDraftComment,
                             cancel: ReviewAction::CancelDraftComment,
                         },
-                    },
-                    &on_action,
-                )
-                .into_any_element()
+                        &on_action,
+                    ))
+                    .into_any_element()
             }) as ComposerBuilder
         });
         let diff = diff_viewer(
@@ -2169,7 +2175,8 @@ impl Render for ReviewView {
                 scroll: &self.scroll,
                 hunk_action: None,
                 line_action: None,
-                range_action: self.drafts.can_comment().then_some(&on_range),
+                range_action: (self.drafts.can_comment() && self.drafts.composer().is_none())
+                    .then_some(&on_range),
                 composer: composer.as_ref(),
                 focused: self.diff_focused,
                 on_focus: &on_focus,
@@ -2203,43 +2210,43 @@ impl Render for ReviewView {
             .map(|path| self.model.group_file(path))
             .collect();
         let form = self.model.form();
-        let dialog_props =
-            match (&self.thread_compose, self.drafts.dialog_composer(), form.verdict()) {
-                (Some(compose), _, _) => Some(ReviewSubmitDialog {
-                    title: compose.title(),
-                    placeholder: copy::THREAD_COMPOSE_PLACEHOLDER,
-                    confirm_label: compose.confirm_label(),
-                    busy_label: copy::THREAD_COMPOSE_BUSY,
-                    confirm: ReviewAction::SubmitThreadCompose,
-                    cancel: ReviewAction::CancelThreadCompose,
-                    body: compose.body(),
-                    submitting: compose.saving(),
-                    blocked: compose.block(),
-                }),
-                (None, Some(composer), _) => Some(ReviewSubmitDialog {
-                    title: composer.title(),
-                    placeholder: copy::REVIEW_DRAFT_PLACEHOLDER,
-                    confirm_label: copy::REVIEW_DRAFT_SAVE,
-                    busy_label: copy::REVIEW_DRAFT_SAVING,
-                    confirm: ReviewAction::SaveDraftComment,
-                    cancel: ReviewAction::CancelDraftComment,
-                    body: composer.body(),
-                    submitting: composer.saving(),
-                    blocked: composer.block(),
-                }),
-                (None, None, Some(verdict)) => Some(ReviewSubmitDialog {
-                    title: verdict.dialog_title(),
-                    placeholder: copy::REVIEW_BODY_PLACEHOLDER,
-                    confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
-                    busy_label: copy::REVIEW_SUBMITTING,
-                    confirm: ReviewAction::SubmitReview,
-                    cancel: ReviewAction::CancelSubmit,
-                    body: form.body(),
-                    submitting: form.submitting(),
-                    blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
-                }),
-                (None, None, None) => None,
-            };
+        let dialog_composer = self.drafts.dialog_composer();
+        let dialog_props = match (&self.thread_compose, dialog_composer, form.verdict()) {
+            (Some(compose), _, _) => Some(ReviewSubmitDialog {
+                title: compose.title(),
+                placeholder: copy::THREAD_COMPOSE_PLACEHOLDER,
+                confirm_label: compose.confirm_label(),
+                busy_label: copy::THREAD_COMPOSE_BUSY,
+                confirm: ReviewAction::SubmitThreadCompose,
+                cancel: ReviewAction::CancelThreadCompose,
+                body: compose.body(),
+                submitting: compose.saving(),
+                blocked: compose.block(),
+            }),
+            (None, Some(composer), _) => Some(ReviewSubmitDialog {
+                title: composer.title(),
+                placeholder: copy::REVIEW_DRAFT_PLACEHOLDER,
+                confirm_label: copy::REVIEW_DRAFT_SAVE,
+                busy_label: copy::REVIEW_DRAFT_SAVING,
+                confirm: ReviewAction::SaveDraftComment,
+                cancel: ReviewAction::CancelDraftComment,
+                body: composer.body(),
+                submitting: composer.saving(),
+                blocked: composer.block(),
+            }),
+            (None, None, Some(verdict)) => Some(ReviewSubmitDialog {
+                title: verdict.dialog_title(),
+                placeholder: copy::REVIEW_BODY_PLACEHOLDER,
+                confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
+                busy_label: copy::REVIEW_SUBMITTING,
+                confirm: ReviewAction::SubmitReview,
+                cancel: ReviewAction::CancelSubmit,
+                body: form.body(),
+                submitting: form.submitting(),
+                blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
+            }),
+            (None, None, None) => None,
+        };
         let dialog = dialog_props.map(|props| {
             review_submit_dialog(
                 &props,

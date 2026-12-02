@@ -29,8 +29,7 @@ use crate::model::{
     ReviewThreadsStatus, ReviewVerdict, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, DraftEditor, DraftEditorActions, DraftEditorCopy, DraftEditorIds,
-    DraftEditorState, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row,
+    CentreTabView, DraftEditor, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row,
     disabled_radio_row, draft_editor, empty_state, icon_empty_state, ownership_section,
     plain_comment_body, radio_row, thread_header,
 };
@@ -580,22 +579,19 @@ fn pending_editor(
 ) -> Div {
     draft_editor(
         DraftEditor {
-            ids: DraftEditorIds {
-                field: review_pending_field_id(index).into(),
-                save: review_pending_save_id(index).into(),
-                cancel: review_pending_cancel_id(index).into(),
-            },
-            copy: DraftEditorCopy {
-                placeholder: copy::REVIEW_PENDING_EDIT_PLACEHOLDER,
-                save: copy::REVIEW_PENDING_EDIT_SAVE,
-                cancel: copy::REVIEW_PENDING_EDIT_CANCEL,
-            },
-            state: DraftEditorState { buffer: edit.buffer, blocked: edit.blocked, busy },
-            actions: DraftEditorActions {
-                type_text: ReviewAction::TypeDraftEdit,
-                save: ReviewAction::SaveDraftComment,
-                cancel: ReviewAction::CancelDraftEdit,
-            },
+            field: review_pending_field_id(index).into(),
+            save_id: review_pending_save_id(index).into(),
+            cancel_id: review_pending_cancel_id(index).into(),
+            placeholder: copy::REVIEW_PENDING_EDIT_PLACEHOLDER,
+            save_label: copy::REVIEW_PENDING_EDIT_SAVE,
+            cancel_label: copy::REVIEW_PENDING_EDIT_CANCEL,
+            buffer: edit.buffer,
+            height_px: theme::REVIEW_PENDING_EDIT_HEIGHT_PX,
+            blocked: edit.blocked,
+            busy,
+            type_text: ReviewAction::TypeDraftEdit,
+            save: ReviewAction::SaveDraftComment,
+            cancel: ReviewAction::CancelDraftEdit,
         },
         on_action,
     )

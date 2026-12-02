@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use crate::copy;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
 use crate::model::diff_range::{RangeSelection, clamp_head, line_on, number_on};
 use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
-use crate::model::diff_threads::weave_threads;
+use crate::model::diff_threads::{LineKey, marked_lines, weave_threads};
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::{
     CommentPrompt, ConsequenceView, LoadGate, ManagementConfirmation, ReviewThread, RowHeights,
@@ -632,6 +632,7 @@ pub struct DiffModel {
     threads: Vec<Arc<ReviewThread>>,
     composer: Option<ThreadAnchor>,
     draft_marks: Vec<ThreadAnchor>,
+    marked: HashSet<LineKey>,
     thread_ui: ThreadUi,
     flow: TextFlow,
     gutter_px: Cell<f32>,
@@ -657,6 +658,7 @@ impl Default for DiffModel {
             threads: Vec::new(),
             composer: None,
             draft_marks: Vec::new(),
+            marked: HashSet::new(),
             thread_ui: ThreadUi::default(),
             flow: TextFlow::default(),
             gutter_px: Cell::new(0.0),
@@ -741,6 +743,10 @@ impl DiffModel {
         self.range = None;
     }
 
+    pub fn abandon_range(&mut self) {
+        self.range = self.range.filter(|range| !range.held());
+    }
+
     fn range_target(&self, range: RangeSelection) -> Option<CommentTarget> {
         let anchor = range.anchor();
         let (low, high) = range.bounds();
@@ -762,18 +768,16 @@ impl DiffModel {
     }
 
     pub fn draft_marked(&self, view: &DiffLineView, cell: Option<shared_types::DiffSide>) -> bool {
-        let path = self
-            .files
-            .get(view.file)
-            .and_then(|file| file.new_path.as_ref().or(file.old_path.as_ref()));
-        self.draft_marks.iter().any(|anchor| match anchor.slot {
-            ThreadSlot::Line { side, first, line } => {
-                path.is_some_and(|path| *path == anchor.path)
-                    && cell.is_none_or(|cell| cell == side)
-                    && number_on(view.origin, view.old_lineno, view.new_lineno, side)
-                        .is_some_and(|number| (first..=line).contains(&number))
-            }
-            ThreadSlot::Outdated | ThreadSlot::File => false,
+        [
+            (shared_types::DiffSide::Old, view.old_lineno),
+            (shared_types::DiffSide::New, view.new_lineno),
+        ]
+        .into_iter()
+        .filter(|(side, _)| cell.is_none_or(|cell| cell == *side))
+        .any(|(side, number)| {
+            number.is_some_and(|number| {
+                self.marked.contains(&(view.file, side == shared_types::DiffSide::Old, number))
+            })
         })
     }
 
@@ -834,6 +838,7 @@ impl DiffModel {
         self.subject = None;
         self.files.clear();
         self.set_rows(Vec::new());
+        self.refresh_marked();
         self.flow.reset_scroll();
         self.images.clear();
         self.chosen.clear();
@@ -857,6 +862,7 @@ impl DiffModel {
                 let rows = self.laid_out(&files);
                 self.set_rows(rows);
                 self.files = files;
+                self.refresh_marked();
                 self.chosen.clear();
                 self.range = None;
                 self.status = DiffStatus::Ready;
@@ -992,6 +998,11 @@ impl DiffModel {
 
     pub fn set_draft_marks(&mut self, marks: Vec<ThreadAnchor>) {
         self.draft_marks = marks;
+        self.refresh_marked();
+    }
+
+    fn refresh_marked(&mut self) {
+        self.marked = marked_lines(&self.rows, &self.files, &self.draft_marks);
     }
 
     pub fn thread_ui(&self) -> &ThreadUi {
@@ -1031,6 +1042,7 @@ impl DiffModel {
     fn reflow(&mut self) {
         let rows = self.laid_out(&self.files);
         self.set_rows(rows);
+        self.refresh_marked();
     }
 
     fn gap_mut(&mut self, file: usize, gap: usize) -> Option<&mut ContextGap> {

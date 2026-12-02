@@ -1,14 +1,12 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, App, FocusHandle, KeyDownEvent, Window, deferred, div};
+use gpui::{AnyElement, App, FocusHandle, KeyDownEvent, Window, deferred};
 
-use crate::atoms::{
-    ButtonKind, SurfaceVariant, TooltipExt, action_click, button, edit_action, section_title,
-    surface, text_input,
-};
+use crate::atoms::{SurfaceVariant, section_title, surface};
 use crate::copy;
 use crate::element_ids::{
     REVIEW_SUBMIT_BODY_ID, REVIEW_SUBMIT_CANCEL_ID, REVIEW_SUBMIT_CONFIRM_ID,
 };
+use crate::molecules::{DraftEditor, draft_editor};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{FocusTrap, modal_frame};
 use crate::theme;
@@ -33,40 +31,32 @@ pub fn review_submit_dialog(
     on_key: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     on_action: &ReviewHandler,
 ) -> AnyElement {
-    let submit_enabled = dialog.blocked.is_none() && !dialog.submitting;
-    let submit_label = if dialog.submitting { dialog.busy_label } else { dialog.confirm_label };
-    let submit = button(
-        ButtonKind::Primary,
-        REVIEW_SUBMIT_CONFIRM_ID,
-        submit_label,
-        submit_enabled,
-        action_click(on_action, dialog.confirm.clone()),
-    )
-    .debug_selector(|| REVIEW_SUBMIT_CONFIRM_ID.to_owned())
-    .when_some(dialog.blocked.filter(|_| !dialog.submitting), |button, reason| button.hint(reason));
     deferred(
         modal_frame(
-            surface(SurfaceVariant::Menu)
-                .gap_2()
-                .child(section_title(dialog.title))
-                .child(
-                    text_input(
-                        REVIEW_SUBMIT_BODY_ID,
-                        dialog.body,
-                        dialog.placeholder,
-                        edit_action(on_action, ReviewAction::TypeBody),
-                    )
-                    .multiline(theme::REVIEW_BODY_MIN_HEIGHT_PX)
-                    .tab_navigates()
-                    .autofocus(true),
-                )
-                .child(div().flex().gap_2().child(submit).child(button(
-                    ButtonKind::Secondary,
-                    REVIEW_SUBMIT_CANCEL_ID,
-                    copy::REVIEW_SUBMIT_CANCEL,
-                    !dialog.submitting,
-                    action_click(on_action, dialog.cancel.clone()),
-                ))),
+            surface(SurfaceVariant::Menu).gap_2().child(section_title(dialog.title)).child(
+                draft_editor(
+                    DraftEditor {
+                        field: REVIEW_SUBMIT_BODY_ID.into(),
+                        save_id: REVIEW_SUBMIT_CONFIRM_ID.into(),
+                        cancel_id: REVIEW_SUBMIT_CANCEL_ID.into(),
+                        placeholder: dialog.placeholder,
+                        save_label: if dialog.submitting {
+                            dialog.busy_label
+                        } else {
+                            dialog.confirm_label
+                        },
+                        cancel_label: copy::REVIEW_SUBMIT_CANCEL,
+                        buffer: dialog.body,
+                        height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
+                        blocked: dialog.blocked,
+                        busy: dialog.submitting,
+                        type_text: ReviewAction::TypeBody,
+                        save: dialog.confirm.clone(),
+                        cancel: dialog.cancel.clone(),
+                    },
+                    on_action,
+                ),
+            ),
         )
         .trap_focus(focus)
         .on_key_down(on_key),

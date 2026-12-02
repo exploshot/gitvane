@@ -200,14 +200,11 @@ fn row_slice(slice: usize, content: impl IntoElement) -> Div {
     )
 }
 
-fn thread_slice(slice: usize, block: &ThreadBlock, on_thread: Option<&ThreadAction>) -> Div {
-    let remaining = block.rows.saturating_sub(slice) as f32 * theme::DIFF_ROW_HEIGHT_PX;
+fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
+    let remaining = rows.saturating_sub(slice) as f32 * theme::DIFF_ROW_HEIGHT_PX;
     div().relative().w_full().h_full().child(
         div().absolute().top_0().left_0().right_0().h(px(remaining)).overflow_hidden().child(
-            div()
-                .relative()
-                .top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX))
-                .child(inline_thread(block, on_thread)),
+            div().relative().top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX)).child(content),
         ),
     )
 }
@@ -393,12 +390,14 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             .child(muted_text(copy::DIFF_BINARY))
             .into_any_element(),
         DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
-            thread_slice(*slice, block, props.on_thread).into_any_element()
+            block_slice(*slice, block.rows, inline_thread(block, props.on_thread))
+                .into_any_element()
         }
         DiffRow::Thread { .. } => div().into_any_element(),
         DiffRow::Composer { slice } if *slice == 0 || leads_window => match props.composer {
-            Some(build) => row_slice(
+            Some(build) => block_slice(
                 *slice,
+                theme::DIFF_COMPOSER_ROWS,
                 div()
                     .h(px(theme::DIFF_COMPOSER_ROWS as f32 * theme::DIFF_ROW_HEIGHT_PX))
                     .child(build()),

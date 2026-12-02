@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Window, div, px, rgb};
 
-use crate::atoms::{IconButtonKind, IconName, TooltipExt, icon_button};
+use crate::atoms::{IconButtonKind, IconName, TooltipExt, icon_button, ignore_click};
 use crate::copy;
 use crate::element_ids::{
     SIDEBAR_FETCH_ALL_ID, SIDEBAR_HEADER_SELECTOR, SIDEBAR_MORE_ID, SIDEBAR_NAME_ID,
@@ -13,8 +13,7 @@ use crate::theme;
 pub type HeaderClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 pub struct HeaderButton {
-    pub enabled: bool,
-    pub on_click: HeaderClick,
+    pub on_click: Option<HeaderClick>,
 }
 
 pub struct SidebarHeader<'a> {
@@ -95,13 +94,14 @@ fn header_button(
     label: &'static str,
     button: HeaderButton,
 ) -> impl IntoElement {
-    icon_button(
-        id,
-        name,
-        label,
-        IconButtonKind::Compact { enabled: button.enabled },
-        button.on_click,
-    )
+    match button.on_click {
+        Some(on_click) => {
+            icon_button(id, name, label, IconButtonKind::Compact { enabled: true }, on_click)
+        }
+        None => {
+            icon_button(id, name, label, IconButtonKind::Compact { enabled: false }, ignore_click)
+        }
+    }
 }
 
 pub fn sidebar_rail(

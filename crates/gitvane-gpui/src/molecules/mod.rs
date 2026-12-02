@@ -240,7 +240,7 @@ pub use settings_row_frame::{
     select_row, setting_row_frame, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
-pub use sidebar_header::{HeaderButton, SidebarHeader, sidebar_header, sidebar_rail};
+pub use sidebar_header::{HeaderButton, HeaderClick, SidebarHeader, sidebar_header, sidebar_rail};
 pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::{change_bar, ci_bar, stat_summary};

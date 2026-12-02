@@ -7,7 +7,7 @@ use gpui::{
     px, rgb,
 };
 
-use crate::atoms::{IconName, SurfaceVariant, ignore_click, scrolled_rows, surface, virtual_list};
+use crate::atoms::{IconName, SurfaceVariant, scrolled_rows, surface, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
@@ -19,9 +19,9 @@ use crate::model::{
     StashRowAction, sidebar_rows, stash_index, sticky_section,
 };
 use crate::molecules::{
-    BranchDropWiring, ContextRequest, HeaderButton, STASH_ROW_GROUP, SectionAction, SidebarHeader,
-    branch_drag_source, empty_state, group_heading, head_chip, ref_folder_row, ref_row,
-    remote_fetch_button, section_header, sidebar_header, sidebar_rail, stash_drop_confirm,
+    BranchDropWiring, ContextRequest, HeaderButton, HeaderClick, STASH_ROW_GROUP, SectionAction,
+    SidebarHeader, branch_drag_source, empty_state, group_heading, head_chip, ref_folder_row,
+    ref_row, remote_fetch_button, section_header, sidebar_header, sidebar_rail, stash_drop_confirm,
     stash_row_actions, stash_row_button, subtree_pull_button,
 };
 use crate::theme;
@@ -398,17 +398,16 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
 }
 
 fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
-    let reveal_button = match frame.chip {
-        Some(chip) => {
+    let reveal_button = HeaderButton {
+        on_click: frame.chip.map(|chip| -> HeaderClick {
             let select = Rc::clone(&actions.select);
             let id = chip.id.clone();
-            HeaderButton { enabled: true, on_click: Box::new(move |_, _, cx| select(&id, cx)) }
-        }
-        None => HeaderButton { enabled: false, on_click: Box::new(ignore_click) },
+            Box::new(move |_, _, cx| select(&id, cx))
+        }),
     };
     let section_button = |kind: RefSectionKind| {
         let open = Rc::clone(&actions.open_section);
-        HeaderButton { enabled: true, on_click: Box::new(move |_, _, cx| open(kind, cx)) }
+        HeaderButton { on_click: Some(Box::new(move |_, _, cx| open(kind, cx))) }
     };
     sidebar_rail(
         reveal_button,
@@ -419,10 +418,15 @@ fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
 
 fn menu_button(enabled: bool, open: &OpenHeaderMenu) -> HeaderButton {
     let open = Rc::clone(open);
-    HeaderButton { enabled, on_click: Box::new(move |event, _, cx| open(event.position(), cx)) }
+    HeaderButton {
+        on_click: enabled
+            .then(|| -> HeaderClick { Box::new(move |event, _, cx| open(event.position(), cx)) }),
+    }
 }
 
 fn header_button(enabled: bool, action: &ToggleSidebar) -> HeaderButton {
     let action = Rc::clone(action);
-    HeaderButton { enabled, on_click: Box::new(move |_, _, cx| action(cx)) }
+    HeaderButton {
+        on_click: enabled.then(|| -> HeaderClick { Box::new(move |_, _, cx| action(cx)) }),
+    }
 }

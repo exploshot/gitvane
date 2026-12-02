@@ -436,16 +436,23 @@ impl ReviewView {
             self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
         self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, |view, outcome, cx| {
             let added = view.drafts.composer().is_some();
-            match view.drafts.finish_save(outcome) {
+            let resave = match view.drafts.finish_save(outcome) {
                 Ok(()) => {
                     if added {
                         view.model.diff_mut().clear_range();
                     }
+                    view.drafts.inline_open()
                 }
-                Err(error) => view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
-            }
+                Err(error) => {
+                    view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
+                    false
+                }
+            };
             view.drafts_changed();
             view.reload_drafts_if_pending(cx);
+            if resave {
+                view.save_draft_comment(cx);
+            }
         });
     }
 
@@ -1059,7 +1066,7 @@ impl ReviewView {
             rerun_dismissal && (self.model.rerun_confirming().is_none() || self.install_confirm);
         self.thread_compose.is_none()
             && !dismiss_blocked
-            && (rerun_dismissal || !self.drafts.editing())
+            && (!self.drafts.editing() || (rerun_dismissal && self.drafts.composer().is_none()))
             && self.model.form().verdict().is_none()
             && permitted
     }

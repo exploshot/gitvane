@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use chrono::DateTime;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
@@ -31,6 +31,7 @@ use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::review_drafts::line_in;
+use crate::model::times::{epoch_seconds, relative_short};
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
@@ -364,6 +365,8 @@ pub struct ProviderReviewModel {
     checks_unavailable: bool,
     copied_branch: Option<CopiedBranch>,
     branch_copies: u64,
+    description_expanded: bool,
+    fetched_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -406,6 +409,8 @@ impl ProviderReviewModel {
             checks_unavailable: false,
             copied_branch: None,
             branch_copies: 0,
+            description_expanded: false,
+            fetched_at: None,
         }
     }
 
@@ -439,6 +444,10 @@ impl ProviderReviewModel {
 
     pub fn set_side_tab(&mut self, tab: ReviewSideTab) {
         self.side_tab = tab;
+    }
+
+    pub fn toggle_description(&mut self) {
+        self.description_expanded = !self.description_expanded;
     }
 
     fn thread_at(&self, index: usize) -> Result<&ReviewThread> {
@@ -886,6 +895,7 @@ impl ProviderReviewModel {
         self.files = detail.files.items;
         self.offered = detail.actions;
         self.request = Some(detail.request);
+        self.fetched_at = Some(epoch_seconds(SystemTime::now()));
         self.collapsed = collapsed;
         self.marks.clear();
         self.hotspots.clear();
@@ -994,6 +1004,9 @@ impl ProviderReviewModel {
             web_url: request.web_url.clone(),
             repository: self.target.full_path.clone(),
             changed_files: request.changed_files,
+            base_short: request.base_oid.as_deref().map(short_oid),
+            fetched: self.fetched_at.map(|at| relative_short(at, epoch_seconds(SystemTime::now()))),
+            description_expanded: self.description_expanded,
             copied_branch: self.copied_branch.map(|copied| copied.side),
             summary: self.target.summary.clone(),
         })
@@ -1017,6 +1030,9 @@ pub struct ReviewHeader {
     pub web_url: String,
     pub repository: String,
     pub changed_files: Option<u64>,
+    pub base_short: Option<String>,
+    pub fetched: Option<String>,
+    pub description_expanded: bool,
     pub copied_branch: Option<BranchSide>,
     pub summary: Option<Arc<ReviewSummary>>,
 }

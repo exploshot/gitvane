@@ -963,6 +963,9 @@ pub const REPO_PR_ROW_LABELS_MAX: usize = 2;
 pub const REVIEW_SUMMARY_LABELS_MAX: usize = 4;
 pub const REVIEW_SUMMARY_GAP_PX: f32 = 8.0;
 pub const REVIEW_SUMMARY_PADDING_PX: f32 = 12.0;
+pub const REVIEW_DESCRIPTION_CLAMP_PX: f32 = 128.0;
+pub const REVIEW_DESCRIPTION_FADE_PX: f32 = 44.0;
+pub const REVIEW_FADE_ANGLE_DEG: f32 = 180.0;
 pub const REVIEW_BRANCH_COPIED_DURATION: std::time::Duration =
     std::time::Duration::from_millis(1400);
 pub const ISSUE_DETAIL_WIDTH_PX: f32 = PANE_ASIDE_DEFAULT_PX;

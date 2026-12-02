@@ -1742,6 +1742,7 @@ impl ReviewView {
                     self.drafts_changed();
                 }
             }
+            ReviewAction::ToggleDescription => self.model.toggle_description(),
             ReviewAction::SubmitReview => self.submit(cx),
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
             ReviewAction::TypeBody(body) => self.type_body(body),

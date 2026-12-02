@@ -162,29 +162,28 @@ impl RepositoryView {
     }
 
     pub(super) fn resolve_picture_origin(&mut self, cx: &mut Context<Self>) {
+        let generation = self.graph.begin_picture_origin();
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
-        self.spawn_tracked(
-            copy::PROVIDER_LINK_JOB,
-            resolving,
-            cx,
-            |view, outcome, cx| match outcome {
+        self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
+            match outcome {
                 Ok(linked) => {
                     let origin = linked
                         .map(|(repository, kind)| {
                             AvatarOrigin::for_connection(kind, &repository.web_url)
                         })
                         .filter(AvatarOrigin::is_github);
-                    view.graph.set_picture_origin(origin);
-                    cx.notify();
+                    if view.graph.set_picture_origin(generation, origin) {
+                        cx.notify();
+                    }
                 }
                 Err(error) => {
-                    view.graph.set_picture_origin(None);
+                    view.graph.set_picture_origin(generation, None);
                     view.report_operation_error(copy::PROVIDER_LINK_FAILURE, &error, cx);
                 }
-            },
-        );
+            }
+        });
     }
 
     pub(super) fn load_repository_pull_requests(

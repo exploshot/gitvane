@@ -1036,6 +1036,7 @@ impl RepositoryPullRequestsModel {
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
             self.state_views.clear();
             self.clear_preview();
+            self.views.apply(None);
         }
         self.body = Some(match loaded {
             RepositoryPullRequests::NotLinked(reason) => RepositoryPullRequestsBody::Notice {
@@ -1125,9 +1126,7 @@ impl RepositoryPullRequestsModel {
         if self.search_pages_left == 0 || matched >= REPOSITORY_PULL_REQUEST_PAGE_SIZE as usize {
             return None;
         }
-        let next = self.begin_load_more()?;
-        self.search_pages_left -= 1;
-        Some(next)
+        self.begin_scroll_page()
     }
 
     pub fn fail_page(&mut self, generation: u64) {
@@ -1146,18 +1145,10 @@ impl RepositoryPullRequestsModel {
         }
     }
 
-    pub fn scroll_page_wanted(&self) -> bool {
-        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
-            return false;
-        };
-        view.has_more
-            && !view.paging
-            && !view.loading
-            && !self.page_failed
-            && (!self.filter.parsed.narrows_beyond_state() || self.search_pages_left > 0)
-    }
-
     pub fn begin_scroll_page(&mut self) -> Option<(u64, ProviderRepository, u32)> {
+        if self.filter.parsed.narrows_beyond_state() && self.search_pages_left == 0 {
+            return None;
+        }
         let next = self.begin_load_more()?;
         self.search_pages_left = self.search_pages_left.saturating_sub(1);
         Some(next)

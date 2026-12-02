@@ -373,9 +373,6 @@ impl RepositoryView {
             return;
         }
         self.repository_pull_requests.rearm_search_on_scroll(offset);
-        if !self.repository_pull_requests.scroll_page_wanted() {
-            return;
-        }
         let total = self.repository_pull_requests.visible_count();
         let row_height_px = PrDensity::current().row_height_px();
         let window = scrolled_rows(&self.pull_requests_scroll, total, row_height_px);

@@ -521,7 +521,7 @@ async fn github_sync_preserves_user_and_team_with_the_same_reviewer_name() {
     assert_eq!(display_population, 2);
     assert_eq!(display[0].login, "platform");
     assert_eq!(display[0].kind, Some(PullRequestReviewerDisplayKind::User));
-    assert_eq!(display[0].avatar_url, Some("https://example.com/a.png"));
+    assert_eq!(display[0].avatar_url.as_deref(), Some("https://example.com/a.png"));
     assert_eq!(display[1].login, "platform");
     assert_eq!(display[1].kind, Some(PullRequestReviewerDisplayKind::Team));
     assert_eq!(display[1].avatar_url, None);

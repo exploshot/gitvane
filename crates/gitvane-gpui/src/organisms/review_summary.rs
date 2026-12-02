@@ -103,7 +103,9 @@ pub fn review_summary(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
         .border_color(rgb(theme::palette().border))
         .child(
             row().child(meta_text(copy::pr_number(header.number))).children(
-                summary.and_then(|summary| summary.mergeability.as_ref()).map(|view| mergeability(REVIEW_SUMMARY_MERGEABILITY_ID, view)),
+                summary
+                    .and_then(|summary| summary.mergeability.as_ref())
+                    .map(|view| mergeability(REVIEW_SUMMARY_MERGEABILITY_ID, view)),
             ),
         )
         .child(

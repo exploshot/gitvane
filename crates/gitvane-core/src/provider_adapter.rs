@@ -943,9 +943,11 @@ pub fn restore_adapter_with_transport(
                 .with_credential_source(CredentialSource::Supplied)?,
             None,
         ),
-        (AdapterCredential::Stored { credentials, .. }, None) => {
-            (ApiClient::new(bind(credentials.load(&scope)?)?, transport)?, None)
-        }
+        (AdapterCredential::Stored { credentials, .. }, None) => (
+            ApiClient::new(bind(credentials.load(&scope)?)?, transport)?
+                .with_credential_source(CredentialSource::Stored)?,
+            None,
+        ),
         (AdapterCredential::Stored { sessions, .. }, Some(record)) => {
             let (session, token) = OAuthSession::restore(OAuthSessionParts {
                 scope: scope.clone(),
@@ -960,8 +962,9 @@ pub fn restore_adapter_with_transport(
                 refresh_lock: Some(Arc::clone(&sessions.refresh_lock)),
             })?;
             let session = Arc::new(session);
-            let client =
-                ApiClient::new(bind(token)?, transport)?.with_session(Arc::clone(&session))?;
+            let client = ApiClient::new(bind(token)?, transport)?
+                .with_credential_source(CredentialSource::Stored)?
+                .with_session(Arc::clone(&session))?;
             (client, Some(session))
         }
     };

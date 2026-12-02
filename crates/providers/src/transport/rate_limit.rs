@@ -22,12 +22,17 @@ pub const MAX_RETRY_AFTER_SECONDS: u64 = 300;
 pub const MIN_RATE_LIMIT_COOLOFF_SECONDS: u64 = 60;
 pub const MAX_RATE_LIMIT_RESET_HORIZON_SECONDS: u64 = 3_600;
 pub const MAX_TRACKED_RATE_LIMIT_ACCOUNTS: usize = 64;
-pub const BACKGROUND_RESERVE_FLOOR_POINTS: u64 = 500;
-pub const MAX_RATE_LIMIT_RESOURCE_BYTES: usize = 32;
+pub const BACKGROUND_RESERVE_FLOOR_DIVISOR: u64 = 10;
 pub const GITHUB_CORE_RESOURCE: &str = "core";
 pub const GITHUB_GRAPHQL_RESOURCE: &str = "graphql";
 pub const GITHUB_SEARCH_RESOURCE: &str = "search";
 pub const GITHUB_CODE_SEARCH_RESOURCE: &str = "code_search";
+const BUDGETED_RESOURCES: [&str; 4] = [
+    GITHUB_CORE_RESOURCE,
+    GITHUB_GRAPHQL_RESOURCE,
+    GITHUB_SEARCH_RESOURCE,
+    GITHUB_CODE_SEARCH_RESOURCE,
+];
 
 const _: () = assert!(MIN_RATE_LIMIT_COOLOFF_SECONDS <= MAX_RETRY_AFTER_SECONDS);
 
@@ -127,17 +132,6 @@ fn numeric_or_fault(
     }
 }
 
-fn record_fault(
-    headers: &HeaderMap,
-    names: &[&str],
-    fault: RateLimitHeaderFault,
-    faults: &mut Vec<RateLimitHeaderFault>,
-) {
-    if read_first_numeric_header(headers, names) == HeaderReading::Malformed {
-        faults.push(fault);
-    }
-}
-
 fn reset_wait(headers: &HeaderMap, now: &Timestamp, faults: &mut Vec<RateLimitHeaderFault>) -> u64 {
     let Some(reset) =
         numeric_or_fault(headers, &RATE_LIMIT_RESET_HEADERS, RateLimitHeaderFault::Reset, faults)
@@ -166,13 +160,13 @@ pub fn cool_off_seconds(
 struct RateLimitState {
     remaining: Option<u64>,
     limited_until: Option<Timestamp>,
-    reset_at: Option<i64>,
+    reserve_until: Option<i64>,
     header_faults: Vec<RateLimitHeaderFault>,
 }
 
 struct RateLimitObservation {
     remaining: Option<u64>,
-    reset_at: Option<i64>,
+    reserve_until: Option<i64>,
     limited: bool,
     cool_off: u64,
     header_faults: Vec<RateLimitHeaderFault>,
@@ -203,33 +197,23 @@ pub struct RateLimitLedger {
     accounts: Mutex<BoundedFifoMap<RateLimitState>>,
 }
 
-pub fn resource_header(headers: &HeaderMap) -> Option<&str> {
+pub fn resource_header(headers: &HeaderMap) -> Option<&'static str> {
     let mut values = headers.get_all(RATE_LIMIT_RESOURCE_HEADER).iter();
     let value = values.next()?;
-    let raw = value.as_bytes();
-    if values.next().is_some()
-        || raw.is_empty()
-        || raw.len() > MAX_RATE_LIMIT_RESOURCE_BYTES
-        || !raw.iter().all(|byte| byte.is_ascii_lowercase() || *byte == b'_')
-    {
+    if values.next().is_some() {
         return None;
     }
-    std::str::from_utf8(raw).ok()
+    BUDGETED_RESOURCES.into_iter().find(|known| known.as_bytes() == value.as_bytes())
 }
 
 static PROCESS_LEDGER: OnceLock<Arc<RateLimitLedger>> = OnceLock::new();
 
-pub fn process_ledger() -> Result<&'static Arc<RateLimitLedger>> {
-    if let Some(ledger) = PROCESS_LEDGER.get() {
-        return Ok(ledger);
-    }
-    let created = Arc::new(RateLimitLedger::new()?);
-    Ok(PROCESS_LEDGER.get_or_init(|| created))
-}
-
-pub fn ledger_for(source: CredentialSource) -> Result<Arc<RateLimitLedger>> {
+pub(crate) fn ledger_for(source: CredentialSource) -> Result<Arc<RateLimitLedger>> {
     match source {
-        CredentialSource::Stored => Ok(Arc::clone(process_ledger()?)),
+        CredentialSource::Stored => {
+            let created = Arc::new(RateLimitLedger::new()?);
+            Ok(Arc::clone(PROCESS_LEDGER.get_or_init(|| created)))
+        }
         CredentialSource::Supplied => Ok(Arc::new(RateLimitLedger::new()?)),
     }
 }
@@ -287,7 +271,7 @@ impl RateLimitLedger {
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
         let mut header_faults = Vec::new();
-        record_fault(
+        let limit = numeric_or_fault(
             headers,
             &RATE_LIMIT_LIMIT_HEADERS,
             RateLimitHeaderFault::Limit,
@@ -304,10 +288,13 @@ impl RateLimitLedger {
             || (status == StatusCode::FORBIDDEN && exhausted)
             || is_secondary_rate_limit(status, headers);
         let cool_off = cool_off_seconds(headers, now, &mut header_faults)?;
-        let reset_at = reset_at(headers, now)?;
+        let reserve_until = remaining
+            .zip(limit)
+            .filter(|(left, limit)| *left < limit / BACKGROUND_RESERVE_FLOOR_DIVISOR)
+            .and(reset_at(headers, now)?);
         self.record(
             key,
-            RateLimitObservation { remaining, reset_at, limited, cool_off, header_faults },
+            RateLimitObservation { remaining, reserve_until, limited, cool_off, header_faults },
             now,
         )
     }
@@ -339,7 +326,7 @@ impl RateLimitLedger {
             &ledger_key(scope, resource),
             RateLimitObservation {
                 remaining,
-                reset_at: None,
+                reserve_until: None,
                 limited: true,
                 cool_off,
                 header_faults,
@@ -354,7 +341,7 @@ impl RateLimitLedger {
         observation: RateLimitObservation,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
-        let RateLimitObservation { remaining, reset_at, limited, cool_off, header_faults } =
+        let RateLimitObservation { remaining, reserve_until, limited, cool_off, header_faults } =
             observation;
         let mut accounts = self.locked()?;
         let in_force = accounts
@@ -376,7 +363,7 @@ impl RateLimitLedger {
         let state = RateLimitState {
             remaining,
             limited_until: limited_until.clone(),
-            reset_at,
+            reserve_until,
             header_faults: header_faults.clone(),
         };
         if !accounts.insert_evicting_expired(key, state, |existing| existing.is_expired(now)) {
@@ -408,10 +395,7 @@ impl RateLimitLedger {
         let accounts = self.locked()?;
         Ok(accounts
             .get(&ledger_key(scope, resource))
-            .filter(|state| {
-                state.remaining.is_some_and(|remaining| remaining < BACKGROUND_RESERVE_FLOOR_POINTS)
-            })
-            .and_then(|state| state.reset_at)
+            .and_then(|state| state.reserve_until)
             .filter(|reset| *reset > now.epoch_seconds()))
     }
 

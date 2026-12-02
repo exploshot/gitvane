@@ -168,7 +168,6 @@ fn is_route_segment(route: &[&str], index: usize) -> bool {
 }
 const GITHUB_VALIDATION_FAILED: &str = "Validation Failed";
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
-const BACKGROUND_RESERVE_ACTIVE: &str = "the provider budget is reserved for interactive calls";
 const TRANSPORT_PROVIDER: &str = "transport";
 const OVERSIZED_RESPONSE: &str = "provider response exceeds its size limit";
 const INVALID_JSON_RESPONSE: &str = "provider response is not valid JSON";
@@ -800,7 +799,7 @@ impl ApiClient {
             credential,
             transport,
             session: None,
-            rate_limits: ledger_for(CredentialSource::Stored)?,
+            rate_limits: ledger_for(CredentialSource::Supplied)?,
             clock: Arc::new(SystemClock),
             sleeper: Arc::new(TokioSleeper),
             jitter: Arc::new(SystemJitter),
@@ -1758,18 +1757,22 @@ impl ApiClient {
                 );
                 return Err(refused(error, delivery));
             }
-            let reserved_until = self
-                .background_reserve_reset(&route, &now)
-                .map_err(|error| refused(error, delivery))?;
-            if let Some(reset) = reserved_until {
-                let error = rate_limited_refusal(
-                    &provider,
-                    &operation,
-                    Some(call),
-                    BACKGROUND_RESERVE_ACTIVE.to_owned(),
-                    Some(reset),
-                );
-                return Err(refused(error, delivery));
+            if BACKGROUND_PASS.try_with(|_| ()).is_ok() {
+                let reserved = self
+                    .rate_limits
+                    .reserve_reset_for(self.scope(), route.resource(), &now)
+                    .map_err(|error| refused(error, delivery))?;
+                if let Some(reset) = reserved {
+                    let detail = RATE_LIMIT_COOLOFF_ACTIVE.to_owned();
+                    let error = rate_limited_refusal(
+                        &provider,
+                        &operation,
+                        Some(call),
+                        detail,
+                        Some(reset),
+                    );
+                    return Err(refused(error, delivery));
+                }
             }
             let request = self
                 .signed_request(&method, &url, body.as_ref(), conditional)
@@ -1893,19 +1896,6 @@ impl ApiClient {
             .await
             .map(Some)
             .map_err(|_| invalid(GITHUB_PERMIT_CLOSED))
-    }
-
-    fn background_reserve_reset(
-        &self,
-        route: &ApiRoute<'_>,
-        now: &Timestamp,
-    ) -> Result<Option<i64>> {
-        if self.scope().instance().kind() != ProviderKind::GitHub
-            || BACKGROUND_PASS.try_with(|_| ()).is_err()
-        {
-            return Ok(None);
-        }
-        self.rate_limits.reserve_reset_for(self.scope(), route.resource(), now)
     }
 
     fn call(&self, graphql_operation: Option<&'static str>) -> SpendCall {

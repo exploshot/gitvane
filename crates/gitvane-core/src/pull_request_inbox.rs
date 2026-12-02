@@ -597,8 +597,7 @@ async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: Pr
         gate.reschedule_account_poll(&account.id.connection_id, claim.next_poll_at).await;
         let (poll_interval, rate_limit_reset) = match &account.source {
             Ok(source) => {
-                let polled =
-                    run_background_pass(poll_account(store, &account.id, source, clock)).await?;
+                let polled = poll_account(store, &account.id, source, clock).await?;
                 if polled.changed {
                     changed_connection_ids.push(account.id.connection_id.clone());
                 }
@@ -910,7 +909,9 @@ pub async fn poll_pull_request_inbox_refreshing_facts<K: PrInboxChangeSink>(
     clock: &dyn Clock,
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxPollOutcome, Error> {
-    let outcome = poll_pull_request_inbox_service(provider, store, gate, sink, clock).await?;
+    let outcome =
+        run_background_pass(poll_pull_request_inbox_service(provider, store, gate, sink, clock))
+            .await?;
     if outcome.changed {
         enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
     }

@@ -233,7 +233,9 @@ pub async fn prepare_oauth_connection(
         AuthScheme::Bearer,
         prepared.token,
     )?;
-    let client = ApiClient::new(credential, transport)?.with_session(Arc::clone(&session))?;
+    let client = ApiClient::new(credential, transport)?
+        .with_credential_source(CredentialSource::Stored)?
+        .with_session(Arc::clone(&session))?;
     let adapter = Adapter::for_kind(kind, client)?;
     let profile = ProviderProfile {
         account: account.clone(),

@@ -182,14 +182,9 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                 let Some((connection, cancellation)) = connection else {
                     break;
                 };
-                let refresh_result = match run_background_pass(queue.refresh(
-                    &provider_account_id,
-                    &connection,
-                    &emit,
-                    &cancellation,
-                ))
-                .await
-                {
+                let refresh =
+                    queue.refresh(&provider_account_id, &connection, &emit, &cancellation);
+                let refresh_result = match run_background_pass(refresh).await {
                     Ok(result) => result,
                     Err(error) => {
                         eprintln!("PR fact refresh event failed: {error}");

@@ -5,7 +5,8 @@ use serde_json::Value;
 use shared_errors::{Error, Result};
 
 use crate::contract::time::{Clock, SystemClock};
-use crate::transport::rate_limit::{RateLimitStatus, process_ledger};
+use crate::transport::diagnostics::CredentialSource;
+use crate::transport::rate_limit::{RateLimitStatus, ledger_for};
 
 const PROVIDER: &str = "issue tracker transport";
 const RETRY_DELAY: Duration = Duration::from_millis(500);
@@ -33,7 +34,7 @@ pub async fn send(
     key: &str,
     retryable: bool,
 ) -> Result<Response> {
-    let ledger = process_ledger()?;
+    let ledger = ledger_for(CredentialSource::Stored)?;
     if let RateLimitStatus::Limited { until, retry_in_seconds, .. } =
         ledger.verdict_key(key, &SystemClock.now()?)?.status
     {

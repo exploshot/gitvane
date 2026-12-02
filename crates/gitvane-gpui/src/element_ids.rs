@@ -1944,6 +1944,7 @@ pub const REVIEW_TREE_SELECTOR: &str = "review-tree";
 pub const REVIEW_LOADING_SELECTOR: &str = "review-loading";
 pub const REVIEW_UNAVAILABLE_SELECTOR: &str = "review-unavailable";
 pub const REVIEW_SIDE_SELECTOR: &str = "review-side";
+pub const REVIEW_SIDE_TABS_ID: &str = "review-side-tabs";
 pub const REVIEW_STATUS_SELECTOR: &str = "review-status";
 pub const REVIEW_PROGRESS_SELECTOR: &str = "review-progress";
 pub const REVIEW_TREE_HANDLE_ID: &str = "review-tree-handle";

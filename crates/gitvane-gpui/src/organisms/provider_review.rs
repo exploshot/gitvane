@@ -10,7 +10,8 @@ use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, SurfaceVariant, action_click,
     back_action, badge, control_button, count_badge, heading, icon, icon_button, markdown_text,
-    muted_text, scrolled_rows, skeleton_line, surface, text_action, virtual_list,
+    muted_text, scrolled_rows, section_caption, side_card, skeleton_line, surface, text_action,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -33,7 +34,7 @@ use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
     directory_row, dropdown_host, empty_state, icon_empty_state, inspector_field_row,
     inspector_mono_field_row, keyed_hover, labelled_row, menu_row, mode_pill,
-    review_header_controls, review_mark_toggle, section_caption, side_card, timeline_list,
+    review_header_controls, review_mark_toggle, timeline_list,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::organisms::review_summary::{mergeability, review_summary};

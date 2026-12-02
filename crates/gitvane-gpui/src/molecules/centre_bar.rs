@@ -15,29 +15,8 @@ pub struct CentreTabView {
     pub selected: bool,
 }
 
-#[derive(Clone, Copy)]
-enum CountStyle {
-    Plain,
-    Pill,
-}
-
-fn count_cell(count: usize, color: u32, style: CountStyle) -> Div {
-    let cell = div().text_color(rgb(color)).child(SharedString::from(count.to_string()));
-    match style {
-        CountStyle::Plain => cell,
-        CountStyle::Pill => cell
-            .px(px(theme::COUNT_BADGE_PADDING_X_PX))
-            .border_1()
-            .border_color(rgb(theme::palette().border))
-            .rounded(px(theme::COUNT_BADGE_RADIUS_PX))
-            .font_family(theme::MONO_FONT_FAMILY)
-            .text_size(px(theme::COUNT_BADGE_TEXT_PX)),
-    }
-}
-
-fn tab_element(
+pub fn centre_tab(
     tab: &CentreTabView,
-    style: CountStyle,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let id: ElementId = tab.id.into();
@@ -51,7 +30,9 @@ fn tab_element(
         Some(tone) => tone.color(),
         None => theme::palette().text_muted,
     };
-    let count = tab.count.map(|count| count_cell(count, count_color, style));
+    let count = tab.count.map(|count| {
+        div().text_color(rgb(count_color)).child(SharedString::from(count.to_string()))
+    });
     pressable(
         compact_tab(div().debug_selector(move || selector.to_owned()), tab.selected)
             .child(label)
@@ -61,20 +42,6 @@ fn tab_element(
         on_click,
     )
     .hint(hint)
-}
-
-pub fn centre_tab(
-    tab: &CentreTabView,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    tab_element(tab, CountStyle::Plain, on_click)
-}
-
-pub fn centre_tab_pilled(
-    tab: &CentreTabView,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    tab_element(tab, CountStyle::Pill, on_click)
 }
 
 pub fn tab_track(tabs: Vec<AnyElement>) -> Div {

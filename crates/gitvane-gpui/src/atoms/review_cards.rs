@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
-use crate::atoms::caps_title;
+use super::{caps_title, count_badge};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -28,25 +28,12 @@ pub fn callout() -> Div {
 }
 
 pub fn section_caption(title: &str, count: Option<usize>) -> Div {
-    let palette = theme::palette();
     div()
         .flex()
         .items_center()
         .gap(px(theme::SECTION_CAPTION_GAP_PX))
         .child(caps_title(title))
-        .children(count.map(|count| {
-            div()
-                .flex_none()
-                .px(px(theme::COUNT_BADGE_PADDING_X_PX))
-                .border_1()
-                .border_color(rgb(palette.border))
-                .rounded(px(theme::COUNT_BADGE_RADIUS_PX))
-                .bg(rgb(palette.background))
-                .font_family(theme::MONO_FONT_FAMILY)
-                .text_size(px(theme::COUNT_BADGE_TEXT_PX))
-                .text_color(rgb(palette.text_muted))
-                .child(SharedString::from(count.to_string()))
-        }))
+        .children(count.map(|count| count_badge(count.to_string())))
 }
 
 pub fn order_circle(order: u32) -> Div {

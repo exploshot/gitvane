@@ -5,8 +5,9 @@ use std::sync::Arc;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, IconName, TooltipExt, action_click, badge, button, count_badge,
-    icon_badge, meta_text, muted_text, pressable, section_title, text_action, toned_bar,
+    BadgeTone, ButtonKind, IconName, TooltipExt, action_click, badge, button, callout, icon_badge,
+    meta_text, muted_text, order_circle, pressable, section_caption, section_title, side_card,
+    text_action, toned_bar, toned_count_badge, underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,13 +15,13 @@ use crate::element_ids::{
     REVIEW_DISCARD_ID, REVIEW_DRAFTS_ID, REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR,
     REVIEW_PENDING_FOOTER_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
-    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
-    REVIEW_SUBMIT_ID, REVIEW_THREADS_EMPTY_SELECTOR, REVIEW_VERDICT_PREFIX, review_check_bar_id,
-    review_check_browser_id, review_check_id, review_check_jump_id, review_check_open_log_id,
-    review_check_rerun_id, review_group_file_id, review_group_id, review_pending_body_id,
-    review_pending_cancel_id, review_pending_delete_id, review_pending_edit_id,
-    review_pending_field_id, review_pending_recovery_id, review_pending_save_id,
-    review_stack_layer_id, review_thread_id, verdict_id,
+    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
+    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_SUBMIT_ID, REVIEW_THREADS_EMPTY_SELECTOR,
+    REVIEW_VERDICT_PREFIX, review_check_bar_id, review_check_browser_id, review_check_id,
+    review_check_jump_id, review_check_open_log_id, review_check_rerun_id, review_group_file_id,
+    review_group_id, review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
+    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
+    review_pending_save_id, review_stack_layer_id, review_thread_id, verdict_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
@@ -29,10 +30,9 @@ use crate::model::{
     ReviewThreadsStatus, ReviewVerdict, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, DraftEditor, ThreadAction, ThreadFace, callout, centre_tab_pilled,
-    changed_file_row, disabled_radio_row, draft_editor, empty_state, icon_empty_state,
-    order_circle, ownership_section, plain_comment_body, radio_row, section_caption, side_card,
-    tab_track, thread_header,
+    CentreTabView, DraftEditor, ThreadAction, ThreadFace, changed_file_row, disabled_radio_row,
+    draft_editor, empty_state, icon_empty_state, ownership_section, plain_comment_body, radio_row,
+    thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler, VerdictControl};
 use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
@@ -104,31 +104,33 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
     CentreTabView { id, label, count, tone, selected: props.tab == tab }
 }
 
-fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let tabs = ReviewSideTab::ORDERED
-        .iter()
-        .map(|tab| {
-            centre_tab_pilled(
-                &tab_view(*tab, props),
-                action_click(on_action, ReviewAction::SelectSideTab(*tab)),
-            )
-            .into_any_element()
-        })
-        .collect();
-    div()
-        .flex_none()
-        .px(px(theme::REVIEW_SIDE_INSET_PX))
-        .pb(px(theme::REVIEW_SIDE_INSET_PX))
-        .child(tab_track(tabs))
+fn side_tab(tab: &CentreTabView, on_action: &ReviewHandler, side_tab: ReviewSideTab) -> AnyElement {
+    let selector = tab.id;
+    let color = tab.tone.map_or(theme::palette().text_muted, BadgeTone::color);
+    pressable(
+        underline_tab(div().debug_selector(move || selector.to_owned()), tab.selected)
+            .child(SharedString::from(tab.label))
+            .children(tab.count.map(|count| toned_count_badge(count.to_string(), color))),
+        tab.id.into(),
+        true,
+        action_click(on_action, ReviewAction::SelectSideTab(side_tab)),
+    )
+    .into_any_element()
 }
 
-fn group_header(title: impl Into<SharedString>, count: usize) -> Div {
+fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> impl IntoElement {
     div()
+        .id(REVIEW_SIDE_TABS_ID)
         .flex()
-        .items_center()
-        .gap_2()
-        .child(section_title(title))
-        .child(count_badge(count.to_string()))
+        .flex_none()
+        .overflow_x_scroll()
+        .border_b_1()
+        .border_color(rgb(theme::palette().panel_border))
+        .children(
+            ReviewSideTab::ORDERED
+                .iter()
+                .map(|tab| side_tab(&tab_view(*tab, props), on_action, *tab)),
+        )
 }
 
 fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
@@ -388,7 +390,7 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
         .map(|(index, check)| check_row(index, check, props.rerun, on_action));
     v_flex()
         .gap_2()
-        .child(group_header(run_title(run, props.now_seconds), run.rows.len()))
+        .child(section_caption(&run_title(run, props.now_seconds), Some(run.rows.len())))
         .child(v_flex().gap_2().children(rows))
 }
 
@@ -819,7 +821,7 @@ pub fn review_side_pane(
     };
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
-        .child(div().flex_none().p(px(theme::REVIEW_SIDE_INSET_PX)).child(summary))
+        .child(summary)
         .child(tab_bar(props, on_action))
         .child(content)
         .children((props.tab == ReviewSideTab::Pending).then(|| pending_footer(props, on_action)))

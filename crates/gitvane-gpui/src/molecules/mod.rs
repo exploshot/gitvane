@@ -82,7 +82,6 @@ mod rebase_step_row;
 mod ref_group_rows;
 mod ref_menu_row;
 mod ref_row;
-mod review_cards;
 mod review_header_controls;
 mod review_mark_toggle;
 mod row_columns;
@@ -117,9 +116,7 @@ pub use blame_gutter::{BlameCell, blame_cell};
 pub use blame_hovercard::blame_hovercard;
 pub use branch_chip::{branch_chip, identified_branch_chip};
 pub use branch_hovercard::branch_hovercard;
-pub use centre_bar::{
-    CentreTabView, centre_bar, centre_tab, centre_tab_pilled, labelled_action, tab_track,
-};
+pub use centre_bar::{CentreTabView, centre_bar, centre_tab, labelled_action, tab_track};
 pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_rows, ci_slow_rows, ci_slow_table};
 pub use clamped_content::clamped_content;
@@ -230,7 +227,6 @@ pub use ref_group_rows::{
 };
 pub use ref_menu_row::{ref_menu_row, ref_menu_title};
 pub use ref_row::{ref_row, ref_row_highlighted};
-pub use review_cards::{callout, order_circle, section_caption, side_card};
 pub use review_header_controls::{ReviewHeaderControls, review_header_controls};
 pub use review_mark_toggle::review_mark_toggle;
 pub use row_columns::{faded, fixed_column, graph_cell, graph_row_states, name_column};

@@ -1214,8 +1214,6 @@ impl ReviewView {
         }
         if self.thread_compose.is_some() {
             self.cancel_thread_compose();
-        } else if self.drafts.dialog_composer().is_some() {
-            self.cancel_draft_composer();
         } else if !self.model.form().submitting() {
             self.model.form_mut().close();
         }
@@ -1277,6 +1275,7 @@ impl ReviewView {
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
         }
+        self.cancel_draft_composer();
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.reveal_thread(index) {
             Ok(Some(row)) => {

@@ -562,6 +562,7 @@ impl RepositoryView {
         if remote {
             return view;
         }
+        view.resolve_picture_origin(cx);
         let watching = view.runtime.watch(view.path.clone());
         let generation = view.loads.current();
         view._watching = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

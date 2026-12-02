@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use super::person_picture::is_github;
 use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
@@ -394,7 +393,6 @@ pub struct RepositoryPullRequestsModel {
     views: PrSavedViews,
     viewers: HashMap<String, String>,
     provider_kinds: HashMap<String, ProviderKind>,
-    github_origin: Option<AvatarOrigin>,
 }
 
 impl RepositoryPullRequestsModel {
@@ -722,10 +720,6 @@ impl RepositoryPullRequestsModel {
             accounts.iter().map(|account| (account.connection_id.clone(), account.kind)).collect();
     }
 
-    pub fn github_origin(&self) -> Option<&AvatarOrigin> {
-        self.github_origin.as_ref()
-    }
-
     fn avatar_origin(
         provider_kinds: &HashMap<String, ProviderKind>,
         repository: &ProviderRepository,
@@ -993,7 +987,6 @@ impl RepositoryPullRequestsModel {
     ) -> Result<RepositoryPullRequestsBody> {
         let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
         let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
-        self.github_origin = is_github(&origin).then(|| origin.clone());
         let rows = linked
             .page
             .items

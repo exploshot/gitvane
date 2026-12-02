@@ -10,9 +10,9 @@ use gpui::{
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
-    ActionHandler, AvatarSource, ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, MoveHandler,
-    TooltipExt, avatar, edit_action, icon_sized, lane_canvas, named, pressable, ref_chip,
-    ref_count_pill, text_input,
+    ActionHandler, AvatarSource, ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler,
+    MoveHandler, TooltipExt, avatar, edit_action, icon_sized, lane_canvas, named, pressable,
+    ref_chip, ref_count_pill, text_input,
 };
 use crate::copy;
 use crate::element_ids::{

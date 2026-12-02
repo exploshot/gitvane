@@ -76,6 +76,31 @@ impl AvatarHosts {
     }
 }
 
+const GITHUB_HOST: &str = "github.com";
+const GITHUB_AVATAR_BASE: &str = "https://avatars.githubusercontent.com";
+const GITHUB_NOREPLY_DOMAIN: &str = "users.noreply.github.com";
+const USER_ID_SEGMENT: &str = "u";
+const NOREPLY_ID_SEPARATOR: char = '+';
+const LOGIN_SEPARATOR: char = '-';
+const LOGIN_MAX_CHARS: usize = 39;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PictureLookup {
+    Url(String),
+    NotGithub,
+    NotNoreply,
+    InvalidLogin,
+}
+
+fn valid_login(login: &str) -> bool {
+    !login.is_empty()
+        && login.len() <= LOGIN_MAX_CHARS
+        && !login.starts_with(LOGIN_SEPARATOR)
+        && !login.ends_with(LOGIN_SEPARATOR)
+        && !login.contains("--")
+        && login.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AvatarOrigin {
     Permitted(AvatarHosts),
@@ -83,6 +108,42 @@ pub enum AvatarOrigin {
 }
 
 impl AvatarOrigin {
+    pub fn is_github(&self) -> bool {
+        match self {
+            Self::Permitted(hosts) => hosts.connection_host() == GITHUB_HOST,
+            Self::Unavailable(_) => false,
+        }
+    }
+
+    pub fn github_login_picture(&self, login: &str) -> PictureLookup {
+        if !self.is_github() {
+            return PictureLookup::NotGithub;
+        }
+        if !valid_login(login) {
+            return PictureLookup::InvalidLogin;
+        }
+        PictureLookup::Url(format!("{GITHUB_AVATAR_BASE}/{login}"))
+    }
+
+    pub fn github_noreply_picture(&self, email: &str) -> PictureLookup {
+        if !self.is_github() {
+            return PictureLookup::NotGithub;
+        }
+        let Some((local, domain)) = email.rsplit_once('@') else {
+            return PictureLookup::NotNoreply;
+        };
+        if !domain.eq_ignore_ascii_case(GITHUB_NOREPLY_DOMAIN) {
+            return PictureLookup::NotNoreply;
+        }
+        match local.split_once(NOREPLY_ID_SEPARATOR) {
+            Some((id, _)) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) => {
+                PictureLookup::Url(format!("{GITHUB_AVATAR_BASE}/{USER_ID_SEGMENT}/{id}"))
+            }
+            Some(_) => PictureLookup::InvalidLogin,
+            None => self.github_login_picture(local),
+        }
+    }
+
     pub fn for_connection(kind: ProviderKind, web_url: &str) -> Self {
         match connection_host(web_url) {
             Ok(host) => Self::Permitted(AvatarHosts::of(kind, host)),

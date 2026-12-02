@@ -30,6 +30,7 @@ mod dependency_row;
 mod dependency_status_pills;
 mod derivation_editor;
 mod directory_row;
+mod draft_editor;
 mod ecosystem_editor;
 mod empty_state;
 mod facet_dropdown;
@@ -151,6 +152,10 @@ pub use dependency_row::{
 pub use dependency_status_pills::{dependency_status_pills, severity_badge};
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
+pub use draft_editor::{
+    DraftEditor, DraftEditorActions, DraftEditorCopy, DraftEditorIds, DraftEditorState,
+    draft_editor,
+};
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{
     agent_no_repository, centred_empty_state, centred_notice_state, empty_state, icon_empty_state,

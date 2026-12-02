@@ -8,7 +8,7 @@ use shared_types::review_draft_ipc::{
 
 use crate::copy;
 use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
-use crate::model::{CardNote, CommentTarget, ReviewVerdict};
+use crate::model::{CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, draft_anchor};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftBinding {
@@ -112,8 +112,15 @@ pub struct DraftSubmit {
     pub head_oid: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComposerSurface {
+    Dialog,
+    Diff,
+}
+
 #[derive(Debug)]
 pub struct DraftComposer {
+    surface: ComposerSurface,
     title: String,
     target: CommentTarget,
     body: String,
@@ -137,6 +144,10 @@ fn body_refusal(body: &str) -> Option<&'static str> {
 }
 
 impl DraftComposer {
+    pub fn anchor(&self) -> ThreadAnchor {
+        self.target.anchor()
+    }
+
     pub fn title(&self) -> &str {
         &self.title
     }
@@ -246,8 +257,8 @@ impl ReviewDrafts {
             .map(|comment| PendingRow {
                 location: copy::review_pending_location(
                     &comment.path,
-                    comment.line_start,
-                    comment.line_end,
+                    comment.line_start.min(comment.line_end),
+                    comment.line_start.max(comment.line_end),
                 ),
                 body: comment.body.clone(),
                 stale: comment.anchor_state == AnchorStateDto::Stale,
@@ -351,9 +362,10 @@ impl ReviewDrafts {
         Some(DraftRecoveryRequest { binding, review_draft_id, action, repository, number })
     }
 
-    pub fn compose(&mut self, target: CommentTarget) {
+    pub fn compose(&mut self, target: CommentTarget, surface: ComposerSurface) {
         if self.can_comment() && self.composer.is_none() && self.inline.is_none() {
             self.composer = Some(DraftComposer {
+                surface,
                 title: copy::review_draft_composer_title(
                     copy::REVIEW_DRAFT_COMPOSER_NEW,
                     &copy::review_pending_location(&target.path, target.first, target.line),
@@ -404,6 +416,25 @@ impl ReviewDrafts {
 
     pub fn composer(&self) -> Option<&DraftComposer> {
         self.composer.as_ref()
+    }
+
+    pub fn dialog_composer(&self) -> Option<&DraftComposer> {
+        self.composer().filter(|composer| composer.surface == ComposerSurface::Dialog)
+    }
+
+    pub fn diff_composer(&self) -> Option<&DraftComposer> {
+        self.composer().filter(|composer| composer.surface == ComposerSurface::Diff)
+    }
+
+    pub fn draft_marks(&self) -> Result<Vec<ThreadAnchor>> {
+        self.draft
+            .iter()
+            .flat_map(|draft| draft.comments.iter())
+            .filter(|comment| comment.line_start != comment.line_end)
+            .map(|comment| {
+                draft_anchor(&comment.path, comment.side, comment.line_start, comment.line_end)
+            })
+            .collect()
     }
 
     pub fn composer_mut(&mut self) -> Option<&mut DraftComposer> {

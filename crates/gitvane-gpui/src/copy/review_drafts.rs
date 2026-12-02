@@ -6,6 +6,7 @@ pub const JOB_RECOVERING_REVIEW_DRAFT: &str = "Updating pending review comments"
 pub const JOB_DELETING_REVIEW_DRAFT: &str = "Deleting pending review comment";
 pub const REVIEW_DRAFTS_LOAD_FAILED: &str = "Could not load the pending review comments";
 pub const REVIEW_DRAFT_SAVE_FAILED: &str = "Could not save the pending review comment";
+pub const REVIEW_DRAFT_MARKS_FAILED: &str = "Could not mark the pending comment ranges";
 pub const REVIEW_DRAFT_DELETE_FAILED: &str = "Could not delete the pending review comment";
 pub const REVIEW_SIDE_TAB_PENDING: &str = "Pending";
 pub const REVIEW_PENDING_EMPTY: &str = "No pending comments. Click a diff line to add one";

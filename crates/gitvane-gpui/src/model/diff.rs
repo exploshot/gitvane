@@ -20,7 +20,7 @@ use crate::model::diff_threads::weave_threads;
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::{
     CommentPrompt, ConsequenceView, LoadGate, ManagementConfirmation, ReviewThread, RowHeights,
-    TextFlow, ThreadBlock, ThreadUi, char_count,
+    TextFlow, ThreadAnchor, ThreadBlock, ThreadSlot, ThreadUi, char_count,
 };
 use crate::theme;
 
@@ -45,6 +45,13 @@ impl CommentTarget {
     pub fn on(path: String, line: &DiffLine) -> Option<Self> {
         let (side, line) = comment_line(line)?;
         Some(Self { path, side, first: line, line })
+    }
+
+    pub fn anchor(&self) -> ThreadAnchor {
+        ThreadAnchor {
+            path: self.path.clone(),
+            slot: ThreadSlot::spanning(self.side, self.first, self.line),
+        }
     }
 }
 
@@ -172,6 +179,7 @@ pub enum DiffRow {
     ImageSlice { slice: usize, before: Option<String>, after: Option<String> },
     Thread { slice: usize, block: Arc<ThreadBlock> },
     OutdatedHeading { count: usize },
+    Composer { slice: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -622,6 +630,8 @@ pub struct DiffModel {
     contexts: Vec<Option<Vec<ContextGap>>>,
     context_token: u64,
     threads: Vec<Arc<ReviewThread>>,
+    composer: Option<ThreadAnchor>,
+    draft_marks: Vec<ThreadAnchor>,
     thread_ui: ThreadUi,
     flow: TextFlow,
     gutter_px: Cell<f32>,
@@ -645,6 +655,8 @@ impl Default for DiffModel {
             contexts: Vec::new(),
             context_token: 0,
             threads: Vec::new(),
+            composer: None,
+            draft_marks: Vec::new(),
             thread_ui: ThreadUi::default(),
             flow: TextFlow::default(),
             gutter_px: Cell::new(0.0),
@@ -746,6 +758,22 @@ impl DiffModel {
             range.contains(anchor)
                 && cell.is_none_or(|cell| cell == range.side())
                 && number_on_side(range.side()).is_some()
+        })
+    }
+
+    pub fn draft_marked(&self, view: &DiffLineView, cell: Option<shared_types::DiffSide>) -> bool {
+        let path = self
+            .files
+            .get(view.file)
+            .and_then(|file| file.new_path.as_ref().or(file.old_path.as_ref()));
+        self.draft_marks.iter().any(|anchor| match anchor.slot {
+            ThreadSlot::Line { side, first, line } => {
+                path.is_some_and(|path| *path == anchor.path)
+                    && cell.is_none_or(|cell| cell == side)
+                    && number_on(view.origin, view.old_lineno, view.new_lineno, side)
+                        .is_some_and(|number| (first..=line).contains(&number))
+            }
+            ThreadSlot::Outdated | ThreadSlot::File => false,
         })
     }
 
@@ -946,13 +974,24 @@ impl DiffModel {
 
     fn laid_out(&self, files: &[DiffFile]) -> Vec<DiffRow> {
         let rows = flatten(files, &self.contexts, self.layout, self.anchoring);
-        weave_threads(rows, files, &self.threads, &self.thread_ui)
+        weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref())
     }
 
     pub fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
         self.thread_ui = self.thread_ui.carried_over(&self.threads, &threads);
         self.threads = threads;
         self.reflow();
+    }
+
+    pub fn set_composer(&mut self, composer: Option<ThreadAnchor>) {
+        if self.composer != composer {
+            self.composer = composer;
+            self.reflow();
+        }
+    }
+
+    pub fn set_draft_marks(&mut self, marks: Vec<ThreadAnchor>) {
+        self.draft_marks = marks;
     }
 
     pub fn thread_ui(&self) -> &ThreadUi {

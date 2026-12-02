@@ -4,7 +4,7 @@ use std::sync::Arc;
 use shared_types::{DiffFile, DiffSide};
 
 use crate::model::thread_anchor::{block_rows, estimated_rows};
-use crate::model::{DiffRow, ReviewThread, ThreadDisplay, ThreadSlot, ThreadUi};
+use crate::model::{DiffRow, ReviewThread, ThreadAnchor, ThreadDisplay, ThreadSlot, ThreadUi};
 use crate::theme;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -75,6 +75,29 @@ pub fn card_thread_block(id: usize, thread: &Arc<ReviewThread>, ui: &ThreadUi) -
     block(id, thread, false, theme::INLINE_THREAD_CARD_WRAP_CHARS, ui)
 }
 
+fn file_of(files: &[DiffFile], anchor: &ThreadAnchor) -> Option<usize> {
+    files.iter().position(|file| file_path(file) == Some(anchor.path.as_str()))
+}
+
+fn spot_of(
+    index: &HashMap<LineKey, usize>,
+    files: &[DiffFile],
+    anchor: &ThreadAnchor,
+) -> Option<(usize, Spot)> {
+    let file = file_of(files, anchor)?;
+    let spot = match anchor.slot {
+        ThreadSlot::File => Spot::Top(file),
+        ThreadSlot::Outdated => Spot::Outdated(file),
+        ThreadSlot::Line { side, line, .. } => {
+            match index.get(&(file, side == DiffSide::Old, line)) {
+                Some(row) => Spot::Row(*row),
+                None => Spot::Outdated(file),
+            }
+        }
+    };
+    Some((file, spot))
+}
+
 fn place_threads(
     rows: &[DiffRow],
     files: &[DiffFile],
@@ -87,20 +110,8 @@ fn place_threads(
         let Some(anchor) = &thread.anchor else {
             continue;
         };
-        let Some(file) =
-            files.iter().position(|file| file_path(file) == Some(anchor.path.as_str()))
-        else {
+        let Some((file, spot)) = spot_of(&index, files, anchor) else {
             continue;
-        };
-        let spot = match anchor.slot {
-            ThreadSlot::File => Spot::Top(file),
-            ThreadSlot::Outdated => Spot::Outdated(file),
-            ThreadSlot::Line { side, line, .. } => {
-                match index.get(&(file, side == DiffSide::Old, line)) {
-                    Some(row) => Spot::Row(*row),
-                    None => Spot::Outdated(file),
-                }
-            }
         };
         let grouped = matches!(spot, Spot::Outdated(_));
         let placed = block(id, thread, grouped, theme::INLINE_THREAD_WRAP_CHARS, ui);
@@ -125,16 +136,28 @@ fn push_file_group(rows: &mut Vec<DiffRow>, placement: &Placement, file: usize) 
     }
 }
 
+fn push_composer(rows: &mut Vec<DiffRow>) {
+    rows.extend((0..theme::DIFF_COMPOSER_ROWS).map(|slice| DiffRow::Composer { slice }));
+}
+
 pub fn weave_threads(
     rows: Vec<DiffRow>,
     files: &[DiffFile],
     threads: &[Arc<ReviewThread>],
     ui: &ThreadUi,
+    composer: Option<&ThreadAnchor>,
 ) -> Vec<DiffRow> {
-    if threads.is_empty() {
+    if threads.is_empty() && composer.is_none() {
         return rows;
     }
     let placement = place_threads(&rows, files, threads, ui);
+    let composer_spot =
+        composer.and_then(|anchor| spot_of(&line_index(&rows), files, anchor)).map(|(_, spot)| {
+            match spot {
+                Spot::Outdated(file) => Spot::Top(file),
+                other => other,
+            }
+        });
     let mut woven = Vec::with_capacity(rows.len());
     let mut file = 0;
     for (position, row) in rows.into_iter().enumerate() {
@@ -142,10 +165,16 @@ pub fn weave_threads(
         woven.push(row);
         if starts_file {
             push_file_group(&mut woven, &placement, file);
+            if composer_spot == Some(Spot::Top(file)) {
+                push_composer(&mut woven);
+            }
             file += 1;
         }
         for block in placement.get(&Spot::Row(position)).into_iter().flatten() {
             push_block(&mut woven, block);
+        }
+        if composer_spot == Some(Spot::Row(position)) {
+            push_composer(&mut woven);
         }
     }
     woven

@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px};
+use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{muted_text, pressable};
 use crate::copy;
@@ -26,7 +26,14 @@ pub fn directory_row(
             .pr(px(theme::PANEL_PADDING_X_PX))
             .text_sm()
             .child(muted_text(marker))
-            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(theme::palette().text_muted))
+                    .child(label),
+            )
             .child(muted_text(SharedString::from(match reviewed {
                 Some(reviewed) => copy::review_folder_progress(reviewed, files),
                 None => files.to_string(),

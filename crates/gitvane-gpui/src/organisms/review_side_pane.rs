@@ -29,9 +29,9 @@ use crate::model::{
     ReviewThreadsStatus, ReviewVerdict, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, DraftEditor, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row,
+    CentreTabView, DraftEditor, ThreadAction, ThreadFace, centre_tab, changed_file_row,
     disabled_radio_row, draft_editor, empty_state, icon_empty_state, ownership_section,
-    plain_comment_body, radio_row, thread_header,
+    plain_comment_body, radio_row, tab_track, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler, VerdictControl};
 use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
@@ -114,7 +114,11 @@ fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
             .into_any_element()
         })
         .collect();
-    centre_bar(tabs, Vec::new())
+    div()
+        .flex_none()
+        .px(px(theme::REVIEW_SIDE_INSET_PX))
+        .pb(px(theme::REVIEW_SIDE_INSET_PX))
+        .child(tab_track(tabs))
 }
 
 fn group_header(title: impl Into<SharedString>, count: usize) -> Div {
@@ -162,6 +166,7 @@ fn thread_card(
         .border_1()
         .border_color(rgb(palette.border))
         .rounded(px(theme::SURFACE_RADIUS_PX))
+        .bg(rgb(palette.surface))
         .child(thread_location(index, thread, on_action))
         .children(face.comments())
 }
@@ -470,6 +475,7 @@ fn group_card(
         .border_1()
         .border_color(rgb(if selected { palette.accent } else { palette.border }))
         .rounded(px(theme::SURFACE_RADIUS_PX))
+        .bg(rgb(palette.surface))
         .child(pressable(
             header,
             review_group_id(index),
@@ -633,6 +639,7 @@ fn pending_card(
         .border_1()
         .border_color(rgb(theme::palette().border))
         .rounded(px(theme::SURFACE_RADIUS_PX))
+        .bg(rgb(theme::palette().surface))
         .child(
             div()
                 .flex()
@@ -824,7 +831,7 @@ pub fn review_side_pane(
     };
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
-        .child(summary)
+        .child(div().flex_none().p(px(theme::REVIEW_SIDE_INSET_PX)).child(summary))
         .child(tab_bar(props, on_action))
         .child(content)
         .children((props.tab == ReviewSideTab::Pending).then(|| pending_footer(props, on_action)))

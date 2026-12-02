@@ -31,7 +31,15 @@ pub fn centre_tab(
         None => theme::palette().text_muted,
     };
     let count = tab.count.map(|count| {
-        div().text_color(rgb(count_color)).child(SharedString::from(count.to_string()))
+        div()
+            .px(px(theme::COUNT_BADGE_PADDING_X_PX))
+            .border_1()
+            .border_color(rgb(theme::palette().border))
+            .rounded(px(theme::COUNT_BADGE_RADIUS_PX))
+            .font_family(theme::MONO_FONT_FAMILY)
+            .text_size(px(theme::COUNT_BADGE_TEXT_PX))
+            .text_color(rgb(count_color))
+            .child(SharedString::from(count.to_string()))
     });
     pressable(
         compact_tab(div().debug_selector(move || selector.to_owned()), tab.selected)

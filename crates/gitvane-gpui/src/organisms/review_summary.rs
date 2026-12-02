@@ -99,8 +99,10 @@ pub fn review_summary(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
         .flex_col()
         .gap(px(theme::REVIEW_SUMMARY_GAP_PX))
         .p(px(theme::REVIEW_SUMMARY_PADDING_PX))
-        .border_b_1()
+        .border_1()
         .border_color(rgb(theme::palette().border))
+        .rounded(px(theme::SURFACE_RADIUS_PX))
+        .bg(rgb(theme::palette().surface))
         .child(
             row().child(meta_text(copy::pr_number(header.number))).children(
                 summary

@@ -16,6 +16,7 @@ const STATS_TOOLTIP_ID: &str = "changed-file-stats-tooltip";
 fn meta(text: String, color: u32) -> gpui::Div {
     div()
         .flex_none()
+        .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::FILE_META_TEXT_PX))
         .text_color(rgb(color))
         .child(SharedString::from(text))

@@ -8,9 +8,9 @@ use gpui::{
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, back_action, badge,
-    control_button, heading, icon, icon_button, markdown_text, muted_text, scrolled_rows,
-    section_title, skeleton_line, text_action, virtual_list,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, SurfaceVariant, action_click,
+    back_action, badge, control_button, count_badge, heading, icon, icon_button, markdown_text,
+    muted_text, scrolled_rows, section_title, skeleton_line, surface, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -521,18 +521,27 @@ fn tree_rows_in_window(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -
 }
 
 pub(super) fn pane(width: f32) -> Div {
-    v_flex().flex_none().w(px(width)).min_h_0()
+    surface(SurfaceVariant::Island).flex_none().w(px(width)).min_h_0()
+}
+
+fn tree_header(props: &ReviewWorkspace<'_>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .h(px(theme::ROW_H_PX))
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .child(muted_text(copy::REVIEW_TAB_FILES))
+        .child(count_badge(props.file_count.to_string()))
 }
 
 fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     pane(props.tree_width)
         .debug_selector(|| REVIEW_TREE_SELECTOR.to_owned())
-        .child(
-            div()
-                .px(px(theme::PANEL_PADDING_X_PX))
-                .py_1()
-                .child(muted_text(copy::REVIEW_TAB_FILES)),
-        )
+        .child(tree_header(props))
         .child(virtual_list(
             REVIEW_TREE_LIST_ID,
             props.tree_scroll,
@@ -639,7 +648,8 @@ pub(super) fn skeleton_column(lines: usize) -> Div {
 }
 
 fn centre(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {
-    let column = v_flex().flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
+    let column =
+        surface(SurfaceVariant::Island).flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
     if props.file_count == 0 {
         return column.children(props.files_empty.then(|| {
             empty_state(copy::REVIEW_FILES_EMPTY, None, REVIEW_FILES_EMPTY_SELECTOR).p_3()
@@ -734,7 +744,7 @@ pub(super) fn loading_panes(tree_width: f32, side_width: f32, gutters: ReviewGut
         .child(pane(tree_width).child(skeleton_column(theme::REVIEW_SKELETON_FILES)))
         .child(gutters.tree)
         .child(
-            div()
+            surface(SurfaceVariant::Island)
                 .flex_1()
                 .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
                 .child(skeleton_column(theme::REVIEW_SKELETON_DIFF_LINES)),

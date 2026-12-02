@@ -632,6 +632,7 @@ pub struct DiffModel {
     threads: Vec<Arc<ReviewThread>>,
     composer: Option<ThreadAnchor>,
     draft_marks: Vec<ThreadAnchor>,
+    revealed: Option<ThreadAnchor>,
     marked: HashSet<LineKey>,
     thread_ui: ThreadUi,
     flow: TextFlow,
@@ -658,6 +659,7 @@ impl Default for DiffModel {
             threads: Vec::new(),
             composer: None,
             draft_marks: Vec::new(),
+            revealed: None,
             marked: HashSet::new(),
             thread_ui: ThreadUi::default(),
             flow: TextFlow::default(),
@@ -1035,8 +1037,15 @@ impl DiffModel {
         self.refresh_marked();
     }
 
+    pub fn set_revealed(&mut self, anchor: Option<ThreadAnchor>) {
+        self.revealed = anchor;
+        self.refresh_marked();
+    }
+
     fn refresh_marked(&mut self) {
-        self.marked = marked_lines(&self.rows, &self.files, &self.draft_marks);
+        let marks: Vec<ThreadAnchor> =
+            self.draft_marks.iter().chain(self.revealed.iter()).cloned().collect();
+        self.marked = marked_lines(&self.rows, &self.files, &marks);
     }
 
     pub fn thread_ui(&self) -> &ThreadUi {

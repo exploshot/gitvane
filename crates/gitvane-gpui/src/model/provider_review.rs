@@ -729,11 +729,13 @@ impl ProviderReviewModel {
             return Ok(None);
         };
         self.thread_cursor = Some((path.clone(), thread.line, thread.id.clone()));
+        let anchor = thread.anchor.clone();
         let file = self
             .file_index(&path)
             .ok_or_else(|| Error::Validation { reason: copy::review_thread_file_missing(&path) })?;
         self.select(file)?;
         self.diff.expand_thread(index);
+        self.diff.set_revealed(anchor);
         Ok(self.diff.thread_row(index))
     }
 
@@ -1294,64 +1296,60 @@ fn thread_rows(
     }
     let mut threads: Vec<ReviewThread> = Vec::new();
     for group in groups {
-        {
-            let head = group.head;
-            let resolved = std::iter::once(head)
-                .chain(group.replies.iter().copied())
-                .any(|comment| comment.resolved == Some(true));
-            let outdated = head.outdated == Some(true)
-                || head.head_oid.as_deref().is_some_and(|oid| oid != head_oid);
-            let state = if head.path.is_none() {
-                ReviewThreadState::Conversation
-            } else if resolved {
-                ReviewThreadState::Resolved
-            } else if outdated {
-                ReviewThreadState::Outdated
-            } else {
-                ReviewThreadState::Unresolved
-            };
-            let location = match &head.path {
-                Some(path) => copy::review_thread_location(path, head.line),
-                None => copy::REVIEW_THREAD_GENERAL.to_owned(),
-            };
-            let anchor =
-                refuse(place(head, outdated), copy::REVIEW_THREAD_ANCHOR_REFUSED, &mut refusals)
-                    .or_else(|| {
-                        head.path
-                            .clone()
-                            .map(|path| ThreadAnchor { path, slot: ThreadSlot::Outdated })
-                    });
-            let hunk = refuse(
-                head.diff_hunk.as_deref().map(parse_hunk).transpose().map(Option::flatten),
-                copy::REVIEW_THREAD_HUNK_REFUSED,
+        let head = group.head;
+        let resolved = std::iter::once(head)
+            .chain(group.replies.iter().copied())
+            .any(|comment| comment.resolved == Some(true));
+        let outdated = head.outdated == Some(true)
+            || head.head_oid.as_deref().is_some_and(|oid| oid != head_oid);
+        let state = if head.path.is_none() {
+            ReviewThreadState::Conversation
+        } else if resolved {
+            ReviewThreadState::Resolved
+        } else if outdated {
+            ReviewThreadState::Outdated
+        } else {
+            ReviewThreadState::Unresolved
+        };
+        let location = match &head.path {
+            Some(path) => copy::review_thread_location(path, head.line),
+            None => copy::REVIEW_THREAD_GENERAL.to_owned(),
+        };
+        let anchor =
+            refuse(place(head, outdated), copy::REVIEW_THREAD_ANCHOR_REFUSED, &mut refusals)
+                .or_else(|| {
+                    head.path.clone().map(|path| ThreadAnchor { path, slot: ThreadSlot::Outdated })
+                });
+        let hunk = refuse(
+            head.diff_hunk.as_deref().map(parse_hunk).transpose().map(Option::flatten),
+            copy::REVIEW_THREAD_HUNK_REFUSED,
+            &mut refusals,
+        );
+        let original = match (anchor.as_ref(), hunk.as_deref(), outdated) {
+            (Some(anchor), Some(hunk), false) => refuse(
+                anchored_original(anchor, hunk, head.original_line),
+                copy::REVIEW_THREAD_ORIGINAL_REFUSED,
                 &mut refusals,
-            );
-            let original = match (anchor.as_ref(), hunk.as_deref(), outdated) {
-                (Some(anchor), Some(hunk), false) => refuse(
-                    anchored_original(anchor, hunk, head.original_line),
-                    copy::REVIEW_THREAD_ORIGINAL_REFUSED,
-                    &mut refusals,
-                ),
-                _ => None,
-            };
-            threads.push(ReviewThread {
-                id: head.thread_id.clone(),
-                root_comment_id: head.node_id.clone(),
-                can_reply: head.viewer_can_reply,
-                can_resolve: head.viewer_can_resolve,
-                state,
-                location: SharedString::from(location),
-                path: head.path.clone(),
-                line: head.line,
-                outdated,
-                anchor,
-                hunk,
-                comments: std::iter::once(head)
-                    .chain(group.replies.iter().copied())
-                    .map(|comment| thread_comment(comment, original.as_deref()))
-                    .collect(),
-            });
-        }
+            ),
+            _ => None,
+        };
+        threads.push(ReviewThread {
+            id: head.thread_id.clone(),
+            root_comment_id: head.node_id.clone(),
+            can_reply: head.viewer_can_reply,
+            can_resolve: head.viewer_can_resolve,
+            state,
+            location: SharedString::from(location),
+            path: head.path.clone(),
+            line: head.line,
+            outdated,
+            anchor,
+            hunk,
+            comments: std::iter::once(head)
+                .chain(group.replies.iter().copied())
+                .map(|comment| thread_comment(comment, original.as_deref()))
+                .collect(),
+        });
     }
     threads.sort_by(|left, right| {
         left.state

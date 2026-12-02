@@ -172,7 +172,7 @@ pub fn anchored_original(
     hunk: &[HunkLine],
     original_line: Option<u64>,
 ) -> Result<Option<Vec<String>>> {
-    let Some(raw) = original_line else {
+    let (ThreadSlot::Line { .. }, Some(raw)) = (anchor.slot, original_line) else {
         return Ok(None);
     };
     Ok(anchored_lines(anchor, hunk, line_number(raw)?))

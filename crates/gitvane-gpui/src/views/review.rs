@@ -1909,6 +1909,7 @@ impl ReviewView {
             ReviewAction::JumpToCheckError(job_id) => {
                 self.open_check(&job_id, CheckJump::Pending, cx)
             }
+            ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::CloseCheckLog => {
                 self.check_log = None;
                 self.check_jump = CheckJump::Idle;

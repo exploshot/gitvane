@@ -210,21 +210,6 @@ impl From<ReactionArg> for ProviderReaction {
     }
 }
 
-impl From<ProviderReaction> for ReactionArg {
-    fn from(value: ProviderReaction) -> Self {
-        match value {
-            ProviderReaction::ThumbsUp => Self::ThumbsUp,
-            ProviderReaction::ThumbsDown => Self::ThumbsDown,
-            ProviderReaction::Laugh => Self::Laugh,
-            ProviderReaction::Confused => Self::Confused,
-            ProviderReaction::Heart => Self::Heart,
-            ProviderReaction::Hooray => Self::Hooray,
-            ProviderReaction::Rocket => Self::Rocket,
-            ProviderReaction::Eyes => Self::Eyes,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum ClassifierArg {
     Abuse,
@@ -246,20 +231,6 @@ impl From<ClassifierArg> for ProviderMinimizeClassifier {
             ClassifierArg::Outdated => Self::Outdated,
             ClassifierArg::Resolved => Self::Resolved,
             ClassifierArg::Spam => Self::Spam,
-        }
-    }
-}
-
-impl From<ProviderMinimizeClassifier> for ClassifierArg {
-    fn from(value: ProviderMinimizeClassifier) -> Self {
-        match value {
-            ProviderMinimizeClassifier::Abuse => Self::Abuse,
-            ProviderMinimizeClassifier::Duplicate => Self::Duplicate,
-            ProviderMinimizeClassifier::LowQuality => Self::LowQuality,
-            ProviderMinimizeClassifier::OffTopic => Self::OffTopic,
-            ProviderMinimizeClassifier::Outdated => Self::Outdated,
-            ProviderMinimizeClassifier::Resolved => Self::Resolved,
-            ProviderMinimizeClassifier::Spam => Self::Spam,
         }
     }
 }

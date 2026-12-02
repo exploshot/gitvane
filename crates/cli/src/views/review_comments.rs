@@ -62,7 +62,7 @@ fn comment_lines(comment: &ProviderReviewComment, out: &mut Vec<String>) -> Resu
             .map(|group| {
                 Ok(format!(
                     "{}{REACTION_COUNT_SEPARATOR}{}",
-                    value_name(ReactionArg::from(group.content))?,
+                    value_name::<ReactionArg, _>(group.content)?,
                     group.count
                 ))
             })
@@ -72,7 +72,7 @@ fn comment_lines(comment: &ProviderReviewComment, out: &mut Vec<String>) -> Resu
     if let Some(reason) = &comment.minimized {
         let reason = match reason {
             ProviderMinimizedReason::Known { classifier } => {
-                value_name(ClassifierArg::from(*classifier))?
+                value_name::<ClassifierArg, _>(*classifier)?
             }
             ProviderMinimizedReason::Other { reason } => sanitize(reason),
             ProviderMinimizedReason::Unspecified => MINIMIZED_UNSPECIFIED_LABEL.to_owned(),
@@ -87,9 +87,15 @@ fn comment_lines(comment: &ProviderReviewComment, out: &mut Vec<String>) -> Resu
     Ok(())
 }
 
-fn value_name(value: impl ValueEnum) -> Result<String, Error> {
-    value
-        .to_possible_value()
+fn value_name<A, P>(value: P) -> Result<String, Error>
+where
+    A: ValueEnum + Into<P>,
+    P: Copy + PartialEq,
+{
+    A::value_variants()
+        .iter()
+        .find(|candidate| (*candidate).clone().into() == value)
+        .and_then(ValueEnum::to_possible_value)
         .map(|possible| possible.get_name().to_owned())
         .ok_or_else(|| Error::Validation { reason: UNNAMED_VALUE.to_owned() })
 }

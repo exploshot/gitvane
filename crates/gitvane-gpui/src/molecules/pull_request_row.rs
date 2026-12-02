@@ -100,12 +100,11 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
     );
     items
         .extend(row.detail.comments.clone().map(|comments| meta_text(comments).into_any_element()));
-    items.extend(
-        row.detail
-            .stack_label
-            .clone()
-            .map(|label| badge(label, BadgeTone::Accent).into_any_element()),
-    );
+    items.extend(row.detail.stack_designation.clone().map(|designation| {
+        meta_text(copy::repo_pr_stack_row(&designation))
+            .text_color(rgb(theme::palette().text_faint))
+            .into_any_element()
+    }));
     items
 }
 

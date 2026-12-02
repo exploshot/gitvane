@@ -397,7 +397,7 @@ impl TermKey {
                 .assignees
                 .iter()
                 .flatten()
-                .any(|assignee| assignee.login.eq_ignore_ascii_case(value)),
+                .any(|assignee| assignee.login.to_lowercase() == value),
             Self::ReviewRequested if is_viewer => row.viewer.review_requested,
             Self::ReviewRequested => reviewer_matches(facts, false, value, is_requested),
             Self::TeamReviewRequested if is_viewer => row.viewer.team_review_requested,
@@ -943,7 +943,7 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
             value,
             rows.iter()
                 .flat_map(|row| row.detail.assignees.iter().flatten())
-                .find(|assignee| assignee.login.eq_ignore_ascii_case(value))
+                .find(|assignee| assignee.login.to_lowercase() == value)
                 .and_then(|assignee| assignee.avatar.clone()),
         )),
         TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),

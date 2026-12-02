@@ -158,6 +158,10 @@ pub fn repo_pr_checks(success: i64, failure: i64, pending: i64) -> String {
     format!("{success} passed, {failure} failed, {pending} pending")
 }
 
+pub fn repo_pr_stack_row(designation: &str) -> String {
+    format!("stack: {designation}")
+}
+
 pub fn repo_pr_comments(count: i64) -> String {
     if count == 1 { "1 comment".to_owned() } else { format!("{count} comments") }
 }

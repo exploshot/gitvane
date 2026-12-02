@@ -370,7 +370,7 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
             with_detail(sanitize(&assignee.login), assignee.avatar_url.as_deref())
         }),
         available(
-            gitvane_core::pull_requests::stack_label(
+            gitvane_core::pull_requests::stack_designation(
                 display.stack_name.as_deref(),
                 display.stack_position,
             )

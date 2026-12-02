@@ -16,6 +16,7 @@ mod progress_bar;
 mod rail_item;
 mod ref_chip;
 mod reveal;
+mod review_cards;
 mod row_state;
 mod skeleton;
 mod slider;
@@ -40,7 +41,7 @@ pub use button::{
     ButtonKind, back_action, button, chevron_action, control_button, control_button_bare,
     secondary_button, text_action,
 };
-pub use count_badge::count_badge;
+pub use count_badge::{CountStyle, count_badge, count_pill};
 pub use diff_line::{
     LineDecoration, LineFlow, TokenHover, decorated_diff_line, diff_line, gutter_background,
     line_background, line_bar, line_foreground, scrolling_diff_line,
@@ -68,6 +69,7 @@ pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
 pub use rail_item::rail_item;
 pub use ref_chip::{ChipColors, ref_chip, ref_count_pill, ref_glyph, tone_colors};
 pub use reveal::{hover_reveal, reveal_spring};
+pub use review_cards::{callout, order_circle, side_card};
 pub use row_state::{hover_wash, selected_row, selected_wash};
 pub use skeleton::skeleton_line;
 pub use slider::{SliderRange, slider_state, slider_value, sync_slider, value_slider};
@@ -80,7 +82,7 @@ pub use surface::{
     SurfaceStyle, SurfaceVariant, dialog_actions, dialog_panel, inline_row, opaque_surface,
     surface, surface_style, toolbar_divider,
 };
-pub use tab_pill::{compact_tab, tab_pill, toolbar_tab};
+pub use tab_pill::{compact_tab, tab_pill, toolbar_tab, underline_tab};
 pub use text_field::{TextEditHandler, TextInput, edit_action, text_input, typing_in_field};
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;

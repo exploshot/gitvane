@@ -98,12 +98,29 @@ impl BackoffState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailFast {
+    Never,
+    OnTransient,
+    OnServerError,
+}
+
+impl FailFast {
+    fn applies(self, failure: ConnectionFailure) -> bool {
+        match self {
+            Self::Never => false,
+            Self::OnTransient => failure.halves_page(),
+            Self::OnServerError => failure == ConnectionFailure::ServerUnavailable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackoffPolicy {
     max_attempts: u32,
     base: Duration,
     exponential_ceiling: Duration,
     total_ceiling: Duration,
-    degrade_on_transient: bool,
+    fail_fast: FailFast,
 }
 
 impl BackoffPolicy {
@@ -113,12 +130,16 @@ impl BackoffPolicy {
             base: BASE_BACKOFF,
             exponential_ceiling: MAX_EXPONENTIAL_BACKOFF,
             total_ceiling: MAX_TOTAL_BACKOFF,
-            degrade_on_transient: false,
+            fail_fast: FailFast::Never,
         }
     }
 
     pub fn degrading() -> Self {
-        Self { degrade_on_transient: true, ..Self::bounded() }
+        Self { fail_fast: FailFast::OnTransient, ..Self::bounded() }
+    }
+
+    pub fn minimum_page() -> Self {
+        Self { fail_fast: FailFast::OnServerError, ..Self::bounded() }
     }
 
     pub fn max_retries(&self) -> u32 {
@@ -149,8 +170,8 @@ impl BackoffPolicy {
         if !context.failure.retryable() {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::NotRetryable });
         }
-        if self.degrade_on_transient && context.failure.halves_page() {
-            return Ok(RetryDecision::GiveUp { reason: RetryStop::AttemptsExhausted });
+        if self.fail_fast.applies(context.failure) {
+            return Ok(RetryDecision::GiveUp { reason: RetryStop::NotRetryable });
         }
         if state.retries >= self.max_retries() {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::AttemptsExhausted });

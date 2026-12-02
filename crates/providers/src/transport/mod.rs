@@ -1494,15 +1494,12 @@ impl ApiClient {
         let mut attempt = request.capped_to(budget.cap());
         loop {
             let degradable = attempt.page_size() > SYNC_PAGE_SIZE_FLOOR;
+            let policy =
+                if degradable { BackoffPolicy::degrading() } else { BackoffPolicy::minimum_page() };
             let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
             let graphql = GitHubGraphQlRequest::Sync(attempt.clone());
             match self
-                .execute_graphql_classified(
-                    url,
-                    graphql.payload()?,
-                    graphql.operation(),
-                    BackoffPolicy::degrading(),
-                )
+                .execute_graphql_classified(url, graphql.payload()?, graphql.operation(), policy)
                 .await
             {
                 Ok(response) => return Ok(response),

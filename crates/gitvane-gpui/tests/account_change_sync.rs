@@ -83,7 +83,7 @@ fn pull_request_node() -> Value {
         "headRefName": "feature",
         "baseRefName": "main",
         "createdAt": "2026-09-12T11:00:00Z",
-        "author": { "login": LOGIN },
+        "author": { "__typename": "User", "login": LOGIN },
         "reviewDecision": null,
         "updatedAt": "2026-09-12T12:00:00Z",
         "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },

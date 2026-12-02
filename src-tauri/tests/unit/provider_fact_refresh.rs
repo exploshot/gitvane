@@ -96,7 +96,7 @@ impl HttpTransport for RefreshTransport {
                             "baseRefOid": BASE_OID,
                             "headRefName": "feature",
                             "baseRefName": "main",
-                            "author": { "login": "fixture-user" },
+                            "author": { "__typename": "User", "login": "fixture-user" },
                             "reviewDecision": null,
                             "createdAt": "2026-09-30T08:00:00Z",
                             "updatedAt": "2026-09-30T09:00:00Z",

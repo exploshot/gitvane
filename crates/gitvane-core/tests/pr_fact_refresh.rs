@@ -129,7 +129,7 @@ fn github_pull_request_with_base(mergeable: Value, base_oid: &str) -> Value {
         "headRefName": "feature",
         "baseRefName": "main",
         "createdAt": "2026-09-12T11:00:00Z",
-        "author": {"login": "author"},
+        "author": {"__typename": "User", "login": "author"},
         "reviewDecision": null,
         "updatedAt": "2026-09-12T12:00:00Z",
         "reviewRequests": {"nodes": [], "pageInfo": {"hasNextPage": false}},

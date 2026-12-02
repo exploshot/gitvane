@@ -257,15 +257,9 @@ impl CheckLog {
     }
 
     pub fn step_error(&mut self, forward: bool) {
-        let total = self.parsed.errors().len();
-        if total == 0 {
+        let Some(rank) = wrapping_step(self.current_error, self.parsed.errors().len(), forward)
+        else {
             return;
-        }
-        let rank = match (self.current_error, forward) {
-            (None, true) => 0,
-            (None, false) => total - 1,
-            (Some(rank), true) => (rank + 1) % total,
-            (Some(rank), false) => (rank + total - 1) % total,
         };
         self.current_error = Some(rank);
         if let Some(row) = self.parsed.errors().get(rank).copied() {
@@ -416,4 +410,14 @@ impl CheckLog {
             self.phase = CheckLogPhase::Failed;
         }
     }
+}
+
+pub fn wrapping_step(current: Option<usize>, total: usize, forward: bool) -> Option<usize> {
+    let last = total.checked_sub(1)?;
+    Some(match (current, forward) {
+        (None, true) => 0,
+        (None, false) => last,
+        (Some(rank), true) => (rank + 1) % total,
+        (Some(rank), false) => (rank + last) % total,
+    })
 }

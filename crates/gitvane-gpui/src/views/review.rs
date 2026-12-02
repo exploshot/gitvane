@@ -783,7 +783,9 @@ impl ReviewView {
 
     fn load_comments(&mut self, generation: u64, cx: &mut Context<Self>) {
         let Some(repository) = self.repository(copy::REVIEW_COMMENTS_FAILED, cx) else {
-            self.model.fail_comments(generation);
+            if let Err(error) = self.model.fail_comments(generation) {
+                self.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+            }
             return;
         };
         let loading = self.runtime.provider_review_comments(repository, self.model.target().number);
@@ -797,11 +799,11 @@ impl ReviewView {
                         view.report(copy::REVIEW_THREAD_REFUSED, &refusal, cx);
                     }
                 }
-                Err(error) => {
-                    if view.model.fail_comments(generation) {
-                        view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
-                    }
-                }
+                Err(error) => match view.model.fail_comments(generation) {
+                    Ok(true) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
+                    Ok(false) => {}
+                    Err(rebuild) => view.report(copy::REVIEW_COMMENTS_FAILED, &rebuild, cx),
+                },
             },
         );
     }
@@ -1281,7 +1283,6 @@ impl ReviewView {
     fn step_thread(&mut self, forward: bool, cx: &mut Context<Self>) {
         if let Some(index) = self.model.adjacent_unresolved(forward) {
             self.reveal_thread(index, cx);
-            self.show_thread_in_side_pane(index);
         }
         cx.notify();
     }
@@ -1293,11 +1294,13 @@ impl ReviewView {
         self.cancel_draft_composer();
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.reveal_thread(index) {
-            Ok(Some(row)) => {
-                let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
-                jump_to_row(&self.scroll, &heights, row)
+            Ok(row) => {
+                if let Some(row) = row {
+                    let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+                    jump_to_row(&self.scroll, &heights, row);
+                }
+                self.show_thread_in_side_pane(index);
             }
-            Ok(None) => self.show_thread_in_side_pane(index),
             Err(error) => self.report(copy::REVIEW_THREAD_REVEAL_FAILED, &error, cx),
         }
     }

@@ -387,7 +387,7 @@ pub struct ProviderReviewModel {
     side_tab: ReviewSideTab,
     threads: Vec<Arc<ReviewThread>>,
     unresolved: HashMap<String, usize>,
-    thread_cursor: Option<usize>,
+    thread_cursor: Option<(String, Option<u64>)>,
     threads_status: ReviewThreadsStatus,
     timeline: Vec<TimelineEntry>,
     timeline_commit_count: Option<u32>,
@@ -699,37 +699,31 @@ impl ProviderReviewModel {
     }
 
     pub fn adjacent_unresolved(&self, forward: bool) -> Option<usize> {
-        let unresolved: Vec<usize> = self
+        let (unresolved, _) = self
             .threads
-            .iter()
-            .enumerate()
-            .filter(|(_, thread)| thread.state == ReviewThreadState::Unresolved)
-            .map(|(index, _)| index)
-            .collect();
-        if forward {
-            unresolved
-                .iter()
-                .copied()
-                .find(|index| self.thread_cursor.is_none_or(|cursor| *index > cursor))
-                .or_else(|| unresolved.first().copied())
+            .split_at(self.threads.partition_point(|t| t.state == ReviewThreadState::Unresolved));
+        let order = |thread: &Arc<ReviewThread>| {
+            self.thread_cursor.as_ref().map(|(path, line)| {
+                compare_paths(thread.path.as_deref(), Some(path))
+                    .then_with(|| thread.line.cmp(line))
+            })
+        };
+        let current = if forward {
+            unresolved.iter().rposition(|thread| order(thread).is_some_and(Ordering::is_le))
         } else {
-            unresolved
-                .iter()
-                .rev()
-                .copied()
-                .find(|index| self.thread_cursor.is_none_or(|cursor| *index < cursor))
-                .or_else(|| unresolved.last().copied())
-        }
+            unresolved.iter().position(|thread| order(thread).is_some_and(Ordering::is_ge))
+        };
+        wrapping_step(current, unresolved.len(), forward)
     }
 
     pub fn reveal_thread(&mut self, index: usize) -> Result<Option<usize>> {
         let Some(thread) = self.threads.get(index) else {
             return Ok(None);
         };
-        self.thread_cursor = Some(index);
         let Some(path) = thread.path.clone() else {
             return Ok(None);
         };
+        self.thread_cursor = Some((path.clone(), thread.line));
         let file = self
             .file_index(&path)
             .ok_or_else(|| Error::Validation { reason: copy::review_thread_file_missing(&path) })?;
@@ -926,7 +920,7 @@ impl ProviderReviewModel {
 
     pub fn begin(&mut self) -> u64 {
         self.failed = false;
-        self.set_threads(Vec::new(), ReviewThreadsStatus::Loading);
+        self.store_threads(Vec::new(), ReviewThreadsStatus::Loading);
         self.gate.begin()
     }
 
@@ -943,24 +937,25 @@ impl ProviderReviewModel {
         let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
             return Vec::new();
         };
-        let (threads, refusals) = thread_rows(&page.items, &request.head_oid);
-        self.set_threads(threads, ReviewThreadsStatus::Loaded);
+        let (threads, mut refusals) = thread_rows(&page.items, &request.head_oid);
+        refusals.extend(self.set_threads(threads, ReviewThreadsStatus::Loaded).err());
         refusals
     }
 
-    fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>, status: ReviewThreadsStatus) {
+    fn store_threads(&mut self, threads: Vec<Arc<ReviewThread>>, status: ReviewThreadsStatus) {
         self.diff.set_threads(threads.clone());
-        let counts = unresolved_by_path(&threads);
-        for row in &mut self.rows {
-            if let ReviewRow::File { index, unresolved, .. } = row {
-                *unresolved =
-                    self.files.get(*index).and_then(|file| counts.get(&file.path)).copied();
-            }
-        }
-        self.unresolved = counts;
-        self.thread_cursor = None;
         self.threads = threads;
         self.threads_status = status;
+    }
+
+    fn set_threads(
+        &mut self,
+        threads: Vec<Arc<ReviewThread>>,
+        status: ReviewThreadsStatus,
+    ) -> Result<()> {
+        self.unresolved = unresolved_by_path(&threads);
+        self.store_threads(threads, status);
+        self.rebuild_rows()
     }
 
     pub fn apply_events(
@@ -975,12 +970,12 @@ impl ProviderReviewModel {
         Ok(())
     }
 
-    pub fn fail_comments(&mut self, generation: u64) -> bool {
+    pub fn fail_comments(&mut self, generation: u64) -> Result<bool> {
         let admitted = self.gate.admits(generation);
         if admitted {
-            self.set_threads(Vec::new(), ReviewThreadsStatus::Failed);
+            self.set_threads(Vec::new(), ReviewThreadsStatus::Failed)?;
         }
-        admitted
+        Ok(admitted)
     }
 
     pub fn availability(&self) -> ReviewAvailability {

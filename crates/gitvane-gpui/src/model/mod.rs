@@ -158,7 +158,7 @@ pub use agent_task_draft::{
     TASK_KINDS, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
-pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader};
+pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step};
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
 };

@@ -1406,10 +1406,6 @@ pub fn repo_pr_view_remove_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_VIEW_REMOVE_PREFIX}{index}"))
 }
 
-pub fn repo_pr_density_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REPO_PR_DENSITY_PREFIX}{index}"))
-}
-
 pub fn repo_pr_query_suggestion_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_QUERY_SUGGESTION_PREFIX}{index}"))
 }
@@ -2301,7 +2297,6 @@ pub const REPO_PR_ASIDE_SELECTOR: &str = "repo-pr-aside";
 pub const REPO_PR_DETAIL_ID: &str = "repo-pr-detail";
 pub const REPO_PR_DETAIL_SCROLL_ID: &str = "repo-pr-detail-scroll";
 const REPO_PR_STATE_PREFIX: &str = "repo-pr-state-";
-const REPO_PR_DENSITY_PREFIX: &str = "repo-pr-density-";
 pub const REPO_PR_RESULTS_SELECTOR: &str = "repo-pr-results";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";

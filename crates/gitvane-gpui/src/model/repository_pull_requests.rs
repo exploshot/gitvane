@@ -8,6 +8,7 @@ use gitvane_core::repository_pull_requests::{
 };
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{Error, Result};
+use shared_types::durable::SurfaceDensity;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::pull_request_ipc::{
@@ -144,20 +145,17 @@ pub struct LocalRowView {
     pub revision: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrDensity {
-    #[default]
     Comfortable,
     Compact,
 }
 
 impl PrDensity {
-    pub const ORDERED: [Self; 2] = [Self::Comfortable, Self::Compact];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Comfortable => copy::REPO_PR_DENSITY_COMFORTABLE,
-            Self::Compact => copy::REPO_PR_DENSITY_COMPACT,
+    pub fn current() -> Self {
+        match theme::palette().density {
+            SurfaceDensity::Compact => Self::Compact,
+            SurfaceDensity::Comfortable | SurfaceDensity::Spacious => Self::Comfortable,
         }
     }
 
@@ -302,7 +300,6 @@ pub enum RepositoryPullRequestsAction {
     SubmitViewName,
     CancelViewName,
     RemoveView(String),
-    SetDensity(PrDensity),
     CreateLocal,
     CancelLocal,
     SetLocalMenu(Option<LocalPullRequestField>),
@@ -376,7 +373,6 @@ pub struct RepositoryPullRequestsModel {
     preview: PreviewModel,
     comparison: PreviewComparison,
     filter: PullRequestFilter,
-    density: PrDensity,
     match_elapsed: Duration,
     matched_count: usize,
     suggestions: Vec<Suggestion>,
@@ -404,14 +400,6 @@ impl RepositoryPullRequestsModel {
 
     pub fn filter(&self) -> &PullRequestFilter {
         &self.filter
-    }
-
-    pub fn density(&self) -> PrDensity {
-        self.density
-    }
-
-    pub fn set_density(&mut self, density: PrDensity) {
-        self.density = density;
     }
 
     pub fn match_millis(&self) -> f64 {

@@ -121,6 +121,7 @@ pub struct Palette {
     pub danger_soft: Tint,
     pub warning_soft: Tint,
     pub row_divider: Tint,
+    pub density: SurfaceDensity,
     pub row_padding_y_px: f32,
     pub status_bar_padding_x_px: f32,
     pub font_size_px: f32,
@@ -225,6 +226,7 @@ const DARK: Palette = Palette {
     danger_soft: tint(DARK_ANSI_RED, LOG_DANGER_SOFT_DARK_PERCENT),
     warning_soft: tint(DARK_AMBER, LOG_WARNING_SOFT_DARK_PERCENT),
     row_divider: tint(0x1a1e27, ROW_DIVIDER_PERCENT),
+    density: SurfaceDensity::Comfortable,
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     status_bar_padding_x_px: STATUS_BAR_PADDING_X_COMFORTABLE_PX,
     font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
@@ -376,6 +378,7 @@ pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
         AppearanceTheme::System => LIGHT,
     };
     Palette {
+        density: appearance.density,
         row_padding_y_px: row_padding(appearance.density),
         status_bar_padding_x_px: status_bar_padding(appearance.density),
         font_size_px: f32::from(appearance.font_size_px),

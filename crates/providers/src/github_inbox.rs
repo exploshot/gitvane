@@ -15,7 +15,7 @@ use crate::contract::{
     },
 };
 use crate::github::GithubAdapter;
-use crate::github_graphql::{BigInt, pull_request_inbox_page};
+use crate::github_graphql::pull_request_inbox_page;
 use crate::github_sync::{
     Ci, Label, Latest, Page, Person, PullRequestFields, Requested, RequestedKind, Stack,
     fold_unknown_reviewer_kinds, inbox_scalars, parse_item, unknown_reviewer,
@@ -164,7 +164,7 @@ fn inbox_requested(reviewer: Option<InboxReviewer>) -> Option<Requested> {
 
 fn inbox_fields(node: InboxNode) -> Result<(PullRequestFields, InboxRepository)> {
     let fields = PullRequestFields {
-        full_database_id: node.full_database_id.map(BigInt::into_decimal),
+        full_database_id: node.full_database_id,
         number: node.number,
         title: node.title,
         state: inbox_scalars::state(node.state)?,

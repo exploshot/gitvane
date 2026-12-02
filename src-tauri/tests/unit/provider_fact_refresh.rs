@@ -103,7 +103,7 @@ impl HttpTransport for RefreshTransport {
                             "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
                             "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
                             "assignees": { "nodes": [{ "login": "fixture-user", "avatarUrl": "https://avatars.githubusercontent.com/u/1" }], "pageInfo": { "hasNextPage": false } },
-                            "statusCheckRollup": { "state": "FAILURE", "contexts": { "checkRunCountsByState": [], "statusContextCountsByState": [] } },
+                            "statusCheckRollup": { "state": "FAILURE", "contexts": { "checkRunCountsByState": [{ "state": "FAILURE", "count": 1 }], "statusContextCountsByState": [{ "state": "FAILURE", "count": 1 }] } },
                             "mergeable": "MERGEABLE",
                             "stackEntry": null,
                             "additions": 12,

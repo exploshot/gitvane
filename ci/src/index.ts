@@ -1290,7 +1290,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--no-fail-fast', '--', 'local_review::', 'repository_provider_link::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--no-fail-fast', '--', 'lease_settlement::'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'ngg_integration', '--no-fail-fast', '--', 'lease_settlement_error::', 'pull_request_sync::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'ngg_integration', '--no-fail-fast', '--', 'lease_settlement_error::'])
       .stdout()
   }
 

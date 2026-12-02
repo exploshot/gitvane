@@ -24,9 +24,9 @@ use crate::contract::{
 };
 use crate::github::{GHOST_LOGIN, GithubAdapter};
 use crate::github_graphql::{
-    BigInt, PullRequestHoverReview, pull_request_hover_review, pull_request_sync_page,
+    PullRequestHoverReview, pull_request_hover_review, pull_request_sync_page,
 };
-use crate::transport::{GitHubGraphQlRequest, GitHubHoverReviewRequest, GitHubSyncRequest};
+use crate::transport::{GitHubHoverReviewRequest, GitHubSyncRequest};
 use crate::wire;
 
 use pull_request_sync_page::{
@@ -483,7 +483,7 @@ fn sync_fields(node: SyncNode) -> Result<PullRequestFields> {
         })
     });
     Ok(PullRequestFields {
-        full_database_id: node.full_database_id.map(BigInt::into_decimal),
+        full_database_id: node.full_database_id,
         number: node.number,
         title: node.title,
         state: sync_scalars::state(node.state)?,
@@ -551,8 +551,8 @@ fn collect_reviewers(
     > = BTreeMap::new();
     let mut latest_authors = BTreeSet::new();
     for review in Page::bounded(latest, "latestReviews", MAX_SYNC_REVIEWERS)? {
+        let state = review.state?;
         if let Some(author) = review.author {
-            let state = review.state?;
             let login = wire::bounded_text(&author.login, "login")?;
             let avatar_url = bounded_avatar(author.avatar_url)?;
             if !latest_authors.insert(login.clone()) {

@@ -1,8 +1,6 @@
-use std::fmt;
-use std::string::{String as DateTime, String as GitObjectID, String as URI};
+use std::string::{String as BigInt, String as DateTime, String as GitObjectID, String as URI};
 
 use graphql_client::GraphQLQuery;
-use serde::{Deserialize, Deserializer, de};
 
 use crate::github_mutations::{
     MinimizeClassifier as ReportedContentClassifiers, PullRequestReviewEvent,
@@ -21,47 +19,6 @@ impl ReadQuery for PullRequestSyncPage {}
 impl ReadQuery for PullRequestInboxPage {}
 impl ReadQuery for PullRequestReviewThreads {}
 impl ReadQuery for ReviewThreadComments {}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BigInt(String);
-
-impl BigInt {
-    pub(crate) fn into_decimal(self) -> String {
-        self.0
-    }
-}
-
-struct BigIntVisitor;
-
-impl de::Visitor<'_> for BigIntVisitor {
-    type Value = BigInt;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a decimal integer as a string or a number")
-    }
-
-    fn visit_str<E: de::Error>(self, value: &str) -> Result<BigInt, E> {
-        Ok(BigInt(value.to_owned()))
-    }
-
-    fn visit_u64<E: de::Error>(self, value: u64) -> Result<BigInt, E> {
-        Ok(BigInt(value.to_string()))
-    }
-
-    fn visit_f64<E: de::Error>(self, value: f64) -> Result<BigInt, E> {
-        Ok(BigInt(value.to_string()))
-    }
-
-    fn visit_i64<E: de::Error>(self, value: i64) -> Result<BigInt, E> {
-        Ok(BigInt(value.to_string()))
-    }
-}
-
-impl<'de> Deserialize<'de> for BigInt {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(BigIntVisitor)
-    }
-}
 
 #[derive(GraphQLQuery)]
 #[graphql(

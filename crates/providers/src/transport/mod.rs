@@ -224,6 +224,7 @@ const GRAPHQL_ERROR_INTERNAL_MESSAGE: &str = "internal server error";
 const GRAPHQL_ERROR_EXECUTION_MESSAGE: &str = "something went wrong while executing";
 const REQUEST_NOT_ENCODABLE: &str = "provider request could not be encoded";
 const RESPONSE_NOT_DECODABLE: &str = "provider response could not be decoded";
+const DECODE_ERROR_MAX_CHARS: usize = 200;
 const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
 const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
 const THREAD_ID_FIELD: &str = "review thread id";
@@ -629,7 +630,11 @@ pub struct GraphQlResponse {
 impl GraphQlResponse {
     pub(crate) fn into_data<D: serde::de::DeserializeOwned>(self) -> Result<(D, RateLimit)> {
         let data = serde_json::from_value::<Response<D>>(self.value)
-            .map_err(|error| invalid(&format!("{RESPONSE_NOT_DECODABLE}: {error}")))?
+            .map_err(|error| {
+                let detail: String =
+                    error.to_string().chars().take(DECODE_ERROR_MAX_CHARS).collect();
+                invalid(&format!("{RESPONSE_NOT_DECODABLE}: {detail}"))
+            })?
             .data
             .ok_or_else(|| invalid(RESPONSE_NOT_DECODABLE))?;
         Ok((data, self.rate_limit))

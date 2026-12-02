@@ -911,10 +911,10 @@ async fn test_missing_vs_null_fields() {
 #[tokio::test]
 async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
     let malformed_test_cases = vec![
-        ("zero databaseId", json!(0), 1, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
+        ("zero databaseId", json!("0"), 1, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
         (
             "negative databaseId",
-            json!(-10),
+            json!("-10"),
             1,
             "title",
             "OPEN",
@@ -924,7 +924,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
         ),
         (
             "float databaseId",
-            json!(12.34),
+            json!("12.34"),
             1,
             "title",
             "OPEN",
@@ -972,10 +972,10 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
             OID_B,
             "2026-09-12T12:00:00Z",
         ),
-        ("zero pr number", json!(100), 0, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
+        ("zero pr number", json!("100"), 0, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
         (
             "pr number overflow",
-            json!(100),
+            json!("100"),
             (i32::MAX as u64 + 1) as u32,
             "title",
             "OPEN",
@@ -983,12 +983,21 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
             OID_B,
             "2026-09-12T12:00:00Z",
         ),
-        ("invalid state", json!(100), 1, "title", "LOCKED", OID_A, OID_B, "2026-09-12T12:00:00Z"),
-        ("lowercase state", json!(100), 1, "title", "open", OID_A, OID_B, "2026-09-12T12:00:00Z"),
-        ("short headRefOid", json!(100), 1, "title", "OPEN", "aaaa", OID_B, "2026-09-12T12:00:00Z"),
+        ("invalid state", json!("100"), 1, "title", "LOCKED", OID_A, OID_B, "2026-09-12T12:00:00Z"),
+        ("lowercase state", json!("100"), 1, "title", "open", OID_A, OID_B, "2026-09-12T12:00:00Z"),
+        (
+            "short headRefOid",
+            json!("100"),
+            1,
+            "title",
+            "OPEN",
+            "aaaa",
+            OID_B,
+            "2026-09-12T12:00:00Z",
+        ),
         (
             "uppercase headRefOid",
-            json!(100),
+            json!("100"),
             1,
             "title",
             "OPEN",
@@ -998,7 +1007,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
         ),
         (
             "non-hex headRefOid",
-            json!(100),
+            json!("100"),
             1,
             "title",
             "OPEN",
@@ -1008,7 +1017,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
         ),
         (
             "invalid baseRefOid",
-            json!(100),
+            json!("100"),
             1,
             "title",
             "OPEN",
@@ -1016,10 +1025,10 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
             "invalid-base-oid",
             "2026-09-12T12:00:00Z",
         ),
-        ("malformed updatedAt", json!(100), 1, "title", "OPEN", OID_A, OID_B, "invalid-date"),
+        ("malformed updatedAt", json!("100"), 1, "title", "OPEN", OID_A, OID_B, "invalid-date"),
         (
             "pre-epoch updatedAt",
-            json!(100),
+            json!("100"),
             1,
             "title",
             "OPEN",
@@ -1029,7 +1038,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
         ),
         (
             "negative epoch offset updatedAt",
-            json!(100),
+            json!("100"),
             1,
             "title",
             "OPEN",

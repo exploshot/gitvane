@@ -1265,7 +1265,7 @@ async fn queued_fact_refresh_emits_the_provider_error_code() {
 }
 
 #[tokio::test]
-async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
+async fn github_unknown_mergeability_deserializes_and_schedules_detail_retry() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(
             vec![

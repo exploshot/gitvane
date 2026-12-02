@@ -107,7 +107,7 @@ pub(crate) struct RawReaction {
 }
 
 pub(crate) struct RawComment {
-    pub full_database_id: Option<crate::github_graphql::BigInt>,
+    pub full_database_id: Option<String>,
     pub node_id: String,
     pub author: Option<(Option<ProviderActorKind>, String)>,
     pub author_association: CommentAuthorAssociation,
@@ -261,8 +261,7 @@ fn optional_line(raw: Option<i64>, field: &str) -> Result<Option<u64>> {
 impl RawComment {
     pub(crate) fn into_comment(self, anchor: Option<CommentAnchor>) -> Result<GithubReviewComment> {
         let database_id = self.full_database_id.ok_or_else(|| wire::rejected("fullDatabaseId"))?;
-        let id =
-            FullDatabaseId::parse(&Value::String(database_id.into_decimal()))?.as_i64().to_string();
+        let id = FullDatabaseId::parse_decimal(&database_id)?.as_i64().to_string();
         let (author, author_kind) = match &self.author {
             Some((kind, login)) => (wire::bounded_text(login, "author.login")?, *kind),
             None => (GHOST_LOGIN.to_owned(), Some(ProviderActorKind::Deleted)),

@@ -1506,7 +1506,7 @@ fn fixture_github_pr_node_merged() -> serde_json::Value {
         "assignees": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "additions": 10,
         "deletions": 2,
-        "mergeable": "MERGEABLE",
+        "mergeable": "UNKNOWN",
         "reviewDecision": serde_json::Value::Null,
         "createdAt": "2026-09-06T12:00:00Z",
         "updatedAt": "2026-09-06T12:00:00Z",

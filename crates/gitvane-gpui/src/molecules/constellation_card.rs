@@ -188,6 +188,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
         .flex_1()
         .min_h_0()
         .w_full()
+        .self_start()
         .bg(rgb(theme::palette().surface))
         .child(v_flex().min_w_full().children(rows))
         .overflow_scrollbar()

@@ -649,8 +649,17 @@ impl ProviderReviewModel {
             .for_each(|check| check.state = ReviewCheckState::Running);
     }
 
-    pub fn end_rerun(&mut self) {
-        self.rerunning_job = None;
+    pub fn end_rerun(&mut self, succeeded: bool) {
+        let Some(job_id) = self.rerunning_job.take() else {
+            return;
+        };
+        if !succeeded {
+            self.checks
+                .iter_mut()
+                .filter(|check| check.job_id.as_deref() == Some(job_id.as_str()))
+                .filter(|check| check.state == ReviewCheckState::Running)
+                .for_each(|check| check.state = ReviewCheckState::Failed);
+        }
     }
 
     pub fn check_running(&self, job_id: &str) -> bool {
@@ -915,6 +924,7 @@ impl ProviderReviewModel {
         );
         self.checks = rows;
         self.check_runs = runs;
+        self.confirming_rerun = None;
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
@@ -942,6 +952,7 @@ impl ProviderReviewModel {
         });
         self.checks = checks;
         self.check_runs = check_runs;
+        self.confirming_rerun = None;
         self.files_unavailable = detail
             .diagnostics
             .iter()
@@ -1238,7 +1249,7 @@ fn check_rows<'a>(checks: impl Iterator<Item = &'a ProviderCheck>, head_oid: &st
         .map(|check| {
             let row = ReviewCheck {
                 job_id: check.job_id.clone(),
-                name: SharedString::from(check.name.clone()),
+                name: SharedString::from(escape_control(&check.name)),
                 state: check_state_of(check),
                 workflow: check.workflow.clone().map(SharedString::from),
                 url: check.web_url.clone(),

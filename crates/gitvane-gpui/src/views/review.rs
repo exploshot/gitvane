@@ -982,7 +982,10 @@ impl ReviewView {
             Some(_) => log_only,
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
+        let dismiss_blocked = matches!(action, ReviewAction::CancelRerunCheckJob)
+            && (self.model.rerun_confirming().is_none() || self.install_confirm);
         self.thread_compose.is_none()
+            && !dismiss_blocked
             && self.drafts.composer().is_none()
             && self.model.form().verdict().is_none()
             && permitted
@@ -1137,10 +1140,6 @@ impl ReviewView {
 
     fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         if event.keystroke.key != KEY_ESCAPE {
-            return;
-        }
-        if self.model.cancel_rerun_confirm() {
-            cx.notify();
             return;
         }
         if self.thread_compose.is_some() {
@@ -1431,12 +1430,12 @@ impl ReviewView {
             self.jobs.clone(),
             self.messages.clone(),
             |view: &mut Self, succeeded, cx| {
-                view.model.end_rerun();
+                view.model.end_rerun(succeeded);
                 if succeeded {
                     view.ci = None;
                     view.load_ci(cx);
+                    view.reload_checks(cx);
                 }
-                view.reload_checks(cx);
             },
             cx,
         );

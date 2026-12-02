@@ -352,7 +352,6 @@ impl ReviewView {
                 self.cancel_draft_composer();
             }
         }
-        self.sync_escape_watch(cx);
         cx.notify();
     }
 
@@ -1914,7 +1913,6 @@ impl ReviewView {
     fn end_gesture(&mut self, cx: &mut Context<Self>) {
         self.autoscroll_at = None;
         self.model.diff_mut().abandon_range();
-        self.sync_escape_watch(cx);
         cx.notify();
     }
 
@@ -1951,7 +1949,6 @@ impl ReviewView {
             let row = self.range_row_at(position);
             let target = self.model.diff_mut().finish_range_at_row(row);
             self.model.diff_mut().abandon_range();
-            self.sync_escape_watch(cx);
             self.compose(target, ComposerSurface::Diff, cx);
         }
         cx.notify();
@@ -2152,6 +2149,7 @@ impl ReviewView {
 
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_escape_watch(cx);
         let check_log_find = self.check_log_find.get_or_insert_with(|| {
             SearchInput::with_enter(
                 copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,

@@ -406,7 +406,7 @@ impl ReviewDrafts {
     }
 
     pub fn set_inline_buffer(&mut self, buffer: String) {
-        if let Some(edit) = self.inline.as_mut().filter(|_| !self.busy) {
+        if let Some(edit) = self.inline.as_mut() {
             edit.buffer = buffer;
         }
     }
@@ -492,9 +492,14 @@ impl ReviewDrafts {
             composer.saving = false;
         }
         let draft = outcome?;
-        self.draft = Some(draft);
         self.composer = None;
-        self.inline = None;
+        self.inline.take_if(|edit| {
+            !draft
+                .comments
+                .iter()
+                .any(|comment| comment.id == edit.id && comment.body != edit.buffer)
+        });
+        self.draft = Some(draft);
         Ok(())
     }
 

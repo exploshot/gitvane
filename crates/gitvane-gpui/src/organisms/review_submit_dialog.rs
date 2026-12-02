@@ -50,6 +50,7 @@ pub fn review_submit_dialog(
                         height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
                         blocked: dialog.blocked,
                         busy: dialog.submitting,
+                        readonly: dialog.submitting,
                         type_text: ReviewAction::TypeBody,
                         save: dialog.confirm.clone(),
                         cancel: dialog.cancel.clone(),

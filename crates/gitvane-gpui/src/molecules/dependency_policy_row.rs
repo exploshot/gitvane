@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, rgb};
 use shared_types::PolicyKind;
 
-use crate::atoms::{ActionHandler, BadgeTone, action_click, badge, pressable};
+use crate::atoms::{ActionHandler, BadgeTone, action_click, badge, ignore_click, pressable};
 use crate::copy;
 use crate::element_ids::dependencies_policy_id;
 use crate::model::{DependencyAction, DependencyPolicyView, PolicyExpiry};
@@ -51,6 +51,6 @@ pub fn dependency_policy_row(
         Some(key) => {
             pressable(body, id, true, action_click(on_action, DependencyAction::RevealRow(key)))
         }
-        None => pressable(body, id, false, |_, _, _| {}),
+        None => pressable(body, id, false, ignore_click),
     }
 }

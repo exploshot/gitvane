@@ -28,6 +28,8 @@ pub fn pressable(
         .when(!enabled, |element| element.opacity(theme::DISABLED_OPACITY))
 }
 
+pub fn ignore_click(_: &ClickEvent, _: &mut Window, _: &mut App) {}
+
 pub fn named(element: Stateful<Div>, role: Role, name: impl Into<SharedString>) -> Stateful<Div> {
     element.role(role).aria_label(name)
 }

@@ -1054,11 +1054,12 @@ impl ReviewView {
             Some(_) => log_only,
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
-        let dismiss_blocked = matches!(action, ReviewAction::CancelRerunCheckJob)
-            && (self.model.rerun_confirming().is_none() || self.install_confirm);
+        let rerun_dismissal = matches!(action, ReviewAction::CancelRerunCheckJob);
+        let dismiss_blocked =
+            rerun_dismissal && (self.model.rerun_confirming().is_none() || self.install_confirm);
         self.thread_compose.is_none()
             && !dismiss_blocked
-            && !self.drafts.editing()
+            && (rerun_dismissal || !self.drafts.editing())
             && self.model.form().verdict().is_none()
             && permitted
     }
@@ -2288,6 +2289,7 @@ impl Render for ReviewView {
                             height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
                             blocked,
                             busy,
+                            readonly: busy,
                             type_text: ReviewAction::TypeBody,
                             save: ReviewAction::SaveDraftComment,
                             cancel: ReviewAction::CancelDraftComment,

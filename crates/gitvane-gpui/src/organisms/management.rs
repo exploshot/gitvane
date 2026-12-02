@@ -227,15 +227,13 @@ fn worktree_row(
     let menu = Rc::clone(on_action);
     let index = worktree.index;
     let id = management_action_id(position, worktree.remove_label);
-    let remove = match worktree.remove_refusal {
-        Some(reason) => text_action(id, worktree.remove_label, false, |_, _, _| {}).hint(reason),
-        None => text_action(
-            id,
-            worktree.remove_label,
-            true,
-            action_click(on_action, ManagementAction::RemoveWorktree(index)),
-        ),
-    };
+    let remove = text_action(
+        id,
+        worktree.remove_label,
+        worktree.remove_refusal.is_none(),
+        action_click(on_action, ManagementAction::RemoveWorktree(index)),
+    )
+    .when_some(worktree.remove_refusal, |remove, reason| remove.hint(reason));
     let row = row.child(remove);
     if worktree.menu {
         row.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {

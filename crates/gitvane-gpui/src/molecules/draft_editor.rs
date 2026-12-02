@@ -18,6 +18,7 @@ pub struct DraftEditor<'a, A> {
     pub height_px: f32,
     pub blocked: Option<&'static str>,
     pub busy: bool,
+    pub readonly: bool,
     pub type_text: fn(String) -> A,
     pub save: A,
     pub cancel: A,
@@ -48,7 +49,7 @@ pub fn draft_editor<A: Clone + 'static>(
             .multiline(editor.height_px)
             .tab_navigates()
             .autofocus(true)
-            .readonly(busy)
+            .readonly(editor.readonly)
             .invalid(editor.blocked.is_some() && !editor.buffer.trim().is_empty()),
         )
         .child(

@@ -7,7 +7,7 @@ use gpui::{
     px, rgb,
 };
 
-use crate::atoms::{IconName, SurfaceVariant, scrolled_rows, surface, virtual_list};
+use crate::atoms::{IconName, SurfaceVariant, ignore_click, scrolled_rows, surface, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
@@ -404,7 +404,7 @@ fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
             let id = chip.id.clone();
             HeaderButton { enabled: true, on_click: Box::new(move |_, _, cx| select(&id, cx)) }
         }
-        None => HeaderButton { enabled: false, on_click: Box::new(|_, _, _| {}) },
+        None => HeaderButton { enabled: false, on_click: Box::new(ignore_click) },
     };
     let section_button = |kind: RefSectionKind| {
         let open = Rc::clone(&actions.open_section);

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{ClickHandler, hover_wash, meta_text, pressable, selected_wash};
+use crate::atoms::{ClickHandler, hover_wash, ignore_click, meta_text, pressable, selected_wash};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -77,5 +77,5 @@ pub fn disabled_radio_row(
     label: impl Into<SharedString>,
     reason: SharedString,
 ) -> Stateful<Div> {
-    row(id, label, Some(reason), false, false, Box::new(|_, _, _| {}))
+    row(id, label, Some(reason), false, false, Box::new(ignore_click))
 }

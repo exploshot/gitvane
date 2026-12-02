@@ -5,9 +5,9 @@ use std::sync::Arc;
 use gpui::{AnyElement, Div, ElementId, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, CountStyle, IconName, TooltipExt, action_click, badge, button, callout,
-    count_pill, icon_badge, meta_text, muted_text, order_circle, pressable, section_title,
-    side_card, text_action, toned_bar, underline_tab,
+    BadgeTone, ButtonKind, ClickHandler, CountStyle, IconName, TooltipExt, action_click, badge,
+    button, callout, count_pill, icon_badge, ignore_click, meta_text, muted_text, order_circle,
+    pressable, section_title, side_card, text_action, toned_bar, underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -617,6 +617,7 @@ fn pending_editor(
             height_px: theme::REVIEW_PENDING_EDIT_HEIGHT_PX,
             blocked: edit.blocked,
             busy,
+            readonly: false,
             type_text: ReviewAction::TypeDraftEdit,
             save: ReviewAction::SaveDraftComment,
             cancel: ReviewAction::CancelDraftEdit,
@@ -678,6 +679,10 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let controls = &props.pending_controls;
     let verdict = props.verdict;
     let open = verdict.filter(|_| props.pending_edit.is_none() && !controls.busy);
+    let on_submit: ClickHandler = match open {
+        Some(verdict) => Box::new(action_click(on_action, ReviewAction::OpenSubmit(verdict))),
+        None => Box::new(ignore_click),
+    };
     let radios = props.verdicts.iter().map(|control| {
         let id = verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug());
         match control.blocked {
@@ -725,25 +730,18 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
                 )
                 .child(div().flex_1())
                 .children(discard)
-                .child(match open {
-                    Some(verdict) => button(
+                .child(
+                    button(
                         ButtonKind::Primary,
                         REVIEW_SUBMIT_ID,
                         copy::REVIEW_SUBMIT_REVIEW,
-                        true,
-                        action_click(on_action, ReviewAction::OpenSubmit(verdict)),
-                    ),
-                    None => button(
-                        ButtonKind::Primary,
-                        REVIEW_SUBMIT_ID,
-                        copy::REVIEW_SUBMIT_REVIEW,
-                        false,
-                        |_, _, _| {},
+                        open.is_some(),
+                        on_submit,
                     )
                     .when(props.pending_edit.is_some(), |submit_button| {
                         submit_button.hint(copy::REVIEW_DRAFT_COMPOSER_OPEN)
                     }),
-                }),
+                ),
         )
 }
 

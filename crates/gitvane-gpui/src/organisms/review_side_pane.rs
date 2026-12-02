@@ -1,37 +1,48 @@
 use gpui::prelude::*;
 use std::rc::Rc;
 
-use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, KeyDownEvent, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, TooltipExt, action_click, badge, button, count_badge,
-    icon_badge, meta_text, pressable, section_title, text_action, toned_bar,
+    edit_action, icon_badge, meta_text, muted_text, pressable, section_title, text_action,
+    text_input, toned_bar,
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_GROUPS_TOGGLE_ID,
-    REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
+    KEY_ESCAPE, REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_DISCARD_ID,
+    REVIEW_DRAFTS_ID, REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR,
+    REVIEW_PENDING_FOOTER_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
-    REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id, review_check_browser_id, review_check_id,
-    review_check_jump_id, review_check_open_log_id, review_group_file_id, review_group_id,
-    review_pending_body_id, review_pending_delete_id, review_pending_edit_id,
-    review_pending_recovery_id, review_stack_layer_id, review_thread_id,
+    REVIEW_SUBMIT_ID, REVIEW_THREADS_EMPTY_SELECTOR, REVIEW_VERDICT_PREFIX, review_check_bar_id,
+    review_check_browser_id, review_check_id, review_check_jump_id, review_check_open_log_id,
+    review_group_file_id, review_group_id, review_pending_body_id, review_pending_cancel_id,
+    review_pending_delete_id, review_pending_edit_id, review_pending_field_id,
+    review_pending_recovery_id, review_pending_save_id, review_stack_layer_id, review_thread_id,
+    verdict_id,
 };
 use crate::model::{
     AnalysisState, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction, GroupFile,
     OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState, ReviewGroupRow,
     ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState,
-    ReviewThreadsStatus, ThreadUi,
+    ReviewThreadsStatus, ReviewVerdict, ThreadUi,
 };
 use crate::molecules::{
-    CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row, empty_state,
-    icon_empty_state, ownership_section, plain_comment_body,
+    CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row,
+    disabled_radio_row, empty_state, icon_empty_state, ownership_section, plain_comment_body,
+    radio_row,
 };
-use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
+use crate::organisms::provider_review::{ReviewAction, ReviewHandler, VerdictControl};
 use crate::organisms::{ci_insights_content, danger_tint_panel};
 use crate::theme;
 use gpui_base::v_flex;
+
+pub struct PendingEdit<'a> {
+    pub index: usize,
+    pub buffer: &'a str,
+    pub blocked: Option<&'static str>,
+}
 
 pub struct ReviewSide<'a> {
     pub tab: ReviewSideTab,
@@ -45,6 +56,9 @@ pub struct ReviewSide<'a> {
     pub pending: &'a [PendingRow],
     pub pending_phase: DraftPhase,
     pub pending_controls: PendingControls,
+    pub pending_edit: Option<PendingEdit<'a>>,
+    pub verdicts: &'a [VerdictControl],
+    pub verdict: ReviewVerdict,
     pub analysis: Option<&'a ReviewIntent>,
     pub group_files: &'a [GroupFile<'a>],
     pub selected_file: Option<usize>,
@@ -71,9 +85,12 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
             (REVIEW_SIDE_TAB_ANALYSIS_ID, copy::REVIEW_SIDE_TAB_ANALYSIS, None)
         }
     };
-    let tone = (tab == ReviewSideTab::Checks
-        && props.checks.iter().any(|check| check.state == ReviewCheckState::Failed))
-    .then_some(BadgeTone::Danger);
+    let checks_failed = props.checks.iter().any(|check| check.state == ReviewCheckState::Failed);
+    let tone = match tab {
+        ReviewSideTab::Checks if checks_failed => Some(BadgeTone::Danger),
+        ReviewSideTab::Pending => Some(BadgeTone::Accent),
+        _ => None,
+    };
     CentreTabView { id, label, count, tone, selected: props.tab == tab }
 }
 
@@ -531,8 +548,85 @@ fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         .children(ownership_section(props.ownership))
 }
 
-fn pending_card(index: usize, row: &PendingRow, enabled: bool, on_action: &ReviewHandler) -> Div {
+fn pending_editor(
+    index: usize,
+    edit: &PendingEdit<'_>,
+    busy: bool,
+    on_action: &ReviewHandler,
+) -> Div {
+    let dismiss = Rc::clone(on_action);
     v_flex()
+        .gap_2()
+        .on_key_down(move |event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == KEY_ESCAPE {
+                dismiss(ReviewAction::CancelDraftEdit, cx);
+            }
+        })
+        .child(
+            text_input(
+                review_pending_field_id(index),
+                edit.buffer,
+                copy::REVIEW_PENDING_EDIT_PLACEHOLDER,
+                edit_action(on_action, ReviewAction::TypeDraftEdit),
+            )
+            .multiline(theme::REVIEW_PENDING_EDIT_HEIGHT_PX)
+            .tab_navigates()
+            .autofocus(true)
+            .invalid(edit.blocked.is_some()),
+        )
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    button(
+                        ButtonKind::Primary,
+                        review_pending_save_id(index),
+                        copy::REVIEW_PENDING_EDIT_SAVE,
+                        edit.blocked.is_none() && !busy,
+                        action_click(on_action, ReviewAction::SaveDraftComment),
+                    )
+                    .when_some(edit.blocked, |save, reason| save.hint(reason)),
+                )
+                .child(button(
+                    ButtonKind::Secondary,
+                    review_pending_cancel_id(index),
+                    copy::REVIEW_PENDING_EDIT_CANCEL,
+                    !busy,
+                    action_click(on_action, ReviewAction::CancelDraftEdit),
+                )),
+        )
+}
+
+fn pending_actions(index: usize, enabled: bool, on_action: &ReviewHandler) -> Div {
+    div()
+        .flex()
+        .gap_2()
+        .child(button(
+            ButtonKind::Secondary,
+            review_pending_edit_id(index),
+            copy::REVIEW_PENDING_EDIT,
+            enabled,
+            action_click(on_action, ReviewAction::BeginDraftEdit(index)),
+        ))
+        .child(button(
+            ButtonKind::Danger,
+            review_pending_delete_id(index),
+            copy::REVIEW_PENDING_DELETE,
+            enabled,
+            action_click(on_action, ReviewAction::DeleteDraftComment(index)),
+        ))
+}
+
+fn pending_card(
+    index: usize,
+    row: &PendingRow,
+    props: &ReviewSide<'_>,
+    on_action: &ReviewHandler,
+) -> Div {
+    let enabled = !props.pending_controls.busy && props.pending_controls.recovery.is_none();
+    let editing = props.pending_edit.as_ref().filter(|edit| edit.index == index);
+    let card = v_flex()
         .gap_2()
         .p_2()
         .border_1()
@@ -545,26 +639,82 @@ fn pending_card(index: usize, row: &PendingRow, enabled: bool, on_action: &Revie
                 .gap_2()
                 .child(div().flex_1().min_w_0().truncate().child(row.location.clone()))
                 .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
+        );
+    match editing {
+        Some(edit) => {
+            card.child(pending_editor(index, edit, props.pending_controls.busy, on_action))
+        }
+        None => card
+            .child(plain_comment_body(review_pending_body_id(index), &row.body))
+            .child(pending_actions(index, enabled, on_action)),
+    }
+}
+
+fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
+    let palette = theme::palette();
+    let controls = &props.pending_controls;
+    let selected_block = props
+        .verdicts
+        .iter()
+        .find(|control| control.verdict == props.verdict)
+        .and_then(|control| control.blocked);
+    let radios = props.verdicts.iter().map(|control| {
+        let id = verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug());
+        match control.blocked {
+            Some(reason) => {
+                disabled_radio_row(id, control.verdict.label(), SharedString::from(reason))
+                    .into_any_element()
+            }
+            None => radio_row(
+                id,
+                control.verdict.label(),
+                None,
+                control.verdict == props.verdict,
+                Box::new(action_click(on_action, ReviewAction::SelectVerdict(control.verdict))),
+            )
+            .into_any_element(),
+        }
+    });
+    let discard = (!props.pending.is_empty()).then(|| {
+        button(
+            ButtonKind::Danger,
+            REVIEW_DISCARD_ID,
+            controls.discard_label(),
+            controls.discardable,
+            action_click(on_action, ReviewAction::RecoverDraft(DraftRecoveryAction::Discard)),
         )
-        .child(plain_comment_body(review_pending_body_id(index), &row.body))
+    });
+    v_flex()
+        .flex_none()
+        .gap_2()
+        .p_3()
+        .border_t_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.surface))
+        .debug_selector(|| REVIEW_PENDING_FOOTER_SELECTOR.to_owned())
+        .child(v_flex().children(radios))
         .child(
             div()
                 .flex()
+                .items_center()
                 .gap_2()
-                .child(button(
-                    ButtonKind::Secondary,
-                    review_pending_edit_id(index),
-                    copy::REVIEW_PENDING_EDIT,
-                    enabled,
-                    action_click(on_action, ReviewAction::EditDraftComment(index)),
-                ))
-                .child(button(
-                    ButtonKind::Danger,
-                    review_pending_delete_id(index),
-                    copy::REVIEW_PENDING_DELETE,
-                    enabled,
-                    action_click(on_action, ReviewAction::DeleteDraftComment(index)),
-                )),
+                .child(
+                    muted_text(copy::review_pending_count(props.pending.len()))
+                        .id(REVIEW_DRAFTS_ID)
+                        .hint(copy::REVIEW_DRAFTS_HINT),
+                )
+                .child(div().flex_1())
+                .children(discard)
+                .child(
+                    button(
+                        ButtonKind::Primary,
+                        REVIEW_SUBMIT_ID,
+                        copy::REVIEW_SUBMIT_REVIEW,
+                        selected_block.is_none() && !controls.busy,
+                        action_click(on_action, ReviewAction::OpenSubmit(props.verdict)),
+                    )
+                    .when_some(selected_block, |submit, reason| submit.hint(reason)),
+                ),
         )
 }
 
@@ -634,17 +784,16 @@ fn pending_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
             copy::REVIEW_PENDING_EMPTY
         }
         DraftPhase::Ready => {
-            let enabled = !props.pending_controls.busy && props.pending_controls.recovery.is_none();
             return body.children(recovery_panel(&props.pending_controls, on_action)).children(
                 props
                     .pending
                     .iter()
                     .enumerate()
-                    .map(|(index, row)| pending_card(index, row, enabled, on_action)),
+                    .map(|(index, row)| pending_card(index, row, props, on_action)),
             );
         }
     };
-    body.child(empty_state(line, None, REVIEW_PENDING_EMPTY_SELECTOR))
+    body.child(icon_empty_state(IconName::MessageSquare, line, REVIEW_PENDING_EMPTY_SELECTOR))
 }
 
 pub fn review_side_pane(
@@ -671,4 +820,5 @@ pub fn review_side_pane(
         .child(summary)
         .child(tab_bar(props, on_action))
         .child(content)
+        .children((props.tab == ReviewSideTab::Pending).then(|| pending_footer(props, on_action)))
 }

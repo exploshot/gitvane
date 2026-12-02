@@ -13,7 +13,11 @@ pub const REVIEW_PENDING_UNLINKED: &str =
     "Link this repository to a local checkout to keep pending comments";
 pub const REVIEW_PENDING_FAILED: &str = "The pending comments could not be loaded";
 pub const REVIEW_PENDING_EDIT: &str = "Edit";
-pub const REVIEW_PENDING_DELETE: &str = "Delete";
+pub const REVIEW_PENDING_DELETE: &str = "Remove";
+pub const REVIEW_PENDING_EDIT_SAVE: &str = "Save";
+pub const REVIEW_PENDING_EDIT_CANCEL: &str = "Cancel";
+pub const REVIEW_PENDING_EDIT_PLACEHOLDER: &str = "Edit the pending comment";
+pub const REVIEW_SUBMIT_REVIEW: &str = "Submit review";
 pub const REVIEW_PENDING_STALE: &str = "Stale";
 pub const REVIEW_DRAFT_SAVE: &str = "Save comment";
 pub const REVIEW_DRAFT_SAVING: &str = "Saving\u{2026}";
@@ -24,8 +28,13 @@ pub const REVIEW_DRAFT_HEAD_MOVED: &str =
 pub const REVIEW_DRAFT_BASE_MISSING: &str = "The provider did not report the base commit";
 pub const REVIEW_DRAFT_LINE_INVALID: &str = "The commented line number is out of range";
 pub const REVIEW_DRAFT_NOT_FOUND: &str = "The pending comment no longer exists";
+pub fn review_pending_count(count: usize) -> String {
+    match count {
+        1 => "1 pending comment".to_owned(),
+        _ => format!("{count} pending comments"),
+    }
+}
 pub const REVIEW_DRAFT_COMPOSER_NEW: &str = "Add a pending comment";
-pub const REVIEW_DRAFT_COMPOSER_EDIT: &str = "Edit the pending comment";
 
 pub fn review_pending_location<T: std::fmt::Display + PartialOrd>(
     path: &str,

@@ -112,18 +112,28 @@ pub struct DraftSubmit {
     pub head_oid: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ComposerSubject {
-    New(CommentTarget),
-    Existing(String),
-}
-
 #[derive(Debug)]
 pub struct DraftComposer {
     title: String,
-    subject: ComposerSubject,
+    target: CommentTarget,
     body: String,
     saving: bool,
+}
+
+#[derive(Debug)]
+struct InlineEdit {
+    id: String,
+    buffer: String,
+}
+
+fn body_refusal(body: &str) -> Option<&'static str> {
+    if body.len() > MAX_REVIEW_BODY_BYTES {
+        Some(copy::REVIEW_BODY_TOO_LONG)
+    } else if body.trim().is_empty() {
+        Some(copy::REVIEW_DRAFT_BODY_REQUIRED)
+    } else {
+        None
+    }
 }
 
 impl DraftComposer {
@@ -144,13 +154,7 @@ impl DraftComposer {
     }
 
     pub fn block(&self) -> Option<&'static str> {
-        if self.body.len() > MAX_REVIEW_BODY_BYTES {
-            Some(copy::REVIEW_BODY_TOO_LONG)
-        } else if self.body.trim().is_empty() {
-            Some(copy::REVIEW_DRAFT_BODY_REQUIRED)
-        } else {
-            None
-        }
+        body_refusal(&self.body)
     }
 }
 
@@ -161,6 +165,7 @@ pub struct ReviewDrafts {
     binding: Option<DraftBinding>,
     draft: Option<ReviewDraftDto>,
     composer: Option<DraftComposer>,
+    inline: Option<InlineEdit>,
     busy: bool,
     loading: bool,
     reload_pending: bool,
@@ -197,6 +202,10 @@ impl ReviewDrafts {
             if snapshot.binding.is_some() { DraftPhase::Ready } else { DraftPhase::Unlinked };
         self.binding = snapshot.binding;
         self.draft = snapshot.draft;
+        let draft = self.draft.as_ref();
+        self.inline.take_if(|edit| {
+            !draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == edit.id))
+        });
     }
 
     pub fn fail(&mut self, generation: u64) -> bool {
@@ -300,7 +309,7 @@ impl ReviewDrafts {
             Some(copy::REVIEW_DRAFT_BUSY)
         } else if self.phase != DraftPhase::Ready {
             Some(copy::REVIEW_DRAFT_NOT_READY)
-        } else if self.composer.is_some() {
+        } else if self.composer.is_some() || self.inline.is_some() {
             Some(copy::REVIEW_DRAFT_COMPOSER_OPEN)
         } else {
             None
@@ -308,15 +317,19 @@ impl ReviewDrafts {
     }
 
     pub fn save_refusal(&self) -> Option<&'static str> {
-        let composer = self.composer.as_ref()?;
-        if self.busy || composer.saving {
+        let body = match (&self.composer, &self.inline) {
+            (Some(composer), _) => composer.body.as_str(),
+            (None, Some(edit)) => edit.buffer.as_str(),
+            (None, None) => return None,
+        };
+        if self.busy {
             Some(copy::REVIEW_DRAFT_BUSY)
         } else if self.phase != DraftPhase::Ready {
             Some(copy::REVIEW_DRAFT_NOT_READY)
         } else if !self.can_comment() {
             Some(copy::REVIEW_DRAFT_LOCKED)
         } else {
-            composer.block()
+            body_refusal(body)
         }
     }
 
@@ -326,7 +339,7 @@ impl ReviewDrafts {
         repository: ProviderRepository,
         number: u64,
     ) -> Option<DraftRecoveryRequest> {
-        if self.busy || self.phase != DraftPhase::Ready || self.composer.is_some() {
+        if self.recovery_refusal().is_some() {
             return None;
         }
         if action == DraftRecoveryAction::Discard && !self.discard_armed {
@@ -340,35 +353,56 @@ impl ReviewDrafts {
     }
 
     pub fn compose(&mut self, target: CommentTarget) {
-        if self.can_comment() && self.composer.is_none() {
+        if self.can_comment() && self.composer.is_none() && self.inline.is_none() {
             self.composer = Some(DraftComposer {
                 title: copy::review_draft_composer_title(
                     copy::REVIEW_DRAFT_COMPOSER_NEW,
                     &copy::review_pending_location(&target.path, target.first, target.line),
                 ),
-                subject: ComposerSubject::New(target),
+                target,
                 body: String::new(),
                 saving: false,
             });
         }
     }
 
-    pub fn edit(&mut self, index: usize) {
-        if !self.can_comment() || self.composer.is_some() {
+    pub fn begin_inline_edit(&mut self, index: usize) {
+        if !self.can_comment() || self.composer.is_some() || self.inline.is_some() {
             return;
         }
         let Some(comment) = self.draft.as_ref().and_then(|draft| draft.comments.get(index)) else {
             return;
         };
-        self.composer = Some(DraftComposer {
-            title: copy::review_draft_composer_title(
-                copy::REVIEW_DRAFT_COMPOSER_EDIT,
-                &copy::review_pending_location(&comment.path, comment.line_start, comment.line_end),
-            ),
-            subject: ComposerSubject::Existing(comment.id.clone()),
-            body: comment.body.clone(),
-            saving: false,
-        });
+        self.inline = Some(InlineEdit { id: comment.id.clone(), buffer: comment.body.clone() });
+    }
+
+    pub fn inline_index(&self) -> Option<usize> {
+        let edit = self.inline.as_ref()?;
+        self.draft.as_ref()?.comments.iter().position(|comment| comment.id == edit.id)
+    }
+
+    pub fn inline_buffer(&self) -> &str {
+        self.inline.as_ref().map_or("", |edit| edit.buffer.as_str())
+    }
+
+    pub fn inline_block(&self) -> Option<&'static str> {
+        self.inline.as_ref().and_then(|edit| body_refusal(&edit.buffer))
+    }
+
+    pub fn set_inline_buffer(&mut self, buffer: String) {
+        if let Some(edit) = self.inline.as_mut().filter(|_| !self.busy) {
+            edit.buffer = buffer;
+        }
+    }
+
+    pub fn cancel_inline_edit(&mut self) {
+        if !self.busy {
+            self.inline = None;
+        }
+    }
+
+    pub fn editing(&self) -> bool {
+        self.composer.is_some() || self.inline.is_some()
     }
 
     pub fn composer(&self) -> Option<&DraftComposer> {
@@ -390,15 +424,21 @@ impl ReviewDrafts {
             return None;
         }
         let binding = self.binding.clone()?;
-        let composer = self.composer.as_mut()?;
-        if composer.saving || composer.block().is_some() {
-            return None;
-        }
-        composer.saving = true;
-        let body = composer.body.clone();
-        let edit = match &composer.subject {
-            ComposerSubject::New(target) => DraftCommentEdit::Add(target.clone(), body),
-            ComposerSubject::Existing(id) => DraftCommentEdit::Replace { id: id.clone(), body },
+        let edit = match (self.composer.as_mut(), self.inline.as_ref()) {
+            (Some(composer), _) => {
+                if composer.saving || composer.block().is_some() {
+                    return None;
+                }
+                composer.saving = true;
+                DraftCommentEdit::Add(composer.target.clone(), composer.body.clone())
+            }
+            (None, Some(edit)) => {
+                if body_refusal(&edit.buffer).is_some() {
+                    return None;
+                }
+                DraftCommentEdit::Replace { id: edit.id.clone(), body: edit.buffer.clone() }
+            }
+            (None, None) => return None,
         };
         self.start_mutation();
         Some(DraftSave { binding, base_oid, head_oid, edit })
@@ -412,11 +452,12 @@ impl ReviewDrafts {
         let draft = outcome?;
         self.draft = Some(draft);
         self.composer = None;
+        self.inline = None;
         Ok(())
     }
 
     pub fn begin_delete(&mut self, index: usize) -> Option<String> {
-        if !self.can_comment() || self.composer.is_some() {
+        if !self.can_comment() || self.editing() {
             return None;
         }
         let id = self.draft.as_ref()?.comments.get(index)?.id.clone();

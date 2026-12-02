@@ -348,6 +348,7 @@ pub struct ProviderReviewModel {
     request: Option<ProviderChangeRequest>,
     offered: Vec<ProviderReviewAction>,
     form: ReviewForm,
+    footer_verdict: ReviewVerdict,
     files: Vec<ProviderChangedFile>,
     files_cursor: Option<String>,
     marks: ReviewMarks,
@@ -390,6 +391,7 @@ impl ProviderReviewModel {
             request: None,
             offered: Vec::new(),
             form: ReviewForm::default(),
+            footer_verdict: ReviewVerdict::Comment,
             files: Vec::new(),
             files_cursor: None,
             marks: ReviewMarks::default(),
@@ -630,6 +632,14 @@ impl ProviderReviewModel {
 
     pub fn form_mut(&mut self) -> &mut ReviewForm {
         &mut self.form
+    }
+
+    pub fn footer_verdict(&self) -> ReviewVerdict {
+        self.footer_verdict
+    }
+
+    pub fn set_footer_verdict(&mut self, verdict: ReviewVerdict) {
+        self.footer_verdict = verdict;
     }
 
     pub fn verdict_block(&self, verdict: ReviewVerdict) -> Option<&'static str> {

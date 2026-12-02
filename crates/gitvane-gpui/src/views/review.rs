@@ -37,7 +37,7 @@ use crate::molecules::{
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, DiffViewer, FocusAction,
-    HunkStepAction, LayoutAction, NodeCanvas, RangeAction, RangeGesture, ReviewAction,
+    HunkStepAction, LayoutAction, NodeCanvas, PendingEdit, RangeAction, RangeGesture, ReviewAction,
     ReviewGutters, ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
     check_log_modal, diff_viewer, discard_confirmation, node_canvas, review_submit_dialog,
     review_workspace, scrim_modal, step_hunk, thread_slot,
@@ -424,11 +424,6 @@ impl ReviewView {
                 view.reload_drafts_if_pending(cx);
             },
         );
-    }
-
-    fn edit_draft_comment(&mut self, index: usize) {
-        self.drafts.edit(index);
-        self.model.form_mut().close();
     }
 
     fn recover_draft(&mut self, action: DraftRecoveryAction, cx: &mut Context<Self>) {
@@ -964,7 +959,7 @@ impl ReviewView {
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
         self.thread_compose.is_none()
-            && self.drafts.composer().is_none()
+            && !self.drafts.editing()
             && self.model.form().verdict().is_none()
             && permitted
     }
@@ -1783,7 +1778,10 @@ impl ReviewView {
             }
             ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
             ReviewAction::CancelDraftComment => self.drafts.close_composer(),
-            ReviewAction::EditDraftComment(index) => self.edit_draft_comment(index),
+            ReviewAction::BeginDraftEdit(index) => self.drafts.begin_inline_edit(index),
+            ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
+            ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),
+            ReviewAction::SelectVerdict(verdict) => self.model.set_footer_verdict(verdict),
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
             ReviewAction::ShowMoreStacks => self.constellation.show_more_stacks(),
@@ -1961,6 +1959,11 @@ impl Render for ReviewView {
         let target = self.model.target();
         let verdicts = ReviewVerdict::ALL
             .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
+        let pending_edit = self.drafts.inline_index().map(|index| PendingEdit {
+            index,
+            buffer: self.drafts.inline_buffer(),
+            blocked: self.drafts.inline_block(),
+        });
         let group_files: Vec<GroupFile<'_>> = self
             .analysis
             .iter()
@@ -2169,7 +2172,6 @@ impl Render for ReviewView {
                     .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
                 diff_focused: self.diff_focused,
-                verdicts: &verdicts,
                 side: ReviewSide {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),
@@ -2182,6 +2184,9 @@ impl Render for ReviewView {
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),
                     pending_controls,
+                    pending_edit,
+                    verdicts: &verdicts,
+                    verdict: self.model.footer_verdict(),
                     analysis: self.analysis.as_ref(),
                     group_files: &group_files,
                     selected_file: self.model.selected(),

@@ -8,22 +8,20 @@ use gpui::{
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, IconSize, TooltipExt,
-    action_click, back_action, badge, button, control_button, heading, icon, icon_button,
-    markdown_text, muted_text, scrolled_rows, section_title, skeleton_line, text_action,
-    virtual_list,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, TooltipExt, action_click,
+    back_action, badge, control_button, heading, icon, icon_button, markdown_text, muted_text,
+    scrolled_rows, section_title, skeleton_line, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     NODE_CANVAS_MORE_STACKS_ID, REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID,
-    REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_ID, REVIEW_DISCARD_ID, REVIEW_DRAFTS_ID,
-    REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR,
-    REVIEW_MARK_BAR_SELECTOR, REVIEW_MARK_TOGGLE_ID, REVIEW_MODE_CONSTELLATION_ID,
-    REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR,
-    REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIOUS_FILE_ID,
-    REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
-    REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
-    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
+    REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_ID, REVIEW_FILES_EMPTY_SELECTOR,
+    REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MARK_BAR_SELECTOR,
+    REVIEW_MARK_TOGGLE_ID, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
+    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
+    REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR,
+    REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR,
+    REVIEW_UNAVAILABLE_SELECTOR, review_directory_id, review_file_id,
 };
 use crate::model::{
     BranchSide, DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader,
@@ -82,7 +80,10 @@ pub enum ReviewAction {
     SetMode(ReviewMode),
     SaveDraftComment,
     CancelDraftComment,
-    EditDraftComment(usize),
+    BeginDraftEdit(usize),
+    TypeDraftEdit(String),
+    CancelDraftEdit,
+    SelectVerdict(ReviewVerdict),
     DeleteDraftComment(usize),
     RecoverDraft(DraftRecoveryAction),
     ShowMoreStacks,
@@ -143,7 +144,6 @@ pub struct ReviewWorkspace<'a> {
     pub credential_pending: bool,
     pub diff_focused: bool,
     pub totals: LineCounts,
-    pub verdicts: &'a [VerdictControl],
     pub side: ReviewSide<'a>,
 }
 
@@ -276,38 +276,6 @@ fn step_labels(mode: ReviewMode) -> (&'static str, &'static str) {
 }
 
 fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
-    let review = props.verdicts.iter().map(|control| {
-        let kind = match control.verdict {
-            ReviewVerdict::Approve => ButtonKind::Primary,
-            ReviewVerdict::Comment | ReviewVerdict::RequestChanges => ButtonKind::Secondary,
-        };
-        let (enabled, tooltip) = gated_tooltip(props, control.verdict.label(), control.blocked);
-        button(
-            kind,
-            verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug()),
-            control.verdict.label(),
-            enabled,
-            action_click(on_action, ReviewAction::OpenSubmit(control.verdict)),
-        )
-        .hint(tooltip)
-        .into_any_element()
-    });
-    let drafts = (!props.side.pending.is_empty()).then(|| {
-        muted_text(copy::review_drafts(props.side.pending.len()))
-            .id(REVIEW_DRAFTS_ID)
-            .hint(copy::REVIEW_DRAFTS_HINT)
-            .into_any_element()
-    });
-    let discard = (!props.side.pending.is_empty()).then(|| {
-        button(
-            ButtonKind::Danger,
-            REVIEW_DISCARD_ID,
-            props.side.pending_controls.discard_label(),
-            props.side.pending_controls.discardable,
-            action_click(on_action, ReviewAction::RecoverDraft(DraftRecoveryAction::Discard)),
-        )
-        .into_any_element()
-    });
     let (at_start, at_end) = step_bounds(props);
     let (previous_label, next_label) = step_labels(props.mode);
     let step = |id: &'static str,
@@ -337,7 +305,6 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     );
     grouped_actions([
         controls,
-        action_group(drafts.into_iter().chain(discard).chain(review)),
         action_group([
             step(
                 REVIEW_PREVIOUS_FILE_ID,

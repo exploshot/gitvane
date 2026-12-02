@@ -33,6 +33,7 @@ use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},
     identity::{AccountScope, ProviderKind, RemoteRepositoryId},
     inbox::checked_inbox_cursor,
+    sync::PullRequestSyncPass,
     time::{Clock, Sleeper, SystemClock, Timestamp, TokioSleeper},
 };
 use crate::github_graphql::{
@@ -260,7 +261,7 @@ pub struct GitHubSyncRequest {
     owner: String,
     name: String,
     cursor: Option<String>,
-    open_only: bool,
+    pass: PullRequestSyncPass,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,7 +281,7 @@ impl GitHubHoverReviewRequest {
 
     pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
         Ok(Self {
-            repository: GitHubSyncRequest::new(owner, name, None)?,
+            repository: GitHubSyncRequest::new(owner, name, None, PullRequestSyncPass::Full)?,
             number: crate::contract::sync::checked_pr_number(number)?,
         })
     }
@@ -304,7 +305,7 @@ impl GitHubPullRequestTimelineRequest {
 
     pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
         Ok(Self {
-            repository: GitHubSyncRequest::new(owner, name, None)?,
+            repository: GitHubSyncRequest::new(owner, name, None, PullRequestSyncPass::Full)?,
             number: crate::contract::sync::checked_pr_number(number)?,
         })
     }
@@ -364,14 +365,19 @@ impl GitHubReviewThreadsRequest {
 
     pub(crate) fn new(owner: &str, name: &str, number: u64, cursor: Option<&str>) -> Result<Self> {
         Ok(Self {
-            repository: GitHubSyncRequest::new(owner, name, cursor)?,
+            repository: GitHubSyncRequest::new(owner, name, cursor, PullRequestSyncPass::Full)?,
             number: crate::contract::sync::checked_pr_number(number)?,
         })
     }
 }
 
 impl GitHubSyncRequest {
-    pub(crate) fn new(owner: &str, name: &str, cursor: Option<&str>) -> Result<Self> {
+    pub(crate) fn new(
+        owner: &str,
+        name: &str,
+        cursor: Option<&str>,
+        pass: PullRequestSyncPass,
+    ) -> Result<Self> {
         let max_segment = crate::contract::identity::MAX_LOCATOR_SEGMENT_BYTES;
         if owner.is_empty() || owner.len() > max_segment || owner.chars().any(char::is_control) {
             return Err(invalid(INVALID_OWNER));
@@ -380,17 +386,21 @@ impl GitHubSyncRequest {
             return Err(invalid(INVALID_NAME));
         }
         let cursor = cursor.map(checked_cursor).transpose()?;
-        Ok(Self { owner: owner.to_owned(), name: name.to_owned(), cursor, open_only: false })
+        Ok(Self { owner: owner.to_owned(), name: name.to_owned(), cursor, pass })
     }
 
-    pub(crate) fn open_only(mut self, open_only: bool) -> Self {
-        self.open_only = open_only;
-        self
+    pub(crate) fn pass(&self) -> PullRequestSyncPass {
+        self.pass
     }
 
     pub(crate) fn states(&self) -> Vec<pull_request_sync_page::PullRequestState> {
+        use PullRequestSyncPass::{Full, History, Open};
         use pull_request_sync_page::PullRequestState::{CLOSED, MERGED, OPEN};
-        if self.open_only { vec![OPEN] } else { vec![OPEN, MERGED, CLOSED] }
+        match self.pass {
+            Open => vec![OPEN],
+            History => vec![MERGED, CLOSED],
+            Full => vec![OPEN, MERGED, CLOSED],
+        }
     }
 
     pub(crate) fn owner(&self) -> &str {
@@ -453,7 +463,10 @@ impl GitHubGraphQlRequest {
     }
 
     fn payload(&self) -> Result<Value> {
-        let page_size = to_graphql_int(crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE)?;
+        let page_size = to_graphql_int(match self {
+            Self::Sync(request) => request.pass().page_size(),
+            Self::Inbox(_) => crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE,
+        })?;
         let label_size = to_graphql_int(crate::contract::sync::MAX_SYNC_LABELS)?;
         let reviewer_size = to_graphql_int(crate::contract::sync::MAX_SYNC_REVIEWERS)?;
         let encoded = match self {

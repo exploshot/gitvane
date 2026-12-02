@@ -241,9 +241,15 @@ pub trait PullRequestPageSource: Send + Sync {
         Ok(None)
     }
 
-    fn open_pass_checkpoint(&self) -> Option<&'static str> {
+    fn incremental_passes(&self) -> Option<IncrementalSyncPasses> {
         None
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct IncrementalSyncPasses {
+    pub open_start: &'static str,
+    pub history_prefix: &'static str,
 }
 
 pub async fn sync_pull_requests<S: PullRequestPageSource>(
@@ -348,7 +354,10 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
     let mut expected_revision = initial_state.revision;
     let mut current_checkpoint = initial_state.next_cursor;
     let started_from_stored_cursor = current_checkpoint.is_some();
-    let open_pass_checkpoint = source.open_pass_checkpoint().filter(|_| !full_refresh);
+    let passes = source.incremental_passes().filter(|_| !full_refresh);
+    if let Some(passes) = passes.filter(|_| current_checkpoint.is_none()) {
+        current_checkpoint = Some(passes.open_start.to_owned());
+    }
     let mut page_count: usize = 0;
     let mut last_valid_timestamp = started_at;
     let mut pending_page_error = None;
@@ -469,41 +478,41 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             }
         }
 
-        let open_pass_switch = match (open_pass_checkpoint, page.next.as_ref()) {
-            (Some(checkpoint), Some(_)) => {
-                match is_unchanged_history(store, scope, &observations).await {
-                    Ok(true) => Some(checkpoint),
-                    Ok(false) => None,
-                    Err(err) => {
-                        let failure = classify_error_to_sync_failure(&err);
-                        let failed_at = clock_or_fail_refresh(
-                            store,
-                            scope,
-                            generation,
-                            expected_revision,
-                            last_valid_timestamp,
-                            clock,
-                        )
-                        .await?;
-                        let error = fail_refresh_or_compose(
-                            store,
-                            scope.clone(),
-                            generation,
-                            expected_revision,
-                            failure,
-                            failed_at,
-                            err,
-                        )
-                        .await;
-                        return Err(error);
-                    }
+        let in_history_pass = passes
+            .zip(current_checkpoint.as_deref())
+            .is_some_and(|(passes, checkpoint)| checkpoint.starts_with(passes.history_prefix));
+        let history_unchanged = match (in_history_pass, page.next.as_ref()) {
+            (true, Some(_)) => match is_unchanged_history(store, scope, &observations).await {
+                Ok(unchanged) => unchanged,
+                Err(err) => {
+                    let failure = classify_error_to_sync_failure(&err);
+                    let failed_at = clock_or_fail_refresh(
+                        store,
+                        scope,
+                        generation,
+                        expected_revision,
+                        last_valid_timestamp,
+                        clock,
+                    )
+                    .await?;
+                    let error = fail_refresh_or_compose(
+                        store,
+                        scope.clone(),
+                        generation,
+                        expected_revision,
+                        failure,
+                        failed_at,
+                        err,
+                    )
+                    .await;
+                    return Err(error);
                 }
-            }
-            _ => None,
+            },
+            _ => false,
         };
         pending_page_error = pending_page_error.or(source.take_page_error()?);
         let next_checkpoint = match page.next.as_ref() {
-            Some(_) if open_pass_switch.is_some() => open_pass_switch.map(str::to_owned),
+            Some(_) if history_unchanged => None,
             Some(cursor) => match cursor.checkpoint() {
                 Some(checkpoint) => Some(checkpoint.to_owned()),
                 None => {

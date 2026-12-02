@@ -352,6 +352,46 @@ pub enum PullRequestSyncCursor {
 }
 
 pub const OPEN_PASS_CHECKPOINT_PREFIX: &str = "o:";
+pub const HISTORY_PASS_CHECKPOINT_PREFIX: &str = "h:";
+pub const HISTORY_SYNC_PAGE_SIZE: usize = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestSyncPass {
+    Open,
+    History,
+    Full,
+}
+
+impl PullRequestSyncPass {
+    pub(crate) fn from_checkpoint(checkpoint: Option<&str>) -> (Self, Option<&str>) {
+        let Some(value) = checkpoint else {
+            return (Self::Full, None);
+        };
+        let (pass, rest) = if let Some(rest) = value.strip_prefix(OPEN_PASS_CHECKPOINT_PREFIX) {
+            (Self::Open, rest)
+        } else if let Some(rest) = value.strip_prefix(HISTORY_PASS_CHECKPOINT_PREFIX) {
+            (Self::History, rest)
+        } else {
+            (Self::Full, value)
+        };
+        (pass, Some(rest).filter(|remote| !remote.is_empty()))
+    }
+
+    pub(crate) fn checkpoint_prefix(self) -> Option<&'static str> {
+        match self {
+            Self::Open => Some(OPEN_PASS_CHECKPOINT_PREFIX),
+            Self::History => Some(HISTORY_PASS_CHECKPOINT_PREFIX),
+            Self::Full => None,
+        }
+    }
+
+    pub(crate) fn page_size(self) -> usize {
+        match self {
+            Self::Open | Self::Full => MAX_PULL_REQUESTS_PER_PAGE,
+            Self::History => HISTORY_SYNC_PAGE_SIZE,
+        }
+    }
+}
 
 impl PullRequestSyncCursor {
     pub fn first(scope: &AccountScope, repository_id: &RemoteRepositoryId) -> Self {

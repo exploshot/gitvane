@@ -48,7 +48,7 @@ use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::{DiffSide, ViewerTeamsOutcome};
 
 use crate::provider_commands::{mapped_repository, profile_scope, repository_identity};
-use crate::pull_request_sync::{self, PullRequestPageSource};
+use crate::pull_request_sync::{self, IncrementalSyncPasses, PullRequestPageSource};
 use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
@@ -1742,9 +1742,11 @@ impl<'a> AdapterPageSource<'a> {
 }
 
 impl PullRequestPageSource for AdapterPageSource<'_> {
-    fn open_pass_checkpoint(&self) -> Option<&'static str> {
-        matches!(self.adapter, Adapter::GitHub(_))
-            .then_some(providers::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX)
+    fn incremental_passes(&self) -> Option<IncrementalSyncPasses> {
+        matches!(self.adapter, Adapter::GitHub(_)).then_some(IncrementalSyncPasses {
+            open_start: providers::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX,
+            history_prefix: providers::contract::sync::HISTORY_PASS_CHECKPOINT_PREFIX,
+        })
     }
 
     fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {
@@ -2016,8 +2018,8 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, 
         self.inner.take_page_error()
     }
 
-    fn open_pass_checkpoint(&self) -> Option<&'static str> {
-        self.inner.open_pass_checkpoint()
+    fn incremental_passes(&self) -> Option<IncrementalSyncPasses> {
+        self.inner.incremental_passes()
     }
 }
 

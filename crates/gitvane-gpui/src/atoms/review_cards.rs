@@ -1,7 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
-use super::{caps_title, count_badge};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -25,15 +24,6 @@ pub fn callout() -> Div {
         .border_color(palette.accent_bg.rgba())
         .rounded(px(theme::SURFACE_RADIUS_PX))
         .bg(palette.accent_bg.rgba())
-}
-
-pub fn section_caption(title: &str, count: Option<usize>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SECTION_CAPTION_GAP_PX))
-        .child(caps_title(title).text_color(rgb(theme::palette().text_faint)))
-        .children(count.map(|count| count_badge(count.to_string())))
 }
 
 pub fn order_circle(order: u32) -> Div {

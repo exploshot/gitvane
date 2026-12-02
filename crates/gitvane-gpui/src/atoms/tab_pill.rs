@@ -62,10 +62,10 @@ pub fn compact_tab<E: Styled>(element: E, selected: bool) -> E {
 
 pub fn underline_tab<E: Styled>(element: E, selected: bool) -> E {
     let palette = theme::palette();
-    let (underline, text) = if selected {
-        (palette.accent, palette.text)
+    let (underline, text): (gpui::Hsla, u32) = if selected {
+        (rgb(palette.accent).into(), palette.text)
     } else {
-        (palette.panel_border, palette.text_secondary)
+        (gpui::transparent_black(), palette.text_secondary)
     };
     element
         .flex()
@@ -75,7 +75,7 @@ pub fn underline_tab<E: Styled>(element: E, selected: bool) -> E {
         .px(px(theme::UNDERLINE_TAB_PADDING_X_PX))
         .py(px(theme::UNDERLINE_TAB_PADDING_Y_PX))
         .border_b_2()
-        .border_color(rgb(underline))
+        .border_color(underline)
         .text_size(px(theme::CENTRE_TAB_TEXT_PX))
         .font_weight(tab_weight(selected))
         .text_color(rgb(text))

@@ -543,6 +543,7 @@ pub fn local_review_workspace(
             .flex()
             .flex_1()
             .min_h_0()
+            .py(px(theme::ISLAND_GAP_PX))
             .child(tree(view, props.tree_width, on_action, on_file_context))
             .child(gutters.tree)
             .child(centre(props.diff))

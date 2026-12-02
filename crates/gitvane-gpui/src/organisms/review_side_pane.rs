@@ -2,12 +2,12 @@ use gpui::prelude::*;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, ElementId, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, IconName, TooltipExt, action_click, badge, button, callout, icon_badge,
-    meta_text, muted_text, order_circle, pressable, section_caption, section_title, side_card,
-    text_action, toned_bar, toned_count_badge, underline_tab,
+    BadgeTone, ButtonKind, CountStyle, IconName, TooltipExt, action_click, badge, button, callout,
+    count_pill, icon_badge, meta_text, muted_text, order_circle, pressable, section_title,
+    side_card, text_action, toned_bar, underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -32,7 +32,7 @@ use crate::model::{
 use crate::molecules::{
     CentreTabView, DraftEditor, ThreadAction, ThreadFace, changed_file_row, disabled_radio_row,
     draft_editor, empty_state, icon_empty_state, ownership_section, plain_comment_body, radio_row,
-    thread_header,
+    section_caption, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler, VerdictControl};
 use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
@@ -105,6 +105,7 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
 }
 
 fn side_tab(tab: &CentreTabView, on_action: &ReviewHandler, side_tab: ReviewSideTab) -> AnyElement {
+    let id: ElementId = tab.id.into();
     let selector = tab.id;
     let hint = match tab.count {
         Some(count) => copy::group_count(tab.label, count),
@@ -113,8 +114,10 @@ fn side_tab(tab: &CentreTabView, on_action: &ReviewHandler, side_tab: ReviewSide
     pressable(
         underline_tab(div().debug_selector(move || selector.to_owned()), tab.selected)
             .child(SharedString::from(tab.label))
-            .children(tab.count.map(|count| toned_count_badge(count.to_string(), tab.tone))),
-        tab.id.into(),
+            .children(tab.count.map(|count| {
+                count_pill(count.to_string(), tab.tone.map_or(CountStyle::Pill, CountStyle::Tone))
+            })),
+        id,
         true,
         action_click(on_action, ReviewAction::SelectSideTab(side_tab)),
     )
@@ -394,12 +397,19 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
         .map(|(index, check)| check_row(index, check, props.rerun, on_action));
     v_flex()
         .gap_2()
-        .child(section_caption(&run_title(run, props.now_seconds), Some(run.rows.len())))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(section_title(run_title(run, props.now_seconds)))
+                .child(count_pill(run.rows.len().to_string(), CountStyle::Pill)),
+        )
         .child(v_flex().gap_2().children(rows))
 }
 
 fn intent_section(intent: &ReviewIntent) -> Div {
-    v_flex().gap_1().child(section_caption(copy::REVIEW_ANALYSIS_INTENT, Some(1))).child(
+    v_flex().gap_1().child(section_caption(copy::REVIEW_ANALYSIS_INTENT, None)).child(
         callout()
             .child(
                 div()

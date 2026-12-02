@@ -414,7 +414,7 @@ async fn inbox_query_requests_view_and_row_facts() {
     let query = bodies[0]["query"].as_str().expect("query");
     assert!(query.contains("viewer { databaseId login }"));
     assert!(query.contains("assignees("));
-    assert!(query.contains("members("));
+    assert!(!query.contains("members("));
     assert!(query.contains("statusCheckRollup"));
     assert!(query.contains("mergeable"));
     assert!(query.contains("stackEntry"));

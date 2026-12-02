@@ -530,12 +530,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async daemonBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, devGuestPins?: File): Promise<Directory> {
+  async daemonBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, devGuestPins?: File, buildCommit: string = ''): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.daemonBuildBody(source, target, devGuestPins)
+    return this.daemonBuildBody(source, target, devGuestPins, buildCommit)
   }
 
-  private async daemonBuildBody(source: Directory, target: string, devGuestPins?: File): Promise<Directory> {
+  private async daemonBuildBody(source: Directory, target: string, devGuestPins?: File, buildCommit: string = ''): Promise<Directory> {
     this.muslPlatform(target)
     const nativeTarget = await this.nativeMuslTarget()
     const cross = target !== nativeTarget
@@ -551,6 +551,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedFile(DAEMON_DEV_GUEST_PINS_PATH, devGuestPins)
       .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH)
       .with(container => DAEMON_DEV_PROFILE_OVERRIDES.reduce((current, [name, value]) => current.withEnvVariable(name, value), container)))
+      .with(withBuildCommit(buildCommit))
       .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bins', '--target', target, ...(cross ? ['--features', DAEMON_MUSL_CROSS_FEATURE] : [])])
       .withExec(['mkdir', '/bundle'])
       .withExec(['cp', `${buildOutput}/${DAEMON_BINARY}`, `/bundle/${DAEMON_BINARY}`])
@@ -1916,12 +1917,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async daemonMacosBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory, devGuestPins?: File): Promise<Directory> {
+  async daemonMacosBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory, devGuestPins?: File, buildCommit: string = ''): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.daemonMacosBuildBody(source, macosSdk, devGuestPins)
+    return this.daemonMacosBuildBody(source, macosSdk, devGuestPins, buildCommit)
   }
 
-  private async daemonMacosBuildBody(source: Directory, macosSdk: Directory, devGuestPins?: File): Promise<Directory> {
+  private async daemonMacosBuildBody(source: Directory, macosSdk: Directory, devGuestPins?: File, buildCommit: string = ''): Promise<Directory> {
     const cargoJobs = await this.probedReleaseCargoJobs(source)
     const profile = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_PROFILE
     const output = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_OUTPUT
@@ -1953,6 +1954,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedFile(DAEMON_DEV_GUEST_PINS_PATH, devGuestPins)
       .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH)
       .with(container => DAEMON_DEV_PROFILE_OVERRIDES.reduce((current, [name, value]) => current.withEnvVariable(name, value), container)))
+      .with(withBuildCommit(buildCommit))
       .withExec(['cargo', 'zigbuild', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['cargo', 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
@@ -2066,7 +2068,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const sidecars = await sidecarBundle(source, sidecarArch)
     const daemonArtifacts = new Map<string, Directory>()
     for (const daemonTarget of DAEMON_LINUX_TARGETS) {
-      daemonArtifacts.set(daemonTarget, await this.daemonBuildBody(source, daemonTarget))
+      daemonArtifacts.set(daemonTarget, await this.daemonBuildBody(source, daemonTarget, undefined, sourceRevision))
     }
     const cargoJobs = await this.probedReleaseCargoJobs(source)
     const bundles = `${CARGO_TARGET_PATH}/${target}/release/bundle`
@@ -2287,7 +2289,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     sourceRevision: string,
   ): Promise<Directory> {
     const executable = await this.tauriMacosExperimentalBuildBody(source, macosSdk, sourceRevision, false, target)
-    const daemonArtifact = await this.daemonMacosBuildBody(source, macosSdk)
+    const daemonArtifact = await this.daemonMacosBuildBody(source, macosSdk, undefined, sourceRevision)
     const assembler = dag.container()
       .from(YOUTRACK_IMAGE)
       .withFile('/app/ngg', executable.file('ngg'))

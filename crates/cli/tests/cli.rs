@@ -1913,7 +1913,7 @@ fn binary_help_version_and_human_errors_follow_clap_conventions() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8(version.stdout).unwrap(),
-        format!("gv {}\n", env!("CARGO_PKG_VERSION"))
+        format!("gv {}\n", gitvane_core::build_identity::version_label())
     );
     assert!(version.stderr.is_empty());
     let invalid = gv(["unsupported"]);

@@ -147,14 +147,17 @@ build-cli:
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
 	target="$${CLI_TARGET:-}"; \
 	test -n "$$target" || { echo 'build-cli: no CLI_TARGET for this host; pass CLI_TARGET explicitly' >&2; exit 1; }; \
-	build_commit=$$($(GATE_PRECOMMAND) git rev-parse HEAD || true); \
+	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'build-cli: source tree must be clean for commit provenance' >&2; exit 1; }; \
+	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
+	case "$$revision" in *[!0-9a-f]*|'') echo 'build-cli: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
+	test "$${#revision}" -eq 40 || { echo 'build-cli: HEAD must be a full commit ID' >&2; exit 1; }; \
 	case "$$target" in \
 		aarch64-apple-darwin) sdk="$${MACOS_SDK:-}"; \
 			if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
 			test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-cli: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
-			set -- cli-build --source=. --macos-sdk="$$sdk" --build-commit="$$build_commit" ;; \
+			set -- cli-build --source=. --macos-sdk="$$sdk" --build-commit="$$revision" ;; \
 		x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|x86_64-unknown-linux-musl|aarch64-unknown-linux-musl) \
-			set -- cli-build-linux --source=. --target="$$target" --build-commit="$$build_commit" ;; \
+			set -- cli-build-linux --source=. --target="$$target" --build-commit="$$revision" ;; \
 		*) echo "build-cli: unsupported CLI_TARGET $$target" >&2; exit 1 ;; \
 	esac; \
 	$(GATE_PRECOMMAND) mkdir -p "dist/cli/$$target"; \
@@ -540,6 +543,7 @@ build-daemon:
 	@set -eu; \
 	case "$${DAEMON_TARGET:-}" in $(DAEMON_TARGET_AARCH64)|$(DAEMON_TARGET_X86_64)|$(DAEMON_TARGET_MACOS)) ;; *) echo "build-daemon: unsupported DAEMON_TARGET (detected host arch: $(DAEMON_HOST_ARCH)); set DAEMON_TARGET to one of: $(DAEMON_TARGET_AARCH64), $(DAEMON_TARGET_X86_64), $(DAEMON_TARGET_MACOS)" >&2; exit 1;; esac; \
 	echo "build-daemon: using DAEMON_TARGET=$$DAEMON_TARGET"; \
+	build_commit=$$($(GATE_PRECOMMAND) git rev-parse HEAD || true); \
 	$(GATE_PRECOMMAND) mkdir -p dist/daemon-bundles; \
 	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/daemon-bundles/.export.XXXXXX); \
 	cleanup() { status=$$?; trap - EXIT INT TERM HUP; preserve=0; \
@@ -554,9 +558,9 @@ build-daemon:
 	if [ "$$DAEMON_TARGET" = "$(DAEMON_TARGET_MACOS)" ]; then \
 		sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-daemon: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
-		$(DAGGER_RUN) daemon-macos-build --source=. --macos-sdk="$$sdk" $(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)") export --path="$$temporary/bundle"; \
+		$(DAGGER_RUN) daemon-macos-build --source=. --macos-sdk="$$sdk" --build-commit="$$build_commit" $(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)") export --path="$$temporary/bundle"; \
 	else \
-		$(DAGGER_RUN) daemon-build --source=. --target="$$DAEMON_TARGET" $(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)") export --path="$$temporary/bundle"; \
+		$(DAGGER_RUN) daemon-build --source=. --target="$$DAEMON_TARGET" --build-commit="$$build_commit" $(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)") export --path="$$temporary/bundle"; \
 	fi; \
 	test -s "$$temporary/bundle/gitvane-daemon"; \
 	test -s "$$temporary/bundle/manifest.json"; \

@@ -707,17 +707,6 @@ impl ReviewView {
         });
     }
 
-    fn copy_check_log(&mut self, cx: &mut Context<Self>) {
-        let copied = self.check_log.as_ref().map(CheckLog::plain_text);
-        match copied {
-            Some(Ok(text)) => {
-                self.copy_to_clipboard(text, copy::REVIEW_CHECK_LOG_COPIED.to_owned(), cx)
-            }
-            Some(Err(error)) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
-            None => {}
-        }
-    }
-
     fn copy_branch(&mut self, side: BranchSide, cx: &mut Context<Self>) {
         let name = match self.model.branch_name(side) {
             Ok(name) => name.to_owned(),
@@ -1562,7 +1551,7 @@ impl ReviewView {
                 (Some(log), Ok(Some(job_log))) => {
                     log.apply(searched, job_log);
                     if view.check_jump == CheckJump::Pending {
-                        log.step_error(true);
+                        log.reveal_current_error();
                         view.check_jump = CheckJump::Idle;
                     }
                 }
@@ -1641,8 +1630,7 @@ impl ReviewView {
     }
 
     fn open_check_log_find(&mut self) {
-        if let Some(log) = self.check_log.as_mut() {
-            log.find_mut().open();
+        if self.check_log.is_some() {
             self.check_log_find_focus_pending = true;
         }
     }
@@ -2028,7 +2016,6 @@ impl ReviewView {
             ReviewAction::JumpToCheckError(job_id) => {
                 self.open_check(&job_id, CheckJump::Pending, cx)
             }
-            ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::CloseCheckLog => {
                 self.check_log = None;
                 self.check_jump = CheckJump::Idle;
@@ -2039,14 +2026,12 @@ impl ReviewView {
             ReviewAction::CancelRerunCheckJob => {
                 self.model.cancel_rerun_confirm();
             }
-            ReviewAction::RefreshCheckLog => self.refresh_check_log(cx),
             ReviewAction::OpenCheckLogUrl => {
                 let url = self.check_log.as_ref().and_then(CheckLog::url);
                 self.open_url_or_report(url, copy::REVIEW_CHECK_OPEN_FAILED, cx);
             }
             ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
             ReviewAction::CloseCheckLogFind => self.close_check_log_find(),
-            ReviewAction::StepCheckLogFind(forward) => self.submit_check_log_find(forward, cx),
             ReviewAction::NextCheckLogError => self.with_check_log(|log| log.step_error(true)),
             ReviewAction::PreviousCheckLogError => self.with_check_log(|log| log.step_error(false)),
             ReviewAction::ToggleCheckLogWrap => self.toggle_check_log_wrap(),

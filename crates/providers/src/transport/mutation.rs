@@ -3,6 +3,7 @@ use reqwest::{Method, header::HeaderMap};
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
 
+use super::backoff::BackoffPolicy;
 use super::diagnostics::{BodyExpectation, WriteDelivery};
 use super::{
     ApiClient, AttemptPlan, GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND,
@@ -74,7 +75,7 @@ impl ApiClient {
         let attempted = match self
             .attempt_classified(
                 Method::POST,
-                AttemptPlan::standard(Method::POST),
+                AttemptPlan::new(Method::POST, BackoffPolicy::bounded(), operation),
                 url.clone(),
                 Some(bytes),
                 &HeaderMap::new(),
@@ -138,9 +139,14 @@ impl ApiClient {
                 return Ok(Some(typed));
             }
         }
-        Ok(validate_graphql_envelope(value, operation, kind, &self.clock.now()?, || {
-            self.response_reset_at(headers)
-        })
+        Ok(validate_graphql_envelope(
+            value,
+            operation,
+            self.credential_source,
+            kind,
+            &self.clock.now()?,
+            || self.response_reset_at(headers),
+        )
         .err())
     }
 }

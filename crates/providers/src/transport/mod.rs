@@ -203,6 +203,8 @@ const GRAPHQL_RATE_LIMIT_FIELD: &str = "rateLimit";
 const GRAPHQL_RESET_AT_FIELD: &str = "resetAt";
 const GRAPHQL_RESET_AT_MALFORMED: &str = "; resetAt malformed";
 const TRANSPORT_OPERATION: &str = "transport";
+const UNATTRIBUTED_OPERATION: &str = "unattributed";
+const UNSCOPED_CREDENTIAL: &str = "unscoped";
 const GRAPHQL_ERROR_INVALID: &str = "invalid";
 const GRAPHQL_ERROR_INSUFFICIENT_SCOPES: &str = "insufficient_scopes";
 const GRAPHQL_ERROR_RESOURCE_ACCESS: &str = "resource_access";
@@ -606,18 +608,34 @@ impl Attempted {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SpendAttribution {
+    operation: &'static str,
+    credential_scope: &'static str,
+}
+
+impl SpendAttribution {
+    const TRANSPORT: Self =
+        Self { operation: TRANSPORT_OPERATION, credential_scope: UNSCOPED_CREDENTIAL };
+
+    fn new(operation: &'static str, source: CredentialSource) -> Self {
+        Self { operation, credential_scope: source.label() }
+    }
+}
+
 struct AttemptPlan {
     classify: Method,
     policy: BackoffPolicy,
+    operation: &'static str,
 }
 
 impl AttemptPlan {
-    fn new(classify: Method, policy: BackoffPolicy) -> Self {
-        Self { classify, policy }
+    fn new(classify: Method, policy: BackoffPolicy, operation: &'static str) -> Self {
+        Self { classify, policy, operation }
     }
 
     fn standard(classify: Method) -> Self {
-        Self::new(classify, BackoffPolicy::bounded())
+        Self::new(classify, BackoffPolicy::bounded(), UNATTRIBUTED_OPERATION)
     }
 }
 
@@ -1069,12 +1087,12 @@ impl ApiClient {
         let url = self.credential.origin().resolve(segments, &[])?;
         let route =
             ApiRoute::parse(self.credential.origin(), self.scope().instance().kind(), &url)?;
-        self.check_rate_limit(&route)?;
+        self.check_rate_limit(&route, self.attribution(UNATTRIBUTED_OPERATION))?;
         let request = self.signed_request(&Method::GET, &url, None, &HeaderMap::new()).await?;
         let permit = self.github_permit().await?;
-        self.check_rate_limit(&route)?;
+        self.check_rate_limit(&route, self.attribution(UNATTRIBUTED_OPERATION))?;
         let response = self.transport.send(request).await.map_err(|fault| fault.error)?;
-        self.observe_delivery(&route, &response)?;
+        self.observe_delivery(&route, &response, self.attribution(UNATTRIBUTED_OPERATION))?;
         drop(permit);
         if response.status == StatusCode::NOT_FOUND && missing_native_stack(&response)? {
             return Err(Error::ProviderResponse {
@@ -1606,7 +1624,7 @@ impl ApiClient {
         let attempted = self
             .attempt_classified(
                 Method::POST,
-                AttemptPlan::new(Method::GET, policy),
+                AttemptPlan::new(Method::GET, policy, operation),
                 url,
                 Some(bytes),
                 &HeaderMap::new(),
@@ -1625,6 +1643,7 @@ impl ApiClient {
                 validate_graphql_envelope(
                     &value,
                     operation,
+                    self.credential_source,
                     self.scope().instance().kind(),
                     &self.clock.now()?,
                     || self.response_reset_at(&attempted.response.headers),
@@ -1698,6 +1717,7 @@ impl ApiClient {
         let mut rate_limited_active = false;
         let mut observed_reset_at: Option<i64> = None;
         let operation = route.endpoint_template();
+        let attribution = self.attribution(plan.operation);
         loop {
             let now = self.clock.now().map_err(|error| refused(error, delivery))?;
             let sample = now.seconds_since(&call_started).max(0).unsigned_abs();
@@ -1705,7 +1725,13 @@ impl ApiClient {
             if elapsed_watermark >= MAX_CALL_DEADLINE_SECONDS {
                 let detail = RetryStop::DeadlineExhausted.detail().to_string();
                 let error = if rate_limited_active {
-                    rate_limited_refusal(&provider, &operation, detail, observed_reset_at)
+                    rate_limited_refusal(
+                        &provider,
+                        &operation,
+                        attribution,
+                        detail,
+                        observed_reset_at,
+                    )
                 } else {
                     Error::Provider { provider: provider.clone(), detail }
                 };
@@ -1720,6 +1746,7 @@ impl ApiClient {
                 let error = rate_limited(
                     &provider,
                     &operation,
+                    attribution,
                     until,
                     *retry_in_seconds,
                     &pre_flight.header_faults,
@@ -1731,7 +1758,7 @@ impl ApiClient {
                 .await
                 .map_err(|error| refused(error, delivery))?;
             let permit = self.github_permit().await.map_err(|error| refused(error, delivery))?;
-            self.check_rate_limit(&route).map_err(|error| refused(error, delivery))?;
+            self.check_rate_limit(&route, attribution).map_err(|error| refused(error, delivery))?;
             let sent = self.transport.send(request).await;
             let response = match sent {
                 Ok(response) => response,
@@ -1766,12 +1793,12 @@ impl ApiClient {
                 validator_sent,
                 expectation,
             ) else {
-                let post_commit_fault = self.observe_delivery(&route, &response).err();
+                let post_commit_fault = self.observe_delivery(&route, &response, attribution).err();
                 drop(permit);
                 return Ok(Attempted { response, post_commit_fault, delivery });
             };
             let verdict = self
-                .observe_delivery(&route, &response)
+                .observe_delivery(&route, &response, attribution)
                 .map_err(|error| refused(error, delivery))?;
             drop(permit);
             rate_limited_active = failure == ConnectionFailure::RateLimited
@@ -1818,7 +1845,13 @@ impl ApiClient {
                     };
                     append_header_faults(&mut detail, &verdict.header_faults);
                     let error = if rate_limited_active {
-                        rate_limited_refusal(&provider, &operation, detail, observed_reset_at)
+                        rate_limited_refusal(
+                            &provider,
+                            &operation,
+                            attribution,
+                            detail,
+                            observed_reset_at,
+                        )
                     } else {
                         Error::Provider { provider: provider.clone(), detail }
                     };
@@ -1844,13 +1877,18 @@ impl ApiClient {
             .map_err(|_| invalid(GITHUB_PERMIT_CLOSED))
     }
 
-    fn check_rate_limit(&self, route: &ApiRoute<'_>) -> Result<()> {
+    fn attribution(&self, operation: &'static str) -> SpendAttribution {
+        SpendAttribution::new(operation, self.credential_source)
+    }
+
+    fn check_rate_limit(&self, route: &ApiRoute<'_>, attribution: SpendAttribution) -> Result<()> {
         let now = self.clock.now()?;
         let verdict = self.rate_limits.verdict_for(self.scope(), route.resource(), &now)?;
         if let RateLimitStatus::Limited { until, retry_in_seconds, .. } = &verdict.status {
             return Err(rate_limited(
                 self.scope().instance().kind().label(),
                 &route.endpoint_template(),
+                attribution,
                 until,
                 *retry_in_seconds,
                 &verdict.header_faults,
@@ -1863,6 +1901,7 @@ impl ApiClient {
         &self,
         route: &ApiRoute<'_>,
         response: &HttpResponse,
+        attribution: SpendAttribution,
     ) -> Result<RateLimitVerdict> {
         let observed_at = self.clock.now()?;
         let resource = match resource_header(&response.headers) {
@@ -1874,6 +1913,8 @@ impl ApiClient {
         let retry_after = retry_advice(&response.headers, &observed_at);
         tracing::info!(
             endpoint = %route.endpoint_template(),
+            graphql_operation = attribution.operation,
+            credential_scope = attribution.credential_scope,
             status = response.status.as_u16(),
             resource,
             remaining = ?remaining,
@@ -2045,6 +2086,7 @@ fn failure_error(
                 Ok(reset_at) => rate_limited_refusal(
                     provider,
                     &operation,
+                    SpendAttribution::new(UNATTRIBUTED_OPERATION, source),
                     ConnectionFailure::RateLimited.detail().to_string(),
                     reset_at,
                 ),
@@ -2235,6 +2277,7 @@ fn provider_error(failure: ConnectionFailure) -> Error {
         rate_limited_refusal(
             TRANSPORT_PROVIDER,
             TRANSPORT_OPERATION,
+            SpendAttribution::TRANSPORT,
             failure.detail().to_string(),
             None,
         )
@@ -2276,24 +2319,28 @@ fn transport_error(error: &reqwest::Error) -> Error {
 fn rate_limited(
     provider: &str,
     operation: &str,
+    attribution: SpendAttribution,
     cool_off: &Timestamp,
     retry_in_seconds: u64,
     faults: &[RateLimitHeaderFault],
 ) -> Error {
     let mut detail = format!("{RATE_LIMIT_COOLOFF_ACTIVE}; retry in {retry_in_seconds} seconds");
     append_header_faults(&mut detail, faults);
-    rate_limited_refusal(provider, operation, detail, Some(cool_off.epoch_seconds()))
+    rate_limited_refusal(provider, operation, attribution, detail, Some(cool_off.epoch_seconds()))
 }
 
 fn rate_limited_refusal(
     provider: &str,
     operation: &str,
+    attribution: SpendAttribution,
     detail: String,
     reset_at: Option<i64>,
 ) -> Error {
     tracing::warn!(
         provider,
         operation,
+        graphql_operation = attribution.operation,
+        credential_scope = attribution.credential_scope,
         category = GRAPHQL_ERROR_RATE_LIMITED,
         reset_at = ?reset_at,
         "provider_rate_limited"
@@ -2329,6 +2376,7 @@ fn append_header_faults(detail: &mut String, faults: &[RateLimitHeaderFault]) {
 fn validate_graphql_envelope(
     value: &Value,
     operation: &'static str,
+    source: CredentialSource,
     provider: ProviderKind,
     now: &Timestamp,
     header_reset: impl FnOnce() -> Result<Option<i64>>,
@@ -2352,7 +2400,13 @@ fn validate_graphql_envelope(
                         header_reset()?
                     }
                 };
-                return Err(rate_limited_refusal(provider.label(), operation, detail, reset_at));
+                return Err(rate_limited_refusal(
+                    provider.label(),
+                    operation,
+                    SpendAttribution::new(operation, source),
+                    detail,
+                    reset_at,
+                ));
             }
             return Err(Error::Provider {
                 provider: provider.label().to_string(),

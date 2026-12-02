@@ -1,6 +1,6 @@
 // see NGG-359
 use shared_errors::{Error, Result};
-use shared_types::ViewerTeams;
+use shared_types::{ViewerTeam, ViewerTeams};
 
 use crate::durable_engine::DurableEngine;
 use crate::engine::{
@@ -10,6 +10,8 @@ use crate::sql::repositories::provider_account;
 use crate::sql::subjects::PROVIDER_ACCOUNT_TABLE;
 use crate::sql::types::RecordId;
 
+const FULL_PATH_SEPARATOR: char = '/';
+const INVALID_TEAM_KEY: &str = "stored viewer team key is malformed";
 const ACCOUNT_NOT_RECORDED: &str = "provider account for viewer teams is not recorded";
 
 const RESERVED_TEAM_REFRESH_TIMESTAMP: &str = "viewer team refresh timestamp is reserved";
@@ -55,6 +57,14 @@ fn stage_replace(
         )?;
     }
     writes.put(&PROVIDER_ACCOUNT_TEAM_REFRESHES, &account_key(provider_account_id), &refreshed_at)
+}
+
+pub fn team_organizations(full_path: &str) -> Vec<String> {
+    let lowered_path = full_path.to_ascii_lowercase();
+    lowered_path
+        .match_indices(FULL_PATH_SEPARATOR)
+        .map(|(position, _)| lowered_path[..position].to_owned())
+        .collect()
 }
 
 pub(crate) fn has_team(
@@ -131,6 +141,31 @@ pub fn clear_provider_account_teams_if_refresh_matches(
         }
         Ok((writes, ()))
     })
+}
+
+pub fn find_provider_account_teams(
+    snapshot: &Snapshot,
+    provider_account_id: &RecordId,
+) -> Result<Option<ViewerTeams>> {
+    let Some(refreshed_at) = current_refresh(snapshot, provider_account_id)? else {
+        return Ok(None);
+    };
+    if refreshed_at == UNAVAILABLE_TEAM_REFRESH_TIMESTAMP {
+        return Ok(None);
+    }
+    let teams = snapshot
+        .scan_prefix(&PROVIDER_ACCOUNT_TEAMS, &account_key(provider_account_id))?
+        .into_iter()
+        .map(|(key, _)| {
+            let texts = key
+                .texts()
+                .ok_or_else(|| Error::Validation { reason: INVALID_TEAM_KEY.to_owned() })?;
+            let [_, organization_login, team_slug] = <[String; 3]>::try_from(texts)
+                .map_err(|_| Error::Validation { reason: INVALID_TEAM_KEY.to_owned() })?;
+            ViewerTeam::new(&organization_login, &team_slug)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    ViewerTeams::new(teams).map(Some)
 }
 
 pub fn find_provider_account_team_refresh(

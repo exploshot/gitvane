@@ -8,9 +8,9 @@ use gpui::{
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, TooltipExt, action_click,
-    back_action, badge, control_button, heading, icon, icon_button, markdown_text, muted_text,
-    scrolled_rows, section_title, skeleton_line, text_action, virtual_list,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, back_action, badge,
+    control_button, heading, icon, icon_button, markdown_text, muted_text, scrolled_rows,
+    section_title, skeleton_line, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{

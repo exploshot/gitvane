@@ -77,15 +77,18 @@ fn line_slot(comment: &ProviderReviewComment) -> Result<ThreadSlot> {
     Ok(ThreadSlot::spanning(side, from, line))
 }
 
-pub fn draft_anchor(path: &str, side: DiffSide, start: i32, end: i32) -> Result<ThreadAnchor> {
+pub fn draft_lines(start: i32, end: i32) -> Result<(u32, u32)> {
     let number = |value: i32| {
         u32::try_from(value)
             .map_err(|_| Error::Validation { reason: copy::REVIEW_DRAFT_LINE_INVALID.to_owned() })
     };
-    Ok(ThreadAnchor {
-        path: path.to_owned(),
-        slot: ThreadSlot::spanning(side, number(start)?, number(end)?),
-    })
+    let (from, to) = (number(start)?, number(end)?);
+    Ok((from.min(to), from.max(to)))
+}
+
+pub fn draft_anchor(path: &str, side: DiffSide, start: i32, end: i32) -> Result<ThreadAnchor> {
+    let (first, line) = draft_lines(start, end)?;
+    Ok(ThreadAnchor { path: path.to_owned(), slot: ThreadSlot::Line { side, first, line } })
 }
 
 fn range_start(range: &str) -> Result<Option<u32>> {

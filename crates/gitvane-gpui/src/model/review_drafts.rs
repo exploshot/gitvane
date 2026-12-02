@@ -9,7 +9,7 @@ use shared_types::review_draft_ipc::{
 use crate::copy;
 use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
 use crate::model::{
-    CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, ThreadSlot, draft_anchor,
+    CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, draft_anchor, draft_lines,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,7 +249,10 @@ impl ReviewDrafts {
             .iter()
             .flat_map(|draft| draft.comments.iter())
             .filter(|comment| comment.path == path && comment.side == DiffSide::New)
-            .filter_map(|comment| Some((comment, comment_lines(comment)?.1)))
+            .filter_map(|comment| match comment_lines(comment) {
+                Ok((_, line)) => Some((comment, line)),
+                Err(_) => None,
+            })
             .filter(|(_, line)| line_in(range, i64::from(*line)))
             .map(|(comment, line)| CardNote {
                 line: i64::from(line),
@@ -265,10 +268,8 @@ impl ReviewDrafts {
             .flat_map(|draft| draft.comments.iter())
             .map(|comment| PendingRow {
                 location: match comment_lines(comment) {
-                    Some((first, last)) => {
-                        copy::review_pending_location(&comment.path, first, last)
-                    }
-                    None => comment.path.clone(),
+                    Ok((first, last)) => copy::review_pending_location(&comment.path, first, last),
+                    Err(_) => comment.path.clone(),
                 },
                 body: comment.body.clone(),
                 stale: comment.anchor_state == AnchorStateDto::Stale,
@@ -438,12 +439,15 @@ impl ReviewDrafts {
 
     pub fn draft_marks(&self) -> DraftMarks {
         let mut marks = DraftMarks::default();
-        let ranged = self.draft.iter().flat_map(|draft| draft.comments.iter()).filter(|comment| {
-            comment.line_start != comment.line_end && comment.anchor_state != AnchorStateDto::Stale
-        });
-        for comment in ranged {
+        for comment in self.draft.iter().flat_map(|draft| draft.comments.iter()) {
             match draft_anchor(&comment.path, comment.side, comment.line_start, comment.line_end) {
-                Ok(anchor) => marks.anchors.push(anchor),
+                Ok(anchor) => {
+                    if comment.line_start != comment.line_end
+                        && comment.anchor_state != AnchorStateDto::Stale
+                    {
+                        marks.anchors.push(anchor);
+                    }
+                }
                 Err(error) => marks.rejected.push(error),
             }
         }
@@ -566,11 +570,6 @@ pub fn line_in((start, end): (u32, u32), line: i64) -> bool {
     (i64::from(start)..=i64::from(end)).contains(&line)
 }
 
-fn comment_lines(comment: &DraftCommentDto) -> Option<(u32, u32)> {
-    let anchor =
-        draft_anchor(&comment.path, comment.side, comment.line_start, comment.line_end).ok()?;
-    match anchor.slot {
-        ThreadSlot::Line { first, line, .. } => Some((first, line)),
-        ThreadSlot::File | ThreadSlot::Outdated => None,
-    }
+fn comment_lines(comment: &DraftCommentDto) -> Result<(u32, u32)> {
+    draft_lines(comment.line_start, comment.line_end)
 }

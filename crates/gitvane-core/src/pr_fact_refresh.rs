@@ -10,12 +10,14 @@ use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 
 use crate::provider_adapter::{
-    Adapter, CONFLICT_DETAIL_RETRY_SECONDS, next_conflict_retry_seconds,
-    sync_pull_requests_for_adapter_refreshing_facts,
+    Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter_refreshing_facts,
 };
 
 const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";
 pub const TARGET_LISTING_RETRY_SECONDS: u64 = 30;
+const SYNC_FAILURE_RETRY_SECONDS: u64 = 60;
+const MAX_SYNC_FAILURE_RETRY_SECONDS: u64 = 900;
+const SYNC_FAILURE_RETRY_FACTOR: u64 = 2;
 pub const MAX_FAILURE_REASON_CHARS: usize = 200;
 const REDACTED_REASON_CHARACTER: char = '?';
 
@@ -165,7 +167,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
         );
         let queue = Arc::clone(self);
         tokio::spawn(async move {
-            let mut failure_backoff: Option<i64> = None;
+            let mut failure_backoff: Option<u64> = None;
             loop {
                 let connection = {
                     let mut pending = queue.pending.lock().await;
@@ -224,7 +226,12 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                 }
                 failure_backoff = match refresh_result {
                     FactRefreshResult::Completed { sync_failed: true, .. } => {
-                        Some(next_conflict_retry_seconds(failure_backoff))
+                        Some(match failure_backoff {
+                            Some(previous) => previous
+                                .saturating_mul(SYNC_FAILURE_RETRY_FACTOR)
+                                .min(MAX_SYNC_FAILURE_RETRY_SECONDS),
+                            None => SYNC_FAILURE_RETRY_SECONDS,
+                        })
                     }
                     _ => None,
                 };
@@ -313,16 +320,25 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
         &self,
         provider_account_id: &str,
         refresh_result: FactRefreshResult,
-        failure_backoff: Option<i64>,
+        failure_backoff: Option<u64>,
     ) -> Result<Option<Duration>> {
         if matches!(refresh_result, FactRefreshResult::TargetListingFailed) {
             return Ok(Some(Duration::from_secs(TARGET_LISTING_RETRY_SECONDS)));
         }
-        if let Some(seconds) = failure_backoff {
-            let seconds = u64::try_from(seconds)
-                .map_err(|_| Error::Validation { reason: INVALID_RETRY_TIME.to_owned() })?;
-            return Ok(Some(Duration::from_secs(seconds)));
-        }
+        let conflict_delay = self.conflict_retry_delay(provider_account_id, refresh_result).await?;
+        let failure_delay = failure_backoff.map(Duration::from_secs);
+        Ok(match (conflict_delay, failure_delay) {
+            (Some(conflict), Some(failure)) if !conflict.is_zero() => Some(conflict.min(failure)),
+            (_, Some(failure)) => Some(failure),
+            (conflict, None) => conflict,
+        })
+    }
+
+    async fn conflict_retry_delay(
+        &self,
+        provider_account_id: &str,
+        refresh_result: FactRefreshResult,
+    ) -> Result<Option<Duration>> {
         let account_id = store::RecordId::parse(provider_account_id)?;
         let deadline = self.sql.next_conflict_retry_after(account_id).await?;
         let Some(deadline) = deadline else { return Ok(None) };

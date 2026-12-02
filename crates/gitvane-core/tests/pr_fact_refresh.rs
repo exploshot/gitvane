@@ -170,6 +170,7 @@ async fn github_base_change_resets_pending_conflict_retry_deadline() {
                 github_page(json!("UNKNOWN")),
                 github_page(json!("UNKNOWN")),
                 github_page_with_base(json!("UNKNOWN"), changed_base),
+                github_page_with_base(json!("UNKNOWN"), changed_base),
             ]
             .into(),
         ),
@@ -1119,6 +1120,7 @@ async fn failed_github_unknown_refresh_preserves_the_scheduled_retry() {
                 github_page(json!("UNKNOWN")),
                 failed_response(),
                 github_page(json!("UNKNOWN")),
+                github_page(json!("UNKNOWN")),
             ]
             .into(),
         ),
@@ -1202,7 +1204,7 @@ async fn failed_github_unknown_refresh_preserves_the_scheduled_retry() {
     assert_eq!(settled.targets.len(), targets.targets.len());
     assert!(!settled.targets[0].needs_fact_refresh);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 6);
     assert_eq!(requests[3].url().path(), "/graphql");
     assert_eq!(requests[4].url().path(), requests[3].url().path());
     assert!(transport.replies.lock().unwrap().is_empty());
@@ -1273,6 +1275,7 @@ async fn github_unknown_mergeability_deserializes_and_schedules_detail_retry() {
                 github_page(json!("UNKNOWN")),
                 github_page(json!("UNKNOWN")),
                 github_page(json!("UNKNOWN")),
+                github_page(json!("UNKNOWN")),
             ]
             .into(),
         ),
@@ -1337,7 +1340,7 @@ async fn github_unknown_mergeability_deserializes_and_schedules_detail_retry() {
     let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(waiting.targets.len(), targets.targets.len());
     assert!(!waiting.targets[0].needs_fact_refresh);
-    assert_eq!(transport.requests.lock().unwrap().len(), 3);
+    assert_eq!(transport.requests.lock().unwrap().len(), 5);
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -1429,6 +1432,8 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
                 github_page(json!("UNKNOWN")),
                 github_page(json!("UNKNOWN")),
                 github_page(json!("UNKNOWN")),
+                github_page(json!("UNKNOWN")),
+                github_page(json!("MERGEABLE")),
                 github_page(json!("MERGEABLE")),
             ]
             .into(),
@@ -1517,7 +1522,7 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
     assert_eq!(settled.targets.len(), population);
     assert!(!settled.targets[0].needs_fact_refresh);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 7);
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -1555,6 +1560,8 @@ async fn queued_unknown_github_mergeability_retries_without_an_inbox_poll() {
                 github_page(json!("UNKNOWN")),
                 github_page(json!("UNKNOWN")),
                 github_page(json!("UNKNOWN")),
+                github_page(json!("UNKNOWN")),
+                github_page(json!("MERGEABLE")),
                 github_page(json!("MERGEABLE")),
             ]
             .into(),

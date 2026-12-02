@@ -5,10 +5,9 @@ use shared_types::provider::{
 };
 
 use crate::contract::identity::RepositoryIdentity;
-use crate::github::{GHOST_LOGIN, borrow_path, page_query, positive_number};
+use crate::github::{GHOST_LOGIN, borrow_path, positive_number};
 use crate::gitlab::GitlabAdapter;
 use crate::pull_request_events::{DatedEvent, finish};
-use crate::transport::pagination::PageCursor;
 use crate::wire;
 
 const MERGE_REQUESTS_SEGMENT: &str = "merge_requests";
@@ -66,9 +65,7 @@ impl GitlabAdapter {
 
         let mut labels = base.clone();
         labels.push(LABEL_EVENTS_SEGMENT.into());
-        let label_page =
-            self.client().page(&borrow_path(&labels), &page_query(), PageCursor::First).await?;
-        for value in &label_page.items {
+        for value in &self.all_pages(&borrow_path(&labels)).await? {
             if wire::text(value, "action")? == LABEL_ACTION_ADD {
                 events.push(event(ProviderPullRequestEventKind::Labeled, value, "user")?);
             }
@@ -76,9 +73,7 @@ impl GitlabAdapter {
 
         let mut notes = base;
         notes.push(NOTES_SEGMENT.into());
-        let note_page =
-            self.client().page(&borrow_path(&notes), &page_query(), PageCursor::First).await?;
-        for value in &note_page.items {
+        for value in &self.all_pages(&borrow_path(&notes)).await? {
             if wire::optional_flag(value, "system")? != Some(true) {
                 continue;
             }
@@ -103,12 +98,8 @@ impl GitlabAdapter {
             positive_number(number)?,
             COMMITS_SEGMENT.into(),
         ]);
-        let page =
-            self.client().page(&borrow_path(&path), &page_query(), PageCursor::First).await?;
-        if page.next.is_some() {
-            return Ok(None);
-        }
-        let count = u64::try_from(page.items.len()).map_err(|_| wire::rejected(COMMITS_SEGMENT))?;
+        let items = self.all_pages(&borrow_path(&path)).await?;
+        let count = u64::try_from(items.len()).map_err(|_| wire::rejected(COMMITS_SEGMENT))?;
         crate::pull_request_events::commit_count(Some(count))
     }
 }

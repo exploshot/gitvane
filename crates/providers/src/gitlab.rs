@@ -81,7 +81,7 @@ const GITLAB_DRAFT_CLEANUP_FAILED: &str = "created GitLab draft notes could not 
 const GITLAB_DRAFT_ID_UNATTRIBUTED: &str =
     "a GitLab draft note could not be attributed to this submission";
 const GITLAB_NO_DRAFT_NOTES: &str = "a GitLab review submission needs at least one note";
-const GITLAB_DRAFT_PAGE_LIMIT: &str = "GitLab draft notes exceed the page limit";
+const GITLAB_PAGE_LIMIT: &str = "GitLab results exceed the page limit";
 const GITLAB_REVIEW_LOCK_OPERATION: &str = "gitlab_review_lock";
 const GITLAB_REVIEW_LOCK_SUBJECT: &str = "gitlab_review_submissions";
 
@@ -712,22 +712,26 @@ impl GitlabAdapter {
     ) -> Result<Vec<u64>> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "draft_notes".into()]);
+        self.all_pages(&borrow_path(&path))
+            .await?
+            .iter()
+            .map(|note| wire::count(note, "id"))
+            .collect()
+    }
+
+    pub(crate) async fn all_pages(&self, path: &[&str]) -> Result<Vec<Value>> {
         let mut cursor = PageCursor::First;
-        let mut ids = Vec::new();
+        let mut items = Vec::new();
         for _ in 0..MAX_GITLAB_REVIEW_NOTE_PAGES {
-            let page = self.client.page(&borrow_path(&path), &page_query(), cursor).await?;
-            ids.extend(
-                page.items
-                    .iter()
-                    .map(|note| wire::count(note, "id"))
-                    .collect::<Result<Vec<_>>>()?,
-            );
-            match page.cursor() {
+            let page = self.client.page(path, &page_query(), cursor).await?;
+            let next = page.cursor();
+            items.extend(page.items);
+            match next {
                 Some(next) => cursor = next,
-                None => return Ok(ids),
+                None => return Ok(items),
             }
         }
-        Err(Error::Validation { reason: GITLAB_DRAFT_PAGE_LIMIT.to_owned() })
+        Err(Error::Validation { reason: GITLAB_PAGE_LIMIT.to_owned() })
     }
 
     async fn discard_created_draft_notes(

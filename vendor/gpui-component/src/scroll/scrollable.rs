@@ -198,6 +198,7 @@ where
         div()
             .id(root_id)
             .size_full()
+            .when(self.axis == ScrollbarAxis::Both, |this| this.self_start())
             .refine_style(&root_style)
             .relative()
             .flex()

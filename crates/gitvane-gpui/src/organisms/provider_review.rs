@@ -609,7 +609,7 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
 }
 
 fn details(header: &ReviewHeader) -> Div {
-    let mergeability = header
+    let mergeability_row = header
         .summary
         .as_ref()
         .and_then(|summary| summary.mergeability.as_ref())
@@ -631,7 +631,7 @@ fn details(header: &ReviewHeader) -> Div {
             }),
         )
         .child(inspector_field_row(copy::REVIEW_SIDE_FETCHED, header.fetched.clone(), None))
-        .children(mergeability)
+        .children(mergeability_row)
 }
 
 fn overview(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {

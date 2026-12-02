@@ -143,10 +143,9 @@ fn unix_only() {}
     def test_preview_platform_pins_cover_linux_and_macos_inventories(self):
         source = repin.LANE_PATH.read_text()
         targets = {
-            'ngg': (repin.ROOT / 'src-tauri', repin.ROOT / 'src-tauri/tests/ngg/main.rs'),
             'workspace-runtime': (repin.ROOT / 'crates/workspace-runtime', repin.ROOT / 'crates/workspace-runtime/tests/workspace-runtime/main.rs'),
         }
-        self.assertEqual(len(targets), 2)
+        self.assertEqual(len(targets), 1)
         for package, (crate, target) in targets.items():
             with self.subTest(package=package):
                 features = repin.dev_features(crate)

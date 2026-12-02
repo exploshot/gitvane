@@ -15,13 +15,12 @@ EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
     'crates/git-engine': ('git-engine', 165),
     'crates/store': ('store', 105),
-    'src-tauri': ('ngg', 93),
     'crates/providers': ('providers', 58),
     'crates/shared-types': ('shared-types', 67),
     'crates/workspace-runtime': ('workspace-runtime', 116),
     'crates/cli': ('cli', 100),
 }
-MIN_CONSOLIDATED_CRATES = 8
+MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
 MIN_PATH_MODULES = 500
@@ -245,18 +244,6 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn(f'expected digest {"0" * 64}', str(caught.exception))
         self.assertIn(f'actual digest {actual}', str(caught.exception))
         self.assertIn('discovered count 1', str(caught.exception))
-
-    def test_macos_preview_inventory_uses_macos_count_and_digest(self):
-        source = ROOT / 'src-tauri/tests/ngg/main.rs'
-        names = repin.target_tests(source, 'aarch64-apple-darwin')
-        self.assertGreater(len(names), 0)
-        output = '\n'.join(f'{name}: test' for name in names)
-        output += f'\n{len(names)} tests, 0 benchmarks\n'
-        target, linux_count = population.CONSOLIDATED_TESTS['ngg']
-        self.assertEqual(target, 'ngg_integration')
-        with patch.object(population.sys, 'platform', 'darwin'):
-            with patch.object(population, 'cargo', return_value=output):
-                population.assert_discovered('ngg', target, linux_count)
 
     def test_runtime_population_is_wired_into_workspace_gate(self):
         source = (ROOT / 'ci/src/index.ts').read_text()

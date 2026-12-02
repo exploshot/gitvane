@@ -11,7 +11,6 @@ PACKAGES = {
     'agent-mcp': ('crates/agent-mcp', 'agent-mcp', 'agent_mcp_integration'),
     'git-engine': ('crates/git-engine', 'git-engine', 'git_engine_integration'),
     'store': ('crates/store', 'store', 'store_integration'),
-    'ngg': ('src-tauri', 'ngg', 'ngg_integration'),
     'providers': ('crates/providers', 'providers', 'providers_integration'),
     'shared-types': ('crates/shared-types', 'shared-types', 'shared_types_integration'),
     'workspace-runtime': ('crates/workspace-runtime', 'workspace-runtime', 'workspace_runtime_integration'),

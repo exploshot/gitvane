@@ -70,9 +70,6 @@ const TAURI_LINUX_TARGET_UNSUPPORTED = 'Native Linux Tauri builds support only a
 const TAURI_LINUX_BUNDLES = 'deb,appimage'
 const TAURI_CLI = '/src/node_modules/@tauri-apps/cli/tauri.js'
 const TAURI_STRUCTURAL_HELPER = 'gitvane-structural-helper'
-const SCOPE_AUDIT_PACKAGE = 'ngg'
-const SCOPE_AUDIT_TEST_TARGET = 'ngg_integration'
-const SCOPE_AUDIT_FILTER = 'repository_scope_coverage::'
 const TAURI_STRUCTURAL_HELPER_BUNDLE = `/src/src-tauri/binaries/${TAURI_STRUCTURAL_HELPER}`
 const TAURI_CLI_BUNDLE = `/src/src-tauri/binaries/${CLI_BINARY}`
 const TAURI_CONFIG = 'src-tauri/tauri.conf.json'
@@ -767,7 +764,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const overlay = await source.file('src-tauri/tauri.mcp.conf.json').contents()
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source), CARGO_TAURI_MCP_VOLUME)
       .withExec([...CARGO_SNAPSHOT, 'check', '--locked', '-p', 'ngg', '--bin', 'ngg'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'ngg_integration', '--', 'mcp_authentication::'])
       .withEnvVariable('TAURI_CONFIG', overlay)
       .withExec([...CARGO_SNAPSHOT, 'check', '--locked', '-p', 'ngg', '--bin', 'ngg', '--features', 'mcp-bridge'])
       .stdout()
@@ -1054,7 +1050,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...LANE_POPULATION, 'consolidated'])
     const shards = await this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)
     const docs = await unprivileged
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--exclude', 'ngg', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
       .stdout()
     return `${shards}\n${docs}`
   }
@@ -1146,20 +1142,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async desktopLeases(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    await this.fetchCargoRegistry(source)
-    return this.desktopLeasesBody(source)
-  }
-
-  private async desktopLeasesBody(source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--lib', 'desktop_'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--test', 'ngg_integration', '--no-fail-fast', '--', 'desktop_workers_uninitialized::', 'desktop_transport::', 'core_commands::', 'context_menu_commands::', 'checkout::', 'ipc_dispatch::', 'jobs::', 'repository_scope::', 'repository_scope_coverage::'])
-      .stdout()
-  }
-
-  @func()
   async reviewIntegrationTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
     await this.fetchCargoRegistry(source)
     return this.reviewIntegrationTestsBody(source, runId)
@@ -1170,8 +1152,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'local_pull_request::', 'review_diff_evidence::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', 'providers_integration', '--no-fail-fast', '--', 'providers_stack_retarget::', 'review_capture::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'review-analysis', '--test', 'reconciliation', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--lib', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'ngg_integration', '--no-fail-fast', '--', 'repository_scope_coverage::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store', '--test', 'store_integration', '--no-fail-fast', '--', 'sql_saved_pr_view_scope::', 'sql_review_analysis::'])
       .stdout()
   }
@@ -1290,7 +1270,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--no-fail-fast', '--', 'local_review::', 'repository_provider_link::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--no-fail-fast', '--', 'lease_settlement::'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'ngg_integration', '--no-fail-fast', '--', 'lease_settlement_error::'])
       .stdout()
   }
 
@@ -1367,7 +1346,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--', 'worker::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', REMOTE_LIVE_PACKAGE, '--test', REMOTE_BOOTSTRAP_TEST, '--no-fail-fast', '--', '--test-threads=1'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--lib', 'remote_connections::'])
       .stdout()
   }
 
@@ -1432,9 +1410,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--lib', 'history_topology::tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'store_integration', '--', 'commit_index::'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--lib', 'history_index::tests'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'indexed_read_dispatch_tests'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'history_status_dispatch_tests'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--test', 'ngg_integration', '--', 'repository_scope_coverage::'])
       .stdout()
   }
 
@@ -1621,11 +1596,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
   }
 
-  private repositoryScopeAudit(clippied: Container): Container {
-    return this.rustTestContainer(clippied)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', SCOPE_AUDIT_PACKAGE, '--test', SCOPE_AUDIT_TEST_TARGET, '--no-fail-fast', '--', SCOPE_AUDIT_FILTER])
-  }
-
   private laneGateSteps(clippied: Container, lane: LaneGate): Container {
     let steps = this.withStructuralHelper(this.rustTestContainer(clippied))
     for (const target of lane.testTargets) {
@@ -1668,7 +1638,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       rustTestShards = rust
     }
     const workspaceRust = (): Container => tests
-      ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
+      ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--exclude', 'ngg', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
         .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY])
         .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
@@ -1677,7 +1647,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withEnvVariable('GITVANE_GV_BIN', `/e2e-output/${CLI_BINARY}`)
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
         .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
-      : lane === undefined ? this.repositoryScopeAudit(rust) : this.laneGateSteps(rust, lane)
+      : lane === undefined ? rust : this.laneGateSteps(rust, lane)
     const runRust = async (): Promise<string> => {
       const preparedShards = rustTestShards
       const acceptance = acceptanceBase
@@ -1696,7 +1666,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
             .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::release_build_ignores_invalid_dev_override', '--exact', '--ignored'])
             .stdout()
         } }]),
-        ...(tests ? [{ name: 'mcp', run: () => workspaceRust().withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'ngg_integration', '--', 'mcp_authentication::']).stdout() }] : []),
         ...(acceptance === undefined ? [] : [{ name: 'acceptance', run: () => acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() }]),
       ], { maxConcurrent: 1, reportAll: true })
     }

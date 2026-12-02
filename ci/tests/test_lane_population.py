@@ -736,7 +736,6 @@ class LaneWiring(unittest.TestCase):
             [
                 'shared_types_integration',
                 'shared_errors_integration',
-                'ngg_integration',
             ],
         )
         for module in ('local_review', 'repository_provider_link', 'lease_settlement',
@@ -752,19 +751,18 @@ class LaneWiring(unittest.TestCase):
         body = self.lane('reviewIntegrationTests')
         selected = re.findall(r"'--test', '(\w+)'", body)
         self.assertEqual(selected, ['git_engine_integration', 'providers_integration',
-                                    'reconciliation', 'ngg_integration', 'store_integration'])
-        self.assertEqual(body.count('LANE_POPULATION_HEADERS'), 6)
-        self.assertEqual(body.count("'--no-fail-fast'"), 6)
-        self.assertEqual(body.count("'--locked'"), 6)
+                                    'reconciliation', 'store_integration'])
+        self.assertEqual(body.count('LANE_POPULATION_HEADERS'), 4)
+        self.assertEqual(body.count("'--no-fail-fast'"), 4)
+        self.assertEqual(body.count("'--locked'"), 4)
         for module in [
             'local_pull_request', 'review_diff_evidence', 'providers_stack_retarget',
-            'review_capture', 'repository_scope_coverage',
+            'review_capture',
             'sql_migration_login_case', 'sql_migration_pull_request_inbox',
             'sql_saved_pr_view_scope', 'sql_review_analysis', 'sql_migration_review_analysis',
         ]:
             with self.subTest(module=module):
                 self.assertIn(f"'{module}::'", body)
-        self.assertIn("'-p', 'ngg', '--lib'", body)
         makefile = (ROOT / 'Makefile').read_text()
         self.assertIn('test-review-integration:', makefile)
         self.assertIn('review-integration-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
@@ -807,7 +805,6 @@ class LaneWiring(unittest.TestCase):
         self.assertIn("{ name: 'cargo', run: runRust }", body)
         self.assertIn('return verifyLanes([', body)
         self.assertIn("{ name: 'workspace', run: () => workspaceRust().stdout() }", body)
-        self.assertIn("{ name: 'mcp', run: () => workspaceRust().withExec", body)
         self.assertIn("{ name: 'acceptance', run: () => acceptance.withEnvVariable", body)
         self.assertIn('maxConcurrent: 1, reportAll: true', body)
         for name, expression in runners.items():

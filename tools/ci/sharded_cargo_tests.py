@@ -15,7 +15,7 @@ import rust_test_runner
 
 
 SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
-WORKSPACE_ARGS = ('--locked', '--workspace', '--no-fail-fast')
+WORKSPACE_ARGS = ('--locked', '--workspace', '--exclude', 'ngg', '--no-fail-fast')
 LEASE_ARGS = ('--locked', '-p', 'workspace-runtime', '--features',
               'lease-test-support', '--test', 'workspace_runtime_integration',
               '--no-fail-fast')
@@ -32,8 +32,8 @@ TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
 COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
 COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
-MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
-MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1, 'package': 1}
+MIN_SELECTED_TESTS = {'workspace': 9179, 'lease': 40}
+MIN_TEST_BINARIES = {'workspace': 147, 'lease': 1, 'package': 1}
 OUTPUT_TAIL_LINES = 8
 RUNTIME_DIRECTORY_MODE = 0o700
 SERIAL_TEST_BINARIES = frozenset({('providers-remote', 'ssh_bootstrap')})

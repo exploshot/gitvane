@@ -320,16 +320,14 @@ def populate(lane):
     macos_digests = {}
     all_names = {}
     for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
-        if package == 'ngg':
-            crate = ROOT / 'src-tauri'
-        elif package == 'gitvane-cli':
+        if package == 'gitvane-cli':
             crate = ROOT / 'crates/cli'
         else:
             crate = ROOT / 'crates' / package
         if package in ('gitvane-core', 'shared-errors'):
             source = crate / 'tests' / (f'{target}.rs' if package == 'gitvane-core' else 'main.rs')
         else:
-            directory = {'gitvane-cli': 'cli', 'agent-mcp': 'agent-mcp', 'ngg': 'ngg'}.get(package, package)
+            directory = {'gitvane-cli': 'cli', 'agent-mcp': 'agent-mcp'}.get(package, package)
             source = crate / 'tests' / directory / 'main.rs'
         features = dev_features(crate)
         names = source_tests(source, features)

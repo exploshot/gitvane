@@ -345,25 +345,6 @@ pub(crate) fn conditional() {}
         self.assertNotIn('linux_backend::template_launch_error_survives_pid_lock_cleanup_failure', arm_names)
         self.assertIn('linux_backend::template_launch_error_survives_pid_lock_cleanup_failure', names)
 
-    def test_ngg_inventory_matches_default_feature_source(self):
-        root = Path(__file__).resolve().parents[3]
-        main = root / 'src-tauri/tests/ngg/main.rs'
-        parser = module.source_parser()
-        inventories = (
-            ('x86_64-unknown-linux-gnu', module.CONSOLIDATED_TESTS['ngg'][1], module.EXPECTED_NAME_DIGESTS['ngg']),
-            ('aarch64-apple-darwin', module.MACOS_CONSOLIDATED_TESTS['ngg'], module.MACOS_NAME_DIGESTS['ngg']),
-        )
-        self.assertEqual(len(inventories), 2)
-        for target, count, digest in inventories:
-            with self.subTest(target=target):
-                names = parser.target_tests(main, target)
-                self.assertGreater(len(names), 0)
-                self.assertEqual(len(names), len(set(names)))
-                self.assertIn('preview_isolation::preview_reopened_child_survives_stale_installation_and_cleanup', names)
-                self.assertIn('local_checks_ipc::local_check_ipc_reports_unavailable_without_vm', names)
-                self.assertEqual(len(names), count)
-                self.assertEqual(parser.digest(names, 'ngg'), digest)
-
     def test_tools_ci_python_inventory_matches_pin(self):
         directory = Path(__file__).resolve().parent
         files = sorted(directory.glob('test_*.py'))

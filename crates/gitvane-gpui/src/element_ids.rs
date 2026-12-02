@@ -382,6 +382,7 @@ pub fn multiplan_row_selector(key: &str) -> String {
 const PR_FILTER_PREFIX: &str = "pull-request-filter-";
 const PR_ROW_PREFIX: &str = "pull-request-row-";
 const PR_REVIEWER_INFIX: &str = "-reviewer-";
+const PR_ASSIGNEE_INFIX: &str = "-assignee-";
 const PR_REVIEWER_TEAM: &str = "team";
 const PR_REVIEWER_USER: &str = "user";
 const PR_CI_SUFFIX: &str = "-ci";
@@ -411,6 +412,10 @@ pub fn pull_request_row_id(key: &str) -> SharedString {
 pub fn pull_request_reviewer_id(key: &str, team: bool, login: &str) -> SharedString {
     let kind = if team { PR_REVIEWER_TEAM } else { PR_REVIEWER_USER };
     SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_REVIEWER_INFIX}{kind}-{login}"))
+}
+
+pub fn pull_request_assignee_id(key: &str, login: &str) -> SharedString {
+    SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_ASSIGNEE_INFIX}{login}"))
 }
 
 pub fn pull_request_author_id(key: &str) -> SharedString {

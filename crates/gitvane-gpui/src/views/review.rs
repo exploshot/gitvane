@@ -1569,9 +1569,7 @@ impl ReviewView {
         let generation = self.check_log_generation;
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             self.check_jump = CheckJump::Idle;
-            if let Some(log) = self.check_log.as_mut() {
-                log.fail();
-            }
+            self.with_check_log(CheckLog::fail);
             return;
         };
         let Some(log) = self.check_log.as_mut() else {

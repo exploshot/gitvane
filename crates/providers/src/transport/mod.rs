@@ -1588,7 +1588,7 @@ impl ApiClient {
     ) -> std::result::Result<GraphQlResponse, GraphQlFailure> {
         let bytes = serde_json::to_vec(&payload).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
         if bytes.len() > MAX_REQUEST_BYTES {
-            return Err(invalid("provider request exceeds its size limit"));
+            return Err(invalid("provider request exceeds its size limit").into());
         }
         let checked_url = url.clone();
         let attempted = self

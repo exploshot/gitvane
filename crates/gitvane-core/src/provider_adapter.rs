@@ -366,17 +366,6 @@ impl Adapter {
         }
     }
 
-    pub async fn sync_pull_requests(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        cursor: PullRequestSyncCursor,
-    ) -> Result<CapabilityOutcome<PullRequestSyncPage>, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.sync_pull_requests(repository, cursor).await,
-            Self::GitLab(adapter) => adapter.sync_pull_requests(repository, cursor).await,
-        }
-    }
-
     pub async fn sync_pull_requests_budgeted(
         &self,
         repository: &identity::RepositoryIdentity,
@@ -1782,7 +1771,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
     fn newly_degraded_page_size(&self) -> Option<usize> {
         let cap = self.page_budget.cap();
         let previous = self.reported_page_cap.swap(cap, Ordering::SeqCst);
-        (cap != previous && cap != usize::MAX).then_some(cap)
+        (previous == usize::MAX && cap != usize::MAX).then_some(cap)
     }
 
     fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {

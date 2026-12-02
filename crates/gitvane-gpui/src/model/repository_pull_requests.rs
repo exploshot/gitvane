@@ -364,6 +364,7 @@ pub struct RepositoryPullRequestsModel {
     body: Option<RepositoryPullRequestsBody>,
     repository: Option<ProviderRepository>,
     syncing: bool,
+    sync_refresh_failed: bool,
     sync_wanted: bool,
     sync_backoff: bool,
     search_pages_left: u32,
@@ -842,16 +843,27 @@ impl RepositoryPullRequestsModel {
         self.gate.begin()
     }
 
-    pub fn sync_refresh_target(&self) -> Option<ProviderRepository> {
+    pub fn sync_refresh_target(&self) -> Option<(u64, ProviderRepository)> {
         match &self.body {
-            Some(RepositoryPullRequestsBody::Linked(_)) if !self.loading => self.repository.clone(),
+            Some(RepositoryPullRequestsBody::Linked(_)) if !self.loading => {
+                Some((self.gate.current(), self.repository.clone()?))
+            }
             _ => None,
         }
     }
 
-    pub fn apply_sync_refresh(&mut self, page: &PrPageResponse, now_seconds: i64) -> Result<()> {
-        let (false, Some(repository), Some(RepositoryPullRequestsBody::Linked(view))) =
-            (self.loading, &self.repository, &mut self.body)
+    pub fn first_sync_refresh_failure(&mut self) -> bool {
+        !std::mem::replace(&mut self.sync_refresh_failed, true)
+    }
+
+    pub fn apply_sync_refresh(
+        &mut self,
+        generation: u64,
+        page: &PrPageResponse,
+        now_seconds: i64,
+    ) -> Result<()> {
+        let (true, false, Some(repository), Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.gate.admits(generation), self.loading, &self.repository, &mut self.body)
         else {
             return Ok(());
         };
@@ -938,6 +950,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn finish_sync(&mut self) -> Option<ProviderRepository> {
         self.syncing = false;
+        self.sync_refresh_failed = false;
         if !std::mem::take(&mut self.resync) {
             return None;
         }

@@ -2,6 +2,7 @@ use std::ops::Range;
 use std::time::SystemTime;
 
 use gitvane_core::pull_request_sync::SyncProgress;
+use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement, Styled, WeakEntity, Window,
@@ -35,8 +36,6 @@ use crate::organisms::{
 use crate::pull_requests::now_seconds;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use gpui_base::v_flex;
-
-const FIRST_PAGE: u32 = 1;
 
 impl RepositoryView {
     pub(super) fn pull_requests_action(
@@ -426,7 +425,8 @@ impl RepositoryView {
         if self.subview != RepositorySubview::PullRequests {
             return;
         }
-        let Some(repository) = self.repository_pull_requests.sync_refresh_target() else {
+        let Some((generation, repository)) = self.repository_pull_requests.sync_refresh_target()
+        else {
             return;
         };
         let state = self.repository_pull_requests.filter().state;
@@ -438,9 +438,11 @@ impl RepositoryView {
         let work = async move { Ok((loading.await?, now_seconds()?)) };
         self.spawn_tracked(Option::<&'static str>::None, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(page, now)| {
-                view.repository_pull_requests.apply_sync_refresh(&page, now)
+                view.repository_pull_requests.apply_sync_refresh(generation, &page, now)
             });
-            if let Err(error) = applied {
+            if let Err(error) = applied
+                && view.repository_pull_requests.first_sync_refresh_failure()
+            {
                 view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
             }
             cx.notify();

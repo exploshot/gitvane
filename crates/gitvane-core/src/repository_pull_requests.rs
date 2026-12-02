@@ -22,7 +22,7 @@ use crate::pull_requests::list_cached_pull_requests_for_scope;
 use crate::repository_provider_links::{self, resolve_forward_link};
 
 pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
-const FIRST_PAGE: u32 = 0;
+pub const FIRST_PAGE: u32 = 0;
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const LINK_DISCOVERY_OPERATION: &str = "repository_pull_requests_link";
 const CANDIDATE_NOT_VISIBLE_STATUS_CODES: [u16; 2] = [403, 404];

@@ -22,8 +22,8 @@ use crate::jobs::retry_superseded;
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AccountViews, CardMove, EscapeStep, HighlightStep, PrFacet, PreviewAction, PreviewSide,
-    PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
+    AccountViews, CardMove, EscapeStep, HighlightStep, PrDensity, PrFacet, PreviewAction,
+    PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
     RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositorySettingsTab,
     RepositorySubview, escape_step, near_end, sync_outcome,
 };
@@ -96,10 +96,6 @@ impl RepositoryView {
             }
             RepositoryPullRequestsAction::SubmitViewName => self.submit_pull_request_view(cx),
             RepositoryPullRequestsAction::RemoveView(id) => self.remove_pull_request_view(id, cx),
-            RepositoryPullRequestsAction::SetDensity(density) => {
-                self.repository_pull_requests.set_density(density);
-                self.pull_requests_scroll.set_offset(Default::default());
-            }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
             RepositoryPullRequestsAction::CancelLocal => {
                 self.repository_pull_requests.local_form_mut().clear();
@@ -324,7 +320,7 @@ impl RepositoryView {
             return;
         }
         let total = self.repository_pull_requests.visible_count();
-        let row_height_px = self.repository_pull_requests.density().row_height_px();
+        let row_height_px = PrDensity::current().row_height_px();
         let window = scrolled_rows(&self.pull_requests_scroll, total, row_height_px);
         let viewport = viewport_rows(&self.pull_requests_scroll, row_height_px);
         if !near_end(total, window.end, viewport) {
@@ -622,7 +618,7 @@ impl RepositoryView {
                 selected: model.selected_row().map(|row| row.key.as_str()),
                 local_form: model.local_form(),
                 filter: model.filter(),
-                density: model.density(),
+                density: PrDensity::current(),
                 results: ResultsLine {
                     matched: model.matched_count(),
                     total: model.total_count(),

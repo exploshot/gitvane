@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use git_engine::{LocalPullRequest, LocalPullRequestState};
-use gitvane_core::pull_request_teams::{ConnectionViewerTeams, StoredViewerTeams};
+use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
 };
@@ -17,7 +17,7 @@ use shared_types::pull_request_ipc::{
     PrSyncSummary,
 };
 use shared_types::saved_pr_view_ipc::SavedPrViewInput;
-use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
+use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl, ViewerTeams};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
@@ -34,8 +34,8 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals, author_picture, author_text,
-    change_pill, row_detail, row_head, updated_ago,
+    PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals, author_picture,
+    author_text, change_pill, row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -83,14 +83,10 @@ fn stale_remote_line(stale: &StaleRemoteUrl) -> String {
 }
 
 fn team_scope<'a>(
-    stored: &'a HashMap<String, StoredViewerTeams>,
+    stored: &'a HashMap<String, ViewerTeams>,
     repository: &ProviderRepository,
 ) -> TeamScope<'a> {
-    let teams = match stored.get(&repository.connection_id) {
-        Some(StoredViewerTeams::Known(teams)) => Some(teams),
-        Some(StoredViewerTeams::Unknown) | None => None,
-    };
-    TeamScope::of(teams, &repository.full_path)
+    TeamScope::of(stored.get(&repository.connection_id), &repository.full_path)
 }
 
 fn linked_row(
@@ -402,7 +398,8 @@ pub struct RepositoryPullRequestsModel {
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
     views: PrSavedViews,
     viewers: HashMap<String, String>,
-    viewer_teams: HashMap<String, StoredViewerTeams>,
+    viewer_teams: HashMap<String, ViewerTeams>,
+    viewer_teams_loaded: bool,
     provider_kinds: HashMap<String, ProviderKind>,
 }
 
@@ -680,13 +677,15 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn view_chips(&self) -> Vec<ViewChipView> {
-        self.views.chips(&self.filter.query, self.teams_known())
+        self.views.chips(&self.filter.query, self.teams_unknown())
     }
 
-    fn teams_known(&self) -> bool {
-        self.repository.as_ref().is_some_and(|repository| {
-            matches!(self.viewer_teams.get(&repository.connection_id), Some(StoredViewerTeams::Known(_)))
-        })
+    fn teams_unknown(&self) -> bool {
+        self.viewer_teams_loaded
+            && self.repository.as_ref().is_some_and(|repository| {
+                self.provider_kinds.get(&repository.connection_id) == Some(&ProviderKind::GitHub)
+                    && !self.viewer_teams.contains_key(&repository.connection_id)
+            })
     }
 
     pub fn view_naming(&self) -> Option<&str> {
@@ -727,6 +726,7 @@ impl RepositoryPullRequestsModel {
     pub fn set_viewer_teams(&mut self, stored: Vec<ConnectionViewerTeams>) {
         self.viewer_teams =
             stored.into_iter().map(|record| (record.connection_id, record.teams)).collect();
+        self.viewer_teams_loaded = true;
     }
 
     pub fn set_viewers(&mut self, accounts: &[ProviderAccount]) {
@@ -970,6 +970,7 @@ impl RepositoryPullRequestsModel {
         self.state_views.clear();
         self.viewers.clear();
         self.viewer_teams.clear();
+        self.viewer_teams_loaded = false;
         self.provider_kinds.clear();
         self.clear_preview();
         self.set_facet_menu(None);

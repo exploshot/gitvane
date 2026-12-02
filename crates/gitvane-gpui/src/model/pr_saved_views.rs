@@ -168,7 +168,7 @@ impl PrSavedViews {
         announce
     }
 
-    pub fn chips(&self, active_query: &str, teams_known: bool) -> Vec<ViewChipView> {
+    pub fn chips(&self, active_query: &str, teams_unknown: bool) -> Vec<ViewChipView> {
         let active = active_query.trim();
         let built_in = BUILT_IN_VIEWS.iter().map(|view| {
             (
@@ -176,7 +176,7 @@ impl PrSavedViews {
                 view.name.to_owned(),
                 view.query.to_owned(),
                 view.scope,
-                view.counts_teams && !teams_known,
+                view.counts_teams && teams_unknown,
             )
         });
         let custom = self.custom.iter().map(|view| {

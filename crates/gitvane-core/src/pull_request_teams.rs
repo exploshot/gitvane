@@ -75,15 +75,9 @@ pub async fn refresh_viewer_teams<T: TeamMembershipSource>(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StoredViewerTeams {
-    Known(ViewerTeams),
-    Unknown,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionViewerTeams {
     pub connection_id: String,
-    pub teams: StoredViewerTeams,
+    pub teams: ViewerTeams,
 }
 
 pub async fn load_stored_viewer_teams(
@@ -100,12 +94,9 @@ pub async fn load_stored_viewer_teams(
         .accounts
         .into_iter()
         .zip(stored)
-        .map(|(account, stored)| ConnectionViewerTeams {
-            connection_id: account.connection_id,
-            teams: match stored {
-                Some(teams) => StoredViewerTeams::Known(teams),
-                None => StoredViewerTeams::Unknown,
-            },
+        .filter_map(|(account, stored)| {
+            stored
+                .map(|teams| ConnectionViewerTeams { connection_id: account.connection_id, teams })
         })
         .collect())
 }

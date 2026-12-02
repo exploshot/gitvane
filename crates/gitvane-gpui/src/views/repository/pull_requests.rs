@@ -218,6 +218,8 @@ impl RepositoryView {
                     }
                 }
                 Ok(()) => {
+                    let origin = view.repository_pull_requests.github_origin().cloned();
+                    view.graph.set_picture_origin(origin);
                     view.sync_context_review(cx);
                     view.start_requested_preview(cx);
                     if auto_sync

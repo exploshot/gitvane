@@ -22,8 +22,7 @@ const AVATAR_PIXEL_RATIO: f32 = 2.0;
 const AVATAR_MAX_EDGE_PX: u32 = (AVATAR_PIXEL_RATIO * theme::ACCOUNT_AVATAR_PX) as u32;
 const SLOT_BYTE_LIMIT: usize = 16 * 1024 * 1024;
 const OTHER_SLOT_LIMIT: usize = 512;
-const REPORTED_LIMIT: usize = 1024;
-const PEOPLE_LIMIT: usize = 2048;
+const REPORTED_LIMIT: usize = 64;
 const MAX_ATTEMPTS: u32 = 3;
 const RETRY_BACKOFF: Duration = Duration::from_secs(2);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
@@ -51,6 +50,10 @@ impl<V> Lru<V> {
         entry.0 = tick;
         self.order.insert(tick, key.to_owned());
         Some(&entry.1)
+    }
+
+    fn contains(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
     }
 
     fn insert(&mut self, key: String, value: V) -> Option<V> {
@@ -104,7 +107,6 @@ struct AvatarImages {
     others: Lru<Settled>,
     pending: HashSet<String>,
     reported: Lru<()>,
-    people: Lru<AvatarSource>,
 }
 
 struct AvatarStore(Entity<AvatarImages>);
@@ -126,7 +128,6 @@ pub fn install(
         others: Lru::new(),
         pending: HashSet::new(),
         reported: Lru::new(),
-        people: Lru::new(),
     });
     cx.set_global(AvatarStore(images));
 }
@@ -135,9 +136,7 @@ pub fn resolve(source: &AvatarSource, cx: &mut App) -> Option<Arc<RenderImage>> 
     match &source.origin {
         AvatarOrigin::Unavailable(reason) => {
             let store = cx.try_global::<AvatarStore>()?.0.clone();
-            store.update(cx, |images, cx| {
-                images.report(&source.url, unavailable_detail(*reason), cx)
-            });
+            store.update(cx, |images, cx| images.report_origin(unavailable_detail(*reason), cx));
             None
         }
         AvatarOrigin::Permitted(hosts) => {
@@ -145,18 +144,6 @@ pub fn resolve(source: &AvatarSource, cx: &mut App) -> Option<Arc<RenderImage>> 
             store.update(cx, |images, cx| images.request(&source.url, hosts, cx))
         }
     }
-}
-
-pub fn picture_source(
-    login: Option<&str>,
-    given: Option<&AvatarSource>,
-    cx: &mut App,
-) -> Option<AvatarSource> {
-    let (Some(login), Some(store)) = (login, cx.try_global::<AvatarStore>().map(|s| s.0.clone()))
-    else {
-        return given.cloned();
-    };
-    store.update(cx, |images, cx| images.person(login, given, cx))
 }
 
 fn unavailable_detail(reason: AvatarUnavailable) -> &'static str {
@@ -172,39 +159,28 @@ fn unavailable_detail(reason: AvatarUnavailable) -> &'static str {
 }
 
 impl AvatarImages {
-    fn person(
-        &mut self,
-        login: &str,
-        given: Option<&AvatarSource>,
-        cx: &mut Context<Self>,
-    ) -> Option<AvatarSource> {
-        let key = login.to_ascii_lowercase();
-        let known = self.people.touch(&key).cloned();
-        match (known, given) {
-            (Some(known), _) => Some(known),
-            (None, Some(source)) => {
-                self.people.insert(key, source.clone());
-                self.people.trim(PEOPLE_LIMIT);
-                cx.refresh_windows();
-                Some(source.clone())
-            }
-            (None, None) => None,
+    fn report_origin(&mut self, detail: &'static str, cx: &mut Context<Self>) {
+        if !self.reported.contains(detail) {
+            self.report("", detail, cx);
         }
     }
 
-    fn report(&mut self, url: &str, detail: &str, cx: &mut Context<Self>) {
-        if self.reported.touch(url).is_some() {
+    fn report(&mut self, host: &str, detail: &str, cx: &mut Context<Self>) {
+        let group = format!("{host}{detail}");
+        if self.reported.touch(&group).is_some() {
             return;
         }
-        self.reported.insert(url.to_owned(), ());
+        self.reported.insert(group.clone(), ());
         self.reported.trim(REPORTED_LIMIT);
-        let key = MessageKey::bare(url.to_owned(), MessageKind::AvatarFetchFailed);
-        let detail = format!("{url}: {detail}");
+        let summary = match host.is_empty() {
+            true => copy::AVATAR_LOAD_FAILED.to_owned(),
+            false => copy::avatar_fetch_failed(host),
+        };
+        let key = MessageKey::bare(group, MessageKind::AvatarFetchFailed);
+        let detail = detail.to_owned();
         let messages = self.messages.clone();
         cx.defer(move |cx| {
-            messages.update(cx, |messages, cx| {
-                messages.push_keyed(key, copy::AVATAR_LOAD_FAILED, Some(detail), cx)
-            });
+            messages.update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
         });
     }
 
@@ -263,11 +239,11 @@ impl AvatarImages {
         match outcome {
             Ok(Fetched::Image { image, bytes }) => self.store(url, image, bytes, cx),
             Ok(Fetched::Unavailable(reason)) => {
-                self.report(&url, unavailable_detail(reason), cx);
+                self.report(hosts.connection_host(), unavailable_detail(reason), cx);
                 self.park(url, Settled::Unavailable);
             }
             Err(_) if attempt < MAX_ATTEMPTS => self.retry(url, hosts, attempt, cx),
-            Err(error) => self.fail(url, &error.to_string(), cx),
+            Err(error) => self.fail(url, hosts.connection_host(), &error.to_string(), cx),
         }
     }
 
@@ -283,8 +259,8 @@ impl AvatarImages {
         .detach();
     }
 
-    fn fail(&mut self, url: String, detail: &str, cx: &mut Context<Self>) {
-        self.report(&url, detail, cx);
+    fn fail(&mut self, url: String, host: &str, detail: &str, cx: &mut Context<Self>) {
+        self.report(host, detail, cx);
         self.park(url, Settled::Failed { retry_at: Instant::now() + FAILURE_COOLDOWN });
     }
 

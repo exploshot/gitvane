@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, FixedOffset};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::SharedString;
+use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile, ProviderCheck,
@@ -256,6 +257,7 @@ pub struct ReviewTarget {
     pub remote_id: String,
     pub full_path: String,
     pub web_url: Option<String>,
+    pub avatar_origin: AvatarOrigin,
     pub can_write: Option<bool>,
     pub number: u64,
     pub title: String,
@@ -292,6 +294,7 @@ impl ReviewTarget {
             remote_id: row.repository_remote_id.clone(),
             full_path: row.repository.clone(),
             web_url: row.repository_web_url.clone(),
+            avatar_origin: row.avatar_origin.clone(),
             can_write: row.repository_can_write,
             number: row.number,
             title: row.title.clone(),
@@ -930,7 +933,7 @@ impl ProviderReviewModel {
         timeline: &ProviderPullRequestTimeline,
     ) -> Result<()> {
         if self.gate.admits(generation) {
-            self.timeline = timeline_entries(&timeline.events)?;
+            self.timeline = timeline_entries(&timeline.events, &self.target.avatar_origin)?;
             self.timeline_commit_count = timeline.commit_count;
         }
         Ok(())

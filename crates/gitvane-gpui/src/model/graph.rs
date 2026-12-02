@@ -25,6 +25,7 @@ use crate::model::{
 use crate::theme;
 
 use super::person_picture::noreply_picture;
+use providers::avatar::AvatarOrigin;
 
 const SECONDS_PER_MINUTE: i32 = 60;
 const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
@@ -191,6 +192,8 @@ pub struct GraphModel {
     dates: VecDeque<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
     initials: RefCell<HashMap<String, SharedString>>,
+    picture_origin: Option<AvatarOrigin>,
+    pictures: RefCell<HashMap<String, Option<AvatarSource>>>,
     pinned_ref: Option<String>,
     pinned_sha: Option<String>,
     hidden_refs: Vec<String>,
@@ -929,6 +932,22 @@ impl GraphModel {
         initials
     }
 
+    pub fn set_picture_origin(&mut self, origin: Option<AvatarOrigin>) {
+        self.picture_origin = origin;
+        self.pictures.borrow_mut().clear();
+    }
+
+    pub fn picture_of(&self, email: &str) -> Option<AvatarSource> {
+        let origin = self.picture_origin.as_ref()?;
+        let mut known = self.pictures.borrow_mut();
+        if let Some(picture) = known.get(email) {
+            return picture.clone();
+        }
+        let picture = noreply_picture(origin, email);
+        known.insert(email.to_owned(), picture.clone());
+        picture
+    }
+
     fn row_view(&self, index: usize, node: &CommitNode) -> CommitRowView {
         let refs: Vec<GraphRefView> =
             self.refs.get(&node.sha).into_iter().flatten().cloned().collect();
@@ -941,7 +960,7 @@ impl GraphModel {
             summary: node.summary.clone(),
             author: node.author.name.clone(),
             initials: self.initials_of(&node.author.name),
-            picture: noreply_picture(&node.author.email),
+            picture: self.picture_of(&node.author.email),
             timestamp: node.author.timestamp,
             refs,
         }

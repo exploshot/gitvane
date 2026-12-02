@@ -18,7 +18,11 @@ impl RepositoryView {
         let sha = self.card.open()?;
         let (node, date) = self.graph.detail(sha)?;
         let now = epoch_seconds(std::time::SystemTime::now());
-        Some(CommitCardView::new(node, date, self.graph.refs_for(sha), now))
+        let picture = self.graph.picture_of(&node.author.email);
+        Some(CommitCardView {
+            picture,
+            ..CommitCardView::new(node, date, self.graph.refs_for(sha), now)
+        })
     }
 
     pub fn pin_commit_card(&mut self, sha: String, cx: &mut Context<Self>) {

@@ -1867,7 +1867,10 @@ impl RepositoryView {
                 return;
             }
         };
-        let generation = self.detail.begin(CommitHeader::new(node, now));
+        let generation = self.detail.begin(CommitHeader {
+            picture: self.graph.picture_of(&node.author.email),
+            ..CommitHeader::new(node, now)
+        });
         self.detail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.commit_files(self.path.clone(), sha.to_owned(), parents.clone());
         let messages = self.messages.clone();

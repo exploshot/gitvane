@@ -8,6 +8,7 @@ use gitvane_gpui::model::{
     effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
+use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     BranchRef, ContextTargetState, RebaseAvailability, RefKind, ResetMode, StashEntry,
@@ -114,6 +115,7 @@ fn tipped_context() -> BranchContext {
             remote_id: "remote".to_owned(),
             full_path: "owner/repo".to_owned(),
             web_url: None,
+            avatar_origin: AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
             can_write: None,
             number: 7,
             title: "Feature".to_owned(),

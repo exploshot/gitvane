@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
-use crate::atoms::{Avatar, TooltipExt, avatar, label_badge, status_dot};
+use crate::atoms::{TooltipExt, avatar, label_badge, status_dot};
 use crate::copy;
 use crate::element_ids::{pull_request_assignee_id, pull_request_reviewer_id};
 use crate::model::{LabelView, ReviewerView, TooltipCard, initials};
@@ -15,12 +15,6 @@ fn reviewer_card(reviewer: &ReviewerView) -> TooltipCard {
     }
 }
 
-fn reviewer_picture(reviewer: &ReviewerView) -> Avatar {
-    let picture = avatar(initials(&reviewer.login), theme::ISSUE_AVATAR_PX)
-        .image(reviewer.avatar.clone());
-    if reviewer.team { picture } else { picture.login(reviewer.login.clone()) }
-}
-
 fn reviewer_avatar(id: SharedString, reviewer: &ReviewerView) -> Stateful<Div> {
     div()
         .id(id)
@@ -29,7 +23,10 @@ fn reviewer_avatar(id: SharedString, reviewer: &ReviewerView) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .gap_0p5()
-        .child(reviewer_picture(reviewer))
+        .child(
+            avatar(initials(&reviewer.login), theme::ISSUE_AVATAR_PX)
+                .image(reviewer.avatar.clone()),
+        )
         .children(reviewer.state.as_ref().map(|state| status_dot(state.tone.color())))
 }
 

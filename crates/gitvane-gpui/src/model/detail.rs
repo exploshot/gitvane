@@ -11,7 +11,6 @@ use super::blame::BlameModel;
 use super::diff::{current_path, path_title};
 use super::file_tree::{DetailRow, TreePath, tree_rows};
 use super::inspection::InspectionModel;
-use super::person_picture::noreply_picture;
 use super::repository::{LoadGate, unavailable_reason};
 use super::times::relative_long;
 use crate::atoms::AvatarSource;
@@ -55,7 +54,7 @@ impl CommitHeader {
                 .map(|body| SharedString::from(body.to_owned())),
             author: SharedString::from(node.author.name.clone()),
             initials: SharedString::from(initials(&node.author.name)),
-            picture: noreply_picture(&node.author.email),
+            picture: None,
             committed: SharedString::from(copy::detail_committed(&relative_long(
                 now_seconds,
                 node.author.timestamp,

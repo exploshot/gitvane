@@ -191,10 +191,6 @@ pub fn author_chip(key: &str, author: &str, picture: Option<AvatarSource>) -> St
         .flex()
         .items_center()
         .gap_1()
-        .child(
-            avatar(initials(author), theme::ISSUE_AVATAR_PX)
-                .image(picture)
-                .login(author.to_owned()),
-        )
+        .child(avatar(initials(author), theme::ISSUE_AVATAR_PX).image(picture))
         .child(meta_text(author.to_owned()))
 }

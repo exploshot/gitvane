@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use super::person_picture::is_github;
 use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
@@ -20,7 +21,6 @@ use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::menu_highlight::HighlightStep;
-use super::person_picture::login_picture;
 use super::pr_list_query::{
     FacetKey, FacetOption, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey, splice_token,
     suggestions,
@@ -33,8 +33,8 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    PillView, PullRequestBarAction, PullRequestRowView, ViewerSignals, author_text, change_pill,
-    row_detail, row_head, updated_ago,
+    PillView, PullRequestBarAction, PullRequestRowView, ViewerSignals, author_picture, author_text,
+    change_pill, row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -111,10 +111,8 @@ fn linked_row(
         reference: format!("{} #{number}", repository.full_path),
         pills: [requested, draft, decision, ci, size].into_iter().flatten().collect(),
         author: Some(author_text(pull_request.author.as_deref())),
-        author_picture: pull_request
-            .author
-            .as_deref()
-            .and_then(|author| login_picture(origin, author)),
+        author_picture: author_picture(pull_request, origin),
+        avatar_origin: origin.clone(),
         account: None,
         account_unavailable: false,
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
@@ -396,6 +394,7 @@ pub struct RepositoryPullRequestsModel {
     views: PrSavedViews,
     viewers: HashMap<String, String>,
     provider_kinds: HashMap<String, ProviderKind>,
+    github_origin: Option<AvatarOrigin>,
 }
 
 impl RepositoryPullRequestsModel {
@@ -723,6 +722,10 @@ impl RepositoryPullRequestsModel {
             accounts.iter().map(|account| (account.connection_id.clone(), account.kind)).collect();
     }
 
+    pub fn github_origin(&self) -> Option<&AvatarOrigin> {
+        self.github_origin.as_ref()
+    }
+
     fn avatar_origin(
         provider_kinds: &HashMap<String, ProviderKind>,
         repository: &ProviderRepository,
@@ -990,6 +993,7 @@ impl RepositoryPullRequestsModel {
     ) -> Result<RepositoryPullRequestsBody> {
         let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
         let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
+        self.github_origin = is_github(&origin).then(|| origin.clone());
         let rows = linked
             .page
             .items

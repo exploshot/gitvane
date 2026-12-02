@@ -119,9 +119,7 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
             .items_center()
             .gap(px(theme::DETAIL_IDENTITY_GAP_PX))
             .child(
-                avatar(initials(author), theme::AVATAR_DETAIL_PX)
-                    .image(row.author_picture.clone())
-                    .login(author.to_owned()),
+                avatar(initials(author), theme::AVATAR_DETAIL_PX).image(row.author_picture.clone()),
             )
             .child(
                 v_flex()

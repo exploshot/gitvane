@@ -8,7 +8,7 @@ use crate::copy;
 use crate::model::times::local_label;
 use crate::model::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, RowHeights, TextFlow,
-    char_count, next_hit,
+    char_count, group_thousands, next_hit,
 };
 use crate::theme;
 
@@ -174,7 +174,8 @@ impl CheckLog {
         let collapsed = self.group_collapsed(group);
         Some(GroupHeader {
             mark: if collapsed { GROUP_CLOSED_MARK } else { GROUP_OPEN_MARK },
-            suffix: collapsed.then(|| copy::review_check_log_lines(&group_thousands(entry.lines as u64))),
+            suffix: collapsed
+                .then(|| copy::review_check_log_lines(&group_thousands(entry.lines as u64))),
             failing: entry.errors > 0,
         })
     }

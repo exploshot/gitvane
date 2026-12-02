@@ -173,14 +173,16 @@ fn find_control(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     } else {
         copy::find_counter(log.position(), log.hit_count()).into()
     };
-    counted_input_field(props.find, counter).w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_shrink().min_w_0().on_key_down(
-        move |event: &KeyDownEvent, _, cx| {
+    counted_input_field(props.find, counter)
+        .w(px(theme::CHECK_LOG_FIND_WIDTH_PX))
+        .flex_shrink()
+        .min_w_0()
+        .on_key_down(move |event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == KEY_ESCAPE && !query_empty {
                 cx.stop_propagation();
                 escape(ReviewAction::CloseCheckLogFind, cx)
             }
-        },
-    )
+        })
 }
 
 fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {

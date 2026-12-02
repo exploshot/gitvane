@@ -279,7 +279,7 @@ pub async fn sync_pull_requests<S: PullRequestPageSource>(
     sync_pull_requests_from(store, scope, source, clock, false).await
 }
 
-pub async fn sync_pull_requests_restarted<S: PullRequestPageSource>(
+pub async fn sync_pull_requests_refreshing_facts<S: PullRequestPageSource>(
     store: &SqlStore,
     scope: &PullRequestSyncScope,
     source: &S,
@@ -293,14 +293,21 @@ async fn sync_pull_requests_from<S: PullRequestPageSource>(
     scope: &PullRequestSyncScope,
     source: &S,
     clock: &dyn Clock,
-    restart: bool,
+    refresh_facts: bool,
 ) -> Result<StoreSyncState> {
     let mut restarts: usize = 0;
     let mut stored_cursor_discarded = false;
     loop {
         let mut stored_cursor_rejected = false;
-        match run_sync_attempt(store, scope, source, clock, restart, &mut stored_cursor_rejected)
-            .await
+        match run_sync_attempt(
+            store,
+            scope,
+            source,
+            clock,
+            refresh_facts,
+            &mut stored_cursor_rejected,
+        )
+        .await
         {
             Err(Error::PullRequestSyncRevisionFenced { .. })
                 if restarts < MAX_SYNC_REVISION_RESTARTS =>
@@ -352,12 +359,12 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
     scope: &PullRequestSyncScope,
     source: &S,
     clock: &dyn Clock,
-    restart: bool,
+    refresh_facts: bool,
     stored_cursor_rejected: &mut bool,
 ) -> Result<StoreSyncState> {
     source.begin_attempt()?;
     let started_at = clock.unix_seconds()?;
-    let initial_state = if restart {
+    let initial_state = if refresh_facts {
         store.begin_pull_request_full_refresh(scope.clone(), started_at).await?
     } else {
         store.begin_pull_request_refresh(scope.clone(), started_at).await?

@@ -379,6 +379,7 @@ pub async fn sync_repository_pull_requests(
         &repository,
         &SystemClock,
         progress,
+        false,
     )
     .await
 }

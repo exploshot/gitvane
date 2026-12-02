@@ -2129,14 +2129,14 @@ pub async fn sync_pull_requests_with_progress<S: PullRequestPageSource, T: TeamM
     teams: &T,
     clock: &dyn Clock,
     progress: Option<SyncProgressSender>,
-    restart: bool,
+    refresh_facts: bool,
 ) -> Result<PrSyncSummary, Error> {
     let team_membership =
         refresh_viewer_teams(store, &scope.provider_account_id, teams, clock.unix_seconds()?)
             .await?;
     let counting = CountingPageSource::new(source, progress);
-    let synced = if restart {
-        pull_request_sync::sync_pull_requests_restarted(store, scope, &counting, clock).await
+    let synced = if refresh_facts {
+        pull_request_sync::sync_pull_requests_refreshing_facts(store, scope, &counting, clock).await
     } else {
         pull_request_sync::sync_pull_requests(store, scope, &counting, clock).await
     };

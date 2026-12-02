@@ -15,9 +15,8 @@ use crate::provider_adapter::{
 
 const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";
 pub const TARGET_LISTING_RETRY_SECONDS: u64 = 30;
-const SYNC_FAILURE_RETRY_SECONDS: u64 = 60;
-const MAX_SYNC_FAILURE_RETRY_SECONDS: u64 = 900;
-const SYNC_FAILURE_RETRY_FACTOR: u64 = 2;
+const MAX_SYNC_FAILURE_RETRY_SECONDS: i64 = 900;
+const SYNC_FAILURE_RETRY_FACTOR: i64 = 2;
 pub const MAX_FAILURE_REASON_CHARS: usize = 200;
 const REDACTED_REASON_CHARACTER: char = '?';
 
@@ -167,7 +166,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
         );
         let queue = Arc::clone(self);
         tokio::spawn(async move {
-            let mut failure_backoff: Option<u64> = None;
+            let mut failure_backoff: Option<i64> = None;
             loop {
                 let connection = {
                     let mut pending = queue.pending.lock().await;
@@ -230,7 +229,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                             Some(previous) => previous
                                 .saturating_mul(SYNC_FAILURE_RETRY_FACTOR)
                                 .min(MAX_SYNC_FAILURE_RETRY_SECONDS),
-                            None => SYNC_FAILURE_RETRY_SECONDS,
+                            None => CONFLICT_DETAIL_RETRY_SECONDS,
                         })
                     }
                     _ => None,
@@ -320,13 +319,17 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
         &self,
         provider_account_id: &str,
         refresh_result: FactRefreshResult,
-        failure_backoff: Option<u64>,
+        failure_backoff: Option<i64>,
     ) -> Result<Option<Duration>> {
         if matches!(refresh_result, FactRefreshResult::TargetListingFailed) {
             return Ok(Some(Duration::from_secs(TARGET_LISTING_RETRY_SECONDS)));
         }
         let conflict_delay = self.conflict_retry_delay(provider_account_id, refresh_result).await?;
-        let failure_delay = failure_backoff.map(Duration::from_secs);
+        let failure_delay = failure_backoff
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| Error::Validation { reason: INVALID_RETRY_TIME.to_owned() })?
+            .map(Duration::from_secs);
         Ok(match (conflict_delay, failure_delay) {
             (Some(conflict), Some(failure)) if !conflict.is_zero() => Some(conflict.min(failure)),
             (_, Some(failure)) => Some(failure),

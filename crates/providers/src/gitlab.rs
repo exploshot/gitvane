@@ -1786,6 +1786,10 @@ pub fn parse_pipeline(value: &Value, expected_head: &str) -> Result<CheckRun> {
         return Err(wire::rejected("pipeline SHA"));
     }
     let (status, conclusion) = check_state(value)?;
+    let completed_at = match status {
+        CheckStatus::Completed => Timestamp::optional_from_field(value, "updated_at")?,
+        CheckStatus::Queued | CheckStatus::Running | CheckStatus::Manual => None,
+    };
     let id = wire::count(value, "id")?.to_string();
     let name = pipeline_name(&id);
     let run_id = id.clone();
@@ -1799,7 +1803,7 @@ pub fn parse_pipeline(value: &Value, expected_head: &str) -> Result<CheckRun> {
         head_oid,
         web_url: wire::optional_https_url(value, "web_url")?,
         started_at: Timestamp::optional_from_field(value, "created_at")?,
-        completed_at: Timestamp::optional_from_field(value, "updated_at")?,
+        completed_at,
         run_id: Some(run_id),
         run_number: wire::optional_count(value, "iid")?,
         attempt: None,

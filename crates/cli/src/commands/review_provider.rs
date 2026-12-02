@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
+use gitvane_core::ci_finished::{CiFinished, ci_finished};
 use gitvane_core::provider_commands::{
     ProviderCommandSource, get_provider_job_log_impl, get_provider_review_impl,
     load_provider_review_events_impl, load_provider_review_page_impl, submit_provider_review_impl,
@@ -12,8 +13,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass};
 use shared_types::provider::{
-    ProviderJobLogRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewPage,
-    ProviderReviewSection, ProviderReviewSubmit,
+    ProviderJobLogRequest, ProviderPullRequestTimeline, ProviderRepository, ProviderReviewDetail,
+    ProviderReviewPage, ProviderReviewSection, ProviderReviewSubmit,
 };
 
 use crate::commands::pr::linked_account;
@@ -40,6 +41,13 @@ const NO_COLOR_ENV: &str = "NO_COLOR";
 const SGR_RESET: &str = "\u{1b}[0m";
 const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
 const SUBMISSION_CONFIRMATION_MAX_BYTES: usize = 262_144;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderTimelineReport {
+    timeline: ProviderPullRequestTimeline,
+    ci_finished: Option<CiFinished>,
+}
 
 #[derive(Serialize, Deserialize)]
 struct SubmissionConfirmation<T> {
@@ -332,11 +340,17 @@ async fn run_read(
         }
         ProviderReviewCommand::Timeline { repository, number } => {
             let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
+            let detail = get_provider_review_impl(service, repository.clone(), number).await?;
             let timeline = load_provider_review_events_impl(service, repository, number)
                 .await?
                 .into_available()?;
-            let text = views::provider_timeline(&timeline);
-            Output::new("review.provider.timeline", &timeline, text)
+            let ci_finished = ci_finished(detail.checks.items.iter(), &detail.request.head_oid)?;
+            let text = views::provider_timeline(&timeline, ci_finished);
+            Output::new(
+                "review.provider.timeline",
+                &ProviderTimelineReport { timeline, ci_finished },
+                text,
+            )
         }
         ProviderReviewCommand::Page { repository, number, expected_head, section, cursor } => {
             let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;

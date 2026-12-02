@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use gitvane_core::ci_finished::ci_finished;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderCheck, ProviderPullRequestEvent, ProviderPullRequestEventKind,
@@ -8,7 +9,6 @@ use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::escape_control;
 use crate::model::TimelineRow;
-use crate::model::provider_card::{CHECK_FAILURE_STATES, check_state};
 use crate::model::times::{local_label, relative_short};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,17 +58,15 @@ pub fn ci_finished_entry<'a>(
     checks: impl Iterator<Item = &'a ProviderCheck>,
     head_oid: &str,
 ) -> Result<Option<TimelineEntry>> {
-    let mut latest: Option<DateTime<Utc>> = None;
-    let mut failed = false;
-    for check in checks.filter(|check| check.head_oid.is_empty() || check.head_oid == head_oid) {
-        let Some(completed) = check.completed_at.as_deref() else {
-            return Ok(None);
-        };
-        latest = latest.max(Some(parse_time(completed)?));
-        failed |= CHECK_FAILURE_STATES.contains(&check_state(check));
-    }
-    let tone = if failed { BadgeTone::Danger } else { BadgeTone::Success };
-    Ok(latest.map(|at| entry(copy::REVIEW_EVENT_CI_FINISHED.to_owned(), tone, at)))
+    ci_finished(checks, head_oid)?
+        .map(|finished| {
+            let at = DateTime::from_timestamp(finished.epoch_seconds, 0).ok_or_else(|| {
+                Error::Validation { reason: copy::REVIEW_EVENT_TIME_INVALID.to_owned() }
+            })?;
+            let tone = if finished.failed { BadgeTone::Danger } else { BadgeTone::Success };
+            Ok(entry(copy::REVIEW_EVENT_CI_FINISHED.to_owned(), tone, at))
+        })
+        .transpose()
 }
 
 pub fn timeline_rows<'a>(

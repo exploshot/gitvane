@@ -1265,7 +1265,6 @@ pub const AGENT_RUN_ICON_BOX_PX: f32 = 28.0;
 pub const AGENT_TONE_WASH_ALPHA: u32 = 0x26;
 pub const AGENT_CONSOLE_HEIGHT_PX: f32 = 300.0;
 pub const AGENT_RUN_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
-pub const AGENT_TIMELINE_NODE_PX: f32 = 20.0;
 pub const AGENT_TIMELINE_RAIL_PX: f32 = 1.0;
 pub const AGENT_TIMELINE_GAP_PX: f32 = 8.0;
 pub const AGENT_INSPECTOR_GAP_PX: f32 = 16.0;

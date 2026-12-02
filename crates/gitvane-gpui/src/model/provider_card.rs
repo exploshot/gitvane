@@ -1,10 +1,12 @@
 use shared_types::provider::{
-    ProviderCheck, ProviderCheckPage, ProviderIssue, ProviderKind, ProviderReferenceOutcome,
+    ProviderCheckPage, ProviderIssue, ProviderKind, ProviderReferenceOutcome,
     ProviderReviewDiagnostic, ProviderReviewDiagnosticKind,
 };
 use shared_types::{
     PrReviewDecision, TrackerAssignee, TrackerColor, TrackerField, TrackerIssuePreview,
 };
+
+pub(super) use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, check_state};
 
 use super::provider_review::{state_label, state_tone};
 use super::stack::{review_label, review_tone};
@@ -13,7 +15,6 @@ use crate::atoms::BadgeTone;
 use crate::copy;
 
 pub(super) const CHECK_SUCCESS_STATES: [&str; 1] = ["success"];
-pub(super) const CHECK_FAILURE_STATES: [&str; 4] = ["failure", "failed", "error", "timed_out"];
 pub(super) const CHECK_NEUTRAL_STATES: [&str; 4] = ["neutral", "skipped", "cancelled", "canceled"];
 
 #[derive(Debug, Clone)]
@@ -244,8 +245,4 @@ fn checks_line(
     let failure = counted(&CHECK_FAILURE_STATES);
     let neutral = counted(&CHECK_NEUTRAL_STATES);
     Some(copy::provider_card_checks(success, failure, neutral, total - success - failure - neutral))
-}
-
-pub(super) fn check_state(check: &ProviderCheck) -> &str {
-    if let Some(conclusion) = &check.conclusion { conclusion } else { &check.status }
 }

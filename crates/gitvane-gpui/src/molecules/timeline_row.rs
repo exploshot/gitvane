@@ -1,33 +1,16 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb, rgba};
+use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, IconName, IconSize, TooltipExt, icon_sized, meta_text};
+use crate::atoms::{TooltipExt, meta_text, status_dot};
 use crate::element_ids::review_timeline_row_id;
 use crate::model::TimelineRow;
 use crate::theme;
 use gpui_base::v_flex;
 
-fn node_icon(tone: BadgeTone) -> IconName {
-    match tone {
-        BadgeTone::Success => IconName::CircleCheck,
-        BadgeTone::Danger => IconName::CircleX,
-        BadgeTone::Warning => IconName::Loader,
-        _ => IconName::CircleDot,
-    }
-}
-
 fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
     let palette = theme::palette();
     let color = row.tone.color();
-    let node = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(theme::AGENT_TIMELINE_NODE_PX))
-        .rounded_full()
-        .bg(rgba((color << 8) | theme::AGENT_TONE_WASH_ALPHA))
-        .child(icon_sized(node_icon(row.tone), IconSize::Chip, color));
+    let node = status_dot(color).mt_1();
     let rail = div()
         .flex_1()
         .w(px(theme::AGENT_TIMELINE_RAIL_PX))
@@ -49,9 +32,7 @@ fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
                 .child(
                     v_flex()
                         .min_w_0()
-                        .child(
-                            div().text_sm().truncate().child(SharedString::from(row.label.clone())),
-                        )
+                        .child(div().text_sm().child(SharedString::from(row.label.clone())))
                         .children(row.state.map(meta_text)),
                 )
                 .children(row.timing.clone().map(|timing| {

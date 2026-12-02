@@ -1,3 +1,4 @@
+use gitvane_core::ci_finished::CiFinished;
 use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
 use shared_types::provider::{
     ProviderPullRequestEventKind, ProviderPullRequestTimeline, ProviderReviewDetail,
@@ -75,6 +76,9 @@ const REVIEW_STATUSES_LABEL: &str = "statuses";
 const REVIEW_MORE_LABEL: &str = "more";
 const REVIEW_WARNING_LABEL: &str = "warning";
 const TIMELINE_COMMITS_LABEL: &str = "commits";
+const TIMELINE_CI_LABEL: &str = "ci-finished";
+const TIMELINE_CI_FAILED: &str = "failed";
+const TIMELINE_CI_PASSED: &str = "passed";
 const REVIEW_TAB_PATH_LABEL: &str = "Repository";
 const REVIEW_TAB_ID_LABEL: &str = "Local id";
 const REVIEW_TAB_RECOVERIES_LABEL: &str = "Grant recoveries";
@@ -112,7 +116,10 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-pub fn provider_timeline(timeline: &ProviderPullRequestTimeline) -> String {
+pub fn provider_timeline(
+    timeline: &ProviderPullRequestTimeline,
+    ci_finished: Option<CiFinished>,
+) -> String {
     let mut lines = Vec::new();
     if let Some(count) = timeline.commit_count {
         lines.push(format!("{TIMELINE_COMMITS_LABEL}\t{count}"));
@@ -126,6 +133,10 @@ pub fn provider_timeline(timeline: &ProviderPullRequestTimeline) -> String {
             ProviderPullRequestEventKind::Labeled => "labeled",
         };
         lines.push(format!("{}\t{kind}\t{}", sanitize(&event.at), sanitize(&event.actor.login)));
+    }
+    if let Some(finished) = ci_finished {
+        let outcome = if finished.failed { TIMELINE_CI_FAILED } else { TIMELINE_CI_PASSED };
+        lines.push(format!("{TIMELINE_CI_LABEL}\t{}\t{outcome}", finished.epoch_seconds));
     }
     format!("{}\n", lines.join("\n"))
 }

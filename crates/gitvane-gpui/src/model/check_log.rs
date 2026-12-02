@@ -174,7 +174,7 @@ impl CheckLog {
         let collapsed = self.group_collapsed(group);
         Some(GroupHeader {
             mark: if collapsed { GROUP_CLOSED_MARK } else { GROUP_OPEN_MARK },
-            suffix: collapsed.then(|| copy::review_check_log_lines(entry.lines)),
+            suffix: collapsed.then(|| copy::review_check_log_lines(&group_thousands(entry.lines as u64))),
             failing: entry.errors > 0,
         })
     }
@@ -255,6 +255,12 @@ impl CheckLog {
         };
         self.current_error = Some(rank);
         if let Some(row) = self.parsed.errors().get(rank).copied() {
+            self.show_row(row);
+        }
+    }
+
+    pub fn reveal_current_error(&mut self) {
+        if let Some(row) = self.current_error_row() {
             self.show_row(row);
         }
     }
@@ -385,7 +391,7 @@ impl CheckLog {
         if !self.opened {
             self.opened = true;
             self.flow.reset_scroll();
-            self.current_error = None;
+            self.current_error = (!self.parsed.errors().is_empty()).then_some(0);
         }
         self.current_error = self.current_error.filter(|rank| *rank < self.parsed.errors().len());
         if self.searched != searched {

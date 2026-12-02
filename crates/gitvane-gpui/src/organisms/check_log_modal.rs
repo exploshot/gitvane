@@ -45,6 +45,7 @@ pub struct CheckLogModal<'a> {
 pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> AnyElement {
     let palette = theme::palette();
     let close = Rc::clone(on_action);
+    let query_empty = props.log.find().query().is_empty();
     let panel = v_flex()
         .debug_selector(|| REVIEW_CHECK_LOG_MODAL_SELECTOR.to_owned())
         .h(px(theme::CHECK_LOG_MODAL_HEIGHT_PX))
@@ -62,7 +63,16 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
         modal_frame_sized(panel, theme::CHECK_LOG_MODAL_WIDTH_PX)
             .bg(theme::MODAL_SCRIM.rgba())
             .trap_focus(props.focus)
-            .on_escape(move |_: &KeyDownEvent, _, cx| close(ReviewAction::CloseCheckLog, cx)),
+            .on_escape(move |_: &KeyDownEvent, _, cx| {
+                close(
+                    if query_empty {
+                        ReviewAction::CloseCheckLog
+                    } else {
+                        ReviewAction::CloseCheckLogFind
+                    },
+                    cx,
+                )
+            }),
     )
     .with_priority(MODAL_PRIORITY)
     .into_any_element()
@@ -163,7 +173,7 @@ fn find_control(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     } else {
         copy::find_counter(log.position(), log.hit_count()).into()
     };
-    counted_input_field(props.find, counter).flex_1().min_w_0().on_key_down(
+    counted_input_field(props.find, counter).w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_shrink().min_w_0().on_key_down(
         move |event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == KEY_ESCAPE && !query_empty {
                 cx.stop_propagation();
@@ -439,10 +449,10 @@ fn footer(log: &CheckLog) -> Div {
         .py_1()
         .border_t_1()
         .border_color(rgb(palette.border))
-        .text_xs()
+        .text_size(px(theme::CHECK_LOG_FOOTER_TEXT_PX))
         .text_color(rgb(palette.text_faint))
         .child(if log.truncated() {
-            copy::review_check_log_lines(log.line_count())
+            copy::review_check_log_lines(&group_thousands(log.line_count() as u64))
         } else {
             copy::review_check_log_lines_shown_all(&group_thousands(log.line_count() as u64))
         })

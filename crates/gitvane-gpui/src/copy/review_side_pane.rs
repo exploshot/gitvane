@@ -125,7 +125,7 @@ pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
         (None, _) => format!("Error {FIRST_ERROR_POSITION} of {total}"),
     }
 }
-pub fn review_check_log_lines(count: usize) -> String {
+pub fn review_check_log_lines(count: &str) -> String {
     format!("{count} lines")
 }
 pub fn review_check_log_lines_shown_all(count: &str) -> String {

@@ -1557,7 +1557,7 @@ impl ReviewView {
                 (Some(log), Ok(Some(job_log))) => {
                     log.apply(searched, job_log);
                     if view.check_jump == CheckJump::Pending {
-                        log.step_error(true);
+                        log.reveal_current_error();
                         view.check_jump = CheckJump::Idle;
                     }
                 }

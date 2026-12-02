@@ -90,7 +90,7 @@ pub trait ProviderCommandConnection: Send + Sync {
         &'a self,
         repository: &'a identity::RepositoryIdentity,
         number: u64,
-    ) -> ProviderFuture<'a, shared_types::provider::ProviderPullRequestTimeline>;
+    ) -> ProviderFuture<'a, CapabilityOutcome<shared_types::provider::ProviderPullRequestTimeline>>;
     fn files<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -936,7 +936,7 @@ pub async fn load_provider_review_events_impl(
     source: &impl ProviderCommandSource,
     repository: ProviderRepository,
     number: u64,
-) -> Result<shared_types::provider::ProviderPullRequestTimeline, Error> {
+) -> Result<CapabilityOutcome<shared_types::provider::ProviderPullRequestTimeline>, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
     connection.pull_request_events(&repository, number).await
 }

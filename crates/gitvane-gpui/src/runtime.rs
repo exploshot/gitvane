@@ -63,6 +63,7 @@ use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::advisory::FirstRequestAnnouncer;
+use providers::contract::capability::CapabilityOutcome;
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
@@ -1149,7 +1150,7 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         number: u64,
-    ) -> RuntimeFuture<ProviderPullRequestTimeline> {
+    ) -> RuntimeFuture<CapabilityOutcome<ProviderPullRequestTimeline>> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             load_provider_review_events_impl(

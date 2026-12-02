@@ -494,19 +494,25 @@ impl Adapter {
         &self,
         repository: &identity::RepositoryIdentity,
         number: u64,
-    ) -> Result<shared_types::provider::ProviderPullRequestTimeline, Error> {
+    ) -> Result<CapabilityOutcome<shared_types::provider::ProviderPullRequestTimeline>, Error> {
         match self {
-            Self::GitHub(adapter) => {
-                let events = adapter.pull_request_events(repository, number).await?;
-                Ok(shared_types::provider::ProviderPullRequestTimeline {
-                    commit_count: None,
-                    events,
-                })
-            }
+            Self::GitHub(adapter) => match adapter.pull_request_events(repository, number).await? {
+                CapabilityOutcome::Available(events) => Ok(CapabilityOutcome::Available(
+                    shared_types::provider::ProviderPullRequestTimeline {
+                        commit_count: None,
+                        events,
+                    },
+                )),
+                CapabilityOutcome::Unavailable { capability, detail } => {
+                    Ok(CapabilityOutcome::Unavailable { capability, detail })
+                }
+            },
             Self::GitLab(adapter) => {
                 let events = adapter.pull_request_events(repository, number).await?;
                 let commit_count = adapter.commit_count(repository, number).await?;
-                Ok(shared_types::provider::ProviderPullRequestTimeline { commit_count, events })
+                Ok(CapabilityOutcome::Available(
+                    shared_types::provider::ProviderPullRequestTimeline { commit_count, events },
+                ))
             }
         }
     }

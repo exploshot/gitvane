@@ -172,7 +172,8 @@ impl ProviderCommandConnection for Connection {
         &'a self,
         repository: &'a identity::RepositoryIdentity,
         number: u64,
-    ) -> ProviderFuture<'a, shared_types::provider::ProviderPullRequestTimeline> {
+    ) -> ProviderFuture<'a, CapabilityOutcome<shared_types::provider::ProviderPullRequestTimeline>>
+    {
         Box::pin(self.adapter.pull_request_events(repository, number))
     }
 

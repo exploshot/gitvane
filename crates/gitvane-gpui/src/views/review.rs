@@ -54,6 +54,7 @@ use crate::theme;
 use crate::views::{
     drive_hover_card, pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
 };
+use providers::contract::capability::CapabilityOutcome;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::{
@@ -826,11 +827,19 @@ impl ReviewView {
             loading,
             cx,
             move |view, outcome, cx| {
-                if view.model.admits(generation)
-                    && let Err(error) =
-                        outcome.and_then(|timeline| view.model.apply_events(generation, &timeline))
-                {
-                    view.report(copy::REVIEW_EVENTS_FAILED, &error, cx);
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(CapabilityOutcome::Available(timeline)) => {
+                        if let Err(error) = view.model.apply_events(generation, &timeline) {
+                            view.report(copy::REVIEW_EVENTS_FAILED, &error, cx);
+                        }
+                    }
+                    Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
+                        view.report_diagnostics(&[detail], cx);
+                    }
+                    Err(error) => view.report(copy::REVIEW_EVENTS_FAILED, &error, cx),
                 }
             },
         );

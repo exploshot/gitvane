@@ -3,6 +3,7 @@ use shared_types::provider::{
     ProviderActorKind, ProviderPullRequestEvent, ProviderPullRequestEventKind,
 };
 
+use crate::contract::capability::{Capability, CapabilityOutcome};
 use crate::contract::identity::{RemoteRepositoryId, RepositoryIdentity};
 use crate::contract::sync::checked_pr_number;
 use crate::github::{GHOST_LOGIN, GithubAdapter};
@@ -98,9 +99,9 @@ impl GithubAdapter {
         &self,
         repository: &RepositoryIdentity,
         number: u64,
-    ) -> Result<Vec<ProviderPullRequestEvent>> {
+    ) -> Result<CapabilityOutcome<Vec<ProviderPullRequestEvent>>> {
         if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
-            return Ok(Vec::new());
+            return Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync));
         }
         if repository.scope() != self.scope() {
             return Err(wire::rejected("repository account scope"));
@@ -138,6 +139,6 @@ impl GithubAdapter {
             let item = node.ok_or_else(|| wire::rejected("timelineItems.nodes"))?;
             events.extend(item_event(item)?);
         }
-        Ok(finish(events))
+        Ok(CapabilityOutcome::Available(finish(events)))
     }
 }

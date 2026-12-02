@@ -175,7 +175,8 @@ impl ProviderCommandConnection for RenamedProject {
         &'a self,
         _repository: &'a RepositoryIdentity,
         _number: u64,
-    ) -> ProviderFuture<'a, shared_types::provider::ProviderPullRequestTimeline> {
+    ) -> ProviderFuture<'a, CapabilityOutcome<shared_types::provider::ProviderPullRequestTimeline>>
+    {
         unavailable()
     }
 

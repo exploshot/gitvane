@@ -18,16 +18,28 @@ use crate::element_ids::{
     REPO_PR_QUERY_CLEAR_ID, REPO_PR_QUERY_NO_FILTERS_SELECTOR, REPO_PR_QUERY_SUGGESTIONS_ID,
     repo_pr_query_chip_id, repo_pr_query_suggestion_id,
 };
-use crate::model::{Adornment, PullRequestFilter, RepositoryPullRequestsModel, Suggestion};
+use crate::model::{
+    Adornment, PullRequestFilter, RepositoryPullRequestsModel, ReviewBucket, Suggestion,
+};
 use crate::theme;
 
-pub fn adornment_element(adornment: &Adornment) -> AnyElement {
+pub fn review_swatch(bucket: ReviewBucket) -> u32 {
+    let palette = theme::palette();
+    match bucket {
+        ReviewBucket::Approved => palette.success,
+        ReviewBucket::Changes => palette.danger,
+        ReviewBucket::Required => palette.warning,
+        ReviewBucket::Unreviewed => palette.text_faint,
+    }
+}
+
+fn adornment_element(adornment: &Adornment) -> AnyElement {
     match adornment {
         Adornment::Initials(initials) => {
             avatar(initials.clone(), theme::PR_QUERY_SUGGESTION_AVATAR_PX).into_any_element()
         }
         Adornment::Ci(tone) => status_dot(tone.color()).into_any_element(),
-        Adornment::Square(color) => status_square(*color).into_any_element(),
+        Adornment::Square(bucket) => status_square(review_swatch(*bucket)).into_any_element(),
         Adornment::Swatch(color) => color_swatch(*color, false).into_any_element(),
     }
 }

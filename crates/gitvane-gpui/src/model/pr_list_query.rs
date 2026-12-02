@@ -15,7 +15,6 @@ use super::stack::{CiState, ci_state};
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::escape_control;
-use crate::theme;
 
 pub const MAX_QUERY_TERMS: usize = 32;
 pub const MAX_TOKEN_CHARS: usize = 128;
@@ -168,16 +167,6 @@ impl ReviewBucket {
             Self::Changes => copy::PR_FACET_REVIEW_CHANGES,
             Self::Required => copy::PR_FACET_REVIEW_REQUIRED,
             Self::Unreviewed => copy::PR_FACET_REVIEW_NONE,
-        }
-    }
-
-    fn swatch(self) -> u32 {
-        let palette = theme::palette();
-        match self {
-            Self::Approved => palette.success,
-            Self::Changes => palette.danger,
-            Self::Required => palette.warning,
-            Self::Unreviewed => palette.text_faint,
         }
     }
 
@@ -762,10 +751,14 @@ impl PrListQuery {
     }
 
     pub fn without_state(&self) -> Self {
+        self.without(|term| term.is_state_filter())
+    }
+
+    fn without(&self, dropped: impl Fn(&QueryTerm) -> bool) -> Self {
         let kept: Vec<&str> = self
             .terms
             .iter()
-            .filter(|term| !term.is_state_filter())
+            .filter(|term| !dropped(term))
             .map(|term| term.text.as_str())
             .collect();
         Self::parse(&kept.join(TEXT_SEPARATOR))
@@ -832,7 +825,7 @@ const QUALIFIERS: [(&str, &str); 13] = [
 pub enum Adornment {
     Initials(String),
     Ci(BadgeTone),
-    Square(u32),
+    Square(ReviewBucket),
     Swatch(u32),
 }
 
@@ -942,9 +935,7 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
             Some(Adornment::Initials(initials(value.trim_start_matches(HANDLE_PREFIX))))
         }
         TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),
-        TermKey::Review => {
-            ReviewBucket::parse(value).map(|bucket| Adornment::Square(bucket.swatch()))
-        }
+        TermKey::Review => ReviewBucket::parse(value).map(Adornment::Square),
         TermKey::Label => rows
             .iter()
             .filter_map(|row| row.detail.labels.as_ref())
@@ -1145,14 +1136,16 @@ impl PrListQuery {
             .len()
     }
 
-    fn without_key(&self, key: TermKey) -> Self {
-        let kept: Vec<&str> = self
-            .terms
-            .iter()
-            .filter(|term| term.key != key)
-            .map(|term| term.text.as_str())
-            .collect();
-        Self::parse(&kept.join(TEXT_SEPARATOR))
+    fn counted_rows<'a>(
+        &self,
+        key: TermKey,
+        rows: &[&'a PullRequestRowView],
+    ) -> Vec<&'a PullRequestRowView> {
+        if key == TermKey::Sort {
+            return Vec::new();
+        }
+        let base = self.without(|term| term.key == key);
+        rows.iter().copied().filter(|row| base.admits(row)).collect()
     }
 
     fn facet_option(
@@ -1160,15 +1153,13 @@ impl PrListQuery {
         key: FacetKey,
         (label, value): (String, String),
         rows: &[&PullRequestRowView],
+        counted: &[&PullRequestRowView],
     ) -> FacetOption {
-        let base = self.without_key(key.key);
-        let counted: Vec<&PullRequestRowView> =
-            rows.iter().copied().filter(|row| base.admits(row)).collect();
         FacetOption {
             key,
             selected: self.selects(key, &value),
             label,
-            count: occurrences(key.key, &value, &counted),
+            count: occurrences(key.key, &value, counted),
             adornment: adornment_of(key.key, &value, rows),
             value,
         }
@@ -1181,6 +1172,8 @@ impl PrListQuery {
         rows: &[&PullRequestRowView],
     ) -> Vec<FacetOption> {
         let needle = filter.to_lowercase();
+        let counted: Vec<Vec<&PullRequestRowView>> =
+            facet.keys().iter().map(|key| self.counted_rows(key.key, rows)).collect();
         let mut options = Vec::new();
         for (index, key) in facet.keys().iter().copied().enumerate() {
             for (label, value) in labelled_candidates(key, rows) {
@@ -1188,7 +1181,7 @@ impl PrListQuery {
                 if alias_only || !appendable(key.name, &value) || !value.contains(&needle) {
                     continue;
                 }
-                options.push(self.facet_option(key, (label, value), rows));
+                options.push(self.facet_option(key, (label, value), rows, &counted[index]));
             }
         }
         if facet.filterable() {
@@ -1198,15 +1191,21 @@ impl PrListQuery {
         let held =
             self.terms.iter().filter(|term| !term.negated && term.validity == Validity::Valid);
         for term in held {
-            let Some(key) = facet.keys().iter().copied().find(|key| key.key == term.key) else {
+            let Some(index) = facet.keys().iter().position(|key| key.key == term.key) else {
                 continue;
             };
+            let key = facet.keys()[index];
             for value in term.values.iter().filter(|value| value.contains(&needle)) {
                 let listed =
                     options.iter().any(|option| option.key == key && option.value == *value);
                 if key.key != TermKey::Sort && !listed {
                     let label = value_label(key.key, value);
-                    options.push(self.facet_option(key, (label, value.clone()), rows));
+                    options.push(self.facet_option(
+                        key,
+                        (label, value.clone()),
+                        rows,
+                        &counted[index],
+                    ));
                 }
             }
         }

@@ -66,5 +66,7 @@ fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
 
 pub fn timeline_rows(rows: &[TimelineRow]) -> Div {
     let last = rows.len().saturating_sub(1);
-    v_flex().children(rows.iter().enumerate().map(|(index, row)| timeline_row(index, row, index == last)))
+    v_flex().children(
+        rows.iter().enumerate().map(|(index, row)| timeline_row(index, row, index == last)),
+    )
 }

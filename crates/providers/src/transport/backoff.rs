@@ -14,7 +14,6 @@ use crate::{
 };
 
 pub const MAX_RETRY_ATTEMPTS: u32 = 4;
-pub const DEGRADING_FETCH_ATTEMPTS: u32 = 1;
 pub const BASE_BACKOFF: Duration = Duration::from_millis(250);
 pub const MAX_EXPONENTIAL_BACKOFF: Duration = Duration::from_secs(30);
 pub const MAX_SINGLE_WAIT: Duration = Duration::from_secs(MAX_RETRY_AFTER_SECONDS);
@@ -102,6 +101,7 @@ pub struct BackoffPolicy {
     base: Duration,
     exponential_ceiling: Duration,
     total_ceiling: Duration,
+    degrade_on_transient: bool,
 }
 
 impl BackoffPolicy {
@@ -111,11 +111,12 @@ impl BackoffPolicy {
             base: BASE_BACKOFF,
             exponential_ceiling: MAX_EXPONENTIAL_BACKOFF,
             total_ceiling: MAX_TOTAL_BACKOFF,
+            degrade_on_transient: false,
         }
     }
 
-    pub fn single_attempt() -> Self {
-        Self { max_attempts: DEGRADING_FETCH_ATTEMPTS, ..Self::bounded() }
+    pub fn degrading() -> Self {
+        Self { degrade_on_transient: true, ..Self::bounded() }
     }
 
     pub fn max_retries(&self) -> u32 {
@@ -140,6 +141,9 @@ impl BackoffPolicy {
         }
         if !context.failure.retryable() {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::NotRetryable });
+        }
+        if self.degrade_on_transient && context.failure.halves_page() {
+            return Ok(RetryDecision::GiveUp { reason: RetryStop::AttemptsExhausted });
         }
         if state.retries >= self.max_retries() {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::AttemptsExhausted });

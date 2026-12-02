@@ -33,7 +33,7 @@ use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},
     identity::{AccountScope, ProviderKind, RemoteRepositoryId},
     inbox::checked_inbox_cursor,
-    sync::{PullRequestSyncPass, SYNC_PAGE_SIZE_DIVISOR, SYNC_PAGE_SIZE_FLOOR},
+    sync::{PullRequestSyncPass, SYNC_PAGE_SIZE_DIVISOR, SYNC_PAGE_SIZE_FLOOR, SyncPageBudget},
     time::{Clock, Sleeper, SystemClock, Timestamp, TokioSleeper},
 };
 use crate::github_graphql::{
@@ -396,12 +396,12 @@ impl GitHubSyncRequest {
         })
     }
 
-    pub(crate) fn pass(&self) -> PullRequestSyncPass {
-        self.pass
-    }
-
     pub(crate) fn page_size(&self) -> usize {
         self.page_size
+    }
+
+    pub(crate) fn capped_to(&self, cap: usize) -> Self {
+        Self { page_size: self.page_size.min(cap), ..self.clone() }
     }
 
     pub(crate) fn halved(&self) -> Self {
@@ -624,7 +624,6 @@ pub struct GraphQlResponse {
     pub value: Value,
     pub rate_limit: RateLimit,
     pub headers: HeaderMap,
-    pub degraded_page_size: Option<usize>,
 }
 
 pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = TransportResult> + Send + 'a>>;
@@ -1467,25 +1466,26 @@ impl ApiClient {
     pub(crate) async fn execute_github_sync(
         &self,
         request: &GitHubSyncRequest,
+        budget: &SyncPageBudget,
     ) -> Result<GraphQlResponse> {
-        let mut attempt = request.clone();
+        let mut attempt = request.capped_to(budget.cap());
         loop {
             let degradable = attempt.page_size() > SYNC_PAGE_SIZE_FLOOR;
             let policy =
-                if degradable { BackoffPolicy::single_attempt() } else { BackoffPolicy::bounded() };
+                if degradable { BackoffPolicy::degrading() } else { BackoffPolicy::bounded() };
             let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
             let graphql = GitHubGraphQlRequest::Sync(attempt.clone());
-            match self.execute_graphql(url, graphql.payload()?, graphql.operation(), policy).await {
-                Ok(mut response) => {
-                    response.degraded_page_size =
-                        (attempt.page_size() < request.page_size()).then_some(attempt.page_size());
-                    return Ok(response);
-                }
-                Err(Error::Provider { .. }) if degradable => {
+            match self
+                .execute_graphql_classified(url, graphql.payload()?, graphql.operation(), policy)
+                .await
+            {
+                Ok(response) => return Ok(response),
+                Err(failure) if degradable && failure.halves_page() => {
                     self.sleeper.sleep(BASE_BACKOFF).await;
                     attempt = attempt.halved();
+                    budget.lower_to(attempt.page_size());
                 }
-                Err(error) => return Err(error),
+                Err(failure) => return Err(failure.error),
             }
         }
     }
@@ -1574,6 +1574,18 @@ impl ApiClient {
         operation: &'static str,
         policy: BackoffPolicy,
     ) -> Result<GraphQlResponse> {
+        self.execute_graphql_classified(url, payload, operation, policy)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    async fn execute_graphql_classified(
+        &self,
+        url: Url,
+        payload: Value,
+        operation: &'static str,
+        policy: BackoffPolicy,
+    ) -> std::result::Result<GraphQlResponse, GraphQlFailure> {
         let bytes = serde_json::to_vec(&payload).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
         if bytes.len() > MAX_REQUEST_BYTES {
             return Err(invalid("provider request exceeds its size limit"));
@@ -1588,11 +1600,10 @@ impl ApiClient {
                 &HeaderMap::new(),
                 BodyExpectation::Json,
             )
-            .await
-            .map_err(|refused| refused.error)?;
+            .await?;
         match attempted.post_commit_fault {
             Some(fault) => {
-                Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault))
+                Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault).into())
             }
             None => {
                 self.check_status(&checked_url, &attempted.response)?;
@@ -1606,12 +1617,7 @@ impl ApiClient {
                     &self.clock.now()?,
                     || self.response_reset_at(&attempted.response.headers),
                 )?;
-                Ok(GraphQlResponse {
-                    value,
-                    rate_limit,
-                    headers: attempted.response.headers,
-                    degraded_page_size: None,
-                })
+                Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
             }
         }
     }
@@ -1730,7 +1736,7 @@ impl ApiClient {
                         Err(error) => return Err(refused(error, delivery)),
                         Ok(RetryDecision::Retry { .. }) => continue,
                         Ok(RetryDecision::GiveUp { .. }) => {
-                            return Err(refused(fault.error, delivery));
+                            return Err(refused_after(fault.error, delivery, fault.failure));
                         }
                     }
                 }
@@ -1800,7 +1806,11 @@ impl ApiClient {
                     } else {
                         Error::Provider { provider: provider.clone(), detail }
                     };
-                    return Err(refused(error, delivery));
+                    return Err(if rate_limited_active {
+                        refused(error, delivery)
+                    } else {
+                        refused_after(error, delivery, failure)
+                    });
                 }
             }
         }
@@ -2135,10 +2145,38 @@ fn page_number(url: &Url) -> Result<u32> {
 struct RefusedCall {
     error: Error,
     delivery: WriteDelivery,
+    exhausted_on: Option<ConnectionFailure>,
 }
 
 fn refused(error: Error, delivery: WriteDelivery) -> RefusedCall {
-    RefusedCall { error, delivery }
+    RefusedCall { error, delivery, exhausted_on: None }
+}
+
+fn refused_after(error: Error, delivery: WriteDelivery, failure: ConnectionFailure) -> RefusedCall {
+    RefusedCall { error, delivery, exhausted_on: Some(failure) }
+}
+
+struct GraphQlFailure {
+    error: Error,
+    exhausted_on: Option<ConnectionFailure>,
+}
+
+impl GraphQlFailure {
+    fn halves_page(&self) -> bool {
+        self.exhausted_on.is_some_and(ConnectionFailure::halves_page)
+    }
+}
+
+impl From<Error> for GraphQlFailure {
+    fn from(error: Error) -> Self {
+        Self { error, exhausted_on: None }
+    }
+}
+
+impl From<RefusedCall> for GraphQlFailure {
+    fn from(refused: RefusedCall) -> Self {
+        Self { error: refused.error, exhausted_on: refused.exhausted_on }
+    }
 }
 
 fn write_outcome_for<T>(refused: RefusedCall) -> Result<WriteOutcome<T>> {

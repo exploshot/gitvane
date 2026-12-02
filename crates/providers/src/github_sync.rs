@@ -16,8 +16,8 @@ use crate::contract::{
         PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
         PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
         PullRequestSyncPage, PullRequestSyncPass, PullRequestSyncState, SkipReason,
-        SkippedPullRequest, bounded_title, checked_labels, checked_pr_number, checked_reviewers,
-        resolve_parsed, skippable, split_parsed,
+        SkippedPullRequest, SyncPageBudget, bounded_title, checked_labels, checked_pr_number,
+        checked_reviewers, resolve_parsed, skippable, split_parsed,
     },
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
@@ -86,6 +86,15 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         cursor: PullRequestSyncCursor,
     ) -> Result<CapabilityOutcome<PullRequestSyncPage>> {
+        self.sync_pull_requests_budgeted(repository, cursor, &SyncPageBudget::unbounded()).await
+    }
+
+    pub async fn sync_pull_requests_budgeted(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PullRequestSyncCursor,
+        budget: &SyncPageBudget,
+    ) -> Result<CapabilityOutcome<PullRequestSyncPage>> {
         if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
             return Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync));
         }
@@ -93,7 +102,7 @@ impl GithubAdapter {
         let (owner, name) = repository.locator().require_flat()?;
         let (pass, remote_cursor) = PullRequestSyncPass::from_checkpoint(cursor.end_cursor());
         let request = GitHubSyncRequest::new(owner, name, remote_cursor, pass)?;
-        let response = self.client().execute_github_sync(&request).await?;
+        let response = self.client().execute_github_sync(&request, budget).await?;
         let (items, skipped, next) =
             parse_sync_page(&response.value, self.scope(), repository, &cursor, pass)?;
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
@@ -101,7 +110,6 @@ impl GithubAdapter {
             skipped,
             next,
             rate_limit: response.rate_limit,
-            degraded_page_size: response.degraded_page_size,
         }))
     }
 }

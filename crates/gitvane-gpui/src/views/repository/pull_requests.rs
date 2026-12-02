@@ -17,7 +17,7 @@ use crate::copy;
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
 };
-use crate::jobs::{retry_superseded, track};
+use crate::jobs::retry_superseded;
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -35,6 +35,8 @@ use crate::organisms::{
 use crate::pull_requests::now_seconds;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use gpui_base::v_flex;
+
+const FIRST_PAGE: u32 = 1;
 
 impl RepositoryView {
     pub(super) fn pull_requests_action(
@@ -387,8 +389,8 @@ impl RepositoryView {
         repository: ProviderRepository,
         cx: &mut Context<Self>,
     ) {
-        let (syncing, progress) =
-            self.runtime.sync_repository_pull_requests_with_progress(repository);
+        let (sender, progress) = tokio::sync::mpsc::unbounded_channel();
+        let syncing = self.runtime.sync_repository_pull_requests(repository, Some(sender));
         self.follow_sync_progress(progress, cx);
         self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
             let resync = view.repository_pull_requests.finish_sync();
@@ -420,39 +422,48 @@ impl RepositoryView {
         });
     }
 
+    fn refresh_synced_rows(&mut self, cx: &mut Context<Self>) {
+        if self.subview != RepositorySubview::PullRequests {
+            return;
+        }
+        let Some(repository) = self.repository_pull_requests.sync_refresh_target() else {
+            return;
+        };
+        let state = self.repository_pull_requests.filter().state;
+        let loading = self.runtime.repository_pull_requests_page(
+            repository,
+            Some(state.query_state()),
+            FIRST_PAGE,
+        );
+        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        self.spawn_tracked(Option::<&'static str>::None, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(page, now)| {
+                view.repository_pull_requests.apply_sync_refresh(&page, now)
+            });
+            if let Err(error) = applied {
+                view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
+    }
+
     fn follow_sync_progress(
         &mut self,
         mut progress: tokio::sync::mpsc::UnboundedReceiver<SyncProgress>,
         cx: &mut Context<Self>,
     ) {
-        let jobs = self.jobs.clone();
-        let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while let Some(event) = progress.recv().await {
-                match event {
-                    SyncProgress::PageDegraded { .. } => {
-                        let retried = track(
-                            &jobs,
-                            &messages,
-                            copy::JOB_SYNC_PAGE_SMALLER_RETRY,
-                            async { Ok(()) },
-                            cx,
-                        )
-                        .await;
-                        drop(retried);
-                    }
-                    SyncProgress::PageIngested => {
-                        let Some(view) = this.upgrade() else { return };
-                        view.update(cx, |view, cx| {
-                            if view.subview == RepositorySubview::PullRequests
-                                && let Some((generation, _)) =
-                                    view.repository_pull_requests.begin_focus_reload()
-                            {
-                                view.spawn_repository_pull_requests_load(generation, false, cx);
-                            }
+                let Some(view) = this.upgrade() else { return };
+                view.update(cx, |view, cx| match event {
+                    SyncProgress::PageDegraded { page_size } => {
+                        let line = format!("{}{page_size}", copy::MESSAGE_SYNC_PAGE_SMALLER_RETRY);
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
                         });
                     }
-                }
+                    SyncProgress::PageIngested => view.refresh_synced_rows(cx),
+                });
             }
         })
         .detach();

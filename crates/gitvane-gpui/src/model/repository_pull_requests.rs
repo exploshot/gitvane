@@ -842,6 +842,39 @@ impl RepositoryPullRequestsModel {
         self.gate.begin()
     }
 
+    pub fn sync_refresh_target(&self) -> Option<ProviderRepository> {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(_)) if !self.loading => self.repository.clone(),
+            _ => None,
+        }
+    }
+
+    pub fn apply_sync_refresh(&mut self, page: &PrPageResponse, now_seconds: i64) -> Result<()> {
+        let (false, Some(repository), Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.loading, &self.repository, &mut self.body)
+        else {
+            return Ok(());
+        };
+        let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
+        let origin = Self::avatar_origin(&self.provider_kinds, repository);
+        let mut fresh = Vec::new();
+        for item in &page.items {
+            let row = linked_row(item, repository, viewer, &origin, now_seconds)?;
+            match view.rows.iter().position(|held| i32::try_from(held.number) == Ok(item.number)) {
+                Some(index) => view.rows[index] = row,
+                None => fresh.push(row),
+            }
+        }
+        view.rows.splice(0..0, fresh);
+        view.freshness = freshness_view(&page.freshness);
+        let (targets, bases) = preview_inputs(&page.items)?;
+        self.preview.extend_targets(targets);
+        self.comparison.bases.extend(bases);
+        self.refresh_counts();
+        self.measure_match();
+        Ok(())
+    }
+
     pub fn begin_focus_reload(&mut self) -> Option<(u64, bool)> {
         if self.loading
             || !matches!(self.body, Some(RepositoryPullRequestsBody::Linked(_)))

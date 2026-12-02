@@ -245,7 +245,15 @@ pub trait PullRequestPageSource: Send + Sync {
         None
     }
 
-    fn page_ingested(&self, _degraded_page_size: Option<usize>) {}
+    fn page_ingested(&self) {}
+
+    fn begin_attempt(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn newly_degraded_page_size(&self) -> Option<usize> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,6 +362,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
     full_refresh: bool,
     stored_cursor_rejected: &mut bool,
 ) -> Result<StoreSyncState> {
+    source.begin_attempt()?;
     let started_at = clock.unix_seconds()?;
     let initial_state = if full_refresh {
         store.begin_pull_request_full_refresh(scope.clone(), started_at).await?
@@ -458,7 +467,6 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             }
         };
 
-        let degraded_page_size = page.degraded_page_size;
         let mut observations = Vec::with_capacity(page.items.len());
         for item in page.items {
             match map_observation(item) {
@@ -606,7 +614,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
         expected_revision = outcome.state.revision;
         current_checkpoint = next_checkpoint;
         page_count += 1;
-        source.page_ingested(degraded_page_size);
+        source.page_ingested();
 
         if current_checkpoint.is_none() {
             if let Some(err) = pending_page_error {

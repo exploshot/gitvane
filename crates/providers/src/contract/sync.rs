@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 use shared_errors::{Error, Result};
@@ -357,6 +358,25 @@ pub const HISTORY_SYNC_PAGE_SIZE: usize = 50;
 pub const SYNC_PAGE_SIZE_FLOOR: usize = 10;
 pub const SYNC_PAGE_SIZE_DIVISOR: usize = 2;
 
+#[derive(Debug)]
+pub struct SyncPageBudget {
+    cap: AtomicUsize,
+}
+
+impl SyncPageBudget {
+    pub fn unbounded() -> Self {
+        Self { cap: AtomicUsize::new(usize::MAX) }
+    }
+
+    pub fn cap(&self) -> usize {
+        self.cap.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn lower_to(&self, size: usize) {
+        self.cap.fetch_min(size, Ordering::SeqCst);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullRequestSyncPass {
     Open,
@@ -477,5 +497,4 @@ pub struct PullRequestSyncPage {
     pub skipped: Vec<SkippedPullRequest>,
     pub next: Option<PullRequestSyncCursor>,
     pub rate_limit: RateLimit,
-    pub degraded_page_size: Option<usize>,
 }

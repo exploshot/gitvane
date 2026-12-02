@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use providers::contract::{
@@ -10,7 +10,7 @@ use providers::contract::{
     credential_owner::CredentialOwner,
     dto as domain, identity,
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
-    sync::{MAX_SYNC_CURSOR_HISTORY, PullRequestSyncCursor, PullRequestSyncPage},
+    sync::{MAX_SYNC_CURSOR_HISTORY, PullRequestSyncCursor, PullRequestSyncPage, SyncPageBudget},
     time::Clock,
 };
 use providers::github::GithubAdapter;
@@ -373,6 +373,20 @@ impl Adapter {
     ) -> Result<CapabilityOutcome<PullRequestSyncPage>, Error> {
         match self {
             Self::GitHub(adapter) => adapter.sync_pull_requests(repository, cursor).await,
+            Self::GitLab(adapter) => adapter.sync_pull_requests(repository, cursor).await,
+        }
+    }
+
+    pub async fn sync_pull_requests_budgeted(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        cursor: PullRequestSyncCursor,
+        budget: &SyncPageBudget,
+    ) -> Result<CapabilityOutcome<PullRequestSyncPage>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                adapter.sync_pull_requests_budgeted(repository, cursor, budget).await
+            }
             Self::GitLab(adapter) => adapter.sync_pull_requests(repository, cursor).await,
         }
     }
@@ -1709,6 +1723,8 @@ pub struct AdapterPageSource<'a> {
     refresh_pending_conflicts: bool,
     page_error: Mutex<Option<Error>>,
     seen_checkpoints: Mutex<BTreeSet<String>>,
+    page_budget: SyncPageBudget,
+    reported_page_cap: AtomicUsize,
 }
 
 pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
@@ -1739,6 +1755,8 @@ impl<'a> AdapterPageSource<'a> {
             refresh_pending_conflicts,
             page_error: Mutex::new(None),
             seen_checkpoints: Mutex::new(BTreeSet::new()),
+            page_budget: SyncPageBudget::unbounded(),
+            reported_page_cap: AtomicUsize::new(usize::MAX),
         }
     }
 }
@@ -1749,6 +1767,22 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
             open_start: providers::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX,
             history_prefix: providers::contract::sync::HISTORY_PASS_CHECKPOINT_PREFIX,
         })
+    }
+
+    fn begin_attempt(&self) -> Result<(), Error> {
+        self.seen_checkpoints
+            .lock()
+            .map_err(|_| Error::Validation {
+                reason: SYNC_CHECKPOINT_HISTORY_LOCK_FAILED.to_owned(),
+            })?
+            .clear();
+        Ok(())
+    }
+
+    fn newly_degraded_page_size(&self) -> Option<usize> {
+        let cap = self.page_budget.cap();
+        let previous = self.reported_page_cap.swap(cap, Ordering::SeqCst);
+        (cap != previous && cap != usize::MAX).then_some(cap)
     }
 
     fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {
@@ -1779,8 +1813,11 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
         cursor: PullRequestSyncCursor,
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
         Box::pin(async move {
-            let mut page =
-                self.adapter.sync_pull_requests(&self.identity, cursor).await?.into_available()?;
+            let mut page = self
+                .adapter
+                .sync_pull_requests_budgeted(&self.identity, cursor, &self.page_budget)
+                .await?
+                .into_available()?;
             if let Adapter::GitLab(adapter) = self.adapter {
                 let now = self.clock.unix_seconds()?;
                 let mut deferred_error = None;
@@ -1988,11 +2025,30 @@ struct CountingPageSource<'a, S: PullRequestPageSource> {
     pages_walked: AtomicUsize,
     skipped: AtomicUsize,
     progress: Option<SyncProgressSender>,
+    receiver_gone: AtomicBool,
 }
 
 impl<'a, S: PullRequestPageSource> CountingPageSource<'a, S> {
     fn new(inner: &'a S, progress: Option<SyncProgressSender>) -> Self {
-        Self { inner, pages_walked: AtomicUsize::new(0), skipped: AtomicUsize::new(0), progress }
+        Self {
+            inner,
+            pages_walked: AtomicUsize::new(0),
+            skipped: AtomicUsize::new(0),
+            progress,
+            receiver_gone: AtomicBool::new(false),
+        }
+    }
+
+    fn deliver(&self, event: SyncProgress) {
+        let Some(progress) = &self.progress else {
+            return;
+        };
+        if self.receiver_gone.load(Ordering::SeqCst) {
+            return;
+        }
+        if progress.send(event).is_err() {
+            self.receiver_gone.store(true, Ordering::SeqCst);
+        }
     }
 
     fn totals(&self) -> (usize, usize) {
@@ -2025,14 +2081,15 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, 
         self.inner.incremental_passes()
     }
 
-    fn page_ingested(&self, degraded_page_size: Option<usize>) {
-        let Some(progress) = &self.progress else {
-            return;
-        };
-        if let Some(page_size) = degraded_page_size {
-            drop(progress.send(SyncProgress::PageDegraded { page_size }));
+    fn begin_attempt(&self) -> Result<(), Error> {
+        self.inner.begin_attempt()
+    }
+
+    fn page_ingested(&self) {
+        if let Some(page_size) = self.inner.newly_degraded_page_size() {
+            self.deliver(SyncProgress::PageDegraded { page_size });
         }
-        drop(progress.send(SyncProgress::PageIngested));
+        self.deliver(SyncProgress::PageIngested);
     }
 }
 

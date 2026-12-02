@@ -369,13 +369,6 @@ pub async fn load_repository_pull_requests_page(
 pub async fn sync_repository_pull_requests(
     environment: &ProviderEnvironment,
     repository: ProviderRepository,
-) -> Result<PrSyncSummary> {
-    sync_repository_pull_requests_with_progress(environment, repository, None).await
-}
-
-pub async fn sync_repository_pull_requests_with_progress(
-    environment: &ProviderEnvironment,
-    repository: ProviderRepository,
     progress: Option<SyncProgressSender>,
 ) -> Result<PrSyncSummary> {
     let connection = environment.provider().connection(&repository.connection_id).await?;

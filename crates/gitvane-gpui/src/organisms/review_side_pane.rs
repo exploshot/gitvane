@@ -125,13 +125,17 @@ fn step_hint() -> Option<String> {
     ))
 }
 
-fn group_header(state: ReviewThreadState, count: usize) -> Div {
+fn group_header(title: impl Into<SharedString>, count: usize) -> Div {
     div()
         .flex()
         .items_center()
         .gap_2()
-        .child(section_title(copy::thread_state_title(state)))
+        .child(section_title(title))
         .child(count_badge(count.to_string()))
+}
+
+fn thread_group_header(state: ReviewThreadState, count: usize) -> Div {
+    group_header(copy::thread_state_title(state), count)
         .children((state == ReviewThreadState::Unresolved).then(step_hint).flatten().map(meta_text))
 }
 
@@ -194,7 +198,7 @@ fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyEle
     }
     grouped_threads(props.threads)
         .flat_map(|group| {
-            let header = group_header(group.state, group.members.len()).into_any_element();
+            let header = thread_group_header(group.state, group.members.len()).into_any_element();
             let rows = group.members.into_iter().map(|(index, thread)| {
                 if props.thread_ui.is_open(thread, index) {
                     thread_card(index, thread, props.thread_ui, on_action).into_any_element()

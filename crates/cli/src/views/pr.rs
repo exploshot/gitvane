@@ -36,7 +36,7 @@ const SHOW_FIELDS: [&str; 13] = [
     "Fetched at",
     "Updated at",
 ];
-const DISPLAY_FIELDS: [&str; 15] = [
+const DISPLAY_FIELDS: [&str; 17] = [
     "Draft",
     "Head branch",
     "Base branch",
@@ -52,9 +52,12 @@ const DISPLAY_FIELDS: [&str; 15] = [
     "Label colors",
     "Description",
     "Stack position",
+    "Assignees",
+    "Stack",
 ];
 const UNAVAILABLE: &str = "unavailable";
 const NO_VALUES: &str = "none";
+const STACK_LABEL: &str = "Stack";
 const REVIEWER_USER: &str = "user";
 const REVIEWER_TEAM: &str = "team";
 const INBOX_TITLE: &str = "Pull request inbox";
@@ -347,6 +350,26 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
         },
         available(display.description.as_deref()),
         optional_count(display.stack_position),
+        match &display.assignees {
+            Some(assignees) if assignees.is_empty() => NO_VALUES.to_owned(),
+            Some(assignees) => assignees
+                .iter()
+                .map(|assignee| match &assignee.avatar_url {
+                    Some(url) => format!("{} ({})", sanitize(&assignee.login), sanitize(url)),
+                    None => sanitize(&assignee.login),
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+            None => UNAVAILABLE.to_owned(),
+        },
+        match (display.stack_name.as_deref(), display.stack_position) {
+            (Some(name), Some(position)) => {
+                format!("{STACK_LABEL} {} · #{position}", sanitize(name))
+            }
+            (None, Some(position)) => format!("{STACK_LABEL} #{position}"),
+            (Some(name), None) => format!("{STACK_LABEL} {}", sanitize(name)),
+            (None, None) => UNAVAILABLE.to_owned(),
+        },
     ];
     SHOW_FIELDS
         .iter()

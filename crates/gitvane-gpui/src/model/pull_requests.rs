@@ -372,6 +372,7 @@ pub struct PullRequestRowDetail {
     pub branches: Option<String>,
     pub labels: Option<Vec<LabelView>>,
     pub reviewers: Option<Vec<ReviewerView>>,
+    pub assignees: Option<Vec<ReviewerView>>,
     pub created: Option<String>,
     pub created_absolute: Option<String>,
     pub mergeability: Option<PillView>,
@@ -388,6 +389,11 @@ pub struct PullRequestRowDetail {
 }
 
 impl PullRequestRowDetail {
+    pub fn stack_label(&self) -> Option<String> {
+        self.stack_position
+            .map(|position| copy::repo_pr_stack_label(self.stack_name.as_deref(), position))
+    }
+
     pub fn is_inline_pill(&self, pill: &PillView) -> bool {
         self.ci.as_ref().is_some_and(|ci| &ci.pill == pill)
             || self
@@ -569,6 +575,9 @@ pub(super) fn row_detail(
     let reviewers = display.reviewers.as_ref().map(|reviewers| {
         reviewers.iter().map(|reviewer| reviewer_view(reviewer, origin)).collect()
     });
+    let assignees = display.assignees.as_ref().map(|assignees| {
+        assignees.iter().map(|assignee| reviewer_view(assignee, origin)).collect()
+    });
     let blocked = display.draft == Some(true)
         || display.ci_rollup.as_ref().is_some_and(|rollup| is_ci_failure(rollup))
         || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
@@ -585,6 +594,7 @@ pub(super) fn row_detail(
         branches,
         labels,
         reviewers,
+        assignees,
         decision: pull_request.review_decision.map(decision_pill),
         description: display.description.clone().filter(|text| !text.trim().is_empty()),
         draft: display.draft == Some(true),

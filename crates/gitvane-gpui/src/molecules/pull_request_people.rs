@@ -3,7 +3,7 @@ use gpui::{Div, Stateful, div};
 
 use crate::atoms::{TooltipExt, avatar, label_badge, status_dot};
 use crate::copy;
-use crate::element_ids::pull_request_reviewer_id;
+use crate::element_ids::{pull_request_assignee_id, pull_request_reviewer_id};
 use crate::model::{LabelView, ReviewerView, TooltipCard, initials};
 use crate::theme;
 
@@ -28,6 +28,19 @@ fn reviewer_avatar(key: &str, reviewer: &ReviewerView) -> Stateful<Div> {
                 .image(reviewer.avatar.clone()),
         )
         .children(reviewer.state.as_ref().map(|state| status_dot(state.tone.color())))
+}
+
+pub fn assignee_stack(key: &str, assignees: &[ReviewerView]) -> Div {
+    div().flex().flex_wrap().items_center().gap_1().children(assignees.iter().map(|assignee| {
+        div()
+            .id(pull_request_assignee_id(key, &assignee.login))
+            .card_hint(TooltipCard::titled(assignee.login.clone()))
+            .flex_none()
+            .child(
+                avatar(initials(&assignee.login), theme::ISSUE_AVATAR_PX)
+                    .image(assignee.avatar.clone()),
+            )
+    }))
 }
 
 pub fn reviewer_stack(key: &str, reviewers: Option<&[ReviewerView]>) -> Div {

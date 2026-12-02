@@ -18,7 +18,7 @@ use crate::model::{
     PullRequestBarAction, PullRequestBarView, PullRequestControl, PullRequestRowView,
     RepositoryPullRequestsAction, ReviewTarget, control_block, initials, state_pill,
 };
-use crate::molecules::{control_button, empty_state, pull_request_action_bar};
+use crate::molecules::{assignee_stack, control_button, empty_state, pull_request_action_bar};
 use crate::organisms::{
     RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, modal_frame,
     pr_preview_panel, preview_comparison_panel,
@@ -149,6 +149,7 @@ fn sections(
     let detail = &row.detail;
     let labels = detail.labels.as_ref().filter(|labels| !labels.is_empty());
     let reviewers = detail.reviewers.as_ref().filter(|reviewers| !reviewers.is_empty());
+    let assignees = detail.assignees.as_ref().filter(|assignees| !assignees.is_empty());
     [
         detail
             .branches
@@ -195,9 +196,10 @@ fn sections(
                 })),
             )
         }),
-        detail.stack_position.map(|position| {
-            section(copy::REPO_PR_SECTION_STACK, body_text(copy::repo_pr_stack_position(position)))
+        assignees.map(|assignees| {
+            section(copy::REPO_PR_SECTION_ASSIGNEES, assignee_stack(&row.key, assignees))
         }),
+        detail.stack_label().map(|label| section(copy::REPO_PR_SECTION_STACK, body_text(label))),
         detail.description.clone().map(|text| {
             section(
                 copy::REPO_PR_SECTION_DESCRIPTION,

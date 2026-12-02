@@ -22,8 +22,10 @@ use crate::theme;
 
 pub fn adornment_element(adornment: &Adornment) -> AnyElement {
     match adornment {
-        Adornment::Initials(initials) => {
-            avatar(initials.clone(), theme::PR_QUERY_SUGGESTION_AVATAR_PX).into_any_element()
+        Adornment::Person { initials, avatar: source } => {
+            avatar(initials.clone(), theme::PR_QUERY_SUGGESTION_AVATAR_PX)
+                .image(source.clone())
+                .into_any_element()
         }
         Adornment::Ci(tone) => status_dot(tone.color()).into_any_element(),
         Adornment::Swatch(color) => color_swatch(*color, false).into_any_element(),

@@ -56,13 +56,8 @@ pub struct PullRequestRowOptions {
 }
 
 impl PullRequestRowOptions {
-    pub fn dashboard(shows_repository: bool) -> Self {
-        Self {
-            shows_repository,
-            density: PrDensity::current(),
-            shows_updated: true,
-            title_marks: Vec::new(),
-        }
+    pub fn dashboard(shows_repository: bool, density: PrDensity) -> Self {
+        Self { shows_repository, density, shows_updated: true, title_marks: Vec::new() }
     }
 }
 
@@ -114,8 +109,11 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
     items
 }
 
-fn compact_items(row: &PullRequestRowView) -> Vec<AnyElement> {
+fn compact_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<AnyElement> {
     let mut items: Vec<AnyElement> = Vec::new();
+    items.extend(
+        options.shows_repository.then(|| meta_text(row.repository.clone()).into_any_element()),
+    );
     items.extend(row.detail.ci.as_ref().map(|ci| ci_pill(&row.key, ci).into_any_element()));
     items.extend(
         row.detail
@@ -178,7 +176,7 @@ pub fn pull_request_row(
         .on_click(on_click);
     let meta_line = div().flex().overflow_hidden().items_center().gap_2();
     if compact {
-        body.child(headline.child(meta_line.flex_none().children(compact_items(row))))
+        body.child(headline.child(meta_line.flex_none().children(compact_items(row, &options))))
     } else {
         body.child(headline).child(meta_line.children(meta_items(row, &options)))
     }

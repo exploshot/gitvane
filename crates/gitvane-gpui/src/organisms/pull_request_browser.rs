@@ -83,12 +83,9 @@ pub fn reveal_row(groups: &[BrowserGroup<'_>], key: &str, scroll: &ScrollHandle)
     for entry in entries(groups) {
         if matches!(&entry, Entry::Row(row) if row.key == key) {
             let viewport_px = viewport_rows(scroll, row_px) as f32 * row_px;
-            let offset_px = reveal_span(
-                top_px,
-                entry.height(row_px),
-                viewport_px,
-                -f32::from(scroll.offset().y),
-            );
+            let height_px = entry.height(row_px);
+            let offset_px =
+                reveal_span(top_px, height_px, viewport_px, -f32::from(scroll.offset().y));
             scroll.set_offset(point(px(0.0), px(-offset_px)));
             return;
         }
@@ -104,7 +101,8 @@ pub fn pull_request_browser(
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> Stateful<Div> {
     let entries = entries(groups);
-    let row_px = PrDensity::current().row_height_px();
+    let density = PrDensity::current();
+    let row_px = density.row_height_px();
     let viewport_px = viewport_rows(scroll, row_px) as f32 * row_px;
     let shown = visible(&entries, row_px, -f32::from(scroll.offset().y), viewport_px);
     div()
@@ -123,7 +121,7 @@ pub fn pull_request_browser(
                     let handler = on_row(row);
                     pull_request_row(
                         row,
-                        PullRequestRowOptions::dashboard(shows_repository),
+                        PullRequestRowOptions::dashboard(shows_repository, density),
                         selected == Some(row.key.as_str()),
                         move |event, window, cx| handler(event, window, cx),
                     )

@@ -24,7 +24,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
-    GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState,
+    GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState, group_thousands,
 };
 use crate::molecules::{FindBarHandlers, empty_state, find_bar};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -102,7 +102,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .child(button(
             ButtonKind::Secondary,
             REVIEW_CHECK_LOG_BROWSER_ID,
-            copy::REVIEW_CHECK_LOG_RERUN_IN_BROWSER,
+            copy::REPO_PR_OPEN_BROWSER,
             log.url().is_some(),
             action_click(on_action, ReviewAction::OpenCheckLogUrl),
         ))
@@ -136,8 +136,8 @@ fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
         .gap_1()
         .px_2()
         .rounded(px(theme::RADIUS_MD_PX))
-        .bg(palette.danger_soft.rgba())
-        .child(mono_text(counter, palette.danger))
+        .bg(if stepping { palette.danger_soft.rgba() } else { rgb(palette.surface_sunken) })
+        .child(mono_text(counter, if stepping { palette.danger } else { palette.text_muted }))
         .child(icon_button(
             REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID,
             IconName::ChevronUp,
@@ -449,11 +449,11 @@ fn footer(log: &CheckLog) -> Div {
         .border_t_1()
         .border_color(rgb(palette.border))
         .text_xs()
-        .text_color(rgb(palette.text_muted))
+        .text_color(rgb(palette.text_faint))
         .child(if log.truncated() {
             copy::review_check_log_lines(log.line_count())
         } else {
-            copy::review_check_log_lines_shown_all(log.line_count())
+            copy::review_check_log_lines_shown_all(&group_thousands(log.line_count() as u64))
         })
         .children(log.fetched_label().map(|label| copy::review_check_log_fetched(&label)))
         .children(log.truncated().then_some(copy::REVIEW_CHECK_LOG_TRUNCATED))

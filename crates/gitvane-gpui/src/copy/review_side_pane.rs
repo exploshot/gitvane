@@ -117,7 +117,6 @@ pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
 pub const REVIEW_CHECK_LOG_EXPAND_ALL: &str = "Expand all";
 pub const REVIEW_CHECK_DURATION_UNAVAILABLE: &str = "Duration unavailable";
 pub const REVIEW_CHECK_LOG_SANITISED: &str = "ANSI colours \u{b7} control characters stripped";
-pub const REVIEW_CHECK_LOG_RERUN_IN_BROWSER: &str = "Re-run in browser \u{2197}";
 pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
     match rank {
         Some(at) => format!("Error {} of {total}", at + 1),
@@ -127,7 +126,7 @@ pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
 pub fn review_check_log_lines(count: usize) -> String {
     format!("{count} lines")
 }
-pub fn review_check_log_lines_shown_all(count: usize) -> String {
+pub fn review_check_log_lines_shown_all(count: &str) -> String {
     format!("{count} lines \u{b7} showing all")
 }
 pub fn review_check_log_step_errors(count: usize) -> String {

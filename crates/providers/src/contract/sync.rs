@@ -370,8 +370,12 @@ impl SyncPageBudget {
         Self { cap: AtomicUsize::new(usize::MAX) }
     }
 
-    pub fn cap(&self) -> usize {
+    pub(crate) fn cap(&self) -> usize {
         self.cap.load(Ordering::SeqCst)
+    }
+
+    pub fn degraded_to(&self) -> Option<usize> {
+        Some(self.cap()).filter(|cap| *cap != usize::MAX)
     }
 
     pub(crate) fn lower_to(&self, size: usize) {

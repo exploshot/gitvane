@@ -1767,7 +1767,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
     }
 
     fn degraded_page_size(&self) -> Option<usize> {
-        Some(self.page_budget.cap()).filter(|cap| *cap != usize::MAX)
+        self.page_budget.degraded_to()
     }
 
     fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {

@@ -17,6 +17,7 @@ pub enum ButtonKind {
     Secondary,
     Ghost,
     Danger,
+    Pressed,
 }
 
 pub fn button(
@@ -30,10 +31,11 @@ pub fn button(
     let id: ElementId = id.into();
     let selector = id.clone();
     let (border, background, text) = match kind {
-        ButtonKind::Primary => (palette.accent, palette.accent_bg.rgba(), palette.accent),
-        ButtonKind::Secondary => (palette.border, rgb(palette.surface_raised), palette.text),
-        ButtonKind::Ghost => (palette.border, gpui::Rgba::default(), palette.text_secondary),
-        ButtonKind::Danger => (palette.danger, rgb(palette.surface_raised), palette.danger),
+        ButtonKind::Primary => (rgb(palette.accent), palette.accent_bg.rgba(), palette.accent),
+        ButtonKind::Secondary => (rgb(palette.border), rgb(palette.surface_raised), palette.text),
+        ButtonKind::Ghost => (rgb(palette.border), gpui::Rgba::default(), palette.text_secondary),
+        ButtonKind::Danger => (rgb(palette.danger), rgb(palette.surface_raised), palette.danger),
+        ButtonKind::Pressed => (gpui::Rgba::default(), palette.accent_bg.rgba(), palette.accent),
     };
     let label = label.into();
     named(
@@ -46,7 +48,7 @@ pub fn button(
                 .rounded(px(theme::RADIUS_MD_PX))
                 .border_1()
                 .text_sm()
-                .border_color(rgb(border))
+                .border_color(border)
                 .bg(background)
                 .text_color(rgb(text))
                 .when(kind == ButtonKind::Primary, |frame| {

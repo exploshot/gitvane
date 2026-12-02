@@ -131,7 +131,7 @@ fn toggle(
     pressed: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Stateful<Div> {
-    let kind = if pressed { ButtonKind::Primary } else { ButtonKind::Secondary };
+    let kind = if pressed { ButtonKind::Pressed } else { ButtonKind::Secondary };
     button(kind, id, label, true, on_click)
 }
 

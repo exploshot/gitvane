@@ -173,7 +173,7 @@ fn find_control(props: &CheckLogModal<'_>) -> Div {
     };
     counted_input_field(props.find, counter)
         .w(px(theme::CHECK_LOG_FIND_WIDTH_PX))
-        .flex_shrink()
+        .flex_shrink_1()
         .min_w_0()
 }
 

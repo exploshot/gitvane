@@ -157,7 +157,7 @@ where
             .map(|this| match self.axis {
                 ScrollbarAxis::Vertical => this.h_auto().min_h_full(),
                 ScrollbarAxis::Horizontal => this.w_auto().min_w_full(),
-                ScrollbarAxis::Both => this.size_auto().min_size_full(),
+                ScrollbarAxis::Both => this.size_auto().min_size_full().self_start(),
             });
         // The wrapper holds the caller's maximum size. Left on the content
         // too, it would cap the content at the area's size on the scrolled
@@ -198,7 +198,6 @@ where
         div()
             .id(root_id)
             .size_full()
-            .when(self.axis == ScrollbarAxis::Both, |this| this.self_start())
             .refine_style(&root_style)
             .relative()
             .flex()

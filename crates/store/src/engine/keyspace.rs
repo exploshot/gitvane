@@ -257,8 +257,10 @@ impl RecordKey {
     }
 
     pub fn single_text(&self) -> Option<String> {
-        let [text] = <[String; 1]>::try_from(self.texts()?).ok()?;
-        Some(text)
+        match self.texts()?.as_slice() {
+            [text] => Some(text.clone()),
+            _ => None,
+        }
     }
 
     pub fn trailing_u64(&self) -> Option<u64> {

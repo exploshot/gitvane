@@ -204,11 +204,17 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(loaded, accounts, now, views, teams)| {
                 view.apply_pull_request_views(views, cx);
-                match &teams {
-                    Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
-                    Err(error) => {
-                        view.repository_pull_requests.set_viewer_teams(&[]);
-                        view.report_operation_error(copy::REPO_PR_TEAMS_UNAVAILABLE, error, cx);
+                if view.repository_pull_requests.admits(generation) {
+                    match &teams {
+                        Ok(stored) => {
+                            if view.repository_pull_requests.set_viewer_teams(stored) {
+                                push_note(&view.messages, copy::REPO_PR_TEAMS_UNKNOWN, None, cx);
+                            }
+                        }
+                        Err(error) => {
+                            view.repository_pull_requests.set_viewer_teams(&[]);
+                            view.report_operation_error(copy::REPO_PR_TEAMS_UNAVAILABLE, error, cx);
+                        }
                     }
                 }
                 match &accounts {

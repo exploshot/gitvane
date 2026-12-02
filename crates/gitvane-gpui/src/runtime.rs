@@ -39,6 +39,7 @@ use gitvane_core::provider_commands::{
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::pull_request_sync::SyncProgressSender;
 use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
 use gitvane_core::remote_worktrees::remote_worktree_listing;
 use gitvane_core::repository_provider_links::{
@@ -1448,10 +1449,11 @@ impl RepositoryRuntime {
     pub fn sync_repository_pull_requests(
         &self,
         repository: ProviderRepository,
+        progress: Option<SyncProgressSender>,
     ) -> RuntimeFuture<PrSyncSummary> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            sync_repository_pull_requests(&providers?.environment, repository).await
+            sync_repository_pull_requests(&providers?.environment, repository, progress).await
         })
     }
 

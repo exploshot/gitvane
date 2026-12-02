@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use providers::contract::{
@@ -10,7 +10,7 @@ use providers::contract::{
     credential_owner::CredentialOwner,
     dto as domain, identity,
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
-    sync::{MAX_SYNC_CURSOR_HISTORY, PullRequestSyncCursor, PullRequestSyncPage},
+    sync::{MAX_SYNC_CURSOR_HISTORY, PullRequestSyncCursor, PullRequestSyncPage, SyncPageBudget},
     time::Clock,
 };
 use providers::github::GithubAdapter;
@@ -48,7 +48,9 @@ use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::{DiffSide, ViewerTeamsOutcome};
 
 use crate::provider_commands::{mapped_repository, profile_scope, repository_identity};
-use crate::pull_request_sync::{self, PullRequestPageSource};
+use crate::pull_request_sync::{
+    self, IncrementalSyncPasses, PullRequestPageSource, SyncProgress, SyncProgressSender,
+};
 use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
@@ -364,13 +366,16 @@ impl Adapter {
         }
     }
 
-    pub async fn sync_pull_requests(
+    pub async fn sync_pull_requests_budgeted(
         &self,
         repository: &identity::RepositoryIdentity,
         cursor: PullRequestSyncCursor,
+        budget: &SyncPageBudget,
     ) -> Result<CapabilityOutcome<PullRequestSyncPage>, Error> {
         match self {
-            Self::GitHub(adapter) => adapter.sync_pull_requests(repository, cursor).await,
+            Self::GitHub(adapter) => {
+                adapter.sync_pull_requests_budgeted(repository, cursor, budget).await
+            }
             Self::GitLab(adapter) => adapter.sync_pull_requests(repository, cursor).await,
         }
     }
@@ -1707,6 +1712,8 @@ pub struct AdapterPageSource<'a> {
     refresh_pending_conflicts: bool,
     page_error: Mutex<Option<Error>>,
     seen_checkpoints: Mutex<BTreeSet<String>>,
+    page_budget: SyncPageBudget,
+    reported_page_cap: AtomicUsize,
 }
 
 pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
@@ -1737,14 +1744,34 @@ impl<'a> AdapterPageSource<'a> {
             refresh_pending_conflicts,
             page_error: Mutex::new(None),
             seen_checkpoints: Mutex::new(BTreeSet::new()),
+            page_budget: SyncPageBudget::unbounded(),
+            reported_page_cap: AtomicUsize::new(usize::MAX),
         }
     }
 }
 
 impl PullRequestPageSource for AdapterPageSource<'_> {
-    fn open_pass_checkpoint(&self) -> Option<&'static str> {
-        matches!(self.adapter, Adapter::GitHub(_))
-            .then_some(providers::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX)
+    fn incremental_passes(&self) -> Option<IncrementalSyncPasses> {
+        matches!(self.adapter, Adapter::GitHub(_)).then_some(IncrementalSyncPasses {
+            open_start: providers::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX,
+            history_prefix: providers::contract::sync::HISTORY_PASS_CHECKPOINT_PREFIX,
+        })
+    }
+
+    fn begin_attempt(&self) -> Result<(), Error> {
+        self.seen_checkpoints
+            .lock()
+            .map_err(|_| Error::Validation {
+                reason: SYNC_CHECKPOINT_HISTORY_LOCK_FAILED.to_owned(),
+            })?
+            .clear();
+        Ok(())
+    }
+
+    fn newly_degraded_page_size(&self) -> Option<usize> {
+        let cap = self.page_budget.cap();
+        let previous = self.reported_page_cap.swap(cap, Ordering::SeqCst);
+        (previous == usize::MAX && cap != usize::MAX).then_some(cap)
     }
 
     fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {
@@ -1775,8 +1802,11 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
         cursor: PullRequestSyncCursor,
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
         Box::pin(async move {
-            let mut page =
-                self.adapter.sync_pull_requests(&self.identity, cursor).await?.into_available()?;
+            let mut page = self
+                .adapter
+                .sync_pull_requests_budgeted(&self.identity, cursor, &self.page_budget)
+                .await?
+                .into_available()?;
             if let Adapter::GitLab(adapter) = self.adapter {
                 let now = self.clock.unix_seconds()?;
                 let mut deferred_error = None;
@@ -1983,11 +2013,31 @@ struct CountingPageSource<'a, S: PullRequestPageSource> {
     inner: &'a S,
     pages_walked: AtomicUsize,
     skipped: AtomicUsize,
+    progress: Option<SyncProgressSender>,
+    receiver_gone: AtomicBool,
 }
 
 impl<'a, S: PullRequestPageSource> CountingPageSource<'a, S> {
-    fn new(inner: &'a S) -> Self {
-        Self { inner, pages_walked: AtomicUsize::new(0), skipped: AtomicUsize::new(0) }
+    fn new(inner: &'a S, progress: Option<SyncProgressSender>) -> Self {
+        Self {
+            inner,
+            pages_walked: AtomicUsize::new(0),
+            skipped: AtomicUsize::new(0),
+            progress,
+            receiver_gone: AtomicBool::new(false),
+        }
+    }
+
+    fn deliver(&self, event: SyncProgress) {
+        let Some(progress) = &self.progress else {
+            return;
+        };
+        if self.receiver_gone.load(Ordering::SeqCst) {
+            return;
+        }
+        if progress.send(event).is_err() {
+            self.receiver_gone.store(true, Ordering::SeqCst);
+        }
     }
 
     fn totals(&self) -> (usize, usize) {
@@ -2016,8 +2066,19 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, 
         self.inner.take_page_error()
     }
 
-    fn open_pass_checkpoint(&self) -> Option<&'static str> {
-        self.inner.open_pass_checkpoint()
+    fn incremental_passes(&self) -> Option<IncrementalSyncPasses> {
+        self.inner.incremental_passes()
+    }
+
+    fn begin_attempt(&self) -> Result<(), Error> {
+        self.inner.begin_attempt()
+    }
+
+    fn page_ingested(&self) {
+        if let Some(page_size) = self.inner.newly_degraded_page_size() {
+            self.deliver(SyncProgress::PageDegraded { page_size });
+        }
+        self.deliver(SyncProgress::PageIngested);
     }
 }
 
@@ -2055,10 +2116,21 @@ pub async fn sync_pull_requests_with_source<S: PullRequestPageSource, T: TeamMem
     teams: &T,
     clock: &dyn Clock,
 ) -> Result<PrSyncSummary, Error> {
+    sync_pull_requests_with_progress(store, scope, source, teams, clock, None).await
+}
+
+pub async fn sync_pull_requests_with_progress<S: PullRequestPageSource, T: TeamMembershipSource>(
+    store: &store::SqlStore,
+    scope: &store::PullRequestSyncScope,
+    source: &S,
+    teams: &T,
+    clock: &dyn Clock,
+    progress: Option<SyncProgressSender>,
+) -> Result<PrSyncSummary, Error> {
     let team_membership =
         refresh_viewer_teams(store, &scope.provider_account_id, teams, clock.unix_seconds()?)
             .await?;
-    let counting = CountingPageSource::new(source);
+    let counting = CountingPageSource::new(source, progress);
     let state = pull_request_sync::sync_pull_requests(store, scope, &counting, clock).await?;
     let (pages_walked, skipped) = counting.totals();
     Ok(sync_pull_requests_impl(scope, &state, pages_walked, skipped, team_membership))
@@ -2070,6 +2142,18 @@ pub async fn sync_pull_requests_for_adapter(
     account: &ProviderAccount,
     repository: &ProviderRepository,
     clock: &dyn Clock,
+) -> Result<PrSyncSummary, Error> {
+    sync_pull_requests_for_adapter_with_progress(store, adapter, account, repository, clock, None)
+        .await
+}
+
+pub async fn sync_pull_requests_for_adapter_with_progress(
+    store: &store::SqlStore,
+    adapter: &Adapter,
+    account: &ProviderAccount,
+    repository: &ProviderRepository,
+    clock: &dyn Clock,
+    progress: Option<SyncProgressSender>,
 ) -> Result<PrSyncSummary, Error> {
     let identity = repository_identity(adapter.scope(), repository)?;
     if !adapter.capabilities().supports(Capability::ChangeRequestSync) {
@@ -2084,7 +2168,7 @@ pub async fn sync_pull_requests_for_adapter(
         scope.provider_repository_id.clone(),
         false,
     );
-    sync_pull_requests_with_source(store, &scope, &source, &source, clock).await
+    sync_pull_requests_with_progress(store, &scope, &source, &source, clock, progress).await
 }
 
 pub async fn sync_pull_requests_for_adapter_full(
@@ -2110,7 +2194,7 @@ pub async fn sync_pull_requests_for_adapter_full(
     let team_membership =
         refresh_viewer_teams(store, &scope.provider_account_id, &source, clock.unix_seconds()?)
             .await?;
-    let counting = CountingPageSource::new(&source);
+    let counting = CountingPageSource::new(&source, None);
     let state = pull_request_sync::sync_pull_requests_full(store, &scope, &counting, clock).await?;
     let (pages_walked, skipped) = counting.totals();
     Ok(sync_pull_requests_impl(&scope, &state, pages_walked, skipped, team_membership))

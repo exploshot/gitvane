@@ -1,9 +1,11 @@
 use std::ops::Range;
 use std::time::SystemTime;
 
+use gitvane_core::pull_request_sync::SyncProgress;
+use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
-    App, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement, Styled, Window,
+    App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement, Styled, WeakEntity, Window,
 };
 use shared_errors::Result;
 use shared_types::provider::ProviderRepository;
@@ -428,7 +430,9 @@ impl RepositoryView {
         repository: ProviderRepository,
         cx: &mut Context<Self>,
     ) {
-        let syncing = self.runtime.sync_repository_pull_requests(repository);
+        let (sender, progress) = tokio::sync::mpsc::unbounded_channel();
+        let syncing = self.runtime.sync_repository_pull_requests(repository, Some(sender));
+        self.follow_sync_progress(progress, cx);
         self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
             let resync = view.repository_pull_requests.finish_sync();
             match outcome {
@@ -457,6 +461,56 @@ impl RepositoryView {
             }
             cx.notify();
         });
+    }
+
+    fn refresh_synced_rows(&mut self, cx: &mut Context<Self>) {
+        if self.subview != RepositorySubview::PullRequests {
+            return;
+        }
+        let Some((generation, repository)) = self.repository_pull_requests.sync_refresh_target()
+        else {
+            return;
+        };
+        let state = self.repository_pull_requests.filter().state;
+        let loading = self.runtime.repository_pull_requests_page(
+            repository,
+            Some(state.query_state()),
+            FIRST_PAGE,
+        );
+        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        self.spawn_tracked(Option::<&'static str>::None, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(page, now)| {
+                view.repository_pull_requests.apply_sync_refresh(generation, &page, now)
+            });
+            if let Err(error) = applied
+                && view.repository_pull_requests.first_sync_refresh_failure()
+            {
+                view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
+    }
+
+    fn follow_sync_progress(
+        &mut self,
+        mut progress: tokio::sync::mpsc::UnboundedReceiver<SyncProgress>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(event) = progress.recv().await {
+                let Some(view) = this.upgrade() else { return };
+                view.update(cx, |view, cx| match event {
+                    SyncProgress::PageDegraded { page_size } => {
+                        let line = format!("{}{page_size}", copy::MESSAGE_SYNC_PAGE_SMALLER_RETRY);
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
+                        });
+                    }
+                    SyncProgress::PageIngested => view.refresh_synced_rows(cx),
+                });
+            }
+        })
+        .detach();
     }
 
     fn create_local_pull_request(&mut self, cx: &mut Context<Self>) {

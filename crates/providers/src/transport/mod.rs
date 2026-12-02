@@ -33,6 +33,7 @@ use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},
     identity::{AccountScope, ProviderKind, RemoteRepositoryId},
     inbox::checked_inbox_cursor,
+    sync::{PullRequestSyncPass, SYNC_PAGE_SIZE_DIVISOR, SYNC_PAGE_SIZE_FLOOR, SyncPageBudget},
     time::{Clock, Sleeper, SystemClock, Timestamp, TokioSleeper},
 };
 use crate::github_graphql::{
@@ -42,8 +43,8 @@ use crate::github_graphql::{
 };
 use crate::wire::invalid;
 use backoff::{
-    BackoffPolicy, MAX_CALL_DEADLINE, MAX_CALL_DEADLINE_SECONDS, RetryContext, RetryDecision,
-    RetrySchedule, RetryStop,
+    BASE_BACKOFF, BackoffPolicy, MAX_CALL_DEADLINE, MAX_CALL_DEADLINE_SECONDS, RetryContext,
+    RetryDecision, RetrySchedule, RetryStop,
 };
 use bounded::BoundedFifoMap;
 use conditional::{
@@ -260,7 +261,8 @@ pub struct GitHubSyncRequest {
     owner: String,
     name: String,
     cursor: Option<String>,
-    open_only: bool,
+    pass: PullRequestSyncPass,
+    page_size: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,7 +282,7 @@ impl GitHubHoverReviewRequest {
 
     pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
         Ok(Self {
-            repository: GitHubSyncRequest::new(owner, name, None)?,
+            repository: GitHubSyncRequest::new(owner, name, None, PullRequestSyncPass::Full)?,
             number: crate::contract::sync::checked_pr_number(number)?,
         })
     }
@@ -304,7 +306,7 @@ impl GitHubPullRequestTimelineRequest {
 
     pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
         Ok(Self {
-            repository: GitHubSyncRequest::new(owner, name, None)?,
+            repository: GitHubSyncRequest::new(owner, name, None, PullRequestSyncPass::Full)?,
             number: crate::contract::sync::checked_pr_number(number)?,
         })
     }
@@ -364,14 +366,19 @@ impl GitHubReviewThreadsRequest {
 
     pub(crate) fn new(owner: &str, name: &str, number: u64, cursor: Option<&str>) -> Result<Self> {
         Ok(Self {
-            repository: GitHubSyncRequest::new(owner, name, cursor)?,
+            repository: GitHubSyncRequest::new(owner, name, cursor, PullRequestSyncPass::Full)?,
             number: crate::contract::sync::checked_pr_number(number)?,
         })
     }
 }
 
 impl GitHubSyncRequest {
-    pub(crate) fn new(owner: &str, name: &str, cursor: Option<&str>) -> Result<Self> {
+    pub(crate) fn new(
+        owner: &str,
+        name: &str,
+        cursor: Option<&str>,
+        pass: PullRequestSyncPass,
+    ) -> Result<Self> {
         let max_segment = crate::contract::identity::MAX_LOCATOR_SEGMENT_BYTES;
         if owner.is_empty() || owner.len() > max_segment || owner.chars().any(char::is_control) {
             return Err(invalid(INVALID_OWNER));
@@ -380,17 +387,36 @@ impl GitHubSyncRequest {
             return Err(invalid(INVALID_NAME));
         }
         let cursor = cursor.map(checked_cursor).transpose()?;
-        Ok(Self { owner: owner.to_owned(), name: name.to_owned(), cursor, open_only: false })
+        Ok(Self {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+            cursor,
+            pass,
+            page_size: pass.page_size(),
+        })
     }
 
-    pub(crate) fn open_only(mut self, open_only: bool) -> Self {
-        self.open_only = open_only;
-        self
+    pub(crate) fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    pub(crate) fn capped_to(&self, cap: usize) -> Self {
+        Self { page_size: self.page_size.min(cap), ..self.clone() }
+    }
+
+    pub(crate) fn halved(&self) -> Self {
+        let halved = (self.page_size / SYNC_PAGE_SIZE_DIVISOR).max(SYNC_PAGE_SIZE_FLOOR);
+        Self { page_size: halved, ..self.clone() }
     }
 
     pub(crate) fn states(&self) -> Vec<pull_request_sync_page::PullRequestState> {
+        use PullRequestSyncPass::{Full, History, Open};
         use pull_request_sync_page::PullRequestState::{CLOSED, MERGED, OPEN};
-        if self.open_only { vec![OPEN] } else { vec![OPEN, MERGED, CLOSED] }
+        match self.pass {
+            Open => vec![OPEN],
+            History => vec![MERGED, CLOSED],
+            Full => vec![OPEN, MERGED, CLOSED],
+        }
     }
 
     pub(crate) fn owner(&self) -> &str {
@@ -453,7 +479,10 @@ impl GitHubGraphQlRequest {
     }
 
     fn payload(&self) -> Result<Value> {
-        let page_size = to_graphql_int(crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE)?;
+        let page_size = to_graphql_int(match self {
+            Self::Sync(request) => request.page_size(),
+            Self::Inbox(_) => crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE,
+        })?;
         let label_size = to_graphql_int(crate::contract::sync::MAX_SYNC_LABELS)?;
         let reviewer_size = to_graphql_int(crate::contract::sync::MAX_SYNC_REVIEWERS)?;
         let encoded = match self {
@@ -573,6 +602,21 @@ struct Attempted {
 impl Attempted {
     fn clean(response: HttpResponse, delivery: WriteDelivery) -> Self {
         Self { response, post_commit_fault: None, delivery }
+    }
+}
+
+struct AttemptPlan {
+    classify: Method,
+    policy: BackoffPolicy,
+}
+
+impl AttemptPlan {
+    fn new(classify: Method, policy: BackoffPolicy) -> Self {
+        Self { classify, policy }
+    }
+
+    fn standard(classify: Method) -> Self {
+        Self::new(classify, BackoffPolicy::bounded())
     }
 }
 
@@ -829,7 +873,7 @@ impl ApiClient {
         let attempted = self
             .attempt_classified(
                 Method::GET,
-                Method::GET,
+                AttemptPlan::standard(Method::GET),
                 url.clone(),
                 None,
                 conditional_headers,
@@ -1137,7 +1181,7 @@ impl ApiClient {
         let attempted = self
             .attempt_classified(
                 Method::GET,
-                Method::GET,
+                AttemptPlan::standard(Method::GET),
                 url.clone(),
                 None,
                 &conditional,
@@ -1422,8 +1466,28 @@ impl ApiClient {
     pub(crate) async fn execute_github_sync(
         &self,
         request: &GitHubSyncRequest,
+        budget: &SyncPageBudget,
     ) -> Result<GraphQlResponse> {
-        self.execute_github_graphql(&GitHubGraphQlRequest::Sync(request.clone())).await
+        let mut attempt = request.capped_to(budget.cap());
+        loop {
+            let degradable = attempt.page_size() > SYNC_PAGE_SIZE_FLOOR;
+            let policy =
+                if degradable { BackoffPolicy::degrading() } else { BackoffPolicy::bounded() };
+            let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
+            let graphql = GitHubGraphQlRequest::Sync(attempt.clone());
+            match self
+                .execute_graphql_classified(url, graphql.payload()?, graphql.operation(), policy)
+                .await
+            {
+                Ok(response) => return Ok(response),
+                Err(failure) if degradable && failure.halves_page() => {
+                    self.sleeper.sleep(BASE_BACKOFF).await;
+                    attempt = attempt.halved();
+                    budget.lower_to(attempt.page_size());
+                }
+                Err(failure) => return Err(failure.error),
+            }
+        }
     }
 
     // see NGG-329: closed set of read-only GraphQL queries, retried like GET.
@@ -1432,7 +1496,8 @@ impl ApiClient {
         request: &GitHubGraphQlRequest,
     ) -> Result<GraphQlResponse> {
         let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
-        self.execute_graphql(url, request.payload()?, request.operation()).await
+        self.execute_graphql(url, request.payload()?, request.operation(), BackoffPolicy::bounded())
+            .await
     }
 
     pub(crate) async fn execute_github_query<Q: ReadQuery>(
@@ -1442,7 +1507,9 @@ impl ApiClient {
         let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
         let body = Q::build_query(variables);
         let payload = serde_json::to_value(&body).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
-        let response = self.execute_graphql(url, payload, body.operation_name).await?;
+        let response = self
+            .execute_graphql(url, payload, body.operation_name, BackoffPolicy::bounded())
+            .await?;
         serde_json::from_value::<Response<Q::ResponseData>>(response.value)
             .map_err(|_| invalid(RESPONSE_NOT_DECODABLE))?
             .data
@@ -1470,7 +1537,8 @@ impl ApiClient {
                 "pageSize": crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE,
             }
         });
-        self.execute_graphql(url, payload, GITLAB_BASE_REFS_OPERATION).await
+        self.execute_graphql(url, payload, GITLAB_BASE_REFS_OPERATION, BackoffPolicy::bounded())
+            .await
     }
 
     pub(crate) async fn execute_gitlab_reviewer_states(
@@ -1495,7 +1563,8 @@ impl ApiClient {
                 "reviewerSize": crate::contract::sync::MAX_SYNC_REVIEWERS,
             }
         });
-        self.execute_graphql(url, payload, GITLAB_REVIEWERS_OPERATION).await
+        self.execute_graphql(url, payload, GITLAB_REVIEWERS_OPERATION, BackoffPolicy::bounded())
+            .await
     }
 
     async fn execute_graphql(
@@ -1503,26 +1572,38 @@ impl ApiClient {
         url: Url,
         payload: Value,
         operation: &'static str,
+        policy: BackoffPolicy,
     ) -> Result<GraphQlResponse> {
+        self.execute_graphql_classified(url, payload, operation, policy)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    async fn execute_graphql_classified(
+        &self,
+        url: Url,
+        payload: Value,
+        operation: &'static str,
+        policy: BackoffPolicy,
+    ) -> std::result::Result<GraphQlResponse, GraphQlFailure> {
         let bytes = serde_json::to_vec(&payload).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
         if bytes.len() > MAX_REQUEST_BYTES {
-            return Err(invalid("provider request exceeds its size limit"));
+            return Err(invalid("provider request exceeds its size limit").into());
         }
         let checked_url = url.clone();
         let attempted = self
             .attempt_classified(
                 Method::POST,
-                Method::GET,
+                AttemptPlan::new(Method::GET, policy),
                 url,
                 Some(bytes),
                 &HeaderMap::new(),
                 BodyExpectation::Json,
             )
-            .await
-            .map_err(|refused| refused.error)?;
+            .await?;
         match attempted.post_commit_fault {
             Some(fault) => {
-                Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault))
+                Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault).into())
             }
             None => {
                 self.check_status(&checked_url, &attempted.response)?;
@@ -1574,8 +1655,8 @@ impl ApiClient {
         body: Option<Vec<u8>>,
         expectation: BodyExpectation,
     ) -> std::result::Result<Attempted, RefusedCall> {
-        let classify = method.clone();
-        self.attempt_classified(method, classify, url, body, &HeaderMap::new(), expectation).await
+        let plan = AttemptPlan::standard(method.clone());
+        self.attempt_classified(method, plan, url, body, &HeaderMap::new(), expectation).await
     }
 
     // see NGG-226: classify drives retry safety (backoff::idempotent_method);
@@ -1583,7 +1664,7 @@ impl ApiClient {
     async fn attempt_classified(
         &self,
         method: Method,
-        classify: Method,
+        plan: AttemptPlan,
         url: Url,
         body: Option<Vec<u8>>,
         conditional: &HeaderMap,
@@ -1591,7 +1672,7 @@ impl ApiClient {
     ) -> std::result::Result<Attempted, RefusedCall> {
         let validator_sent = !conditional.is_empty();
         let mut schedule =
-            RetrySchedule::new(BackoffPolicy::bounded(), self.sleeper.clone(), self.jitter.clone());
+            RetrySchedule::new(plan.policy, self.sleeper.clone(), self.jitter.clone());
         let provider = self.scope().instance().kind().label().to_string();
         let mut delivery = WriteDelivery::NeverSent;
         let route = ApiRoute::parse(self.credential.origin(), self.scope().instance().kind(), &url)
@@ -1645,7 +1726,7 @@ impl ApiClient {
                     let attempt_delivery = fault.delivery;
                     delivery = delivery.across(attempt_delivery);
                     let context = RetryContext {
-                        method: &classify,
+                        method: &plan.classify,
                         failure: fault.failure,
                         delivery: attempt_delivery,
                         advice: RetryAdvice::Absent,
@@ -1655,7 +1736,7 @@ impl ApiClient {
                         Err(error) => return Err(refused(error, delivery)),
                         Ok(RetryDecision::Retry { .. }) => continue,
                         Ok(RetryDecision::GiveUp { .. }) => {
-                            return Err(refused(fault.error, delivery));
+                            return Err(refused_after(fault.error, delivery, fault.failure));
                         }
                     }
                 }
@@ -1701,7 +1782,7 @@ impl ApiClient {
                 RateLimitStatus::Available { .. } => RetryAdvice::Absent,
             };
             let context = RetryContext {
-                method: &classify,
+                method: &plan.classify,
                 failure,
                 delivery: attempt_delivery,
                 advice,
@@ -1725,7 +1806,11 @@ impl ApiClient {
                     } else {
                         Error::Provider { provider: provider.clone(), detail }
                     };
-                    return Err(refused(error, delivery));
+                    return Err(if rate_limited_active {
+                        refused(error, delivery)
+                    } else {
+                        refused_after(error, delivery, failure)
+                    });
                 }
             }
         }
@@ -2060,10 +2145,38 @@ fn page_number(url: &Url) -> Result<u32> {
 struct RefusedCall {
     error: Error,
     delivery: WriteDelivery,
+    exhausted_on: Option<ConnectionFailure>,
 }
 
 fn refused(error: Error, delivery: WriteDelivery) -> RefusedCall {
-    RefusedCall { error, delivery }
+    RefusedCall { error, delivery, exhausted_on: None }
+}
+
+fn refused_after(error: Error, delivery: WriteDelivery, failure: ConnectionFailure) -> RefusedCall {
+    RefusedCall { error, delivery, exhausted_on: Some(failure) }
+}
+
+struct GraphQlFailure {
+    error: Error,
+    exhausted_on: Option<ConnectionFailure>,
+}
+
+impl GraphQlFailure {
+    fn halves_page(&self) -> bool {
+        self.exhausted_on.is_some_and(ConnectionFailure::halves_page)
+    }
+}
+
+impl From<Error> for GraphQlFailure {
+    fn from(error: Error) -> Self {
+        Self { error, exhausted_on: None }
+    }
+}
+
+impl From<RefusedCall> for GraphQlFailure {
+    fn from(refused: RefusedCall) -> Self {
+        Self { error: refused.error, exhausted_on: refused.exhausted_on }
+    }
 }
 
 fn write_outcome_for<T>(refused: RefusedCall) -> Result<WriteOutcome<T>> {

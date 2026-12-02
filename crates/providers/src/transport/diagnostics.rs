@@ -109,6 +109,10 @@ impl ConnectionFailure {
         }
     }
 
+    pub fn halves_page(self) -> bool {
+        matches!(self, Self::Timeout | Self::ServerUnavailable)
+    }
+
     pub fn retryable(self) -> bool {
         matches!(
             self,

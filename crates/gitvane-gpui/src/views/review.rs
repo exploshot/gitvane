@@ -1169,7 +1169,7 @@ impl ReviewView {
     }
 
     fn resync_pull_requests(&mut self, repository: ProviderRepository, cx: &mut Context<Self>) {
-        let syncing = self.runtime.sync_repository_pull_requests(repository.clone());
+        let syncing = self.runtime.sync_repository_pull_requests(repository.clone(), None);
         self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(summary) => {

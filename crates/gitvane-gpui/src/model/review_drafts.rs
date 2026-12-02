@@ -3,12 +3,14 @@ use shared_errors::{Error, Result};
 use shared_types::DiffSide;
 use shared_types::provider::{ProviderRepository, ProviderReviewSubmit};
 use shared_types::review_draft_ipc::{
-    AnchorStateDto, ReviewDraftDto, ReviewDraftStateDto, ReviewDraftVerdictDto,
+    AnchorStateDto, DraftCommentDto, ReviewDraftDto, ReviewDraftStateDto, ReviewDraftVerdictDto,
 };
 
 use crate::copy;
 use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
-use crate::model::{CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, draft_anchor};
+use crate::model::{
+    CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, ThreadSlot, draft_anchor,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftBinding {
@@ -247,9 +249,10 @@ impl ReviewDrafts {
             .iter()
             .flat_map(|draft| draft.comments.iter())
             .filter(|comment| comment.path == path && comment.side == DiffSide::New)
-            .filter(|comment| line_in(range, i64::from(comment.line_end)))
-            .map(|comment| CardNote {
-                line: i64::from(comment.line_end),
+            .filter_map(|comment| Some((comment, comment_lines(comment)?.1)))
+            .filter(|(_, line)| line_in(range, i64::from(*line)))
+            .map(|(comment, line)| CardNote {
+                line: i64::from(line),
                 author: SharedString::from(copy::CONSTELLATION_NOTE_PENDING),
                 body: SharedString::from(comment.body.clone()),
             })
@@ -261,11 +264,12 @@ impl ReviewDrafts {
             .iter()
             .flat_map(|draft| draft.comments.iter())
             .map(|comment| PendingRow {
-                location: copy::review_pending_location(
-                    &comment.path,
-                    comment.line_start,
-                    comment.line_end,
-                ),
+                location: match comment_lines(comment) {
+                    Some((first, last)) => {
+                        copy::review_pending_location(&comment.path, first, last)
+                    }
+                    None => comment.path.clone(),
+                },
                 body: comment.body.clone(),
                 stale: comment.anchor_state == AnchorStateDto::Stale,
             })
@@ -560,4 +564,13 @@ impl ReviewDrafts {
 
 pub fn line_in((start, end): (u32, u32), line: i64) -> bool {
     (i64::from(start)..=i64::from(end)).contains(&line)
+}
+
+fn comment_lines(comment: &DraftCommentDto) -> Option<(u32, u32)> {
+    let anchor =
+        draft_anchor(&comment.path, comment.side, comment.line_start, comment.line_end).ok()?;
+    match anchor.slot {
+        ThreadSlot::Line { first, line, .. } => Some((first, line)),
+        ThreadSlot::File | ThreadSlot::Outdated => None,
+    }
 }

@@ -49,7 +49,7 @@ pub fn draft_editor<A: Clone + 'static>(
             .tab_navigates()
             .autofocus(true)
             .readonly(busy)
-            .invalid(editor.blocked.is_some() && !editor.buffer.is_empty()),
+            .invalid(editor.blocked.is_some() && !editor.buffer.trim().is_empty()),
         )
         .child(
             div()

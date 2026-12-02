@@ -8,7 +8,7 @@ use shared_types::{
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, StaleRemoteUrl,
 };
 
-use crate::views::{provider_comments, render_table, sanitize};
+use crate::views::{provider_comment_lines, render_table, sanitize};
 
 const STALE_REMOTE_URL_HINT: &str = "remote URL is stale";
 const SYNC_SKIPPED_HINT: &str =
@@ -92,6 +92,7 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> String {
         format!("{REVIEW_CHECKS_LABEL}\t{}", detail.checks.items.len()),
         format!("{REVIEW_STATUSES_LABEL}\t{}", detail.statuses.items.len()),
     ];
+    lines.extend(provider_comment_lines(&detail.comments.items));
     for (label, has_more) in [
         (REVIEW_FILES_LABEL, detail.files.next_cursor.is_some()),
         (REVIEW_COMMENTS_LABEL, detail.comments.next_cursor.is_some()),
@@ -105,7 +106,7 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> String {
     for diagnostic in &detail.diagnostics {
         lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(&diagnostic.message)));
     }
-    format!("{}\n{}", lines.join("\n"), provider_comments(&detail.comments.items))
+    format!("{}\n", lines.join("\n"))
 }
 
 pub fn inbox(page: &PrInboxPage) -> String {

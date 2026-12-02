@@ -338,7 +338,9 @@ async fn run_read(
                     .map(|item| views::sanitize(&item.path))
                     .collect::<Vec<_>>()
                     .join("\n"),
-                ProviderReviewPage::Comments(page) => views::provider_comments(&page.items),
+                ProviderReviewPage::Comments(page) => {
+                    views::provider_comment_lines(&page.items).join("\n")
+                }
                 ProviderReviewPage::Checks(page) | ProviderReviewPage::Statuses(page) => page
                     .items
                     .iter()

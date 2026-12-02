@@ -147,13 +147,14 @@ build-cli:
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
 	target="$${CLI_TARGET:-}"; \
 	test -n "$$target" || { echo 'build-cli: no CLI_TARGET for this host; pass CLI_TARGET explicitly' >&2; exit 1; }; \
+	build_commit=$$($(GATE_PRECOMMAND) git rev-parse HEAD || true); \
 	case "$$target" in \
 		aarch64-apple-darwin) sdk="$${MACOS_SDK:-}"; \
 			if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
 			test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-cli: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
-			set -- cli-build --source=. --macos-sdk="$$sdk" ;; \
+			set -- cli-build --source=. --macos-sdk="$$sdk" --build-commit="$$build_commit" ;; \
 		x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|x86_64-unknown-linux-musl|aarch64-unknown-linux-musl) \
-			set -- cli-build-linux --source=. --target="$$target" ;; \
+			set -- cli-build-linux --source=. --target="$$target" --build-commit="$$build_commit" ;; \
 		*) echo "build-cli: unsupported CLI_TARGET $$target" >&2; exit 1 ;; \
 	esac; \
 	$(GATE_PRECOMMAND) mkdir -p "dist/cli/$$target"; \

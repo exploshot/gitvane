@@ -2,6 +2,7 @@ pub mod agent_run_egress;
 pub mod agent_run_setup;
 pub mod agent_tooling;
 pub mod branch_integration;
+pub mod build_identity;
 pub mod ci_insights;
 pub mod cli_provider;
 pub mod conflict_agent;

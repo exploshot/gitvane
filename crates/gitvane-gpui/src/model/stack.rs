@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use gitvane_core::ci_finished::CHECK_FAILURE_STATES;
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use shared_types::agent_runtime::AgentRunId;

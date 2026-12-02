@@ -3,8 +3,10 @@ use std::future::Future;
 use std::pin::Pin;
 
 use shared_errors::Result;
-use shared_types::{PrTeamMembershipStatus, ViewerTeamsOutcome};
+use shared_types::{PrTeamMembershipStatus, ViewerTeams, ViewerTeamsOutcome};
 use store::{ProviderAccountTeamRefresh, RecordId, SqlStore, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP};
+
+use crate::provider_environment::ProviderEnvironment;
 
 pub const VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS: i64 = 900;
 const NEWER_TEAM_REFRESH_MISSING: &str = "team refresh disappeared after a newer refresh won";
@@ -70,4 +72,35 @@ pub async fn refresh_viewer_teams<T: TeamMembershipSource>(
             Ok(PrTeamMembershipStatus::Unavailable { reason })
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoredViewerTeams {
+    Known(ViewerTeams),
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionViewerTeams {
+    pub connection_id: String,
+    pub teams: StoredViewerTeams,
+}
+
+pub async fn load_stored_viewer_teams(
+    environment: &ProviderEnvironment,
+) -> Result<Vec<ConnectionViewerTeams>> {
+    let listing = environment.provider().accounts().await?;
+    let mut loaded = Vec::with_capacity(listing.accounts.len());
+    for account in listing.accounts {
+        let stored = environment
+            .store()
+            .find_provider_account_teams(RecordId::parse(&account.provider_account_id)?)
+            .await?;
+        let teams = match stored {
+            Some(teams) => StoredViewerTeams::Known(teams),
+            None => StoredViewerTeams::Unknown,
+        };
+        loaded.push(ConnectionViewerTeams { connection_id: account.connection_id, teams });
+    }
+    Ok(loaded)
 }

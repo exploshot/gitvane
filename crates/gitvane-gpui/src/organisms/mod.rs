@@ -196,7 +196,7 @@ pub use repository_commands::{
     ToolbarState, repository_toolbar_actions,
 };
 pub use repository_pull_requests::{
-    RepositoryPullRequestsHandler, RepositoryPullRequestsView, pr_facet_bar,
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, ResultsLine, pr_facet_bar,
     repository_pull_requests_panel,
 };
 pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};

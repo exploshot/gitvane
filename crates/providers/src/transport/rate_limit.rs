@@ -1,4 +1,4 @@
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use reqwest::{StatusCode, header::HeaderMap};
 use shared_errors::{Error, Result};
@@ -7,7 +7,7 @@ use crate::{
     contract::{identity::AccountScope, time::Timestamp},
     transport::{
         bounded::BoundedFifoMap,
-        diagnostics::is_secondary_rate_limit,
+        diagnostics::{CredentialSource, is_secondary_rate_limit},
         headers::{
             HeaderReading, MAX_HEADER_DIGITS as MAX_RATE_LIMIT_HEADER_DIGITS,
             RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS,
@@ -22,6 +22,7 @@ pub const MAX_RETRY_AFTER_SECONDS: u64 = 300;
 pub const MIN_RATE_LIMIT_COOLOFF_SECONDS: u64 = 60;
 pub const MAX_RATE_LIMIT_RESET_HORIZON_SECONDS: u64 = 3_600;
 pub const MAX_TRACKED_RATE_LIMIT_ACCOUNTS: usize = 64;
+pub const BACKGROUND_RESERVE_FLOOR_POINTS: u64 = 500;
 pub const MAX_RATE_LIMIT_RESOURCE_BYTES: usize = 32;
 pub const GITHUB_CORE_RESOURCE: &str = "core";
 pub const GITHUB_GRAPHQL_RESOURCE: &str = "graphql";
@@ -165,11 +166,13 @@ pub fn cool_off_seconds(
 struct RateLimitState {
     remaining: Option<u64>,
     limited_until: Option<Timestamp>,
+    reset_at: Option<i64>,
     header_faults: Vec<RateLimitHeaderFault>,
 }
 
 struct RateLimitObservation {
     remaining: Option<u64>,
+    reset_at: Option<i64>,
     limited: bool,
     cool_off: u64,
     header_faults: Vec<RateLimitHeaderFault>,
@@ -212,6 +215,23 @@ pub fn resource_header(headers: &HeaderMap) -> Option<&str> {
         return None;
     }
     std::str::from_utf8(raw).ok()
+}
+
+static PROCESS_LEDGER: OnceLock<Arc<RateLimitLedger>> = OnceLock::new();
+
+pub fn process_ledger() -> Result<&'static Arc<RateLimitLedger>> {
+    if let Some(ledger) = PROCESS_LEDGER.get() {
+        return Ok(ledger);
+    }
+    let created = Arc::new(RateLimitLedger::new()?);
+    Ok(PROCESS_LEDGER.get_or_init(|| created))
+}
+
+pub fn ledger_for(source: CredentialSource) -> Result<Arc<RateLimitLedger>> {
+    match source {
+        CredentialSource::Stored => Ok(Arc::clone(process_ledger()?)),
+        CredentialSource::Supplied => Ok(Arc::new(RateLimitLedger::new()?)),
+    }
 }
 
 fn ledger_key(scope: &AccountScope, resource: &str) -> String {
@@ -284,7 +304,12 @@ impl RateLimitLedger {
             || (status == StatusCode::FORBIDDEN && exhausted)
             || is_secondary_rate_limit(status, headers);
         let cool_off = cool_off_seconds(headers, now, &mut header_faults)?;
-        self.record(key, RateLimitObservation { remaining, limited, cool_off, header_faults }, now)
+        let reset_at = reset_at(headers, now)?;
+        self.record(
+            key,
+            RateLimitObservation { remaining, reset_at, limited, cool_off, header_faults },
+            now,
+        )
     }
 
     // see NGG-336: a body-only GitHub secondary limit gets the minimum cool-off.
@@ -312,7 +337,13 @@ impl RateLimitLedger {
         };
         self.record(
             &ledger_key(scope, resource),
-            RateLimitObservation { remaining, limited: true, cool_off, header_faults },
+            RateLimitObservation {
+                remaining,
+                reset_at: None,
+                limited: true,
+                cool_off,
+                header_faults,
+            },
             now,
         )
     }
@@ -323,7 +354,8 @@ impl RateLimitLedger {
         observation: RateLimitObservation,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
-        let RateLimitObservation { remaining, limited, cool_off, header_faults } = observation;
+        let RateLimitObservation { remaining, reset_at, limited, cool_off, header_faults } =
+            observation;
         let mut accounts = self.locked()?;
         let in_force = accounts
             .get(key)
@@ -344,6 +376,7 @@ impl RateLimitLedger {
         let state = RateLimitState {
             remaining,
             limited_until: limited_until.clone(),
+            reset_at,
             header_faults: header_faults.clone(),
         };
         if !accounts.insert_evicting_expired(key, state, |existing| existing.is_expired(now)) {
@@ -364,6 +397,22 @@ impl RateLimitLedger {
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
         self.verdict_key(&ledger_key(scope, resource), now)
+    }
+
+    pub fn reserve_reset_for(
+        &self,
+        scope: &AccountScope,
+        resource: &str,
+        now: &Timestamp,
+    ) -> Result<Option<i64>> {
+        let accounts = self.locked()?;
+        Ok(accounts
+            .get(&ledger_key(scope, resource))
+            .filter(|state| {
+                state.remaining.is_some_and(|remaining| remaining < BACKGROUND_RESERVE_FLOOR_POINTS)
+            })
+            .and_then(|state| state.reset_at)
+            .filter(|reset| *reset > now.epoch_seconds()))
     }
 
     pub fn verdict_key(&self, key: &str, now: &Timestamp) -> Result<RateLimitVerdict> {

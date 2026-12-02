@@ -940,7 +940,7 @@ pub fn restore_adapter_with_transport(
         (AdapterCredential::Token(token), _) => (ApiClient::new(bind(token)?, transport)?, None),
         (AdapterCredential::Supplied(token), _) => (
             ApiClient::new(bind(token)?, transport)?
-                .with_credential_source(CredentialSource::Supplied),
+                .with_credential_source(CredentialSource::Supplied)?,
             None,
         ),
         (AdapterCredential::Stored { credentials, .. }, None) => {

@@ -341,7 +341,7 @@ async fn the_rejected_credential_message_names_where_the_credential_came_from() 
     assert!(sources.len() > 1);
     for source in sources {
         let transport = ScriptedTransport::new(vec![status_only(StatusCode::UNAUTHORIZED)]);
-        let client = client(&scope(), transport).with_credential_source(source);
+        let client = client(&scope(), transport).with_credential_source(source).unwrap();
 
         let Err(error) = client.authenticate().await else {
             panic!("expected a provider response error");

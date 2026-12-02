@@ -68,7 +68,8 @@ use pagination::{
 use rate_limit::{
     GITHUB_CODE_SEARCH_RESOURCE, GITHUB_CORE_RESOURCE, GITHUB_GRAPHQL_RESOURCE,
     GITHUB_SEARCH_RESOURCE, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus,
-    RateLimitVerdict, RetryAdvice, bounded_reset, reset_at, resource_header, retry_advice,
+    RateLimitVerdict, RetryAdvice, bounded_reset, ledger_for, reset_at, resource_header,
+    retry_advice,
 };
 use resource::{repository_noun, resource_noun};
 
@@ -167,6 +168,7 @@ fn is_route_segment(route: &[&str], index: usize) -> bool {
 }
 const GITHUB_VALIDATION_FAILED: &str = "Validation Failed";
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
+const BACKGROUND_RESERVE_ACTIVE: &str = "the provider budget is reserved for interactive calls";
 const TRANSPORT_PROVIDER: &str = "transport";
 const OVERSIZED_RESPONSE: &str = "provider response exceeds its size limit";
 const INVALID_JSON_RESPONSE: &str = "provider response is not valid JSON";
@@ -748,6 +750,14 @@ pub enum GuardedPage {
     Unauthorized,
 }
 
+tokio::task_local! {
+    static BACKGROUND_PASS: ();
+}
+
+pub async fn run_background_pass<F: Future>(pass: F) -> F::Output {
+    BACKGROUND_PASS.scope((), pass).await
+}
+
 pub struct ApiClient {
     credential: BoundCredential,
     transport: Arc<dyn HttpTransport>,
@@ -790,7 +800,7 @@ impl ApiClient {
             credential,
             transport,
             session: None,
-            rate_limits: Arc::new(RateLimitLedger::new()?),
+            rate_limits: ledger_for(CredentialSource::Stored)?,
             clock: Arc::new(SystemClock),
             sleeper: Arc::new(TokioSleeper),
             jitter: Arc::new(SystemJitter),
@@ -801,9 +811,10 @@ impl ApiClient {
         })
     }
 
-    pub fn with_credential_source(mut self, source: CredentialSource) -> Self {
+    pub fn with_credential_source(mut self, source: CredentialSource) -> Result<Self> {
+        self.rate_limits = ledger_for(source)?;
         self.credential_source = source;
-        self
+        Ok(self)
     }
 
     // see NGG-336: seed from store records; persist `validator_records`.
@@ -1747,6 +1758,19 @@ impl ApiClient {
                 );
                 return Err(refused(error, delivery));
             }
+            let reserved_until = self
+                .background_reserve_reset(&route, &now)
+                .map_err(|error| refused(error, delivery))?;
+            if let Some(reset) = reserved_until {
+                let error = rate_limited_refusal(
+                    &provider,
+                    &operation,
+                    Some(call),
+                    BACKGROUND_RESERVE_ACTIVE.to_owned(),
+                    Some(reset),
+                );
+                return Err(refused(error, delivery));
+            }
             let request = self
                 .signed_request(&method, &url, body.as_ref(), conditional)
                 .await
@@ -1869,6 +1893,19 @@ impl ApiClient {
             .await
             .map(Some)
             .map_err(|_| invalid(GITHUB_PERMIT_CLOSED))
+    }
+
+    fn background_reserve_reset(
+        &self,
+        route: &ApiRoute<'_>,
+        now: &Timestamp,
+    ) -> Result<Option<i64>> {
+        if self.scope().instance().kind() != ProviderKind::GitHub
+            || BACKGROUND_PASS.try_with(|_| ()).is_err()
+        {
+            return Ok(None);
+        }
+        self.rate_limits.reserve_reset_for(self.scope(), route.resource(), now)
     }
 
     fn call(&self, graphql_operation: Option<&'static str>) -> SpendCall {

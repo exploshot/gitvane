@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::headers::MAX_POLL_INTERVAL_SECONDS;
+use providers::transport::run_background_pass;
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
@@ -181,9 +182,13 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                 let Some((connection, cancellation)) = connection else {
                     break;
                 };
-                let refresh_result = match queue
-                    .refresh(&provider_account_id, &connection, &emit, &cancellation)
-                    .await
+                let refresh_result = match run_background_pass(queue.refresh(
+                    &provider_account_id,
+                    &connection,
+                    &emit,
+                    &cancellation,
+                ))
+                .await
                 {
                     Ok(result) => result,
                     Err(error) => {

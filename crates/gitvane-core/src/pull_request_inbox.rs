@@ -11,6 +11,7 @@ use providers::contract::{
     time::Clock,
 };
 use providers::transport::conditional::{InboxSignalPoll, ValidatorCapture};
+use providers::transport::run_background_pass;
 use shared_errors::Error;
 use shared_types::pull_request_inbox::{
     MIN_PR_INBOX_LIST_LIMIT, PrInboxAccountPollInterval, PrInboxAccountState, PrInboxAccountStatus,
@@ -596,7 +597,8 @@ async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: Pr
         gate.reschedule_account_poll(&account.id.connection_id, claim.next_poll_at).await;
         let (poll_interval, rate_limit_reset) = match &account.source {
             Ok(source) => {
-                let polled = poll_account(store, &account.id, source, clock).await?;
+                let polled =
+                    run_background_pass(poll_account(store, &account.id, source, clock)).await?;
                 if polled.changed {
                     changed_connection_ids.push(account.id.connection_id.clone());
                 }

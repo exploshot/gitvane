@@ -1,4 +1,3 @@
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use reqwest::{Client, Request, Response, StatusCode};
@@ -6,7 +5,7 @@ use serde_json::Value;
 use shared_errors::{Error, Result};
 
 use crate::contract::time::{Clock, SystemClock};
-use crate::transport::rate_limit::{RateLimitLedger, RateLimitStatus};
+use crate::transport::rate_limit::{RateLimitStatus, process_ledger};
 
 const PROVIDER: &str = "issue tracker transport";
 const RETRY_DELAY: Duration = Duration::from_millis(500);
@@ -14,15 +13,6 @@ const RATE_LIMIT_DETAIL_PREFIX: &str = "retry after ";
 const RATE_LIMIT_DETAIL_SUFFIX: &str = " seconds";
 const RETRYABLE_STATUSES: &[StatusCode] =
     &[StatusCode::BAD_GATEWAY, StatusCode::SERVICE_UNAVAILABLE, StatusCode::GATEWAY_TIMEOUT];
-static LEDGER: OnceLock<RateLimitLedger> = OnceLock::new();
-
-fn ledger() -> Result<&'static RateLimitLedger> {
-    if let Some(ledger) = LEDGER.get() {
-        return Ok(ledger);
-    }
-    let created = RateLimitLedger::new()?;
-    Ok(LEDGER.get_or_init(|| created))
-}
 
 pub fn rate_limit_seconds(error: &Error) -> Result<Option<u64>> {
     let Error::RateLimited { detail, .. } = error else {
@@ -43,7 +33,7 @@ pub async fn send(
     key: &str,
     retryable: bool,
 ) -> Result<Response> {
-    let ledger = ledger()?;
+    let ledger = process_ledger()?;
     if let RateLimitStatus::Limited { until, retry_in_seconds, .. } =
         ledger.verdict_key(key, &SystemClock.now()?)?.status
     {

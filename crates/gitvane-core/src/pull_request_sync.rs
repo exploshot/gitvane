@@ -244,7 +244,17 @@ pub trait PullRequestPageSource: Send + Sync {
     fn incremental_passes(&self) -> Option<IncrementalSyncPasses> {
         None
     }
+
+    fn page_ingested(&self, _degraded_page_size: Option<usize>) {}
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncProgress {
+    PageIngested,
+    PageDegraded { page_size: usize },
+}
+
+pub type SyncProgressSender = tokio::sync::mpsc::UnboundedSender<SyncProgress>;
 
 #[derive(Debug, Clone, Copy)]
 pub struct IncrementalSyncPasses {
@@ -448,6 +458,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             }
         };
 
+        let degraded_page_size = page.degraded_page_size;
         let mut observations = Vec::with_capacity(page.items.len());
         for item in page.items {
             match map_observation(item) {
@@ -595,6 +606,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
         expected_revision = outcome.state.revision;
         current_checkpoint = next_checkpoint;
         page_count += 1;
+        source.page_ingested(degraded_page_size);
 
         if current_checkpoint.is_none() {
             if let Some(err) = pending_page_error {

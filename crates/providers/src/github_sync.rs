@@ -101,6 +101,7 @@ impl GithubAdapter {
             skipped,
             next,
             rate_limit: response.rate_limit,
+            degraded_page_size: response.degraded_page_size,
         }))
     }
 }

@@ -1,9 +1,10 @@
 use std::ops::Range;
 use std::time::SystemTime;
 
+use gitvane_core::pull_request_sync::SyncProgress;
 use gpui::{
-    App, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement, Styled, Window,
+    App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement, Styled, WeakEntity, Window,
 };
 use shared_errors::Result;
 use shared_types::provider::ProviderRepository;
@@ -16,7 +17,7 @@ use crate::copy;
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
 };
-use crate::jobs::retry_superseded;
+use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -386,7 +387,9 @@ impl RepositoryView {
         repository: ProviderRepository,
         cx: &mut Context<Self>,
     ) {
-        let syncing = self.runtime.sync_repository_pull_requests(repository);
+        let (syncing, progress) =
+            self.runtime.sync_repository_pull_requests_with_progress(repository);
+        self.follow_sync_progress(progress, cx);
         self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
             let resync = view.repository_pull_requests.finish_sync();
             match outcome {
@@ -415,6 +418,44 @@ impl RepositoryView {
             }
             cx.notify();
         });
+    }
+
+    fn follow_sync_progress(
+        &mut self,
+        mut progress: tokio::sync::mpsc::UnboundedReceiver<SyncProgress>,
+        cx: &mut Context<Self>,
+    ) {
+        let jobs = self.jobs.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(event) = progress.recv().await {
+                match event {
+                    SyncProgress::PageDegraded { .. } => {
+                        let retried = track(
+                            &jobs,
+                            &messages,
+                            copy::JOB_SYNC_PAGE_SMALLER_RETRY,
+                            async { Ok(()) },
+                            cx,
+                        )
+                        .await;
+                        drop(retried);
+                    }
+                    SyncProgress::PageIngested => {
+                        let Some(view) = this.upgrade() else { return };
+                        view.update(cx, |view, cx| {
+                            if view.subview == RepositorySubview::PullRequests
+                                && let Some((generation, _)) =
+                                    view.repository_pull_requests.begin_focus_reload()
+                            {
+                                view.spawn_repository_pull_requests_load(generation, false, cx);
+                            }
+                        });
+                    }
+                }
+            }
+        })
+        .detach();
     }
 
     fn create_local_pull_request(&mut self, cx: &mut Context<Self>) {

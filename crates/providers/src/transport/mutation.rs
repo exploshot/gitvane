@@ -5,9 +5,9 @@ use shared_errors::{DispatchPhase, Error, Result};
 
 use super::diagnostics::{BodyExpectation, WriteDelivery};
 use super::{
-    ApiClient, GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND, GRAPHQL_ERROR_RATE_LIMITED,
-    GRAPHQL_SEGMENT, MAX_REQUEST_BYTES, confirmed_outcome, graphql_error_category,
-    uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
+    ApiClient, AttemptPlan, GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND,
+    GRAPHQL_ERROR_RATE_LIMITED, GRAPHQL_SEGMENT, MAX_REQUEST_BYTES, confirmed_outcome,
+    graphql_error_category, uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
 };
 use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},
@@ -74,7 +74,7 @@ impl ApiClient {
         let attempted = match self
             .attempt_classified(
                 Method::POST,
-                Method::POST,
+                AttemptPlan::standard(Method::POST),
                 url.clone(),
                 Some(bytes),
                 &HeaderMap::new(),

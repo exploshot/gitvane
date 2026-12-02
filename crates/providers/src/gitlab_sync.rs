@@ -470,6 +470,7 @@ impl GitlabAdapter {
             skipped,
             next,
             rate_limit: page.rate_limit,
+            degraded_page_size: None,
         }))
     }
 }

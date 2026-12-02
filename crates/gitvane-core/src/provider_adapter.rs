@@ -48,7 +48,9 @@ use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::{DiffSide, ViewerTeamsOutcome};
 
 use crate::provider_commands::{mapped_repository, profile_scope, repository_identity};
-use crate::pull_request_sync::{self, IncrementalSyncPasses, PullRequestPageSource};
+use crate::pull_request_sync::{
+    self, IncrementalSyncPasses, PullRequestPageSource, SyncProgress, SyncProgressSender,
+};
 use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
@@ -1985,11 +1987,12 @@ struct CountingPageSource<'a, S: PullRequestPageSource> {
     inner: &'a S,
     pages_walked: AtomicUsize,
     skipped: AtomicUsize,
+    progress: Option<SyncProgressSender>,
 }
 
 impl<'a, S: PullRequestPageSource> CountingPageSource<'a, S> {
-    fn new(inner: &'a S) -> Self {
-        Self { inner, pages_walked: AtomicUsize::new(0), skipped: AtomicUsize::new(0) }
+    fn new(inner: &'a S, progress: Option<SyncProgressSender>) -> Self {
+        Self { inner, pages_walked: AtomicUsize::new(0), skipped: AtomicUsize::new(0), progress }
     }
 
     fn totals(&self) -> (usize, usize) {
@@ -2020,6 +2023,16 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, 
 
     fn incremental_passes(&self) -> Option<IncrementalSyncPasses> {
         self.inner.incremental_passes()
+    }
+
+    fn page_ingested(&self, degraded_page_size: Option<usize>) {
+        let Some(progress) = &self.progress else {
+            return;
+        };
+        if let Some(page_size) = degraded_page_size {
+            drop(progress.send(SyncProgress::PageDegraded { page_size }));
+        }
+        drop(progress.send(SyncProgress::PageIngested));
     }
 }
 
@@ -2057,10 +2070,21 @@ pub async fn sync_pull_requests_with_source<S: PullRequestPageSource, T: TeamMem
     teams: &T,
     clock: &dyn Clock,
 ) -> Result<PrSyncSummary, Error> {
+    sync_pull_requests_with_progress(store, scope, source, teams, clock, None).await
+}
+
+pub async fn sync_pull_requests_with_progress<S: PullRequestPageSource, T: TeamMembershipSource>(
+    store: &store::SqlStore,
+    scope: &store::PullRequestSyncScope,
+    source: &S,
+    teams: &T,
+    clock: &dyn Clock,
+    progress: Option<SyncProgressSender>,
+) -> Result<PrSyncSummary, Error> {
     let team_membership =
         refresh_viewer_teams(store, &scope.provider_account_id, teams, clock.unix_seconds()?)
             .await?;
-    let counting = CountingPageSource::new(source);
+    let counting = CountingPageSource::new(source, progress);
     let state = pull_request_sync::sync_pull_requests(store, scope, &counting, clock).await?;
     let (pages_walked, skipped) = counting.totals();
     Ok(sync_pull_requests_impl(scope, &state, pages_walked, skipped, team_membership))
@@ -2072,6 +2096,18 @@ pub async fn sync_pull_requests_for_adapter(
     account: &ProviderAccount,
     repository: &ProviderRepository,
     clock: &dyn Clock,
+) -> Result<PrSyncSummary, Error> {
+    sync_pull_requests_for_adapter_with_progress(store, adapter, account, repository, clock, None)
+        .await
+}
+
+pub async fn sync_pull_requests_for_adapter_with_progress(
+    store: &store::SqlStore,
+    adapter: &Adapter,
+    account: &ProviderAccount,
+    repository: &ProviderRepository,
+    clock: &dyn Clock,
+    progress: Option<SyncProgressSender>,
 ) -> Result<PrSyncSummary, Error> {
     let identity = repository_identity(adapter.scope(), repository)?;
     if !adapter.capabilities().supports(Capability::ChangeRequestSync) {
@@ -2086,7 +2122,7 @@ pub async fn sync_pull_requests_for_adapter(
         scope.provider_repository_id.clone(),
         false,
     );
-    sync_pull_requests_with_source(store, &scope, &source, &source, clock).await
+    sync_pull_requests_with_progress(store, &scope, &source, &source, clock, progress).await
 }
 
 pub async fn sync_pull_requests_for_adapter_full(
@@ -2112,7 +2148,7 @@ pub async fn sync_pull_requests_for_adapter_full(
     let team_membership =
         refresh_viewer_teams(store, &scope.provider_account_id, &source, clock.unix_seconds()?)
             .await?;
-    let counting = CountingPageSource::new(&source);
+    let counting = CountingPageSource::new(&source, None);
     let state = pull_request_sync::sync_pull_requests_full(store, &scope, &counting, clock).await?;
     let (pages_walked, skipped) = counting.totals();
     Ok(sync_pull_requests_impl(&scope, &state, pages_walked, skipped, team_membership))

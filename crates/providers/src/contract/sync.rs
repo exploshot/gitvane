@@ -354,6 +354,8 @@ pub enum PullRequestSyncCursor {
 pub const OPEN_PASS_CHECKPOINT_PREFIX: &str = "o:";
 pub const HISTORY_PASS_CHECKPOINT_PREFIX: &str = "h:";
 pub const HISTORY_SYNC_PAGE_SIZE: usize = 50;
+pub const SYNC_PAGE_SIZE_FLOOR: usize = 10;
+pub const SYNC_PAGE_SIZE_DIVISOR: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullRequestSyncPass {
@@ -475,4 +477,5 @@ pub struct PullRequestSyncPage {
     pub skipped: Vec<SkippedPullRequest>,
     pub next: Option<PullRequestSyncCursor>,
     pub rate_limit: RateLimit,
+    pub degraded_page_size: Option<usize>,
 }

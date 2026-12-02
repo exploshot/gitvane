@@ -11,12 +11,13 @@ use shared_types::{
 };
 use workspace_runtime::blocking::run_blocking;
 
-use crate::provider_adapter::{resolve_sync_scope, sync_pull_requests_for_adapter};
+use crate::provider_adapter::{resolve_sync_scope, sync_pull_requests_for_adapter_with_progress};
 use crate::provider_commands::{
     LinkedRepositoryRequest, map_linked_provider_repository_impl,
     map_provider_repository_and_cache_impl, repository_identity,
 };
 use crate::provider_environment::ProviderEnvironment;
+use crate::pull_request_sync::SyncProgressSender;
 use crate::pull_requests::list_cached_pull_requests_for_scope;
 use crate::repository_provider_links::{self, resolve_forward_link};
 
@@ -369,13 +370,22 @@ pub async fn sync_repository_pull_requests(
     environment: &ProviderEnvironment,
     repository: ProviderRepository,
 ) -> Result<PrSyncSummary> {
+    sync_repository_pull_requests_with_progress(environment, repository, None).await
+}
+
+pub async fn sync_repository_pull_requests_with_progress(
+    environment: &ProviderEnvironment,
+    repository: ProviderRepository,
+    progress: Option<SyncProgressSender>,
+) -> Result<PrSyncSummary> {
     let connection = environment.provider().connection(&repository.connection_id).await?;
-    sync_pull_requests_for_adapter(
+    sync_pull_requests_for_adapter_with_progress(
         environment.store(),
         &connection.adapter,
         &connection.account,
         &repository,
         &SystemClock,
+        progress,
     )
     .await
 }

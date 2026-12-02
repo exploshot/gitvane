@@ -14,6 +14,7 @@ use crate::{
 };
 
 pub const MAX_RETRY_ATTEMPTS: u32 = 4;
+pub const DEGRADING_FETCH_ATTEMPTS: u32 = 1;
 pub const BASE_BACKOFF: Duration = Duration::from_millis(250);
 pub const MAX_EXPONENTIAL_BACKOFF: Duration = Duration::from_secs(30);
 pub const MAX_SINGLE_WAIT: Duration = Duration::from_secs(MAX_RETRY_AFTER_SECONDS);
@@ -111,6 +112,10 @@ impl BackoffPolicy {
             exponential_ceiling: MAX_EXPONENTIAL_BACKOFF,
             total_ceiling: MAX_TOTAL_BACKOFF,
         }
+    }
+
+    pub fn single_attempt() -> Self {
+        Self { max_attempts: DEGRADING_FETCH_ATTEMPTS, ..Self::bounded() }
     }
 
     pub fn max_retries(&self) -> u32 {

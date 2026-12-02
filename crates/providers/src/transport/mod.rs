@@ -33,7 +33,7 @@ use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},
     identity::{AccountScope, ProviderKind, RemoteRepositoryId},
     inbox::checked_inbox_cursor,
-    sync::PullRequestSyncPass,
+    sync::{PullRequestSyncPass, SYNC_PAGE_SIZE_DIVISOR, SYNC_PAGE_SIZE_FLOOR},
     time::{Clock, Sleeper, SystemClock, Timestamp, TokioSleeper},
 };
 use crate::github_graphql::{
@@ -43,8 +43,8 @@ use crate::github_graphql::{
 };
 use crate::wire::invalid;
 use backoff::{
-    BackoffPolicy, MAX_CALL_DEADLINE, MAX_CALL_DEADLINE_SECONDS, RetryContext, RetryDecision,
-    RetrySchedule, RetryStop,
+    BASE_BACKOFF, BackoffPolicy, MAX_CALL_DEADLINE, MAX_CALL_DEADLINE_SECONDS, RetryContext,
+    RetryDecision, RetrySchedule, RetryStop,
 };
 use bounded::BoundedFifoMap;
 use conditional::{
@@ -262,6 +262,7 @@ pub struct GitHubSyncRequest {
     name: String,
     cursor: Option<String>,
     pass: PullRequestSyncPass,
+    page_size: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,11 +387,26 @@ impl GitHubSyncRequest {
             return Err(invalid(INVALID_NAME));
         }
         let cursor = cursor.map(checked_cursor).transpose()?;
-        Ok(Self { owner: owner.to_owned(), name: name.to_owned(), cursor, pass })
+        Ok(Self {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+            cursor,
+            pass,
+            page_size: pass.page_size(),
+        })
     }
 
     pub(crate) fn pass(&self) -> PullRequestSyncPass {
         self.pass
+    }
+
+    pub(crate) fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    pub(crate) fn halved(&self) -> Self {
+        let halved = (self.page_size / SYNC_PAGE_SIZE_DIVISOR).max(SYNC_PAGE_SIZE_FLOOR);
+        Self { page_size: halved, ..self.clone() }
     }
 
     pub(crate) fn states(&self) -> Vec<pull_request_sync_page::PullRequestState> {
@@ -464,7 +480,7 @@ impl GitHubGraphQlRequest {
 
     fn payload(&self) -> Result<Value> {
         let page_size = to_graphql_int(match self {
-            Self::Sync(request) => request.pass().page_size(),
+            Self::Sync(request) => request.page_size(),
             Self::Inbox(_) => crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE,
         })?;
         let label_size = to_graphql_int(crate::contract::sync::MAX_SYNC_LABELS)?;
@@ -589,10 +605,26 @@ impl Attempted {
     }
 }
 
+struct AttemptPlan {
+    classify: Method,
+    policy: BackoffPolicy,
+}
+
+impl AttemptPlan {
+    fn new(classify: Method, policy: BackoffPolicy) -> Self {
+        Self { classify, policy }
+    }
+
+    fn standard(classify: Method) -> Self {
+        Self::new(classify, BackoffPolicy::bounded())
+    }
+}
+
 pub struct GraphQlResponse {
     pub value: Value,
     pub rate_limit: RateLimit,
     pub headers: HeaderMap,
+    pub degraded_page_size: Option<usize>,
 }
 
 pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = TransportResult> + Send + 'a>>;
@@ -842,7 +874,7 @@ impl ApiClient {
         let attempted = self
             .attempt_classified(
                 Method::GET,
-                Method::GET,
+                AttemptPlan::standard(Method::GET),
                 url.clone(),
                 None,
                 conditional_headers,
@@ -1150,7 +1182,7 @@ impl ApiClient {
         let attempted = self
             .attempt_classified(
                 Method::GET,
-                Method::GET,
+                AttemptPlan::standard(Method::GET),
                 url.clone(),
                 None,
                 &conditional,
@@ -1436,7 +1468,26 @@ impl ApiClient {
         &self,
         request: &GitHubSyncRequest,
     ) -> Result<GraphQlResponse> {
-        self.execute_github_graphql(&GitHubGraphQlRequest::Sync(request.clone())).await
+        let mut attempt = request.clone();
+        loop {
+            let degradable = attempt.page_size() > SYNC_PAGE_SIZE_FLOOR;
+            let policy =
+                if degradable { BackoffPolicy::single_attempt() } else { BackoffPolicy::bounded() };
+            let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
+            let graphql = GitHubGraphQlRequest::Sync(attempt.clone());
+            match self.execute_graphql(url, graphql.payload()?, graphql.operation(), policy).await {
+                Ok(mut response) => {
+                    response.degraded_page_size =
+                        (attempt.page_size() < request.page_size()).then_some(attempt.page_size());
+                    return Ok(response);
+                }
+                Err(Error::Provider { .. }) if degradable => {
+                    self.sleeper.sleep(BASE_BACKOFF).await;
+                    attempt = attempt.halved();
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     // see NGG-329: closed set of read-only GraphQL queries, retried like GET.
@@ -1445,7 +1496,8 @@ impl ApiClient {
         request: &GitHubGraphQlRequest,
     ) -> Result<GraphQlResponse> {
         let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
-        self.execute_graphql(url, request.payload()?, request.operation()).await
+        self.execute_graphql(url, request.payload()?, request.operation(), BackoffPolicy::bounded())
+            .await
     }
 
     pub(crate) async fn execute_github_query<Q: ReadQuery>(
@@ -1455,7 +1507,9 @@ impl ApiClient {
         let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
         let body = Q::build_query(variables);
         let payload = serde_json::to_value(&body).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
-        let response = self.execute_graphql(url, payload, body.operation_name).await?;
+        let response = self
+            .execute_graphql(url, payload, body.operation_name, BackoffPolicy::bounded())
+            .await?;
         serde_json::from_value::<Response<Q::ResponseData>>(response.value)
             .map_err(|_| invalid(RESPONSE_NOT_DECODABLE))?
             .data
@@ -1483,7 +1537,8 @@ impl ApiClient {
                 "pageSize": crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE,
             }
         });
-        self.execute_graphql(url, payload, GITLAB_BASE_REFS_OPERATION).await
+        self.execute_graphql(url, payload, GITLAB_BASE_REFS_OPERATION, BackoffPolicy::bounded())
+            .await
     }
 
     pub(crate) async fn execute_gitlab_reviewer_states(
@@ -1508,7 +1563,8 @@ impl ApiClient {
                 "reviewerSize": crate::contract::sync::MAX_SYNC_REVIEWERS,
             }
         });
-        self.execute_graphql(url, payload, GITLAB_REVIEWERS_OPERATION).await
+        self.execute_graphql(url, payload, GITLAB_REVIEWERS_OPERATION, BackoffPolicy::bounded())
+            .await
     }
 
     async fn execute_graphql(
@@ -1516,6 +1572,7 @@ impl ApiClient {
         url: Url,
         payload: Value,
         operation: &'static str,
+        policy: BackoffPolicy,
     ) -> Result<GraphQlResponse> {
         let bytes = serde_json::to_vec(&payload).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
         if bytes.len() > MAX_REQUEST_BYTES {
@@ -1525,7 +1582,7 @@ impl ApiClient {
         let attempted = self
             .attempt_classified(
                 Method::POST,
-                Method::GET,
+                AttemptPlan::new(Method::GET, policy),
                 url,
                 Some(bytes),
                 &HeaderMap::new(),
@@ -1549,7 +1606,12 @@ impl ApiClient {
                     &self.clock.now()?,
                     || self.response_reset_at(&attempted.response.headers),
                 )?;
-                Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
+                Ok(GraphQlResponse {
+                    value,
+                    rate_limit,
+                    headers: attempted.response.headers,
+                    degraded_page_size: None,
+                })
             }
         }
     }
@@ -1587,8 +1649,8 @@ impl ApiClient {
         body: Option<Vec<u8>>,
         expectation: BodyExpectation,
     ) -> std::result::Result<Attempted, RefusedCall> {
-        let classify = method.clone();
-        self.attempt_classified(method, classify, url, body, &HeaderMap::new(), expectation).await
+        let plan = AttemptPlan::standard(method.clone());
+        self.attempt_classified(method, plan, url, body, &HeaderMap::new(), expectation).await
     }
 
     // see NGG-226: classify drives retry safety (backoff::idempotent_method);
@@ -1596,7 +1658,7 @@ impl ApiClient {
     async fn attempt_classified(
         &self,
         method: Method,
-        classify: Method,
+        plan: AttemptPlan,
         url: Url,
         body: Option<Vec<u8>>,
         conditional: &HeaderMap,
@@ -1604,7 +1666,7 @@ impl ApiClient {
     ) -> std::result::Result<Attempted, RefusedCall> {
         let validator_sent = !conditional.is_empty();
         let mut schedule =
-            RetrySchedule::new(BackoffPolicy::bounded(), self.sleeper.clone(), self.jitter.clone());
+            RetrySchedule::new(plan.policy, self.sleeper.clone(), self.jitter.clone());
         let provider = self.scope().instance().kind().label().to_string();
         let mut delivery = WriteDelivery::NeverSent;
         let route = ApiRoute::parse(self.credential.origin(), self.scope().instance().kind(), &url)
@@ -1658,7 +1720,7 @@ impl ApiClient {
                     let attempt_delivery = fault.delivery;
                     delivery = delivery.across(attempt_delivery);
                     let context = RetryContext {
-                        method: &classify,
+                        method: &plan.classify,
                         failure: fault.failure,
                         delivery: attempt_delivery,
                         advice: RetryAdvice::Absent,
@@ -1714,7 +1776,7 @@ impl ApiClient {
                 RateLimitStatus::Available { .. } => RetryAdvice::Absent,
             };
             let context = RetryContext {
-                method: &classify,
+                method: &plan.classify,
                 failure,
                 delivery: attempt_delivery,
                 advice,

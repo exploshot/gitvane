@@ -39,6 +39,7 @@ use gitvane_core::provider_commands::{
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::pull_request_sync::SyncProgress;
 use gitvane_core::remote_worktrees::remote_worktree_listing;
 use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
@@ -46,6 +47,7 @@ use gitvane_core::repository_provider_links::{
 use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
     repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
+    sync_repository_pull_requests_with_progress,
 };
 use gitvane_core::review_analysis::current_review_analysis_scope;
 use gitvane_core::review_analysis_start::{
@@ -1437,6 +1439,23 @@ impl RepositoryRuntime {
                 }
             }
         })
+    }
+
+    pub fn sync_repository_pull_requests_with_progress(
+        &self,
+        repository: ProviderRepository,
+    ) -> (RuntimeFuture<PrSyncSummary>, tokio::sync::mpsc::UnboundedReceiver<SyncProgress>) {
+        let providers = self.providers();
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let syncing = run_on(&self.handle, async move {
+            sync_repository_pull_requests_with_progress(
+                &providers?.environment,
+                repository,
+                Some(sender),
+            )
+            .await
+        });
+        (syncing, receiver)
     }
 
     pub fn sync_repository_pull_requests(

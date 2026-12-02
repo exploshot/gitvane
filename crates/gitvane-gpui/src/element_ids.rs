@@ -1937,6 +1937,8 @@ pub const REVIEW_TREE_HANDLE_ID: &str = "review-tree-handle";
 pub const REVIEW_SIDE_HANDLE_ID: &str = "review-side-handle";
 pub const REVIEW_DRAFTS_ID: &str = "review-drafts";
 pub const REVIEW_DISCARD_ID: &str = "review-discard";
+pub const REVIEW_SUBMIT_ID: &str = "review-submit";
+pub const REVIEW_PENDING_FOOTER_SELECTOR: &str = "review-pending-footer";
 pub const REVIEW_MORE_ID: &str = "review-more";
 pub const REVIEW_PREVIEW_ID: &str = "review-preview";
 pub const REVIEW_PATCH_ID: &str = "review-patch";
@@ -2052,6 +2054,9 @@ const REVIEW_GROUP_FILE_PREFIX: &str = "review-group-file-";
 pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
 const REVIEW_PENDING_EDIT_PREFIX: &str = "review-pending-edit-";
 const REVIEW_PENDING_DELETE_PREFIX: &str = "review-pending-delete-";
+const REVIEW_PENDING_FIELD_PREFIX: &str = "review-pending-field-";
+const REVIEW_PENDING_SAVE_PREFIX: &str = "review-pending-save-";
+const REVIEW_PENDING_CANCEL_PREFIX: &str = "review-pending-cancel-";
 const REVIEW_PENDING_RECOVERY_PREFIX: &str = "review-pending-recovery-";
 pub const REVIEW_THREADS_EMPTY_SELECTOR: &str = "review-threads-empty";
 pub const REVIEW_CHECKS_EMPTY_SELECTOR: &str = "review-checks-empty";
@@ -2164,6 +2169,18 @@ pub fn review_pending_edit_id(index: usize) -> SharedString {
 
 pub fn review_pending_delete_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_PENDING_DELETE_PREFIX}{index}"))
+}
+
+pub fn review_pending_field_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_PENDING_FIELD_PREFIX}{index}"))
+}
+
+pub fn review_pending_save_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_PENDING_SAVE_PREFIX}{index}"))
+}
+
+pub fn review_pending_cancel_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_PENDING_CANCEL_PREFIX}{index}"))
 }
 
 pub fn review_pending_recovery_id(index: usize) -> SharedString {

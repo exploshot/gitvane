@@ -13,7 +13,7 @@ pub enum ReviewVerdict {
 }
 
 impl ReviewVerdict {
-    pub const ALL: [Self; 3] = [Self::RequestChanges, Self::Comment, Self::Approve];
+    pub const ALL: [Self; 3] = [Self::Comment, Self::Approve, Self::RequestChanges];
 
     pub fn action(self) -> ProviderReviewAction {
         match self {

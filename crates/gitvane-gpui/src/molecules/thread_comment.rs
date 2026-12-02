@@ -25,6 +25,20 @@ pub struct ThreadFace<'a> {
     pub on_intent: Option<&'a ThreadAction>,
 }
 
+pub fn intent_button(
+    content: Div,
+    id: SharedString,
+    intent: ThreadIntent,
+    on_intent: Option<&ThreadAction>,
+) -> AnyElement {
+    match on_intent {
+        Some(action) => {
+            pressable(content, id, true, action_click(action, intent)).into_any_element()
+        }
+        None => content.into_any_element(),
+    }
+}
+
 pub fn row() -> Div {
     h_flex().h(px(theme::DIFF_ROW_HEIGHT_PX)).items_center().gap_2().px_2()
 }
@@ -107,16 +121,12 @@ impl ThreadFace<'_> {
             .child(meta_text(comment.author.clone()))
             .children(label.map(|label| badge(label, BadgeTone::Warning)))
             .child(meta_text(copy::THREAD_SHOW_COMMENT));
-        match self.on_intent {
-            Some(action) => pressable(
-                line,
-                thread_control_id(self.side_pane, self.id, index, ThreadControl::Expand),
-                true,
-                action_click(action, ThreadIntent::Expand(self.reference(index))),
-            )
-            .into_any_element(),
-            None => line.into_any_element(),
-        }
+        intent_button(
+            line,
+            thread_control_id(self.side_pane, self.id, index, ThreadControl::Expand),
+            ThreadIntent::Expand(self.reference(index)),
+            self.on_intent,
+        )
     }
 
     fn header(&self, comment: &ReviewThreadComment) -> Div {
@@ -147,16 +157,12 @@ impl ThreadFace<'_> {
         }
         let chip = reaction_chip(copy::reaction_chip(reaction, count), reacted);
         let intent = ThreadIntent::React(self.reference(index), reaction);
-        Some(match self.on_intent {
-            Some(action) if interactive => pressable(
-                chip,
-                thread_control_id(self.side_pane, self.id, index, ThreadControl::React(slot)),
-                true,
-                action_click(action, intent),
-            )
-            .into_any_element(),
-            _ => chip.into_any_element(),
-        })
+        Some(intent_button(
+            chip,
+            thread_control_id(self.side_pane, self.id, index, ThreadControl::React(slot)),
+            intent,
+            self.on_intent.filter(|_| interactive),
+        ))
     }
 
     fn reactions(&self, index: usize, comment: &ReviewThreadComment) -> Div {

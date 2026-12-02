@@ -1,11 +1,11 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{Div, div, px, rgb};
 
-use crate::atoms::{ActionHandler, action_click, diff_line, meta_text, pressable};
+use crate::atoms::{ActionHandler, diff_line, meta_text};
 use crate::copy;
 use crate::element_ids::{diff_thread_full_id, diff_thread_id};
 use crate::model::{CommentPromptKind, CommentRef, Emphasis, ThreadBlock, hunk_tail};
-use crate::molecules::thread_comment::{ThreadFace, row, thread_header};
+use crate::molecules::thread_comment::{ThreadFace, intent_button, row, thread_header};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
 use shared_types::provider::{ProviderMinimizeClassifier, ProviderReaction};
@@ -27,18 +27,6 @@ pub enum ThreadIntent {
 
 pub type ThreadAction = ActionHandler<ThreadIntent>;
 
-fn clickable(
-    content: Div,
-    id: SharedString,
-    intent: ThreadIntent,
-    on_intent: Option<&ThreadAction>,
-) -> Div {
-    match on_intent {
-        Some(action) => div().child(pressable(content, id, true, action_click(action, intent))),
-        None => content,
-    }
-}
-
 fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
     let palette = theme::palette();
     let full = (block.open && block.truncated)
@@ -47,14 +35,14 @@ fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
         .bg(rgb(palette.surface_raised))
         .border_y_1()
         .border_color(rgb(palette.border))
-        .child(clickable(
+        .child(intent_button(
             thread_header(&block.thread),
             diff_thread_id(block.id),
             ThreadIntent::Toggle(block.id),
             on_intent,
         ))
         .children(full.map(|full| {
-            clickable(
+            intent_button(
                 full,
                 diff_thread_full_id(block.id),
                 ThreadIntent::ShowFull(block.id),

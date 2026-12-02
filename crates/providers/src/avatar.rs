@@ -45,28 +45,21 @@ pub enum AvatarFetch {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AvatarHosts {
     connection_host: String,
-    github_avatar_host: Option<String>,
     avatar_hosts: Vec<String>,
 }
 
 impl AvatarHosts {
     fn of(kind: ProviderKind, connection_host: String) -> Self {
-        let github_avatar_host = match kind {
-            ProviderKind::GitHub if connection_host == GITHUB_INSTANCE_HOST => {
-                Some(GITHUB_AVATAR_HOST.to_owned())
-            }
-            ProviderKind::GitHub | ProviderKind::GitLab => None,
-        };
         let avatar_hosts = match kind {
-            ProviderKind::GitHub if github_avatar_host.is_none() => {
-                vec![format!("{GHES_AVATAR_HOST_PREFIX}{connection_host}")]
+            ProviderKind::GitHub if connection_host == GITHUB_INSTANCE_HOST => {
+                vec![GITHUB_AVATAR_HOST.to_owned()]
             }
-            ProviderKind::GitHub => vec![GITHUB_AVATAR_HOST.to_owned()],
+            ProviderKind::GitHub => vec![format!("{GHES_AVATAR_HOST_PREFIX}{connection_host}")],
             ProviderKind::GitLab => {
                 GITLAB_GRAVATAR_HOSTS.iter().map(|host| (*host).to_owned()).collect()
             }
         };
-        Self { connection_host, github_avatar_host, avatar_hosts }
+        Self { connection_host, avatar_hosts }
     }
 
     pub fn connection_host(&self) -> &str {
@@ -113,31 +106,27 @@ pub enum AvatarOrigin {
 }
 
 impl AvatarOrigin {
-    fn github_avatar_host(&self) -> Option<&str> {
-        match self {
-            Self::Permitted(hosts) => hosts.github_avatar_host.as_deref(),
-            Self::Unavailable(_) => None,
-        }
-    }
-
     pub fn is_github(&self) -> bool {
-        self.github_avatar_host().is_some()
+        match self {
+            Self::Permitted(hosts) => hosts.connection_host() == GITHUB_INSTANCE_HOST,
+            Self::Unavailable(_) => false,
+        }
     }
 
     pub fn github_login_picture(&self, login: &str) -> PictureLookup {
-        let Some(avatar_host) = self.github_avatar_host() else {
+        if !self.is_github() {
             return PictureLookup::NotGithub;
-        };
+        }
         if !valid_login(login) {
             return PictureLookup::InvalidLogin;
         }
-        PictureLookup::Url(format!("{HTTPS_SCHEME}://{avatar_host}/{login}"))
+        PictureLookup::Url(format!("{HTTPS_SCHEME}://{GITHUB_AVATAR_HOST}/{login}"))
     }
 
     pub fn github_noreply_picture(&self, email: &str) -> PictureLookup {
-        let Some(avatar_host) = self.github_avatar_host() else {
+        if !self.is_github() {
             return PictureLookup::NotGithub;
-        };
+        }
         let Some((local, domain)) = email.rsplit_once('@') else {
             return PictureLookup::NotNoreply;
         };
@@ -146,7 +135,9 @@ impl AvatarOrigin {
         }
         match local.split_once(NOREPLY_ID_SEPARATOR) {
             Some((id, _)) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) => {
-                PictureLookup::Url(format!("{HTTPS_SCHEME}://{avatar_host}/{USER_ID_SEGMENT}/{id}"))
+                PictureLookup::Url(format!(
+                    "{HTTPS_SCHEME}://{GITHUB_AVATAR_HOST}/{USER_ID_SEGMENT}/{id}"
+                ))
             }
             Some(_) => PictureLookup::InvalidLogin,
             None => self.github_login_picture(local),

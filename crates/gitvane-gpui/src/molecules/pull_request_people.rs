@@ -1,9 +1,9 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div};
+use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{TooltipExt, avatar, label_badge, status_dot};
 use crate::copy;
-use crate::element_ids::pull_request_reviewer_id;
+use crate::element_ids::{pull_request_assignee_id, pull_request_reviewer_id};
 use crate::model::{LabelView, ReviewerView, TooltipCard, initials};
 use crate::theme;
 
@@ -15,9 +15,9 @@ fn reviewer_card(reviewer: &ReviewerView) -> TooltipCard {
     }
 }
 
-fn reviewer_avatar(key: &str, reviewer: &ReviewerView) -> Stateful<Div> {
+fn reviewer_avatar(id: SharedString, reviewer: &ReviewerView) -> Stateful<Div> {
     div()
-        .id(pull_request_reviewer_id(key, reviewer.team, &reviewer.login))
+        .id(id)
         .card_hint(reviewer_card(reviewer))
         .flex()
         .flex_none()
@@ -30,13 +30,19 @@ fn reviewer_avatar(key: &str, reviewer: &ReviewerView) -> Stateful<Div> {
         .children(reviewer.state.as_ref().map(|state| status_dot(state.tone.color())))
 }
 
+pub fn assignee_stack(key: &str, assignees: &[ReviewerView]) -> Div {
+    div().flex().flex_wrap().items_center().gap_1().children(
+        assignees.iter().map(|assignee| {
+            reviewer_avatar(pull_request_assignee_id(key, &assignee.login), assignee)
+        }),
+    )
+}
+
 pub fn reviewer_stack(key: &str, reviewers: Option<&[ReviewerView]>) -> Div {
     div().flex().flex_none().items_center().gap_1().children(
-        reviewers
-            .into_iter()
-            .flatten()
-            .take(theme::REPO_PR_REVIEWER_AVATARS_MAX)
-            .map(|reviewer| reviewer_avatar(key, reviewer)),
+        reviewers.into_iter().flatten().take(theme::REPO_PR_REVIEWER_AVATARS_MAX).map(|reviewer| {
+            reviewer_avatar(pull_request_reviewer_id(key, reviewer.team, &reviewer.login), reviewer)
+        }),
     )
 }
 

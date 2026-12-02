@@ -12,7 +12,7 @@ use shared_types::pull_request_ipc::{
 use super::detail::initials;
 use super::pull_requests::{PullRequestRowView, ci_tone};
 use super::stack::{CiState, ci_state};
-use crate::atoms::BadgeTone;
+use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::messages::escape_control;
 
@@ -823,7 +823,7 @@ const QUALIFIERS: [(&str, &str); 13] = [
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Adornment {
-    Initials(String),
+    Person { initials: String, avatar: Option<AvatarSource> },
     Ci(BadgeTone),
     Square(ReviewBucket),
     Swatch(u32),
@@ -929,11 +929,27 @@ fn occurrences(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Optio
     (key != TermKey::Sort).then(|| rows.iter().filter(|row| key.matches(value, row)).count())
 }
 
+fn person_adornment(value: &str, avatar: Option<AvatarSource>) -> Adornment {
+    Adornment::Person { initials: initials(value.trim_start_matches(HANDLE_PREFIX)), avatar }
+}
+
 fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Option<Adornment> {
     match key {
-        TermKey::Author | TermKey::Assignee | TermKey::ReviewRequested | TermKey::ReviewedBy => {
-            Some(Adornment::Initials(initials(value.trim_start_matches(HANDLE_PREFIX))))
+        TermKey::Author | TermKey::ReviewRequested | TermKey::ReviewedBy => {
+            Some(person_adornment(value, None))
         }
+        TermKey::Assignee => Some(person_adornment(
+            value,
+            rows.iter()
+                .find_map(|row| {
+                    row.facts
+                        .assignees
+                        .iter()
+                        .zip(row.detail.assignees.iter().flatten())
+                        .find(|(login, _)| login.as_str() == value)
+                })
+                .and_then(|(_, assignee)| assignee.avatar.clone()),
+        )),
         TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),
         TermKey::Review => ReviewBucket::parse(value).map(Adornment::Square),
         TermKey::Label => rows
@@ -1060,6 +1076,7 @@ fn value_label(key: TermKey, value: &str) -> String {
     match (key, value) {
         (TermKey::ReviewedBy, VIEWER_ALIAS) => copy::PR_FACET_REVIEWED_BY_YOU.to_owned(),
         (TermKey::ReviewRequested, VIEWER_ALIAS) => copy::PR_FACET_AWAITING_YOUR_REVIEW.to_owned(),
+        (TermKey::Assignee, VIEWER_ALIAS) => copy::PR_FACET_ASSIGNED_TO_YOU.to_owned(),
         _ => escape_control(&value.chars().take(MAX_TOKEN_CHARS).collect::<String>()),
     }
 }

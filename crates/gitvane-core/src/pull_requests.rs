@@ -15,6 +15,17 @@ const _: () =
 
 const WINDOW_ARITHMETIC_OVERFLOW: &str = "page window calculation overflowed";
 
+const STACK_LABEL: &str = "Stack";
+
+pub fn stack_label(name: Option<&str>, position: Option<i64>) -> Option<String> {
+    match (name, position) {
+        (Some(name), Some(position)) => Some(format!("{STACK_LABEL} {name} · #{position}")),
+        (None, Some(position)) => Some(format!("{STACK_LABEL} #{position}")),
+        (Some(name), None) => Some(format!("{STACK_LABEL} {name}")),
+        (None, None) => None,
+    }
+}
+
 fn invalid_page_limit_message() -> String {
     format!(
         "page limit must be between {} and {}",

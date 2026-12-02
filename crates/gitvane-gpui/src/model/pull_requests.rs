@@ -372,6 +372,7 @@ pub struct PullRequestRowDetail {
     pub branches: Option<String>,
     pub labels: Option<Vec<LabelView>>,
     pub reviewers: Option<Vec<ReviewerView>>,
+    pub assignees: Option<Vec<ReviewerView>>,
     pub created: Option<String>,
     pub created_absolute: Option<String>,
     pub mergeability: Option<PillView>,
@@ -379,8 +380,7 @@ pub struct PullRequestRowDetail {
     pub description: Option<String>,
     pub draft: bool,
     pub failed_checks: Option<i64>,
-    pub stack_position: Option<i64>,
-    pub stack_name: Option<String>,
+    pub stack_label: Option<String>,
     pub ci: Option<RowCi>,
     pub change: Option<RowChange>,
     pub self_reviewed: bool,
@@ -569,6 +569,9 @@ pub(super) fn row_detail(
     let reviewers = display.reviewers.as_ref().map(|reviewers| {
         reviewers.iter().map(|reviewer| reviewer_view(reviewer, origin)).collect()
     });
+    let assignees = display.assignees.as_ref().map(|assignees| {
+        assignees.iter().map(|assignee| reviewer_view(assignee, origin)).collect()
+    });
     let blocked = display.draft == Some(true)
         || display.ci_rollup.as_ref().is_some_and(|rollup| is_ci_failure(rollup))
         || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
@@ -585,12 +588,15 @@ pub(super) fn row_detail(
         branches,
         labels,
         reviewers,
+        assignees,
         decision: pull_request.review_decision.map(decision_pill),
         description: display.description.clone().filter(|text| !text.trim().is_empty()),
         draft: display.draft == Some(true),
         failed_checks: display.ci_failure_count,
-        stack_position: display.stack_position,
-        stack_name: display.stack_name.clone(),
+        stack_label: gitvane_core::pull_requests::stack_label(
+            display.stack_name.as_deref(),
+            display.stack_position,
+        ),
         ci: display.ci_rollup.clone().map(|rollup| row_ci(rollup, display)),
         change: display
             .additions

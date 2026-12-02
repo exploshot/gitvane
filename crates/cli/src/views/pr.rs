@@ -36,7 +36,7 @@ const SHOW_FIELDS: [&str; 13] = [
     "Fetched at",
     "Updated at",
 ];
-const DISPLAY_FIELDS: [&str; 15] = [
+const DISPLAY_FIELDS: [&str; 16] = [
     "Draft",
     "Head branch",
     "Base branch",
@@ -51,7 +51,8 @@ const DISPLAY_FIELDS: [&str; 15] = [
     "Changed files",
     "Label colors",
     "Description",
-    "Stack position",
+    "Assignees",
+    "Stack",
 ];
 const UNAVAILABLE: &str = "unavailable";
 const NO_VALUES: &str = "none";
@@ -309,44 +310,35 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
         optional_count(display.ci_success_count),
         optional_count(display.ci_failure_count),
         optional_count(display.ci_pending_count),
-        match &display.reviewers {
-            Some(reviewers) if reviewers.is_empty() => NO_VALUES.to_owned(),
-            Some(reviewers) => reviewers
-                .iter()
-                .map(|reviewer| {
-                    let kind = match reviewer.kind {
-                        Some(PullRequestReviewerDisplayKind::User) => REVIEWER_USER,
-                        Some(PullRequestReviewerDisplayKind::Team) => REVIEWER_TEAM,
-                        None => UNAVAILABLE,
-                    };
-                    let name = format!("{kind}: {}", sanitize(&reviewer.login));
-                    match &reviewer.avatar_url {
-                        Some(url) => format!("{name} ({})", sanitize(url)),
-                        None => name,
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", "),
-            None => UNAVAILABLE.to_owned(),
-        },
+        listed(display.reviewers.as_deref(), |reviewer| {
+            let kind = match reviewer.kind {
+                Some(PullRequestReviewerDisplayKind::User) => REVIEWER_USER,
+                Some(PullRequestReviewerDisplayKind::Team) => REVIEWER_TEAM,
+                None => UNAVAILABLE,
+            };
+            with_detail(
+                format!("{kind}: {}", sanitize(&reviewer.login)),
+                reviewer.avatar_url.as_deref(),
+            )
+        }),
         optional_count(display.comment_count),
         optional_count(display.additions),
         optional_count(display.deletions),
         optional_count(display.changed_file_count),
-        match &display.labels {
-            Some(labels) if labels.is_empty() => NO_VALUES.to_owned(),
-            Some(labels) => labels
-                .iter()
-                .map(|label| match &label.color {
-                    Some(color) => format!("{} ({})", sanitize(&label.name), sanitize(color)),
-                    None => sanitize(&label.name),
-                })
-                .collect::<Vec<_>>()
-                .join(", "),
-            None => UNAVAILABLE.to_owned(),
-        },
+        listed(display.labels.as_deref(), |label| {
+            with_detail(sanitize(&label.name), label.color.as_deref())
+        }),
         available(display.description.as_deref()),
-        optional_count(display.stack_position),
+        listed(display.assignees.as_deref(), |assignee| {
+            with_detail(sanitize(&assignee.login), assignee.avatar_url.as_deref())
+        }),
+        available(
+            gitvane_core::pull_requests::stack_label(
+                display.stack_name.as_deref(),
+                display.stack_position,
+            )
+            .as_deref(),
+        ),
     ];
     SHOW_FIELDS
         .iter()
@@ -354,6 +346,21 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
         .chain(DISPLAY_FIELDS.iter().zip(display_values))
         .map(|(field, value)| format!("{field}: {value}\n"))
         .collect()
+}
+
+fn with_detail(name: String, detail: Option<&str>) -> String {
+    match detail {
+        Some(detail) => format!("{name} ({})", sanitize(detail)),
+        None => name,
+    }
+}
+
+fn listed<T>(items: Option<&[T]>, render: impl Fn(&T) -> String) -> String {
+    match items {
+        Some([]) => NO_VALUES.to_owned(),
+        Some(items) => items.iter().map(render).collect::<Vec<_>>().join(", "),
+        None => UNAVAILABLE.to_owned(),
+    }
 }
 
 fn available(value: Option<&str>) -> String {

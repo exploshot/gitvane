@@ -103,13 +103,12 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
     );
     items
         .extend(row.detail.comments.clone().map(|comments| meta_text(comments).into_any_element()));
-    items.extend(row.detail.stack_position.map(|position| {
-        badge(
-            copy::repo_pr_stack_badge(row.detail.stack_name.as_deref(), position),
-            BadgeTone::Accent,
-        )
-        .into_any_element()
-    }));
+    items.extend(
+        row.detail
+            .stack_label
+            .clone()
+            .map(|label| badge(label, BadgeTone::Accent).into_any_element()),
+    );
     items
 }
 

@@ -116,8 +116,8 @@ pub fn review_branches(source: &str, target: &str) -> String {
     format!("{source} \u{2192} {target}")
 }
 
-pub fn review_base(short: &str) -> String {
-    format!("@{short}")
+pub fn review_base(branch: &str, short: &str) -> String {
+    format!("{branch} @{short}")
 }
 
 pub fn review_status_counts(

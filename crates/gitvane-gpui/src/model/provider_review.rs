@@ -38,7 +38,7 @@ use crate::model::review_drafts::line_in;
 use crate::model::review_timeline::{
     TimelineEntry, ci_finished_entry, timeline_entries, timeline_rows,
 };
-use crate::model::times::{epoch_seconds, relative_short};
+use crate::model::times::{MILLIS_PER_SECOND, absolute_label, epoch_seconds, relative_short};
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
@@ -405,7 +405,7 @@ pub struct ProviderReviewModel {
     copied_branch: Option<CopiedBranch>,
     branch_copies: u64,
     description_expanded: bool,
-    description_long: bool,
+    description_overflows: bool,
     fetched_at: i64,
 }
 
@@ -460,7 +460,7 @@ impl ProviderReviewModel {
             copied_branch: None,
             branch_copies: 0,
             description_expanded: false,
-            description_long: false,
+            description_overflows: false,
             fetched_at: epoch_seconds(SystemTime::now()),
         }
     }
@@ -495,6 +495,10 @@ impl ProviderReviewModel {
 
     pub fn set_side_tab(&mut self, tab: ReviewSideTab) {
         self.side_tab = tab;
+    }
+
+    pub fn set_description_overflow(&mut self, overflows: bool) {
+        self.description_overflows = overflows;
     }
 
     pub fn toggle_description(&mut self) {
@@ -1082,7 +1086,7 @@ impl ProviderReviewModel {
         self.files_cursor = detail.files.next_cursor.clone();
         self.files = detail.files.items;
         self.offered = detail.actions;
-        self.description_long = is_long_description(&detail.request.body);
+        self.description_overflows = false;
         self.request = Some(detail.request);
         self.timeline.clear();
         self.timeline_commit_count = None;
@@ -1200,7 +1204,9 @@ impl ProviderReviewModel {
             ),
             base_short: request.base_oid.as_deref().map(short_oid),
             fetched: relative_short(self.fetched_at, epoch_seconds(SystemTime::now())),
-            description_long: self.description_long,
+            description_overflows: self.description_overflows,
+            fetched_absolute: absolute_label(self.fetched_at.saturating_mul(MILLIS_PER_SECOND)),
+            line_totals: self.line_totals(),
             description_expanded: self.description_expanded,
             copied_branch: self.copied_branch.map(|copied| copied.side),
             summary: self.target.summary.clone(),
@@ -1229,15 +1235,12 @@ pub struct ReviewHeader {
     pub timeline: Vec<TimelineRow>,
     pub base_short: Option<String>,
     pub fetched: String,
-    pub description_long: bool,
+    pub description_overflows: bool,
+    pub fetched_absolute: Option<String>,
+    pub line_totals: LineCounts,
     pub description_expanded: bool,
     pub copied_branch: Option<BranchSide>,
     pub summary: Option<Arc<ReviewSummary>>,
-}
-
-fn is_long_description(body: &str) -> bool {
-    body.lines().count() > theme::REVIEW_DESCRIPTION_LONG_LINES
-        || body.chars().count() > theme::REVIEW_DESCRIPTION_LONG_CHARS
 }
 
 fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {

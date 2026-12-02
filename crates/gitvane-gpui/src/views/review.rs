@@ -2084,6 +2084,9 @@ impl ReviewView {
                 }
             }
             ReviewAction::ToggleDescription => self.model.toggle_description(),
+            ReviewAction::DescriptionOverflow(overflows) => {
+                self.model.set_description_overflow(overflows)
+            }
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
             ReviewAction::TypeBody(body) => self.type_body(body),
             ReviewAction::Thread(intent) => self.thread_intent(intent, cx),

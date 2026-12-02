@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{
@@ -99,6 +100,7 @@ pub struct ReviewView {
     tree: SplitLayout,
     side: SplitLayout,
     drag: Option<SplitDrag>,
+    autoscroll_at: Option<Instant>,
     loading: bool,
     linked: Option<LinkedRepository>,
     credential_pending: bool,
@@ -155,6 +157,7 @@ impl ReviewView {
             tree: SplitLayout::new(SplitSide::ReviewTree),
             side: SplitLayout::new(SplitSide::ReviewSide),
             drag: None,
+            autoscroll_at: None,
             loading: false,
             linked: None,
             credential_pending: false,
@@ -1880,20 +1883,27 @@ impl ReviewView {
     }
 
     fn end_gesture(&mut self, cx: &mut Context<Self>) {
+        self.autoscroll_at = None;
         self.model.diff_mut().abandon_range();
         cx.notify();
     }
 
-    fn autoscroll_range(&self, position: Point<Pixels>) -> bool {
+    fn autoscroll_range(&mut self, position: Point<Pixels>) -> bool {
         let viewport = f32::from(self.scroll.bounds().size.height);
         let from_top = f32::from(position.y - self.scroll.bounds().origin.y);
-        let step = if from_top < theme::DIFF_AUTOSCROLL_EDGE_PX {
-            theme::DIFF_AUTOSCROLL_STEP_PX
+        let direction = if from_top < theme::DIFF_AUTOSCROLL_EDGE_PX {
+            1.0
         } else if from_top > viewport - theme::DIFF_AUTOSCROLL_EDGE_PX {
-            -theme::DIFF_AUTOSCROLL_STEP_PX
+            -1.0
         } else {
+            self.autoscroll_at = None;
             return false;
         };
+        let now = Instant::now();
+        let elapsed = self.autoscroll_at.replace(now).map_or(0.0, |last| {
+            now.duration_since(last).as_secs_f32().min(theme::DIFF_AUTOSCROLL_MAX_FRAME_SECONDS)
+        });
+        let step = direction * theme::DIFF_AUTOSCROLL_PX_PER_SECOND * elapsed;
         let deepest =
             self.model.diff().row_heights(flow_width_px(&self.scroll)).deepest_offset(viewport);
         let offset = self.scroll.offset();
@@ -1904,6 +1914,7 @@ impl ReviewView {
 
     fn finish_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if self.model.diff().range_held() {
+            self.autoscroll_at = None;
             let row = self.range_row_at(position);
             let target = self.model.diff_mut().finish_range_at_row(row);
             self.model.diff_mut().abandon_range();
@@ -1926,12 +1937,6 @@ impl ReviewView {
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
                         released.update(cx, |view, cx| view.finish_pointer(event.position, cx));
-                    }
-                });
-                let interrupted = entity.clone();
-                window.on_key_event(move |_: &KeyDownEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Bubble {
-                        interrupted.update(cx, |view, cx| view.end_gesture(cx));
                     }
                 });
                 let ticked = entity;
@@ -2527,11 +2532,16 @@ impl Render for ReviewView {
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|this, _: &MouseUpEvent, _, cx| {
+            cx.listener(|this, event: &MouseUpEvent, _, cx| {
                 this.drag = None;
-                cx.notify()
+                this.finish_pointer(event.position, cx);
             }),
         )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == KEY_ESCAPE && this.model.diff().range_held() {
+                this.end_gesture(cx);
+            }
+        }))
         .children(self.model.diff().range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)

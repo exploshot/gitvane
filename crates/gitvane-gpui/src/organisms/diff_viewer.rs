@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, Hsla, KeyDownEvent, MouseButton, ScrollHandle, SharedString,
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, ScrollHandle, SharedString,
     Stateful, Window, div, px, rgb,
 };
 use shared_types::{DiffLineOrigin, DiffSide};
@@ -11,8 +11,8 @@ use shared_types::{DiffLineOrigin, DiffSide};
 use crate::atoms::{
     ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, TokenHover,
     TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px, flow_window,
-    focus_ring, icon_button, jump_to_row, muted_text, pressable, scrolled_rows, secondary_button,
-    text_input, virtual_list,
+    focus_ring, icon_button, jump_to_row, line_background, muted_text, pressable, scrolled_rows,
+    secondary_button, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -221,33 +221,12 @@ fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> 
     })
 }
 
-fn range_wash() -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .bg(Hsla::from(theme::palette().accent_bg.rgba()).opacity(theme::DIFF_RANGE_WASH_OPACITY))
-}
-
-fn selectable(
-    body: Div,
-    view: &DiffLineView,
-    cell: Option<DiffSide>,
-    props: &DiffViewer,
-) -> AnyElement {
+fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement {
     let Some(anchor) = view.anchor else {
         return body.into_any_element();
     };
     if let Some(action) = props.range_action {
-        let washed = props.model.range_marked(view, cell);
-        return ranged(
-            body.relative().when(washed, |body| body.child(range_wash())),
-            anchor,
-            action,
-        )
-        .into_any_element();
+        return ranged(body, anchor, action).into_any_element();
     }
     match props.line_action {
         Some(action) => {
@@ -324,7 +303,9 @@ fn body_line(
     props: &DiffViewer,
 ) -> Div {
     let cell = split_old.map(split_cell);
+    let in_range = props.model.range_marked(view, cell);
     let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor))
+        || in_range
         || props.model.draft_marked(view, cell);
     let decoration = props.dependencies.and_then(|lens| {
         Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
@@ -338,6 +319,9 @@ fn body_line(
         decoration,
         line_flow(props),
     )
+    .when(in_range, |row| {
+        row.bg(rgb(theme::composite(line_background(origin), theme::palette().range_bg)))
+    })
     .children(agent_marker(view, split_old, props));
     match active_blame(props).filter(|_| split_old != Some(true)) {
         Some(tools) => gutter_row(blame_gutter(view, tools), content)
@@ -355,13 +339,7 @@ fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
         other => Some(other),
     };
     let tokens = if old { Vec::new() } else { line_tokens(view, props) };
-    let cell = split_cell(old);
-    selectable(
-        body_line(view, &[number], origin, &tokens, Some(old), props),
-        view,
-        Some(cell),
-        props,
-    )
+    selectable(body_line(view, &[number], origin, &tokens, Some(old), props), view, props)
 }
 
 fn side(view: &Option<DiffLineView>, old: bool, props: &DiffViewer) -> AnyElement {
@@ -395,7 +373,6 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             selectable(
                 body_line(body, &numbers, Some(body.origin), &tokens, None, props),
                 body,
-                None,
                 props,
             )
         }

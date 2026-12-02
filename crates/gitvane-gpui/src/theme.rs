@@ -109,6 +109,7 @@ pub struct Palette {
     pub accent: u32,
     pub accent_bg: Tint,
     pub found_bg: Tint,
+    pub range_bg: Tint,
     pub ansi_red: u32,
     pub ansi_green: u32,
     pub ansi_yellow: u32,
@@ -138,6 +139,7 @@ const REF_ACCENT_EDGE_PERCENT: u32 = 35;
 const PILL_TINT_PERCENT: u32 = 12;
 const FOUND_ROW_TINT_PERCENT: u32 = 18;
 const ROW_DIVIDER_PERCENT: u32 = 45;
+const RANGE_TINT_PERCENT: u32 = 30;
 const DARK_ACCENT_BG_PERCENT: u32 = 8;
 const LIGHT_ACCENT_BG_PERCENT: u32 = 10;
 
@@ -211,6 +213,7 @@ const DARK: Palette = Palette {
     accent: DARK_VIOLET.color,
     accent_bg: DARK_VIOLET.background,
     found_bg: tint(DARK_AMBER, FOUND_ROW_TINT_PERCENT),
+    range_bg: tint(DARK_VIOLET.color, RANGE_TINT_PERCENT),
     ansi_red: DARK_ANSI_RED,
     ansi_green: 0x56d364,
     ansi_yellow: DARK_AMBER,
@@ -278,6 +281,7 @@ const LIGHT: Palette = Palette {
     accent: LIGHT_VIOLET.color,
     accent_bg: LIGHT_VIOLET.background,
     found_bg: tint(LIGHT_WARNING_TEXT, FOUND_ROW_TINT_PERCENT),
+    range_bg: tint(LIGHT_VIOLET.color, RANGE_TINT_PERCENT),
     ansi_red: LIGHT_DANGER_TEXT,
     ansi_green: LIGHT_SUCCESS_TEXT,
     ansi_yellow: LIGHT_WARNING_TEXT,
@@ -341,6 +345,7 @@ fn with_accent(base: Palette, accent: AppearanceAccent) -> Palette {
     Palette {
         accent: tone.color,
         accent_bg: tone.background,
+        range_bg: tint(tone.color, RANGE_TINT_PERCENT),
         ref_accent: tint(tone.color, REF_ACCENT_PERCENT),
         ref_accent_edge: tint(tone.color, REF_ACCENT_EDGE_PERCENT),
         ..base
@@ -861,8 +866,8 @@ pub const CONTENT_HASH_LEN: usize = 12;
 pub const GRAPH_MENU_WIDTH_PX: f32 = 360.0;
 pub const DIFF_ROW_HEIGHT_PX: f32 = ROW_H_DENSE_PX;
 pub const DIFF_AUTOSCROLL_EDGE_PX: f32 = 24.0;
-pub const DIFF_AUTOSCROLL_STEP_PX: f32 = 8.0;
-pub const DIFF_RANGE_WASH_OPACITY: f32 = 0.35;
+pub const DIFF_AUTOSCROLL_PX_PER_SECOND: f32 = 480.0;
+pub const DIFF_AUTOSCROLL_MAX_FRAME_SECONDS: f32 = 0.05;
 pub const DIFF_FONT_PX: f32 = TYPE_MONO_PX;
 pub const DIFF_GUTTER_WIDTH_PX: f32 = 56.0;
 pub const DIFF_GUTTER_PADDING_PX: f32 = 6.0;

@@ -485,6 +485,27 @@ impl Adapter {
         }
     }
 
+    pub async fn pull_request_events(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<shared_types::provider::ProviderPullRequestTimeline, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                let events = adapter.pull_request_events(repository, number).await?;
+                Ok(shared_types::provider::ProviderPullRequestTimeline {
+                    commit_count: None,
+                    events,
+                })
+            }
+            Self::GitLab(adapter) => {
+                let events = adapter.pull_request_events(repository, number).await?;
+                let commit_count = adapter.commit_count(repository, number).await?;
+                Ok(shared_types::provider::ProviderPullRequestTimeline { commit_count, events })
+            }
+        }
+    }
+
     pub async fn review_decision(
         &self,
         repository: &identity::RepositoryIdentity,

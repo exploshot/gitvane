@@ -63,6 +63,7 @@ mod message_card;
 mod messages_trigger;
 mod mode_pill;
 mod multiplan_row;
+mod name_prompt;
 mod option_row;
 mod overflow_menu;
 mod ownership_panel;
@@ -96,6 +97,7 @@ mod stat_tile;
 mod suggestion_block;
 mod switcher;
 mod thread_comment;
+mod timeline_list;
 mod timeline_row;
 mod titled_section;
 mod toast_card;
@@ -197,6 +199,7 @@ pub use message_card::{
 pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;
 pub use multiplan_row::{multiplan_queue_row, step_circle};
+pub use name_prompt::{NamePromptIds, name_prompt};
 pub use option_row::{muted_row, option_row, recovery_row};
 pub use overflow_menu::{OverflowItem, OverflowMenu, overflow_menu};
 pub use ownership_panel::{ownership_panel, ownership_section};
@@ -244,6 +247,7 @@ pub use switcher::{
     switcher_button, switcher_dropdown, switcher_item_id,
 };
 pub use thread_comment::{ThreadFace, thread_header};
+pub use timeline_list::timeline_list;
 pub use timeline_row::timeline_rows;
 pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};

@@ -2,18 +2,20 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusWire, TooltipExt, action_click, button, edit_action, mono_text,
-    muted_text, pressable, scrolled_rows, secondary_button, section_title, status_dot, text_action,
-    text_input, virtual_list,
+    ActionHandler, ButtonKind, FocusWire, TooltipExt, action_click, button, count_badge,
+    edit_action, mono_text, muted_text, pressable, scrolled_rows, secondary_button, section_title,
+    status_dot, tab_pill, text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_BROWSER_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
     REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
     REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
-    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_RESULTS_SELECTOR, REPO_PR_SHOW_ALL_ID,
-    REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_density_id,
-    repo_pr_facet_id, repo_pr_facet_option_id, repo_pr_state_id,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_RESULTS_SELECTOR,
+    REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, REPO_PR_VIEW_NAME_ID,
+    REPO_PR_VIEW_NAMING_CANCEL_ID, REPO_PR_VIEW_NAMING_SELECTOR, REPO_PR_VIEW_NAMING_SUBMIT_ID,
+    REPO_PR_VIEW_SAVE_ID, local_pull_request_row_id, repo_pr_density_id, repo_pr_facet_id,
+    repo_pr_facet_option_id, repo_pr_state_id, repo_pr_view_id, repo_pr_view_remove_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -22,9 +24,9 @@ use crate::model::{
     RepositoryPullRequestsModel, SyncIndicator, open_only_query, updated_ago,
 };
 use crate::molecules::{
-    FacetDropdown, FacetOptionItem, PullRequestRowOptions, SelectState, adornment_element,
-    empty_state, facet_dropdown, filter_tabs, labeled_input, panel_frame, pull_request_row,
-    select_row,
+    FacetDropdown, FacetOptionItem, NamePromptIds, PullRequestRowOptions, SelectState,
+    adornment_element, empty_state, facet_dropdown, filter_tabs, labeled_input, name_prompt,
+    panel_frame, pull_request_row, select_row,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
@@ -269,23 +271,6 @@ fn results_bar(
         )))
 }
 
-fn show_all_states(
-    filter: &PullRequestFilter,
-    on_action: &RepositoryPullRequestsHandler,
-) -> Option<impl IntoElement> {
-    (filter.state != PullRequestStateFilter::All).then(|| {
-        text_action(
-            REPO_PR_SHOW_ALL_ID,
-            copy::REPO_PR_SHOW_ALL_STATES,
-            true,
-            action_click(
-                on_action,
-                RepositoryPullRequestsAction::SetStateFilter(PullRequestStateFilter::All),
-            ),
-        )
-    })
-}
-
 fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
     empty_state(copy::REPO_PR_NO_MATCH, None, REPO_PR_NOTICE_SELECTOR)
         .children(
@@ -309,8 +294,7 @@ fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHa
                         on_action,
                         RepositoryPullRequestsAction::SetQuery(open_only_query()),
                     ),
-                ))
-                .children(show_all_states(filter, on_action)),
+                )),
         )
 }
 
@@ -335,7 +319,6 @@ fn linked(
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
                 .child(muted_text(SharedString::from(filter.state.empty_detail())))
-                .children(show_all_states(filter, on_action))
                 .into_any_element()
         } else if visible.is_empty() {
             filtered_out(filter, on_action).into_any_element()
@@ -446,6 +429,67 @@ pub fn repository_pull_requests_panel(
             Some(body) => body_content(body, view, search, on_action),
             None => unloaded(view.filter, search, on_action),
         })
+}
+
+pub fn pr_view_bar(
+    model: &RepositoryPullRequestsModel,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
+    let bar = h_flex().flex_wrap().items_center().gap_2().children(
+        model.view_chips().into_iter().enumerate().map(|(index, chip)| {
+            let select = action_click(
+                on_action,
+                RepositoryPullRequestsAction::SelectView(chip.query, chip.scope),
+            );
+            let label = div()
+                .flex()
+                .gap_1()
+                .text_xs()
+                .child(SharedString::from(chip.name))
+                .children(chip.count.map(count_badge));
+            let remove = chip.id.map(|id| {
+                text_action(
+                    repo_pr_view_remove_id(index),
+                    copy::PR_VIEW_REMOVE,
+                    true,
+                    action_click(on_action, RepositoryPullRequestsAction::RemoveView(id)),
+                )
+            });
+            h_flex()
+                .gap_1()
+                .child(pressable(
+                    tab_pill(label, chip.active),
+                    repo_pr_view_id(index),
+                    true,
+                    select,
+                ))
+                .children(remove)
+        }),
+    );
+    let save = text_action(
+        REPO_PR_VIEW_SAVE_ID,
+        copy::PR_VIEW_SAVE,
+        true,
+        action_click(on_action, RepositoryPullRequestsAction::StartViewNaming),
+    );
+    let prompt = model.view_naming().map(|text| {
+        name_prompt(
+            NamePromptIds {
+                selector: REPO_PR_VIEW_NAMING_SELECTOR,
+                input: REPO_PR_VIEW_NAME_ID,
+                submit: REPO_PR_VIEW_NAMING_SUBMIT_ID,
+                cancel: REPO_PR_VIEW_NAMING_CANCEL_ID,
+            },
+            text,
+            on_action,
+            RepositoryPullRequestsAction::EditViewName,
+            (
+                RepositoryPullRequestsAction::SubmitViewName,
+                RepositoryPullRequestsAction::CancelViewName,
+            ),
+        )
+    });
+    v_flex().gap_2().child(bar.child(save)).children(prompt)
 }
 
 pub fn pr_facet_bar(

@@ -1393,6 +1393,14 @@ pub fn repo_pr_state_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_STATE_PREFIX}{index}"))
 }
 
+pub fn repo_pr_view_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_VIEW_PREFIX}{index}"))
+}
+
+pub fn repo_pr_view_remove_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_VIEW_REMOVE_PREFIX}{index}"))
+}
+
 pub fn repo_pr_density_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_DENSITY_PREFIX}{index}"))
 }
@@ -1937,6 +1945,8 @@ pub const REVIEW_TREE_HANDLE_ID: &str = "review-tree-handle";
 pub const REVIEW_SIDE_HANDLE_ID: &str = "review-side-handle";
 pub const REVIEW_DRAFTS_ID: &str = "review-drafts";
 pub const REVIEW_DISCARD_ID: &str = "review-discard";
+pub const REVIEW_SUBMIT_ID: &str = "review-submit";
+pub const REVIEW_PENDING_FOOTER_SELECTOR: &str = "review-pending-footer";
 pub const REVIEW_MORE_ID: &str = "review-more";
 pub const REVIEW_PREVIEW_ID: &str = "review-preview";
 pub const REVIEW_PATCH_ID: &str = "review-patch";
@@ -2010,6 +2020,12 @@ pub fn review_directory_id(path: &str) -> SharedString {
 pub const REVIEW_DESCRIPTION_ID: &str = "review-description";
 pub const REVIEW_DESCRIPTION_TOGGLE_ID: &str = "review-description-toggle";
 pub const REVIEW_DESCRIPTION_EMPTY_SELECTOR: &str = "review-description-empty";
+const REVIEW_TIMELINE_ROW_PREFIX: &str = "review-timeline-row-";
+
+pub fn review_timeline_row_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_TIMELINE_ROW_PREFIX}{index}"))
+}
+
 pub const REVIEW_DETAILS_SELECTOR: &str = "review-details";
 pub const REVIEW_DETAILS_MERGEABILITY_ID: &str = "review-details-mergeability";
 pub const REVIEW_TREE_LIST_ID: &str = "review-tree-list";
@@ -2046,6 +2062,9 @@ const REVIEW_GROUP_FILE_PREFIX: &str = "review-group-file-";
 pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
 const REVIEW_PENDING_EDIT_PREFIX: &str = "review-pending-edit-";
 const REVIEW_PENDING_DELETE_PREFIX: &str = "review-pending-delete-";
+const REVIEW_PENDING_FIELD_PREFIX: &str = "review-pending-field-";
+const REVIEW_PENDING_SAVE_PREFIX: &str = "review-pending-save-";
+const REVIEW_PENDING_CANCEL_PREFIX: &str = "review-pending-cancel-";
 const REVIEW_PENDING_RECOVERY_PREFIX: &str = "review-pending-recovery-";
 pub const REVIEW_THREADS_EMPTY_SELECTOR: &str = "review-threads-empty";
 pub const REVIEW_CHECKS_EMPTY_SELECTOR: &str = "review-checks-empty";
@@ -2160,6 +2179,18 @@ pub fn review_pending_delete_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_PENDING_DELETE_PREFIX}{index}"))
 }
 
+pub fn review_pending_field_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_PENDING_FIELD_PREFIX}{index}"))
+}
+
+pub fn review_pending_save_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_PENDING_SAVE_PREFIX}{index}"))
+}
+
+pub fn review_pending_cancel_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_PENDING_CANCEL_PREFIX}{index}"))
+}
+
 pub fn review_pending_recovery_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_PENDING_RECOVERY_PREFIX}{index}"))
 }
@@ -2233,7 +2264,13 @@ pub const REPO_PR_SHOW_OPEN_ONLY_ID: &str = "repo-pr-show-open-only";
 const REPO_PR_QUERY_SUGGESTION_PREFIX: &str = "repo-pr-query-suggestion-";
 pub const REPO_PR_FACET_FILTER_ID: &str = "repo-pr-facet-filter";
 const REPO_PR_FACET_PREFIX: &str = "repo-pr-facet-";
-pub const REPO_PR_SHOW_ALL_ID: &str = "repo-pr-show-all";
+const REPO_PR_VIEW_PREFIX: &str = "repo-pr-view-";
+const REPO_PR_VIEW_REMOVE_PREFIX: &str = "repo-pr-view-remove-";
+pub const REPO_PR_VIEW_SAVE_ID: &str = "repo-pr-view-save";
+pub const REPO_PR_VIEW_NAMING_SELECTOR: &str = "repo-pr-view-naming";
+pub const REPO_PR_VIEW_NAME_ID: &str = "repo-pr-view-name";
+pub const REPO_PR_VIEW_NAMING_SUBMIT_ID: &str = "repo-pr-view-naming-submit";
+pub const REPO_PR_VIEW_NAMING_CANCEL_ID: &str = "repo-pr-view-naming-cancel";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";
 pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
 pub const REPO_PR_LOCAL_BASE_ID: &str = "repo-pr-local-base";

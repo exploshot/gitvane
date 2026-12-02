@@ -14,6 +14,7 @@ use crate::github_review_comment::{
 pub(crate) trait ReadQuery: GraphQLQuery {}
 
 impl ReadQuery for PullRequestHoverReview {}
+impl ReadQuery for PullRequestTimeline {}
 impl ReadQuery for PullRequestSyncPage {}
 impl ReadQuery for PullRequestInboxPage {}
 impl ReadQuery for PullRequestReviewThreads {}
@@ -124,6 +125,13 @@ pub(crate) struct DismissPullRequestReview;
     query_path = "graphql/github/pull_request_hover_review.graphql"
 )]
 pub(crate) struct PullRequestHoverReview;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/pull_request_timeline.graphql"
+)]
+pub(crate) struct PullRequestTimeline;
 
 #[derive(GraphQLQuery)]
 #[graphql(

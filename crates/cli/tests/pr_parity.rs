@@ -160,6 +160,7 @@ impl ProviderCommandConnection for BrowseConnection {
                 head_oid: START_OID.to_owned(),
                 base_oid: None,
                 changed_files: None,
+                commit_count: None,
                 web_url: "https://evil.example.invalid/redirect".to_owned(),
                 created_at: timestamp.clone(),
                 updated_at: timestamp,
@@ -173,6 +174,14 @@ impl ProviderCommandConnection for BrowseConnection {
         _: &'a RepositoryIdentity,
         _: u64,
     ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> {
+        unused()
+    }
+
+    fn pull_request_events<'a>(
+        &'a self,
+        _: &'a RepositoryIdentity,
+        _: u64,
+    ) -> ProviderFuture<'a, shared_types::provider::ProviderPullRequestTimeline> {
         unused()
     }
 

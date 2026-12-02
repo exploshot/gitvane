@@ -107,6 +107,7 @@ fn request() -> ChangeRequest {
         head_oid: HEAD.to_string(),
         base_oid: None,
         changed_files: None,
+        commit_count: None,
         web_url: "https://github.com/example/repo/pull/17".to_string(),
         created_at: time.clone(),
         updated_at: time,

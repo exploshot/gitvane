@@ -1,9 +1,6 @@
 pub const REPO_PR_OPEN: &str = "Pull requests";
 pub const REPO_PR_OPEN_BROWSER: &str = "Open in browser";
 pub const REPO_PR_EMPTY: &str = "No pull requests match this filter.";
-pub const REPO_PR_SHOW_ALL_STATES: &str = "Show all states";
-pub const REPO_PR_EMPTY_ALL: &str =
-    "No pull requests are cached. Sync this repository to load them.";
 pub const REPO_PR_LOCAL_TITLE: &str = "Local pull requests";
 pub const REPO_PR_LOCAL_EMPTY: &str = "No local pull requests yet.";
 pub const REPO_PR_LOCAL_OPEN: &str = "Open";
@@ -109,12 +106,9 @@ pub const PR_QUERY_DESC_HEAD: &str = "Source branch";
 pub const PR_QUERY_DESC_STACK: &str = "Member of a PR stack";
 pub const PR_QUERY_DESC_SORT: &str = "Sort order";
 pub const REPO_PR_STATE_OPEN: &str = "Open";
-pub const REPO_PR_STATE_REVIEW_REQUESTED: &str = "Review requested";
-pub const REPO_PR_STATE_MINE: &str = "Mine";
 pub const REPO_PR_STATE_CLOSED: &str = "Closed";
 pub const REPO_PR_STATE_MERGED: &str = "Merged";
 pub const REPO_PR_STATE_LOCKED: &str = "Locked";
-pub const REPO_PR_STATE_ALL: &str = "All";
 pub const REPO_PR_NO_MATCH: &str = "No pull requests match";
 pub const REPO_PR_CLEAR_FILTERS: &str = "Clear filters";
 pub const REPO_PR_SHOW_OPEN_ONLY: &str = "Show open only";
@@ -147,7 +141,7 @@ pub const REPO_PR_NO_LOCAL_BRANCHES: &str = "No local branches";
 
 pub fn repo_pr_empty(state: &str) -> String {
     format!(
-        "No {} pull requests are cached. Sync this repository or show all states.",
+        "No {} pull requests are cached. Sync this repository to load them.",
         state.to_lowercase()
     )
 }
@@ -224,3 +218,28 @@ pub const PR_FACET_SORT_COMMENTS: &str = "Most commented";
 pub const PR_FACET_SORT_SIZE: &str = "Largest diff";
 pub const PR_FACET_EDIT_REFUSED: &str =
     "This filter is too long to edit from the menu; edit it in the query box.";
+
+pub const PR_VIEW_REVIEW_REQUESTED_NAME: &str = "Review requested";
+pub const PR_VIEW_REVIEW_REQUESTED_QUERY: &str = "review-requested:@me";
+pub const PR_VIEW_MINE_NAME: &str = "Mine";
+pub const PR_VIEW_MINE_QUERY: &str = "author:@me";
+pub const PR_VIEW_DRAFTS_NAME: &str = "Drafts";
+pub const PR_VIEW_DRAFTS_QUERY: &str = "is:draft";
+pub const PR_VIEW_FAILING_CI_NAME: &str = "Failing CI";
+pub const PR_VIEW_FAILING_CI_QUERY: &str = "ci:failure";
+pub const PR_VIEW_ALL_NAME: &str = "All";
+pub const PR_VIEW_ALL_QUERY: &str = "";
+pub const PR_VIEW_SAVE: &str = "+ Save view";
+pub const PR_VIEW_REMOVE: &str = "\u{d7}";
+pub const PR_VIEW_REFUSED_PREFIX: &str = "A saved view cannot hold this qualifier: ";
+pub const PR_VIEW_EMPTY_QUERY: &str = "Enter a filter before saving a view.";
+pub const PR_VIEW_NOT_SHOWN_PREFIX: &str = "Saved views not shown in this list: ";
+pub const PR_VIEW_NOT_SHOWN_SEPARATOR: &str = ", ";
+
+pub fn pr_view_refused(qualifier: &str) -> String {
+    format!("{PR_VIEW_REFUSED_PREFIX}{qualifier}")
+}
+
+pub fn pr_views_not_shown(names: &[String]) -> String {
+    format!("{PR_VIEW_NOT_SHOWN_PREFIX}{}", names.join(PR_VIEW_NOT_SHOWN_SEPARATOR))
+}

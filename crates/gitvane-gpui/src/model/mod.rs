@@ -79,6 +79,7 @@ mod node_canvas;
 mod operations;
 mod ownership_gaps;
 mod pr_list_query;
+mod pr_saved_views;
 mod preview_comparison;
 mod preview_runtime;
 mod provider_card;
@@ -101,6 +102,7 @@ mod review_actions;
 mod review_drafts;
 mod review_insight;
 mod review_marks;
+mod review_timeline;
 mod rows;
 mod saved_pull_requests;
 mod selection_check;
@@ -369,6 +371,7 @@ pub use pr_list_query::{
     QueryChip, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion, TermKey, TokenFix,
     Validity, open_only_query, suggestions,
 };
+pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
@@ -446,6 +449,7 @@ pub use review_insight::{
     ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStackLayer, ReviewStackNav,
 };
 pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
+pub use review_timeline::ReviewTimelineRow;
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{
     Clause, ClauseField, FilterChip, FilterChipTarget, InvalidClause, InvalidLabel, SavedAction,

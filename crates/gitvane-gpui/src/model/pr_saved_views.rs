@@ -1,0 +1,353 @@
+use shared_errors::{Error, Result};
+use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewInput};
+
+use super::invalid;
+use super::pr_list_query::{
+    IS_CLOSED, IS_MERGED, IS_OPEN, KEY_AUTHOR, KEY_CI, KEY_IS, KEY_LABEL, KEY_REVIEW_REQUESTED,
+    KEY_SEPARATOR, MAX_TOKEN_CHARS, NEGATION_PREFIX, PrListQuery, QUOTE, QueryTerm, TEXT_SEPARATOR,
+    TermKey, VALUE_SEPARATOR, VIEWER_ALIAS, Validity,
+};
+use super::repository_pull_requests::{LinkedView, PullRequestStateFilter, count_text};
+use super::saved_pull_requests::{SAVED_NAME_MAX_CHARS, checked_name};
+use crate::copy;
+use crate::messages::escape_control;
+
+const TEXT_KEY: &str = "";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountViews {
+    pub account_id: Option<String>,
+    pub views: Vec<SavedPrViewDto>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewScope {
+    KeepSegment,
+    Set(PullRequestStateFilter),
+}
+
+impl ViewScope {
+    pub fn segment(self, active: PullRequestStateFilter) -> PullRequestStateFilter {
+        match self {
+            Self::KeepSegment => active,
+            Self::Set(state) => state,
+        }
+    }
+}
+
+struct BuiltInView {
+    name: &'static str,
+    query: &'static str,
+    scope: ViewScope,
+}
+
+const OPEN_SCOPE: ViewScope = ViewScope::Set(PullRequestStateFilter::Open);
+
+const BUILT_IN_VIEWS: [BuiltInView; 5] = [
+    BuiltInView {
+        name: copy::PR_VIEW_REVIEW_REQUESTED_NAME,
+        query: copy::PR_VIEW_REVIEW_REQUESTED_QUERY,
+        scope: OPEN_SCOPE,
+    },
+    BuiltInView {
+        name: copy::PR_VIEW_MINE_NAME,
+        query: copy::PR_VIEW_MINE_QUERY,
+        scope: OPEN_SCOPE,
+    },
+    BuiltInView {
+        name: copy::PR_VIEW_DRAFTS_NAME,
+        query: copy::PR_VIEW_DRAFTS_QUERY,
+        scope: OPEN_SCOPE,
+    },
+    BuiltInView {
+        name: copy::PR_VIEW_FAILING_CI_NAME,
+        query: copy::PR_VIEW_FAILING_CI_QUERY,
+        scope: OPEN_SCOPE,
+    },
+    BuiltInView {
+        name: copy::PR_VIEW_ALL_NAME,
+        query: copy::PR_VIEW_ALL_QUERY,
+        scope: ViewScope::KeepSegment,
+    },
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewChipView {
+    pub id: Option<String>,
+    pub name: String,
+    pub query: String,
+    pub count: Option<String>,
+    pub active: bool,
+    pub scope: ViewScope,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CustomView {
+    id: String,
+    name: String,
+    query: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrSavedViews {
+    account_id: Option<String>,
+    custom: Vec<CustomView>,
+    skipped: Vec<String>,
+    counts: Vec<Option<String>>,
+    naming: Option<String>,
+}
+
+impl PrSavedViews {
+    pub fn naming(&self) -> Option<&str> {
+        self.naming.as_deref()
+    }
+
+    pub fn edit_name(&mut self, text: String) {
+        if self.naming.is_some() {
+            self.naming = Some(text.chars().take(SAVED_NAME_MAX_CHARS).collect());
+        }
+    }
+
+    pub fn cancel_naming(&mut self) {
+        self.naming = None;
+    }
+
+    pub fn account(&self) -> Result<String> {
+        self.account_id.clone().ok_or_else(|| invalid(copy::SAVED_NO_ACCOUNT_FOR_SAVE))
+    }
+
+    pub fn begin_naming(&mut self, query: &PrListQuery, viewer: Option<&str>) -> Result<()> {
+        self.account()?;
+        translate(query, viewer)?;
+        self.naming = Some(String::new());
+        Ok(())
+    }
+
+    pub fn prepare_save(
+        &self,
+        query: &PrListQuery,
+        viewer: Option<&str>,
+    ) -> Result<(String, SavedPrViewInput)> {
+        let account_id = self.account()?;
+        let draft = self.naming.as_deref().ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED))?;
+        let name = checked_name(draft)?;
+        let filter = translate(query, viewer)?;
+        let sort_order =
+            i32::try_from(self.custom.len()).map_err(|_| invalid(copy::SAVED_INVALID))?;
+        Ok((account_id, SavedPrViewInput { id: None, name, filter, sort_order }))
+    }
+
+    pub fn apply(&mut self, loaded: AccountViews) -> Option<Vec<String>> {
+        let mut custom = Vec::new();
+        let mut skipped = Vec::new();
+        for view in loaded.views {
+            match render(&view.filter) {
+                Some(query) => custom.push(CustomView { id: view.id, name: view.name, query }),
+                None => skipped.push(bounded_name(&view.name)),
+            }
+        }
+        self.account_id = loaded.account_id;
+        self.custom = custom;
+        self.counts.clear();
+        let announce = (skipped != self.skipped && !skipped.is_empty()).then(|| skipped.clone());
+        self.skipped = skipped;
+        announce
+    }
+
+    pub fn chips(&self, active_query: &str) -> Vec<ViewChipView> {
+        let active = active_query.trim();
+        let built_in = BUILT_IN_VIEWS
+            .iter()
+            .map(|view| (None, view.name.to_owned(), view.query.to_owned(), view.scope));
+        let custom = self.custom.iter().map(|view| {
+            (
+                Some(view.id.clone()),
+                bounded_name(&view.name),
+                view.query.clone(),
+                ViewScope::KeepSegment,
+            )
+        });
+        built_in
+            .chain(custom)
+            .enumerate()
+            .map(|(index, (id, name, query, scope))| ViewChipView {
+                id,
+                name,
+                count: self.counts.get(index).cloned().flatten(),
+                active: query == active,
+                query,
+                scope,
+            })
+            .collect()
+    }
+
+    pub fn recount(
+        &mut self,
+        active: PullRequestStateFilter,
+        loaded: &[(PullRequestStateFilter, &LinkedView)],
+    ) {
+        let built_in = BUILT_IN_VIEWS.iter().map(|view| (view.query, view.scope));
+        let custom = self.custom.iter().map(|view| (view.query.as_str(), ViewScope::KeepSegment));
+        self.counts = built_in
+            .chain(custom)
+            .map(|(query, view_scope)| {
+                let scope = view_scope.segment(active);
+                let parsed = PrListQuery::parse(query);
+                loaded.iter().find(|(loaded_state, _)| *loaded_state == scope).map(|(_, source)| {
+                    let count = source.rows.iter().filter(|row| parsed.admits(row)).count();
+                    count_text(count, source.has_more)
+                })
+            })
+            .collect();
+    }
+}
+
+fn bounded_name(name: &str) -> String {
+    let bounded: String = name.chars().take(SAVED_NAME_MAX_CHARS).collect();
+    escape_control(&bounded)
+}
+
+fn refused(term: &QueryTerm) -> Error {
+    let token: String = term.text.chars().take(MAX_TOKEN_CHARS).collect();
+    invalid(&copy::pr_view_refused(&escape_control(&token)))
+}
+
+fn state_of(value: &str) -> Option<PrQueryState> {
+    match value {
+        IS_OPEN => Some(PrQueryState::Open),
+        IS_CLOSED => Some(PrQueryState::Closed),
+        IS_MERGED => Some(PrQueryState::Merged),
+        _ => None,
+    }
+}
+
+fn atom(term: &QueryTerm, value: &str, viewer: Option<&str>) -> Result<PrQuery> {
+    match term.key {
+        TermKey::Is => state_of(value).map(PrQuery::State).ok_or_else(|| refused(term)),
+        TermKey::Author if value == VIEWER_ALIAS => {
+            viewer.map(|login| PrQuery::Author(login.to_owned())).ok_or_else(|| refused(term))
+        }
+        TermKey::Author => Ok(PrQuery::Author(value.to_owned())),
+        TermKey::Label => Ok(PrQuery::Label(value.to_owned())),
+        TermKey::ReviewRequested => Ok(PrQuery::ReviewRequested(value.to_owned())),
+        TermKey::Ci => Ok(PrQuery::CiStatus(value.to_owned())),
+        TermKey::Text => Ok(PrQuery::TitleContains(value.to_owned())),
+        _ => Err(refused(term)),
+    }
+}
+
+fn any_of(mut atoms: Vec<PrQuery>) -> PrQuery {
+    if atoms.len() == 1 { atoms.remove(0) } else { PrQuery::Or(atoms) }
+}
+
+fn all_of(mut items: Vec<PrQuery>) -> PrQuery {
+    if items.len() == 1 { items.remove(0) } else { PrQuery::And(items) }
+}
+
+pub(super) fn translate(query: &PrListQuery, viewer: Option<&str>) -> Result<PrQuery> {
+    let mut groups: Vec<(TermKey, Vec<PrQuery>)> = Vec::new();
+    let mut excluded: Vec<PrQuery> = Vec::new();
+    for term in &query.terms {
+        if term.validity != Validity::Valid || term.values.is_empty() {
+            return Err(refused(term));
+        }
+        let atoms = term
+            .values
+            .iter()
+            .map(|value| atom(term, value, viewer))
+            .collect::<Result<Vec<_>>>()?;
+        if term.negated {
+            excluded.push(PrQuery::Not(Box::new(any_of(atoms))));
+            continue;
+        }
+        let shared =
+            groups.iter_mut().find(|(key, _)| *key == term.key && term.key != TermKey::Text);
+        match shared {
+            Some((_, group)) => group.extend(atoms),
+            None => groups.push((term.key, atoms)),
+        }
+    }
+    let mut items: Vec<PrQuery> = groups.into_iter().map(|(_, atoms)| any_of(atoms)).collect();
+    items.extend(excluded);
+    if items.is_empty() {
+        return Err(invalid(copy::PR_VIEW_EMPTY_QUERY));
+    }
+    Ok(all_of(items))
+}
+
+fn quoted(value: &str) -> Option<String> {
+    if value.contains(QUOTE) {
+        return None;
+    }
+    Some(format!("{QUOTE}{value}{QUOTE}"))
+}
+
+fn value_text(value: &str) -> Option<String> {
+    if value.contains(QUOTE) {
+        return None;
+    }
+    let needs_quotes = value.chars().any(|c| c.is_whitespace() || c == VALUE_SEPARATOR);
+    if needs_quotes { quoted(value) } else { Some(value.to_owned()) }
+}
+
+fn atom_parts(atom: &PrQuery) -> Option<(&'static str, String)> {
+    match atom {
+        PrQuery::State(PrQueryState::Open) => Some((KEY_IS, IS_OPEN.to_owned())),
+        PrQuery::State(PrQueryState::Closed) => Some((KEY_IS, IS_CLOSED.to_owned())),
+        PrQuery::State(PrQueryState::Merged) => Some((KEY_IS, IS_MERGED.to_owned())),
+        PrQuery::Author(login) => Some((KEY_AUTHOR, login.clone())),
+        PrQuery::Label(label) => Some((KEY_LABEL, label.clone())),
+        PrQuery::ReviewRequested(login) => Some((KEY_REVIEW_REQUESTED, login.clone())),
+        PrQuery::CiStatus(status) => Some((KEY_CI, status.clone())),
+        PrQuery::TitleContains(text) => Some((TEXT_KEY, text.clone())),
+        _ => None,
+    }
+}
+
+fn group_token(atoms: &[&PrQuery], negated: bool) -> Option<String> {
+    let mut key: Option<&'static str> = None;
+    let mut values = Vec::new();
+    for atom in atoms {
+        let (atom_key, value) = atom_parts(atom)?;
+        if key.is_some_and(|current| current != atom_key) {
+            return None;
+        }
+        key = Some(atom_key);
+        values.push(value);
+    }
+    let key = key?;
+    if key == TEXT_KEY {
+        return match (values.as_slice(), negated) {
+            ([text], false) => quoted(text),
+            _ => None,
+        };
+    }
+    let rendered = values
+        .iter()
+        .map(|value| value_text(value))
+        .collect::<Option<Vec<_>>>()?
+        .join(&VALUE_SEPARATOR.to_string());
+    let sign = if negated { NEGATION_PREFIX.to_string() } else { String::new() };
+    Some(format!("{sign}{key}{KEY_SEPARATOR}{rendered}"))
+}
+
+fn item_token(item: &PrQuery) -> Option<String> {
+    let (inner, negated) = match item {
+        PrQuery::Not(inner) => (inner.as_ref(), true),
+        other => (other, false),
+    };
+    match inner {
+        PrQuery::Or(atoms) => group_token(&atoms.iter().collect::<Vec<_>>(), negated),
+        single => group_token(&[single], negated),
+    }
+}
+
+fn render(query: &PrQuery) -> Option<String> {
+    let items: &[PrQuery] = match query {
+        PrQuery::And(items) => items,
+        single => std::slice::from_ref(single),
+    };
+    let tokens = items.iter().map(item_token).collect::<Option<Vec<_>>>()?;
+    (!tokens.is_empty()).then(|| tokens.join(TEXT_SEPARATOR))
+}

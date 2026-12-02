@@ -37,13 +37,7 @@ query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!, $
               ... on User { login }
               ... on Bot { login }
               ... on Mannequin { login }
-              ... on Team {
-                slug
-                members(first: $reviewerSize) {
-                  nodes { login }
-                  pageInfo { hasNextPage }
-                }
-              }
+              ... on Team { slug }
             }
           }
           pageInfo { hasNextPage }

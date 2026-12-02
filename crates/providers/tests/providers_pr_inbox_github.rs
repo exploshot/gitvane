@@ -329,11 +329,7 @@ async fn a_review_requested_page_sends_the_team_inclusive_search() {
     team["reviewRequests"]["nodes"] = json!([{
         "requestedReviewer": {
             "__typename": "Team",
-            "slug": "reviewers",
-            "members": {
-                "nodes": [{ "login": VIEWER_LOGIN }],
-                "pageInfo": { "hasNextPage": false }
-            }
+            "slug": "reviewers"
         }
     }]);
     let transport = ScriptedTransport::new(vec![search_reply(vec![direct, team], None)]);
@@ -358,21 +354,9 @@ async fn inbox_rejects_items_outside_the_authenticated_viewers_bucket() {
     other_reviewer["reviewRequests"]["nodes"] = json!([{
         "requestedReviewer": { "__typename": "User", "login": "someone-else" }
     }]);
-    let mut other_team = Node::open(6006, 8, 42, "octocat/hello-world").json();
-    other_team["reviewRequests"]["nodes"] = json!([{
-        "requestedReviewer": {
-            "__typename": "Team",
-            "slug": "other-team",
-            "members": {
-                "nodes": [{ "login": "someone-else" }],
-                "pageInfo": { "hasNextPage": false }
-            }
-        }
-    }]);
     let transport = ScriptedTransport::new(vec![
         search_reply(vec![other_author], None),
         search_reply(vec![other_reviewer], None),
-        search_reply(vec![other_team], None),
         raw_reply(
             StatusCode::OK,
             serde_json::to_vec(&json!({
@@ -399,14 +383,10 @@ async fn inbox_rejects_items_outside_the_authenticated_viewers_bucket() {
         BUCKET_MISMATCH_REASON,
     );
     assert_validation_reason(
-        fetch_first(&adapter, PrInboxBucket::ReviewRequested).await,
-        BUCKET_MISMATCH_REASON,
-    );
-    assert_validation_reason(
         fetch_first(&adapter, PrInboxBucket::Authored).await,
         VIEWER_MISMATCH_REASON,
     );
-    const EXPECTED_REQUESTS: usize = 4;
+    const EXPECTED_REQUESTS: usize = 3;
     transport.assert_exhausted(EXPECTED_REQUESTS);
 }
 

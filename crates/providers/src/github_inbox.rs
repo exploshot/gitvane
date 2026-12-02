@@ -9,10 +9,7 @@ use crate::contract::{
     inbox::{
         InboxRepositoryRef, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage,
     },
-    sync::{
-        MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_REVIEWERS, PullRequestReviewerKind,
-        PullRequestSyncState,
-    },
+    sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestReviewerKind, PullRequestSyncState},
 };
 use crate::github::GithubAdapter;
 use crate::github_graphql::pull_request_inbox_page;
@@ -36,10 +33,8 @@ const SEARCH_NODES: &str = "search.nodes";
 const SEARCH_TYPENAME: &str = "search.nodes.__typename";
 const SEARCH_PULL_REQUESTS: &str = "/data/search/nodes";
 const SEARCH_END_CURSOR: &str = "search.pageInfo.endCursor";
-const MEMBER_NODES: &str = "reviewRequests.requestedReviewer.members.nodes";
 const VIEWER_MISMATCH: &str = "pull request inbox viewer does not match the authenticated account";
 const BUCKET_MISMATCH: &str = "pull request inbox item does not match the requested bucket";
-const TEAM_MEMBERS_INCOMPLETE: &str = "pull request inbox team membership page is incomplete";
 
 impl GithubAdapter {
     // see NGG-329: cloud-only cross-repository inbox page via fixed search.
@@ -223,7 +218,6 @@ fn inbox_fields(node: InboxNode) -> Result<(PullRequestFields, InboxRepository)>
 fn review_requested_for_viewer(node: &InboxNode, viewer_login: &str) -> Result<bool> {
     let requests = node.review_requests.as_ref().ok_or_else(|| wire::rejected("reviewRequests"))?;
     let nodes = requests.nodes.as_ref().ok_or_else(|| wire::rejected("reviewRequests.nodes"))?;
-    let mut incomplete_team_members = false;
     for request in nodes {
         let request = request.as_ref().ok_or_else(|| wire::rejected("reviewRequests.nodes"))?;
         let reviewer = request
@@ -231,31 +225,15 @@ fn review_requested_for_viewer(node: &InboxNode, viewer_login: &str) -> Result<b
             .as_ref()
             .ok_or_else(|| wire::rejected("reviewRequests.requestedReviewer"))?;
         match reviewer {
-            InboxReviewer::User(user) => {
-                if user.login.eq_ignore_ascii_case(viewer_login) {
-                    return Ok(true);
-                }
+            InboxReviewer::User(user) if user.login.eq_ignore_ascii_case(viewer_login) => {
+                return Ok(true);
             }
-            InboxReviewer::Bot(_) | InboxReviewer::Mannequin(_) | InboxReviewer::EnterpriseTeam => {
-            }
-            InboxReviewer::Team(team) => {
-                let members =
-                    team.members.nodes.as_ref().ok_or_else(|| wire::rejected(MEMBER_NODES))?;
-                if members.len() > MAX_SYNC_REVIEWERS {
-                    return Err(wire::rejected(MEMBER_NODES));
-                }
-                incomplete_team_members |= team.members.page_info.has_next_page;
-                for member in members {
-                    let member = member.as_ref().ok_or_else(|| wire::rejected(MEMBER_NODES))?;
-                    if member.login.eq_ignore_ascii_case(viewer_login) {
-                        return Ok(true);
-                    }
-                }
-            }
+            InboxReviewer::Team(_) => return Ok(true),
+            InboxReviewer::User(_)
+            | InboxReviewer::Bot(_)
+            | InboxReviewer::Mannequin(_)
+            | InboxReviewer::EnterpriseTeam => {}
         }
-    }
-    if incomplete_team_members {
-        return Err(Error::Validation { reason: TEAM_MEMBERS_INCOMPLETE.to_owned() });
     }
     Ok(false)
 }

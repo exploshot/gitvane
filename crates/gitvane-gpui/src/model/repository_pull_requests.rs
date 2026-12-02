@@ -592,9 +592,7 @@ impl RepositoryPullRequestsModel {
         self.facet_options = match self.facet_open {
             Some(facet) => {
                 let rows = loaded_rows(self.body.as_ref());
-                let filtered: Vec<&PullRequestRowView> =
-                    rows.iter().copied().filter(|row| self.filter.parsed.admits(row)).collect();
-                self.filter.parsed.facet_options(facet, &self.facet_filter, &rows, &filtered)
+                self.filter.parsed.facet_options(facet, &self.facet_filter, &rows)
             }
             None => Vec::new(),
         };
@@ -1042,9 +1040,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn visible_count(&self) -> usize {
         match &self.body {
-            Some(RepositoryPullRequestsBody::Linked(view)) => {
-                view.rows.iter().filter(|row| self.filter.matches(row)).count()
-            }
+            Some(RepositoryPullRequestsBody::Linked(view)) => view.visible(&self.filter).len(),
             _ => 0,
         }
     }

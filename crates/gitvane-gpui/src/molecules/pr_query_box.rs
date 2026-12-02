@@ -27,7 +27,7 @@ pub fn adornment_element(adornment: &Adornment) -> AnyElement {
             avatar(initials.clone(), theme::PR_QUERY_SUGGESTION_AVATAR_PX).into_any_element()
         }
         Adornment::Ci(tone) => status_dot(tone.color()).into_any_element(),
-        Adornment::Square(tone) => status_square(tone.color()).into_any_element(),
+        Adornment::Square(color) => status_square(*color).into_any_element(),
         Adornment::Swatch(color) => color_swatch(*color, false).into_any_element(),
     }
 }

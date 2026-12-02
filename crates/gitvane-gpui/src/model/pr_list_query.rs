@@ -15,6 +15,7 @@ use super::stack::{CiState, ci_state};
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::escape_control;
+use crate::theme;
 
 pub const MAX_QUERY_TERMS: usize = 32;
 pub const MAX_TOKEN_CHARS: usize = 128;
@@ -170,12 +171,13 @@ impl ReviewBucket {
         }
     }
 
-    fn tone(self) -> BadgeTone {
+    fn swatch(self) -> u32 {
+        let palette = theme::palette();
         match self {
-            Self::Approved => BadgeTone::Success,
-            Self::Changes => BadgeTone::Danger,
-            Self::Required => BadgeTone::Warning,
-            Self::Unreviewed => BadgeTone::Neutral,
+            Self::Approved => palette.success,
+            Self::Changes => palette.danger,
+            Self::Required => palette.warning,
+            Self::Unreviewed => palette.text_faint,
         }
     }
 
@@ -449,7 +451,7 @@ fn is_key_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic() || c == NEGATION_PREFIX)
 }
 
-fn value_pieces(raw: &str) -> Vec<(String, Range<usize>)> {
+fn piece_ranges(raw: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut start = 0;
     let mut quoted = false;
@@ -463,6 +465,10 @@ fn value_pieces(raw: &str) -> Vec<(String, Range<usize>)> {
     }
     ranges.push(start..raw.len());
     ranges
+}
+
+fn value_pieces(raw: &str) -> Vec<(String, Range<usize>)> {
+    piece_ranges(raw)
         .into_iter()
         .filter_map(|range| {
             let value = raw.get(range.clone())?.trim_matches(QUOTE);
@@ -826,7 +832,7 @@ const QUALIFIERS: [(&str, &str); 13] = [
 pub enum Adornment {
     Initials(String),
     Ci(BadgeTone),
-    Square(BadgeTone),
+    Square(u32),
     Swatch(u32),
 }
 
@@ -867,14 +873,14 @@ impl Splice<'_> {
     }
 }
 
+fn is_clean(character: char) -> bool {
+    !character.is_control() && !is_bidi_control(character) && character != QUOTE
+}
+
 fn is_plain_value(value: &str) -> bool {
     !value.is_empty()
         && value.chars().all(|character| {
-            !character.is_whitespace()
-                && !character.is_control()
-                && !is_bidi_control(character)
-                && character != QUOTE
-                && character != VALUE_SEPARATOR
+            is_clean(character) && !character.is_whitespace() && character != VALUE_SEPARATOR
         })
 }
 
@@ -937,7 +943,7 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
         }
         TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),
         TermKey::Review => {
-            ReviewBucket::parse(value).map(|bucket| Adornment::Square(bucket.tone()))
+            ReviewBucket::parse(value).map(|bucket| Adornment::Square(bucket.swatch()))
         }
         TermKey::Label => rows
             .iter()
@@ -1049,9 +1055,7 @@ fn quoted(value: &str) -> String {
 
 fn appendable(name: &str, value: &str) -> bool {
     !value.is_empty()
-        && value.chars().all(|character| {
-            !character.is_control() && !is_bidi_control(character) && character != QUOTE
-        })
+        && value.chars().all(is_clean)
         && format!("{name}{KEY_SEPARATOR}{}", quoted(value)).chars().count() <= MAX_TOKEN_CHARS
 }
 
@@ -1070,7 +1074,7 @@ fn value_label(key: TermKey, value: &str) -> String {
 }
 
 fn labelled<V: Vocabulary>(label: fn(V) -> &'static str) -> Vec<(String, String)> {
-    V::ALL.iter().map(|value| (value.value().to_owned(), label(*value).to_owned())).collect()
+    V::ALL.iter().map(|value| (label(*value).to_owned(), value.value().to_owned())).collect()
 }
 
 fn labelled_candidates(option: FacetKey, rows: &[&PullRequestRowView]) -> Vec<(String, String)> {
@@ -1080,10 +1084,7 @@ fn labelled_candidates(option: FacetKey, rows: &[&PullRequestRowView]) -> Vec<(S
         TermKey::Sort => labelled(PrListSort::label),
         key => value_candidates(key, rows)
             .into_iter()
-            .map(|value| {
-                let label = value_label(key, &value);
-                (value, label)
-            })
+            .map(|value| (value_label(key, &value), value))
             .collect(),
     }
 }
@@ -1144,18 +1145,30 @@ impl PrListQuery {
             .len()
     }
 
+    fn without_key(&self, key: TermKey) -> Self {
+        let kept: Vec<&str> = self
+            .terms
+            .iter()
+            .filter(|term| term.key != key)
+            .map(|term| term.text.as_str())
+            .collect();
+        Self::parse(&kept.join(TEXT_SEPARATOR))
+    }
+
     fn facet_option(
         &self,
         key: FacetKey,
-        (value, label): (String, String),
+        (label, value): (String, String),
         rows: &[&PullRequestRowView],
-        counted: &[&PullRequestRowView],
     ) -> FacetOption {
+        let base = self.without_key(key.key);
+        let counted: Vec<&PullRequestRowView> =
+            rows.iter().copied().filter(|row| base.admits(row)).collect();
         FacetOption {
             key,
             selected: self.selects(key, &value),
             label,
-            count: occurrences(key.key, &value, counted),
+            count: occurrences(key.key, &value, &counted),
             adornment: adornment_of(key.key, &value, rows),
             value,
         }
@@ -1166,32 +1179,34 @@ impl PrListQuery {
         facet: PrFacet,
         filter: &str,
         rows: &[&PullRequestRowView],
-        counted: &[&PullRequestRowView],
     ) -> Vec<FacetOption> {
         let needle = filter.to_lowercase();
         let mut options = Vec::new();
         for (index, key) in facet.keys().iter().copied().enumerate() {
-            for (value, label) in labelled_candidates(key, rows) {
+            for (label, value) in labelled_candidates(key, rows) {
                 let alias_only = index > 0 && value != VIEWER_ALIAS;
                 if alias_only || !appendable(key.name, &value) || !value.contains(&needle) {
                     continue;
                 }
-                options.push(self.facet_option(key, (value, label), rows, counted));
+                options.push(self.facet_option(key, (label, value), rows));
             }
         }
         if facet.filterable() {
             options.sort_by_key(|option| Reverse(option.count));
         }
         options.truncate(MAX_FACET_OPTIONS);
-        for key in facet.keys().iter().copied().filter(|key| key.key != TermKey::Sort) {
-            for term in self.terms.iter().filter(|term| {
-                term.key == key.key && !term.negated && term.validity == Validity::Valid
-            }) {
-                for value in term.values.iter().filter(|value| value.contains(&needle)) {
-                    if !options.iter().any(|option| option.key == key && option.value == *value) {
-                        let label = value_label(key.key, value);
-                        options.push(self.facet_option(key, (value.clone(), label), rows, counted));
-                    }
+        let held =
+            self.terms.iter().filter(|term| !term.negated && term.validity == Validity::Valid);
+        for term in held {
+            let Some(key) = facet.keys().iter().copied().find(|key| key.key == term.key) else {
+                continue;
+            };
+            for value in term.values.iter().filter(|value| value.contains(&needle)) {
+                let listed =
+                    options.iter().any(|option| option.key == key && option.value == *value);
+                if key.key != TermKey::Sort && !listed {
+                    let label = value_label(key.key, value);
+                    options.push(self.facet_option(key, (label, value.clone()), rows));
                 }
             }
         }
@@ -1214,6 +1229,9 @@ impl PrListQuery {
         let mut holders: Vec<&QueryTerm> = self.holders(option, value, false).collect();
         let selecting = holders.is_empty();
         if selecting {
+            if !appendable(option.name, value) {
+                return None;
+            }
             holders = self.holders(option, value, true).collect();
         }
         for term in holders.into_iter().rev() {
@@ -1270,7 +1288,7 @@ fn values(
     rows: &[&PullRequestRowView],
 ) -> Option<Vec<Suggestion>> {
     let key = TermKey::from_name(name);
-    let typed = rest.rsplit_once(VALUE_SEPARATOR).map_or(rest, |(_, last)| last);
+    let typed = rest.get(piece_ranges(rest).last()?.start..)?;
     if typed.starts_with(QUOTE) {
         return Some(Vec::new());
     }

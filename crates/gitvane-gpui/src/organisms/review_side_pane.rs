@@ -351,8 +351,12 @@ fn check_row(
     on_action: &ReviewHandler,
 ) -> AnyElement {
     let failed = check.state == ReviewCheckState::Failed;
-    let name = div().flex_1().min_w_0().truncate().child(check.name.clone());
-    let name = if failed { name.text_color(rgb(theme::palette().danger)) } else { name };
+    let name = div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .child(check.name.clone())
+        .when(failed, |name| name.text_color(rgb(theme::palette().danger)));
     let head = div()
         .flex()
         .items_center()

@@ -57,7 +57,7 @@ use shared_types::provider::{
 use shared_types::{DiffLine, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, watch};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq)]
 enum CheckJump {
     Idle,
     Pending,
@@ -1414,13 +1414,12 @@ impl ReviewView {
         );
     }
 
-    fn open_check(&mut self, job_id: &str, cx: &mut Context<Self>) {
+    fn open_check(&mut self, job_id: &str, jump: CheckJump, cx: &mut Context<Self>) {
         let Some(check) = self.model.check_by_job(job_id) else {
             let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
             return;
         };
-        self.check_jump = CheckJump::Idle;
         let job_id = job_id.to_owned();
         let running = self.model.check_running(&job_id);
         self.check_log = Some(CheckLog::new(
@@ -1431,6 +1430,7 @@ impl ReviewView {
             check.duration.label(),
             check.attempt,
         ));
+        self.check_jump = jump;
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
         self.check_log_focus_pending = true;
         self.reload_check_log(None, cx);
@@ -1513,6 +1513,8 @@ impl ReviewView {
     }
 
     fn reload_check_log(&mut self, searched: Option<String>, cx: &mut Context<Self>) {
+        self.check_log_generation += 1;
+        let generation = self.check_log_generation;
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             return;
         };
@@ -1520,8 +1522,6 @@ impl ReviewView {
             return;
         };
         log.reload();
-        self.check_log_generation += 1;
-        let generation = self.check_log_generation;
         let running = log.running();
         let fetching =
             self.runtime.provider_job_log(repository, log.job_id().to_owned(), searched.clone());
@@ -1905,14 +1905,10 @@ impl ReviewView {
                 }
             }
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
-            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, cx),
+            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, CheckJump::Idle, cx),
             ReviewAction::JumpToCheckError(job_id) => {
-                self.open_check(&job_id, cx);
-                if self.check_log.is_some() {
-                    self.check_jump = CheckJump::Pending;
-                }
+                self.open_check(&job_id, CheckJump::Pending, cx)
             }
-            ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::CloseCheckLog => {
                 self.check_log = None;
                 self.check_jump = CheckJump::Idle;

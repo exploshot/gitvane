@@ -592,7 +592,9 @@ impl RepositoryPullRequestsModel {
         self.facet_options = match self.facet_open {
             Some(facet) => {
                 let rows = loaded_rows(self.body.as_ref());
-                self.filter.parsed.facet_options(facet, &self.facet_filter, &rows)
+                let filtered: Vec<&PullRequestRowView> =
+                    rows.iter().copied().filter(|row| self.filter.parsed.admits(row)).collect();
+                self.filter.parsed.facet_options(facet, &self.facet_filter, &rows, &filtered)
             }
             None => Vec::new(),
         };

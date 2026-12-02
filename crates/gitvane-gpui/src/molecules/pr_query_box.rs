@@ -10,7 +10,8 @@ use super::popover::{DropdownAlign, dropdown_host};
 use super::query_hint::query_hint;
 use super::switcher::{SwitcherChoice, choice_row};
 use crate::atoms::{
-    ActionHandler, action_click, avatar, color_swatch, muted_text, status_dot, text_action,
+    ActionHandler, action_click, avatar, color_swatch, muted_text, status_dot, status_square,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -26,6 +27,7 @@ pub fn adornment_element(adornment: &Adornment) -> AnyElement {
             avatar(initials.clone(), theme::PR_QUERY_SUGGESTION_AVATAR_PX).into_any_element()
         }
         Adornment::Ci(tone) => status_dot(tone.color()).into_any_element(),
+        Adornment::Square(tone) => status_square(tone.color()).into_any_element(),
         Adornment::Swatch(color) => color_swatch(*color, false).into_any_element(),
     }
 }

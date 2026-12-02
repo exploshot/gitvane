@@ -148,7 +148,7 @@ pub enum ReviewBucket {
 }
 
 impl Vocabulary for ReviewBucket {
-    const ALL: &'static [Self] = &[Self::Approved, Self::Changes, Self::Required, Self::Unreviewed];
+    const ALL: &'static [Self] = &[Self::Unreviewed, Self::Required, Self::Approved, Self::Changes];
 
     fn value(self) -> &'static str {
         match self {
@@ -167,6 +167,15 @@ impl ReviewBucket {
             Self::Changes => copy::PR_FACET_REVIEW_CHANGES,
             Self::Required => copy::PR_FACET_REVIEW_REQUIRED,
             Self::Unreviewed => copy::PR_FACET_REVIEW_NONE,
+        }
+    }
+
+    fn tone(self) -> BadgeTone {
+        match self {
+            Self::Approved => BadgeTone::Success,
+            Self::Changes => BadgeTone::Danger,
+            Self::Required => BadgeTone::Warning,
+            Self::Unreviewed => BadgeTone::Neutral,
         }
     }
 
@@ -817,6 +826,7 @@ const QUALIFIERS: [(&str, &str); 13] = [
 pub enum Adornment {
     Initials(String),
     Ci(BadgeTone),
+    Square(BadgeTone),
     Swatch(u32),
 }
 
@@ -926,6 +936,9 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
             Some(Adornment::Initials(initials(value.trim_start_matches(HANDLE_PREFIX))))
         }
         TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),
+        TermKey::Review => {
+            ReviewBucket::parse(value).map(|bucket| Adornment::Square(bucket.tone()))
+        }
         TermKey::Label => rows
             .iter()
             .filter_map(|row| row.detail.labels.as_ref())
@@ -1030,10 +1043,30 @@ pub fn splice_token(input: &str, span: Range<usize>, fix: &str) -> Option<QueryE
     }
 }
 
+fn quoted(value: &str) -> String {
+    if is_plain_value(value) { value.to_owned() } else { format!("{QUOTE}{value}{QUOTE}") }
+}
+
+fn appendable(name: &str, value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().all(|character| {
+            !character.is_control() && !is_bidi_control(character) && character != QUOTE
+        })
+        && format!("{name}{KEY_SEPARATOR}{}", quoted(value)).chars().count() <= MAX_TOKEN_CHARS
+}
+
 fn append_token(input: &str, name: &str, value: &str) -> String {
     let head = input.trim_end();
     let separator = if head.is_empty() { "" } else { TEXT_SEPARATOR };
-    format!("{head}{separator}{name}{KEY_SEPARATOR}{value}")
+    format!("{head}{separator}{name}{KEY_SEPARATOR}{}", quoted(value))
+}
+
+fn value_label(key: TermKey, value: &str) -> String {
+    match (key, value) {
+        (TermKey::ReviewedBy, VIEWER_ALIAS) => copy::PR_FACET_REVIEWED_BY_YOU.to_owned(),
+        (TermKey::ReviewRequested, VIEWER_ALIAS) => copy::PR_FACET_AWAITING_YOUR_REVIEW.to_owned(),
+        _ => escape_control(&value.chars().take(MAX_TOKEN_CHARS).collect::<String>()),
+    }
 }
 
 fn labelled<V: Vocabulary>(label: fn(V) -> &'static str) -> Vec<(String, String)> {
@@ -1048,15 +1081,7 @@ fn labelled_candidates(option: FacetKey, rows: &[&PullRequestRowView]) -> Vec<(S
         key => value_candidates(key, rows)
             .into_iter()
             .map(|value| {
-                let label = match (key, value.as_str()) {
-                    (TermKey::ReviewedBy, VIEWER_ALIAS) => {
-                        copy::PR_FACET_REVIEWED_BY_YOU.to_owned()
-                    }
-                    (TermKey::ReviewRequested, VIEWER_ALIAS) => {
-                        copy::PR_FACET_AWAITING_YOUR_REVIEW.to_owned()
-                    }
-                    _ => escape_control(&value.chars().take(MAX_TOKEN_CHARS).collect::<String>()),
-                };
+                let label = value_label(key, &value);
                 (value, label)
             })
             .collect(),
@@ -1064,7 +1089,7 @@ fn labelled_candidates(option: FacetKey, rows: &[&PullRequestRowView]) -> Vec<(S
 }
 
 fn without_value(input: &str, term: &QueryTerm, value: &str) -> Option<String> {
-    if term.text.chars().count() > MAX_TOKEN_CHARS {
+    if input.get(term.span.clone())? != term.text || term.text.chars().count() > MAX_TOKEN_CHARS {
         return None;
     }
     let first = term.value_spans.first()?;
@@ -1085,16 +1110,25 @@ fn without_value(input: &str, term: &QueryTerm, value: &str) -> Option<String> {
 }
 
 impl PrListQuery {
+    fn holders<'a>(
+        &'a self,
+        option: FacetKey,
+        value: &'a str,
+        negated: bool,
+    ) -> impl Iterator<Item = &'a QueryTerm> + 'a {
+        self.terms.iter().filter(move |term| {
+            term.key == option.key
+                && term.negated == negated
+                && term.validity == Validity::Valid
+                && term.values.iter().any(|held| held == value)
+        })
+    }
+
     fn selects(&self, option: FacetKey, value: &str) -> bool {
         if option.key == TermKey::Sort {
             return self.sort.value() == value;
         }
-        self.terms.iter().any(|term| {
-            term.key == option.key
-                && !term.negated
-                && term.validity == Validity::Valid
-                && term.values.iter().any(|held| held == value)
-        })
+        self.holders(option, value, false).next().is_some()
     }
 
     pub fn active_count(&self, facet: PrFacet) -> usize {
@@ -1110,43 +1144,65 @@ impl PrListQuery {
             .len()
     }
 
+    fn facet_option(
+        &self,
+        key: FacetKey,
+        (value, label): (String, String),
+        rows: &[&PullRequestRowView],
+        counted: &[&PullRequestRowView],
+    ) -> FacetOption {
+        FacetOption {
+            key,
+            selected: self.selects(key, &value),
+            label,
+            count: occurrences(key.key, &value, counted),
+            adornment: adornment_of(key.key, &value, rows),
+            value,
+        }
+    }
+
     pub fn facet_options(
         &self,
         facet: PrFacet,
         filter: &str,
         rows: &[&PullRequestRowView],
+        counted: &[&PullRequestRowView],
     ) -> Vec<FacetOption> {
         let needle = filter.to_lowercase();
         let mut options = Vec::new();
         for (index, key) in facet.keys().iter().copied().enumerate() {
             for (value, label) in labelled_candidates(key, rows) {
                 let alias_only = index > 0 && value != VIEWER_ALIAS;
-                if alias_only || !is_plain_value(&value) || !value.contains(&needle) {
+                if alias_only || !appendable(key.name, &value) || !value.contains(&needle) {
                     continue;
                 }
-                options.push(FacetOption {
-                    key,
-                    selected: self.selects(key, &value),
-                    label,
-                    count: occurrences(key.key, &value, rows),
-                    adornment: adornment_of(key.key, &value, rows),
-                    value,
-                });
+                options.push(self.facet_option(key, (value, label), rows, counted));
             }
         }
         if facet.filterable() {
             options.sort_by_key(|option| Reverse(option.count));
         }
         options.truncate(MAX_FACET_OPTIONS);
+        for key in facet.keys().iter().copied().filter(|key| key.key != TermKey::Sort) {
+            for term in self.terms.iter().filter(|term| {
+                term.key == key.key && !term.negated && term.validity == Validity::Valid
+            }) {
+                for value in term.values.iter().filter(|value| value.contains(&needle)) {
+                    if !options.iter().any(|option| option.key == key && option.value == *value) {
+                        let label = value_label(key.key, value);
+                        options.push(self.facet_option(key, (value.clone(), label), rows, counted));
+                    }
+                }
+            }
+        }
         options
     }
 
     pub fn toggled(&self, input: &str, option: FacetKey, value: &str) -> Option<String> {
-        let named: Vec<&QueryTerm> =
-            self.terms.iter().filter(|term| term.key == option.key && !term.negated).collect();
         let mut applied = input.to_owned();
         if option.key == TermKey::Sort {
-            for term in named.iter().rev() {
+            let sorts = self.terms.iter().filter(|term| term.key == option.key && !term.negated);
+            for term in sorts.rev() {
                 applied = splice_token(&applied, term.span.clone(), "")?.query;
             }
             return Some(if value == PrListSort::default().value() {
@@ -1155,28 +1211,15 @@ impl PrListQuery {
                 append_token(&applied, option.name, value)
             });
         }
-        let holders_of = |negated: bool| -> Vec<&QueryTerm> {
-            self.terms
-                .iter()
-                .filter(|term| {
-                    term.key == option.key
-                        && term.negated == negated
-                        && term.validity == Validity::Valid
-                        && term.values.iter().any(|held| held == value)
-                })
-                .collect()
-        };
-        let mut holders = holders_of(false);
-        if holders.is_empty() {
-            holders = holders_of(true);
-        }
-        if holders.is_empty() {
-            return Some(append_token(input, option.name, value));
+        let mut holders: Vec<&QueryTerm> = self.holders(option, value, false).collect();
+        let selecting = holders.is_empty();
+        if selecting {
+            holders = self.holders(option, value, true).collect();
         }
         for term in holders.into_iter().rev() {
             applied = without_value(&applied, term, value)?;
         }
-        Some(applied)
+        Some(if selecting { append_token(&applied, option.name, value) } else { applied })
     }
 }
 

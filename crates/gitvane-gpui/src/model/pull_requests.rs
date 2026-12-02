@@ -267,6 +267,7 @@ pub struct ViewerSignals {
     pub review_requested: bool,
     pub authored: bool,
     pub reviewed: bool,
+    pub assigned: bool,
 }
 
 impl ViewerSignals {
@@ -287,6 +288,12 @@ impl ViewerSignals {
                     && is_viewer(&reviewer.login)
                     && has_reviewed(reviewer.state)
             }),
+            assigned: pull_request
+                .display
+                .assignees
+                .iter()
+                .flatten()
+                .any(|assignee| is_viewer(&assignee.login)),
         }
     }
 }
@@ -373,6 +380,7 @@ pub struct PullRequestRowDetail {
     pub draft: bool,
     pub failed_checks: Option<i64>,
     pub stack_position: Option<i64>,
+    pub stack_name: Option<String>,
     pub ci: Option<RowCi>,
     pub change: Option<RowChange>,
     pub self_reviewed: bool,
@@ -582,6 +590,7 @@ pub(super) fn row_detail(
         draft: display.draft == Some(true),
         failed_checks: display.ci_failure_count,
         stack_position: display.stack_position,
+        stack_name: display.stack_name.clone(),
         ci: display.ci_rollup.clone().map(|rollup| row_ci(rollup, display)),
         change: display
             .additions

@@ -32,6 +32,7 @@ const TEXT_SEPARATOR: &str = " ";
 
 const KEY_IS: &str = "is";
 const KEY_AUTHOR: &str = "author";
+const KEY_ASSIGNEE: &str = "assignee";
 const KEY_REVIEW_REQUESTED: &str = "review-requested";
 const KEY_TEAM_REVIEW_REQUESTED: &str = "team-review-requested";
 const KEY_REVIEWED_BY: &str = "reviewed-by";
@@ -246,6 +247,8 @@ pub struct RowFacts {
     pub ci: Option<CiBucket>,
     pub labels: Vec<String>,
     pub reviewers: Vec<ReviewerFact>,
+    pub assignees: Vec<String>,
+    pub stack: Option<String>,
     pub review: ReviewBucket,
     pub comment_count: Option<i64>,
     pub updated_at: Option<i64>,
@@ -305,6 +308,13 @@ impl RowFacts {
                 .map(|label| label.name.to_lowercase())
                 .collect(),
             reviewers,
+            assignees: display
+                .assignees
+                .iter()
+                .flatten()
+                .map(|assignee| assignee.login.to_lowercase())
+                .collect(),
+            stack: display.stack_name.as_deref().map(str::to_lowercase),
             review: ReviewBucket::of(pull_request.review_decision, &reviewer_states),
             comment_count: display.comment_count,
             updated_at: pull_request.provider_updated_at,
@@ -329,6 +339,7 @@ fn reviewer_matches(
 pub enum TermKey {
     Is,
     Author,
+    Assignee,
     ReviewRequested,
     TeamReviewRequested,
     ReviewedBy,
@@ -348,6 +359,7 @@ impl TermKey {
         match name {
             KEY_IS => Self::Is,
             KEY_AUTHOR => Self::Author,
+            KEY_ASSIGNEE => Self::Assignee,
             KEY_REVIEW_REQUESTED => Self::ReviewRequested,
             KEY_TEAM_REVIEW_REQUESTED => Self::TeamReviewRequested,
             KEY_REVIEWED_BY => Self::ReviewedBy,
@@ -385,6 +397,8 @@ impl TermKey {
             }),
             Self::Author if is_viewer => row.viewer.authored,
             Self::Author => same(&facts.author),
+            Self::Assignee if is_viewer => row.viewer.assigned,
+            Self::Assignee => facts.assignees.iter().any(|assignee| assignee == value),
             Self::ReviewRequested if is_viewer => row.viewer.review_requested,
             Self::ReviewRequested => reviewer_matches(facts, false, value, is_requested),
             Self::TeamReviewRequested => reviewer_matches(facts, true, value, is_requested),
@@ -395,10 +409,7 @@ impl TermKey {
             Self::Review => ReviewBucket::parse(value) == Some(facts.review),
             Self::Base => same(&facts.base),
             Self::Head => same(&facts.head),
-            Self::Stack => row
-                .detail
-                .stack_position
-                .is_some_and(|position| value.parse::<i64>() == Ok(position)),
+            Self::Stack => same(&facts.stack),
             Self::Text => facts.search_text.contains(value),
             Self::Sort | Self::Unknown => false,
         }
@@ -701,6 +712,26 @@ impl PrListQuery {
         self.terms.iter().any(|term| term.key == TermKey::Text && !term.values.is_empty())
     }
 
+    pub fn title_marks(&self, title: &str) -> Vec<Range<usize>> {
+        let mut marks: Vec<Range<usize>> = self
+            .terms
+            .iter()
+            .filter(|term| term.key == TermKey::Text && !term.negated)
+            .flat_map(|term| term.values.iter())
+            .filter(|needle| needle.chars().count() >= MIN_HIGHLIGHT_CHARS)
+            .flat_map(|needle| needle_marks(title, needle))
+            .collect();
+        marks.sort_by_key(|mark| (mark.start, mark.end));
+        let mut merged: Vec<Range<usize>> = Vec::with_capacity(marks.len());
+        for mark in marks {
+            match merged.last_mut() {
+                Some(last) if mark.start <= last.end => last.end = last.end.max(mark.end),
+                _ => merged.push(mark),
+            }
+        }
+        merged
+    }
+
     pub fn admits(&self, row: &PullRequestRowView) -> bool {
         self.required.iter().all(|group| group.iter().any(|term| term.matches(row)))
             && self.excluded.iter().all(|term| !term.matches(row))
@@ -721,13 +752,36 @@ impl PrListQuery {
     }
 }
 
+const MIN_HIGHLIGHT_CHARS: usize = 2;
+
+fn match_end(text: &str, start: usize, needle: &str) -> Option<usize> {
+    let mut wanted = needle.chars();
+    for (offset, ch) in text.get(start..)?.char_indices() {
+        for lowered in ch.to_lowercase() {
+            if wanted.next() != Some(lowered) {
+                return None;
+            }
+        }
+        if wanted.as_str().is_empty() {
+            return Some(start + offset + ch.len_utf8());
+        }
+    }
+    None
+}
+
+fn needle_marks<'a>(text: &'a str, needle: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+    text.char_indices()
+        .filter_map(move |(start, _)| match_end(text, start, needle).map(|end| start..end))
+}
+
 fn row_size(row: &PullRequestRowView) -> Option<i64> {
     row.detail.change.map(|change| change.additions.saturating_add(change.deletions))
 }
 
-const QUALIFIERS: [(&str, &str); 12] = [
+const QUALIFIERS: [(&str, &str); 13] = [
     (KEY_IS, copy::PR_QUERY_DESC_IS),
     (KEY_AUTHOR, copy::PR_QUERY_DESC_AUTHOR),
+    (KEY_ASSIGNEE, copy::PR_QUERY_DESC_ASSIGNEE),
     (KEY_REVIEW_REQUESTED, copy::PR_QUERY_DESC_REVIEW_REQUESTED),
     (KEY_TEAM_REVIEW_REQUESTED, copy::PR_QUERY_DESC_TEAM_REVIEW_REQUESTED),
     (KEY_REVIEWED_BY, copy::PR_QUERY_DESC_REVIEWED_BY),
@@ -827,6 +881,9 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
         TermKey::Author => {
             viewer().chain(distinct(facts().filter_map(|fact| fact.author.clone()))).collect()
         }
+        TermKey::Assignee => viewer()
+            .chain(distinct(facts().flat_map(|fact| fact.assignees.iter().cloned())))
+            .collect(),
         TermKey::ReviewRequested => {
             viewer().chain(reviewer_logins(rows, false, is_requested)).collect()
         }
@@ -835,7 +892,8 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
         TermKey::Label => distinct(facts().flat_map(|fact| fact.labels.iter().cloned())),
         TermKey::Base => distinct(facts().filter_map(|fact| fact.base.clone())),
         TermKey::Head => distinct(facts().filter_map(|fact| fact.head.clone())),
-        TermKey::Stack | TermKey::Text | TermKey::Unknown => Vec::new(),
+        TermKey::Stack => distinct(facts().filter_map(|fact| fact.stack.clone())),
+        TermKey::Text | TermKey::Unknown => Vec::new(),
     }
 }
 
@@ -845,7 +903,7 @@ fn occurrences(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Optio
 
 fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Option<Adornment> {
     match key {
-        TermKey::Author | TermKey::ReviewRequested | TermKey::ReviewedBy => {
+        TermKey::Author | TermKey::Assignee | TermKey::ReviewRequested | TermKey::ReviewedBy => {
             Some(Adornment::Initials(initials(value.trim_start_matches(HANDLE_PREFIX))))
         }
         TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),
@@ -869,6 +927,7 @@ pub struct FacetKey {
 }
 
 const AUTHOR_FACET: FacetKey = FacetKey { key: TermKey::Author, name: KEY_AUTHOR };
+const ASSIGNEE_FACET: FacetKey = FacetKey { key: TermKey::Assignee, name: KEY_ASSIGNEE };
 const LABEL_FACET: FacetKey = FacetKey { key: TermKey::Label, name: KEY_LABEL };
 const REVIEW_FACET: FacetKey = FacetKey { key: TermKey::Review, name: KEY_REVIEW };
 const REVIEWED_BY_FACET: FacetKey = FacetKey { key: TermKey::ReviewedBy, name: KEY_REVIEWED_BY };
@@ -882,18 +941,21 @@ pub enum PrFacet {
     Author,
     Label,
     Reviews,
+    Assignee,
     Ci,
     Sort,
 }
 
 impl PrFacet {
-    pub const ALL: [Self; 5] = [Self::Author, Self::Label, Self::Reviews, Self::Ci, Self::Sort];
+    pub const ALL: [Self; 6] =
+        [Self::Author, Self::Label, Self::Reviews, Self::Assignee, Self::Ci, Self::Sort];
 
     fn keys(self) -> &'static [FacetKey] {
         match self {
             Self::Author => &[AUTHOR_FACET],
             Self::Label => &[LABEL_FACET],
             Self::Reviews => &[REVIEW_FACET, REVIEWED_BY_FACET, REVIEW_REQUESTED_FACET],
+            Self::Assignee => &[ASSIGNEE_FACET],
             Self::Ci => &[CI_FACET],
             Self::Sort => &[SORT_FACET],
         }
@@ -904,13 +966,14 @@ impl PrFacet {
             Self::Author => copy::PR_FACET_AUTHOR,
             Self::Label => copy::PR_FACET_LABEL,
             Self::Reviews => copy::PR_FACET_REVIEWS,
+            Self::Assignee => copy::PR_FACET_ASSIGNEE,
             Self::Ci => copy::PR_FACET_CI,
             Self::Sort => copy::PR_FACET_SORT,
         }
     }
 
     pub fn filterable(self) -> bool {
-        matches!(self, Self::Author | Self::Label)
+        matches!(self, Self::Author | Self::Assignee | Self::Label)
     }
 
     pub fn single_select(self) -> bool {

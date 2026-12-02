@@ -88,6 +88,7 @@ pub struct PullRequestDisplay {
     pub ci_failure_count: Option<i64>,
     pub ci_pending_count: Option<i64>,
     pub reviewers: Option<Vec<PullRequestReviewerDisplay>>,
+    pub assignees: Option<Vec<PullRequestReviewerDisplay>>,
     pub comment_count: Option<i64>,
     pub additions: Option<i64>,
     pub deletions: Option<i64>,
@@ -95,6 +96,7 @@ pub struct PullRequestDisplay {
     pub labels: Option<Vec<PullRequestLabelDisplay>>,
     pub description: Option<String>,
     pub stack_position: Option<i64>,
+    pub stack_name: Option<String>,
     pub created_at: Option<i64>,
     pub mergeability: Option<PullRequestMergeability>,
 }

@@ -246,7 +246,7 @@ pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, focus_segment, segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id,
 };
-pub use thread_comment::ThreadFace;
+pub use thread_comment::{ThreadFace, thread_header};
 pub use timeline_list::timeline_list;
 pub use timeline_row::timeline_rows;
 pub use titled_section::{ruled_section, titled_section};

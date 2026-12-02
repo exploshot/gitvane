@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use shared_types::provider::{ProviderCommentKind, ProviderMinimizeClassifier, ProviderReaction};
 
@@ -64,21 +65,70 @@ impl ThreadDisplay {
     }
 }
 
+pub struct StateGroup<'a> {
+    pub state: ReviewThreadState,
+    pub members: Vec<(usize, &'a ReviewThread)>,
+}
+
+pub fn grouped_threads(threads: &[Arc<ReviewThread>]) -> impl Iterator<Item = StateGroup<'_>> {
+    ReviewThreadState::ORDERED.into_iter().filter_map(move |state| {
+        let members: Vec<(usize, &ReviewThread)> = threads
+            .iter()
+            .enumerate()
+            .filter(|(_, thread)| thread.state == state)
+            .map(|(index, thread)| (index, thread.as_ref()))
+            .collect();
+        (!members.is_empty()).then_some(StateGroup { state, members })
+    })
+}
+
+fn toggle<T: Ord>(set: &mut BTreeSet<T>, key: T) {
+    if !set.remove(&key) {
+        set.insert(key);
+    }
+}
+
+fn opens_by_default(thread: &ReviewThread) -> bool {
+    thread.state != ReviewThreadState::Resolved
+}
+
+pub fn thread_slot(threads: &[Arc<ReviewThread>], index: usize) -> Option<usize> {
+    let mut slot = 0;
+    for group in grouped_threads(threads) {
+        if let Some(position) = group.members.iter().position(|(member, _)| *member == index) {
+            return Some(slot + 1 + position);
+        }
+        slot += 1 + group.members.len();
+    }
+    None
+}
+
 impl ThreadUi {
+    pub fn carried_over(&self, previous: &[Arc<ReviewThread>], next: &[Arc<ReviewThread>]) -> Self {
+        let flipped = self
+            .flipped
+            .iter()
+            .filter_map(|index| {
+                let thread = previous.get(*index)?;
+                let id = thread.id.as_ref()?;
+                let carried = next.iter().position(|thread| thread.id.as_ref() == Some(id))?;
+                (self.is_open(thread, *index) != opens_by_default(&next[carried]))
+                    .then_some(carried)
+            })
+            .collect();
+        Self { flipped, ..Self::default() }
+    }
+
     pub fn is_open(&self, thread: &ReviewThread, id: usize) -> bool {
-        (thread.state != ReviewThreadState::Resolved) != self.flipped.contains(&id)
+        opens_by_default(thread) != self.flipped.contains(&id)
     }
 
     pub fn flip(&mut self, thread: usize) {
-        if !self.flipped.remove(&thread) {
-            self.flipped.insert(thread);
-        }
+        toggle(&mut self.flipped, thread);
     }
 
     pub fn toggle_expanded(&mut self, thread: usize, comment: usize) {
-        if !self.expanded.remove(&(thread, comment)) {
-            self.expanded.insert((thread, comment));
-        }
+        toggle(&mut self.expanded, (thread, comment));
     }
 
     pub fn ask(&mut self, thread: usize, prompt: CommentPrompt) {

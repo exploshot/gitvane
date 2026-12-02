@@ -10,7 +10,7 @@ use crate::theme;
 #[derive(Debug, PartialEq, Eq)]
 pub struct ThreadBlock {
     pub id: usize,
-    pub thread: ReviewThread,
+    pub thread: Arc<ReviewThread>,
     pub open: bool,
     pub grouped: bool,
     pub rows: usize,
@@ -18,54 +18,32 @@ pub struct ThreadBlock {
     pub view: ThreadDisplay,
 }
 
-#[derive(Default)]
-struct LineIndex {
-    old: HashMap<(usize, u32), usize>,
-    new: HashMap<(usize, u32), usize>,
-}
+type LineKey = (usize, bool, u32);
 
-impl LineIndex {
-    fn of(rows: &[DiffRow]) -> Self {
-        let mut index = Self::default();
-        for (position, row) in rows.iter().enumerate() {
-            let (old, new) = match row {
-                DiffRow::Unified(view) => (Some(view), Some(view)),
-                DiffRow::Split { old, new } => (old.as_ref(), new.as_ref()),
-                _ => continue,
-            };
-            let old = old.and_then(|view| Some((view.file, view.old_lineno?)));
-            let new = new.and_then(|view| Some((view.file, view.new_lineno?)));
-            if let Some(key) = old {
-                index.old.entry(key).or_insert(position);
-            }
-            if let Some(key) = new {
-                index.new.entry(key).or_insert(position);
-            }
-        }
-        index
-    }
-
-    fn row_of(&self, file: usize, side: DiffSide, line: u32) -> Option<usize> {
-        let lines = match side {
-            DiffSide::Old => &self.old,
-            DiffSide::New => &self.new,
-        };
-        lines.get(&(file, line)).copied()
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Target {
-    Top,
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Spot {
+    Top(usize),
     Row(usize),
-    Outdated,
+    Outdated(usize),
 }
 
-#[derive(Default)]
-struct Placement {
-    inline: HashMap<usize, Vec<Arc<ThreadBlock>>>,
-    top: HashMap<usize, Vec<Arc<ThreadBlock>>>,
-    outdated: HashMap<usize, Vec<Arc<ThreadBlock>>>,
+type Placement = HashMap<Spot, Vec<Arc<ThreadBlock>>>;
+
+fn line_index(rows: &[DiffRow]) -> HashMap<LineKey, usize> {
+    let mut index = HashMap::new();
+    for (position, row) in rows.iter().enumerate() {
+        let (old, new) = match row {
+            DiffRow::Unified(view) => (Some(view), Some(view)),
+            DiffRow::Split { old, new } => (old.as_ref(), new.as_ref()),
+            _ => continue,
+        };
+        let old = old.and_then(|view| Some((view.file, true, view.old_lineno?)));
+        let new = new.and_then(|view| Some((view.file, false, view.new_lineno?)));
+        for key in [old, new].into_iter().flatten() {
+            index.entry(key).or_insert(position);
+        }
+    }
+    index
 }
 
 fn file_path(file: &DiffFile) -> Option<&str> {
@@ -74,7 +52,7 @@ fn file_path(file: &DiffFile) -> Option<&str> {
 
 fn block(
     id: usize,
-    thread: &ReviewThread,
+    thread: &Arc<ReviewThread>,
     grouped: bool,
     wrap_chars: usize,
     ui: &ThreadUi,
@@ -84,7 +62,7 @@ fn block(
     let estimated = estimated_rows(thread, grouped, open, wrap_chars, &view);
     Arc::new(ThreadBlock {
         id,
-        thread: thread.clone(),
+        thread: Arc::clone(thread),
         open,
         grouped,
         rows: block_rows(estimated),
@@ -93,41 +71,42 @@ fn block(
     })
 }
 
-pub fn card_thread_block(id: usize, thread: &ReviewThread, ui: &ThreadUi) -> Arc<ThreadBlock> {
+pub fn card_thread_block(id: usize, thread: &Arc<ReviewThread>, ui: &ThreadUi) -> Arc<ThreadBlock> {
     block(id, thread, false, theme::INLINE_THREAD_CARD_WRAP_CHARS, ui)
 }
 
-impl Placement {
-    fn of(rows: &[DiffRow], files: &[DiffFile], threads: &[ReviewThread], ui: &ThreadUi) -> Self {
-        let index = LineIndex::of(rows);
-        let mut placement = Self::default();
-        for (id, thread) in threads.iter().enumerate() {
-            let Some(anchor) = &thread.anchor else {
-                continue;
-            };
-            let Some(file) =
-                files.iter().position(|file| file_path(file) == Some(anchor.path.as_str()))
-            else {
-                continue;
-            };
-            let target = match anchor.slot {
-                ThreadSlot::File => Target::Top,
-                ThreadSlot::Outdated => Target::Outdated,
-                ThreadSlot::Line { side, line, .. } => match index.row_of(file, side, line) {
-                    Some(row) => Target::Row(row),
-                    None => Target::Outdated,
-                },
-            };
-            let grouped = target == Target::Outdated;
-            let placed = block(id, thread, grouped, theme::INLINE_THREAD_WRAP_CHARS, ui);
-            match target {
-                Target::Top => placement.top.entry(file).or_default().push(placed),
-                Target::Row(row) => placement.inline.entry(row).or_default().push(placed),
-                Target::Outdated => placement.outdated.entry(file).or_default().push(placed),
+fn place_threads(
+    rows: &[DiffRow],
+    files: &[DiffFile],
+    threads: &[Arc<ReviewThread>],
+    ui: &ThreadUi,
+) -> Placement {
+    let index = line_index(rows);
+    let mut placement = Placement::new();
+    for (id, thread) in threads.iter().enumerate() {
+        let Some(anchor) = &thread.anchor else {
+            continue;
+        };
+        let Some(file) =
+            files.iter().position(|file| file_path(file) == Some(anchor.path.as_str()))
+        else {
+            continue;
+        };
+        let spot = match anchor.slot {
+            ThreadSlot::File => Spot::Top(file),
+            ThreadSlot::Outdated => Spot::Outdated(file),
+            ThreadSlot::Line { side, line, .. } => {
+                match index.get(&(file, side == DiffSide::Old, line)) {
+                    Some(row) => Spot::Row(*row),
+                    None => Spot::Outdated(file),
+                }
             }
-        }
-        placement
+        };
+        let grouped = matches!(spot, Spot::Outdated(_));
+        let placed = block(id, thread, grouped, theme::INLINE_THREAD_WRAP_CHARS, ui);
+        placement.entry(spot).or_default().push(placed);
     }
+    placement
 }
 
 fn push_block(rows: &mut Vec<DiffRow>, block: &Arc<ThreadBlock>) {
@@ -135,10 +114,10 @@ fn push_block(rows: &mut Vec<DiffRow>, block: &Arc<ThreadBlock>) {
 }
 
 fn push_file_group(rows: &mut Vec<DiffRow>, placement: &Placement, file: usize) {
-    for block in placement.top.get(&file).into_iter().flatten() {
+    for block in placement.get(&Spot::Top(file)).into_iter().flatten() {
         push_block(rows, block);
     }
-    if let Some(grouped) = placement.outdated.get(&file) {
+    if let Some(grouped) = placement.get(&Spot::Outdated(file)) {
         rows.push(DiffRow::OutdatedHeading { count: grouped.len() });
         for block in grouped {
             push_block(rows, block);
@@ -149,13 +128,13 @@ fn push_file_group(rows: &mut Vec<DiffRow>, placement: &Placement, file: usize) 
 pub fn weave_threads(
     rows: Vec<DiffRow>,
     files: &[DiffFile],
-    threads: &[ReviewThread],
+    threads: &[Arc<ReviewThread>],
     ui: &ThreadUi,
 ) -> Vec<DiffRow> {
     if threads.is_empty() {
         return rows;
     }
-    let placement = Placement::of(&rows, files, threads, ui);
+    let placement = place_threads(&rows, files, threads, ui);
     let mut woven = Vec::with_capacity(rows.len());
     let mut file = 0;
     for (position, row) in rows.into_iter().enumerate() {
@@ -165,7 +144,7 @@ pub fn weave_threads(
             push_file_group(&mut woven, &placement, file);
             file += 1;
         }
-        for block in placement.inline.get(&position).into_iter().flatten() {
+        for block in placement.get(&Spot::Row(position)).into_iter().flatten() {
             push_block(&mut woven, block);
         }
     }

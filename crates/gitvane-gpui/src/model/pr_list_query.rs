@@ -712,6 +712,26 @@ impl PrListQuery {
         self.terms.iter().any(|term| term.key == TermKey::Text && !term.values.is_empty())
     }
 
+    pub fn title_marks(&self, title: &str) -> Vec<Range<usize>> {
+        let mut marks: Vec<Range<usize>> = self
+            .terms
+            .iter()
+            .filter(|term| term.key == TermKey::Text && !term.negated)
+            .flat_map(|term| term.values.iter())
+            .filter(|needle| needle.chars().count() >= MIN_HIGHLIGHT_CHARS)
+            .flat_map(|needle| needle_marks(title, needle))
+            .collect();
+        marks.sort_by_key(|mark| (mark.start, mark.end));
+        let mut merged: Vec<Range<usize>> = Vec::with_capacity(marks.len());
+        for mark in marks {
+            match merged.last_mut() {
+                Some(last) if mark.start <= last.end => last.end = last.end.max(mark.end),
+                _ => merged.push(mark),
+            }
+        }
+        merged
+    }
+
     pub fn admits(&self, row: &PullRequestRowView) -> bool {
         self.required.iter().all(|group| group.iter().any(|term| term.matches(row)))
             && self.excluded.iter().all(|term| !term.matches(row))
@@ -730,6 +750,28 @@ impl PrListQuery {
             PrListSort::Size => rows.sort_by_key(|row| Reverse((row_size(row), row.number))),
         }
     }
+}
+
+const MIN_HIGHLIGHT_CHARS: usize = 2;
+
+fn match_end(text: &str, start: usize, needle: &str) -> Option<usize> {
+    let mut wanted = needle.chars();
+    for (offset, ch) in text.get(start..)?.char_indices() {
+        for lowered in ch.to_lowercase() {
+            if wanted.next() != Some(lowered) {
+                return None;
+            }
+        }
+        if wanted.as_str().is_empty() {
+            return Some(start + offset + ch.len_utf8());
+        }
+    }
+    None
+}
+
+fn needle_marks<'a>(text: &'a str, needle: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+    text.char_indices()
+        .filter_map(move |(start, _)| match_end(text, start, needle).map(|end| start..end))
 }
 
 fn row_size(row: &PullRequestRowView) -> Option<i64> {

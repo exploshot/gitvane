@@ -722,6 +722,40 @@ impl DiffModel {
         changed
     }
 
+    pub fn range_held(&self) -> bool {
+        self.range.is_some_and(|range| range.held())
+    }
+
+    pub fn extend_range_to_row(&mut self, row: usize) -> bool {
+        self.range_anchor_at(row).is_some_and(|anchor| self.extend_range(anchor))
+    }
+
+    pub fn finish_range_at_row(&mut self, row: usize) -> Option<CommentTarget> {
+        let anchor = self.range_anchor_at(row)?;
+        self.finish_range(anchor)
+    }
+
+    fn range_anchor_at(&self, row: usize) -> Option<LineAnchor> {
+        let side = self.range?.side();
+        let line_anchor = |row: &DiffRow| match row {
+            DiffRow::Unified(view) => view.anchor,
+            DiffRow::Split { old, new } => {
+                let (first, second) = match side {
+                    shared_types::DiffSide::Old => (old, new),
+                    shared_types::DiffSide::New => (new, old),
+                };
+                first.as_ref().or(second.as_ref()).and_then(|view| view.anchor)
+            }
+            _ => None,
+        };
+        let last = row.min(self.rows.len().checked_sub(1)?);
+        self.rows[..=last]
+            .iter()
+            .rev()
+            .find_map(line_anchor)
+            .or_else(|| self.rows[last..].iter().find_map(line_anchor))
+    }
+
     pub fn finish_range(&mut self, at: LineAnchor) -> Option<CommentTarget> {
         self.range.filter(RangeSelection::held)?;
         self.extend_range(at);

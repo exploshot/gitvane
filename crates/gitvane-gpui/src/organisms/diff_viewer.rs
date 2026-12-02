@@ -51,8 +51,6 @@ pub type ComposerBuilder = Rc<dyn Fn() -> AnyElement>;
 #[derive(Clone, Copy)]
 pub enum RangeGesture {
     Begin { anchor: LineAnchor, extend: bool },
-    Drag(LineAnchor),
-    Finish(LineAnchor),
     Activate(LineAnchor),
     Clear,
 }
@@ -212,8 +210,6 @@ fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
 fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> {
     let on_key = Rc::clone(action);
     let on_down = Rc::clone(action);
-    let on_move = Rc::clone(action);
-    let on_up = Rc::clone(action);
     pressable(body, diff_line_id(anchor), true, move |event, _, cx| {
         if event.is_keyboard() {
             on_key(RangeGesture::Activate(anchor), cx);
@@ -223,12 +219,6 @@ fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> 
     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
         on_down(RangeGesture::Begin { anchor, extend: event.modifiers.shift }, cx);
     })
-    .on_mouse_move(move |event, _, cx| {
-        if event.pressed_button == Some(MouseButton::Left) {
-            on_move(RangeGesture::Drag(anchor), cx);
-        }
-    })
-    .on_mouse_up(MouseButton::Left, move |_, _, cx| on_up(RangeGesture::Finish(anchor), cx))
 }
 
 fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement {

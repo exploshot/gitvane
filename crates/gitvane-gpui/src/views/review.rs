@@ -337,16 +337,6 @@ impl ReviewView {
             RangeGesture::Begin { anchor, extend } => {
                 self.model.diff_mut().begin_range(anchor, extend);
             }
-            RangeGesture::Drag(anchor) => {
-                if self.model.diff_mut().extend_range(anchor) {
-                    cx.notify();
-                }
-                return;
-            }
-            RangeGesture::Finish(anchor) => {
-                let target = self.model.diff_mut().finish_range(anchor);
-                self.compose(target, ComposerSurface::Diff, cx);
-            }
             RangeGesture::Activate(anchor) => {
                 let target = self.model.diff_mut().activate_range(anchor);
                 self.compose(target, ComposerSurface::Diff, cx);
@@ -1853,6 +1843,11 @@ impl ReviewView {
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
             self.model.diff_mut().abandon_range();
+        } else if self.model.diff().range_held() {
+            self.autoscroll_range(event.position);
+            let row = self.range_row_at(event.position);
+            self.model.diff_mut().extend_range_to_row(row);
+            cx.notify();
         }
         let Some(drag) = self.drag else {
             return;
@@ -1862,6 +1857,39 @@ impl ReviewView {
             self.layout(side).set_width(drag.size_at(side.pointer(event.position)));
         } else {
             self.drag = None;
+        }
+        cx.notify();
+    }
+
+    fn range_row_at(&self, position: Point<Pixels>) -> usize {
+        let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+        let from_top = f32::from(position.y - self.scroll.bounds().origin.y);
+        heights.index_at(from_top - f32::from(self.scroll.offset().y))
+    }
+
+    fn autoscroll_range(&self, position: Point<Pixels>) {
+        let viewport = f32::from(self.scroll.bounds().size.height);
+        let from_top = f32::from(position.y - self.scroll.bounds().origin.y);
+        let step = if from_top < theme::DIFF_AUTOSCROLL_EDGE_PX {
+            theme::DIFF_AUTOSCROLL_STEP_PX
+        } else if from_top > viewport - theme::DIFF_AUTOSCROLL_EDGE_PX {
+            -theme::DIFF_AUTOSCROLL_STEP_PX
+        } else {
+            return;
+        };
+        let deepest =
+            self.model.diff().row_heights(flow_width_px(&self.scroll)).deepest_offset(viewport);
+        let offset = self.scroll.offset();
+        let next = (f32::from(offset.y) + step).clamp(-deepest, 0.0);
+        self.scroll.set_offset(point(offset.x, px(next)));
+    }
+
+    fn finish_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.drag = None;
+        if self.model.diff().range_held() {
+            let row = self.range_row_at(position);
+            let target = self.model.diff_mut().finish_range_at_row(row);
+            self.compose(target, ComposerSurface::Diff, cx);
         }
         cx.notify();
     }
@@ -2448,10 +2476,8 @@ impl Render for ReviewView {
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                this.drag = None;
-                this.model.diff_mut().release_range();
-                cx.notify()
+            cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                this.finish_pointer(event.position, cx)
             }),
         )
         .children(dialog)

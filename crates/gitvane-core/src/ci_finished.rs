@@ -2,7 +2,9 @@ use providers::contract::time::Timestamp;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderCheck;
 
+pub const CHECK_SUCCESS_STATES: [&str; 1] = ["success"];
 pub const CHECK_FAILURE_STATES: [&str; 4] = ["failure", "failed", "error", "timed_out"];
+pub const CHECK_NEUTRAL_STATES: [&str; 4] = ["neutral", "skipped", "cancelled", "canceled"];
 const CHECK_COMPLETED_STATUS: &str = "completed";
 const CHECK_TIME_FIELD: &str = "check completion time";
 

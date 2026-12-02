@@ -1,4 +1,6 @@
-use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, check_state};
+use gitvane_core::ci_finished::{
+    CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
+};
 use shared_types::provider::{
     ProviderCheckPage, ProviderIssue, ProviderKind, ProviderReferenceOutcome,
     ProviderReviewDiagnostic, ProviderReviewDiagnosticKind,
@@ -12,9 +14,6 @@ use super::stack::{review_label, review_tone};
 use super::{IssueView, assignee_label, is_browsable};
 use crate::atoms::BadgeTone;
 use crate::copy;
-
-pub(super) const CHECK_SUCCESS_STATES: [&str; 1] = ["success"];
-pub(super) const CHECK_NEUTRAL_STATES: [&str; 4] = ["neutral", "skipped", "cancelled", "canceled"];
 
 #[derive(Debug, Clone)]
 pub enum ProviderReference {

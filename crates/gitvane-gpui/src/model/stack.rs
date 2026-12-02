@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gitvane_core::ci_finished::CHECK_FAILURE_STATES;
+use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use shared_types::agent_runtime::AgentRunId;
@@ -22,7 +22,6 @@ use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::model::provider_card::{CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
 use crate::model::stack_operation::{
     AgentLane, AgentTrack, agent_entries, pause_detail, pause_entries, selected_pause, step_entries,
 };

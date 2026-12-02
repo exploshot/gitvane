@@ -238,10 +238,10 @@ impl ReviewView {
         }
     }
 
-    fn report_diagnostics(&self, lines: &[String], cx: &mut Context<Self>) {
+    fn report_diagnostics(&self, title: &str, lines: &[String], cx: &mut Context<Self>) {
         if !lines.is_empty() {
             self.messages.update(cx, |messages, cx| {
-                messages.push_lines(MessageSeverity::Warning, copy::REVIEW_DIAGNOSTICS, lines, cx)
+                messages.push_lines(MessageSeverity::Warning, title, lines, cx)
             });
         }
     }
@@ -275,7 +275,7 @@ impl ReviewView {
                         .collect();
                     let applied = view.model.apply(generation, detail);
                     if !matches!(applied, Ok(false)) {
-                        view.report_diagnostics(&diagnostics, cx);
+                        view.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &diagnostics, cx);
                     }
                     match applied {
                         Ok(true) => {
@@ -651,7 +651,7 @@ impl ReviewView {
             total => total.map(|total| total - loaded),
         };
         let line = copy::review_files_capped(missing, GITHUB_REVIEW_FILES_PAGE_CEILING);
-        self.report_diagnostics(&[line], cx);
+        self.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &[line], cx);
     }
 
     fn load_linked_repository(&mut self, cx: &mut Context<Self>) {
@@ -844,14 +844,7 @@ impl ReviewView {
                         }
                     }
                     Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_lines(
-                                MessageSeverity::Warning,
-                                copy::REVIEW_EVENTS_UNAVAILABLE,
-                                &[detail],
-                                cx,
-                            )
-                        });
+                        view.report_diagnostics(copy::REVIEW_EVENTS_UNAVAILABLE, &[detail], cx);
                     }
                     Err(error) => view.report(copy::REVIEW_EVENTS_FAILED, &error, cx),
                 }

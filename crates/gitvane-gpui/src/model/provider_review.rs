@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, FixedOffset};
-use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, check_state};
+use gitvane_core::ci_finished::{
+    CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
+};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
@@ -29,7 +31,6 @@ use crate::copy;
 use crate::messages::escape_control;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
-use crate::model::provider_card::{CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
 use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};

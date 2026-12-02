@@ -607,7 +607,7 @@ impl Adapter {
                         Vec::new(),
                     )
                 } else {
-                    let mut page = adapter
+                    let page = adapter
                         .merge_request_pipelines(
                             repository,
                             request.number,
@@ -615,12 +615,6 @@ impl Adapter {
                             cursor,
                         )
                         .await?;
-                    page.items = page
-                        .items
-                        .into_iter()
-                        .max_by_key(|pipeline| pipeline.run_number)
-                        .into_iter()
-                        .collect();
                     (page, Vec::new())
                 }
             }

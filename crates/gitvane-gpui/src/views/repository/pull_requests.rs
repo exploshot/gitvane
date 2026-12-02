@@ -195,10 +195,26 @@ impl RepositoryView {
         });
         let accounts = self.runtime.provider_accounts();
         let views = self.runtime.pr_views();
-        let work = async move { Ok((loading.await?, accounts.await, now_seconds()?, views.await)) };
+        let teams = self.runtime.viewer_teams();
+        let work = async move {
+            Ok((loading.await?, accounts.await, now_seconds()?, views.await, teams.await))
+        };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
-            let applied = outcome.and_then(|(loaded, accounts, now, views)| {
+            let applied = outcome.and_then(|(loaded, accounts, now, views, teams)| {
                 view.apply_pull_request_views(views, cx);
+                if view.repository_pull_requests.admits(generation) {
+                    match teams {
+                        Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
+                        Err(error) => {
+                            view.repository_pull_requests.set_viewer_teams(Vec::new());
+                            view.report_operation_error(
+                                copy::REPO_PR_TEAMS_UNAVAILABLE,
+                                &error,
+                                cx,
+                            );
+                        }
+                    }
+                }
                 match &accounts {
                     Ok(viewers) => view.repository_pull_requests.set_viewers(viewers),
                     Err(error) => {

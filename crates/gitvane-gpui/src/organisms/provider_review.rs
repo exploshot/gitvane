@@ -27,16 +27,17 @@ use crate::element_ids::{
     REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    BranchSide, DraftRecoveryAction, LineCounts, MergeabilityView, PillView, ReviewAvailability,
-    ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
+    BranchSide, DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader,
+    ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
 };
 use crate::molecules::{
-    DetailRow, DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row,
-    clamped_content, details_grid, directory_row, dropdown_host, empty_state, icon_empty_state,
-    keyed_hover, menu_row, mode_pill, review_header_controls, review_mark_toggle,
+    DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
+    directory_row, dropdown_host, empty_state, icon_empty_state, inspector_field_row,
+    inspector_mono_field_row, keyed_hover, labelled_row, menu_row, mode_pill,
+    review_header_controls, review_mark_toggle,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
-use crate::organisms::review_summary::review_summary;
+use crate::organisms::review_summary::{mergeability, review_summary};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -592,58 +593,50 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
                 .items_center()
                 .justify_between()
                 .child(section_title(copy::REVIEW_SIDE_DESCRIPTION))
-                .child(text_action(
-                    REVIEW_DESCRIPTION_TOGGLE_ID,
-                    toggle_label,
-                    true,
-                    action_click(on_action, ReviewAction::ToggleDescription),
-                )),
+                .children(header.description_long.then(|| {
+                    text_action(
+                        REVIEW_DESCRIPTION_TOGGLE_ID,
+                        toggle_label,
+                        true,
+                        action_click(on_action, ReviewAction::ToggleDescription),
+                    )
+                })),
         )
         .child(clamped_content(
             div().text_sm().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
-            header.description_expanded,
+            header.description_long && !header.description_expanded,
         ))
 }
 
-fn detail_rows(header: &ReviewHeader) -> Vec<DetailRow> {
+fn details(header: &ReviewHeader) -> Div {
     let mergeability = header
         .summary
         .as_ref()
         .and_then(|summary| summary.mergeability.as_ref())
-        .map(|view| DetailRow::element(copy::REVIEW_DETAIL_MERGEABILITY, badge_of(view)));
-    [
-        Some(DetailRow::text(
+        .map(|view| labelled_row(copy::REVIEW_DETAIL_MERGEABILITY, mergeability(view)));
+    v_flex()
+        .debug_selector(|| REVIEW_DETAILS_SELECTOR.to_owned())
+        .gap_1()
+        .child(inspector_field_row(
             copy::REVIEW_DETAIL_BRANCHES,
             copy::review_branches(&header.source_branch, &header.target_branch),
-        )),
-        header
-            .base_short
-            .as_deref()
-            .map(|short| DetailRow::text(copy::REVIEW_DETAIL_BASE, copy::review_base(short))),
-        header
-            .changed_files
-            .map(|count| DetailRow::text(copy::REVIEW_DETAIL_FILES, count.to_string())),
-        header
-            .fetched
-            .as_ref()
-            .map(|fetched| DetailRow::text(copy::REVIEW_SIDE_FETCHED, fetched.clone())),
-        mergeability,
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
-fn badge_of(view: &MergeabilityView) -> Div {
-    div().flex_none().child(badge(view.pill.label.clone(), view.pill.tone))
+            None,
+        ))
+        .children(header.base_short.as_deref().map(|short| {
+            inspector_mono_field_row(copy::REVIEW_DETAIL_BASE, copy::review_base(short))
+        }))
+        .children(
+            header.changed_files.map(|count| {
+                inspector_field_row(copy::REVIEW_DETAIL_FILES, count.to_string(), None)
+            }),
+        )
+        .child(inspector_field_row(copy::REVIEW_SIDE_FETCHED, header.fetched.clone(), None))
+        .children(mergeability)
 }
 
 fn overview(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
     v_flex().gap_3().p_3().child(description_section(header, on_action)).child(
-        v_flex()
-            .gap_1()
-            .child(section_title(copy::REVIEW_SIDE_DETAILS))
-            .child(details_grid(REVIEW_DETAILS_SELECTOR, detail_rows(header))),
+        v_flex().gap_1().child(section_title(copy::REVIEW_SIDE_DETAILS)).child(details(header)),
     )
 }
 

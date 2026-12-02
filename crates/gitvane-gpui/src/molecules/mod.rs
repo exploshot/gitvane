@@ -29,7 +29,6 @@ mod dependency_policy_row;
 mod dependency_row;
 mod dependency_status_pills;
 mod derivation_editor;
-mod details_grid;
 mod directory_row;
 mod ecosystem_editor;
 mod empty_state;
@@ -149,7 +148,6 @@ pub use dependency_row::{
 };
 pub use dependency_status_pills::{dependency_status_pills, severity_badge};
 pub use derivation_editor::derivation_editor;
-pub use details_grid::{DetailRow, details_grid};
 pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{

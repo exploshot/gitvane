@@ -20,7 +20,7 @@ fn row() -> Div {
     div().flex().flex_wrap().items_center().gap(px(theme::REVIEW_SUMMARY_GAP_PX))
 }
 
-fn mergeability(view: &MergeabilityView) -> Stateful<Div> {
+pub(super) fn mergeability(view: &MergeabilityView) -> Stateful<Div> {
     div()
         .id(REVIEW_SUMMARY_MERGEABILITY_ID)
         .card_hint(view.card.clone())

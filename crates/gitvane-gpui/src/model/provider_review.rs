@@ -22,6 +22,7 @@ use workspace_runtime::file_hotspots::FileHotspot;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::messages::escape_control;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::provider_card::{
@@ -366,7 +367,8 @@ pub struct ProviderReviewModel {
     copied_branch: Option<CopiedBranch>,
     branch_copies: u64,
     description_expanded: bool,
-    fetched_at: Option<i64>,
+    description_long: bool,
+    fetched_at: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -410,7 +412,8 @@ impl ProviderReviewModel {
             copied_branch: None,
             branch_copies: 0,
             description_expanded: false,
-            fetched_at: None,
+            description_long: false,
+            fetched_at: epoch_seconds(SystemTime::now()),
         }
     }
 
@@ -894,8 +897,9 @@ impl ProviderReviewModel {
         self.files_cursor = detail.files.next_cursor.clone();
         self.files = detail.files.items;
         self.offered = detail.actions;
+        self.description_long = is_long_description(&detail.request.body);
         self.request = Some(detail.request);
-        self.fetched_at = Some(epoch_seconds(SystemTime::now()));
+        self.fetched_at = epoch_seconds(SystemTime::now());
         self.collapsed = collapsed;
         self.marks.clear();
         self.hotspots.clear();
@@ -992,8 +996,8 @@ impl ProviderReviewModel {
             number: request.number,
             heading: SharedString::from(copy::review_heading(request.number, &request.title)),
             author: request.author.clone(),
-            source_branch: request.source_branch.clone(),
-            target_branch: request.target_branch.clone(),
+            source_branch: escape_control(&request.source_branch),
+            target_branch: escape_control(&request.target_branch),
             head_oid: request.head_oid.clone(),
             head_short: short_oid(&request.head_oid),
             state: state_label(request.state),
@@ -1005,7 +1009,8 @@ impl ProviderReviewModel {
             repository: self.target.full_path.clone(),
             changed_files: request.changed_files,
             base_short: request.base_oid.as_deref().map(short_oid),
-            fetched: self.fetched_at.map(|at| relative_short(at, epoch_seconds(SystemTime::now()))),
+            fetched: relative_short(self.fetched_at, epoch_seconds(SystemTime::now())),
+            description_long: self.description_long,
             description_expanded: self.description_expanded,
             copied_branch: self.copied_branch.map(|copied| copied.side),
             summary: self.target.summary.clone(),
@@ -1031,10 +1036,16 @@ pub struct ReviewHeader {
     pub repository: String,
     pub changed_files: Option<u64>,
     pub base_short: Option<String>,
-    pub fetched: Option<String>,
+    pub fetched: String,
+    pub description_long: bool,
     pub description_expanded: bool,
     pub copied_branch: Option<BranchSide>,
     pub summary: Option<Arc<ReviewSummary>>,
+}
+
+fn is_long_description(body: &str) -> bool {
+    body.lines().count() > theme::REVIEW_DESCRIPTION_LONG_LINES
+        || body.chars().count() > theme::REVIEW_DESCRIPTION_LONG_CHARS
 }
 
 fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
